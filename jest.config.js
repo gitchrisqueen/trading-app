@@ -71,10 +71,10 @@ module.exports = {
             "lines": 95
         },
         "**/src/deribit.js": {
-            "statements": 39,
-            "branches": 31,
-            "functions": 36,
-            "lines": 39
+            "statements": 61,
+            "branches": 66,
+            "functions": 52,
+            "lines": 61
         },
     },
 
