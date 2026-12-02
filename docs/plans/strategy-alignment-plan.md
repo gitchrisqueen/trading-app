@@ -20,8 +20,10 @@ security, and every reviewer failed the repo. In summary:
 - **`wiki/TradingStrategyDoc_text_only.md` is wrong in places.** It replaces the decision matrix
   with an invented score, invents a minimum score of 6.0 and 4H/1H/15m defaults, and misstates
   freshness and trend. Treat the diagram rulebook as the source, not this file.
-- **CI is red on `master`.** Jest crashes at `src/deribit.js:1` on Node 22 (run 46972250732
-  shows this on a PR with no code change).
+- **CI was red on `master` and is fixed.** Jest crashed at `src/deribit.js:1` on Node 22 (run
+  46972250732 shows this on a PR with no code change). PR #76 (T01) merged on 2026-12-02 and fixed
+  it. Coverage thresholds, the `Dockerfile` and the other T01 items below are still to be checked
+  against that merge.
 - **The TD Ameritrade path is dead.** TD Ameritrade's API was shut down in 2024 after the
   Schwab migration.
 
