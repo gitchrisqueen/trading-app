@@ -87,7 +87,7 @@ Not pinned, because they are already fixed: the zone update and bar eviction def
 | Size from stop distance, rounded down | 11.5 | sizing | T18 |
 | Plan #1: stop to breakeven at 2R, not 1R steps | 11.3 | orders | T23 |
 | Orders go to `BTC-PERPETUAL` (decision D1) | 2 | bars | T25 |
-| The bar map holds its loaded size even while an old zone exists. Today, once a zone sits near the start of the window, eviction is skipped and the map grows by one bar per new bar (about 1440 a day on the 1-minute LTF); no spec section states a zone expiry rule, so the spec owner has to supply one | none | bars | none yet, needs the spec owner |
+| The bar map holds its loaded size even while an old zone exists. Today, once a zone sits near the start of the window, eviction is skipped and the map grows by one bar per new bar (about 1440 a day on the 1-minute LTF). `getZoneTouchCount` scans every bar after a zone and `getBarsMapped` copies and sorts the whole map, so both cost more as it grows. Watch the debug log line `Bar map for timeframe <tf> not trimmed ... Bars held: <n>`, which appears on every new bar while this holds. No spec section states a zone expiry rule, so the spec owner has to supply one | none | bars | none yet, needs the spec owner |
 
 ## Coverage
 
