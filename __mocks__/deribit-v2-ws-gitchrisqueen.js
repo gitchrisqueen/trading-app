@@ -10,6 +10,10 @@ Connection.get_tradingview_chart_data = jest.fn().mockImplementation((a, b, c, d
     return Promise.resolve({result: {status: 'no_data'}});
 }).mockName('Connection.get_tradingview_chart_data');
 
+// Test helpers: make the next get_tradingview_chart_data call resolve or reject with a value.
+Connection.__chartDataResolveOnce = (value) => Connection.get_tradingview_chart_data.mockResolvedValueOnce(value);
+Connection.__chartDataRejectOnce = (error) => Connection.get_tradingview_chart_data.mockRejectedValueOnce(error);
+
 Connection.get_open_orders_by_instrument = jest.fn().mockImplementation((a, b) => {
     return Promise.resolve({result: []});
 }).mockName('Connection.get_open_orders_by_instrument');
