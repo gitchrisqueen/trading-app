@@ -43,4 +43,4 @@ These exist on `Deribit` but `TradingLogic` never calls them through `_DataConne
 
 ## Known gap in `Deribit`
 
-`Deribit.getBars` (deribit.js:183) awaits the API call and then chains `.then` on the awaited value, returning that value. The interface documents the shape the caller needs (`Bar[]`). A characterisation test should pin what the live connector actually resolves before the historical connector copies it.
+`Deribit.getBars` (deribit.js:185) builds the bars array inside a `.then(...)` chain on the API promise, then ends with `return chart_data;` (deribit.js:248), the raw API promise. It resolves to the raw API response (`{result: ...}`), not `Bar[]`, and the `.catch` fallback to `[]` is discarded. The caller's `for (const bar of bars)` (tradinglogic.js:696) therefore does not get the array the interface requires. This PR documents the gap and does not fix it; issue #81 tracks the fix. Until then the fake connector, not `Deribit`, matches the `Bar[]` contract for `getBars`.
