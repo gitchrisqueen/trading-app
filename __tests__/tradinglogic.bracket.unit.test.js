@@ -5,15 +5,6 @@
 // Bracket safety (issue #47): entry first, reduce_only stop and target only after the entry fills,
 // one bracket per instrument, OCO, and no lost queue entries on a failed placement.
 
-// chalk is ESM-only and crashes Jest when src/utils.js or src/deribit.js load it (issue #46).
-// These tests never print, so a stub is enough.
-jest.mock('chalk', () => {
-    const passthrough = (s) => s;
-    const stub = {rgb: () => passthrough, red: {bold: passthrough}};
-    stub.default = stub;
-    return stub;
-});
-
 jest.mock('deribit-v2-ws-gitchrisqueen');
 const Connection = require('deribit-v2-ws-gitchrisqueen');
 const TradingLogic = require('../src/tradinglogic');
