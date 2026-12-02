@@ -1,0 +1,300 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+// Characterisation tests (issue #52): trade selection (determineTrades, getTradeOrder,
+// getOpposingZone, getOddEnhancers, getLegsOut, getBORRratio).
+// TRADE fixture at price 104: supply base bars 2-3 (bodies 120-121), demand base bars 7-10
+// (bodies 91-92). A buy from the demand has stop 91, entry 92 and target 120.
+
+const f = require('./fixtures/candles');
+const {makeLogic, useFixedClock, LTF, ITF} = require('./fixtures/harness');
+
+beforeEach(useFixedClock);
+afterEach(() => jest.useRealTimers());
+
+const SUPPLY_BASE = f.TRADE.slice(2, 4);
+const DEMAND_BASE = f.TRADE.slice(7, 11);
+
+function tradeLogic(price = f.TRADE_PRICE) {
+    const {tl, connector} = makeLogic({bars: {[LTF]: f.TRADE, [ITF]: f.TRADE}, price: price});
+    tl.assessTimeFrame(LTF);
+    tl.assessTimeFrame(ITF);
+    return {tl, connector};
+}
+
+function bracketSummary(bo) {
+    return {direction: bo.direction, stop: bo.stop.price, entry: bo.entry.price, target: bo.target.price,
+        entryType: bo.entry.orderType, stopType: bo.stop.orderType, targetType: bo.target.orderType};
+}
+
+describe('getOpposingZone', () => {
+    test('for a demand zone, returns the latest supply that started before it', () => {
+        const {tl} = tradeLogic();
+        expect(tl.getOpposingZone(LTF, DEMAND_BASE)[0].time).toBe(f.TRADE[2].time);
+    });
+
+    test('for a supply zone with only a newer demand, still returns that newer demand', () => {
+        // The do/while returns the last zone popped even when it is not older than the zone
+        const {tl} = tradeLogic();
+        expect(tl.getOpposingZone(LTF, SUPPLY_BASE)[0].time).toBe(f.TRADE[7].time);
+    });
+
+    test('returns false when there is no opposing zone', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
+        tl.assessTimeFrame(LTF);
+        expect(tl.getOpposingZone(LTF, f.DBR_BASE)).toBe(false);
+    });
+
+    test('returns false when the timeframe has no zone map', () => {
+        const {tl} = makeLogic({price: 105});
+        expect(tl.getOpposingDemandZone(LTF, SUPPLY_BASE)).toBe(false);
+        expect(tl.getOpposingSupplyZone(LTF, DEMAND_BASE)).toBe(false);
+    });
+});
+
+describe('getLegsOut', () => {
+    test('returns the run of exciting bars after the base', () => {
+        const {tl} = tradeLogic();
+        expect(tl.getLegsOut(DEMAND_BASE, LTF).map((b) => b.time)).toEqual([f.TRADE[11].time, f.TRADE[12].time]);
+    });
+
+    test('stops at the first boring bar after the leg-out (multi-bar leg-out)', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR_MULTI_LEG_OUT}, price: 120});
+        expect(tl.getLegsOut(f.DBR_BASE, LTF).map((b) => (b.time - f.T0) / f.MINUTE)).toEqual([4, 5, 6]);
+    });
+
+    test('returns false when no exciting bar follows', () => {
+        const bars = f.DBR.slice(0, 4);
+        const {tl} = makeLogic({bars: {[LTF]: bars}, price: 120});
+        expect(tl.getLegsOut(f.DBR_BASE, LTF)).toBe(false);
+    });
+});
+
+describe('getOddEnhancers', () => {
+    test('scores the demand base of the trade series', () => {
+        const {tl} = tradeLogic();
+        expect(tl.getOddEnhancers(DEMAND_BASE, LTF)).toEqual({freshness: 3, strength: 0, time: 1, profitZone: 0});
+    });
+
+    test('time: 3 or fewer candles is 2, 4 to 6 is 1, more than 6 is 0', () => {
+        const {tl} = tradeLogic();
+        const base = (n) => Array.from({length: n}, (_, i) => f.TRADE[7 + (i % 4)]);
+        expect([3, 4, 6, 7].map((n) => tl.getOddEnhancers(base(n), LTF).time)).toEqual([2, 1, 1, 0]);
+    });
+
+    test('freshness: 1 touch is 3, 2 touches is 1.5, 3 or more is 0', () => {
+        const scores = [f.DBR, f.DBR.concat([f.bar(6, 93, 93.5, 89, 92)]), f.DBR_FULL_RETEST].map((bars) => {
+            const {tl} = makeLogic({bars: {[LTF]: bars}, price: 110});
+            return tl.getOddEnhancers(f.DBR_BASE, LTF).freshness;
+        });
+        expect(scores).toEqual([3, 1.5, 0]);
+    });
+
+    test('profit zone: HTF reward / risk of 3 or more is 3, 2 or more is 1.5, else 0', () => {
+        const {tl} = tradeLogic();
+        const score = (reward, risk) => {
+            tl.htfReward = reward;
+            tl.htfRisk = risk;
+            return tl.getOddEnhancers(DEMAND_BASE, LTF).profitZone;
+        };
+        expect([score(3, 1), score(2, 1), score(1.9, 1), score(1, 11)]).toEqual([3, 1.5, 0, 0]);
+    });
+
+    test('KNOWN DEFECT (T21): strength is 0 even for a 30-point leg-out', () => {
+        // KNOWN DEFECT (plan section 4, Strength): fixed by T21.
+        // the angle is atan(price / milliseconds), always about 0
+        // degrees, and the height uses legEnd.low where legEnd.high is meant.
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR_MULTI_LEG_OUT}, price: 120});
+        expect(tl.getOddEnhancers(f.DBR_BASE, LTF).strength).toBe(0);
+    });
+
+    test('KNOWN DEFECT (T21): strength reaches 2 only when the time step is tiny', () => {
+        // KNOWN DEFECT (plan section 4, Strength): fixed by T21.
+        // with 1 ms between leg bars the "angle" is steep
+        const legs = [f.bar(0, 92, 94, 89, 91), f.bar(1, 91, 93, 88, 92),
+            {time: f.T0 + 2 * f.MINUTE, open: 92, high: 102, low: 91, close: 101},
+            {time: f.T0 + 2 * f.MINUTE + 1, open: 101, high: 112, low: 100, close: 111}];
+        const {tl} = makeLogic({bars: {[LTF]: legs}, price: 120});
+        expect(tl.getOddEnhancers(legs.slice(0, 2), LTF).strength).toBe(2);
+    });
+});
+
+describe('getTradeOrder', () => {
+    test('a demand zone gives a buy bracket to the opposing supply', () => {
+        const {tl} = tradeLogic();
+        const order = tl.getTradeOrder(DEMAND_BASE, LTF);
+        expect(order.entryZoneTimeStampMilli).toBe(f.TRADE[7].time);
+        expect(order.targetZoneTimeStampMilli).toBe(f.TRADE[2].time);
+        expect(bracketSummary(order.bracketOrder)).toEqual({direction: 'buy', stop: 91, entry: 92, target: 120,
+            entryType: 'buy_limit', stopType: 'sell_stop_market', targetType: 'sell_limit'});
+    });
+
+    test('a supply zone gives a sell bracket', () => {
+        const {tl} = tradeLogic();
+        const order = tl.getTradeOrder(SUPPLY_BASE, LTF);
+        expect(bracketSummary(order.bracketOrder)).toEqual({direction: 'sell', stop: 121, entry: 120, target: 92,
+            entryType: 'sell_limit', stopType: 'buy_stop_market', targetType: 'buy_limit'});
+    });
+
+    test('a zone with zero height gives no order', () => {
+        const flat = [f.bar(0, 100, 101, 99, 100), f.bar(1, 100, 101, 99, 100)];
+        const {tl} = tradeLogic();
+        expect(tl.getTradeOrder(flat, LTF)).toBe(false);
+    });
+
+    test('a zone with no opposing zone gives no order', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
+        tl.assessTimeFrame(LTF);
+        expect(tl.getTradeOrder(f.DBR_BASE, LTF)).toBe(false);
+    });
+
+    test('KNOWN DEFECT (T21): odds enhancers are scored on the opposing zone', () => {
+        // KNOWN DEFECT (plan section 4, Odds enhancers): fixed by T21.
+        // the entry (demand) base has 4 candles, time score 1.
+        // The opposing supply base has 2 candles, time score 2, and that is what the order carries.
+        const {tl} = tradeLogic();
+        expect(tl.getTradeOrder(DEMAND_BASE, LTF).bracketOrder.oddsEnhancer).toEqual(
+            {freshness: 3, strength: 0, time: 2, profitZone: 0});
+    });
+});
+
+describe('getBORRratio', () => {
+    test('reward 28, risk 1 is 28', () => {
+        const {tl} = tradeLogic();
+        expect(tl.getBORRratio(tl.getTradeOrder(DEMAND_BASE, LTF).bracketOrder)).toBe(28);
+    });
+
+    test('KNOWN DEFECT (T18): the ratio is floored (2.5 becomes 2)', () => {
+        // KNOWN DEFECT (plan section 4, R:R): fixed by T18.
+        // getBORRratio floors the ratio
+        const {tl} = makeLogic();
+        const bo = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 90, 100, 125, {});
+        expect(tl.getBORRratio(bo)).toBe(2);
+    });
+
+    test('risk and reward are absolute distances from the entry', () => {
+        const {tl} = makeLogic();
+        const bo = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().SELL, 110, 100, 70, {});
+        expect([tl.getBORisk(bo), tl.getBOReward(bo), tl.getBORRratio(bo)]).toEqual([10, 30, 3]);
+    });
+});
+
+describe('determineTrades', () => {
+    function decide(curve, trend, highScore) {
+        const {tl} = tradeLogic();
+        tl.curve = tl.curvePlacements[curve];
+        tl.trend = tl.trends[trend];
+        if (highScore) {
+            // profit zone 3: total score 3 + 0 + 2 + 3 = 8, at or above the minimum of 7
+            tl.htfReward = 3;
+            tl.htfRisk = 1;
+        }
+        tl.determineTrades();
+        return [...tl.getQueuedOrders().entries()].map(([uid, bo]) => [uid, bo.direction]);
+    }
+
+    const BUY_LTF = 'S:91|E:92|T:120|1700000160|1700000460';
+    const SELL_LTF = 'S:121|E:120|T:92|1700000460|1700000160';
+
+    test('a score below the minimum (5 < 7) queues nothing', () => {
+        expect(decide('EQUAL', 'UP', false)).toEqual([]);
+    });
+
+    test('an R:R below 3 queues nothing', () => {
+        const {tl} = tradeLogic();
+        tl.curve = tl.curvePlacements.EQUAL;
+        tl.trend = tl.trends.UP;
+        tl.htfReward = 3;
+        tl.htfRisk = 1;
+        tl.minRewardRiskRatio = 29;
+        tl.determineTrades();
+        expect(tl.getQueuedOrders().size).toBe(0);
+    });
+
+    test.each([
+        ['HIGH', 'UP', [['ITF supply', 'sell']]],
+        ['HIGH', 'STRONGUP', [['ITF supply', 'sell']]],
+        ['HIGH', 'SIDEWAYS', [['LTF supply', 'sell']]],
+        ['HIGH', 'DOWN', [['LTF supply', 'sell']]],
+        ['EQUAL', 'UP', [['LTF demand', 'buy']]],
+        ['EQUAL', 'SIDEWAYS', [['LTF demand', 'buy'], ['LTF supply', 'sell']]],
+        ['EQUAL', 'STRONGDOWN', [['LTF supply', 'sell']]],
+        ['LOW', 'UP', [['LTF demand', 'buy']]],
+        ['LOW', 'SIDEWAYS', [['LTF demand', 'buy']]],
+        ['LOW', 'DOWN', [['ITF demand', 'buy']]]
+    ])('curve %s, trend %s queues %j', (curve, trend, expected) => {
+        // The ITF holds the same bars as the LTF here, so ITF and LTF zones give the same uid.
+        const uids = {'LTF supply': SELL_LTF, 'ITF supply': SELL_LTF, 'LTF demand': BUY_LTF, 'ITF demand': BUY_LTF};
+        expect(decide(curve, trend, true)).toEqual(expected.map(([zone, dir]) => [uids[zone], dir]));
+    });
+
+    test('a queued order is not queued twice', () => {
+        const {tl} = tradeLogic();
+        tl.curve = tl.curvePlacements.EQUAL;
+        tl.trend = tl.trends.UP;
+        tl.htfReward = 3;
+        tl.htfRisk = 1;
+        tl.determineTrades();
+        const first = tl.getQueuedOrders().get(BUY_LTF);
+        tl.determineTrades();
+        expect(tl.getQueuedOrders().size).toBe(1);
+        expect(tl.getQueuedOrders().get(BUY_LTF)).toBe(first);
+    });
+
+    test('High + Up uses the ITF zone: with no ITF supply nothing is queued', () => {
+        const {tl} = tradeLogic();
+        tl.zoneMap.set(ITF, tl.getZoneTypes());
+        tl.curve = tl.curvePlacements.HIGH;
+        tl.trend = tl.trends.UP;
+        tl.htfReward = 3;
+        tl.htfRisk = 1;
+        tl.determineTrades();
+        expect(tl.getQueuedOrders().size).toBe(0);
+    });
+});
+
+describe('spec rules (not implemented yet)', () => {
+    // Spec section 9: freshness, strength and time are scored on the entry zone. Fixed by T21.
+    test.failing('odds enhancers on a trade are scored on the entry zone (4-candle base: time 1)', () => {
+        const {tl} = tradeLogic();
+        expect(tl.getTradeOrder(DEMAND_BASE, LTF).bracketOrder.oddsEnhancer.time).toBe(1);
+    });
+
+    // Spec section 9: profit zone is scored per trade (reward 28 R here, so 3). Fixed by T21.
+    test.failing('profit zone is scored from the trade reward in units of its risk', () => {
+        const {tl} = tradeLogic();
+        expect(tl.getTradeOrder(DEMAND_BASE, LTF).bracketOrder.oddsEnhancer.profitZone).toBe(3);
+    });
+
+    // Spec section 9: leg-out range of at least 1.5 x ATR(14) scores 2. Fixed by T21.
+    test.failing('a 30-point leg-out after 2-point bars scores strength 2', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR_MULTI_LEG_OUT}, price: 120});
+        expect(tl.getOddEnhancers(f.DBR_BASE, LTF).strength).toBe(2);
+    });
+
+    // Spec section 9: the default minimum score is 8. Fixed by T21.
+    test.failing('the default minimum odds-enhancer score is 8', () => {
+        const {tl} = makeLogic();
+        expect(tl.minOddsEnhancerScore).toBe(8);
+    });
+
+    // Spec section 8: this spec uses the LTF zone for every matrix cell. Fixed by T22.
+    test.failing('High + Uptrend sells the LTF supply, not the ITF supply', () => {
+        const {tl} = tradeLogic();
+        tl.zoneMap.set(ITF, tl.getZoneTypes());
+        tl.curve = tl.curvePlacements.HIGH;
+        tl.trend = tl.trends.UP;
+        tl.htfReward = 3;
+        tl.htfRisk = 1;
+        tl.determineTrades();
+        expect(tl.getQueuedOrders().size).toBe(1);
+    });
+
+    // Spec section 1 and 11.2: R:R is reward / risk, not floored. Fixed by T18.
+    test.failing('getBORRratio returns the raw ratio (2.5)', () => {
+        const {tl} = makeLogic();
+        const bo = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 90, 100, 125, {});
+        expect(tl.getBORRratio(bo)).toBe(2.5);
+    });
+});

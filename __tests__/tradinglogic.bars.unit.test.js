@@ -1,0 +1,235 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+// Characterisation tests (issue #52): bar loading and the bar map (getAPIBars, addBarToMap,
+// removeFirstBarFromMap, addSubscribedBarToMap), plus init() and the bar callback it subscribes.
+
+const f = require('./fixtures/candles');
+const {makeLogic, useFixedClock, HTF, ITF, LTF, INSTRUMENT} = require('./fixtures/harness');
+
+beforeEach(useFixedClock);
+afterEach(() => jest.useRealTimers());
+
+function keyIndexes(map) {
+    return [...map.keys()].map((t) => (t - f.T0) / f.MINUTE);
+}
+
+describe('getAPIBars', () => {
+    test('LTF: one request covering the last 3 days, every bar added to the map', async () => {
+        const {tl, connector} = makeLogic({connector: {bars: {[`${INSTRUMENT}|${LTF}`]: f.DBR}}});
+        tl.barMap.set(LTF, new Map());
+        await tl.getAPIBars(LTF);
+        expect(connector.callsTo('getBars').map((c) => c.args)).toEqual(
+            [[INSTRUMENT, f.NOW - 3 * 24 * 60 * f.MINUTE, f.NOW, LTF]]);
+        expect(keyIndexes(tl.barMap.get(LTF))).toEqual([0, 1, 2, 3, 4, 5]);
+    });
+
+    test('HTF: about 3 months split into requests of at most 5000 bars', async () => {
+        const {tl, connector} = makeLogic();
+        tl.barMap.set(HTF, new Map());
+        await tl.getAPIBars(HTF);
+        const from = f.NOW - 60 * 24 * 31 * 3 * f.MINUTE;
+        const delta = 15 * f.MINUTE * 5000;
+        expect(connector.callsTo('getBars').map((c) => c.args)).toEqual([
+            [INSTRUMENT, from, from + delta - 15 * f.MINUTE, HTF],
+            [INSTRUMENT, from + delta, f.NOW, HTF]
+        ]);
+    });
+
+    test('ITF: the last 31 days', async () => {
+        const {tl, connector} = makeLogic();
+        tl.barMap.set(ITF, new Map());
+        await tl.getAPIBars(ITF);
+        expect(connector.callsTo('getBars')[0].args[1]).toBe(f.NOW - 60 * 24 * 31 * f.MINUTE);
+    });
+
+    test('an explicit range is used, with the end clamped to now', async () => {
+        const {tl, connector} = makeLogic();
+        tl.barMap.set(LTF, new Map());
+        await tl.getAPIBars(LTF, f.T0, f.NOW + f.MINUTE);
+        expect(connector.callsTo('getBars').map((c) => c.args)).toEqual([[INSTRUMENT, f.T0, f.NOW, LTF]]);
+    });
+
+    test('a timeframe that is not HTF, ITF or LTF asks for the last 1 bar-interval only', async () => {
+        const {tl, connector} = makeLogic();
+        tl.barMap.set(30, new Map());
+        await tl.getAPIBars(30);
+        expect(connector.callsTo('getBars').map((c) => c.args)).toEqual(
+            [[INSTRUMENT, f.NOW - f.MINUTE, f.NOW, 30]]);
+    });
+});
+
+describe('addBarToMap', () => {
+    test('returns true for a new bar time and false for an update', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+        expect(tl.addBarToMap(LTF, f.bar(6, 1, 2, 0, 1))).toBe(true);
+        const updated = f.bar(6, 1, 3, 0, 2);
+        expect(tl.addBarToMap(LTF, updated)).toBe(false);
+        expect(tl.barMap.get(LTF).get(updated.time)).toBe(updated);
+        expect(tl.barMap.get(LTF).size).toBe(7);
+    });
+});
+
+describe('removeFirstBarFromMap', () => {
+    test('KNOWN DEFECT (T11): deletes from the wrong map, so no bar is evicted', () => {
+        // KNOWN DEFECT (plan section 4, Memory): fixed by T11.
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+        tl.removeFirstBarFromMap(LTF);
+        // it calls this.barMap.delete(firstBar.time)
+        expect(tl.barMap.get(LTF).size).toBe(6);
+        expect(tl.barMap.has(LTF)).toBe(true);
+    });
+});
+
+describe('addSubscribedBarToMap', () => {
+    const update = (i, close) => ({
+        status: 'ok', tick: f.T0 + i * f.MINUTE, open: 1, high: close + 1, low: 0, close: close
+    });
+
+    test('a new tick adds a bar (volume dropped) and returns true', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+        expect(tl.addSubscribedBarToMap(LTF, Object.assign({volume: 5}, update(6, 2)))).toBe(true);
+        expect(tl.barMap.get(LTF).get(f.T0 + 6 * f.MINUTE)).toEqual(
+            {time: f.T0 + 6 * f.MINUTE, open: 1, high: 3, low: 0, close: 2});
+    });
+
+    test('KNOWN DEFECT (T11): the map grows on every new bar', () => {
+        // KNOWN DEFECT (plan section 4, Memory): fixed by T11.
+        // the eviction does nothing (see removeFirstBarFromMap)
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+        tl.addSubscribedBarToMap(LTF, update(6, 2));
+        tl.addSubscribedBarToMap(LTF, update(7, 2));
+        expect(tl.barMap.get(LTF).size).toBe(8);
+    });
+
+    test('an update to the last tick replaces it and returns false', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+        expect(tl.addSubscribedBarToMap(LTF, update(5, 50))).toBe(false);
+        expect(tl.barMap.get(LTF).get(f.T0 + 5 * f.MINUTE).close).toBe(50);
+    });
+
+    test('no_data returns undefined and changes nothing', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+        expect(tl.addSubscribedBarToMap(LTF, {status: 'no_data'})).toBeUndefined();
+        expect(tl.barMap.get(LTF).size).toBe(6);
+    });
+});
+
+describe('bar map helpers', () => {
+    test('getFirstBar / getLastBar / getBars with a range', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.TRADE}});
+        expect(tl.getFirstBar(LTF)).toBe(f.TRADE[0]);
+        expect(tl.getLastBar(LTF)).toBe(f.TRADE[12]);
+        expect(tl.getBars(LTF, f.TRADE[3].time, f.TRADE[5].time)).toEqual(f.TRADE.slice(3, 6));
+    });
+});
+
+describe('init and the subscribed callbacks', () => {
+    const DATED = 'BTC-29DEC23';
+
+    function initLogic(itfBars) {
+        const bars = {
+            [`BTC-PERPETUAL|${HTF}`]: f.CURVE,
+            [`BTC-PERPETUAL|${ITF}`]: itfBars,
+            [`${DATED}|${LTF}`]: f.TRADE
+        };
+        const instruments = new Map([
+            ['BTC-PERPETUAL', {volume: 1, open_interest: 9}],
+            [DATED, {volume: 5, open_interest: 1}]
+        ]);
+        const {tl, connector} = makeLogic({connector: {bars: bars, instruments: instruments}});
+        // makeLogic sets a single-instrument map; init builds its own
+        tl.insturmentTimeframeMap = new Map();
+        connector.setPrice('BTC-PERPETUAL', f.CURVE_PRICES.equilibrium);
+        connector.setPrice(DATED, f.TRADE_PRICE);
+        return {tl, connector};
+    }
+
+    test('loads bars, sets curve and trend, and subscribes per timeframe', async () => {
+        const {tl, connector} = initLogic(f.TREND.up);
+        await tl.init();
+        expect(connector.callsTo('subscribeBars').map((c) => [c.args[0], c.args[1]])).toEqual(
+            [['BTC-PERPETUAL', HTF], ['BTC-PERPETUAL', ITF], [DATED, LTF]]);
+        expect(connector.callsTo('subscribeOrderUpdates').map((c) => c.args[0])).toEqual([DATED]);
+        expect(tl.getCurve()).toBe('Equal');
+        expect(tl.getTrend()).toBe('Uptrend');
+        expect(tl.barMap.get(LTF).size).toBe(f.TRADE.length);
+    });
+
+    test('KNOWN DEFECT (T25): zones come from the perpetual, orders go to the dated future', async () => {
+        // KNOWN DEFECT (plan section 4, Instruments): fixed by T25.
+        const {tl} = initLogic(f.TREND.up);
+        await tl.init();
+        // HTF and ITF read BTC-PERPETUAL; the LTF, where orders go,
+        // is the most liquid dated future.
+        expect([tl.getInstrumentByTimeFrame(HTF), tl.getInstrumentByTimeFrame(ITF), tl.getInstrumentByTimeFrame(LTF)])
+            .toEqual(['BTC-PERPETUAL', 'BTC-PERPETUAL', DATED]);
+    });
+
+    test('KNOWN DEFECT (T10 and T22): init rejects when the ITF has no trend', async () => {
+        // KNOWN DEFECT (plan section 4, Trend): fixed by T10 and T22.
+        // determineTrades throws "Trend is not known" and init does not catch it
+        const {tl} = initLogic(f.TREND.tooShort);
+        await expect(tl.init()).rejects.toThrow('Trend is not known');
+    });
+
+    test('a new LTF bar is added, queued orders are tried and open orders are polled', async () => {
+        const {tl, connector} = initLogic(f.TREND.up);
+        await tl.init();
+        const placeQueued = jest.spyOn(tl, 'placeQueuedBracketOrders');
+        const polls = connector.callsTo('getOpenOrders').length;
+        await connector.emitBar(DATED, LTF,
+            {status: 'ok', tick: f.T0 + 13 * f.MINUTE, open: 105, high: 106, low: 104, close: 105.5});
+        expect(tl.barMap.get(LTF).has(f.T0 + 13 * f.MINUTE)).toBe(true);
+        expect(placeQueued).toHaveBeenCalledTimes(1);
+        expect(connector.callsTo('getOpenOrders').length).toBe(polls + 1);
+    });
+
+    test('a new HTF bar re-assesses the HTF but does not poll orders', async () => {
+        const {tl, connector} = initLogic(f.TREND.up);
+        await tl.init();
+        const assess = jest.spyOn(tl, 'assessTimeFrame');
+        const polls = connector.callsTo('getOpenOrders').length;
+        await connector.emitBar('BTC-PERPETUAL', HTF,
+            {status: 'ok', tick: f.T0 + 11 * f.MINUTE, open: 102, high: 103, low: 101, close: 102.5});
+        expect(assess).toHaveBeenCalledWith(HTF);
+        expect(connector.callsTo('getOpenOrders').length).toBe(polls);
+    });
+
+    test('KNOWN DEFECT (T10): an order update and a bar poll open orders at the same time', async () => {
+        // KNOWN DEFECT (plan section 4, Concurrency): fixed by T10.
+        const {tl, connector} = initLogic(f.TREND.up);
+        await tl.init();
+        let release;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const polls = connector.callsTo('getOpenOrders').length;
+        connector.getOpenOrders = async function () {
+            this._record('getOpenOrders', arguments);
+            await gate;
+            return {result: []};
+        };
+        const a = connector.emitOrderUpdate(DATED, []);
+        const b = connector.emitBar(DATED, LTF,
+            {status: 'ok', tick: f.T0 + 5 * f.MINUTE, open: 101, high: 112, low: 100, close: 111});
+        await new Promise((resolve) => setImmediate(resolve));
+        // both handlers are inside handleOpenOrders at once
+        expect(connector.callsTo('getOpenOrders').length).toBe(polls + 2);
+        release();
+        await Promise.all([a, b]);
+    });
+});
+
+describe('spec rules (not implemented yet)', () => {
+    // Decision D1 (spec section 2): BTC-PERPETUAL for zones and for orders. Fixed by T25.
+    test.failing('orders go to BTC-PERPETUAL, the instrument the zones come from', async () => {
+        const instruments = new Map([
+            ['BTC-PERPETUAL', {volume: 1, open_interest: 9}],
+            ['BTC-29DEC23', {volume: 5, open_interest: 1}]
+        ]);
+        const {tl} = makeLogic({connector: {instruments: instruments}});
+        expect(tl.getMostLiquidInstrument()).toBe('BTC-PERPETUAL');
+    });
+});
