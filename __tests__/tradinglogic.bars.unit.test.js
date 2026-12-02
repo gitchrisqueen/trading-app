@@ -167,11 +167,34 @@ describe('init and the subscribed callbacks', () => {
             .toEqual(['BTC-PERPETUAL', 'BTC-PERPETUAL', DATED]);
     });
 
-    test('KNOWN DEFECT (T10 and T22): init rejects when the ITF has no trend', async () => {
-        // KNOWN DEFECT (plan section 4, Trend): fixed by T10 and T22.
-        // determineTrades throws "Trend is not known" and init does not catch it
-        const {tl} = initLogic(f.TREND.tooShort);
-        await expect(tl.init()).rejects.toThrow('Trend is not known');
+    test('an unknown ITF trend no longer stops init: the error is logged and every timeframe subscribes', async () => {
+        // Fixed by T10 (was KNOWN DEFECT: init rejected). determineTrades still throws on an unknown trend
+        // until T22; the event queue now catches it per event and logs it even with debug off.
+        const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const {tl, connector} = initLogic(f.TREND.tooShort);
+        await expect(tl.init()).resolves.toBeUndefined();
+        expect(connector.callsTo('subscribeBars').map((c) => c.args[1])).toEqual([HTF, ITF, LTF]);
+        expect(errors).toHaveBeenCalledTimes(1);
+        expect(errors.mock.calls[0][0]).toMatch(/ERROR Event startupAssess:1 failed: Error: Trend is not known/);
+
+        // A new LTF bar throws in determineTrades: logged, and the next event still runs
+        const polls = connector.callsTo('getOpenOrders').length;
+        await expect(connector.emitBar(DATED, LTF,
+            {status: 'ok', tick: f.T0 + 13 * f.MINUTE, open: 105, high: 106, low: 104, close: 105.5}))
+            .resolves.toBe(false);
+        expect(errors).toHaveBeenCalledTimes(2);
+        expect(errors.mock.calls[1][0]).toMatch(/ERROR Event bar:1 failed: Error: Trend is not known/);
+        // the throw skips that event's open-orders poll
+        expect(connector.callsTo('getOpenOrders').length).toBe(polls);
+
+        // An update to the forming LTF bar does not re-assess, so open orders are polled as before
+        await expect(connector.emitBar(DATED, LTF,
+            {status: 'ok', tick: f.T0 + 13 * f.MINUTE, open: 105, high: 107, low: 104, close: 106}))
+            .resolves.toBe(true);
+        await expect(connector.emitOrderUpdate(DATED, [])).resolves.toBe(true);
+        expect(connector.callsTo('getOpenOrders').length).toBe(polls + 2);
+        expect(errors).toHaveBeenCalledTimes(2);
+        errors.mockRestore();
     });
 
     test('a new LTF bar is added, queued orders are tried and open orders are polled', async () => {
@@ -197,8 +220,8 @@ describe('init and the subscribed callbacks', () => {
         expect(connector.callsTo('getOpenOrders').length).toBe(polls);
     });
 
-    test('KNOWN DEFECT (T10): an order update and a bar poll open orders at the same time', async () => {
-        // KNOWN DEFECT (plan section 4, Concurrency): fixed by T10.
+    test('an order update and a bar poll open orders one after the other, never at the same time', async () => {
+        // Fixed by T10 (was KNOWN DEFECT: both handlers were inside handleOpenOrders at once).
         const {tl, connector} = initLogic(f.TREND.up);
         await tl.init();
         let release;
@@ -215,10 +238,12 @@ describe('init and the subscribed callbacks', () => {
         const b = connector.emitBar(DATED, LTF,
             {status: 'ok', tick: f.T0 + 5 * f.MINUTE, open: 101, high: 112, low: 100, close: 111});
         await new Promise((resolve) => setImmediate(resolve));
-        // both handlers are inside handleOpenOrders at once
-        expect(connector.callsTo('getOpenOrders').length).toBe(polls + 2);
+        // only the order update is inside handleOpenOrders; the bar waits in the queue
+        expect(connector.callsTo('getOpenOrders').length).toBe(polls + 1);
+        expect(tl.getEventQueueLength()).toBe(1);
         release();
-        await Promise.all([a, b]);
+        await expect(Promise.all([a, b])).resolves.toEqual([true, true]);
+        expect(connector.callsTo('getOpenOrders').length).toBe(polls + 2);
     });
 });
 
