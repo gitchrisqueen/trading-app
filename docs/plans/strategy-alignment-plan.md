@@ -72,7 +72,7 @@ security, and every reviewer failed the repo. In summary:
   protective stop.
 - **Sizing.** Risk at most 2% of the account per trade.
 
-## 4. Known defects (file:line at `3e9c23a`)
+## 4. Known defects (file:line at `3e9c23a`, checked with `git show 3e9c23a:<file>`)
 
 | Area | Defect | Where |
 |---|---|---|
@@ -86,12 +86,12 @@ security, and every reviewer failed the repo. In summary:
 | Zones | DBR/RBD legs are not detected. Supply vs demand is decided by position relative to price, so a broken zone flips type. Distal uses the body, not the wick | `src/charthelper.js:97-107`, `163-186` |
 | Freshness | Wick touches are ignored, and one retest still counts as fresh | `src/tradinglogic.js:755-797` |
 | Curve | Uses the latest zones, not the nearest by price. Returns EQUAL when price is outside the range | `src/tradinglogic.js:799-866` |
-| Trend | An UNKNOWN trend throws, unhandled | `src/tradinglogic.js:1081` |
+| Trend | An UNKNOWN trend throws, unhandled | `src/tradinglogic.js:1080-1082` |
 | Odds enhancers | Scored on the opposing zone, not the entry zone | `src/tradinglogic.js:1056` |
 | Trade management | Neither preset plan exists. The stop steps by 1R. Undocumented rule: any position in profit is closed when no orders remain | `src/tradinglogic.js:1690-1750`, `1560-1568` |
-| Instruments | Zones come from BTC-PERPETUAL but orders go to the dated future | `src/tradinglogic.js:208-210` |
+| Instruments | Zones come from BTC-PERPETUAL but orders go to the dated future | `src/tradinglogic.js:208-211` |
 | Concurrency | Order updates (`handleOrderUpdates`, which calls `handleOpenOrders`) and bar callbacks (which also call `handleOpenOrders`) can run at the same time | `src/tradinglogic.js:219, 260, 1547, 1813-1815` |
-| Run path | At `3e9c23a`, `CMD ["npm start"]` is not valid exec form, and the image has no build step. Fixed by PR #76 (`CMD ["npm","start"]`, `npm run build`) | `Dockerfile:18` at `3e9c23a` |
+| Run path | At `3e9c23a`, `Dockerfile:18` is `CMD ["npm start"]`: one string in exec form, which Docker reads as a program named `npm start`. The image also has no build step. PR #76 changed it to `CMD ["npm","start"]` and added `RUN npm run build` | `Dockerfile:18` at `3e9c23a` |
 | Tests | Nothing tests `src/tradinglogic.js` | `__tests__/` |
 
 ## 5. Best-guess fills for the gaps
@@ -169,7 +169,7 @@ beat a random-entry baseline, not just show a profit.
   holdout stays untouched until the go/no-go run. Record the number of parameter sets tried.
 - Engine refactor:
   1. Inject a clock (replace `Date.now()` at `src/tradinglogic.js:24, 299-300, 320-321, 341-342, 361-362,
-     381-382, 635, 640-642, 675-676`, and `new Date()` at `src/utils.js:138`).
+     381-382, 635, 640-642, 675-676`, `new Date()` at `src/tradinglogic.js:679`, and `new Date()` at `src/utils.js:138`).
   2. Add one serial event queue.
   3. Extract a pure `StrategyEngine` plus a `TradeManager` that talks to a `Broker` interface.
      Deribit and `SimBroker` both implement it, so live and backtest run the same code.
@@ -194,7 +194,7 @@ it changes.
 
 | ID | Wave | Task | Depends on |
 |---|---|---|---|
-| T01 | 1 | **Done in PR #76.** CI green on Node 22 and fast: fix the Jest crash at `src/deribit.js:1`, set honest coverage thresholds, fix the `Dockerfile` CMD and build step. Runs only when needed: path filters for docs-only changes, but never on the security gate. Cancel superseded runs, a timeout on every job, a dependency cache, no redundant macOS job, Docker push only on `master` | none |
+| T01 | 1 | **Done in PR #76.** CI green on Node 22 and fast: fix the Jest crash at `src/deribit.js:1`, set honest coverage thresholds, fix the `Dockerfile` CMD form and add the build step. Runs only when needed: path filters for docs-only changes, but never on the security gate. Cancel superseded runs, a timeout on every job, a dependency cache, no redundant macOS job, Docker push only on `master` | none |
 | T02 | 1 | **Bracket safety:** place stop and target only after the entry fills, both `reduce_only`; `placeBracketOrder` returns false on failure and keeps the order queued | none |
 | T03 | 1 | Remove the TD Ameritrade connector, package, UDF adapter, config variables and docs (D4) | none |
 | T04 | 1 | Deribit history fetcher: 1m BTC-PERPETUAL candles from 2018-08-14 plus funding history, to CSV in a gitignored data folder; resumable, with checksums | none |
