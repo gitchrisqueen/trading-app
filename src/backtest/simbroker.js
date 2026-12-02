@@ -14,9 +14,15 @@
  *
  * No wall-clock calls and no randomness: the same bars, orders and options always give the same ledger.
  * The rules, their defaults and the known biases are documented in docs/backtest-simbroker.md.
+ *
+ * Instruments: pass specs from src/backtest/instruments.js (`loadInstrumentSpec`). Inverse contracts (position
+ * in USD) and linear contracts (position in base units) are both supported; each settlement currency has its
+ * own account and nothing is netted across currencies. A legacy `{name, tickSize, contractSize}` config is
+ * still accepted and means an inverse contract settled in BTC.
  */
 
 const iDataConnector = require('../interfaces/iDataConnector');
+const {validateSpec} = require('./instruments');
 
 const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
 const EPS = 1e-9;
@@ -27,6 +33,28 @@ const DEFAULT_INSTRUMENT = Object.freeze({
     contractSize: 10,   // USD per contract (inverse: P&L is paid in BTC)
     leverage: 50,       // reported in getPosition().leverage
 });
+
+const DEFAULT_MAKER_FEE = 0.00015;
+const DEFAULT_TAKER_FEE = 0.00035;
+
+/**
+ * Normalise one entry of `options.instruments`. A legacy config (neither `inverse` nor `settlementCurrency`)
+ * is an inverse BTC-settled contract with the broker's fee options. Anything else is a full spec and goes
+ * through the strict validation of instruments.js, so a half-filled spec fails instead of defaulting.
+ */
+function normaliseInstrument(cfg) {
+    if (cfg && typeof cfg === 'object' && cfg.inverse === undefined && cfg.settlementCurrency === undefined) {
+        const merged = Object.assign({leverage: DEFAULT_INSTRUMENT.leverage}, cfg);
+        if (!merged.name || !(merged.tickSize > 0) || !(merged.contractSize > 0)) {
+            throw new Error('SimBroker: instrument config needs name, tickSize > 0 and contractSize > 0');
+        }
+        return Object.freeze(Object.assign(merged, {
+            kind: 'future', inverse: true, baseCurrency: 'BTC', quoteCurrency: 'USD', settlementCurrency: 'BTC'
+        }));
+    }
+    const spec = validateSpec(cfg, 'SimBroker instruments');
+    return Object.freeze(Object.assign({}, spec, {leverage: cfg.leverage === undefined ? null : cfg.leverage}));
+}
 
 const FILL_RULES = ['trade_through', 'penetrate_n', 'touch'];
 const SAME_BAR_MODES = ['pessimistic', 'ohlc_path'];
@@ -60,22 +88,27 @@ class SimBroker extends iDataConnector {
 
     /**
      * @param {Object} [options]
-     * @param {Array<Object>} [options.instruments]  Instrument configs `{name, tickSize, contractSize, leverage}`.
-     *        The first is the default instrument. Default: BTC-PERPETUAL, tick 0.5, contract 10 USD.
+     * @param {Array<Object>} [options.instruments]  Specs from `loadInstrumentSpec`, or legacy configs
+     *        `{name, tickSize, contractSize, leverage}` (inverse, settled in BTC). The first is the default
+     *        instrument. Default: BTC-PERPETUAL, tick 0.5, contract 10 USD.
      * @param {string} [options.fillRule]        'trade_through' (default) | 'penetrate_n' | 'touch'
      * @param {number} [options.penetrateTicks]  N for 'penetrate_n' (default 2)
      * @param {number} [options.slippageTicks]   Ticks of slippage on stop and market fills (default 2)
      * @param {string} [options.sameBarMode]     'pessimistic' (default) | 'ohlc_path'
      * @param {string} [options.restingGapFill]  Price for a resting limit when a later bar opens beyond it:
      *        'limit' (default, the order's own price) | 'open'
-     * @param {number} [options.makerFee]        Fraction of notional (default 0.00015 = 0.015%)
-     * @param {number} [options.takerFee]        Fraction of notional (default 0.00035 = 0.035%)
-     * @param {Array<{time_ms: number, rate: number}>} [options.fundingSeries]  8-hour funding rates; each rate
-     *        applies from its time_ms until the next entry
-     * @param {number} [options.fundingRate8h]   Constant 8-hour funding rate used when no series entry applies
-     *        (default 0)
+     * @param {number} [options.makerFee]        Fraction of notional. Overrides every instrument when given;
+     *        otherwise a spec's own maker commission, else 0.00015 for a legacy config
+     * @param {number} [options.takerFee]        Same for the taker fee (legacy default 0.00035)
+     * @param {Array<{time_ms: number, rate: number}>|Object} [options.fundingSeries]  8-hour funding rates; each
+     *        rate applies from its time_ms until the next entry. An object keyed by instrument name; a bare array
+     *        is accepted only with one instrument
+     * @param {number|Object} [options.fundingRate8h]  Constant 8-hour funding rate used when no series entry
+     *        applies (default 0). Same keying rule as fundingSeries
      * @param {number} [options.barMs]           Bar length in ms (default 60000)
-     * @param {number} [options.depositBTC]      Starting deposit in BTC (default 1)
+     * @param {number} [options.depositBTC]      Starting deposit in BTC (default 1 when a BTC-settled
+     *        instrument exists, else none)
+     * @param {Object} [options.deposits]        Starting deposits by settlement currency, e.g. `{ETH: 10}`
      * @param {number} [options.maxDeliveries]   Guard against an update loop in flushUpdates (default 10000)
      */
     constructor(options = {}) {
@@ -85,14 +118,14 @@ class SimBroker extends iDataConnector {
             throw new Error('SimBroker: instruments must be a non-empty array');
         }
         this._instruments = new Map();
-        for (const cfg of instruments) {
-            const merged = Object.assign({leverage: DEFAULT_INSTRUMENT.leverage}, cfg);
-            if (!merged.name || !(merged.tickSize > 0) || !(merged.contractSize > 0)) {
-                throw new Error('SimBroker: instrument config needs name, tickSize > 0 and contractSize > 0');
+        for (const raw of instruments) {
+            const cfg = normaliseInstrument(raw);
+            if (this._instruments.has(cfg.name)) {
+                throw new Error(`SimBroker: instrument ${cfg.name} is configured twice`);
             }
-            this._instruments.set(merged.name, Object.freeze(merged));
+            this._instruments.set(cfg.name, cfg);
         }
-        this._defaultInstrument = instruments[0].name;
+        this._defaultInstrument = this._instruments.keys().next().value;
 
         this.fillRule = options.fillRule || 'trade_through';
         if (!FILL_RULES.includes(this.fillRule)) {
@@ -108,11 +141,12 @@ class SimBroker extends iDataConnector {
         if (!RESTING_GAP_FILLS.includes(this.restingGapFill)) {
             throw new Error(`SimBroker: unknown restingGapFill ${this.restingGapFill}`);
         }
-        this.makerFee = options.makerFee !== undefined ? options.makerFee : 0.00015;
-        this.takerFee = options.takerFee !== undefined ? options.takerFee : 0.00035;
-        this.fundingRate8h = options.fundingRate8h !== undefined ? options.fundingRate8h : 0;
-        this.fundingSeries = (options.fundingSeries || []).slice().sort((a, b) => a.time_ms - b.time_ms);
-        this._fundingSeriesUsed = false;
+        // An explicit fee option overrides every instrument; otherwise a spec's own commission is used and the
+        // defaults apply only to legacy configs that carry none.
+        this.makerFee = options.makerFee !== undefined ? options.makerFee : DEFAULT_MAKER_FEE;
+        this.takerFee = options.takerFee !== undefined ? options.takerFee : DEFAULT_TAKER_FEE;
+        this._feeOverride = {maker: options.makerFee, taker: options.takerFee};
+        this._setupFunding(options);
         this.barMs = options.barMs !== undefined ? options.barMs : 60000;
         this.maxDeliveries = options.maxDeliveries !== undefined ? options.maxDeliveries : 10000;
 
@@ -128,14 +162,69 @@ class SimBroker extends iDataConnector {
         this._positionInstrument = this._defaultInstrument;
         this._clock = 0;                   // time of the last processed bar, ms
 
-        this._deposits = 0;
-        this._realized = 0;
-        this._fees = 0;
-        this._funding = 0;
+        this._accounts = new Map();        // settlement currency -> {deposits, realized, fees, funding}
+        for (const cfg of this._instruments.values()) {
+            if (!this._accounts.has(cfg.settlementCurrency)) {
+                this._accounts.set(cfg.settlementCurrency, {deposits: 0, realized: 0, fees: 0, funding: 0});
+            }
+        }
         this._ledger = [];
-        const deposit = options.depositBTC !== undefined ? options.depositBTC : 1;
-        if (deposit) {
-            this.deposit(deposit, null);
+        this._setupDeposits(options);
+    }
+
+    /** Funding inputs, per instrument. A bare array or number is accepted only with a single instrument. */
+    _setupFunding(options) {
+        const names = Array.from(this._instruments.keys());
+        const perInstrument = (value, what) => {
+            const isMap = value !== undefined && value !== null && typeof value === 'object' && !Array.isArray(value);
+            if (isMap) {
+                for (const k of Object.keys(value)) {
+                    if (!this._instruments.has(k)) {
+                        throw new Error(`SimBroker: ${what} names unknown instrument ${k}`);
+                    }
+                }
+                return value;
+            }
+            if (value === undefined) {
+                return {};
+            }
+            if (names.length > 1) {
+                throw new Error(`SimBroker: ${what} must be an object keyed by instrument name when more than ` +
+                    'one instrument is configured');
+            }
+            return {[names[0]]: value};
+        };
+        const series = perInstrument(options.fundingSeries, 'fundingSeries');
+        const rates = perInstrument(options.fundingRate8h, 'fundingRate8h');
+        this._funding = new Map();
+        this._fundingUsed = new Set();
+        for (const name of names) {
+            this._funding.set(name, {
+                rate8h: rates[name] !== undefined ? rates[name] : 0,
+                series: (series[name] || []).slice().sort((a, b) => a.time_ms - b.time_ms),
+            });
+        }
+        // Single-instrument views, as before
+        const first = this._funding.get(names[0]);
+        this.fundingRate8h = first.rate8h;
+        this.fundingSeries = first.series;
+    }
+
+    _setupDeposits(options) {
+        const deposits = Object.assign({}, options.deposits);
+        if (options.depositBTC !== undefined && deposits.BTC !== undefined) {
+            throw new Error('SimBroker: give the BTC deposit as depositBTC or deposits.BTC, not both');
+        }
+        if (options.depositBTC !== undefined) {
+            deposits.BTC = options.depositBTC;
+        } else if (deposits.BTC === undefined && this._accounts.has('BTC')) {
+            deposits.BTC = 1;
+        }
+        const currencies = Object.keys(deposits).sort().sort((a, b) => (b === 'BTC') - (a === 'BTC'));
+        for (const currency of currencies) {
+            if (deposits[currency]) {
+                this.deposit(deposits[currency], null, currency);
+            }
         }
     }
 
@@ -152,7 +241,8 @@ class SimBroker extends iDataConnector {
         const map = new Map();
         for (const cfg of this._instruments.values()) {
             map.set(cfg.name, {
-                volume: 0, open_interest: 0, tick_size: cfg.tickSize, contract_size: cfg.contractSize
+                volume: 0, open_interest: 0, tick_size: cfg.tickSize, contract_size: cfg.contractSize,
+                settlement_currency: cfg.settlementCurrency, inverse: cfg.inverse
             });
         }
         return map;
@@ -179,13 +269,9 @@ class SimBroker extends iDataConnector {
 
     // ---------------------------------------------------------------- interface: account
 
-    /** Equity including unrealised P&L at the last bar close, in BTC. */
+    /** BTC equity including unrealised P&L at the last bar close. Other currencies are not included. */
     getAccountTotalBTC() {
-        let unrealized = 0;
-        for (const name of this._instruments.keys()) {
-            unrealized += this.getUnrealizedPnlBTC(name);
-        }
-        return this.getEquityBTC() + unrealized;
+        return this._accounts.has('BTC') ? this.getAccountTotal('BTC') : 0;
     }
 
     /**
@@ -204,8 +290,10 @@ class SimBroker extends iDataConnector {
             size: p.size,
             average_price: p.size === 0 ? 0 : p.avgPrice,
             direction: p.size > 0 ? 'buy' : (p.size < 0 ? 'sell' : 'zero'),
-            floating_profit_loss: this.getUnrealizedPnlBTC(instrument),
+            floating_profit_loss: this.getUnrealizedPnl(instrument),
             leverage: cfg.leverage,
+            settlement_currency: cfg.settlementCurrency,
+            inverse: cfg.inverse,
         };
     }
 
@@ -402,31 +490,103 @@ class SimBroker extends iDataConnector {
 
     // ---------------------------------------------------------------- account read-outs
 
-    /** Deposits + realised P&L - fees + funding, in BTC. */
+    /** Deposits + realised P&L - fees + funding, in BTC (0 when no instrument settles in BTC). */
     getEquityBTC() {
-        return this._deposits + this._realized - this._fees + this._funding;
+        return this._accounts.has('BTC') ? this.getEquity('BTC') : 0;
     }
 
-    /** Unrealised P&L of the instrument's position at the last bar close, in BTC. */
-    getUnrealizedPnlBTC(instrument = this._defaultInstrument) {
+    /** Deposits + realised P&L - fees + funding of one settlement currency's account. */
+    getEquity(currency) {
+        const a = this._account(currency);
+        return a.deposits + a.realized - a.fees + a.funding;
+    }
+
+    /** Equity plus the unrealised P&L of every instrument settled in the currency, at the last bar close. */
+    getAccountTotal(currency) {
+        let unrealized = 0;
+        for (const cfg of this._instruments.values()) {
+            if (cfg.settlementCurrency === currency) {
+                unrealized += this.getUnrealizedPnl(cfg.name);
+            }
+        }
+        return this.getEquity(currency) + unrealized;
+    }
+
+    /**
+     * Unrealised P&L of the instrument's position at the last bar close, in the instrument's settlement
+     * currency (getPositionFor().settlement_currency). Reported separately and not included in equity.
+     */
+    getUnrealizedPnl(instrument = this._defaultInstrument) {
+        const cfg = this._instrument(instrument);
         const p = this._position(instrument);
         const mark = this._marks.get(instrument);
         if (p.size === 0 || !mark) {
             return 0;
         }
-        return p.size * (1 / p.avgPrice - 1 / mark);
+        return this._pnl(cfg, p.size, p.avgPrice, mark);
     }
 
+    /**
+     * Unrealised P&L in BTC. Throws for an instrument that does not settle in BTC, so a figure in another
+     * currency is never read as BTC; use getUnrealizedPnl for those.
+     */
+    getUnrealizedPnlBTC(instrument = this._defaultInstrument) {
+        const cfg = this._instrument(instrument);
+        if (cfg.settlementCurrency !== 'BTC') {
+            throw new Error(`SimBroker: ${instrument} settles in ${cfg.settlementCurrency}, not BTC; ` +
+                'use getUnrealizedPnl');
+        }
+        return this.getUnrealizedPnl(instrument);
+    }
+
+    /**
+     * Equity and total in USD at supplied USD prices per settlement currency, e.g. `{BTC: 60000, ETH: 3000,
+     * USDC: 1}`. Every currency with an account needs a finite price > 0: nothing is assumed, not even USDC.
+     * @returns {{equity_usd: number, total_usd: number, prices: Object}}
+     */
+    getUsdView(prices) {
+        let equity = 0;
+        let total = 0;
+        for (const currency of this._accounts.keys()) {
+            const price = prices && prices[currency];
+            if (typeof price !== 'number' || !Number.isFinite(price) || !(price > 0)) {
+                throw new Error(`SimBroker: getUsdView needs a USD price > 0 for ${currency}`);
+            }
+            equity += this.getEquity(currency) * price;
+            total += this.getAccountTotal(currency) * price;
+        }
+        return {equity_usd: equity, total_usd: total, prices: Object.assign({}, prices)};
+    }
+
+    /**
+     * The `*_btc` fields describe the BTC account (zero when there is none) and keep their old meaning.
+     * `accounts` has one entry per settlement currency.
+     */
     getAccount() {
+        const accounts = {};
+        for (const [currency, a] of this._accounts.entries()) {
+            accounts[currency] = {
+                deposits: a.deposits, realized_pnl: a.realized, fees: a.fees, funding: a.funding,
+                equity: this.getEquity(currency), total: this.getAccountTotal(currency),
+            };
+        }
+        const btc = this._accounts.get('BTC') || {deposits: 0, realized: 0, fees: 0, funding: 0};
+        const modelled = {};
+        for (const name of this._instruments.keys()) {
+            modelled[name] = this._fundingUsed.has(name) || this._funding.get(name).rate8h !== 0;
+        }
         return {
-            deposits_btc: this._deposits,
-            realized_pnl_btc: this._realized,
-            fees_btc: this._fees,
-            funding_btc: this._funding,
-            // false when no funding series entry ever applied and the constant rate is 0: funding not modelled
-            funding_modelled: this._fundingSeriesUsed || this.fundingRate8h !== 0,
+            deposits_btc: btc.deposits,
+            realized_pnl_btc: btc.realized,
+            fees_btc: btc.fees,
+            funding_btc: btc.funding,
+            // false when no funding series entry ever applied and the constant rate is 0: funding not modelled.
+            // With several instruments this is true only when every one of them has funding modelled.
+            funding_modelled: Object.keys(modelled).every(k => modelled[k]),
+            funding_modelled_by_instrument: modelled,
             equity_btc: this.getEquityBTC(),
             total_btc: this.getAccountTotalBTC(),
+            accounts: accounts,
         };
     }
 
@@ -435,10 +595,16 @@ class SimBroker extends iDataConnector {
         return this._ledger.map(e => Object.assign({}, e));
     }
 
-    deposit(amountBTC, time = this._clock) {
-        this._deposits += amountBTC;
-        this._record({type: 'deposit', time: time, label: null, price: null, amount: amountBTC, fee: 0},
-            this._defaultInstrument);
+    /** Add (or, negative, remove) funds in a settlement currency that at least one instrument uses. */
+    deposit(amount, time = this._clock, currency = 'BTC') {
+        if (typeof amount !== 'number' || !Number.isFinite(amount)) {
+            throw new Error(`SimBroker: deposit amount must be a finite number, got ${amount}`);
+        }
+        const account = this._account(currency);
+        account.deposits += amount;
+        const home = Array.from(this._instruments.values()).find(c => c.settlementCurrency === currency);
+        this._record({type: 'deposit', time: time, label: null, price: null, amount: amount, fee: 0},
+            home.name, currency);
     }
 
     // ---------------------------------------------------------------- internals: fills
@@ -610,9 +776,10 @@ class SimBroker extends iDataConnector {
         if (Math.abs(this._position(instrument).size) > sizeBefore) {
             this._openedThisBar.add(instrument);
         }
-        const rate = ev.liquidity === 'maker' ? this.makerFee : this.takerFee;
-        const fee = rate * amount / ev.price;
-        this._realized += realized;
+        const cfg = this._instrument(instrument);
+        const account = this._account(cfg.settlementCurrency);
+        const fee = this._fee(cfg, ev.liquidity, amount, ev.price);
+        account.realized += realized;
 
         o.filled_amount = amount;
         o.average_price = ev.price;
@@ -626,13 +793,14 @@ class SimBroker extends iDataConnector {
         this._record({
             type: 'fill', time: bar.time, label: o.label, order_id: o.order_id, direction: o.direction,
             price: ev.price, amount: amount, liquidity: ev.liquidity, fee: fee, realized_pnl: realized
-        }, instrument);
-        this._fees += fee;
+        }, instrument, cfg.settlementCurrency);
+        account.fees += fee;
         this._record({
             type: 'fee', time: bar.time, label: o.label, order_id: o.order_id, price: ev.price, amount: amount,
             liquidity: ev.liquidity, fee: fee
-        }, instrument);
-        fill.equity = this.getEquityBTC();
+        }, instrument, cfg.settlementCurrency);
+        fill.equity = this.getEquity(cfg.settlementCurrency);
+        fill.currency = cfg.settlementCurrency;
 
         if (!o.reduce_only) {
             this._entryFills.get(instrument).set(splitLabel(o.label).uid, {pos: ev.pos});
@@ -672,21 +840,49 @@ class SimBroker extends iDataConnector {
     }
 
     /**
+     * P&L of a signed position `size` (positive long) from `entry` to `exit`, in the settlement currency.
+     * Inverse: size_usd * (1/entry - 1/exit). Linear: size_base * (exit - entry).
+     */
+    _pnl(cfg, size, entry, exit) {
+        return cfg.inverse ? size * (1 / entry - 1 / exit) : size * (exit - entry);
+    }
+
+    /**
+     * Trading fee in the settlement currency. Inverse: rate * amount_usd / price (a fraction of the underlying).
+     * Linear: rate * amount_base * price (a fraction of the notional in the quote currency).
+     */
+    _fee(cfg, liquidity, amount, price) {
+        const maker = this._feeOverride.maker !== undefined ? this._feeOverride.maker :
+            (cfg.makerFee !== undefined ? cfg.makerFee : DEFAULT_MAKER_FEE);
+        const taker = this._feeOverride.taker !== undefined ? this._feeOverride.taker :
+            (cfg.takerFee !== undefined ? cfg.takerFee : DEFAULT_TAKER_FEE);
+        const rate = liquidity === 'maker' ? maker : taker;
+        return cfg.inverse ? rate * amount / price : rate * amount * price;
+    }
+
+    /**
      * Apply a fill to the net position. Average entry for an inverse contract is the harmonic mean of the
-     * fill prices weighted by USD amount. Returns the realised P&L in BTC.
+     * fill prices weighted by USD amount; for a linear contract it is the arithmetic mean weighted by base
+     * amount. Returns the realised P&L in the instrument's settlement currency.
      */
     _applyToPosition(instrument, direction, amount, price) {
+        const cfg = this._instrument(instrument);
         const p = this._position(instrument);
         const q = direction === 'buy' ? amount : -amount;
         if (p.size === 0 || Math.sign(p.size) === Math.sign(q)) {
             const abs = Math.abs(p.size);
-            p.avgPrice = abs === 0 ? price : (abs + amount) / (abs / p.avgPrice + amount / price);
+            if (abs === 0) {
+                p.avgPrice = price;
+            } else if (cfg.inverse) {
+                p.avgPrice = (abs + amount) / (abs / p.avgPrice + amount / price);
+            } else {
+                p.avgPrice = (abs * p.avgPrice + amount * price) / (abs + amount);
+            }
             p.size += q;
             return 0;
         }
         const closing = Math.min(amount, Math.abs(p.size));
-        // Long: amount * (1/entry - 1/exit). Short: the negative.
-        const realized = Math.sign(p.size) * closing * (1 / p.avgPrice - 1 / price);
+        const realized = this._pnl(cfg, Math.sign(p.size) * closing, p.avgPrice, price);
         const rest = amount - closing;
         p.size += q;
         if (Math.abs(p.size) < EPS) {
@@ -721,9 +917,10 @@ class SimBroker extends iDataConnector {
         return fills;
     }
 
-    /** Rate of the last series entry at or before `time` (binary search), else the constant rate. */
-    _fundingRateAt(time) {
-        const s = this.fundingSeries;
+    /** Rate of the instrument's last series entry at or before `time` (binary search), else its constant rate. */
+    _fundingRateAt(time, instrument = this._defaultInstrument) {
+        const f = this._funding.get(instrument);
+        const s = f.series;
         let lo = 0;
         let hi = s.length - 1;
         let found = -1;
@@ -737,38 +934,51 @@ class SimBroker extends iDataConnector {
             }
         }
         if (found >= 0) {
-            this._fundingSeriesUsed = true;
+            this._fundingUsed.add(instrument);
             return s[found].rate;
         }
-        return this.fundingRate8h;
+        return f.rate8h;
     }
 
     /**
-     * Funding over this bar on the position held at its open, valued at the open:
-     * received_btc = -sign(size) * rate_8h * (|size_usd| / open) * (barMs / 8h). A positive rate means
-     * longs pay shorts.
+     * Funding over this bar on the position held at its open, valued at the open, in the settlement currency.
+     * Inverse: received = -sign(size) * rate_8h * (|size_usd| / open) * (barMs / 8h).
+     * Linear:  received = -sign(size) * rate_8h * (|size_base| * open) * (barMs / 8h).
+     * A positive rate means longs pay shorts.
      */
     _applyFunding(bar, instrument) {
-        const rate = this._fundingRateAt(bar.time);
+        const cfg = this._instrument(instrument);
+        const rate = this._fundingRateAt(bar.time, instrument);
         const p = this._position(instrument);
         if (p.size === 0 || rate === 0) {
             return;
         }
-        const payment = -Math.sign(p.size) * rate * (Math.abs(p.size) / bar.open) * (this.barMs / EIGHT_HOURS_MS);
-        this._funding += payment;
+        const value = cfg.inverse ? Math.abs(p.size) / bar.open : Math.abs(p.size) * bar.open;
+        const payment = -Math.sign(p.size) * rate * value * (this.barMs / EIGHT_HOURS_MS);
+        this._account(cfg.settlementCurrency).funding += payment;
         this._record({
             type: 'funding', time: bar.time, label: null, price: bar.open, amount: payment, fee: 0, rate_8h: rate
-        }, instrument);
+        }, instrument, cfg.settlementCurrency);
     }
 
     // ---------------------------------------------------------------- internals: helpers
 
-    _record(entry, instrument) {
+    /** `entry.equity` is the equity of `currency`'s account after the entry; `entry.currency` names it. */
+    _record(entry, instrument, currency) {
         const p = this._position(instrument);
         entry.instrument = instrument;
+        entry.currency = currency;
         entry.position = p.size;
-        entry.equity = this.getEquityBTC();
+        entry.equity = this.getEquity(currency);
         this._ledger.push(entry);
+    }
+
+    _account(currency) {
+        const a = this._accounts.get(currency);
+        if (!a) {
+            throw new Error(`SimBroker: no instrument settles in ${currency}`);
+        }
+        return a;
     }
 
     _instrument(name) {

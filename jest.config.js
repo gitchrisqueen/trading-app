@@ -110,6 +110,13 @@ module.exports = {
             "functions": 99,
             "lines": 98
         },
+        // Measured 100 / 97.77 / 100 / 100.
+        "**/src/backtest/instruments.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
     },
 
     // A path to a custom dependency extractor
