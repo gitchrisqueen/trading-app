@@ -22,8 +22,8 @@ security, and every reviewer failed the repo. In summary:
   freshness and trend. Treat the diagram rulebook as the source, not this file.
 - **CI was red on `master` and is fixed.** Jest crashed at `src/deribit.js:1` on Node 22 (run
   46972250732 shows this on a PR with no code change). PR #76 (T01) merged on 2026-12-02 and fixed
-  it. Coverage thresholds, the `Dockerfile` and the other T01 items below are still to be checked
-  against that merge.
+  it. That PR changed `jest.config.js`, the `Dockerfile` and the workflows, so the CI and `Dockerfile`
+  items below describe `3e9c23a`, before it.
 - **The TD Ameritrade path is dead.** TD Ameritrade's API was shut down in 2024 after the
   Schwab migration.
 
@@ -76,7 +76,7 @@ security, and every reviewer failed the repo. In summary:
 
 | Area | Defect | Where |
 |---|---|---|
-| **Live safety** | Stop, target and entry are sent together. Stop and target are not `reduce_only`, so a target that fills before the entry opens an opposite position. | `src/tradinglogic.js:1446-1448`, `src/deribit.js:566` |
+| **Live safety** | Stop, target and entry are sent together. Stop and target are not `reduce_only`, so a target that fills before the entry opens an opposite position. | `src/tradinglogic.js:1446-1448`, `src/deribit.js:566-571` (a comment there records the choice not to set `reduce_only`) |
 | Order result | `placeBracketOrder` always returns true, so a failed bracket is dropped from the queue | `src/tradinglogic.js:1455-1462` |
 | Zone updates | `currentBaseMapKeys.pop` has no `()`, so no new zones are found after init | `src/tradinglogic.js:608` |
 | Memory | `removeFirstBarFromMap` deletes from the wrong map, so bars are never evicted | `src/tradinglogic.js:722-727` |
@@ -90,8 +90,8 @@ security, and every reviewer failed the repo. In summary:
 | Odds enhancers | Scored on the opposing zone, not the entry zone | `src/tradinglogic.js:1056` |
 | Trade management | Neither preset plan exists. The stop steps by 1R. Undocumented rule: any position in profit is closed when no orders remain | `src/tradinglogic.js:1690-1750`, `1560-1568` |
 | Instruments | Zones come from BTC-PERPETUAL but orders go to the dated future | `src/tradinglogic.js:208-210` |
-| Concurrency | Order updates and bar callbacks run `handleOpenOrders` at the same time | `src/tradinglogic.js:1813` |
-| Run path | `CMD ["npm start"]` is not valid exec form, and the image has no build step | `Dockerfile:18` |
+| Concurrency | Order updates (`handleOrderUpdates`, which calls `handleOpenOrders`) and bar callbacks (which also call `handleOpenOrders`) can run at the same time | `src/tradinglogic.js:219, 260, 1547, 1813-1815` |
+| Run path | At `3e9c23a`, `CMD ["npm start"]` is not valid exec form, and the image has no build step. Fixed by PR #76 (`CMD ["npm","start"]`, `npm run build`) | `Dockerfile:18` at `3e9c23a` |
 | Tests | Nothing tests `src/tradinglogic.js` | `__tests__/` |
 
 ## 5. Best-guess fills for the gaps
@@ -117,7 +117,8 @@ Core Strategy (Sam Seiden). That attribution is confirmed by secondary sources o
 
 Evidence of edge for this family is weak. No peer-reviewed study of supply/demand zones was found.
 Osler (2000, FRBNY Economic Policy Review) found published support/resistance levels in FX held
-60.8% of the time against 56.2% for random levels: a small effect. The backtest therefore has to
+60.8% of the time against 56.2% for random levels: a small effect (figures not re-checked against
+the paper for this plan; confirm before citing elsewhere). The backtest therefore has to
 beat a random-entry baseline, not just show a profit.
 
 ## 6. Backtest design
@@ -125,21 +126,25 @@ beat a random-entry baseline, not just show a profit.
 **Data (free):**
 
 - Deribit `public/get_tradingview_chart_data` for BTC-PERPETUAL. No API key. History from
-  2018-08-14. 1-minute resolution, about 5,000 candles per call. There is no 4h resolution, so
-  build it from smaller bars.
+  2018-08-14 (start date and candles per call, about 5,000, are unconfirmed: T04 records the
+  actual API response). 1-minute resolution. There is no 4h resolution, so build it from smaller
+  bars.
 - `public/get_funding_rate_history` for funding.
 - Binance bulk klines (data.binance.vision) as a cross-check.
 
 **Costs (defaults, swept in sensitivity runs):**
 
-- Deribit perpetual fees: maker 0.015%, taker 0.035% (live instrument data, 2026-12-02).
-- Funding: from history (60-day mean about +0.0013% per 8h).
+- Deribit perpetual fees: assumed maker 0.015%, taker 0.035%. Unverified: T04 records the
+  instrument response and its date, and the harness uses that.
+- Funding: from history. An earlier estimate of a 60-day mean of about +0.0013% per 8h is
+  unverified until T04 records the history.
 - Stop slippage: 1 to 2 ticks of $0.50.
 
 **Harness.** It replays history through the real `TradingLogic`, not a reimplementation.
 
-- `HistoricalDataConnector` implements the full `iDataConnector` interface (16 methods) from
-  CSV bars.
+- `HistoricalDataConnector` implements the 16 connector methods that `TradingLogic` calls (counted at `3e9c23a`: `init`,
+  `isLoggedIn`, `getBars`, `subscribeBars`, `placeOrder`, `getOpenOrders`, and ten more) from
+  CSV bars. The `iDataConnector` file itself declares only `init()`.
 - An aggregator builds 15m/60m/1D bars from 1m and emits each bar only when it closes. Asking for
   a bar from the future throws, which guards against lookahead.
 - Run loop per base bar:
@@ -163,8 +168,8 @@ beat a random-entry baseline, not just show a profit.
 - Validation: anchored walk-forward with 12 months of training and 3 months of testing. A final
   holdout stays untouched until the go/no-go run. Record the number of parameter sets tried.
 - Engine refactor:
-  1. Inject a clock (replace `Date.now()` at `src/tradinglogic.js:24, 635, 640-642, 675-676` and
-     `src/utils.js:138`).
+  1. Inject a clock (replace `Date.now()` at `src/tradinglogic.js:24, 299-300, 320-321, 341-342, 361-362,
+     381-382, 635, 640-642, 675-676`, and `new Date()` at `src/utils.js:138`).
   2. Add one serial event queue.
   3. Extract a pure `StrategyEngine` plus a `TradeManager` that talks to a `Broker` interface.
      Deribit and `SimBroker` both implement it, so live and backtest run the same code.
@@ -189,11 +194,11 @@ it changes.
 
 | ID | Wave | Task | Depends on |
 |---|---|---|---|
-| T01 | 1 | CI green on Node 22 and fast: fix the Jest crash at `src/deribit.js:1`, set honest coverage thresholds, fix the `Dockerfile` CMD and build step. Runs only when needed: path filters for docs-only changes, but never on the security gate. Cancel superseded runs, a timeout on every job, a dependency cache, no redundant macOS job, Docker push only on `master` | none |
+| T01 | 1 | **Done in PR #76.** CI green on Node 22 and fast: fix the Jest crash at `src/deribit.js:1`, set honest coverage thresholds, fix the `Dockerfile` CMD and build step. Runs only when needed: path filters for docs-only changes, but never on the security gate. Cancel superseded runs, a timeout on every job, a dependency cache, no redundant macOS job, Docker push only on `master` | none |
 | T02 | 1 | **Bracket safety:** place stop and target only after the entry fills, both `reduce_only`; `placeBracketOrder` returns false on failure and keeps the order queued | none |
 | T03 | 1 | Remove the TD Ameritrade connector, package, UDF adapter, config variables and docs (D4) | none |
 | T04 | 1 | Deribit history fetcher: 1m BTC-PERPETUAL candles from 2018-08-14 plus funding history, to CSV in a gitignored data folder; resumable, with checksums | none |
-| T05 | 1 | Write all 16 connector methods into `src/interfaces/iDataConnector.js`, with a contract test for the Deribit connector and a fake connector | none |
+| T05 | 1 | Write the 16 connector methods `TradingLogic` calls into `src/interfaces/iDataConnector.js`, with a contract test for the Deribit connector and a fake connector | none |
 | T06 | 1 | Replace `wiki/TradingStrategyDoc_text_only.md` with a spec that matches the diagrams and lists every parameter from section 5 | none |
 | T07 | 2 | Characterisation tests for `TradingLogic` (zones, curve, trend, odds enhancers, `getTradeOrder`, sizing, order flow), recording current behavior, with failing tests for the doc rules | T01, T05 |
 | T08 | 2 | Bar aggregator (1m to 15m/60m/1D) with the lookahead guard | T04 |
@@ -215,7 +220,7 @@ it changes.
 | T24 | 5 | Risk limits: daily loss limit, max open positions, kill switch, explicit live-trading gate | T17 |
 | T25 | 5 | One instrument (BTC-PERPETUAL) and the D3 timeframe presets | T17 |
 | T26 | 6 | Walk-forward tuning and the go/no-go report (section 6) | T15, T16, T18-T25 |
-| T27 | 6 | 4+ weeks on Deribit testnet; live is the owner's call | T26 passes |
+| T27 | 6 | 4+ weeks on Deribit testnet; live is the owner's call | T26 passes, T24 merged |
 
 Elapsed time is set by the waves, not by the sum of hours: each wave takes as long as its slowest
 task plus review and merge. Wave 5 tasks all touch the engine, so they start only after T17 splits
