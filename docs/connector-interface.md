@@ -3,6 +3,8 @@
 `src/interfaces/iDataConnector.js` is the base class every connector extends. `TradingLogic`
 (`src/tradinglogic.js`) reaches its connector only through `this._DataConnector`. The live
 implementation is `Deribit` (`src/deribit.js`). The in-memory fake is `__mocks__/fakeDataConnector.js`.
+The backtest broker `src/backtest/simbroker.js` implements the order and account side (every method
+except `getBars` and `subscribeBars`); see `docs/backtest-simbroker.md`.
 
 Base methods throw `<Class>.<method>() not implemented`. `iDataConnector.METHOD_NAMES` lists the
 methods; `__tests__/iDataConnector.contract.unit.test.js` checks that `Deribit` and the fake override
