@@ -27,6 +27,7 @@ module.exports = {
     collectCoverageFrom: [
         "**/src/*.{js,jsx}",
         "**/src/metrics/**/*.{js,jsx}",
+        "**/src/backtest/*.js",
         "**/src/backtest/holdout.js",
         "!**/node_modules/**",
         "!**/lib/**",
@@ -77,6 +78,18 @@ module.exports = {
             "branches": 95,
             "functions": 98,
             "lines": 98
+        },
+        "**/src/backtest/aggregator.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/barstore.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
         },
         "**/src/backtest/holdout.js": {
             "statements": 98,
