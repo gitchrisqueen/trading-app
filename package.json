@@ -22,6 +22,7 @@
     "testdebug2": "node --experimental-vm-modules --unhandled-rejections=strict --trace-warnings --expose-gc node_modules/.bin/jest --no-cache --detectOpenHandles --runInBand --debug --verbose",
     "testunitdebug": "node --experimental-vm-modules --unhandled-rejections=strict --trace-warnings --expose-gc node_modules/.bin/jest --no-cache --detectOpenHandles --runInBand --debug unit",
     "testintdebug": "node --experimental-vm-modules --unhandled-rejections=strict --trace-warnings --expose-gc node_modules/.bin/jest --no-cache --detectOpenHandles --runInBand --debug int",
+    "fetch:deribit": "node scripts/data/fetch-deribit-history.js",
     "killall": "killall -v -9 node && killall -v -9 jest",
     "startdebug": "node --watch -r dotenv/config --trace-warnings --expose-gc --max_old_space_size=4096 ./src/app.js $npm_package_config_logicType",
     "startlocal": "node --watch -r dotenv/config --max_old_space_size=4096 ./src/app.js $npm_package_config_logicType",

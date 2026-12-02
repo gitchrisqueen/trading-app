@@ -86,3 +86,6 @@ jest/
 
 # Temporary files or directories
 temp/
+
+# Downloaded historical market data (see docs/data.md)
+/data/
