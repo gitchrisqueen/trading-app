@@ -18,7 +18,7 @@ Line numbers are for `src/tradinglogic.js` and are correct for this commit.
 | `setupPositionSubscriptions` | `instrument: string` | `Promise<void>` | tradinglogic.js:213 |
 | `subscribeOrderUpdates` | `instrument: string, onCallback(orders: Array)` | `Promise<void>` | tradinglogic.js:218 |
 | `subscribeBars` | `instrument: string, timeframe: string, onCallback(update: BarUpdate)` | `Promise<void>` | tradinglogic.js:236 |
-| `getBars` | `instrument: string, start: ms, stop: ms, resolution: string` | `Promise<Bar[]>` | tradinglogic.js:696 |
+| `getBars` | `instrument: string, start: ms, stop: ms, resolution: string` | `Promise<Bar[]>` (`Deribit` does not meet this yet: see Known gap below) | tradinglogic.js:696 |
 | `getCurrentPriceStored` | `instrument: string` | `number`, 0 if none (sync) | tradinglogic.js:513 |
 | `isLoggedIn` | none | `boolean` (sync) | tradinglogic.js:1484 |
 | `getAccountTotalBTC` | none | `number` (sync) | tradinglogic.js:1485 |
@@ -31,8 +31,8 @@ Line numbers are for `src/tradinglogic.js` and are correct for this commit.
 
 ## Shapes
 
-- `Bar`: `{time (ms), open, high, low, close}`. `getBars` must resolve an array, oldest first, empty on no data. The caller loops it with `for (const bar of bars)` (tradinglogic.js:696).
-- `BarUpdate` (subscription payload): `{status?, tick (ms), open, high, low, close}`. `status === 'no_data'` is ignored (tradinglogic.js:735).
+- `Bar`: `{time (ms), open, high, low, close}`. `getBars` must resolve an array, oldest first, empty on no data. The caller loops it with `for (const bar of bars)` (tradinglogic.js:699).
+- `BarUpdate` (subscription payload): `{status?, tick (ms), open, high, low, close}`. `status === 'no_data'` is ignored (tradinglogic.js:737).
 - `OpenOrder`: fields read by the logic are `label` (`<bracketUid>|<stop|target|entry>`), `order_id`, `direction`, `amount`, `stop_price`.
 - `placeOrder` label is `<uid>|<index>`; the part after the last `|` is the order role. `orderType` is a value from `getOrderTypes()`.
 - Order and bar callbacks may be async. The order-update payload is not read: the logic re-reads open orders.
@@ -43,4 +43,4 @@ These exist on `Deribit` but `TradingLogic` never calls them through `_DataConne
 
 ## Known gap in `Deribit`
 
-`Deribit.getBars` (deribit.js:185) builds the bars array inside a `.then(...)` chain on the API promise, then ends with `return chart_data;` (deribit.js:248), the raw API promise. It resolves to the raw API response (`{result: ...}`), not `Bar[]`, and the `.catch` fallback to `[]` is discarded. The caller's `for (const bar of bars)` (tradinglogic.js:696) therefore does not get the array the interface requires. This PR documents the gap and does not fix it; issue #81 tracks the fix. Until then the fake connector, not `Deribit`, matches the `Bar[]` contract for `getBars`.
+`Deribit.getBars` (deribit.js:185) builds the bars array inside a `.then(...)` chain on the API promise, then ends with `return chart_data;` (deribit.js:248), the raw API promise. It resolves to the raw API response (`{result: ...}`), not `Bar[]`, and the `.catch` fallback to `[]` is discarded. The caller's `for (const bar of bars)` (tradinglogic.js:699) therefore does not get the array the interface requires. This PR documents the gap and does not fix it; issue #81 tracks the fix. Until then the fake connector, not `Deribit`, matches the `Bar[]` contract for `getBars`.
