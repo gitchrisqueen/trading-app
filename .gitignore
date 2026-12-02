@@ -89,3 +89,6 @@ temp/
 
 # Downloaded historical market data (see docs/data.md)
 /data/
+
+# Docker Hub auth used by shell_scripts/start_tradingapp.sh (local only, never commit)
+aws_docker_config.json
