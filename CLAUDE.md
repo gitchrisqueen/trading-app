@@ -51,5 +51,9 @@ npm run testintdebug      # integration tests only (*.int.test.js)
 - Unit tests are `__tests__/<module>.unit.test.js`; integration tests are `*.int.test.js`.
 - Exchange-specific code lives in its own module (`src/deribit.js`, `src/tdameritrade.js`) behind
   the data-connector interface in `src/interfaces/`; UDF adapters live under `src/udf/<exchange>/`.
-- The CI workflow (`.github/workflows/tradingapp_workflow.yml`) targets Node 14 and v1/v2
-  GitHub Actions; treat it as legacy and check it before relying on CI results.
+- CI: `.github/workflows/tradingapp_workflow.yml` runs `npm ci`, `npm run build` and `npm test` on Node 22
+  and uploads coverage to Codecov. It skips docs-only changes (`*.md`, `docs/**`, `wiki/**`).
+  `.github/workflows/docker.yml` builds the image when `Dockerfile`, `src/**`, `package*.json` or root
+  `*.js` change, and pushes it only from `master` or a `v*` tag. Both cancel superseded PR runs.
+- Jest mocks chalk (ESM-only) in `__mocks__/chalk.js`. Integration tests (`*.int.test.js`) skip unless
+  `DERIBIT_TEST_KEY` and `DERIBIT_TEST_SECRET` are set. Coverage floors are per file in `jest.config.js`.
