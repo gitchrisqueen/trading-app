@@ -167,9 +167,9 @@ describe(`Get Functions Test`, () => {
             // TODO: A time where stop less than start ???
         ])(`getBars(%s,%i,%i,%s)`, (inst, start, stop, resolution) => {
             let orders;
-            test(`expects to call _deribitApi.get_tradingview_chart_data(${inst},${start},${stop},${resolution},)`, () => {
+            test(`expects to call _deribitApi.get_tradingview_chart_data(${inst},${start},${stop},${resolution},)`, async () => {
                 // Act
-                dbit.getBars(inst, start, stop, resolution);
+                await dbit.getBars(inst, start, stop, resolution);
                 // Assert
                 expect(mc.get_tradingview_chart_data).toHaveBeenCalledWith(inst, start, stop, resolution);
             });
