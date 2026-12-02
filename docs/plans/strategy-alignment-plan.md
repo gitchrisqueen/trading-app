@@ -219,7 +219,7 @@ Elapsed time is set by the waves, not by the sum of hours: each wave takes as lo
 task plus review and merge. Wave 5 tasks all touch the engine, so they start only after T17 splits
 it into modules.
 
-## 9. Variants and evals (added 2026-12-02)
+## 8. Variants and evals (added 2026-12-02)
 
 A research pass looked for better versions of the strategy to test in parallel, and designed the
 evals that agents improve against. Its honest view: about a 10-15% chance that any zone variant
@@ -310,7 +310,7 @@ merge and escaped defects.
 Two more variant tasks belong to the DEX repo and are tracked there: a DEX time-series momentum
 benchmark and DEX regime gates.
 
-## 8. Related work
+## 9. Related work
 
 A crypto variant may run on DEX/DeFi markets in the `trading-strategy-ai-getting-started` repo
 (Trading Strategy framework). It is planned separately in that repo.
