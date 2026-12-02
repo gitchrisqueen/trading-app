@@ -38,7 +38,7 @@
 
 /**
  * @typedef {Object} Position
- * @property {number} size                  0 when flat
+ * @property {number|null} size             0 when flat, null when unknown (no successful read yet, or a failed read)
  * @property {number} floating_profit_loss
  * @property {number} leverage
  */
@@ -132,7 +132,8 @@ class iDataConnector {
      * Subscribe to order updates for the instrument.
      * @param {string} instrument
      * @param {function(Array<Object>): (void|Promise<void>)} onCallback  Called with an array of order
-     *        objects whenever an order changes. The logic ignores the payload and re-reads open orders.
+     *        objects whenever an order changes. The logic reads `label`, `order_state`, `filled_amount` and
+     *        `direction` of each order to arm and cancel bracket legs, then re-reads open orders.
      * @returns {Promise<void>}
      */
     async subscribeOrderUpdates(instrument, onCallback) {
@@ -201,7 +202,8 @@ class iDataConnector {
     /**
      * Open orders for the instrument.
      * @param {string} instrument
-     * @returns {Promise<{result: Array<OpenOrder>}>}  The logic reads `['result']`. Resolve `{result: []}` on none.
+     * @returns {Promise<{result: Array<OpenOrder>}|null>}  The logic reads `['result']`. Resolve `{result: []}` on
+     *          none, and null when the request failed: a failed fetch must never look like an empty book.
      */
     async getOpenOrders(instrument) {
         throw notImplemented(this, 'getOpenOrders');
@@ -214,6 +216,7 @@ class iDataConnector {
      * @param {number|string} orderSizeUSD
      * @param {number|string} price  Limit price, or trigger price for stop-market types
      * @param {string} [label]       `<bracketUid>|<index>`; the last `|` part is the order role. Default "tradingapp"
+     * @param {boolean} [reduceOnly] Send the order reduce_only. Protective stop and target legs always pass true.
      * @returns {Promise<void>}
      */
     async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp") {
@@ -223,7 +226,7 @@ class iDataConnector {
     /**
      * Cancel open orders carrying the label. Must not reject when nothing matches.
      * @param {string} label
-     * @returns {Promise<*>}  Result is only logged by the caller.
+     * @returns {Promise<*>}  Resolve false when the cancel failed; any other value counts as success.
      */
     async cancelByLabel(label) {
         throw notImplemented(this, 'cancelByLabel');
@@ -241,9 +244,9 @@ class iDataConnector {
     }
 
     /**
-     * Close the open position on the instrument at market. Must return a Promise (the caller chains `.catch`).
+     * Close the open position on the instrument at market. Must return a Promise.
      * @param {string} instrument
-     * @returns {Promise<*>}
+     * @returns {Promise<*>}  Resolve false when the close failed; any other value counts as accepted.
      */
     async closeOpenPosition(instrument) {
         throw notImplemented(this, 'closeOpenPosition');
