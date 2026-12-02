@@ -1,0 +1,6 @@
+# The Jest per-file coverage floors in jest.config.js are the gate, so the project-wide status is informational only.
+coverage:
+  status:
+    project:
+      default:
+        informational: true

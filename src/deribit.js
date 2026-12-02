@@ -192,7 +192,8 @@ class Deribit extends iDataConnector {
         await this.log(`Getting Bars From: ${startUTC} - To: ${stopUTC}`);
         // No await: the response is processed through the .then chain below, and awaiting first made `.then` throw.
         const chart_data = this._deribitApi.get_tradingview_chart_data(instrument, start, stop, resolution)
-        chart_data.then(response => {
+        // Return the processed chain, not the raw API promise, so callers get the bars array.
+        return chart_data.then(response => {
 
                 let bars = [];
 
@@ -246,7 +247,6 @@ class Deribit extends iDataConnector {
                 this.log(`Error Getting Bars from API.`, error);
                 return [];
             });
-        return chart_data;
     }
 
     /**

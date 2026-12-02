@@ -179,6 +179,52 @@ describe(`Get Functions Test`, () => {
 
         });
 
+        describe(`getBars() return value`, () => {
+            const args = ['test-Instrument1', 1234, 5678, '1'];
+
+            test(`status ok returns an array of bar objects`, async () => {
+                Connection.__chartDataResolveOnce({
+                    result: {
+                        status: 'ok',
+                        ticks: [1000, 2000],
+                        open: [1, 2],
+                        high: [3, 4],
+                        low: [0.5, 1.5],
+                        close: [2, 3],
+                        volume: [10, 20]
+                    }
+                });
+                const bars = await dbit.getBars(...args);
+                expect(bars).toEqual([
+                    {time: 1000, open: 1, high: 3, low: 0.5, close: 2},
+                    {time: 2000, open: 2, high: 4, low: 1.5, close: 3}
+                ]);
+            });
+
+            test(`status ok without open/high/low uses close for them`, async () => {
+                Connection.__chartDataResolveOnce({
+                    result: {status: 'ok', ticks: [1000], close: [2]}
+                });
+                const bars = await dbit.getBars(...args);
+                expect(bars).toEqual([{time: 1000, open: 2, high: 2, low: 2, close: 2}]);
+            });
+
+            test(`status no_data returns []`, async () => {
+                Connection.__chartDataResolveOnce({result: {status: 'no_data'}});
+                await expect(dbit.getBars(...args)).resolves.toEqual([]);
+            });
+
+            test(`a rejected promise returns []`, async () => {
+                Connection.__chartDataRejectOnce(new Error('boom'));
+                await expect(dbit.getBars(...args)).resolves.toEqual([]);
+            });
+
+            test(`a response with no result returns []`, async () => {
+                Connection.__chartDataResolveOnce({error: {message: 'bad request'}});
+                await expect(dbit.getBars(...args)).resolves.toEqual([]);
+            });
+        });
+
 
         describe(`Get Orders`, () => {
             let expected = {
