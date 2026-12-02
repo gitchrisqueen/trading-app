@@ -26,7 +26,8 @@ module.exports = {
     // An array of glob patterns indicating a set of files for which coverage information should be collected
     collectCoverageFrom: [
         "**/src/*.{js,jsx}",
-        "**/src/backtest/*.js",
+        "**/src/backtest/holdout.js",
+        "**/src/backtest/simbroker.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/vendor/**",
@@ -71,11 +72,17 @@ module.exports = {
             "functions": 95,
             "lines": 95
         },
+        "**/src/backtest/holdout.js": {
+            "statements": 98,
+            "branches": 94,
+            "functions": 100,
+            "lines": 98
+        },
         "**/src/deribit.js": {
-            "statements": 30,
-            "branches": 20,
-            "functions": 30,
-            "lines": 30
+            "statements": 61,
+            "branches": 66,
+            "functions": 52,
+            "lines": 61
         },
         "**/src/backtest/simbroker.js": {
             "statements": 98,
