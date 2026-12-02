@@ -66,7 +66,10 @@ function loadRounds(file) {
   return out;
 }
 
-function makeClient(token) {
+// `io.fetch` and `io.log` are injectable so tests can run the client without the network.
+function makeClient(token, io = {}) {
+  const fetchImpl = io.fetch || globalThis.fetch;
+  const warn = io.log || (() => {});
   const headers = {
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
@@ -76,7 +79,7 @@ function makeClient(token) {
 
   async function get(url) {
     if (!url.startsWith(`${API}/`)) throw new Error(`refusing to request a non-GitHub URL: ${url}`);
-    const res = await fetch(url, { method: 'GET', headers });
+    const res = await fetchImpl(url, { method: 'GET', headers });
     if (res.status === 403 || res.status === 429) {
       const remaining = res.headers.get('x-ratelimit-remaining');
       const reset = res.headers.get('x-ratelimit-reset');
@@ -98,7 +101,13 @@ function makeClient(token) {
   async function paginate(pathAndQuery, { pick = (x) => x, stop = () => false, maxPages = MAX_PAGES } = {}) {
     const items = [];
     let url = `${API}${pathAndQuery}`;
-    for (let page = 0; url && page < maxPages; page++) {
+    let page = 0;
+    while (url) {
+      if (page >= maxPages) {
+        warn(`warning: hit the page cap (${maxPages}) for ${pathAndQuery.split('?')[0]}; results are truncated`);
+        break;
+      }
+      page++;
       const res = await get(url);
       const batch = pick(await res.json());
       items.push(...batch);
@@ -171,38 +180,50 @@ async function collect(opts, client, log) {
   return rows;
 }
 
-async function main(argv, env) {
+// `io` may carry `fetch`, `stdout` and `stderr` writers for tests.
+async function main(argv, env, io = {}) {
+  const out = io.stdout || ((t) => process.stdout.write(t));
+  const err = io.stderr || ((t) => process.stderr.write(t));
   const opts = parseArgs(argv);
   if (opts.help) {
-    process.stdout.write(HELP);
+    out(HELP);
     return 0;
   }
   if (!FORMATS.includes(opts.format)) throw new Error(`--format must be one of ${FORMATS.join(', ')}`);
   opts.repo = opts.repo || defaultRepo();
-  if (!opts.repo || !/^[\w.-]+\/[\w.-]+$/.test(opts.repo)) throw new Error('--repo must look like owner/name');
+  const segments = (opts.repo || '').split('/');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(opts.repo || '') || segments.some((x) => /^\.+$/.test(x))) {
+    throw new Error('--repo must look like owner/name');
+  }
+  const fetchImpl = io.fetch || globalThis.fetch;
+  if (typeof fetchImpl !== 'function') throw new Error('Node 18 or later is required (built-in fetch)');
   const token = env.GITHUB_TOKEN || env.GH_TOKEN;
-  const log = (msg) => process.stderr.write(`${msg}\n`);
+  const log = (msg) => err(`${msg}\n`);
   if (!token) log('no GITHUB_TOKEN or GH_TOKEN set: unauthenticated requests are limited to 60 per hour');
 
-  const rows = await collect(opts, makeClient(token), log);
+  const rows = await collect(opts, makeClient(token, { fetch: fetchImpl, log }), log);
   const sorted = m.sortRows(rows);
   const summary = m.summarize(sorted);
-  let out;
-  if (opts.format === 'csv') out = m.toCsv(sorted);
-  else if (opts.format === 'json') out = m.toJson(sorted, summary);
-  else out = m.toMarkdown(sorted, summary);
-  process.stdout.write(out);
+  if (opts.format === 'csv') out(m.toCsv(sorted));
+  else if (opts.format === 'json') out(m.toJson(sorted, summary));
+  else out(m.toMarkdown(sorted, summary));
   return 0;
 }
 
-if (require.main === module) {
-  main(process.argv.slice(2), process.env).then(
-    (code) => process.exit(code),
-    (err) => {
-      process.stderr.write(`error: ${err.message}\n`);
-      process.exit(err instanceof RateLimitError ? 3 : 1);
-    }
-  );
+// Never throws: returns the exit code (0 ok, 1 error, 3 rate limited).
+async function run(argv, env, io = {}) {
+  try {
+    return await main(argv, env, io);
+  } catch (e) {
+    (io.stderr || ((t) => process.stderr.write(t)))(`error: ${e.message}\n`);
+    return e instanceof RateLimitError ? 3 : 1;
+  }
 }
 
-module.exports = { parseArgs, main };
+if (require.main === module) {
+  run(process.argv.slice(2), process.env).then((code) => {
+    process.exitCode = code;
+  });
+}
+
+module.exports = { parseArgs, main, run, makeClient, RateLimitError };

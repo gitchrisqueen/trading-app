@@ -276,9 +276,16 @@ describe('summarize and formatting', () => {
         expect(last).toContain('escaped defects 1 across 1 PRs');
     });
 
+    test('markdown neutralises HTML and code spans in untrusted cells', () => {
+        const md = m.toMarkdown([rowOf({ title: '<img src=x onerror=1> `x`' })]);
+        expect(md).toContain('&lt;img src=x onerror=1&gt; \\`x\\`');
+        expect(md).not.toContain('<img');
+    });
+
     test('markdown and summary line for empty input', () => {
         const md = m.toMarkdown([]);
         expect(md).toContain('(no merged PRs in range)');
+        expect(md.split('\n')[2]).toBe(`| (no merged PRs in range)${' |'.repeat(m.COLUMNS.length - 1)} |`);
         expect(md.trim().split('\n').pop()).toBe(
             'PRs: 0; median hours to merge n/a (n=0); median rework commits n/a (n=0); '
             + 'median lines changed n/a (n=0); median review rounds n/a (n=0); '

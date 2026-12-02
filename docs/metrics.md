@@ -27,7 +27,11 @@ npm run metrics:prs -- --format json --rounds-file rounds.json
 `GITHUB_TOKEN` or `GH_TOKEN` is optional for a public repo. Without one the API allows 60 requests per
 hour, and the script prints a note on stderr. Each merged PR costs at least four requests, so a larger range
 needs a token. When the limit is hit the script stops with exit code 3 and says when it resets.
-Progress notes and warnings go to stderr, the report goes to stdout.
+Progress notes and warnings go to stderr, the report goes to stdout. Exit codes: 0 done, 1 error, 3 rate
+limited. A rate-limit stop prints nothing partial, so rerun with a token or a later `--since`.
+
+Every list call is capped at 30 pages of 100 (the per-branch workflow-run lookup at 3 pages). If a cap is
+hit the script prints `warning: hit the page cap ...` on stderr and the report is incomplete for that call.
 
 Rows are ordered by merge time, then PR number, so two runs over the same data give the same output.
 
@@ -76,6 +80,12 @@ of the rate and counted next to it.
 - **Escaped defects** are attributed by a `#<n>` in the issue body. A defect filed without that
   reference is missed, and an issue naming two PRs counts once for each. Pull requests are never
   counted, even with a `bug` label. A reference to a PR that is not in the report is ignored.
+- **`--since` stops early.** The closed-PR list is read newest activity first and reading stops at the first
+  page where every PR was last updated before `--since`. A PR merged in range but untouched since sits
+  on an earlier page than that, so this is safe in practice, but it is a shortcut, not a guarantee.
+- **Not a service.** Nothing runs it on a schedule and it has no owner: whoever is revising how briefs are
+  written runs it by hand before and after the change. Node 18 or later is required (built-in `fetch`);
+  the script says so and exits 1 on older Node.
 - **Review rounds live outside the repo.** The script works without them. When given, the file is
   trusted as is, apart from a check that every key is a PR number and every value is a number.
 - **Per-PR figures describe the PR, not the author.** They are inputs for a brief-wording discussion.

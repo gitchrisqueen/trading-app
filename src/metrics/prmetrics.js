@@ -254,7 +254,14 @@ function toJson(rows, summary) {
   return `${JSON.stringify({ summary: summary || summarize(sorted), prs }, null, 2)}\n`;
 }
 
-const mdCell = (v) => cell(v).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
+// PR titles and brief tags are untrusted: neutralise table breaks, HTML and code spans.
+const mdCell = (v) => cell(v)
+  .replace(/\\/g, '\\\\')
+  .replace(/\|/g, '\\|')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/`/g, '\\`')
+  .replace(/[\r\n]+/g, ' ');
 
 function summaryLine(summary) {
   const med = (m, unit) => (m.n === 0 ? 'n/a (n=0)' : `${m.median}${unit} (n=${m.n})`);
@@ -278,7 +285,7 @@ function toMarkdown(rows, summary) {
   const sum = summary || summarize(sorted);
   const out = [`| ${COLUMNS.join(' | ')} |`, `| ${COLUMNS.map(() => '---').join(' | ')} |`];
   for (const r of sorted) out.push(`| ${COLUMNS.map((c) => mdCell(r[c])).join(' | ')} |`);
-  if (sorted.length === 0) out.push('| (no merged PRs in range) |');
+  if (sorted.length === 0) out.push(`| (no merged PRs in range)${' |'.repeat(COLUMNS.length - 1)} |`);
   return `${out.join('\n')}\n\n${summaryLine(sum)}\n`;
 }
 
