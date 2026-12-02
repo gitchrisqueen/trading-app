@@ -335,7 +335,56 @@ describe('several instruments in one run', () => {
         expect(both.getAccount().accounts.USDC).toEqual(solo.getAccount().accounts.USDC);
     });
 
-    test('each instrument uses its own fee rates; an explicit option overrides all', async () => {
+    test('fee options are keyed by instrument: a bare number throws with two instruments', async () => {
+        const two = {instruments: [ETH, SOL], deposits: {ETH: 10, USDC: 10000}, slippageTicks: 0};
+        expect(() => new SimBroker(Object.assign({takerFee: 0.002}, two)))
+            .toThrow(/takerFee must be an object keyed by instrument name/);
+        expect(() => new SimBroker(Object.assign({makerFee: 0.002}, two)))
+            .toThrow(/makerFee must be an object keyed by instrument name/);
+        expect(() => new SimBroker(Object.assign({takerFee: {'BTC-PERPETUAL': 0.1}}, two)))
+            .toThrow(/takerFee names unknown instrument BTC-PERPETUAL/);
+        expect(() => new SimBroker(Object.assign({takerFee: {[S]: 1.5}}, two))).toThrow(/fee for .* fraction/);
+        expect(() => new SimBroker(Object.assign({takerFee: {[S]: NaN}}, two))).toThrow(/fee for .* fraction/);
+
+        // A keyed override changes only the named instrument; the other keeps the fee from its spec
+        const b = new SimBroker(Object.assign({takerFee: {[S]: 0.002}}, two));
+        b.process(flat(0, 2000), E);
+        b.process(flat(0, 150), S);
+        await b.placeOrder(E, 'buy_market', 200, 0, 'e|entry');
+        await b.placeOrder(S, 'buy_market', 100, 0, 's|entry');
+        b.process(flat(1, 2000), E);
+        b.process(flat(1, 150), S);
+        expect(b.getAccount().accounts.ETH.fees).toBeCloseTo(0.000035, 12);   // spec taker 0.00035 * 200 / 2000
+        expect(b.getAccount().accounts.USDC.fees).toBeCloseTo(30, 9);         // 0.002 * 100 * 150
+    });
+
+    test('a legacy config cannot carry spec keys, and bad legacy numbers are refused', () => {
+        const legacy = {name: 'SOL_USDC-PERPETUAL', tickSize: 0.001, contractSize: 0.001};
+        expect(() => new SimBroker({instruments: [Object.assign({quoteCurrency: 'USDC'}, legacy)]}))
+            .toThrow(/legacy instrument config for SOL_USDC-PERPETUAL carries spec keys quoteCurrency/);
+        expect(() => new SimBroker({instruments: [Object.assign({takerFee: 0.1}, legacy)]}))
+            .toThrow(/carries spec keys takerFee/);
+        expect(() => new SimBroker({instruments: [Object.assign({}, legacy, {contractSize: Infinity})]}))
+            .toThrow(/tickSize > 0 and contractSize > 0/);
+        expect(() => new SimBroker({instruments: [{name: 7, tickSize: 1, contractSize: 1}]}))
+            .toThrow(/needs name/);
+        // A legacy config stays an inverse BTC-settled contract: that is its documented meaning
+        const b = new SimBroker({instruments: [legacy]});
+        expect(b.getPositionFor('SOL_USDC-PERPETUAL')).toMatchObject({settlement_currency: 'BTC', inverse: true});
+    });
+
+    test('a valid large amount and price on a fine grid are not rejected for float error', async () => {
+        const b = new SimBroker({instruments: [SOL], deposits: {USDC: 1}});
+        // 1,000,000 SOL on a 0.001 contract grid is 1e9 steps; 99999.999 on a 0.001 tick is about 1e8 steps
+        await expect(b.placeOrder(S, 'buy_limit', 1000000, 99999.999, 'a|entry')).resolves.toBeUndefined();
+        await expect(b.placeOrder(S, 'buy_limit', 1234567.891, 88888.777, 'a|entry')).resolves.toBeUndefined();
+        // 8774.103 / 0.001 is 8774103 plus 1.86e-9 of float error: an absolute 1e-9 tolerance refused it
+        await expect(b.placeOrder(S, 'buy_limit', 1, 8774.103, 'a|entry')).resolves.toBeUndefined();
+        await expect(b.placeOrder(S, 'buy_limit', 1000000.0005, 99999.999, 'a|entry')).rejects
+            .toThrow(/multiple of 0\.001/);
+    });
+
+    test('each instrument uses its own fee rates from its spec', async () => {
         const odd = validateSpec(Object.assign({}, SOL, {makerFee: 0, takerFee: 0.001}));
         const b = new SimBroker({instruments: [ETH, odd], deposits: {ETH: 10, USDC: 10000}, slippageTicks: 0});
         b.process(flat(0, 2000), E);
@@ -347,8 +396,8 @@ describe('several instruments in one run', () => {
         expect(b.getAccount().accounts.ETH.fees).toBeCloseTo(0.000035, 12);   // 0.00035 * 200 / 2000
         expect(b.getAccount().accounts.USDC.fees).toBeCloseTo(15, 9);         // 0.001 * 100 * 150
 
-        const o = new SimBroker({instruments: [ETH, odd], deposits: {ETH: 10, USDC: 10000}, slippageTicks: 0,
-            takerFee: 0.002});
+        // A bare number is fine with one instrument and overrides that instrument's spec fee
+        const o = new SimBroker({instruments: [odd], deposits: {USDC: 10000}, slippageTicks: 0, takerFee: 0.002});
         o.process(flat(0, 150), S);
         await o.placeOrder(S, 'buy_market', 100, 0, 's|entry');
         o.process(flat(1, 150), S);

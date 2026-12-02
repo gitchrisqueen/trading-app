@@ -51,7 +51,9 @@ whose high or low does not contain its open and close is rejected.
 | Stop-market | `buy_stop_market`, `sell_stop_market` | Price is the trigger price, also on the tick grid |
 | Market | `buy_market`, `sell_market` | Fills at the next bar's open |
 
-- Amounts are in USD and must be a positive multiple of the contract size. A bad amount, a price off
+- Amounts are in USD for an inverse contract and in base units (SOL for SOL_USDC-PERPETUAL) for a linear
+  one, and must be a positive multiple of the instrument's contract size (the `orderSizeUSD` parameter keeps
+  its name from the connector interface). A bad amount, a price off
   the tick grid, or an unknown type rejects the `placeOrder` promise, as an exchange error does for
   the live connector. Deribit rejects such prices too: errors 10043 `price_wrong_tick` and 10044
   `trigger_price_wrong_tick` on its error-codes page.
@@ -78,7 +80,8 @@ gets an `open` update with the new `amount`.
 
 ## Fill rules
 
-All prices below use the instrument's tick size (0.5 USD for BTC-PERPETUAL).
+All prices below use the instrument's tick size (0.5 USD for BTC-PERPETUAL; other instruments are in
+"Instruments and accounts").
 
 ### Limit orders
 
@@ -121,7 +124,8 @@ through to the high/low check above):
 
 Why: a stop becomes a market order when it triggers and takes liquidity at whatever price is there.
 When price gaps through the stop, the fill is near the gap price, not the stop. Two ticks of
-slippage is the top of the plan's 1 to 2 tick range.
+slippage is the top of the plan's 1 to 2 tick range. Slippage, `penetrateTicks` and the one-tick
+`trade_through` depth are tick counts, so the price distance differs per instrument (see "Known biases").
 
 ### Market orders
 
@@ -191,8 +195,10 @@ There is no partial fill and no volume limit.
 
 ## Account
 
-One net position per instrument, in USD (positive long, negative short). BTC-PERPETUAL is an inverse
-contract: one contract is 10 USD, and profit, loss, fees and funding are paid in BTC.
+One net position per instrument (positive long, negative short): USD for an inverse contract, base units
+for a linear one. BTC-PERPETUAL is an inverse contract: one contract is 10 USD, and profit, loss, fees and
+funding are paid in BTC. The BTC formulas and field names in this section are the inverse case; linear
+contracts, other settlement currencies and per-currency accounts are in "Instruments and accounts" below.
 
 - **Realised P&L** on closing `amount` USD: `pnl_btc = amount * (1/entry - 1/exit)` for a long and the
   negative for a short. Deribit's inverse-future P&L calculator gives the same result (short 3,850 USD
@@ -237,8 +243,9 @@ contract: one contract is 10 USD, and profit, loss, fees and funding are paid in
 
 ## Instruments and accounts
 
-Every property of an instrument comes from that instrument's own spec. The broker never carries a
-BTC-PERPETUAL default into another instrument: a spec with a missing or invalid field is refused.
+Every property of an instrument comes from that instrument's own spec. A full spec with a missing or invalid
+field is refused, and no BTC-PERPETUAL default is applied to it. The one exception is the legacy config
+described below, which keeps its old BTC-settled meaning.
 
 **Specs.** `src/backtest/instruments.js` reads the `instrument.json` that the data fetcher writes
 (`docs/data.md`) and returns a frozen spec:
@@ -259,7 +266,7 @@ and `contract_size` (finite numbers above 0), the three currencies, and both com
 up to, not including, 1). A file that cannot be read, is not JSON or is not an object is refused with the file
 named. The settlement currency must match the contract type: base currency for inverse, quote currency for
 linear. Dated futures, options and spot are not simulated. A legacy `{name, tickSize, contractSize}` config
-still means an inverse BTC-settled contract.
+still means an inverse BTC-settled contract whatever its name (Known biases, item 9).
 
 **One position per instrument, one account per settlement currency.** An inverse contract settles in its
 base currency (ETH-PERPETUAL: ETH). A linear USDC contract settles in USDC. Each currency has its own
@@ -327,10 +334,10 @@ those pages were read through a search summary and not from the page text itself
 | `instruments` | BTC-PERPETUAL: tick 0.5, contract 10 USD, leverage 50 | Deribit contract spec; read from config. Pass specs from `loadInstrumentSpec` for any other instrument (next section) |
 | `fillRule` | `trade_through` | A touch does not prove the queue was reached |
 | `penetrateTicks` | 2 | Used only by `penetrate_n` |
-| `slippageTicks` | 2 | Top of the plan's 1 to 2 tick range |
+| `slippageTicks` | 2 | Top of the plan's 1 to 2 tick range. Ticks, not price: the same on every instrument |
 | `sameBarMode` | `pessimistic` | Stop before target; entry and stop both fill |
 | `restingGapFill` | `limit` | A resting order never fills better than its price |
-| `makerFee` / `takerFee` | the spec's commissions; 0.00015 / 0.00035 for a legacy config | Deribit instrument commissions, 2026-12-02. An explicit option overrides every instrument |
+| `makerFee` / `takerFee` | the spec's commissions; 0.00015 / 0.00035 for a legacy config | Deribit instrument commissions, 2026-12-02. An explicit option overrides only the named instrument: an object keyed by instrument name, or a bare number with a single instrument |
 | `fundingSeries` / `fundingRate8h` | none / 0 | Supply the historical series for a real run. With more than one instrument both are objects keyed by instrument name |
 | `barMs` | 60000 | 1-minute bars |
 | `depositBTC` | 1 when a BTC-settled instrument exists, else none | Starting equity |
@@ -354,6 +361,16 @@ These make backtest results differ from live trading. None of them is corrected 
 6. **No margin or liquidation.** Orders are never rejected for insufficient margin and positions are
    never liquidated.
 7. **No exchange price bands, no fee tiers, no order-rate limits.**
+8. **Tick-based slippage is not comparable across instruments.** `slippageTicks` (default 2),
+   `penetrateTicks` and the one-tick `trade_through` depth count ticks, and a tick is a different price
+   distance on each instrument. At the default 2 ticks: BTC-PERPETUAL 1 USD (about 0.01% at 10,000),
+   ETH-PERPETUAL 0.10 USD (0.005% at 2,000) and SOL_USDC-PERPETUAL 0.002 USDC (about 0.001% at 150). Fills on
+   fine-tick linear contracts are therefore close to frictionless under the defaults, which is optimistic;
+   raise `slippageTicks` for them, and do not compare results across instruments at one setting.
+9. **A legacy config is always an inverse BTC-settled contract.** `{name, tickSize, contractSize}` keeps its
+   pre-V01b meaning whatever the name (a legacy `ETH-PERPETUAL` config settles in BTC). It exists for
+   BTC-PERPETUAL and the pinned tests; use `loadInstrumentSpec` for every other instrument. A legacy config
+   that carries any spec key (`quoteCurrency`, `makerFee`, ...) is refused.
 
 ## Sources (Deribit)
 

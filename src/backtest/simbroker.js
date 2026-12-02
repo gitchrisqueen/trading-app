@@ -34,6 +34,10 @@ const DEFAULT_INSTRUMENT = Object.freeze({
     leverage: 50,       // reported in getPosition().leverage
 });
 
+// A legacy `{name, tickSize, contractSize}` config means an inverse BTC-settled contract whatever its name.
+// It exists for BTC-PERPETUAL and the pinned tests; any other instrument should use a full spec.
+const LEGACY_FORBIDDEN_KEYS = ['kind', 'baseCurrency', 'quoteCurrency', 'makerFee', 'takerFee'];
+
 const DEFAULT_MAKER_FEE = 0.00015;
 const DEFAULT_TAKER_FEE = 0.00035;
 
@@ -45,7 +49,14 @@ const DEFAULT_TAKER_FEE = 0.00035;
 function normaliseInstrument(cfg) {
     if (cfg && typeof cfg === 'object' && cfg.inverse === undefined && cfg.settlementCurrency === undefined) {
         const merged = Object.assign({leverage: DEFAULT_INSTRUMENT.leverage}, cfg);
-        if (!merged.name || !(merged.tickSize > 0) || !(merged.contractSize > 0)) {
+        const specKeys = LEGACY_FORBIDDEN_KEYS.filter(k => cfg[k] !== undefined);
+        if (specKeys.length) {
+            throw new Error(`SimBroker: legacy instrument config for ${cfg.name} carries spec keys ` +
+                `${specKeys.join(', ')}; give a full spec (instruments.js) with inverse and settlementCurrency`);
+        }
+        if (typeof merged.name !== 'string' || !merged.name ||
+            !(Number.isFinite(merged.tickSize) && merged.tickSize > 0) ||
+            !(Number.isFinite(merged.contractSize) && merged.contractSize > 0)) {
             throw new Error('SimBroker: instrument config needs name, tickSize > 0 and contractSize > 0');
         }
         return Object.freeze(Object.assign(merged, {
@@ -75,7 +86,8 @@ const CLASS_RANK = {market: 0, open: 1, stop: 2, limitExit: 3};
 
 function isOnGrid(value, step) {
     const n = value / step;
-    return Math.abs(n - Math.round(n)) < EPS;
+    // Tolerance grows with value/step (float error is relative), but stays far below half a step
+    return Math.abs(n - Math.round(n)) < Math.max(EPS, 8 * Number.EPSILON * Math.abs(n));
 }
 
 function splitLabel(label) {
@@ -97,9 +109,10 @@ class SimBroker extends iDataConnector {
      * @param {string} [options.sameBarMode]     'pessimistic' (default) | 'ohlc_path'
      * @param {string} [options.restingGapFill]  Price for a resting limit when a later bar opens beyond it:
      *        'limit' (default, the order's own price) | 'open'
-     * @param {number} [options.makerFee]        Fraction of notional. Overrides every instrument when given;
-     *        otherwise a spec's own maker commission, else 0.00015 for a legacy config
-     * @param {number} [options.takerFee]        Same for the taker fee (legacy default 0.00035)
+     * @param {number|Object} [options.makerFee]  Fraction of notional that overrides the instrument's own maker
+     *        commission (a spec's, else 0.00015 for a legacy config). An object keyed by instrument name; a bare
+     *        number is accepted only with one instrument. Unlisted instruments keep their own commission
+     * @param {number|Object} [options.takerFee]  Same for the taker fee (legacy default 0.00035)
      * @param {Array<{time_ms: number, rate: number}>|Object} [options.fundingSeries]  8-hour funding rates; each
      *        rate applies from its time_ms until the next entry. An object keyed by instrument name; a bare array
      *        is accepted only with one instrument
@@ -143,9 +156,21 @@ class SimBroker extends iDataConnector {
         }
         // An explicit fee option overrides every instrument; otherwise a spec's own commission is used and the
         // defaults apply only to legacy configs that carry none.
-        this.makerFee = options.makerFee !== undefined ? options.makerFee : DEFAULT_MAKER_FEE;
-        this.takerFee = options.takerFee !== undefined ? options.takerFee : DEFAULT_TAKER_FEE;
-        this._feeOverride = {maker: options.makerFee, taker: options.takerFee};
+        this._feeOverride = {
+            maker: this._keyedOption(options.makerFee, 'makerFee'),
+            taker: this._keyedOption(options.takerFee, 'takerFee'),
+        };
+        for (const group of Object.values(this._feeOverride)) {
+            for (const [name, rate] of Object.entries(group)) {
+                if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0 || rate >= 1) {
+                    throw new Error(`SimBroker: fee for ${name} must be a fraction in [0, 1), got ${rate}`);
+                }
+            }
+        }
+        // Legacy single-instrument view only: the rate a legacy BTC config is charged. A spec's own commission is
+        // in `getInstruments()` order via the spec; the fee actually charged is decided by `_fee`.
+        this.makerFee = typeof options.makerFee === 'number' ? options.makerFee : DEFAULT_MAKER_FEE;
+        this.takerFee = typeof options.takerFee === 'number' ? options.takerFee : DEFAULT_TAKER_FEE;
         this._setupFunding(options);
         this.barMs = options.barMs !== undefined ? options.barMs : 60000;
         this.maxDeliveries = options.maxDeliveries !== undefined ? options.maxDeliveries : 10000;
@@ -172,30 +197,36 @@ class SimBroker extends iDataConnector {
         this._setupDeposits(options);
     }
 
-    /** Funding inputs, per instrument. A bare array or number is accepted only with a single instrument. */
+    /**
+     * Per-instrument option as a plain object keyed by instrument name. A bare value (number or array) is
+     * accepted only with a single instrument, so one instrument's setting can never silently apply to another.
+     */
+    _keyedOption(value, what) {
+        const names = Array.from(this._instruments.keys());
+        const isMap = value !== undefined && value !== null && typeof value === 'object' && !Array.isArray(value);
+        if (isMap) {
+            for (const k of Object.keys(value)) {
+                if (!this._instruments.has(k)) {
+                    throw new Error(`SimBroker: ${what} names unknown instrument ${k}`);
+                }
+            }
+            return value;
+        }
+        if (value === undefined) {
+            return {};
+        }
+        if (names.length > 1) {
+            throw new Error(`SimBroker: ${what} must be an object keyed by instrument name when more than ` +
+                'one instrument is configured');
+        }
+        return {[names[0]]: value};
+    }
+
+    /** Funding inputs, per instrument. */
     _setupFunding(options) {
         const names = Array.from(this._instruments.keys());
-        const perInstrument = (value, what) => {
-            const isMap = value !== undefined && value !== null && typeof value === 'object' && !Array.isArray(value);
-            if (isMap) {
-                for (const k of Object.keys(value)) {
-                    if (!this._instruments.has(k)) {
-                        throw new Error(`SimBroker: ${what} names unknown instrument ${k}`);
-                    }
-                }
-                return value;
-            }
-            if (value === undefined) {
-                return {};
-            }
-            if (names.length > 1) {
-                throw new Error(`SimBroker: ${what} must be an object keyed by instrument name when more than ` +
-                    'one instrument is configured');
-            }
-            return {[names[0]]: value};
-        };
-        const series = perInstrument(options.fundingSeries, 'fundingSeries');
-        const rates = perInstrument(options.fundingRate8h, 'fundingRate8h');
+        const series = this._keyedOption(options.fundingSeries, 'fundingSeries');
+        const rates = this._keyedOption(options.fundingRate8h, 'fundingRate8h');
         this._funding = new Map();
         this._fundingUsed = new Set();
         for (const name of names) {
@@ -314,6 +345,8 @@ class SimBroker extends iDataConnector {
      * Labels ending in `|stop` or `|target` are sent reduce_only, as `Deribit.placeOrder` does.
      */
     async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false) {
+        // `orderSizeUSD` is USD for an inverse contract and base units for a linear one (the name is the
+        // connector interface's); it must be a positive multiple of the instrument's contract size.
         const cfg = this._instrument(instrument);
         const kind = this._parseOrderType(orderType);
         const amount = parseFloat(orderSizeUSD);
@@ -387,6 +420,7 @@ class SimBroker extends iDataConnector {
      * Resolves false when the order is not a resting stop (the live connector logs and swallows that error).
      */
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
+        // `orderSizeUSD`: USD for an inverse contract, base units for a linear one (see placeOrder).
         const o = this._orders.get(orderId);
         if (!o || o.order_type !== 'stop_market' || !this._isResting(o)) {
             return false;
@@ -852,9 +886,10 @@ class SimBroker extends iDataConnector {
      * Linear: rate * amount_base * price (a fraction of the notional in the quote currency).
      */
     _fee(cfg, liquidity, amount, price) {
-        const maker = this._feeOverride.maker !== undefined ? this._feeOverride.maker :
+        const own = this._feeOverride;
+        const maker = own.maker[cfg.name] !== undefined ? own.maker[cfg.name] :
             (cfg.makerFee !== undefined ? cfg.makerFee : DEFAULT_MAKER_FEE);
-        const taker = this._feeOverride.taker !== undefined ? this._feeOverride.taker :
+        const taker = own.taker[cfg.name] !== undefined ? own.taker[cfg.name] :
             (cfg.takerFee !== undefined ? cfg.takerFee : DEFAULT_TAKER_FEE);
         const rate = liquidity === 'maker' ? maker : taker;
         return cfg.inverse ? rate * amount / price : rate * amount * price;
