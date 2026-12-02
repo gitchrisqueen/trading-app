@@ -1,7 +1,6 @@
 /*
  * Copyright (c) 2020. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
  */
-//require = require("esm")(module /*, options*/); // Needed for the ES6 style for @gitchrisqueen/tdameritrade-api-js-client
 const utils = require('./utils');
 const DBV2WS = require('deribit-v2-ws-gitchrisqueen');
 const Deribit = require('./deribit.js');
@@ -53,42 +52,6 @@ function startDeribitLogic(app) {
     }
 }
 
-
-function startTDALogic(app) {
-    // UDF Directory
-    const {udfapp, udf} = require('./udf/tdameritrade/index');
-    app.use('/udf', udfapp);
-
-    /*
-    // Start TradingLogic
-    let tradingLogic = new TradingLogic(udf, debug);
-    let incomeLevel = (process.env.INCOMELEVEL) ? process.env.INCOMELEVEL : tradingLogic.getIncomeLevels().daily;
-    tradingLogic.setIncomeLevel(incomeLevel);
-
-
-    (async () => {
-        utils.log(`Starting ${tradingLogic.getIncomeLevel()} Trading`);
-        //await tradingLogic.init();
-        return tradingLogic.init();
-    })();
-
-
-
-
-// TODO: Return Queued orders as json for tradingview chart to draw
-    let orders = tradingLogic.getQueuedOrders();
-    const orderEntriesArray = Object.fromEntries(orders.entries());
-    app.use('/orders', JSON.stringify(orderEntriesArray));
-
-
-
-     */
-
-// TODO: Return orders a json for tradingview chart to draw
-// TODO: Return position for tradingview chart to draw
-// TODO: Return zones as json to be charted (including fresh zones)
-
-}
 
 const express = require('express');
 const app = express();
@@ -170,12 +133,10 @@ app.use('/src', express.static(__dirname));
 // Start desired Logic and set UDF paths - Use params sent to app.js to determine which logic to start
 if (logicType === 'deribit') {
     startDeribitLogic(app);
-} else if (logicType === 'tda') {
-    startTDALogic(app);
 } else if (logicType === 'none') {
     console.log('Not starting any trading logic');
 } else {
-    console.error('Invalid logic type specified. Use "deribit" or "tda".');
+    console.error('Invalid logic type specified. Use "deribit" or "none".');
 }
 
 // Handle errors
