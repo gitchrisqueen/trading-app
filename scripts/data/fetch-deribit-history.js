@@ -361,9 +361,11 @@ async function fetchFundingWindow(getJson, { instrument, start, end }) {
   });
   const rows = [];
   for (const r of Array.isArray(result) ? result : []) {
-    if (r.timestamp >= start && r.timestamp <= end) {
-      rows.push([r.timestamp, r.interest_8h, r.interest_1h, r.index_price, r.prev_index_price]);
-    }
+    if (!r || typeof r !== 'object') continue;
+    const row = [r.timestamp, r.interest_8h, r.interest_1h, r.index_price, r.prev_index_price];
+    // Same rule as candles: numbers only, so a malformed row can never add columns or lines to the CSV.
+    if (!row.every((v) => typeof v === 'number' && Number.isFinite(v))) continue;
+    if (r.timestamp >= start && r.timestamp <= end) rows.push(row);
   }
   return rows;
 }

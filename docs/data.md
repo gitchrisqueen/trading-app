@@ -21,11 +21,11 @@ npm run fetch:deribit -- --from 2024-01-01 --to 2024-01-02 --out /tmp/deribit-ch
 | Flag | Default | Meaning |
 |---|---|---|
 | `--instrument` | `BTC-PERPETUAL` | One Deribit instrument name. Uppercase letters, digits, `_` and `-` only (for example `ETH-PERPETUAL`, `SOL_USDC-PERPETUAL`); anything else is refused before any file or network access, because the name becomes part of the output path |
-| `--instruments` | none | Comma-separated list, fetched one after another with the other flags applied to each. Cannot be combined with `--instrument` or `--out` |
+| `--instruments` | none | Comma-separated list, fetched one after another with the other flags applied to each. Cannot be combined with `--instrument` or `--out`. An error stops the batch; run the same command again to resume, because finished months and funding are skipped |
 | `--resolution` | `1` | Minutes (`1 3 5 10 15 30 60 120 180 360 720`) or `1D` |
 | `--from` | the instrument's creation day | Inclusive, UTC. See "Time formats" and "Where the start date comes from" |
 | `--to` | now | Exclusive, UTC, same formats. Only fully formed candles are written |
-| `--out` | `data/deribit/<instrument>/<resolution>/` | Candle output directory. `instrument.json` and the funding files go one level above it |
+| `--out` | `data/deribit/<instrument>/<resolution>/` | Candle output directory. `instrument.json` and the funding files go one level above it, so keep one instrument per parent directory (a shallow `--out` such as `.` writes them outside the folder you meant). Run only one fetch per output directory at a time |
 | `--delay-ms` | `250` | Pause between requests |
 | `--max-retries` | `6` | Retries on HTTP 429, 5xx or network errors, with exponential backoff (Retry-After is honoured) |
 | `--no-funding` | off | Skip funding history |
@@ -42,7 +42,7 @@ Anything else is rejected with an error, including numbers of any other length a
 
 ### Where the start date comes from
 
-Without `--from`, the script reads the instrument's `creation_timestamp` from `public/get_instrument` and rounds it down to UTC midnight. It then asks for daily candles from that day. If the first window returns `no_data`, it advances (up to 5,000 days per request) until data starts, and fetches from that day. The first candle actually written is recorded as `first_bar_ms` in the candle `manifest.json`. An explicit `--from` is used as given.
+Without `--from`, the script reads the instrument's `creation_timestamp` from `public/get_instrument` and rounds it down to UTC midnight. It then asks for daily candles from that day. If the first window returns `no_data`, it advances (up to 5,000 days per request) until data starts, and fetches from that day. The first candle actually written is recorded as `first_bar_ms` in the candle `manifest.json`. An explicit `--from` is used as given. `first_bar_ms` is the first candle of the months fetched in the latest run, so it is the instrument's first bar only when `--from` was left at its default.
 
 ## Output
 
@@ -67,7 +67,7 @@ data/deribit/<instrument>/
 | Field | Source (API field) |
 |---|---|
 | `instrument_name`, `kind`, `instrument_type` | same names |
-| `inverse` | derived: `true` when `instrument_type` is `reversed`, `false` when it is `linear`, `null` when the API omits it |
+| `inverse` | derived: `true` when `instrument_type` is `reversed`, `false` for any other value (Deribit lists `linear` for those), `null` when the API omits it |
 | `tick_size`, `contract_size` | same names |
 | `base_currency`, `quote_currency`, `settlement_currency` | same names |
 | `maker_commission`, `taker_commission` | same names. Fractions of the traded value as returned by the API, for example `0.00015` |

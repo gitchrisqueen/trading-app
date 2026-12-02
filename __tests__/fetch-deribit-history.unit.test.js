@@ -493,6 +493,22 @@ describe('fetch-deribit-history', () => {
       expect(fundingManifest().sha256).toBe(sha);
     });
 
+    test('drops funding rows with non-numeric fields instead of writing them', async () => {
+      const good = (t) => ({ timestamp: t, interest_8h: 1, interest_1h: 2, index_price: 3, prev_index_price: 4 });
+      const hostile = [
+        { ...good(T0 + 3600000), interest_8h: '1,2\n3' },
+        { timestamp: T0 + 7200000, interest_8h: 1, interest_1h: 2, index_price: 3 }, // missing field
+        { ...good(String(T0 + 10800000)) }, // numeric-string timestamp
+        { ...good(T0 + 14400000), index_price: null },
+        null,
+        good(T0),
+      ];
+      const hook = (m) => (m === 'get_funding_rate_history' ? okResponse(hostile) : null);
+      await run(opts({ funding: true, to: T0 + DAYS }), deps(makeFake({ hook })));
+      const lines = readCsv(fundingPath());
+      expect(lines).toEqual(['time_ms,interest_8h,interest_1h,index_price,prev_index_price', `${T0},1,2,3,4`]);
+    });
+
     test('a tampered funding file is fetched again', async () => {
       const o = opts({ funding: true, to: T0 + 2 * DAYS });
       await run(o, deps(makeFake()));
