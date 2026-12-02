@@ -70,8 +70,8 @@ describe(`log() Test`, () => {
         expect(ut.log).toBeDefined();
     });
 
-    test('(test,1,testing) expected to be undefined', () => {
-        expect(ut.log('utils.test.js', 'testing', {testVariable: 1}, '#ffa500')).toBeUndefined();
+    test('(test,1,testing) expected to resolve to undefined', async () => {
+        await expect(ut.log('utils.test.js', 'testing', {testVariable: 1}, '#ffa500')).resolves.toBeUndefined();
     });
 });
 
