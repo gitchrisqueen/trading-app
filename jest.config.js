@@ -24,7 +24,18 @@ module.exports = {
     collectCoverage: true,
 
     // An array of glob patterns indicating a set of files for which coverage information should be collected
-    collectCoverageFrom: ["**/src/*.{js,jsx}", "!**/node_modules/**", "!**/lib/**", "!**/vendor/**", "!**/src/*old*", "!**/src/*copy*", "!**/src/app.js", "!**/src/i*.js", "!**/src/tradingview/datafeeds/*", "!**/src/tradingview/charting_library/*"],
+    collectCoverageFrom: [
+        "**/src/*.{js,jsx}",
+        "!**/node_modules/**",
+        "!**/lib/**",
+        "!**/vendor/**",
+        "!**/src/*old*",
+        "!**/src/*copy*",
+        "!**/src/app.js",
+        "!**/src/i*.js",
+        "!**/src/tradingview/datafeeds/*",
+        "!**/src/tradingview/charting_library/*",
+    ],
 
     // The directory where Jest should output its coverage files
     coverageDirectory: "./coverage",
