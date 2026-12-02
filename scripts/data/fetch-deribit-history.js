@@ -18,7 +18,9 @@ const FUNDING_WINDOW_MS = 30 * 24 * 3600 * 1000; // 720 hourly rows, under the 7
 const EARLIEST_DEFAULT = '2018-08-14';
 const CANDLE_HEADER = 'time_ms,open,high,low,close,volume';
 const FUNDING_HEADER = 'time_ms,interest_8h,interest_1h,index_price,prev_index_price';
-const RESOLUTION_MINUTES = { 1: 1, 3: 3, 5: 5, 10: 10, 15: 15, 30: 30, 60: 60, 120: 120, 180: 180, 360: 360, 720: 720, '1D': 1440 };
+const RESOLUTION_MINUTES = {
+  1: 1, 3: 3, 5: 5, 10: 10, 15: 15, 30: 30, 60: 60, 120: 120, 180: 180, 360: 360, 720: 720, '1D': 1440,
+};
 
 const HELP = `Usage: node scripts/data/fetch-deribit-history.js [options]
 
@@ -120,7 +122,16 @@ function writeAtomic(finalPath, content) {
  * Sequential JSON client: fixed delay between requests, exponential backoff
  * (honouring Retry-After) on 429/5xx/network errors, hard cap on retries.
  */
-function createClient({ fetchImpl = globalThis.fetch, sleep = defaultSleep, delayMs = 250, maxRetries = 6, backoffMs = 1000, maxBackoffMs = 30000, baseUrl = BASE_URL, log = () => {} } = {}) {
+function createClient({
+  fetchImpl = globalThis.fetch,
+  sleep = defaultSleep,
+  delayMs = 250,
+  maxRetries = 6,
+  backoffMs = 1000,
+  maxBackoffMs = 30000,
+  baseUrl = BASE_URL,
+  log = () => {},
+} = {}) {
   let first = true;
   return async function getJson(method, params) {
     const qs = new URLSearchParams(params).toString();
@@ -142,7 +153,10 @@ function createClient({ fetchImpl = globalThis.fetch, sleep = defaultSleep, dela
           const body = await res.json();
           if (body && body.error) {
             if (body.error.code === 10028) failure = 'rate limited (10028)';
-            else throw Object.assign(new Error(`Deribit error ${body.error.code}: ${body.error.message}`), { fatal: true });
+            else {
+              const msg = `Deribit error ${body.error.code}: ${body.error.message}`;
+              throw Object.assign(new Error(msg), { fatal: true });
+            }
           } else {
             return body.result;
           }
@@ -310,7 +324,13 @@ async function processFunding(ctx) {
   const content = [FUNDING_HEADER, ...rows.map((r) => r.join(','))].join('\n') + '\n';
   fs.mkdirSync(path.dirname(finalPath), { recursive: true });
   writeAtomic(finalPath, content);
-  manifest.funding = { file: path.basename(finalPath), rows: rows.length, sha256: sha256(content), from_ms: ctx.from, to_ms: ctx.to };
+  manifest.funding = {
+    file: path.basename(finalPath),
+    rows: rows.length,
+    sha256: sha256(content),
+    from_ms: ctx.from,
+    to_ms: ctx.to,
+  };
   saveManifest(ctx);
   log(`funding: ${rows.length} rows`);
   return { skipped: false, rows: rows.length };
@@ -323,7 +343,9 @@ function loadManifest(out, instrument, resolution) {
   if (!fs.existsSync(p)) return { version: 1, instrument, resolution, files: {} };
   const manifest = JSON.parse(fs.readFileSync(p, 'utf8'));
   if (manifest.instrument !== instrument || manifest.resolution !== resolution) {
-    throw new Error(`manifest.json in ${out} is for ${manifest.instrument}/${manifest.resolution}; use a different --out`);
+    throw new Error(
+      `manifest.json in ${out} is for ${manifest.instrument}/${manifest.resolution}; use a different --out`
+    );
   }
   manifest.files = manifest.files || {};
   return manifest;
@@ -385,7 +407,8 @@ async function main(argv) {
     return;
   }
   const result = await run(options);
-  console.log(`done: ${result.summary.rows} rows, ${result.summary.gaps} gaps across ${result.summary.months} month file(s)`);
+  const { rows, gaps, months } = result.summary;
+  console.log(`done: ${rows} rows, ${gaps} gaps across ${months} month file(s)`);
 }
 
 if (require.main === module) {

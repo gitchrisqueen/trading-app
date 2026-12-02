@@ -88,7 +88,12 @@ const opts = (over = {}) => ({
   funding: false,
   ...over,
 });
-const deps = (fake, extra = {}) => ({ fetchImpl: fake.fetchImpl, sleep: jest.fn(async () => {}), log: () => {}, ...extra });
+const deps = (fake, extra = {}) => ({
+  fetchImpl: fake.fetchImpl,
+  sleep: jest.fn(async () => {}),
+  log: () => {},
+  ...extra,
+});
 const readCsv = (p) => fs.readFileSync(p, 'utf8').trim().split('\n');
 const manifestOf = (o) => JSON.parse(fs.readFileSync(path.join(o.out, 'manifest.json'), 'utf8'));
 const chartCalls = (fake) => fake.calls.filter((c) => c.method === 'get_tradingview_chart_data');
@@ -205,7 +210,9 @@ describe('fetch-deribit-history', () => {
   });
 
   test('retries on 429 with backoff and honours Retry-After', async () => {
-    const fake = makeFake({ hook: (m, q, n) => (n <= 2 ? statusResponse(n === 1 ? 429 : 503, n === 1 ? 4 : 0) : null) });
+    const fake = makeFake({
+      hook: (m, q, n) => (n <= 2 ? statusResponse(n === 1 ? 429 : 503, n === 1 ? 4 : 0) : null),
+    });
     const d = deps(fake);
     const o = opts();
     await run(o, d);
@@ -238,7 +245,13 @@ describe('fetch-deribit-history', () => {
   test('parseArgs applies defaults and validates input', () => {
     const now = Date.UTC(2025, 0, 1);
     const a = parseArgs([], now);
-    expect(a).toMatchObject({ instrument: 'BTC-PERPETUAL', resolution: '1', from: Date.UTC(2018, 7, 14), to: now, delayMs: 250 });
+    expect(a).toMatchObject({
+      instrument: 'BTC-PERPETUAL',
+      resolution: '1',
+      from: Date.UTC(2018, 7, 14),
+      to: now,
+      delayMs: 250,
+    });
     expect(a.out).toBe(path.join('data', 'deribit', 'BTC-PERPETUAL', '1'));
     expect(parseArgs(['--from=2024-01-01', '--to', '2024-01-02', '--resolution', '1D'], now).resolution).toBe('1D');
     expect(() => parseArgs(['--resolution', '7'], now)).toThrow(/resolution/);
