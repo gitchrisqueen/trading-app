@@ -96,6 +96,15 @@ describe('removeFirstBarFromMap', () => {
         expect(keyIndexes(tl.barMap.get(LTF))).toEqual([2, 3, 4, 5]);
     });
 
+    test('logs the timeframe and the bar count when it keeps a bar for a zone', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR.slice(2)}, price: 105});
+        tl.assessTimeFrame(LTF);
+        const log = jest.spyOn(tl, 'log').mockImplementation(() => {});
+        expect(tl.removeFirstBarFromMap(LTF)).toBe(false);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining(`timeframe ${LTF} not trimmed`));
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('Bars held: 4'));
+    });
+
     test('an empty bar map removes nothing', () => {
         const {tl} = makeLogic();
         tl.barMap.set(LTF, new Map());
@@ -289,7 +298,7 @@ describe('spec rules (not implemented yet)', () => {
     test.failing('the bar map holds its loaded size even while an old zone exists', () => {
         const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
         tl.assessTimeFrame(LTF);
-        for (let i = 6; i < 10; i++) {
+        for (let i = 6; i < 56; i++) {
             const tick = f.T0 + i * f.MINUTE;
             tl.addSubscribedBarToMap(LTF, {status: 'ok', tick: tick, open: 1, high: 3, low: 0, close: 2});
         }

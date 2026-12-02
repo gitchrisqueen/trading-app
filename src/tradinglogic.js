@@ -769,6 +769,8 @@ class TradingLogic {
         }
 
         if (firstTime >= oldestBaseTime) {
+            this.log(`Bar map for timeframe ${timeframe} not trimmed: a known zone starts at its oldest bar. ` +
+                `Bars held: ${barsMapped.size}`);
             return false;
         }
         //this.log(`Removing Bar: ${firstTime}`);
