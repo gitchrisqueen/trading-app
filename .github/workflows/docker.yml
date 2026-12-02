@@ -1,0 +1,90 @@
+# Docker image: build on PRs and master when the image inputs change; publish only from master or a version tag.
+
+name: Docker Image
+
+on:
+  push:
+    branches: [ master ]
+    # Publish `v1.2.3` tags as releases. Path filters do not apply to tags.
+    tags:
+      - v*
+    paths:
+      - Dockerfile
+      - src/**
+      - package*.json
+      - '*.js'
+      - .github/workflows/docker.yml
+  pull_request:
+    paths:
+      - Dockerfile
+      - src/**
+      - package*.json
+      - '*.js'
+      - .github/workflows/docker.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Docker image name.
+  IMAGE_NAME: frostbyte07/btc-trading-app
+
+jobs:
+  builddocker:
+    name: Build the Docker Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Docker image
+        run: docker build . --file Dockerfile --tag "$IMAGE_NAME"
+      - name: Smoke test the image
+        # `npm start` must find the compiled lib/app.js baked into the image.
+        run: docker run --rm --entrypoint sh "$IMAGE_NAME" -c 'test -f lib/app.js'
+
+  pushdocker:
+    name: Push Docker Image
+    needs: builddocker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Publish only from master or a version tag, never from a PR.
+    if: github.event_name == 'push'
+    concurrency:
+      group: docker-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Docker image
+        run: docker build . --file Dockerfile --tag "$IMAGE_NAME"
+      - name: Log into Docker registry
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: echo "$DOCKERHUB_TOKEN" | docker login -u frostbyte07 --password-stdin
+      - name: Push Docker image
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          IMAGE_ID=$(echo "$IMAGE_NAME" | tr '[A-Z]' '[a-z]')
+
+          # Strip git ref prefix from version
+          VERSION=$(echo "$REF" | sed -e 's,.*/\(.*\),\1,')
+
+          # Strip "v" prefix from tag name
+          [[ "$REF" == "refs/tags/"* ]] && VERSION=$(echo "$VERSION" | sed -e 's/^v//')
+
+          # Use Docker `latest` tag convention
+          [ "$VERSION" == "master" ] && VERSION=latest
+
+          echo IMAGE_ID=$IMAGE_ID
+          echo VERSION=$VERSION
+
+          docker tag "$IMAGE_NAME" "$IMAGE_ID:$VERSION"
+          docker push "$IMAGE_ID:$VERSION"
