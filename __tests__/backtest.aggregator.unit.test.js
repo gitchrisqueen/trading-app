@@ -308,10 +308,17 @@ describe('input validation', () => {
         const agg = new Aggregator({ timeframes: [15, 60] });
         agg.push(bar(0));
         agg.advance(T0 + HOUR); // closes the 15m bucket 0 and the 60m bucket 0
-        const clock = agg.now;
+        const snapshot = () => ({
+            now: agg.now,
+            lastTime: agg._lastTime,
+            frames: [...agg._frames.values()].map((f) => ({ cur: f.cur && { ...f.cur }, out: f.out.slice() })),
+        });
+        const before = snapshot();
         // minute 20 is a fresh 15m bucket but sits in the already emitted 60m bucket
         expect(() => agg.push(bar(20))).toThrow(BarOrderError);
-        expect(agg.now).toBe(clock);
+        expect(snapshot()).toEqual(before);
+        expect(before.lastTime).toBe(T0);
+        expect(before.frames.every((f) => f.cur === null)).toBe(true);
         expect(agg.push(bar(61))).toEqual([]); // nothing from the rejected bar leaks out
         const out = agg.advance(T0 + 2 * HOUR);
         expect(out.map((e) => [e.tf, e.bar.time, e.bar.minutes])).toEqual([

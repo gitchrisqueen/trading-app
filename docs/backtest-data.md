@@ -43,7 +43,7 @@ agg.advance(Date.UTC(2024, 0, 1)); // closes and emits any bucket whose end has 
 
 `getBars` reads bars already emitted. A bucket with missing minutes appears only after a later `push` or an `advance` past its end. `getBars` never moves the clock.
 
-Memory: the aggregator keeps every emitted bar for the whole run and `getBars` returns a new array on each call, so a wide window read at every step costs time in proportion to the window. About 370,000 bar objects are held for 15m, 60m, 180m and 1D over the same 4.4 million minutes (arithmetic, not a measurement). There is no retention option yet.
+Memory: the aggregator keeps every emitted bar for the whole run and `getBars` returns a new array on each call, so a wide window read at every step costs time in proportion to the window. About 394,000 bar objects are held for 15m, 60m, 180m and 1D over the same 4.4 million minutes (arithmetic, not a measurement). There is no retention option yet.
 
 ### Alignment rule
 
