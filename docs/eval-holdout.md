@@ -1,0 +1,82 @@
+# Holdout lock
+
+Many strategy variants will be tuned against historical data by automated agents. If the final test period leaks into tuning, the result means nothing. So the last 12 months of data are a locked holdout. No ordinary backtest or tuning run may read them. Only the single go/no-go run may, with an approval id from the owner, and that read is written to a log so a second look is visible.
+
+This is the "locked 12-month holdout" overfitting control in section 8 of [the strategy alignment plan](plans/strategy-alignment-plan.md); section 6 of the plan says the holdout stays untouched until the go/no-go run.
+
+## The rule
+
+- The boundary is in `eval/holdout.json`:
+
+  ```json
+  { "holdoutStart": "2025-12-01T00:00:00.000Z", "holdoutEnd": null, "frozenAt": "2026-12-02" }
+  ```
+
+  `holdoutStart` is exactly 12 months before the first day of the month in which the boundary was frozen. `holdoutEnd` is `null` (open-ended: everything newer than the start is held out).
+- **The boundary is fixed once and never moved to a later date.** Moving it later hands tuning data that was held back. A test pins it. Moving it earlier only makes the holdout bigger, but it is still a change to a frozen control: it needs the owner's review.
+- Ranges are `[from, to)`: `from` inclusive, `to` exclusive, as in the data fetcher. A range that ends exactly at `holdoutStart` is allowed. All times are UTC. A string time must be a date (`2025-11-30`) or a date-time with `Z` or an offset; a time with no zone is rejected rather than read in local time.
+- A missing `to` means "to the end of time" and is treated as overlapping the holdout. A missing or unreadable config refuses every read.
+
+## What the data loader must do
+
+Call the guard before reading any bars:
+
+```js
+const { assertRangeAllowed, clampToResearch } = require('../src/backtest/holdout');
+
+assertRangeAllowed({ from, to });                 // research (default): throws HoldoutError on any overlap
+const usable = clampToResearch({ from, to });     // or: keep only the part before the holdout (null if none)
+```
+
+`HoldoutError` has `name === 'HoldoutError'` and a `code` (`HOLDOUT_LOCKED`, `NO_APPROVAL`, `APPROVAL_REUSED`, `LOG_BROKEN`, `BAD_TIME`, `BAD_RANGE`, ...). Do not catch it and retry with a smaller range to find the edge: that is probing the holdout.
+
+## Requesting a go/no-go read
+
+1. The owner approves a go/no-go run for one variant and gives an approval id (the id of the approval task).
+2. The go/no-go command calls the guard once, with the whole range it will read:
+
+   ```js
+   const res = assertRangeAllowed(
+     { from, to, purpose: 'gonogo', approvalId },
+     { now: new Date() }                           // the time is passed in, never read inside the guard
+   );
+   if (res.repeat) report(`REPEAT holdout read #${res.readCount}: the holdout is burned`);
+   ```
+
+3. The guard checks the log, refuses an empty id or an id that was used before, appends one line to `eval/holdout-access.jsonl`, and allows the read.
+4. Commit the new log line in the PR that reports the result. `npm run eval:holdout` must still pass.
+
+Each line records the time, approval id, range, the git commit SHA of the code, the boundary in force, a read count, a `repeat` flag, and `prev`, the SHA-256 of the previous line (64 zeros for the first). Call the guard once per run: a second call with the same id is refused.
+
+## What burns the holdout
+
+A holdout is burned once anyone has looked at it and then changed a decision because of it. The log shows looks, not intent, so the rule is simple:
+
+- The **first** go/no-go read is the real test.
+- Any **second** read needs a different approval id and is flagged `repeat: true` with a count. From then on the holdout is **burned** for every variant, and the report that uses it must say so. A burned holdout cannot be used again as an unseen test; a new one needs new, later data and a new frozen boundary, set by the owner.
+- Tuning on holdout results, even by hand, burns it. So does reading the CSV files directly.
+
+## Why it cannot be re-run casually
+
+Every re-run is another chance to pick the variant that looks best by luck. With enough tries, some variant always passes. The id requirement forces a person to approve each look. The hash chain makes a deleted or edited look visible. Do not ask for a second read to "check again".
+
+## Checking the log
+
+```bash
+npm run eval:holdout                           # boundary, whether the log verifies, number of go/no-go reads
+npm run eval:holdout -- --against origin/master   # also require the log to extend the copy on that branch
+```
+
+The command exits 1 if the log does not verify. `verifyLog()` returns false if any line was altered, reordered, or removed from the start or middle, if a line is malformed, or if an approval id appears twice.
+
+A hash chain cannot see lines cut off the **end** of the log, because nothing after them points back. `--against <git ref>` (or `verifyLog({ expectedPrefix })`) closes that gap by requiring the current log to start with exactly the lines already committed on that ref. Reviewers should run it against the base branch on any PR that touches `eval/`.
+
+## Limits
+
+This is a guard for honest automation in this repo. It is **not a security boundary**.
+
+- Anyone with the data can read the CSV files directly, or download the history from the exchange again. Nothing here stops that.
+- The log is a plain file in git. Someone who can rewrite it and its history can forge it. The defence is code review, the `--against` check, and the approval ids.
+- The guard only protects callers that use it. A loader that skips `assertRangeAllowed` is not protected. Code review must check that every data read goes through it.
+- The go/no-go record can be wrong if the caller passes a wrong range; the guard logs what it is told.
+- Two runs started at the same moment could both append before either sees the other. The log would then fail to verify, which is the safe outcome. Go/no-go is a single, human-approved run, so there is no lock.
