@@ -1,0 +1,267 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+// Characterisation tests (issue #52): order flow not covered by tradinglogic.bracket.unit.test.js
+// (queueOrder, placeQueuedBracketOrders, handleMissedEntries, updateTrailStops,
+// removeBrokenBracketOrders). Assertions are on the calls the fake connector records.
+// Buy bracket used throughout: stop 9900, entry 10000, target 10300 (risk 100, reward 300).
+
+const f = require('./fixtures/candles');
+const {makeLogic, useFixedClock, LTF, INSTRUMENT} = require('./fixtures/harness');
+
+beforeEach(useFixedClock);
+afterEach(() => jest.useRealTimers());
+
+const UID = 'S:9900|E:10000|T:10300|1700000000|1700000100';
+const SELL_UID = 'S:10100|E:10000|T:9700|1700000000|1700000100';
+const OE = {freshness: 3, strength: 2, time: 2, profitZone: 3};
+
+function logic(price) {
+    const {tl, connector} = makeLogic({price: price});
+    tl.bracketReleaseGraceMs = 0;
+    return {tl, connector};
+}
+
+function buyBracket(tl) {
+    return tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 9900, 10000, 10300, OE);
+}
+
+function sellBracket(tl) {
+    return tl.createCompleteBracketOrder(tl.getBracketOrderBlank().SELL, 10100, 10000, 9700, OE);
+}
+
+/** A bracket map as getOpenOrdersAsBracketOrdersMap builds it: uid -> Map(leg -> details). */
+function bracketMap(uid, legs) {
+    const entries = Object.entries(legs).map(([leg, d]) => [leg, Object.assign({label: uid + '|' + leg}, d)]);
+    return new Map([[uid, new Map(entries)]]);
+}
+
+describe('queueOrder', () => {
+    test('queues under the bracket uid (prices and zone times in seconds)', () => {
+        const {tl} = logic(10000);
+        const bo = buyBracket(tl);
+        tl.queueOrder(bo, 1700000000000, 1700000100000);
+        expect([...tl.getQueuedOrders().keys()]).toEqual([UID]);
+        expect(tl.getQueuedOrders().get(UID)).toBe(bo);
+    });
+
+    test('a second order with the same uid does not replace the first', () => {
+        const {tl} = logic(10000);
+        const first = buyBracket(tl);
+        tl.queueOrder(first, 1700000000000, 1700000100000);
+        tl.queueOrder(buyBracket(tl), 1700000000000, 1700000100000);
+        expect(tl.getQueuedOrders().size).toBe(1);
+        expect(tl.getQueuedOrders().get(UID)).toBe(first);
+    });
+});
+
+describe('placeQueuedBracketOrders', () => {
+    function queued(price, bracket = buyBracket, uid = UID) {
+        const {tl, connector} = logic(price);
+        tl.ordersQueue.set(uid, bracket(tl));
+        return {tl, connector};
+    }
+
+    test('price between stop and entry: the entry becomes a stop-market order', async () => {
+        const {tl, connector} = queued(9950);
+        await tl.placeQueuedBracketOrders();
+        // Size: 2% of 9950 USD = 199; 199 / 0.5 = 398, rounded up to 400; multiplier 1
+        expect(connector.callsTo('placeOrder').map((c) => c.args)).toEqual(
+            [[INSTRUMENT, 'buy_stop_market', 400, 10000, UID + '|entry', false]]);
+        expect(tl.getQueuedOrders().size).toBe(0);
+    });
+
+    test('price within a third of the reward past the entry: a limit entry', async () => {
+        const {tl, connector} = queued(10080);
+        await tl.placeQueuedBracketOrders();
+        expect(connector.callsTo('placeOrder').map((c) => c.args[1])).toEqual(['buy_limit']);
+    });
+
+    test('a sell bracket uses the sell order types', async () => {
+        const {tl, connector} = queued(10050, sellBracket, SELL_UID);
+        await tl.placeQueuedBracketOrders();
+        expect(connector.callsTo('placeOrder').map((c) => [c.args[1], c.args[4]])).toEqual(
+            [['sell_stop_market', SELL_UID + '|entry']]);
+    });
+
+    test('price more than a third of the reward past the entry: not placed, stays queued', async () => {
+        const {tl, connector} = queued(10200);
+        await tl.placeQueuedBracketOrders();
+        expect(connector.callsTo('placeOrder')).toHaveLength(0);
+        expect(tl.getQueuedOrders().has(UID)).toBe(true);
+    });
+
+    test('price beyond the stop: not placed', async () => {
+        const {tl, connector} = queued(9800);
+        await tl.placeQueuedBracketOrders();
+        expect(connector.callsTo('placeOrder')).toHaveLength(0);
+    });
+
+    test('an open position blocks placement', async () => {
+        const {tl, connector} = queued(10080);
+        connector.position = {size: 10, leverage: 1};
+        await tl.placeQueuedBracketOrders();
+        expect(connector.callsTo('placeOrder')).toHaveLength(0);
+        expect(tl.getQueuedOrders().has(UID)).toBe(true);
+    });
+
+    test('only one bracket is placed when two are ready', async () => {
+        const {tl, connector} = queued(10050);
+        tl.ordersQueue.set('S:9890|E:10010|T:10310|1700000000|1700000200', tl.createCompleteBracketOrder(
+            tl.getBracketOrderBlank().BUY, 9890, 10010, 10310, OE));
+        await tl.placeQueuedBracketOrders();
+        expect(connector.callsTo('placeOrder')).toHaveLength(1);
+        expect(tl.getQueuedOrders().size).toBe(1);
+    });
+
+    test('a zero trade size is not placed and stays queued', async () => {
+        const {tl, connector} = queued(10080);
+        connector.loggedIn = false;
+        await tl.placeQueuedBracketOrders();
+        expect(connector.callsTo('placeOrder')).toHaveLength(0);
+        expect(tl.getQueuedOrders().has(UID)).toBe(true);
+    });
+});
+
+describe('handleMissedEntries', () => {
+    test('cancels only the entry once price is more than 2/3 of the reward past it', async () => {
+        const {tl, connector} = logic(10250);
+        await tl.handleMissedEntries(bracketMap(UID, {entry: {direction: 'buy'}}));
+        expect(connector.callsTo('cancelByLabel').map((c) => c.args)).toEqual([[UID + '|entry']]);
+    });
+
+    test('keeps the entry while price is within 2/3 of the reward', async () => {
+        const {tl, connector} = logic(10150);
+        await tl.handleMissedEntries(bracketMap(UID, {entry: {direction: 'buy'}}));
+        expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
+    });
+
+    test('ignores brackets with no open entry', async () => {
+        const {tl, connector} = logic(10250);
+        await tl.handleMissedEntries(bracketMap(UID, {stop: {}, target: {}}));
+        expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
+    });
+
+    test('skips a label it cannot parse', async () => {
+        const {tl, connector} = logic(10250);
+        await tl.handleMissedEntries(bracketMap('S:x|E:y|T:z|1|2', {entry: {direction: 'buy'}}));
+        expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
+    });
+});
+
+describe('removeBrokenBracketOrders', () => {
+    test('a stop without a target is cancelled', async () => {
+        const {tl, connector} = logic(10000);
+        await tl.removeBrokenBracketOrders(bracketMap(UID, {stop: {}}));
+        expect(connector.callsTo('cancelByLabel').map((c) => c.args[0])).toEqual([UID + '|stop']);
+    });
+
+    test('a target without a stop is cancelled with its entry', async () => {
+        const {tl, connector} = logic(10000);
+        await tl.removeBrokenBracketOrders(bracketMap(UID, {target: {}, entry: {}}));
+        expect(connector.callsTo('cancelByLabel').map((c) => c.args[0])).toEqual([UID + '|target', UID + '|entry']);
+    });
+
+    test('a full stop-and-target pair or an entry on its own is left alone', async () => {
+        const {tl, connector} = logic(10000);
+        await tl.removeBrokenBracketOrders(bracketMap(UID, {stop: {}, target: {}}));
+        await tl.removeBrokenBracketOrders(bracketMap(UID, {entry: {}}));
+        expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
+    });
+
+    test('a bracket whose legs are being armed is skipped', async () => {
+        const {tl, connector} = logic(10000);
+        tl._arming.set(UID, Promise.resolve(true));
+        await tl.removeBrokenBracketOrders(bracketMap(UID, {stop: {}}));
+        expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
+    });
+});
+
+describe('updateTrailStops', () => {
+    const longLegs = (stopPrice) => ({
+        stop: {direction: 'sell', stop_price: stopPrice, order_id: 's1', amount: 400},
+        target: {direction: 'sell', price: 10300, order_id: 't1', amount: 400}
+    });
+    const shortLegs = (stopPrice) => ({
+        stop: {direction: 'buy', stop_price: stopPrice, order_id: 's2', amount: 400},
+        target: {direction: 'buy', price: 9700, order_id: 't2', amount: 400}
+    });
+
+    test('KNOWN DEFECT (T23): a long stop steps up by 1R once price reaches it', async () => {
+        // KNOWN DEFECT (plan section 4, Trade management): fixed by T23.
+        // no preset plan; the stop moves to max(stop, entry) + 1R
+        const {tl, connector} = logic(10100);
+        await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
+        expect(connector.callsTo('editStopOrder').map((c) => c.args)).toEqual([['s1', 400, 10100]]);
+    });
+
+    test('a long stop does not move while price is below the next step', async () => {
+        const {tl, connector} = logic(10099);
+        await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
+        expect(connector.callsTo('editStopOrder')).toHaveLength(0);
+    });
+
+    test('a long stop already above entry steps from the stop', async () => {
+        const {tl, connector} = logic(10250);
+        await tl.updateTrailStops(bracketMap(UID, longLegs(10100)));
+        expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([10200]);
+    });
+
+    test('a long stop moves to a fresh LTF demand distal when that is higher', async () => {
+        const {tl, connector} = logic(10600);
+        const demand = [f.bar(0, 10490, 10520, 10480, 10500), f.bar(1, 10500, 10520, 10480, 10495)];
+        const zones = tl.getZoneTypes();
+        zones.freshdemand.set(demand[0].time, demand);
+        tl.zoneMap.set(LTF, zones);
+        await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
+        // distal (the body farther from 10600) is 10490
+        expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([10490]);
+    });
+
+    test('a short stop steps down by 1R once price reaches it', async () => {
+        const {tl, connector} = logic(9900);
+        await tl.updateTrailStops(bracketMap(SELL_UID, shortLegs(10100)));
+        expect(connector.callsTo('editStopOrder').map((c) => c.args)).toEqual([['s2', 400, 9900]]);
+    });
+
+    test('a short stop moves to a fresh LTF supply distal when that is lower', async () => {
+        const {tl, connector} = logic(9400);
+        const supply = [f.bar(0, 9500, 9520, 9480, 9510), f.bar(1, 9510, 9520, 9480, 9505)];
+        const zones = tl.getZoneTypes();
+        zones.freshsupply.set(supply[0].time, supply);
+        tl.zoneMap.set(LTF, zones);
+        await tl.updateTrailStops(bracketMap(SELL_UID, shortLegs(10100)));
+        expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([9510]);
+    });
+
+    test('a bracket with its entry still open is not trailed', async () => {
+        const {tl, connector} = logic(10500);
+        const legs = Object.assign({entry: {direction: 'buy'}}, longLegs(9900));
+        await tl.updateTrailStops(bracketMap(UID, legs));
+        expect(connector.callsTo('editStopOrder')).toHaveLength(0);
+    });
+});
+
+describe('spec rules (not implemented yet)', () => {
+    // Spec section 11.3: Plan #1 (the provisional default) moves the stop to breakeven at 2R,
+    // not 1R past the entry at 1R. Fixed by T23.
+    test.failing('Plan #1: at +1R the stop does not move yet', async () => {
+        const {tl, connector} = logic(10100);
+        await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
+        expect(connector.callsTo('editStopOrder')).toHaveLength(0);
+    });
+
+    test.failing('Plan #1: at +2R the stop moves to breakeven (the entry)', async () => {
+        const {tl, connector} = logic(10200);
+        await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
+        expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([10000]);
+    });
+
+    function longLegs(stopPrice) {
+        return {
+            stop: {direction: 'sell', stop_price: stopPrice, order_id: 's1', amount: 400},
+            target: {direction: 'sell', price: 10300, order_id: 't1', amount: 400}
+        };
+    }
+});

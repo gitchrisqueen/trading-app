@@ -58,9 +58,16 @@ module.exports = {
 
     // An object that configures minimum threshold enforcement for coverage results
     // Per-file floors set just under measured coverage so regressions fail CI. No global
-    // threshold: Jest drops files matched below from it, and every remaining file (notably
-    // src/tradinglogic.js) has no tests yet. Add a global floor as tests land.
+    // threshold: Jest drops files matched below from it, and the remaining files have few tests.
+    // Add a global floor as tests land.
     coverageThreshold: {
+        // Characterisation suite (issue #52, docs/testing.md). Measured 91.51 / 86.01 / 86.25 / 91.66.
+        "**/src/tradinglogic.js": {
+            "statements": 91,
+            "branches": 86,
+            "functions": 86,
+            "lines": 91
+        },
         "**/src/utils.js": {
             "statements": 90,
             "branches": 70,
