@@ -7,11 +7,11 @@
 const Connection = jest.createMockFromModule('deribit-v2-ws-gitchrisqueen');
 
 Connection.get_tradingview_chart_data = jest.fn().mockImplementation((a, b, c, d) => {
-    return [];
+    return Promise.resolve({result: {status: 'no_data'}});
 }).mockName('Connection.get_tradingview_chart_data');
 
 Connection.get_open_orders_by_instrument = jest.fn().mockImplementation((a, b) => {
-    return [];
+    return Promise.resolve({result: []});
 }).mockName('Connection.get_open_orders_by_instrument');
 
 Connection.getPosition = jest.fn().mockImplementation((a) => {
@@ -21,7 +21,7 @@ Connection.getPosition = jest.fn().mockImplementation((a) => {
 }).mockName('Connection.getPosition');
 
 Connection.get_ticker = jest.fn().mockImplementation((a) => {
-    return [];
+    return Promise.resolve({result: {}});
 }).mockName('Connection.get_ticker');
 
 Connection.subscribe = jest.fn().mockImplementation((a, b) => {
@@ -38,5 +38,11 @@ Connection.on = jest.fn().mockImplementation((a, b) => {
     // done
 }).mockName('Connection.on');
 
+// Instances come from `new Connection()`, so the stubs must also live on the
+// prototype; the static copies above are kept for existing callers.
+for (const name of ['get_tradingview_chart_data', 'get_open_orders_by_instrument', 'getPosition',
+    'get_ticker', 'subscribe', 'on']) {
+    Connection.prototype[name] = Connection[name];
+}
 
 module.exports = Connection;
