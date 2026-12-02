@@ -6,9 +6,13 @@ and keeps the account. It implements the order and account side of the data-conn
 (`src/interfaces/iDataConnector.js`, `docs/connector-interface.md`). Bars and bar subscriptions
 (`getBars`, `subscribeBars`) belong to the historical data connector and are not implemented here.
 
-Every rule below was chosen so that, when the bar data cannot say what happened, the backtest assumes
-the outcome that is worse for the strategy. A backtest that uses these defaults should look no better
-than live trading on the same data.
+The fill rules below were chosen so that, when the bar data cannot say what happened, the backtest
+assumes the fill timing and price that are worse for the strategy. That pessimism covers fills only.
+Funding is modelled only when a `fundingSeries` (or a non-zero `fundingRate8h`) is supplied; with the
+defaults it is zero, and `getAccount().funding_modelled` is then `false`. Deribit funding is usually
+positive, so a run without it flatters long positions. Results can also differ from live trading in
+either direction through the known biases listed at the end: stops trigger on trade price instead of
+mark price, there is no margin or liquidation, no queue model and no fee tiers.
 
 Tests: `__tests__/backtest.simbroker.unit.test.js`.
 
@@ -92,14 +96,19 @@ order, waiting behind others at that price, was reached. Requiring a trade beyon
 the queue was not cleared at the touch. `penetrate_n` is stricter; `touch` is optimistic and exists
 for sensitivity runs.
 
-**A bar that opens beyond the limit** (below a buy limit, above a sell limit):
+**A bar that opens beyond the limit** by at least the fill rule's depth (1 tick for
+`trade_through`, N ticks for `penetrate_n`, 0 for `touch`; an open beyond the limit by less falls
+through to the high/low check above):
 
-- On the first bar the order can trade, the order was marketable when it arrived. It fills at the
-  open, at the taker rate, as an order that crosses the spread does.
-- On a later bar the order was already resting in the book. A resting order fills at its own price,
-  never at a better one, so it fills at the limit price at the maker rate (`restingGapFill: 'limit'`,
-  default). `restingGapFill: 'open'` fills it at the open instead; that is optimistic and exists only
-  for comparison.
+- An order is *marketable on arrival* when the last bar's close, the price when it was placed, was
+  at or through its limit (buy: close <= limit; sell: close >= limit). On its first eligible bar such
+  an order takes liquidity: it fills at the open plus `slippageTicks` (buy) or minus it (sell), never
+  worse than its limit, at the taker rate.
+- Any other order was resting in the book when the market gapped through it, whether on its first
+  eligible bar or a later one. A resting order fills at its own price, never at a better one, so it
+  fills at the limit price at the maker rate (`restingGapFill: 'limit'`, default).
+  `restingGapFill: 'open'` fills it at the open instead; that is optimistic and exists only for
+  comparison. An order placed before the first bar has no last close and counts as resting.
 
 ### Stop-market orders
 
@@ -199,7 +208,7 @@ contract: one contract is 10 USD, and profit, loss, fees and funding are paid in
 - **Equity in BTC** = deposits + realised P&L - fees + funding (`getEquityBTC`).
   `getAccountTotalBTC()` adds unrealised P&L.
 - **Fees** in BTC = rate * amount_usd / fill price. Maker rate (default 0.015%) for limit fills that
-  rested; taker rate (default 0.035%) for stop, market and marketable-on-arrival gap fills. Deribit
+  rested; taker rate (default 0.035%) for stop, market and marketable-on-arrival limit fills. Deribit
   states its fees as a percentage of the contract's underlying, which for an inverse contract is the
   USD amount divided by price. The defaults equal the `maker_commission` (0.00015) and
   `taker_commission` (0.00035) that `public/get_instrument` returned for BTC-PERPETUAL on 2026-12-02.
@@ -219,7 +228,8 @@ contract: one contract is 10 USD, and profit, loss, fees and funding are paid in
   0). Deribit's `public/get_funding_rate_history` returns hourly rows with `interest_8h` and
   `interest_1h`; which field and which edge of the hour the harness maps to `{time_ms, rate}` is the
   harness's decision and should follow the response recorded by the data task (T04). Deribit charges
-  no fee on funding.
+  no fee on funding. `getAccount().funding_modelled` is `false` while no series entry has applied to
+  a bar and `fundingRate8h` is 0, so a result can show that its funding was not modelled.
 - **Ledger**: `getLedger()` returns every deposit, fill, fee and funding payment, oldest first. Each
   entry has `type`, `time` (bar open time; the starting deposit has `null`), `label`, `price`, `amount`,
   `fee`, and the resulting `position` and `equity`. Fill entries also carry `order_id`, `direction`,

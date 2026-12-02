@@ -141,13 +141,44 @@ describe('limit fill rules', () => {
         expect(out.length).toBe(fills ? 1 : 0);
     });
 
-    test('an order that is marketable when it can first trade fills at the open as taker', async () => {
+    test('a limit marketable on arrival fills at the open plus slippage, capped at the limit, as taker', async () => {
+        // Last close 9990 is below the buy limit 10000: the order takes liquidity when it arrives.
+        // Open 9980 + 2 ticks = 9981, below the limit: fills at 9981.
         const b = broker();
         b.process(quiet(0, 9990));
         await b.placeOrder(I, 'buy_limit', 30, 10000, 'u|entry');
-        // Opens below the buy limit
         const out = b.process(bar(1, 9980, 9995, 9970, 9990));
-        expect(out[0]).toMatchObject({price: 9980, liquidity: 'taker'});
+        expect(out[0]).toMatchObject({price: 9981, liquidity: 'taker'});
+    });
+
+    test('a marketable limit never fills worse than its price', async () => {
+        // Sell limit 10000, last close 10001 (marketable). Open 10000.5 - 2 ticks = 9999.5 is worse than the
+        // limit, so the fill is capped at 10000.
+        const b = broker();
+        b.process(quiet(0, 10001));
+        await b.placeOrder(I, 'sell_limit', 30, 10000, 'u|entry');
+        const out = b.process(bar(1, 10000.5, 10002, 9999, 10001));
+        expect(out[0]).toMatchObject({price: 10000, liquidity: 'taker'});
+    });
+
+    test('a limit resting below the last close and gapped through on its first bar fills at the limit, maker',
+        async () => {
+            // Last close 10050 is above the buy limit 10000: the order rests. The next bar opens at 9950.
+            const b = broker();
+            b.process(quiet(0, 10050));
+            await b.placeOrder(I, 'buy_limit', 30, 10000, 'u|entry');
+            const out = b.process(bar(1, 9950, 9960, 9940, 9955));
+            expect(out[0]).toMatchObject({price: 10000, liquidity: 'maker'});
+        });
+
+    test('penetrate_n: an open only 1 tick beyond the limit does not count as N ticks', async () => {
+        // Buy limit 10000, N = 2: open 9999.5 and low 9999.5 are 1 tick through. No fill.
+        const b = broker({fillRule: 'penetrate_n', penetrateTicks: 2});
+        b.process(quiet(0, 10050));
+        await b.placeOrder(I, 'buy_limit', 30, 10000, 'u|entry');
+        expect(b.process(bar(1, 9999.5, 10000, 9999.5, 9999.5))).toHaveLength(0);
+        // Open 2 ticks through on a later bar: fills at the limit
+        expect(b.process(bar(2, 9999, 9999, 9999, 9999))[0]).toMatchObject({price: 10000, liquidity: 'maker'});
     });
 
     test('a resting limit gapped through on a later bar fills at its own price as maker (default)', async () => {
@@ -509,6 +540,21 @@ describe('inverse P&L, fees and funding (hand-computed)', () => {
         expect(b.getAccount().funding_btc).toBeCloseTo(0.0005 / 480, 12);
         b.process(quiet(3, 10000));
         expect(b.getAccount().funding_btc).toBeCloseTo(0.0005 / 480 - 0.0002 / 480, 12);
+    });
+
+    test('getAccount reports whether funding was modelled', async () => {
+        // No series and a zero constant rate: funding is not modelled, and the account says so
+        const none = broker();
+        none.process(quiet(0));
+        expect(none.getAccount().funding_modelled).toBe(false);
+        // A non-zero constant rate is modelled
+        expect(broker({fundingRate8h: 0.0001}).getAccount().funding_modelled).toBe(true);
+        // A series counts once one of its entries has applied to a bar
+        const series = broker({fundingSeries: [{time_ms: T0 + MIN, rate: 0}]});
+        series.process(quiet(0));
+        expect(series.getAccount().funding_modelled).toBe(false);
+        series.process(quiet(1));
+        expect(series.getAccount().funding_modelled).toBe(true);
     });
 
     test('funding: before the first series entry the constant rate applies', () => {

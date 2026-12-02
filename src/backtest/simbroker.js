@@ -112,6 +112,7 @@ class SimBroker extends iDataConnector {
         this.takerFee = options.takerFee !== undefined ? options.takerFee : 0.00035;
         this.fundingRate8h = options.fundingRate8h !== undefined ? options.fundingRate8h : 0;
         this.fundingSeries = (options.fundingSeries || []).slice().sort((a, b) => a.time_ms - b.time_ms);
+        this._fundingSeriesUsed = false;
         this.barMs = options.barMs !== undefined ? options.barMs : 60000;
         this.maxDeliveries = options.maxDeliveries !== undefined ? options.maxDeliveries : 10000;
 
@@ -258,6 +259,9 @@ class SimBroker extends iDataConnector {
             }
             if (kind.type === 'limit') {
                 o.price = px;
+                // Marketable on arrival: the last close is at or through the limit
+                const last = this._lastBar.get(instrument);
+                o._marketable = !!last && (kind.direction === 'buy' ? last.close <= px : last.close >= px);
             } else {
                 o.stop_price = px;
             }
@@ -419,6 +423,8 @@ class SimBroker extends iDataConnector {
             realized_pnl_btc: this._realized,
             fees_btc: this._fees,
             funding_btc: this._funding,
+            // false when no funding series entry ever applied and the constant rate is 0: funding not modelled
+            funding_modelled: this._fundingSeriesUsed || this.fundingRate8h !== 0,
             equity_btc: this.getEquityBTC(),
             total_btc: this.getAccountTotalBTC(),
         };
@@ -518,11 +524,12 @@ class SimBroker extends iDataConnector {
                 // Pessimistic: a reduce-only limit (a take-profit) never fills on the bar its position opened
                 return null;
             }
-            if (!legPass && pos === 0 && (buy ? bar.open < L : bar.open > L)) {
-                // The bar opens beyond the limit
-                if (o._barsSeen === 0) {
-                    // First bar the order can trade: it was marketable on arrival and takes liquidity at the open
-                    return ev(0, bar.open, 'taker');
+            if (!legPass && pos === 0 && (buy ? bar.open <= level : bar.open >= level)) {
+                // The bar opens beyond the limit by at least the fill rule's depth
+                if (o._barsSeen === 0 && o._marketable) {
+                    // Marketable on arrival (the last close was at or through the limit): it takes liquidity at
+                    // the open plus slippage, never worse than its limit
+                    return ev(0, buy ? Math.min(L, bar.open + slip) : Math.max(L, bar.open - slip), 'taker');
                 }
                 // A resting order fills at its own price when the market gaps through it
                 return ev(0, this.restingGapFill === 'open' ? bar.open : L, 'maker');
@@ -729,7 +736,11 @@ class SimBroker extends iDataConnector {
                 hi = mid - 1;
             }
         }
-        return found >= 0 ? s[found].rate : this.fundingRate8h;
+        if (found >= 0) {
+            this._fundingSeriesUsed = true;
+            return s[found].rate;
+        }
+        return this.fundingRate8h;
     }
 
     /**
