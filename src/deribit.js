@@ -534,21 +534,35 @@ class Deribit {
             });
     }
 
+    /**
+     * Close the position on the instrument at market
+     * @param instrument
+     * @returns {Promise<boolean>} true when the exchange accepted the close, false on error
+     */
     async closeOpenPosition(instrument) {
-        await this._deribitApi.close_position(instrument, 'market')
+        return await this._deribitApi.close_position(instrument, 'market')
             .then((data) => {
                 //dbthis.log(`Position(s) Closed`);
                 this.log(`Close Position(s) Result: ${JSON.stringify(data)}`);
+                return true;
             })
             .catch((error) => {
                 this.log(`Could Not Close Open Position`, error);
+                return false;
             });
     }
 
+    /**
+     * Cancel every open order with the given label
+     * @param label
+     * @returns {Promise<boolean>} true when the exchange accepted the cancel, false on error
+     */
     async cancelByLabel(label) {
-        await this._deribitApi.cancel_order_by_label(label)
+        return await this._deribitApi.cancel_order_by_label(label)
+            .then(() => true)
             .catch((error) => {
                 this.log(`Could Not Cancel By Label: ${label}`, error);
+                return false;
             });
     }
 

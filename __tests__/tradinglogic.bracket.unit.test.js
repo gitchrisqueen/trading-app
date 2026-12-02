@@ -376,7 +376,6 @@ describe('OCO', () => {
 
         expect(c.cancelByLabel).toHaveBeenCalledWith(UID + '|stop');
         expect(c.cancelByLabel).toHaveBeenCalledWith(UID + '|entry');
-        expect(c.cancelByLabel).not.toHaveBeenCalledWith(UID + '|target');
         expect(tl.activeBracket).toBeNull();
     });
 
@@ -388,7 +387,7 @@ describe('OCO', () => {
         await tl.handleOrderUpdates(legFilledUpdate('stop'));
 
         expect(c.cancelByLabel).toHaveBeenCalledWith(UID + '|target');
-        expect(c.cancelByLabel).not.toHaveBeenCalledWith(UID + '|stop');
+        expect(tl.activeBracket).toBeNull();
     });
 
     test('an armed bracket with an open position is left alone by the poll', async () => {
@@ -422,6 +421,233 @@ describe('OCO', () => {
         await tl.handleOpenOrders();
 
         expect(c.cancelByLabel).toHaveBeenCalledWith(UID + '|stop');
+    });
+});
+
+async function armedBuyBracket() {
+    const c = makeConnector();
+    const tl = makeLogic(c);
+    await tl.placeBracketOrder(UID, buyBracket(tl));
+    c.live.delete(UID + '|entry');
+    c.position.size = 30;
+    await tl.handleOrderUpdates([entryUpdate('filled', 30)]);
+    expect(tl.activeBracket).toMatchObject({uid: UID, state: 'armed'});
+    c.placeOrder.mockClear();
+    c.cancelByLabel.mockClear();
+    return {c, tl};
+}
+
+describe('flatten that does not complete', () => {
+    let errorSpy;
+    beforeEach(() => {
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => {
+        errorSpy.mockRestore();
+    });
+
+    function failStopLeg(c) {
+        c.placeOrder.mockImplementation((i, t, a, p, label) =>
+            label.endsWith('|stop') ? Promise.reject(new Error('rejected')) : Promise.resolve());
+    }
+
+    test('a rejected market close keeps the instrument locked and retries on the next poll', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(UID, buyBracket(tl));
+        c.live.delete(UID + '|entry');
+        c.position.size = 30;
+        failStopLeg(c);
+        c.closeOpenPosition.mockImplementation(() => Promise.resolve(false));
+
+        await tl.handleBracketOrderUpdate(entryUpdate('filled', 30));
+
+        expect(tl.activeBracket).toMatchObject({uid: UID, state: 'unprotected'});
+        expect(tl.canOpenNewBracket()).toBe(false);
+        expect(c.closeOpenPosition).toHaveBeenCalledTimes(1);
+
+        c.closeOpenPosition.mockImplementation(() => {
+            c.position.size = 0;
+            return Promise.resolve(true);
+        });
+        await tl.handleOpenOrders();
+
+        expect(c.closeOpenPosition).toHaveBeenCalledTimes(2);
+        expect(tl.activeBracket).toBeNull();
+    });
+
+    test('a close that leaves the position open keeps the lock', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(UID, buyBracket(tl));
+        c.position.size = 30;
+        failStopLeg(c);
+
+        await tl.handleOrderUpdates([entryUpdate('filled', 30)]);
+
+        expect(c.closeOpenPosition).toHaveBeenCalled();
+        expect(tl.activeBracket).toMatchObject({uid: UID, state: 'unprotected'});
+        expect(tl.canOpenNewBracket()).toBe(false);
+    });
+
+    test('a failed leg is reported on console.error even with debug off', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(UID, buyBracket(tl));
+        failStopLeg(c);
+
+        await tl.handleOrderUpdates([entryUpdate('filled', 30)]);
+
+        expect(errorSpy).toHaveBeenCalled();
+        expect(errorSpy.mock.calls.some((args) => (args[0] + '').includes(UID))).toBe(true);
+    });
+
+    test('a failed cancel is reported by closeBracket', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        c.cancelByLabel.mockImplementation(() => Promise.resolve(false));
+
+        await expect(tl.closeBracket(UID + '|stop', false, false)).resolves.toBe(false);
+
+        c.cancelByLabel.mockImplementation(() => Promise.resolve(true));
+        await expect(tl.closeBracket(UID + '|stop', false, false)).resolves.toBe(true);
+    });
+
+    test('a resize whose old-leg cancel fails places no new legs and closes the position', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(UID, buyBracket(tl));
+        c.position.size = 10;
+        await tl.handleOrderUpdates([entryUpdate('open', 10)]);
+        c.placeOrder.mockClear();
+        c.cancelByLabel.mockImplementation((label) => Promise.resolve(!label.endsWith('|stop')));
+
+        await tl.handleOrderUpdates([entryUpdate('filled', 30)]);
+
+        expect(c.placeOrder).not.toHaveBeenCalled();
+        expect(c.closeOpenPosition).toHaveBeenCalledWith(INSTRUMENT);
+    });
+});
+
+describe('late, replayed and foreign updates', () => {
+    test('an entry update after a filled stop places no legs and takes no lock', async () => {
+        const {c, tl} = await armedBuyBracket();
+        c.live.delete(UID + '|stop');
+        c.position.size = 0;
+        await tl.handleOrderUpdates([{label: UID + '|stop', order_state: 'filled', filled_amount: 30}]);
+        expect(tl.activeBracket).toBeNull();
+        c.placeOrder.mockClear();
+
+        await tl.handleOrderUpdates([entryUpdate('cancelled', 30)]);
+
+        expect(c.placeOrder).not.toHaveBeenCalled();
+        expect(tl.activeBracket).toBeNull();
+    });
+
+    test('an entry update for another uid while a bracket is active places nothing and flattens nothing', async () => {
+        const {c, tl} = await armedBuyBracket();
+        const OTHER = 'S:9800|E:9900|T:10200|1600000000|1600000100';
+
+        await tl.handleOrderUpdates([
+            {label: OTHER + '|entry', order_state: 'filled', filled_amount: 30, direction: 'buy'}
+        ]);
+
+        expect(c.placeOrder).not.toHaveBeenCalled();
+        expect(c.closeOpenPosition).not.toHaveBeenCalled();
+        expect(tl.activeBracket).toMatchObject({uid: UID, state: 'armed'});
+    });
+
+    test('a fill for an untracked uid is not adopted while the position is flat', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+
+        await tl.handleOrderUpdates([entryUpdate('filled', 30)]);
+
+        expect(c.placeOrder).not.toHaveBeenCalled();
+        expect(tl.activeBracket).toBeNull();
+    });
+
+    test('a stop that fills during a resize ends with no open legs and no lock', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(UID, buyBracket(tl));
+        c.position.size = 10;
+        await tl.handleOrderUpdates([entryUpdate('open', 10)]);
+
+        // Hold the resize's leg placements until the stop-filled update has been queued
+        let release;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const basePlace = c.placeOrder.getMockImplementation();
+        c.placeOrder.mockImplementation((...args) => gate.then(() => basePlace(...args)));
+
+        const resize = tl.handleBracketOrderUpdate(entryUpdate('filled', 30));
+        const stopFilled = tl.handleBracketOrderUpdate(
+            {label: UID + '|stop', order_state: 'filled', filled_amount: 10});
+        c.position.size = 0;
+        release();
+        await Promise.all([resize, stopFilled]);
+
+        expect([...c.live.keys()].filter((l) => l.endsWith('|stop') || l.endsWith('|target'))).toEqual([]);
+        expect(tl.activeBracket).toBeNull();
+    });
+});
+
+describe('position with no owning bracket (restart)', () => {
+    test('a losing position with no orders is closed at market, not left waiting', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        c.position = {size: 30, leverage: 1, floating_profit_loss: -50};
+        c.closeOpenPosition.mockImplementation(() => {
+            c.position.size = 0;
+            return Promise.resolve(true);
+        });
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await tl.handleOpenOrders();
+
+        expect(c.closeOpenPosition).toHaveBeenCalledWith(INSTRUMENT);
+        expect(tl.activeBracket).toBeNull();
+        console.error.mockRestore();
+    });
+
+    test('a position with its open entry and no legs is adopted and protected', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        c.position.size = 10;
+        c.openOrders = [{label: UID + '|entry', price: 10000, direction: 'buy', amount: 30, order_id: 'e1'}];
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await tl.handleOpenOrders();
+
+        expect(placedCalls(c)).toEqual(expect.arrayContaining([
+            expect.objectContaining({label: UID + '|stop', amount: 10, reduceOnly: true}),
+            expect.objectContaining({label: UID + '|target', amount: 10, reduceOnly: true})
+        ]));
+        expect(c.closeOpenPosition).not.toHaveBeenCalled();
+        expect(tl.activeBracket).toMatchObject({uid: UID, state: 'armed'});
+        console.error.mockRestore();
+    });
+});
+
+describe('unknown position blocks a new bracket', () => {
+    test.each([
+        ['no position object', undefined],
+        ['size missing', {leverage: 1}],
+        ['size not a number', {size: 'abc'}]
+    ])('%s', (name, position) => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        c.position = position;
+        expect(tl.canOpenNewBracket()).toBe(false);
+    });
+
+    test('size 0 still allows a bracket', () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        c.position = {size: 0};
+        expect(tl.canOpenNewBracket()).toBe(true);
     });
 });
 
@@ -467,6 +693,18 @@ describe('Deribit.placeOrder reduce_only', () => {
         await handler({positions: [{size: 0, floating_profit_loss: 0}]});
 
         expect(dbit.getPosition()).toMatchObject({size: 0, floating_profit_loss: 0, leverage: 10});
+    });
+
+    test('closeOpenPosition and cancelByLabel report failure as false', async () => {
+        mc.close_position = jest.fn(() => Promise.reject(new Error('rejected')));
+        mc.cancel_order_by_label = jest.fn(() => Promise.reject(new Error('rejected')));
+        await expect(dbit.closeOpenPosition(INSTRUMENT)).resolves.toBe(false);
+        await expect(dbit.cancelByLabel(UID + '|stop')).resolves.toBe(false);
+
+        mc.close_position = jest.fn(() => Promise.resolve({result: {}}));
+        mc.cancel_order_by_label = jest.fn(() => Promise.resolve({result: 1}));
+        await expect(dbit.closeOpenPosition(INSTRUMENT)).resolves.toBe(true);
+        await expect(dbit.cancelByLabel(UID + '|stop')).resolves.toBe(true);
     });
 
     test('the reduceOnly argument forces reduce_only', async () => {
