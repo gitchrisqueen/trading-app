@@ -1,129 +1,56 @@
-# This workflow will do a clean install of node dependencies, build the source code and run tests across different versions of node, Build and push the docker image, and push the code coverage resutls from testing to codecov
+# Node CI: install from the lockfile, build, run Jest on Node 22, upload coverage.
+# Docker build and publish live in docker.yml so they run only when the image inputs change.
 
 name: TradingApp Workflow CI
 
 on:
   push:
-    # Publish `master` as Docker `latest` image.
     branches: [ master ]
-      # Publish `v1.2.3` tags as releases.
-    tags:
-       - v*
-  # Run tests for any PRs.
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'wiki/**'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'wiki/**'
 
 permissions:
   contents: read
 
-env:
-  # Docker image name.
-  IMAGE_NAME: frostbyte07/btc-trading-app
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   testnode:
     name: Test Code in Node.js Using Jest
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node-version: [22.x]
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Cache node modules
-        uses: actions/cache@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Run Jest
+        # Integration tests (*.int.test.js) skip themselves unless Deribit testnet
+        # credentials are set. They are only passed on pushes, never to PR code.
         env:
-          cache-name: cache-node-modules
-        with:
-          path: ~/.npm # npm cache files are stored in `~/.npm` on Linux/macOS
-          key: ${{ runner.os }}-build-${{ env.cache-name }}-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-build-${{ env.cache-name }}-
-            ${{ runner.os }}-build-
-            ${{ runner.os }}-
-      - name: Use Node.js ${{ matrix.node-version }} Install, Build, and Test
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node-version }}
-      - run: |
-          npm ci
-          npm run build --if-present
-          npm test
-      - name: Archive code coverage results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: code-coverage-report-${{ matrix.node-version }}
-          path: coverage/clover.xml
-  cover:
-    name: Push Coverage Results to Codecov
-    needs: testnode
-    if: always()
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [macos-latest]
-    env:
-      OS: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Download Code Coverage Report
-        uses: actions/download-artifact@v4
-        with:
-          name: code-coverage-report-22.x
-          path: code-coverage-report-22.x
+          DERIBIT_TEST_KEY: ${{ github.event_name == 'push' && secrets.DERIBIT_TEST_KEY || '' }}
+          DERIBIT_TEST_SECRET: ${{ github.event_name == 'push' && secrets.DERIBIT_TEST_SECRET || '' }}
+        run: npm test
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
+        if: ${{ !cancelled() && hashFiles('coverage/clover.xml') != '' }}
+        uses: codecov/codecov-action@5975040f7f7d40edaff8d784b576fd65ae95c073 # v5.5.5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: code-coverage-report-22.x/clover.xml
+          files: coverage/clover.xml
           flags: unittests
-          env_vars: OS
           name: codecov-umbrella
           fail_ci_if_error: false
-  testdocker:
-    name: Build and Test the Docker Image
-    needs: testnode
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run Docker tests
-        run: |
-          if [ -f docker-compose.test.yml ]; then
-            docker-compose --file docker-compose.test.yml build
-            docker-compose --file docker-compose.test.yml run sut
-          else
-            docker build . --file Dockerfile
-          fi
-  # Push image to GitHub Packages.
-  # See also https://docs.docker.com/docker-hub/builds/
-  pushdocker:
-    # Ensure test job passes before pushing image.
-    needs: [testdocker, testnode]
-    name: Push Docker Image
-    runs-on: ubuntu-latest
-    if: (github.event_name == 'push' && needs.testnode.result == 'success')
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build Docker image
-        run: docker build . --file Dockerfile --tag $IMAGE_NAME
-      - name: Log into Docker registry
-        run: echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u frostbyte07 --password-stdin
-      - name: Push Docker image
-        run: |
-          IMAGE_ID=$IMAGE_NAME
-          # Change all uppercase to lowercase
-          IMAGE_ID=$(echo $IMAGE_ID | tr '[A-Z]' '[a-z]')
-
-          # Strip git ref prefix from version
-          VERSION=$(echo "${{ github.ref }}" | sed -e 's,.*/\(.*\),\1,')
-
-          # Strip "v" prefix from tag name
-          [[ "${{ github.ref }}" == "refs/tags/"* ]] && VERSION=$(echo $VERSION | sed -e 's/^v//')
-
-          # Use Docker `latest` tag convention
-          [ "$VERSION" == "master" ] && VERSION=latest
-
-          echo IMAGE_ID=$IMAGE_ID
-          echo VERSION=$VERSION
-
-          docker tag $IMAGE_NAME $IMAGE_ID:$VERSION
-          docker push $IMAGE_ID:$VERSION
