@@ -5,10 +5,11 @@
 //const Connection = require('deribit-v2-ws-gitchrisqueen');
 //let bluebird = require('bluebird');
 const utils = require('./utils');
+const iDataConnector = require('./interfaces/iDataConnector');
 
 const chalk = import("chalk").then(m => m.default || m);
 
-class Deribit {
+class Deribit extends iDataConnector {
 
     /**
      * Utilizes a connection to the deribit API and initialized a few local variables
@@ -16,6 +17,7 @@ class Deribit {
      * @param {boolean} debug - flag used to decide when to print logging information
      */
     constructor(deribitApi, debug = false) {
+        super();
         this._debug = debug;
         this._deribitApi = deribitApi;
         this._chalk = null;

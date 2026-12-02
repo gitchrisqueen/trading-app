@@ -2,21 +2,254 @@
  * Copyright (c) 2024. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
  */
 
-// @flow
-
-/*
- * Copyright (c) 2020. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+/**
+ * Data-connector interface used by TradingLogic (`this._DataConnector`).
+ *
+ * Every method below is called by `src/tradinglogic.js`. A connector (live Deribit, a historical
+ * backtest connector, a test fake) must extend this class and override all of them. The base
+ * implementations throw so a missing override fails loudly instead of returning undefined.
+ *
+ * Contract is taken from the caller's usage and from `src/deribit.js`. See
+ * `docs/connector-interface.md` for the table with call sites.
+ *
+ * Plain JS with JSDoc: the Jest Babel config has no Flow preset, so `interface` syntax cannot be used.
  */
 
+/**
+ * @typedef {Object} Bar
+ * @property {number} time   Bar open time, epoch milliseconds
+ * @property {number} open
+ * @property {number} high
+ * @property {number} low
+ * @property {number} close
+ */
 
+/**
+ * Payload of a bar subscription callback (Deribit `chart.trades.*` channel).
+ * `status === 'no_data'` means "ignore this update".
+ * @typedef {Object} BarUpdate
+ * @property {string} [status]
+ * @property {number} tick   Bar open time, epoch milliseconds
+ * @property {number} open
+ * @property {number} high
+ * @property {number} low
+ * @property {number} close
+ */
 
-interface iDataConnector{
+/**
+ * @typedef {Object} Position
+ * @property {number} size                  0 when flat
+ * @property {number} floating_profit_loss
+ * @property {number} leverage
+ */
 
-init (): void;
+/**
+ * Open order as returned by `getOpenOrders` (Deribit order object, fields the logic reads).
+ * @typedef {Object} OpenOrder
+ * @property {string} label           `<bracketUid>|<stop|target|entry>`
+ * @property {string} order_id
+ * @property {string} direction       'buy' | 'sell'
+ * @property {number} amount          Size in USD
+ * @property {number} [stop_price]
+ * @property {number} [price]
+ * @property {string} [order_type]
+ * @property {string} [order_state]
+ */
 
+/**
+ * @typedef {Object} OrderTypes
+ * @property {string} buylimit
+ * @property {string} selllimit
+ * @property {string} buystopmarket
+ * @property {string} sellstopmarket
+ */
 
+/**
+ * Names of every method in the interface, in declaration order. Used by contract tests.
+ * @type {ReadonlyArray<string>}
+ */
+const METHOD_NAMES = [
+    'init',
+    'getInstruments',
+    'getOrderTypes',
+    'setupPositionSubscriptions',
+    'subscribeOrderUpdates',
+    'subscribeBars',
+    'getBars',
+    'getCurrentPriceStored',
+    'isLoggedIn',
+    'getAccountTotalBTC',
+    'getPosition',
+    'getOpenOrders',
+    'placeOrder',
+    'cancelByLabel',
+    'editStopOrder',
+    'closeOpenPosition',
+];
 
+function notImplemented(connector, name) {
+    return new Error(`${connector.constructor.name}.${name}() not implemented`);
 }
 
-module.exports = iDataConnector;
+class iDataConnector {
 
+    /**
+     * Connect, authenticate and load instruments and account data. Must be called before any other method.
+     * @returns {Promise<void>}
+     */
+    async init() {
+        throw notImplemented(this, 'init');
+    }
+
+    /**
+     * Instruments available, keyed by instrument name. Each value carries `volume` and `open_interest`
+     * (numbers) which the logic sorts on to pick the most liquid instrument. Valid after `init()`.
+     * @returns {Map<string, {volume: number, open_interest: number}>}
+     */
+    getInstruments() {
+        throw notImplemented(this, 'getInstruments');
+    }
+
+    /**
+     * Order type strings accepted by `placeOrder`.
+     * @returns {OrderTypes}
+     */
+    getOrderTypes() {
+        throw notImplemented(this, 'getOrderTypes');
+    }
+
+    /**
+     * Load the initial position for the instrument and start keeping `getPosition()` and
+     * `getCurrentPriceStored()` up to date for it.
+     * @param {string} instrument
+     * @returns {Promise<void>}
+     */
+    async setupPositionSubscriptions(instrument) {
+        throw notImplemented(this, 'setupPositionSubscriptions');
+    }
+
+    /**
+     * Subscribe to order updates for the instrument.
+     * @param {string} instrument
+     * @param {function(Array<Object>): (void|Promise<void>)} onCallback  Called with an array of order
+     *        objects whenever an order changes. The logic ignores the payload and re-reads open orders.
+     * @returns {Promise<void>}
+     */
+    async subscribeOrderUpdates(instrument, onCallback) {
+        throw notImplemented(this, 'subscribeOrderUpdates');
+    }
+
+    /**
+     * Subscribe to bar updates for one timeframe of the instrument. The callback fires on every
+     * update of the forming bar and when a new bar opens.
+     * @param {string} instrument
+     * @param {string} timeframe  Resolution string, e.g. '1', '60', '1D' (the value passed to `getBars`)
+     * @param {function(BarUpdate): (void|Promise<void>)} onCallback
+     * @returns {Promise<void>}
+     */
+    async subscribeBars(instrument, timeframe, onCallback) {
+        throw notImplemented(this, 'subscribeBars');
+    }
+
+    /**
+     * Bars for `[start, stop]` in `resolution` steps. The logic iterates the resolved value with
+     * `for (const bar of bars)`, so it must resolve to an array, oldest first, empty when there is no data.
+     * @param {string} instrument
+     * @param {number} start       Epoch milliseconds
+     * @param {number} stop        Epoch milliseconds
+     * @param {string} resolution  Timeframe string
+     * @returns {Promise<Array<Bar>>}
+     */
+    async getBars(instrument, start, stop, resolution) {
+        throw notImplemented(this, 'getBars');
+    }
+
+    /**
+     * Last stored price for the instrument (from the ticker subscription), 0 when none is stored.
+     * Synchronous.
+     * @param {string} instrument
+     * @returns {number}
+     */
+    getCurrentPriceStored(instrument) {
+        throw notImplemented(this, 'getCurrentPriceStored');
+    }
+
+    /**
+     * Whether the connection is authenticated. Synchronous.
+     * @returns {boolean}
+     */
+    isLoggedIn() {
+        throw notImplemented(this, 'isLoggedIn');
+    }
+
+    /**
+     * Account total in BTC (equity plus total profit and loss). Synchronous.
+     * @returns {number}
+     */
+    getAccountTotalBTC() {
+        throw notImplemented(this, 'getAccountTotalBTC');
+    }
+
+    /**
+     * Current position for the instrument set up in `setupPositionSubscriptions`. Synchronous.
+     * @returns {Position}
+     */
+    getPosition() {
+        throw notImplemented(this, 'getPosition');
+    }
+
+    /**
+     * Open orders for the instrument.
+     * @param {string} instrument
+     * @returns {Promise<{result: Array<OpenOrder>}>}  The logic reads `['result']`. Resolve `{result: []}` on none.
+     */
+    async getOpenOrders(instrument) {
+        throw notImplemented(this, 'getOpenOrders');
+    }
+
+    /**
+     * Place one order. Rejects (throws) on exchange error; the logic maps the rejection to a failed order.
+     * @param {string} instrument
+     * @param {string} orderType     A value from `getOrderTypes()`
+     * @param {number|string} orderSizeUSD
+     * @param {number|string} price  Limit price, or trigger price for stop-market types
+     * @param {string} [label]       `<bracketUid>|<index>`; the last `|` part is the order role. Default "tradingapp"
+     * @returns {Promise<void>}
+     */
+    async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp") {
+        throw notImplemented(this, 'placeOrder');
+    }
+
+    /**
+     * Cancel open orders carrying the label. Must not reject when nothing matches.
+     * @param {string} label
+     * @returns {Promise<*>}  Result is only logged by the caller.
+     */
+    async cancelByLabel(label) {
+        throw notImplemented(this, 'cancelByLabel');
+    }
+
+    /**
+     * Change size and stop price of an existing stop order.
+     * @param {string} orderId
+     * @param {number} orderSizeUSD
+     * @param {number} stopPrice
+     * @returns {Promise<void>}
+     */
+    async editStopOrder(orderId, orderSizeUSD, stopPrice) {
+        throw notImplemented(this, 'editStopOrder');
+    }
+
+    /**
+     * Close the open position on the instrument at market. Must return a Promise (the caller chains `.catch`).
+     * @param {string} instrument
+     * @returns {Promise<*>}
+     */
+    async closeOpenPosition(instrument) {
+        throw notImplemented(this, 'closeOpenPosition');
+    }
+}
+
+iDataConnector.METHOD_NAMES = METHOD_NAMES;
+
+module.exports = iDataConnector;
