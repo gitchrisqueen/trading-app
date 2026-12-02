@@ -167,7 +167,8 @@ describe(`Get Functions Test`, () => {
             // TODO: A time where stop less than start ???
         ])(`getBars(%s,%i,%i,%s)`, (inst, start, stop, resolution) => {
             let orders;
-            const title = `expects to call _deribitApi.get_tradingview_chart_data(${inst},${start},${stop},${resolution},)`;
+            const args = `${inst},${start},${stop},${resolution},`;
+            const title = `expects to call _deribitApi.get_tradingview_chart_data(${args})`;
             test(title, async () => {
                 // Act
                 await dbit.getBars(inst, start, stop, resolution);
