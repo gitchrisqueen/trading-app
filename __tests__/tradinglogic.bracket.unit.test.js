@@ -787,6 +787,63 @@ describe('exchange errors and unknown state', () => {
     });
 });
 
+describe('fill updates missed while the entry still rests', () => {
+    let errorSpy;
+    beforeEach(() => {
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => {
+        errorSpy.mockRestore();
+    });
+
+    test('the poll arms legs for a partial fill it was not told about, then resizes them', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(UID, buyBracket(tl));
+        c.placeOrder.mockClear();
+        // The entry still rests; 10 of 30 filled but no update arrived
+        c.position.size = 10;
+
+        await tl.handleOpenOrders();
+
+        expect(placedCalls(c)).toEqual(expect.arrayContaining([
+            expect.objectContaining({label: UID + '|stop', amount: 10, reduceOnly: true}),
+            expect.objectContaining({label: UID + '|target', amount: 10, reduceOnly: true})
+        ]));
+        expect(c.live.has(UID + '|entry')).toBe(true);
+
+        c.placeOrder.mockClear();
+        c.position.size = 20;
+        await tl.handleOpenOrders();
+
+        expect(c.cancelByLabel).toHaveBeenCalledWith(UID + '|stop');
+        expect(c.cancelByLabel).toHaveBeenCalledWith(UID + '|target');
+        expect(placedCalls(c).map((o) => o.amount)).toEqual([20, 20]);
+        expect(tl.activeBracket).toMatchObject({uid: UID, state: 'armed'});
+    });
+
+    test('a resize from the poll whose leg cancel fails closes the position', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(UID, buyBracket(tl));
+        c.position.size = 10;
+        await tl.handleOpenOrders();
+        c.placeOrder.mockClear();
+        c.cancelByLabel.mockImplementation((label) => Promise.resolve(!label.endsWith('|stop')));
+        c.closeOpenPosition.mockImplementation(() => {
+            c.position.size = 0;
+            return Promise.resolve(true);
+        });
+
+        c.position.size = 20;
+        await tl.handleOpenOrders();
+
+        expect(c.placeOrder).not.toHaveBeenCalled();
+        expect(c.closeOpenPosition).toHaveBeenCalledWith(INSTRUMENT);
+        expect(tl.activeBracket).not.toMatchObject({state: 'armed'});
+    });
+});
+
 describe('Deribit.placeOrder reduce_only', () => {
     let mc, dbit;
 
@@ -865,6 +922,11 @@ describe('Deribit.placeOrder reduce_only', () => {
         await dbit.getInitialPosition(INSTRUMENT);
 
         expect(dbit.getPosition().size).toBeNull();
+    });
+
+    test('getOpenStopOrders reports a failed request as null', async () => {
+        mc.get_open_orders_by_instrument = jest.fn(() => Promise.reject(new Error('socket closed')));
+        await expect(dbit.getOpenStopOrders(INSTRUMENT)).resolves.toBeNull();
     });
 
     test('the position is unknown until the exchange reports it', () => {

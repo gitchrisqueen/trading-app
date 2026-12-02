@@ -2004,6 +2004,22 @@ class TradingLogic {
 
         if (hasEntry || (hasLegs && positionSize !== 0)) {
             ab.idleSince = null;
+            // A fill update can be missed while the entry still rests (a websocket gap). If the position in the
+            // bracket's direction is larger than the protected amount, arm or resize the legs to the position now.
+            let signed = this.readPositionSize();
+            let direction = (ab.direction + '').toLowerCase();
+            let sameDirection = (signed > 0 && direction.indexOf('buy') !== -1) ||
+                (signed < 0 && direction.indexOf('sell') !== -1);
+            if (sameDirection && positionSize > armed) {
+                this.alert(`UID ${ab.uid} | Position ${positionSize} exceeds protected amount ${armed}` +
+                    ` with no fill update. Arming legs from the position.`);
+                if (this._finishedUids.has(ab.uid)) {
+                    await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
+                    return;
+                }
+                await this.armProtectiveLegs(ab.uid, ab.direction, positionSize);
+                await this.flattenIfNotArmed(ab.uid);
+            }
             return;
         }
 

@@ -20,13 +20,13 @@ Line numbers are for `src/tradinglogic.js` and are correct for this commit.
 | `subscribeBars` | `instrument: string, timeframe: string, onCallback(update: BarUpdate)` | `Promise<void>` | tradinglogic.js:258 |
 | `getBars` | `instrument: string, start: ms, stop: ms, resolution: string` | `Promise<Bar[]>` (`Deribit` does not meet this yet: see Known gap below) | tradinglogic.js:720 |
 | `getCurrentPriceStored` | `instrument: string` | `number`, 0 if none (sync) | tradinglogic.js:534, 537 |
-| `isLoggedIn` | none | `boolean` (sync) | tradinglogic.js:2056 |
-| `getAccountTotalBTC` | none | `number` (sync) | tradinglogic.js:2057 |
-| `getPosition` | none | `{size, floating_profit_loss, leverage}` (sync); `size` is null when unknown | tradinglogic.js:1540, 2360 |
-| `getOpenOrders` | `instrument: string` | `Promise<{result: OpenOrder[]}>`, or `null` when the request failed | tradinglogic.js:2087 |
+| `isLoggedIn` | none | `boolean` (sync) | tradinglogic.js:2072 |
+| `getAccountTotalBTC` | none | `number` (sync) | tradinglogic.js:2073 |
+| `getPosition` | none | `{size, floating_profit_loss, leverage}` (sync); `size` is null when unknown | tradinglogic.js:1540, 2376 |
+| `getOpenOrders` | `instrument: string` | `Promise<{result: OpenOrder[]}>`, or `null` when the request failed | tradinglogic.js:2103 |
 | `placeOrder` | `instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false` | `Promise<void>`, rejects on error | tradinglogic.js:1513 |
-| `cancelByLabel` | `label: string` | `Promise<*>`, `false` when the cancel failed | tradinglogic.js:2201, 2270, 2460, 2461, 2462, 2478, 2479, 2488, 2489 |
-| `editStopOrder` | `orderId: string, orderSizeUSD: number, stopPrice: number` | `Promise<void>` | tradinglogic.js:2322, 2339 |
+| `cancelByLabel` | `label: string` | `Promise<*>`, `false` when the cancel failed | tradinglogic.js:2286, 2476, 2477, 2478, 2494, 2495, 2504, 2505 |
+| `editStopOrder` | `orderId: string, orderSizeUSD: number, stopPrice: number` | `Promise<void>` | tradinglogic.js:2338, 2355 |
 | `closeOpenPosition` | `instrument: string` | `Promise<*>`, `false` when the close failed | tradinglogic.js:1777 |
 
 ## Shapes

@@ -273,13 +273,13 @@ class Deribit extends iDataConnector {
     /**
      * Returns array of open orders that are type stop_all for instrument parameter
      *  * @param instrument
-     * @returns {Promise<*|{result: *[]}|{result: []}>}
+     * @returns {Promise<*|null>} the API response, or null when the request failed
      */
     async getOpenStopOrders(instrument) {
         return await this.getOpenOrders(instrument, 'stop_all')
             .catch((error) => {
                 this.log(`getOpenStopOrders Error:`, error);
-                return {'result': []};
+                return null;
             });
     }
 
