@@ -1490,7 +1490,8 @@ class TradingLogic {
             this.activeBracket.state = 'working';
         }
         this._bracketSeq++;
-        this.log(`Bracket Entry Placed. R:R (${rewardRisk})| OE: ${oeScore} | UID: ${uid} | Order Size: ${bracketOrder.tradeSize}`);
+        this.log(`Bracket Entry Placed. R:R (${rewardRisk})| OE: ${oeScore} | UID: ${uid}` +
+            ` | Order Size: ${bracketOrder.tradeSize}`);
         return true;
     }
 

@@ -89,7 +89,8 @@ describe('placeBracketOrder', () => {
         const calls = placedCalls(c);
         expect(calls).toHaveLength(1);
         expect(calls[0]).toMatchObject({
-            instrument: INSTRUMENT, orderType: 'buy_limit', amount: 30, price: 10000, label: UID + '|entry', reduceOnly: false
+            instrument: INSTRUMENT, orderType: 'buy_limit', amount: 30, price: 10000,
+            label: UID + '|entry', reduceOnly: false
         });
         expect(tl.activeBracket).toMatchObject({uid: UID, state: 'working'});
     });
@@ -187,8 +188,12 @@ describe('protective legs after the entry fills', () => {
         const calls = placedCalls(c);
         expect(calls).toHaveLength(2);
         expect(calls).toEqual(expect.arrayContaining([
-            expect.objectContaining({orderType: 'sell_stop_market', price: 9900, amount: 30, label: UID + '|stop', reduceOnly: true}),
-            expect.objectContaining({orderType: 'sell_limit', price: 10300, amount: 30, label: UID + '|target', reduceOnly: true})
+            expect.objectContaining({
+                orderType: 'sell_stop_market', price: 9900, amount: 30, label: UID + '|stop', reduceOnly: true
+            }),
+            expect.objectContaining({
+                orderType: 'sell_limit', price: 10300, amount: 30, label: UID + '|target', reduceOnly: true
+            })
         ]));
         expect(tl.activeBracket.state).toBe('armed');
     });
@@ -197,8 +202,9 @@ describe('protective legs after the entry fills', () => {
         const c = makeConnector();
         const tl = makeLogic(c);
         const SELL_UID = 'S:10100|E:10000|T:9700|1700000000|1700000100';
-        await tl.placeBracketOrder(SELL_UID, tl.createCompleteBracketOrder(tl.getBracketOrderBlank().SELL, 10100, 10000, 9700,
-            {freshness: 2, strength: 2, time: 2, profitZone: 2}));
+        const sellOrder = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().SELL, 10100, 10000, 9700,
+            {freshness: 2, strength: 2, time: 2, profitZone: 2});
+        await tl.placeBracketOrder(SELL_UID, sellOrder);
         c.placeOrder.mockClear();
 
         await tl.handleOrderUpdates([
