@@ -380,8 +380,12 @@ class Deribit {
                         if (data['positions'][0]) {
                             let position = data['positions'][0];
                             this.position['leverage'] = (position['leverage']) ? position['leverage'] : this.position['leverage'];
-                            this.position['size'] = (position['size']) ? position['size'] : this.position['size'];
-                            this.position['floating_profit_loss'] = (position['floating_profit_loss']) ? position['floating_profit_loss'] : this.position['floating_profit_loss'];
+                            // size and floating_profit_loss can legitimately be 0 (flat), so only skip missing values
+                            for (const key of ['size', 'floating_profit_loss']) {
+                                if (position[key] !== undefined && position[key] !== null) {
+                                    this.position[key] = position[key];
+                                }
+                            }
                             await this.log(`Position Update: ${JSON.stringify(this.position)}`);
                         } else {
                             await this.log(`No Positions Returned. Getting Directly.`);
@@ -547,7 +551,7 @@ class Deribit {
             });
     }
 
-    async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp") {
+    async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false) {
 
         let orderLabelArray = label.split('|');
         let orderSETType = orderLabelArray.pop(); // Is this a stop, entry, or target
@@ -564,11 +568,12 @@ class Deribit {
         };
 
         // NOTE: Dont use reduce. That is what the target and stops are for in the bracket order. If you do and there is another bracket order in between a previous one it will only reduce the the offset and mess up the encompassing bracket order size.
-        /*
-        if (orderSETType === 'stop') {
+        // UPDATE (issue #47): TradingLogic now allows only one bracket per instrument and places the stop and target
+        // only after the entry fills, sized to the filled amount. Brackets no longer overlap, so stop and target are
+        // reduce_only: a leg can never open a position in the opposite direction.
+        if (reduceOnly || orderSETType === 'stop' || orderSETType === 'target') {
             orderOptions['reduce_only'] = true; // This will cause stop orders to only reduce the position size. That way we wont stop higher than our current position
         }
-         */
 
         //dbthis.log(`Order Options: `,orderOptions);
         switch (orderType) {
