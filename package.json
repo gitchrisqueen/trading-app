@@ -1,13 +1,12 @@
 {
   "name": "@gitchrisqueen/trading-app",
   "version": "0.1.1",
-  "description": "Implementation of trading logic using Deribit data for BTC futures and TDAmeritrade for USD Futures",
+  "description": "Implementation of trading logic using Deribit data for BTC futures",
   "main_non_flow": "./src/app.js",
   "main": "./lib/app.js",
   "config": {
     "logicType": "none",
     "use_these_logicType_options": [
-      "tda",
       "deribit",
       "none"
     ]
@@ -56,12 +55,9 @@
     "crypto",
     "exchange",
     "bitcoin",
-    "btc",
-    "tdameritrade",
-    "thinkorswim"
+    "btc"
   ],
   "dependencies": {
-    "@gitchrisqueen/tdameritrade-api-js-client": "^0.2.1",
     "bluebird": "^3.7.2",
     "chalk": "^5.3.0",
     "cors": "^2.8.5",
@@ -84,7 +80,8 @@
     "dotenv": "^16.4.5",
     "flow-bin": "^0.244.0",
     "jest": "^29.7.0",
-    "node-notifier": "^10.0.1"
+    "node-notifier": "^10.0.1",
+    "regenerator-runtime": "0.10.5"
   },
   "optionalDependencies": {
     "bufferutil": "^4.0.8",
