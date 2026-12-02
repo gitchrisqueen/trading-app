@@ -30,6 +30,7 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 | `tradinglogic.orders.unit.test.js` | `queueOrder`, `placeQueuedBracketOrders`, `handleMissedEntries`, `updateTrailStops`, `removeBrokenBracketOrders` |
 | `tradinglogic.bars.unit.test.js` | `getAPIBars`, `addBarToMap`, `removeFirstBarFromMap`, `addSubscribedBarToMap`, `init` and its bar and order callbacks |
 | `tradinglogic.bracket.unit.test.js` | The bracket order flow (entry first, `reduce_only` legs after the fill). Written for T02, not part of this suite |
+| `tradinglogic.events.unit.test.js` | The injected clock and the serial event queue (`enqueueEvent`, `drain`). Written for T10, not part of this suite |
 
 Three kinds of test live in these files:
 
@@ -65,12 +66,11 @@ From the plan, section 4. Each is still present in the code and has at least one
 | Zones: legs are not checked (continuation bases count); type follows price, so a broken zone flips; distal uses the body | zones, curve | T19 |
 | Freshness: wick-only touches are ignored | freshness | T20 |
 | Curve uses the latest zones, not the nearest; price outside the range is Equal | curve | T22 |
-| An unknown trend throws from `determineTrades`, and `init` does not catch it | trend, bars | T10, T22 |
+| An unknown trend throws from `determineTrades` (since T10 the event queue catches and logs it, so `init` and the bar callbacks carry on) | trend | T22 |
 | Trail stop steps by 1R; neither preset plan exists | orders | T23 |
 | Zones come from `BTC-PERPETUAL` but orders go to the most liquid dated future | bars | T25 |
-| An order update and a bar callback can both be inside `handleOpenOrders` at once | bars | T10 |
 
-Not pinned, because they are already fixed: the bracket safety and `placeBracketOrder` result defects (fixed by T02, PR #77) and the Dockerfile run path (fixed by T01, PR #76). The plan's "any position in profit is closed when no orders remain" rule was replaced in T02 by `reconcileOrphanPosition`, which the bracket test covers. Nothing here pins `src/deribit.js`; the fake connector stands in for it.
+Not pinned, because they are already fixed: the unknown-trend crash of `init` and the overlapping `handleOpenOrders` calls (fixed by T10, issue #55; `tradinglogic.bars.unit.test.js` now pins the fixed behaviour), the bracket safety and `placeBracketOrder` result defects (fixed by T02, PR #77) and the Dockerfile run path (fixed by T01, PR #76). The plan's "any position in profit is closed when no orders remain" rule was replaced in T02 by `reconcileOrphanPosition`, which the bracket test covers. Nothing here pins `src/deribit.js`; the fake connector stands in for it.
 
 ## Spec rules not implemented yet
 
@@ -89,6 +89,37 @@ Not pinned, because they are already fixed: the bracket safety and `placeBracket
 | Size from stop distance, rounded down | 11.5 | sizing | T18 |
 | Plan #1: stop to breakeven at 2R, not 1R steps | 11.3 | orders | T23 |
 | Orders go to `BTC-PERPETUAL` (decision D1) | 2 | bars | T25 |
+
+## Driving the engine in a test or a replay
+
+Two hooks added by T10 (issue #55) let a test or a backtest control the engine without Jest fake timers.
+
+**A fake clock.** Every time the engine reads (`getAPIBars` windows, `getBars` ranges, the bracket release grace
+period, orphan uids) comes from `this.clock.now()`. Pass your own clock as the third constructor argument:
+
+```js
+const clock = {t: Date.UTC(2024, 0, 1), now() { return this.t; }};
+const tl = new TradingLogic(connector, false, {clock: clock});
+clock.t += 60 * 1000;   // "now" moves only when you move it
+```
+
+Without the option the engine uses the wall clock, as before. `useFixedClock()` in the harness still works,
+because the default clock reads `Date.now()`.
+
+**Waiting for the event queue.** Bar callbacks, order-update callbacks and the start-up steps of `init` run one
+at a time through `tl.enqueueEvent(type, handler)`. After feeding events in, wait until the engine has finished:
+
+```js
+connector.emitBar(instrument, timeframe, update);   // or emitOrderUpdate(instrument, orders)
+connector.emitOrderUpdate(instrument, orders);
+await tl.drain();                                    // resolves when nothing runs and nothing waits
+```
+
+Each `emit...` call of the fake connector also resolves to the callback's result: `true` when the event was
+handled, `false` when its handler threw (the error is printed with `console.error`, and the next event still
+runs). `tl.getEventQueueLength()` is the number of events waiting. Do not call `drain()` from inside a handler: it
+rejects there, because it would wait for itself. `maxEventQueueLength` (constructor option, default 100) sets when
+a warning about a growing queue prints.
 
 ## Coverage
 
