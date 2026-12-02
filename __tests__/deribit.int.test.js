@@ -14,12 +14,15 @@ const d = new Date();
 d.setSeconds(0, 0);
 const time = d.getTime(); // Take the seconds off the time
 
-const key = '3hjn18oV';
-const secret = '8q5CotqH3hZv-01-CM-X00kT2lNWdMbPcOfbx0xZ8b4';
+const key = process.env.DERIBIT_TEST_KEY;
+const secret = process.env.DERIBIT_TEST_SECRET;
 const domain = 'test.deribit.com';
+// Integration tests need Deribit testnet credentials; they are skipped when unset.
+const hasCredentials = Boolean(key && secret);
+const describeIf = hasCredentials ? describe : describe.skip;
 const debug = false;
-const dbvws = new DBV2WS({key, secret, domain, debug});
-const dbit = new Deribit(dbvws, debug);
+const dbvws = hasCredentials ? new DBV2WS({key, secret, domain, debug}) : null;
+const dbit = hasCredentials ? new Deribit(dbvws, debug) : null;
 
 //jest.setTimeout(10000); // 10 seconds
 
@@ -32,7 +35,7 @@ afterAll(() => {
 });
 
 
-describe(`Asynchronous Functions`, () => {
+describeIf(`Asynchronous Functions`, () => {
     beforeAll(async () => {
         await dbit.init();
     });
@@ -162,7 +165,7 @@ describe(`Asynchronous Functions`, () => {
     });
 });
 
-describe(`Action Function Test`, () => {
+describeIf(`Action Function Test`, () => {
 });
 
 

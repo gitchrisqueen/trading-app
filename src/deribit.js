@@ -187,7 +187,8 @@ class Deribit {
         date.setTime(stop);
         let stopUTC = date.toUTCString();
         await this.log(`Getting Bars From: ${startUTC} - To: ${stopUTC}`);
-        const chart_data = await this._deribitApi.get_tradingview_chart_data(instrument, start, stop, resolution)
+        // No await: the response is processed through the .then chain below, and awaiting first made `.then` throw.
+        const chart_data = this._deribitApi.get_tradingview_chart_data(instrument, start, stop, resolution)
         chart_data.then(response => {
 
                 let bars = [];
