@@ -133,10 +133,11 @@ describe(`Get Functions Test`, () => {
             expect(dbit.getPosition()).toBe(dbit.position);
         });
         test('expects to contain leverage,size,floating_profit_loss properties', () => {
+            // size and floating_profit_loss are null (unknown) until the exchange reports the position
             let expected = {
                 'leverage': expect.any(Number),
-                'size': expect.any(Number),
-                'floating_profit_loss': expect.any(Number)
+                'size': null,
+                'floating_profit_loss': null
             };
             expect(dbit.getPosition()).toEqual(expect.objectContaining(expected));
         });

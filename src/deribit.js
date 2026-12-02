@@ -47,7 +47,8 @@ class Deribit {
         this.instruments = new Map();
         this.currentPriceMap = new Map();
 
-        this.position = this.defaultPosition;
+        // The position is unknown (size null) until the exchange reports it
+        this.position = {'leverage': 1, 'size': null, 'floating_profit_loss': null};
 
         this.portfolio = {
             "total_pl": 0,
@@ -250,13 +251,20 @@ class Deribit {
      * Returns array of open orders for instrument parameter
      * @param instrument
      * @param type
-     * @returns {Promise<*|{result: []}>}
+     * @returns {Promise<*|null>} the API response, or null when the request failed (never an empty list on failure)
      */
     async getOpenOrders(instrument, type = "all") {
         return await this._deribitApi.get_open_orders_by_instrument(instrument, type)
+            .then((data) => {
+                if (!data || data['error'] || !Array.isArray(data['result'])) {
+                    this.log(`getOpenOrders Error:`, data && data['error']);
+                    return null;
+                }
+                return data;
+            })
             .catch((error) => {
                 this.log(`getOpenOrders Error:`, error);
-                return {'result': []};
+                return null;
             });
     }
 
@@ -289,16 +297,22 @@ class Deribit {
     async getInitialPosition(instrument) {
         await this._deribitApi.getPosition(instrument)
             .then((data) => {
-                if (data['result']) {
+                if (data && data['result'] && !data['error']) {
                     this.position = data['result'];
                 } else {
-                    this.log(`Using Default Position`);
-                    this.position = this.defaultPosition;
+                    // A failed read is not a flat position: mark the size unknown
+                    this.log(`Position read failed. Position unknown.`, data && data['error']);
+                    this.setPositionUnknown();
                 }
             })
             .catch((error) => {
                 this.log(`Could not Get Initial Position Error:`, error);
+                this.setPositionUnknown();
             });
+    }
+
+    setPositionUnknown() {
+        this.position = Object.assign({}, this.position, {'size': null, 'floating_profit_loss': null});
     }
 
     /**
@@ -544,7 +558,8 @@ class Deribit {
             .then((data) => {
                 //dbthis.log(`Position(s) Closed`);
                 this.log(`Close Position(s) Result: ${JSON.stringify(data)}`);
-                return true;
+                // The client resolves JSON-RPC errors instead of rejecting them
+                return !(data && data['error']);
             })
             .catch((error) => {
                 this.log(`Could Not Close Open Position`, error);
@@ -559,7 +574,14 @@ class Deribit {
      */
     async cancelByLabel(label) {
         return await this._deribitApi.cancel_order_by_label(label)
-            .then(() => true)
+            .then((data) => {
+                // The client resolves JSON-RPC errors instead of rejecting them
+                if (data && data['error']) {
+                    this.log(`Could Not Cancel By Label: ${label}`, data['error']);
+                    return false;
+                }
+                return true;
+            })
             .catch((error) => {
                 this.log(`Could Not Cancel By Label: ${label}`, error);
                 return false;

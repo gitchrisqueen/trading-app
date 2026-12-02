@@ -114,6 +114,8 @@ class TradingLogic {
         // Uids of brackets this process has finished. A late or replayed update for one of them is ignored.
         this._finishedUids = new Set();
         this.finishedUidsLimit = 200;
+        // False while the last open-orders fetch failed: the book is unknown, so no new bracket may open
+        this._ordersKnown = true;
     }
 
     /**
@@ -232,6 +234,12 @@ class TradingLogic {
         await this._DataConnector.subscribeOrderUpdates(this.getInstrumentByTimeFrame(this.LTF), async (orders) => {
             await this.handleOrderUpdates(orders);
         });
+
+        // Reconcile once at startup, so a position left without protection is handled before the first bar
+        await this.handleOpenOrders()
+            .catch((error) => {
+                this.log(`Error Handling Open Orders At Startup`, error);
+            });
 
         for (const timeframe of [this.HTF, this.ITF, this.LTF]) {
 
@@ -472,7 +480,9 @@ class TradingLogic {
      * @returns {Promise<void>}
      */
     async trackAllOpenOrders() {
-        this.orders = await this.getOpenOrdersAsBracketOrdersMap();
+        let orders = await this.getOpenOrdersAsBracketOrdersMap();
+        this._ordersKnown = orders !== null;
+        this.orders = orders !== null ? orders : (this.orders || new Map());
         this.log(`Total Open Bracket Orders: ${this.orders.size}`);
         let totalOrders = 0;
         for (const uid of this.orders.keys()) {
@@ -1553,7 +1563,13 @@ class TradingLogic {
      * @param message
      */
     alert(message) {
-        console.error(`[TradingLogic.js] BRACKET ALERT | ${message}`);
+        let instrument = '';
+        try {
+            instrument = this.getInstrumentByTimeFrame(this.LTF);
+        } catch (e) {
+            instrument = 'unknown';
+        }
+        console.error(`[TradingLogic.js] BRACKET ALERT | ${instrument} | ${message}`);
     }
 
     /**
@@ -1565,7 +1581,7 @@ class TradingLogic {
         if (this.activeBracket) {
             return false;
         }
-        if (this.orders && this.orders.size > 0) {
+        if (!this._ordersKnown || (this.orders && this.orders.size > 0)) {
             return false;
         }
         // An unknown position counts as open
@@ -1674,8 +1690,8 @@ class TradingLogic {
             this.alert(`Fill update for UID ${uid} ignored: bracket ${this.activeBracket.uid} is active`);
             return false;
         }
-        if (this.activeBracket && this.activeBracket.state === 'unprotected') {
-            // The bracket is being flattened; the poll retries the close
+        if (this.activeBracket && ['unprotected', 'cleanup'].includes(this.activeBracket.state)) {
+            // The bracket is being flattened or cleaned up; the poll retries
             return false;
         }
         let armed = this._armedAmounts.get(uid) || 0;
@@ -1756,10 +1772,16 @@ class TradingLogic {
     async flattenBracket(uid) {
         this.markBracketFinished(uid);
         let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry');
-        let closed = await this._DataConnector.closeOpenPosition(this.getInstrumentByTimeFrame(this.LTF));
+        let closed = false;
+        try {
+            closed = await this._DataConnector.closeOpenPosition(this.getInstrumentByTimeFrame(this.LTF));
+        } catch (error) {
+            this.log(`Bracket UID: ${uid} | Close position threw`, error);
+            closed = false;
+        }
         await this.refreshPosition();
         let size = this.readPositionSize();
-        if (closed !== false && size === 0) {
+        if (cancelled && closed !== false && size === 0) {
             this._armedAmounts.delete(uid);
             this.releaseBracket(uid);
             return true;
@@ -1776,19 +1798,67 @@ class TradingLogic {
     }
 
     /**
-     * Polling retry for a bracket whose flatten did not complete.
-     * @param ab - the active bracket, in state 'unprotected'
+     * Polling retry for a held bracket: 'unprotected' (a flatten did not complete) or
+     * 'cleanup' (a finished bracket whose order cancels did not all succeed).
+     * The instrument is freed only when every cancel succeeds and the position reads flat.
+     * @param ab - the active bracket
      * @returns {Promise<void>}
      */
     async retryUnprotected(ab) {
         let size = this.readPositionSize();
-        if (size === 0) {
-            await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', ab.uid + '|entry');
-            this._armedAmounts.delete(ab.uid);
-            this.releaseBracket(ab.uid);
+        if (size === null) {
+            await this.refreshPosition();
+            size = this.readPositionSize();
+        }
+        if (size === null) {
+            this.alert(`UID ${ab.uid} | ${ab.state}: position unknown. Holding the instrument.`);
             return;
         }
-        await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
+        if (size !== 0) {
+            await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
+            return;
+        }
+        let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', ab.uid + '|entry');
+        if (!cancelled) {
+            this.alert(`UID ${ab.uid} | ${ab.state}: order cancels failed again. Holding the instrument.`);
+            return;
+        }
+        this._armedAmounts.delete(ab.uid);
+        this.releaseBracket(ab.uid);
+    }
+
+    /**
+     * Free a finished bracket only when its orders are all cancelled; otherwise hold it in state 'cleanup'
+     * (no new bracket can open) and let the poll retry.
+     * @param uid
+     * @param cancelled - result of the closeBracket call
+     */
+    releaseOrHold(uid, cancelled) {
+        if (cancelled) {
+            this.releaseBracket(uid);
+            return;
+        }
+        this.alert(`UID ${uid} | Bracket finished but its order cancels failed. Holding the instrument and retrying.`);
+        if (!this.activeBracket || this.activeBracket.uid === uid) {
+            this.activeBracket = Object.assign({}, this.activeBracket || {uid: uid, direction: '', tradeSize: 0}, {
+                state: 'cleanup', idleSince: null
+            });
+            this._bracketSeq++;
+        }
+    }
+
+    /**
+     * After an arming attempt, never leave a bracket 'working' with an open position and no legs.
+     * @param uid
+     * @returns {Promise<void>}
+     */
+    async flattenIfNotArmed(uid) {
+        let ab = this.activeBracket;
+        if (ab && ab.uid === uid && !['armed', 'unprotected', 'cleanup'].includes(ab.state) &&
+            !(this._armedAmounts.get(uid) > 0)) {
+            this.alert(`UID ${uid} | Legs were not armed for an open position. Closing position.`);
+            await this.serializeForUid(uid, () => this.flattenBracket(uid));
+        }
     }
 
     /**
@@ -1824,7 +1894,7 @@ class TradingLogic {
             this._bracketSeq++;
             return;
         }
-        if (uids.length === 1 && entryUids.length === 1) {
+        if (uids.length === 1 && entryUids.length === 1 && !this._finishedUids.has(entryUids[0])) {
             // Its entry fill update was missed: adopt the bracket and protect the position from its label
             let uid = entryUids[0];
             this.alert(`Position ${size} adopted by bracket ${uid} (open entry, no legs). Arming legs.`);
@@ -1833,6 +1903,7 @@ class TradingLogic {
             };
             this._bracketSeq++;
             await this.armProtectiveLegs(uid, positionDirection, Math.abs(size));
+            await this.flattenIfNotArmed(uid);
             return;
         }
 
@@ -1893,8 +1964,8 @@ class TradingLogic {
                 let otherLeg = (orderType === 'stop') ? 'target' : 'stop';
                 this.log(`Bracket UID: ${uid} | ${orderType} filled. Cancelling ${otherLeg} and entry remainder.`);
                 this.markBracketFinished(uid);
-                await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry');
-                this.releaseBracket(uid);
+                let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry');
+                this.releaseOrHold(uid, cancelled);
             });
         }
     }
@@ -1913,7 +1984,7 @@ class TradingLogic {
         if (ab.state === 'placing' || this._arming.has(ab.uid)) {
             return;
         }
-        if (ab.state === 'unprotected') {
+        if (ab.state === 'unprotected' || ab.state === 'cleanup') {
             await this.retryUnprotected(ab);
             return;
         }
@@ -1940,10 +2011,21 @@ class TradingLogic {
             // Entry filled but its update was missed, or the legs disappeared: protect the position now
             this.log(`Bracket UID: ${ab.uid} | Entry gone and position open without legs. Arming from position size.`);
             if (armed > 0) {
-                await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false);
+                let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false);
+                if (!cancelled) {
+                    // Old legs may still rest: do not stack new ones on top
+                    this.alert(`UID ${ab.uid} | Could not cancel missing legs before re-arming. Closing position.`);
+                    await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
+                    return;
+                }
                 this._armedAmounts.delete(ab.uid);
             }
+            if (this._finishedUids.has(ab.uid)) {
+                await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
+                return;
+            }
             await this.armProtectiveLegs(ab.uid, ab.direction, positionSize);
+            await this.flattenIfNotArmed(ab.uid);
             return;
         }
 
@@ -1955,11 +2037,12 @@ class TradingLogic {
             }
             let graceOver = Date.now() - ab.idleSince >= this.bracketReleaseGraceMs;
             if (graceOver && this.activeBracket === ab) {
+                let cancelled = true;
                 if (hasLegs) {
-                    await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false);
+                    cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false);
                 }
                 this.markBracketFinished(ab.uid);
-                this.releaseBracket(ab.uid);
+                this.releaseOrHold(ab.uid, cancelled);
             }
         }
     }
@@ -2003,6 +2086,10 @@ class TradingLogic {
         // Rebuild bracket orders
         return await this._DataConnector.getOpenOrders(this.getInstrumentByTimeFrame(this.LTF))
             .then(openData => {
+                if (!openData || !Array.isArray(openData['result'])) {
+                    // A failed fetch is not an empty book
+                    return null;
+                }
                 let bracketOrderMap = new Map();
                 let openOrders = openData['result'];
                 for (let order of openOrders) {
@@ -2028,14 +2115,25 @@ class TradingLogic {
             })
             .catch((error) => {
                 this.log(`Error Getting Open Orders As BracketOrderMap:`, error);
-                return new Map();
+                return null;
             });
 
     }
 
     async handleOpenOrders() {
         let bracketSeq = this._bracketSeq;
-        this.orders = await this.getOpenOrdersAsBracketOrdersMap();
+        let orders = await this.getOpenOrdersAsBracketOrdersMap();
+        if (orders === null) {
+            // The open-orders fetch failed. Do not treat it as an empty book: skip this poll entirely.
+            this._ordersKnown = false;
+            this.log(`Open orders unknown (fetch failed). Skipping this poll.`);
+            return;
+        }
+        this._ordersKnown = true;
+        this.orders = orders;
+        if (this.readPositionSize() === null) {
+            await this.refreshPosition();
+        }
 
         await this.reconcileActiveBracket(this.orders, bracketSeq)
             .catch((error) => {
