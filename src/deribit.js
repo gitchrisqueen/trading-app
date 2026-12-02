@@ -5,10 +5,11 @@
 //const Connection = require('deribit-v2-ws-gitchrisqueen');
 //let bluebird = require('bluebird');
 const utils = require('./utils');
+const iDataConnector = require('./interfaces/iDataConnector');
 
 const chalk = import("chalk").then(m => m.default || m);
 
-class Deribit {
+class Deribit extends iDataConnector {
 
     /**
      * Utilizes a connection to the deribit API and initialized a few local variables
@@ -16,6 +17,7 @@ class Deribit {
      * @param {boolean} debug - flag used to decide when to print logging information
      */
     constructor(deribitApi, debug = false) {
+        super();
         this._debug = debug;
         this._deribitApi = deribitApi;
         this._chalk = null;
@@ -47,7 +49,8 @@ class Deribit {
         this.instruments = new Map();
         this.currentPriceMap = new Map();
 
-        this.position = this.defaultPosition;
+        // The position is unknown (size null) until the exchange reports it
+        this.position = {'leverage': 1, 'size': null, 'floating_profit_loss': null};
 
         this.portfolio = {
             "total_pl": 0,
@@ -250,26 +253,33 @@ class Deribit {
      * Returns array of open orders for instrument parameter
      * @param instrument
      * @param type
-     * @returns {Promise<*|{result: []}>}
+     * @returns {Promise<*|null>} the API response, or null when the request failed (never an empty list on failure)
      */
     async getOpenOrders(instrument, type = "all") {
         return await this._deribitApi.get_open_orders_by_instrument(instrument, type)
+            .then((data) => {
+                if (!data || data['error'] || !Array.isArray(data['result'])) {
+                    this.log(`getOpenOrders Error:`, data && data['error']);
+                    return null;
+                }
+                return data;
+            })
             .catch((error) => {
                 this.log(`getOpenOrders Error:`, error);
-                return {'result': []};
+                return null;
             });
     }
 
     /**
      * Returns array of open orders that are type stop_all for instrument parameter
      *  * @param instrument
-     * @returns {Promise<*|{result: *[]}|{result: []}>}
+     * @returns {Promise<*|null>} the API response, or null when the request failed
      */
     async getOpenStopOrders(instrument) {
         return await this.getOpenOrders(instrument, 'stop_all')
             .catch((error) => {
                 this.log(`getOpenStopOrders Error:`, error);
-                return {'result': []};
+                return null;
             });
     }
 
@@ -289,16 +299,22 @@ class Deribit {
     async getInitialPosition(instrument) {
         await this._deribitApi.getPosition(instrument)
             .then((data) => {
-                if (data['result']) {
+                if (data && data['result'] && !data['error']) {
                     this.position = data['result'];
                 } else {
-                    this.log(`Using Default Position`);
-                    this.position = this.defaultPosition;
+                    // A failed read is not a flat position: mark the size unknown
+                    this.log(`Position read failed. Position unknown.`, data && data['error']);
+                    this.setPositionUnknown();
                 }
             })
             .catch((error) => {
                 this.log(`Could not Get Initial Position Error:`, error);
+                this.setPositionUnknown();
             });
+    }
+
+    setPositionUnknown() {
+        this.position = Object.assign({}, this.position, {'size': null, 'floating_profit_loss': null});
     }
 
     /**
@@ -381,8 +397,12 @@ class Deribit {
                         if (data['positions'][0]) {
                             let position = data['positions'][0];
                             this.position['leverage'] = (position['leverage']) ? position['leverage'] : this.position['leverage'];
-                            this.position['size'] = (position['size']) ? position['size'] : this.position['size'];
-                            this.position['floating_profit_loss'] = (position['floating_profit_loss']) ? position['floating_profit_loss'] : this.position['floating_profit_loss'];
+                            // size and floating_profit_loss can legitimately be 0 (flat), so only skip missing values
+                            for (const key of ['size', 'floating_profit_loss']) {
+                                if (position[key] !== undefined && position[key] !== null) {
+                                    this.position[key] = position[key];
+                                }
+                            }
                             await this.log(`Position Update: ${JSON.stringify(this.position)}`);
                         } else {
                             await this.log(`No Positions Returned. Getting Directly.`);
@@ -530,25 +550,47 @@ class Deribit {
             });
     }
 
+    /**
+     * Close the position on the instrument at market
+     * @param instrument
+     * @returns {Promise<boolean>} true when the exchange accepted the close, false on error
+     */
     async closeOpenPosition(instrument) {
-        await this._deribitApi.close_position(instrument, 'market')
+        return await this._deribitApi.close_position(instrument, 'market')
             .then((data) => {
                 //dbthis.log(`Position(s) Closed`);
                 this.log(`Close Position(s) Result: ${JSON.stringify(data)}`);
+                // The client resolves JSON-RPC errors instead of rejecting them
+                return !(data && data['error']);
             })
             .catch((error) => {
                 this.log(`Could Not Close Open Position`, error);
+                return false;
             });
     }
 
+    /**
+     * Cancel every open order with the given label
+     * @param label
+     * @returns {Promise<boolean>} true when the exchange accepted the cancel, false on error
+     */
     async cancelByLabel(label) {
-        await this._deribitApi.cancel_order_by_label(label)
+        return await this._deribitApi.cancel_order_by_label(label)
+            .then((data) => {
+                // The client resolves JSON-RPC errors instead of rejecting them
+                if (data && data['error']) {
+                    this.log(`Could Not Cancel By Label: ${label}`, data['error']);
+                    return false;
+                }
+                return true;
+            })
             .catch((error) => {
                 this.log(`Could Not Cancel By Label: ${label}`, error);
+                return false;
             });
     }
 
-    async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp") {
+    async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false) {
 
         let orderLabelArray = label.split('|');
         let orderSETType = orderLabelArray.pop(); // Is this a stop, entry, or target
@@ -565,11 +607,12 @@ class Deribit {
         };
 
         // NOTE: Dont use reduce. That is what the target and stops are for in the bracket order. If you do and there is another bracket order in between a previous one it will only reduce the the offset and mess up the encompassing bracket order size.
-        /*
-        if (orderSETType === 'stop') {
+        // UPDATE (issue #47): TradingLogic now allows only one bracket per instrument and places the stop and target
+        // only after the entry fills, sized to the filled amount. Brackets no longer overlap, so stop and target are
+        // reduce_only: a leg can never open a position in the opposite direction.
+        if (reduceOnly || orderSETType === 'stop' || orderSETType === 'target') {
             orderOptions['reduce_only'] = true; // This will cause stop orders to only reduce the position size. That way we wont stop higher than our current position
         }
-         */
 
         //dbthis.log(`Order Options: `,orderOptions);
         switch (orderType) {
