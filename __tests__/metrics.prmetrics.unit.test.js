@@ -208,10 +208,19 @@ describe('summarize and formatting', () => {
         first_push_ci: 'success', failed_ci_runs: 0, escaped_defects: 0, review_rounds: null, brief: null, ...over,
     });
     const rows = [
-        rowOf({ number: 3, merged_at: '2026-03-03T00:00:00Z', hours_to_merge: 4, first_push_ci: 'failure', escaped_defects: 1 }),
+        rowOf({
+            number: 3, merged_at: '2026-03-03T00:00:00Z', hours_to_merge: 4,
+            first_push_ci: 'failure', escaped_defects: 1,
+        }),
         rowOf({ number: 1, merged_at: '2026-03-01T00:00:00Z', hours_to_merge: 2, first_push_ci: 'success' }),
-        rowOf({ number: 2, merged_at: '2026-03-02T00:00:00Z', hours_to_merge: 9, first_push_ci: 'unknown', review_rounds: 2 }),
-        rowOf({ number: 4, merged_at: '2026-03-04T00:00:00Z', hours_to_merge: 7, first_push_ci: 'success', additions: null }),
+        rowOf({
+            number: 2, merged_at: '2026-03-02T00:00:00Z', hours_to_merge: 9,
+            first_push_ci: 'unknown', review_rounds: 2,
+        }),
+        rowOf({
+            number: 4, merged_at: '2026-03-04T00:00:00Z', hours_to_merge: 7,
+            first_push_ci: 'success', additions: null,
+        }),
     ];
 
     test('medians carry sample sizes and the pass rate excludes unknown', () => {
