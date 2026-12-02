@@ -39,7 +39,7 @@ Line numbers are for `src/tradinglogic.js` and are correct for this commit.
 
 ## Not in the interface
 
-These exist on `Deribit` but `TradingLogic` never calls them through `_DataConnector`, so they are not part of the contract: `disconnect`, `getPortfolioEquityBTC`, `getPortfolioTotalPLBTC`, `getOpenStopOrders`, `getInitialPosition`, `setCurrentPriceStored`, `getCurrentPriceLive`, `subscribePositionChanges`, `subscribePortfolioUpdates`, `subscribeTicker`, `retrieveAccountSummary`, `retrieveAPIInstruments`, `log`. The TD Ameritrade connector (`src/udf/tdameritrade`) is out of scope (removal tracked in #48).
+These exist on `Deribit` but `TradingLogic` never calls them through `_DataConnector`, so they are not part of the contract: `disconnect`, `getPortfolioEquityBTC`, `getPortfolioTotalPLBTC`, `getOpenStopOrders`, `getInitialPosition`, `setCurrentPriceStored`, `getCurrentPriceLive`, `subscribePositionChanges`, `subscribePortfolioUpdates`, `subscribeTicker`, `retrieveAccountSummary`, `retrieveAPIInstruments`, `log`. The TD Ameritrade connector was removed in #79 (issue #48), so `Deribit` is the only live implementation.
 
 ## Known gap in `Deribit`
 
