@@ -10,6 +10,8 @@ npm test                                # every suite, with coverage and the per
 npx jest tradinglogic --coverage=false  # only the engine suites, faster
 ```
 
+`npm test` reports some tests as skipped. Those are the Deribit integration tests in `__tests__/deribit.int.test.js`, which skip when no testnet credentials are set. They are not part of this suite.
+
 ## How it works
 
 - **Real engine, fake exchange.** Each test builds the real `TradingLogic` class on `__mocks__/fakeDataConnector.js`, an in-memory connector that implements the interface in `src/interfaces/iDataConnector.js` and records every call (`connector.callsTo('placeOrder')`). Order-flow tests assert on those recorded calls. Nothing talks to Deribit.
