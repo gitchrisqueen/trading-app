@@ -102,7 +102,27 @@ describe('loadBars', () => {
     test('fails when a listed file is missing', () => {
         const manifestPath = twoMonths();
         fs.rmSync(path.join(dir, '2024-01.csv'));
-        expect(() => loadBars({ manifestPath })).toThrow(/ENOENT/);
+        expect(() => loadBars({ manifestPath })).toThrow(BarStoreError);
+        try {
+            loadBars({ manifestPath });
+        } catch (error) {
+            expect(error.name).toBe('BarStoreError');
+            expect(error.code).toBe('IO');
+            expect(error.message).toMatch(/Cannot read 2024-01\.csv/);
+        }
+    });
+
+    test('fails with a BarStoreError when a listed name is a directory', () => {
+        const manifestPath = twoMonths();
+        fs.rmSync(path.join(dir, '2024-01.csv'));
+        fs.mkdirSync(path.join(dir, '2024-01.csv'));
+        expect(() => loadBars({ manifestPath })).toThrow(BarStoreError);
+    });
+
+    test('refuses an oversize file before reading it', () => {
+        const manifestPath = twoMonths();
+        fs.truncateSync(path.join(dir, '2024-02.csv'), 300 * 1024 * 1024); // sparse, costs no disk
+        expect(() => loadBars({ manifestPath })).toThrow(/larger than/);
     });
 
     test('fails when the row count disagrees with the manifest', () => {
@@ -155,7 +175,7 @@ describe('loadBars', () => {
     test('rejects manifest entries that escape the directory or lack fields', () => {
         const escape = path.join(dir, 'escape.json');
         fs.writeFileSync(escape, JSON.stringify({
-            resolution: '1', files: { '../x.csv': { rows: 1, sha256: 'a', from_ms: 0, to_ms: 0 } },
+            resolution: '1', files: { '../x.csv': { rows: 1, sha256: 'a'.repeat(64), from_ms: 0, to_ms: 0 } },
         }));
         expect(() => loadBars({ manifestPath: escape })).toThrow(/plain \.csv name/);
 
@@ -166,6 +186,47 @@ describe('loadBars', () => {
         const nullEntry = path.join(dir, 'null.json');
         fs.writeFileSync(nullEntry, JSON.stringify({ resolution: '1', files: { '2024-02.csv': null } }));
         expect(() => loadBars({ manifestPath: nullEntry })).toThrow(/missing "rows"/);
+    });
+
+    test('rejects manifest entries with bad types or values before allocating or reading', () => {
+        const good = { rows: 1, sha256: 'a'.repeat(64), from_ms: FEB, to_ms: FEB };
+        const bad = {
+            negativeRows: { ...good, rows: -1 },
+            hugeRows: { ...good, rows: 1e12 },
+            stringRows: { ...good, rows: '5' },
+            fractionalRows: { ...good, rows: 1.5 },
+            shortSha: { ...good, sha256: 'abc' },
+            upperSha: { ...good, sha256: 'A'.repeat(64) },
+            numericSha: { ...good, sha256: 5 },
+            stringTime: { ...good, from_ms: '1' },
+            reversedTime: { ...good, from_ms: FEB + MIN, to_ms: FEB },
+        };
+        for (const [label, entry] of Object.entries(bad)) {
+            const manifestPath = path.join(dir, `${label}.json`);
+            fs.writeFileSync(manifestPath, JSON.stringify({ resolution: '1', files: { '2024-02.csv': entry } }));
+            expect([label, () => loadBars({ manifestPath })]).toEqual([label, expect.any(Function)]);
+            expect(() => loadBars({ manifestPath })).toThrow(BarStoreError);
+            try {
+                loadBars({ manifestPath });
+            } catch (error) {
+                expect([label, error.code]).toEqual([label, 'MANIFEST']);
+            }
+        }
+    });
+
+    test('refuses a range that would hold too many rows', () => {
+        const files = {};
+        for (let m = 1; m <= 5; m++) {
+            files[`2024-0${m}.csv`] = {
+                rows: 5000000,
+                sha256: 'b'.repeat(64),
+                from_ms: Date.UTC(2024, m - 1, 1),
+                to_ms: Date.UTC(2024, m - 1, 2),
+            };
+        }
+        const manifestPath = path.join(dir, 'big.json');
+        fs.writeFileSync(manifestPath, JSON.stringify({ resolution: '1', files }));
+        expect(() => loadBars({ manifestPath })).toThrow(/narrower range/);
     });
 
     test('rejects an invalid range', () => {

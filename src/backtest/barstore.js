@@ -14,6 +14,11 @@ const crypto = require('crypto');
 
 const MINUTE_MS = 60000;
 const CSV_HEADER = 'time_ms,open,high,low,close,volume';
+// A month of 1-minute data is 44,640 rows and about 2.5 MB; these caps are far above that.
+const MAX_ROWS_PER_FILE = 5000000;
+const MAX_TOTAL_ROWS = 20000000;
+const MAX_FILE_BYTES = 256 * 1024 * 1024;
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 
 class BarStoreError extends Error {
     constructor(code, message) {
@@ -61,10 +66,41 @@ function selectFiles(manifest, from, to) {
                 throw new BarStoreError('MANIFEST', `Manifest entry ${name} is missing "${key}"`);
             }
         }
+        if (!Number.isSafeInteger(entry.rows) || entry.rows < 0 || entry.rows > MAX_ROWS_PER_FILE) {
+            throw new BarStoreError(
+                'MANIFEST',
+                `Manifest entry ${name}: rows must be a whole number up to ${MAX_ROWS_PER_FILE}`
+            );
+        }
+        if (typeof entry.sha256 !== 'string' || !SHA256_PATTERN.test(entry.sha256)) {
+            throw new BarStoreError(
+                'MANIFEST',
+                `Manifest entry ${name}: sha256 must be 64 lowercase hex characters`
+            );
+        }
+        if (!Number.isFinite(entry.from_ms) || !Number.isFinite(entry.to_ms) || entry.from_ms > entry.to_ms) {
+            throw new BarStoreError(
+                'MANIFEST',
+                `Manifest entry ${name}: from_ms and to_ms must be numbers, from_ms <= to_ms`
+            );
+        }
         if (entry.to_ms >= from && entry.from_ms < to) selected.push({ name, entry });
     }
     selected.sort((a, b) => a.entry.from_ms - b.entry.from_ms);
     return selected;
+}
+
+/** Reads one CSV whole; any I/O problem or an oversize file becomes a BarStoreError. */
+function readCsv(file, name) {
+    try {
+        if (fs.statSync(file).size > MAX_FILE_BYTES) {
+            throw new BarStoreError('FORMAT', `${name} is larger than ${MAX_FILE_BYTES} bytes`);
+        }
+        return fs.readFileSync(file);
+    } catch (error) {
+        if (error instanceof BarStoreError) throw error;
+        throw new BarStoreError('IO', `Cannot read ${name}: ${error.message}`);
+    }
 }
 
 function sha256Hex(buffer) {
@@ -81,7 +117,8 @@ function sha256Hex(buffer) {
  * @returns {{length: number, time: Float64Array, open: Float64Array, high: Float64Array,
  *   low: Float64Array, close: Float64Array, volume: Float64Array,
  *   meta: {files: string[], manifestGaps: number}}}
- * @throws {BarStoreError} on a bad manifest, a sha256 mismatch, or malformed or unsorted rows
+ * @throws {BarStoreError} on a bad manifest (code MANIFEST), an unreadable or missing file (IO), a sha256
+ *   mismatch (SHA_MISMATCH), malformed or unsorted rows (FORMAT), or a bad or too large range (RANGE)
  */
 function loadBars({ manifestPath, from, to } = {}) {
     if (!manifestPath) throw new BarStoreError('MANIFEST', 'manifestPath is required');
@@ -92,6 +129,12 @@ function loadBars({ manifestPath, from, to } = {}) {
     const dir = path.dirname(manifestPath);
     const files = selectFiles(readManifest(manifestPath), fromMs, toMs);
     const capacity = files.reduce((sum, f) => sum + f.entry.rows, 0);
+    if (capacity > MAX_TOTAL_ROWS) {
+        throw new BarStoreError(
+            'RANGE',
+            `Range holds ${capacity} rows; the limit is ${MAX_TOTAL_ROWS}. Load a narrower range`
+        );
+    }
     const cols = {
         time: new Float64Array(capacity),
         open: new Float64Array(capacity),
@@ -105,7 +148,7 @@ function loadBars({ manifestPath, from, to } = {}) {
     let previous = -Infinity;
     let manifestGaps = 0;
     for (const { name, entry } of files) {
-        const buffer = fs.readFileSync(path.join(dir, name));
+        const buffer = readCsv(path.join(dir, name), name);
         const actual = sha256Hex(buffer);
         if (actual !== entry.sha256) {
             throw new BarStoreError(

@@ -78,6 +78,8 @@ class Aggregator {
     /**
      * Feeds the next input bar (time order, one per slot). Returns the higher-timeframe
      * bars this bar closed, as `{tf, bar}`, smallest timeframe first. Each bar is emitted once.
+     * `bar.minutes` (optional, a whole number from 1 to `baseMinutes`) is how many minutes the
+     * bar holds; it defaults to `baseMinutes`. A rejected bar changes no state.
      */
     push(bar) {
         const t = bar && bar.time;
@@ -93,10 +95,12 @@ class Aggregator {
             throw new BarOrderError(`bar time ${t} is not after the previous bar ${this._lastTime}`);
         }
         const minutes = bar.minutes === undefined ? this.baseMinutes : bar.minutes;
+        if (!Number.isInteger(minutes) || minutes < 1 || minutes > this.baseMinutes) {
+            throw new RangeError(`bar.minutes must be a whole number from 1 to ${this.baseMinutes}`);
+        }
 
-        this._lastTime = t;
-        this._clock = Math.max(this._clock, t + this.baseMs);
-        const emitted = [];
+        // Validate every timeframe before changing any state, so a rejected bar leaves no trace.
+        const opens = new Map();
         for (const f of this._frames.values()) {
             const open = Math.floor((t - f.offsetMs) / f.ms) * f.ms + f.offsetMs;
             if (open <= f.lastEmitted) {
@@ -104,6 +108,14 @@ class Aggregator {
                     `bar time ${t} belongs to the ${f.tf}m bucket ${open}, which was already emitted`
                 );
             }
+            opens.set(f, open);
+        }
+
+        this._lastTime = t;
+        this._clock = Math.max(this._clock, t + this.baseMs);
+        const emitted = [];
+        for (const f of this._frames.values()) {
+            const open = opens.get(f);
             // The bucket's last slot never came and the next bucket has started.
             if (f.cur && f.cur.time !== open) emitted.push(this._close(f));
             if (!f.cur) {
@@ -142,6 +154,8 @@ class Aggregator {
     /**
      * Closed bars of one timeframe with `from <= time < to`, oldest first.
      * Only bars whose close time (`time` + timeframe) is at or before `now` are returned.
+     * It reads bars already emitted: a bucket with missing minutes appears only after a later
+     * `push` or an `advance` past its end. It does not move the clock.
      * @throws {LookaheadError} when `to` is later than `now`
      */
     getBars(tf, from, to, now) {

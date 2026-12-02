@@ -304,6 +304,35 @@ describe('input validation', () => {
         expect(() => agg.push(bar(1))).toThrow(BarOrderError);
     });
 
+    test('a rejected bar leaves no trace in any timeframe', () => {
+        const agg = new Aggregator({ timeframes: [15, 60] });
+        agg.push(bar(0));
+        agg.advance(T0 + HOUR); // closes the 15m bucket 0 and the 60m bucket 0
+        const clock = agg.now;
+        // minute 20 is a fresh 15m bucket but sits in the already emitted 60m bucket
+        expect(() => agg.push(bar(20))).toThrow(BarOrderError);
+        expect(agg.now).toBe(clock);
+        expect(agg.push(bar(61))).toEqual([]); // nothing from the rejected bar leaks out
+        const out = agg.advance(T0 + 2 * HOUR);
+        expect(out.map((e) => [e.tf, e.bar.time, e.bar.minutes])).toEqual([
+            [15, T0 + 60 * MIN, 1],
+            [60, T0 + 60 * MIN, 1],
+        ]);
+    });
+
+    test('a bar with a bad minutes count is rejected and changes nothing', () => {
+        const agg = new Aggregator({ timeframes: [60], baseMinutes: 15 });
+        const base = { time: T0, open: 1, high: 1, low: 1, close: 1, volume: 1 };
+        for (const minutes of [NaN, '5', 0, -1, 16, 1.5, null]) {
+            expect([minutes, () => agg.push({ ...base, minutes })]).toEqual([minutes, expect.any(Function)]);
+            expect(() => agg.push({ ...base, minutes })).toThrow(RangeError);
+        }
+        expect(agg.now).toBe(-Infinity);
+        const out = agg.push({ ...base, minutes: 15 }); // the same bar is still accepted
+        expect(out).toEqual([]);
+        expect(agg.now).toBe(T0 + 15 * MIN);
+    });
+
     test('rejects missing or non-finite fields', () => {
         const agg = new Aggregator({ timeframes: [15] });
         expect(() => agg.push(null)).toThrow(TypeError);

@@ -4,29 +4,54 @@ The backtest replays stored 1-minute candles through the trading engine. The eng
 
 ## Bar store (`src/backtest/barstore.js`)
 
-`loadBars({ manifestPath, from, to })` reads the monthly CSV files that `scripts/data/fetch-deribit-history.js` writes (see `docs/data.md`) and returns `{ length, time, open, high, low, close, volume, meta }`. Each column is a `Float64Array`, so about 4.4 million rows take about 210 MB (6 columns, 8 bytes each). Rows with `from <= time_ms < to` are kept (`from` and `to` are epoch ms or date strings; both are optional).
+`loadBars({ manifestPath, from, to })` reads the monthly CSV files that `scripts/data/fetch-deribit-history.js` writes (see `docs/data.md`) and returns `{ length, time, open, high, low, close, volume, meta }`. Each column is a `Float64Array`, so about 4.4 million rows take about 210 MB (6 columns, 8 bytes each, arithmetic from the row count in `docs/data.md`, not a measurement). Rows with `from <= time_ms < to` are kept (`from` and `to` are epoch ms or date strings; both are optional).
 
-- The CSV files sit next to `manifest.json`. Files whose range does not overlap `[from, to)` are never opened.
-- Before parsing, each file's sha256 is compared with the manifest. A mismatch throws `BarStoreError` with code `SHA_MISMATCH`. A missing file, a row count that differs from the manifest, a wrong header, a malformed row, a time that is not on a whole minute, or a time that does not strictly increase (also across files) throws `BarStoreError` too. Nothing is repaired.
-- Only 1-minute manifests are accepted (`resolution` must be `1`).
-- `meta.manifestGaps` is the sum of the manifest's per-file `gaps` for the loaded files. The store never fills a gap.
+Produce the data first. The fetcher's default resolution is 1 minute:
+
+```bash
+npm run fetch:deribit -- --resolution 1 --from 2023-01-01 --to 2024-01-01 --out data/deribit/BTC-PERPETUAL/1
+```
+
+The manifest (`manifest.json` in that folder) must have `resolution: "1"` and, for every entry under `files`, `rows` (whole number), `sha256` (64 lowercase hex characters), `from_ms` and `to_ms` (numbers, `from_ms <= to_ms`); `gaps` is optional. The fetcher writes all of these.
+
+- The CSV files sit next to `manifest.json`. Files whose range does not overlap `[from, to)` are never opened. Funding data is not read.
+- Before parsing, each file's sha256 is compared with the manifest. Every failure is a `BarStoreError` with a `code`: `MANIFEST` (bad manifest or entry, including a file name that is not a plain `.csv` name), `IO` (a listed file is missing or cannot be read), `SHA_MISMATCH`, `FORMAT` (wrong header, malformed row, a time not on a whole minute, a time that does not strictly increase, also across files, a row count that differs from the manifest, a file over 256 MiB) and `RANGE` (bad `from` or `to`, or a range of more than 20 million rows). Nothing is repaired.
+- The sha256 detects a damaged or partly synced file. It does not stop someone who can write the data folder, because the manifest lives in the same folder.
+- Months missing between two manifest files are not reported by the store. `meta.manifestGaps` is only the sum of the per-file `gaps` of the loaded files. A missing month shows up as incomplete or absent higher bars.
+- The store never fills a gap.
 
 ## Aggregator (`src/backtest/aggregator.js`)
 
 ```js
+const { loadBars, iterateBars } = require('./src/backtest/barstore');
 const { Aggregator } = require('./src/backtest/aggregator');
+
+const store = loadBars({
+  manifestPath: 'data/deribit/BTC-PERPETUAL/1/manifest.json',
+  from: '2023-01-01', to: '2024-01-01',
+});
 const agg = new Aggregator({ timeframes: [15, 60, 180, 1440] }); // minutes; these are the defaults
+
 for (const bar of iterateBars(store)) {
-  for (const { tf, bar: closed } of agg.push(bar)) { /* a higher bar just closed */ }
+  const closed = agg.push(bar); // [{ tf, bar }, ...]: higher bars whose last minute just closed
+  // The engine reads only through `now`; agg.now is the close of the bar just pushed.
+  const lastHours = agg.getBars(60, agg.now - 24 * 3600000, agg.now, agg.now);
 }
-agg.getBars(60, from, to, now); // closed 60m bars with from <= time < to
+// At a step with no input bar (a gap, or the end of the data), move the clock yourself:
+agg.advance(Date.UTC(2024, 0, 1)); // closes and emits any bucket whose end has passed
 ```
+
+`getBars` reads bars already emitted. A bucket with missing minutes appears only after a later `push` or an `advance` past its end. `getBars` never moves the clock.
+
+Memory: the aggregator keeps every emitted bar for the whole run and `getBars` returns a new array on each call, so a wide window read at every step costs time in proportion to the window. About 370,000 bar objects are held for 15m, 60m, 180m and 1D over the same 4.4 million minutes (arithmetic, not a measurement). There is no retention option yet.
 
 ### Alignment rule
 
 A bucket opens at `floor(time_ms / tf_ms) * tf_ms` (UTC, epoch-aligned) and its bar time is the bucket open time. This matches how Deribit labels a bar: the bar's open time, taken from the API's `ticks`. The close time of a bar is its time plus the timeframe.
 
 Per-timeframe offsets (minutes) shift the bucket start for a timeframe: `new Aggregator({ timeframes: [1440], offsets: { 1440: 480 } })`. The default is no offset.
+
+Input bars may carry `minutes` (a whole number from 1 to the input bar length, default the input bar length); this is how a coarser bar built from already aggregated bars keeps its minute count.
 
 ### Live boundary check (2026-12-02)
 
@@ -56,7 +81,7 @@ Each higher bar is emitted exactly once, at the moment its last minute has close
 - A bucket with some minutes missing is still emitted, with `incomplete: true` and `minutes` set to the number of minutes present.
 - A bucket with no minutes at all is not emitted.
 - Bars are never invented, interpolated or carried forward.
-- Input must be in strictly increasing time order on the input grid. Out-of-order, repeated or off-grid bars, and bars for a bucket already emitted, throw `BarOrderError`.
+- Input must be in strictly increasing time order on the input grid. Out-of-order, repeated or off-grid bars, and bars for a bucket already emitted, throw `BarOrderError`. A bad `minutes` value throws `RangeError`, a missing or non-finite field throws `TypeError`. A rejected bar changes no state.
 
 ### Lookahead guarantee
 
