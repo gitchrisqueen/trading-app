@@ -27,6 +27,7 @@ module.exports = {
     collectCoverageFrom: [
         "**/src/*.{js,jsx}",
         "**/src/metrics/**/*.{js,jsx}",
+        "**/src/backtest/holdout.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/vendor/**",
@@ -77,11 +78,17 @@ module.exports = {
             "functions": 98,
             "lines": 98
         },
+        "**/src/backtest/holdout.js": {
+            "statements": 98,
+            "branches": 94,
+            "functions": 100,
+            "lines": 98
+        },
         "**/src/deribit.js": {
-            "statements": 30,
-            "branches": 20,
-            "functions": 30,
-            "lines": 30
+            "statements": 61,
+            "branches": 66,
+            "functions": 52,
+            "lines": 61
         },
     },
 
