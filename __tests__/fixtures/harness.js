@@ -1,0 +1,46 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+// Shared set-up for the TradingLogic characterisation tests: the real TradingLogic class driven
+// through the in-memory fake connector, with Jest fake timers so Date.now() is fixed at NOW.
+
+const TradingLogic = require('../../src/tradinglogic');
+const FakeDataConnector = require('../../__mocks__/fakeDataConnector');
+const {NOW, toBarMap} = require('./candles');
+
+const HTF = 15;
+const ITF = 5;
+const LTF = 1;
+const INSTRUMENT = 'BTC-PERPETUAL';
+
+/** Fix Date.now() at NOW. Promises, nextTick and setImmediate stay real. */
+function useFixedClock() {
+    jest.useFakeTimers({now: NOW, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask']});
+}
+
+/**
+ * Build a TradingLogic on the fake connector.
+ * @param {Object} [options]
+ * @param {Object} [options.bars]       timeframe -> array of bars, loaded into barMap
+ * @param {number} [options.price]      current price for every timeframe
+ * @param {Object} [options.connector]  options passed to FakeDataConnector
+ */
+function makeLogic(options = {}) {
+    const connector = new FakeDataConnector(options.connector || {});
+    const tl = new TradingLogic(connector, false);
+    tl.HTF = HTF;
+    tl.ITF = ITF;
+    tl.LTF = LTF;
+    tl.insturmentTimeframeMap = new Map([[HTF, INSTRUMENT], [ITF, INSTRUMENT], [LTF, INSTRUMENT]]);
+    const bars = options.bars || {};
+    for (const tf of Object.keys(bars)) {
+        tl.barMap.set(Number(tf), toBarMap(bars[tf]));
+    }
+    if (options.price !== undefined) {
+        connector.setPrice(INSTRUMENT, options.price);
+    }
+    return {tl, connector};
+}
+
+module.exports = {HTF, ITF, LTF, INSTRUMENT, useFixedClock, makeLogic};
