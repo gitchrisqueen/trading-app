@@ -791,9 +791,13 @@ npm run eval:costs                                # run every scenario through t
 
 Precision: all arithmetic in the script is exact. Decimal inputs (for example 0.00015) become fractions of
 arbitrary-size integers, so there is no rounding until a figure is written out. The fixtures hold the nearest IEEE
-double to each exact value, and this document shows 15 decimal places (1e-15 BTC), rounded half away from zero. A
-pocket calculator with 12 or more significant digits reproduces every figure below to the last digit shown, apart
-from rounding in the final place.
+double to each exact value, and this document shows 15 decimal places (1e-15 BTC), rounded half away from zero. To
+check a figure by hand, use a calculator or spreadsheet with at least 16 significant digits; the last digit shown can
+differ by one from rounding in your tool.
+
+Prerequisites: run \`npm ci\` (or \`npm install\`) first, because the test mocks the Deribit client package. The script
+needs Node 10.4 or later for BigInt (CI uses Node 14). Nothing here needs credentials, a network or Deribit testnet
+access.
 
 ## Formulas
 
@@ -816,7 +820,10 @@ Slippage is not a formula but a price shift: stop-market and market fills move 2
 - Defaults: \`trade_through\` fills, \`pessimistic\` same-bar mode, 2 ticks of slippage, deposit 1 BTC, funding off
   unless a scenario supplies a series or a constant rate.
 - Only the public interface is used: \`placeOrder\`, \`process\`, \`flushUpdates\`, \`getLedger\`, \`getAccount\`,
-  \`getEquityBTC\` and \`getPosition\`.
+  \`getEquityBTC\`, \`getAccountTotalBTC\` and \`getPosition\`.
+- Scope: only the default fill rule (\`trade_through\`), \`pessimistic\` same-bar mode and the default resting-gap rule
+  are covered. \`ohlc_path\`, \`touch\`, \`penetrate_n\`, \`restingGapFill: 'open'\`, position flips, partial closes and
+  the stop-and-entry same-bar rule have no hand-computed scenario yet.
 
 ## What the test compares
 
@@ -830,12 +837,35 @@ also compares the final position, the account totals (realised P&L, fees, fundin
   nearest the exact result; the broker works in doubles, where each operation errs by at most half a unit in the
   last place. The largest figure is equity, near 1 BTC, whose last place is 2.2e-16, so a sum of a few terms stays
   within about 1e-15 of exact. 1e-12 leaves a wide margin and is still 1e-6 of the smallest figure checked (the
-  published funding example, about 1e-6 BTC), so a wrong digit in any figure shown here would be caught.
+  published funding example, about 1e-6 BTC). A difference above 1e-12 BTC is caught; the last three of the 15
+  decimals shown here are not compared.
 - The ledger entry of type \`fill\` also carries an \`equity\` field. Its value sits before the fill's own fee is
   deducted, and the broker's document does not define it, so it is not compared. The \`fee\` entry that follows
   carries the equity after the fee and is compared.
 - Scenarios 11a and 11b (zero fees, zero slippage, same price) also require final equity to be exactly 1, with no
   tolerance.
+
+## Debugging a failing scenario
+
+1. Run one scenario: \`npx jest --runInBand --coverage=false __tests__/eval.costs.unit.test.js -t "<scenario id>"\`,
+   for example \`-t 08a\`.
+2. The failure reads \`<id> ledger[<index>] <type>.<field>: broker gave X, hand-computed Y, difference D, tolerance T\`.
+   \`<index>\` is the position in the ledger: entry 0 is the deposit, then each fill is followed by its fee entry.
+3. Find that scenario below. Its numbered steps are the reference: re-derive the disputed fill or payment by hand from
+   [backtest-simbroker.md](backtest-simbroker.md) and the Deribit sources, with a calculator.
+4. If the hand derivation is wrong, fix the scenario table in the script and regenerate. If the broker is wrong,
+   keep the correct fixture, mark that scenario \`test.failing\`, and open an issue labelled \`bug\` with the worked
+   numbers. Never change an expected value to the broker's output.
+
+## Adding a scenario
+
+1. Add an entry to \`SCENARIOS\` in \`scripts/eval/cost-fixtures-calc.js\`: bars, orders, and the fills and funding
+   payments derived by hand, each with its reasoning in \`why\`.
+2. Run \`node scripts/eval/cost-fixtures-calc.js\`, then \`npm run eval:costs:check\` and \`npm run eval:costs\`.
+3. Commit the new JSON file and this document together.
+
+Limits: the script supports only full closes (a partial close throws), and a funding event needs an open position.
+Set \`exactEquity: true\` on a scenario only if its final equity must equal the deposit exactly.
 
 ## Scenario index
 
@@ -858,7 +888,9 @@ const SOURCES = [
         'https://www.deribit.com/api/v2/public/get_instrument?instrument_name=BTC-PERPETUAL'],
 ];
 
-const DOC_TAIL = `\n## Sources\n\n${SOURCES.map(([label, url]) => `- ${label}: ${url}`).join('\n')}\n`;
+const SOURCES_NOTE = "Deribit's support pages can answer an automated fetch with HTTP 403; open them in a browser.";
+const DOC_TAIL = `\n## Sources\n\n${SOURCES_NOTE}\n\n` +
+    `${SOURCES.map(([label, url]) => `- ${label}: ${url}`).join('\n')}\n`;
 
 function barsTable(sc) {
     const rows = sc.bars.map((b, i) => `| ${i} | ${b.open} | ${b.high} | ${b.low} | ${b.close} |`);
