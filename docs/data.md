@@ -48,7 +48,7 @@ data/deribit/BTC-PERPETUAL/
 
 ## Expected size and time
 
-Measured on a one-day smoke run (1,440 rows, 0 gaps, about 1.8 s wall clock for candles plus funding) and a one-week run (10,080 rows, 3 requests, about 1.8 s, 533 KB). Extrapolation to the full 1-minute history from 2018-08-14 to December 2026, so treat it as an estimate:
+Author-measured on small smoke runs and not independently reproduced, so treat every figure here as an estimate. Extrapolation to the full 1-minute history from 2018-08-14 to December 2026:
 
 - About 4.4 million candles, roughly 53 bytes per row, so about 230 MB of CSV.
 - About 900 candle requests (months split the 5,000-candle pages) plus about 100 funding requests.
