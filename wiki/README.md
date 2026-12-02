@@ -15,8 +15,8 @@ This file is responsible for initializing and managing the trading application. 
 Server Setup: Uses Express to set up the server, including middleware for CORS and logging with Morgan.
 
 **Main Functionality:**
-- API Connections: Connects to the Deribit and TD Ameritrade APIs using provided credentials and initializes trading logic.
-- Trading Logic: Manages trading logic for different platforms (Deribit and TD Ameritrade), including determining trades, placing orders, and handling open orders.
+- API Connections: Connects to the Deribit API using provided credentials and initializes trading logic.
+- Trading Logic: Manages trading logic for different platforms (Deribit), including determining trades, placing orders, and handling open orders.
 - Endpoints: Defines various endpoints for the application, including a root endpoint and static file serving for TradingView and source directories.
 - Error Handling: Implements error handling middleware to manage and log errors.
 - Server Listening: Configures the server to listen on a specified host and port, with logging for various UDF (Universal Data Feed) endpoints.
@@ -105,31 +105,3 @@ This file is responsible for validating and sanitizing query parameters in the a
 - `from(req, res, next)`: Validates the `from` query parameter as an optional integer.
 - `to(req, res, next)`: Validates the `to` query parameter as an optional integer.
 - `resolution(req, res, next)`: Validates the `resolution` query parameter.
-
-### `tdameritrade.js`
-
-This file manages the connection to the TD Ameritrade API and provides various functionalities for trading operations. Key functionalities include:
-
-- **Initialization**: Sets up the connection to the TD Ameritrade API and initializes local variables.
-- **Authentication**: Handles authentication using OAuth, including refreshing tokens.
-- **WebSocket Management**: Manages WebSocket connections for real-time data and handles messages, errors, and reconnections.
-- **Order Management**: Places, edits, and cancels orders.
-- **Position Management**: Retrieves and manages the current trading position.
-- **Price Retrieval**: Fetches current and historical price data for specified instruments.
-- **Subscription Management**: Subscribes to various data channels for real-time updates on positions, portfolio, and market data.
-- **Error Handling**: Implements error handling for API calls and WebSocket events.
-
-**Main Functions:**
-- `init()`: Initializes the connection and sets up subscriptions.
-- `login()`: Logs in to the TD Ameritrade API.
-- `logout()`: Logs out from the TD Ameritrade API.
-- `getChartHistoryFutures(symbol, frequency, period, startTime, endTime)`: Retrieves historical price data for futures.
-- `marketdataSymbolPricehistoryGET(symbol, from, to, resolution)`: Retrieves historical price data for the specified symbol.
-- `subscribe(service, parameters)`: Subscribes to a data channel.
-- `unsubscribe(service, parameters)`: Unsubscribes from a data channel.
-- `authenticate()`: Authenticates the API instance using OAuth.
-- `refreshTDAToken()`: Refreshes the OAuth token.
-- `connect()`: Establishes a WebSocket connection.
-- `reconnect()`: Reconnects the WebSocket connection in case of disconnection.
-- `sendMessage(payload, fireAndForget)`: Sends a message through the WebSocket connection.
-- `request(service, command, parameters, fireAndForget)`: Sends a request to the TD Ameritrade API.
