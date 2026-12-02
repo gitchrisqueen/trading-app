@@ -264,7 +264,7 @@ The md heading "Market Order - used as our stop loss" conflicts with image22. Th
 
 A bracket order sets entry, stop and target at once (md). The buy bracket (image6): Sell Limit target above price, Buy Market or Limit entry at or below price, Sell Stop Market stop below price. The sell bracket is the mirror.
 
-Plan decision, not from the images: stop and target are placed after the entry fills, and both are reduce-only. This stops a target that fills first from opening a position in the other direction.
+Plan decision, not from the images: stop and target are placed after the entry fills, and both are reduce-only. This stops a target that fills first from opening a position in the other direction. If the stop cannot be placed after the fill (rejected, timed out, or the process stopped), the default is to close the position at market and raise an alert. A filled entry is never left without a stop (section 12, item 30).
 
 ### 11.2 Stop and target
 
@@ -361,6 +361,7 @@ Each item below is not precise enough to code. The default is a spec choice. It 
 | 27 | Key Conditions, Asset-Class Specific and All Asset Classes enhancers | Not implemented |
 | 28 | Technical trail: "violated" on a close or a touch, which demand zone is "newly formed" | Close beyond the zone. The nearest fresh zone below price |
 | 29 | Short-side trail | Mirror of the long side |
+| 30 | The stop cannot be placed after the entry fills | Close the position at market and raise an alert. Behaviour on a lost connection is not specified here |
 
 ---
 
@@ -412,8 +413,8 @@ All tunables are tuned on training folds only. Record how many parameter sets we
 
 - **No backtest exists yet.** There is no win rate, expectancy or comparison against a baseline. Every claim in this file that a setup, an enhancer, an entry type or an exit plan gives higher probability or higher profit is a source claim. It is untested.
 - **The break-even win rate at 3R is 25%, before costs.** With a win of +3R and a loss of -1R, expectancy is zero when `p * 3 - (1 - p) = 0`, so `p = 0.25`. This ignores fees, funding, slippage and the breakeven stop moves. Costs raise it. Plan #2 with a 2R target and no stop moves breaks even at about 33%.
-- **Costs to include (plan defaults).** Deribit perpetual fees are 0.015% maker and 0.035% taker (live instrument data, 2026-12-02). Funding comes from history. Stop slippage is 1 to 2 ticks of $0.50.
-- **Published evidence for support and resistance is weak.** The plan found no peer-reviewed study of supply and demand zones. It cites Osler (2000, FRBNY Economic Policy Review): published levels in FX held 60.8% of the time, against 56.2% for random levels. That is a small effect. A backtest must beat a random-entry baseline, not only show a profit.
+- **Costs to include (plan defaults).** Deribit perpetual fees are assumed to be 0.015% maker and 0.035% taker. This is unverified: the backtest data task (T04 in the plan) records the instrument response and its date. Funding comes from history. Stop slippage is 1 to 2 ticks of $0.50.
+- **Published evidence for support and resistance is weak.** The plan found no peer-reviewed study of supply and demand zones. It cites Osler (2000, FRBNY Economic Policy Review): published levels in FX held 60.8% of the time, against 56.2% for random levels. That is a small effect. The plan notes these figures were not re-checked against the paper. A backtest must beat a random-entry baseline, not only show a profit.
 - **Known bias in a backtest.** Live stops trigger on mark price. A backtest uses trade price.
 - **Many values are guesses.** See section 13. Rows marked low are untuned guesses.
 
