@@ -1,361 +1,433 @@
 # Supply and Demand Trading Strategy (Text-Only Spec)
 
-> Purpose: Convert the original image-heavy TradingStrategyDoc into a complete, implementation-ready, text-only specification.
+Purpose: an implementation-ready, text-only spec of the strategy in `wiki/TradingStrategyDoc.md`.
+
+This version replaces an earlier one that invented a score and default timeframes. It follows the 35 diagrams in `wiki/images/` first, then the markdown text of `wiki/TradingStrategyDoc.md`. The rulebook `wiki/StrategyRulesFromDiagrams.md` transcribes every diagram rule, with image ids.
+
+Source tags used below:
+
+- `imageN` is the diagram `wiki/images/imageN.png`.
+- `md` is the text of `wiki/TradingStrategyDoc.md`, with no diagram behind it.
+- `decision Dn` is a decision in the strategy alignment plan: D1 market, D2 exits, D3 timeframes.
+- `research default` is a guess the source does not give. It is untested.
+
+Nothing here is a claim of edge. Every statement about probability or profit is a claim from the source material. It is untested. See section 14.
 
 ---
 
-## 1. Core Concepts and Terms
+## 1. Terms
 
-- **Supply (S):** A price area where selling pressure historically overwhelms buying pressure.
-- **Demand (D):** A price area where buying pressure historically overwhelms selling pressure.
-- **Bullish:** Bias toward higher prices (uptrend).
-- **Bearish:** Bias toward lower prices (downtrend).
-- **SET (Stop, Entry, Target):** Every trade must define Stop Loss, Entry, and Profit Target.
-- **Entry:** Opening a position.
-- **Exit:** Closing a position for profit or loss.
-- **Stop Loss:** Protective exit order that caps loss.
-- **Target:** Profit-taking exit order.
-- **Risk:** `abs(entry - stop)`
-- **Reward:** `abs(target - entry)`
-- **Reward-to-Risk (R:R):** `reward / risk`. As a beginner, do not take trades with less than **3:1** (3R).
-- **Long:** Profit from price rising.
-- **Short:** Profit from price falling (common in futures/forex).
+- **Supply (S), Demand (D):** price areas where supply and demand are out of balance (image19).
+- **Bullish / Bearish:** bias toward higher / lower prices (md).
+- **SET:** Stop, Entry, Target. Every trade needs all three (md).
+- **Risk:** `abs(entry - stop)`. **Reward:** `abs(target - entry)` (md).
+- **Reward-to-risk (R:R):** `reward / risk`. Example from md: 2.00 / 0.50 = 4, a "4R" trade.
+- **Fill:** the entry price is met and the trade is live. **Execution:** a Buy, Sell, Short or Cover order completes. **Slippage:** quoted price at send time minus the price at which the order executes (image34).
+- **Proximal line:** closest to current price. **Distal line:** farthest from current price (image15).
 
 ---
 
-## 2. Candles. “Boring” vs “Exciting”
+## 2. Market and timeframes
 
-All zone logic is built on candle-body vs range:
+**Market:** BTC-PERPETUAL on Deribit, for zones and for orders (decision D1).
 
-- **Body:** `abs(close - open)`
-- **Range:** `high - low`
+Three timeframes are the minimum (md):
 
-### 2.1 Boring Candle (Base Candidate)
-A “boring” candle implies supply and demand are temporarily balanced and institutions may be accumulating orders.
+- **HTF** (higher) assesses the curve.
+- **ITF** (intermediate) assesses the trend.
+- **LTF** (lower) finds the zone and sets the trade.
+- **RTF** (refining, optional) refines the proximal and distal lines. No preset defines one. It is off.
 
-- **Rule:** `body <= 0.50 * range`
+Timeframe presets (md). The mapping to HTF, ITF and LTF follows the order listed.
 
-### 2.2 Exciting Candle (Leg-In or Leg-Out Candidate)
-An “exciting” candle implies strong imbalance. Institutions are less active *inside* the body. The origin of a series of exciting candles is where imbalance is highest.
+| Preset | HTF | ITF | LTF | Note |
+|---|---|---|---|---|
+| **Daily trader (default, decision D3)** | Daily | 60 min | 15 min | |
+| Hourly trader | 60 min | 15 min | 5 min | Planned as the robustness set if the daily set has too few trades |
+| Weekly trader | Weekly | Daily | 240 min or 60 min | md says "240 / 60". Spec default is 240 min |
+| Monthly trader | Monthly | Weekly | Daily | |
 
-- **Rule:** `body > 0.50 * range`
-
-### 2.3 Zone Structure
-All supply/demand zones are made of **3 elements**, left-to-right on the chart:
-
-1. **Leg-In:** An exciting move *into* the base (can be rally or drop).
-2. **Base:** One or more boring candles (can be 1+ candles).
-3. **Leg-Out:** A sequence of exciting candles leaving the base.
+Deribit's history endpoint has no 4h resolution. Build 240-minute bars from smaller bars.
 
 ---
 
-## 3. Two Core Setups
+## 3. Candles
 
-### 3.1 Demand Setup. Drop-Base-Rally (DBR)
-- **Pattern:** Price **drops**, forms a **base**, then **rallies** strongly.
-- **Trade action:** **Buy retracement** back into the demand zone.
+- **Body** = `abs(open - close)`. The md writes `open - close`. The absolute value is a spec choice.
+- **Range** = `high - low`.
+- **Boring candle:** `body <= 0.50 * range` (md). Supply and demand are in balance. Institutions may be accumulating orders.
+- **Exciting candle:** `body > 0.50 * range` (md). The largest imbalance is at the origin of a series of exciting candles.
+- A candle with `range == 0` is boring. The source does not say. See section 12.
 
-### 3.2 Supply Setup. Rally-Base-Drop (RBD)
-- **Pattern:** Price **rallies**, forms a **base**, then **drops** strongly.
-- **Trade action:** **Sell retracement** back into the supply zone.
-
----
-
-## 4. Zones. Proximal and Distal Lines
-
-A **Zone** is a region on the chart bounded by two horizontal lines:
-
-- **Proximal line:** The boundary **closest** to current price (entry reference).
-- **Distal line:** The boundary **farthest** from current price (stop reference).
-
-### 4.1 Demand Zone Line Placement (DBR)
-- **Proximal line:** Draw at the **highest candle body** within the base (top of body of the highest-bodied candle in the base).
-- **Distal line:** Draw at the **lowest wick** (lowest low) across the whole Drop-Base-Rally structure.
-- **Stop reference:** Stop goes just **below distal**.
-
-### 4.2 Supply Zone Line Placement (RBD)
-- Mirror of demand:
-- **Proximal line:** Draw at the **lowest candle body** within the base (bottom of body of the lowest-bodied candle in the base).
-- **Distal line:** Draw at the **highest wick** (highest high) across the whole Rally-Base-Drop structure.
-- **Stop reference:** Stop goes just **above distal**.
-
-### 4.3 Where Proximal Line May Be Drawn (Manual Flexibility)
-The original material notes proximal can be placed at:
-1. Top of the candle stick (near wick top),
-2. Top of candle body,
-3. Bottom of candle body.
-
-**Implementation decision:** Use the **candle body boundary** that aligns with the “closest-to-current-price” boundary as described above for DBR/RBD, and expose a parameter allowing:
-- `proximal_mode = "body"` (default),
-- `proximal_mode = "wick"` (more conservative entry).
-
-### 4.4 Fresh vs Not Fresh
-- **Fresh level:** Price has **not returned** to (or pierced) the level since it was created.
-- **Not fresh:** Price has returned, traded into, or pierced the level after creation.
-
-**Implementation decision:** Define “freshness” as:
-- A zone is **fresh** until any subsequent candle’s high/low overlaps the zone interval `[distal, proximal]` (for demand) or `[proximal, distal]` (for supply).
+The core strategy uses levels made of boring candles followed by a series of exciting candles (md).
 
 ---
 
-## 5. Multi-Timeframe Framework
+## 4. Zone shape
 
-A minimum of **three timeframes** are used:
+Every zone has three parts, left to right (image2):
 
-1. **HTF. Higher Time Frame:** Used to assess the **Curve** (where price is in the big picture).
-2. **ITF. Intermediate Time Frame:** Used to assess **Trend** (up/down/sideways).
-3. **LTF. Lower Time Frame:** Used to identify zones and **SET** entries.
-4. **RTF (optional). Refining Time Frame:** Used to refine proximal/distal.
+1. **Leg-in:** exciting candles before the base. A rally or a drop.
+2. **Base:** boring candles. This is where the unfilled orders are.
+3. **Leg-out:** "explosive" exciting candles after the base.
 
-### 5.1 Practical Defaults (Implementation Choice)
-To make this implementable and backtestable immediately:
+Two core setups (image32, image13):
 
-- **Crypto (default):**
-  - HTF: 4H
-  - ITF: 1H
-  - LTF: 15m
-  - RTF: 5m (optional)
+| Setup | Pattern | Zone | Action |
+|---|---|---|---|
+| DBR | Drop, Base, Rally | Demand | Buy |
+| RBD | Rally, Base, Drop | Supply | Sell |
 
-Expose as parameters so you can change for stocks or futures later.
+The zone type is fixed when the zone is found. It does not change if price later breaks the zone. RBR and DBD continuation patterns are not in any image. They are off (parameter `allowContinuation`).
 
----
+### 4.1 How to find a zone (image25 for demand, image8 for supply)
 
-## 6. Curve Analysis (HTF)
+1. Start at current price.
+2. Look down and left without cutting through candles. For supply, look up and left. Stop at the origin of a very strong rally (supply: drop).
+3. Draw the proximal and distal lines from that origin, using the boring and exciting technique. Extend them forward.
 
-Curve analysis answers: **Are we high, low, or in equilibrium in the curve?**
+### 4.2 How to draw it (images 4, 26, 11), right to left
 
-Steps:
-1. Starting at **current price** on HTF.
-2. Identify the **nearest fresh supply zone above** price.
-3. Identify the **nearest fresh demand zone below** price.
-4. Use their proximal lines to define a range.
-5. Split the range into **three equal sections** (“thirds”):
-   - **High in the curve** (top third),
-   - **Equilibrium** (middle third),
-   - **Low in the curve** (bottom third).
+1. Draw a vertical line on the first exciting candle at the beginning of the leg-out (image4).
+2. Draw a second vertical line on the last exciting candle at the end of the leg-in (image26).
+3. Place the proximal and distal lines. Erase the vertical lines (image11).
 
-**Implementation decision:** Use the distance between:
-- Supply proximal (upper bound) and Demand proximal (lower bound),
-then compute thirds.
+Everything between the two vertical lines is the DBR or RBD.
 
----
+### 4.3 Line placement (image1, demand; supply is the mirror)
 
-## 7. Trend Analysis (ITF)
+| Line | Demand | Supply |
+|---|---|---|
+| Proximal | Top of the highest candle body in the base | Bottom of the lowest candle body in the base |
+| Distal | Lowest wick of the Drop-Base-Rally | Highest wick of the Rally-Base-Drop |
 
-Trend is the direction price is moving between larger-timeframe supply and demand.
+Image1 gives the demand rule only. The supply rule is its mirror. Image32 and image19 show it by example.
 
-Manual concept:
-- **Uptrend:** Higher highs and higher lows (HH/HL)
-- **Downtrend:** Lower highs and lower lows (LH/LL)
-- **Sideways:** Relatively equal highs and lows
+The md says the proximal line "can be drawn in 3 areas". Image1 allows one. This spec follows image1.
 
-**Implementation decision:** Use a pivot-based trend detector:
-- Detect pivot highs/lows (lookback parameter `pivot_len`).
-- Classify last N pivots for HH/HL vs LH/LL.
+The distal span has two readings: the whole structure (image1 wording) or the base plus the first leg-out candle. The default is the second one. It is a parameter (`distal_span`). See section 12.
+
+### 4.4 Zone height
+
+The zone is the region between the two lines. The zone height is the risk reference in the profit-zone diagram (image17).
 
 ---
 
-## 8. Decision Matrix. What to Do When
+## 5. Freshness (images 28, 29)
 
-The strategy combines:
-- Current **S&D type** (supply or demand on LTF),
-- **Trend** (ITF),
-- **Curve location** (HTF),
+- A **fresh** zone has not been touched (pierced) since it formed (image28).
+- Score: Best = 3 for a fresh zone. Good = 1.5 after a 1st retracement. Poor = 0 after a 2nd retracement or more (image29).
 
-to decide action:
+Default touch rule (research default, medium confidence):
 
-General guidance encoded from the original matrix:
-- **High in curve:** favor **shorts** from supply. Prefer waiting on demand.
-- **Low in curve:** favor **longs** from demand. Prefer waiting on supply.
-- **Equilibrium:** be more selective. Prefer alignment with trend and strongest zones.
+- Any wick inside the zone after the leg-out counts as one retracement.
+- Consecutive bars inside the zone are one visit.
 
-**Implementation decision:** Convert to a simple scoring system:
-- Base score from curve location alignment,
-- Add score for trend alignment,
-- Add odds enhancers score (next section),
-then require `total_score >= min_score`.
+A zone is "fresh" for curve purposes only when it has zero retracements. The source does not say whether a 1.5-score zone is fresh. See section 12.
+
+Source claim, untested: the fresher the level, the higher the probability that price turns (image29).
+
+### 5.1 Zone invalidation
+
+The source gives no invalidation rule. Default (research default, low confidence): drop the zone after a close more than 50% into the zone, or after any close beyond the distal line.
 
 ---
 
-## 9. Entry Types
+## 6. Curve (image14), read on the HTF
 
-There are 3 basic entry types:
+Steps, going right to left:
 
-### 9.1 Limit Entry (Primary automation-friendly entry)
-- **Short:** Place a sell limit at/near supply proximal, stop just above supply distal.
-- **Long:** Place a buy limit at/near demand proximal, stop just below demand distal.
+1. Find the nearest fresh supply zone above price.
+2. Find the nearest fresh demand zone below price.
+3. Take the range between the two proximal lines. That is supply proximal (the lower line of the supply zone) down to demand proximal (the upper line of the demand zone).
+4. Split it into three equal thirds. Top third is **High in the Curve**. Middle third is **Equilibrium**. Bottom third is **Low in the Curve**.
 
-### 9.2 Zone Entry (Inside-zone entry)
-- Enter anywhere inside the zone.
-- Note: Many platforms cannot do this automatically without contingent orders.
+Edge cases (spec defaults, see section 12):
 
-**Implementation decision:** Skip zone-entry for v1, as it’s not deterministic. Use limit entry at proximal as default.
+- Price above the supply proximal line counts as High. Price below the demand proximal line counts as Low (reasoned from image14).
+- A price exactly on a third boundary counts as Equilibrium.
+- If no fresh supply or no fresh demand exists, the curve is unknown and the action is Wait.
 
-### 9.3 Confirmation Entry
-- **Short:** If price rallies into supply, reverses, and crosses **below supply proximal**, enter short.
-- **Long:** If price drops into demand, reverses, and crosses **above demand proximal**, enter long.
-
-**Implementation decision:** Support as optional mode:
-- `entry_mode = "limit"` (default),
-- `entry_mode = "confirmation"`.
+"Lower Probability Trading Offered in this area" is printed under Equilibrium (image33). It is a source claim and untested.
 
 ---
 
-## 10. Exits and Trade Management
+## 7. Trend (images 35, 7, 10), read on the ITF
 
-Core rules:
-1. Always define stop and target (SET).
-2. Target must be at least **3R**.
-3. Exit before competitive buying/selling begins (before opposing S/D).
-4. Manage trade by moving stop only in the direction of profitability.
-5. Trail stop methods discussed:
-   - Points,
-   - Moving averages,
-   - Supply/demand-based.
+Basic approach: use pivot highs and pivot lows (image35).
 
-### 10.1 Preset Trade Management Plans
-- **Plan #1 (default for v1):**
-  - At **2R**, move stop to **breakeven**.
-  - At **3R**, take profits (close position).
-- **Plan #2:**
-  - At **1R**, move stop to breakeven.
-  - At **2R**, take profit.
+- **Uptrend:** Higher Lows. Higher Highs are optional.
+- **Downtrend:** Lower Highs. Lower Lows are optional.
+- **Sideways:** relatively equal highs and lows.
 
-Expose:
-- `breakeven_at_r` (default 2.0),
-- `take_profit_at_r` (default 3.0).
+Steps, right to left (image7, image10):
+
+1. Start at current price.
+2. Follow the candles. Identify 2 pivot highs and 2 pivot lows.
+3. Classify.
+
+Spec defaults (research default, low confidence):
+
+- A pivot needs 2 bars on each side (`pivot_len = 2`). The swing in progress is not counted.
+- "Equal" means within `0.25 * ATR(14)`.
+- Higher lows with highs not falling beyond tolerance is Up. Lower highs with lows not rising beyond tolerance is Down. Everything else is Sideways, including a mix of higher lows and lower highs.
+
+Anticipatory trend analysis is not in the source material. It is not part of this spec.
 
 ---
 
-## 11. Odds Enhancers (Setup Scoring)
+## 8. Decision matrix (image5)
 
-Odds enhancers objectively measure the quality of a setup based on:
+The matrix combines the zone type (on the LTF), the trend (ITF) and the curve location (HTF). It is an exact table, not a score. There are 18 cells.
 
-- Level structure (LTF),
-- Curve location (HTF),
-- Key conditions,
-- Asset-class specific,
-- All asset classes.
+| Curve | Supply, Downtrend | Supply, Sideways | Supply, Uptrend | Demand, Downtrend | Demand, Sideways | Demand, Uptrend |
+|---|---|---|---|---|---|---|
+| High in the Curve | Sell | Sell | Sell | Wait | Wait | Wait |
+| Equilibrium | Sell | Sell | Wait | Wait | Buy | Buy |
+| Low in the Curve | Wait | Wait | Wait | Buy | Buy | Buy |
 
-This spec implements the enhancers explicitly described in the doc as a numeric score.
+Reading it:
 
-### 11.1 Level Structure. Freshness (Best=3, Good=1.5, Poor=0)
-- **Best:** Fresh level (price has not returned).
-- **Good:** Minor interaction but not deeply penetrated (implementation approximation).
-- **Poor:** Level has been clearly penetrated or repeatedly tested.
+- High in the Curve: only sell supply.
+- Low in the Curve: only buy demand.
+- Equilibrium: sell supply unless the trend is up. Buy demand unless the trend is down.
+- Wait means no trade.
 
-**Implementation decision:** Quantify with “touch count”:
-- `touches = number of times price enters zone after creation`.
-- Score:
-  - touches == 0 → 3
-  - touches == 1 → 1.5
-  - touches >= 2 → 0
+Store the matrix as a data table in code. Do not rebuild it from a rule.
 
-### 11.2 Level Structure. Strength of Leg-Out (Best=2, Good=1, Poor=0)
-Doc describes strength in terms of a **45–60 degree** or **>=60 degree** move.
-
-**Implementation decision:** Approximate by measuring **slope** and momentum:
-- Compute `legout_return = abs(close_end - close_start) / close_start`
-- Compute `legout_bars = number of exciting candles in leg-out`
-- Strength score:
-  - if `legout_return` in top quantile or `legout_return/legout_bars` above threshold → 2
-  - mid → 1
-  - low → 0
-
-Expose thresholds as parameters.
-
-### 11.3 Level Structure. Time in Base (Best=2, Good=1, Poor=0)
-Based on number of base candles:
-- **Best:** 3 or fewer candles in base → 2
-- **Good:** 4–6 candles → 1
-- **Poor:** >6 candles → 0
-
-### 11.4 Curve Location. Profit Zone (Best=3, Good=1.5, Poor=0)
-Measures how far the opposing fresh zone is. Larger margin = higher probability.
-
-**Implementation decision:** Use expected R multiple available until opposing zone:
-- `max_reward = distance(entry, opposing_zone_proximal)`
-- `risk = distance(entry, stop)`
-- `available_R = max_reward / risk`
-Score:
-- available_R >= 3 → 3
-- available_R >= 2 → 1.5
-- else → 0
-
-### 11.5 Minimum Score
-Doc notes you decide the minimum score based on risk aversion.
-
-**Implementation decision:** Use:
-- `min_setup_score = 6.0` default
-and tune via backtests.
+The flowcharts (images 27, 16, 33) add text such as "Look to SELL in Big Picture Supply Zone" for High with Uptrend, and "Wait for Pullback to smaller timeframe" in other cells. They have no Sideways branch. The matrix does not say which zone timeframe each cell uses. This spec uses the LTF zone for every cell. See section 12.
 
 ---
 
-## 12. Risk Management and Position Sizing
+## 9. Odds enhancers (images 29, 24, 31, 17)
 
-### 12.1 2% Rule
-- Risk **≤ 2%** of account per trade.
-- You may risk less. Never exceed 2%.
+The odds enhancers score the quality of a setup. The score filters trades that the matrix allows. It does not choose the action.
 
-### 12.2 Position Size Formula
-- `risk_amount = account_size * risk_pct`
-- `risk_per_unit = abs(entry - stop)`
-- `position_size_units = risk_amount / risk_per_unit`
+| Enhancer | Question | Best | Good | Poor | Source |
+|---|---|---|---|---|---|
+| Freshness | Has price returned to the zone? | 3 | 1.5 | 0 | image29 |
+| Strength | How did price leave the zone? | 2 | 1 | 0 | image24 |
+| Time | How long did price spend at the zone? | 2 | 1 | 0 | image31 |
+| Profit zone | How far is the opposing fresh zone? | 3 | 1.5 | 0 | image17 |
 
-Expose:
-- `risk_pct` default 0.02.
+Maximum score is 3 + 2 + 2 + 3 = 10. Freshness, strength and time are scored on the entry zone (LTF). Profit zone is scored per trade.
 
----
+**Strength.** Image24 shows candle pictures and no numbers. The md gives degrees: Best is 60 degrees or higher, Good is 45 to 60, Poor is below 45. An angle depends on chart scale, so code cannot use it. Default (research default, medium confidence): leg-out range of at least 1.5 x ATR(14) scores 2. At least 1.0 x ATR scores 1. Below that scores 0.
 
-## 13. Implementation Notes (What v1 will do)
+**Time.** Count the base candles. 3 or fewer scores 2. 4 to 6 scores 1. More than 6 scores 0 (md). Image31 draws 2 to 3, about 5 and about 9 candles.
 
-To ship a working algorithmic version:
+**Profit zone.** Risk is 1. Reward is measured in units of risk. 3 or more scores 3. At least 2 scores 1.5. Below 2 scores 0 (image17). Image17 prints "at most 2" for Poor, so exactly 2 sits in both Good and Poor. This spec scores exactly 2 as Good. Reward is measured from entry to the opposing fresh zone's proximal line (spec default, see section 12).
 
-### v1 Features (Backtest-first)
-- Market: **Crypto spot or perp** (Binance-style candles), configurable.
-- Entry: **Limit at proximal** (default) with stop beyond distal.
-- Setup detection: DBR and RBD zones using boring/exciting candle rules.
-- Scoring: Odds enhancers implemented as above with tunable thresholds.
-- Filters:
-  - Only trade zones aligned with curve and trend scoring.
-  - Require minimum available profit zone of 3R.
-- Exits:
-  - Plan #1 default (BE at 2R, TP at 3R).
-- Position sizing:
-  - 2% rule.
+The md names five enhancer types: Level Structure, Curve Location, Key Conditions, Asset-Class Specific and All Asset Classes. Only the four above have diagrams. The other three are not defined anywhere in the source. They are not implemented.
 
-### v2 Features (After v1 proves itself)
-- Confirmation entries,
-- Advanced trailing (S&D based trail stop),
-- Better “freshness” nuance (partial penetrations),
-- Anticipatory trend analysis,
-- Asset-class specific enhancers.
+**Minimum score.** The md says you choose the minimum. It gives no number. Default is 8 (research default, medium confidence). Option `score_mode = "seiden"`: 9 or more takes a limit entry, 8 takes a confirmation entry, 7 or less is skipped. That option comes from a six-factor sheet, so its thresholds do not map exactly onto the four-factor maximum of 10. Both are untested.
+
+Source claim, untested: strength, time and profit zone each raise the odds that price turns. The source gives no data.
 
 ---
 
-## 14. Glossary of Strategy Functions (for code)
+## 10. Entry types (image21, md)
 
-In code, this strategy naturally maps to:
+| Entry | Advantages | Disadvantages |
+|---|---|---|
+| Limit #1 | Highest probability of meeting entry. Set-and-forget on most platforms | Higher risk than Zone Entry. Lower reward than Zone Entry. Greatest unknown, so more chance of stopping out |
+| Zone #2 | Lowest risk of the three. Greatest reward of the three. Probability of meeting entry higher than #3 | Lower probability of meeting entry. Not automated on most platforms |
+| Confirmation #3 | Risk same as Limit. Reward same as Limit. Less chance of stopping out | Lowest probability of meeting entry. Not automated on most platforms |
 
-- `identify_boring_candles()`
-- `identify_exciting_candles()`
-- `detect_zones_dbr_rbd()`
-- `compute_zone_lines_proximal_distal()`
-- `is_zone_fresh()`
-- `find_nearest_fresh_zones_htf()`
-- `curve_location() -> {LOW, EQ, HIGH}`
-- `trend_direction_itf() -> {UP, DOWN, SIDEWAYS}`
-- `odds_enhancer_score(zone, context) -> float`
-- `build_trade_plan(zone, entry_mode) -> entry/stop/target`
-- `position_size(account, entry, stop, risk_pct) -> units`
-- `manage_trade_plan(plan, current_price) -> stop_updates / exit`
+All comparisons are the source's claims. They are untested.
+
+Mechanics (md):
+
+- **Limit, short:** a sell limit before price reaches the proximal line. A buy stop just above the distal line.
+- **Limit, long:** a buy limit before price reaches the proximal line. A sell stop just below the distal line.
+- **Zone:** a limit or market order when price is anywhere inside the zone. The source gives no trigger price. Not implemented.
+- **Confirmation:** price rallies into supply, reverses and crosses below the proximal line, then sell short. Price drops into demand, reverses and crosses above the proximal line, then buy.
+
+Defaults (research default, medium confidence): `entry_mode = "limit"`, with the limit at the proximal line. Confirmation mode enters after an LTF close back across the proximal line.
 
 ---
 
-## Source
+## 11. Orders, exits and sizing
 
-This file is derived from the original documents:
-- `trading-app_wiki_TradingStrategyDoc.md at master · gitchrisqueen_trading-app.pdf`
-- `TradingStrategyDoc.md`
+### 11.1 Order types (images 22, 12, 18, 23, 9, 6)
 
-Images and diagrams were replaced with explicit written definitions and implementable rules.
+| Order | Use | Note from the source |
+|---|---|---|
+| Market | Enter or exit now | Immediate. Slippage risk |
+| Limit | Planned entries and targets | No slippage. May fill partly or not at all |
+| Stop Market | Stop loss | You will get out. Possible slippage |
+| Stop Limit | Confirmation entries or breakouts | Dangerous as a protective stop. May not fill. **Never use a stop-limit as a protective stop** (image23, image9) |
+
+Standing rule (md): Limit orders for entry, Limit orders for target, Stop Market orders for losses.
+
+The md heading "Market Order - used as our stop loss" conflicts with image22. This spec uses a Stop Market order for the stop.
+
+A bracket order sets entry, stop and target at once (md). The buy bracket (image6): Sell Limit target above price, Buy Market or Limit entry at or below price, Sell Stop Market stop below price. The sell bracket is the mirror.
+
+Plan decision, not from the images: stop and target are placed after the entry fills, and both are reduce-only. This stops a target that fills first from opening a position in the other direction. If the stop cannot be placed after the fill (rejected, timed out, or the process stopped), the default is to close the position at market and raise an alert. A filled entry is never left without a stop (section 12, item 30).
+
+### 11.2 Stop and target
+
+- Plan the target and the stop before entry (md).
+- Stop: beyond the distal line by a buffer of `max(2 ticks, 0.1 x ATR(14))` (research default, low confidence). The source says only that the initial stop sits under the nearest demand zone (image20). The tick size is $0.50.
+- Target: at least 3:1 reward to risk (md).
+- Exit before the opposing zone, where competitive buying or selling begins (md). "Just before" has no number.
+- Move the stop only toward profit (md).
+
+### 11.3 Preset plans (md, decision D2)
+
+Both plans are settings. A third setting sets the target at the opposing zone.
+
+| Setting | Move stop to breakeven at | Take profit at | Source claim (untested) |
+|---|---|---|---|
+| Plan #1 | 2R | 3R | Lower risk. May reduce the chance of hitting the target. Can lead to higher profits |
+| Plan #2 | 1R | 2R | Reduces risk quickly. Higher winning percentage |
+| Opposing zone | none | opposing zone | none |
+
+The default is chosen from out-of-sample results (decision D2). Until then it is Plan #1, provisionally. Plan #2's 2R target is below the 3:1 minimum above. This is a conflict inside the md. See section 12.
+
+### 11.4 Technical trail stop (image20, long side)
+
+Trail types in image3: points or percentage, moving averages, and supply and demand (the technical trail). Image3 labels points and moving averages "Higher Winning Percentage" and the supply and demand trail "Higher Profits". Both labels are untested.
+
+1. After entry, place the initial stop under the nearest demand zone.
+2. Each time a supply zone is violated, move the stop under a newly formed demand zone.
+
+The short side is the mirror. It is not drawn. The trail is off by default (`trail_mode = "off"`). Point, percent and moving-average values are not in the source, so only the technical trail is specified.
+
+### 11.5 Position sizing: the 2% rule (md)
+
+- Risk at most 2% of the account per trade. Less is fine. Never more.
+- Position size = risk amount / risk per unit.
+
+Tick form:
+
+```
+risk_amount   = account * risk_pct
+risk_ticks    = abs(entry - stop) / tick_size
+risk_per_unit = risk_ticks * tick_value        (tick_value = tick_size * contract multiplier)
+units         = floor(risk_amount / risk_per_unit)
+```
+
+Round down to the instrument's size step. Never round up.
+
+Deribit inverse-contract form. BTC-PERPETUAL is quoted in USD and settled in BTC, so risk is measured in BTC:
+
+```
+risk_BTC   = equity_BTC * risk_pct
+USD amount = risk_BTC / abs(1/entry - 1/stop)
+```
+
+Check with synthetic numbers: equity 1 BTC, risk_pct 1%, entry 60000, stop 59400. Then `risk_BTC = 0.01` and `abs(1/60000 - 1/59400)` is about 1.6835e-7. The USD amount is 0.01 / 1.6835e-7, about 59,400. Round that down to the contract step.
+
+Stop distance sets the size. Do not cap risk at the tick size, and do not add a leverage multiplier to the size.
+
+Default `risk_pct` is 1% (research default, low confidence). The plan tests 0.5% to 1%. The cap is 2% (md).
+
+---
+
+## 12. Not specified by the source
+
+Each item below is not precise enough to code. The default is a spec choice. It is untested.
+
+| # | Gap | Default chosen |
+|---|---|---|
+| 1 | Doji or zero-range candle | Boring |
+| 2 | Minimum number of exciting candles in a leg-in or leg-out | 1 each |
+| 3 | Whether one boring candle ends a leg-out run | Yes. The run ends at the first boring candle |
+| 4 | Maximum number of base candles | No cap. The time enhancer scores a base over 6 candles as 0 |
+| 5 | "Very strong" or "explosive" leg-out | Scored by the strength enhancer. No separate threshold |
+| 6 | Which candle is "current price" | Last closed LTF bar close |
+| 7 | Distal span: whole structure or base plus first leg-out candle | Base extreme wick plus the first leg-out candle. The whole-structure reading (image1 wording) is the option `distal_span = "entire_structure"` |
+| 8 | Freshness: wick or close, depth, what is one retracement | Any wick inside the zone. Consecutive bars are one visit |
+| 9 | Is a 1.5-score zone "fresh" for the curve | No. Fresh means zero retracements |
+| 10 | When a zone stops being valid | See section 5.1 |
+| 11 | Curve with no fresh zone on one side, price outside the range, price on a boundary | Section 6 |
+| 12 | Pivot length, "equal" tolerance, mixed trend cases | Section 7 |
+| 13 | Zone timeframe in the matrix (image5) versus the flowcharts ("Big Picture" or "smaller timeframe") | LTF zone for every cell |
+| 14 | Several zones qualify at once | The nearest to price |
+| 15 | Profit-zone reward endpoint | Opposing fresh zone's proximal line, measured from entry |
+| 16 | Profit zone at exactly 2R | Good (1.5) |
+| 17 | Strength angles | ATR multiples. See section 9 |
+| 18 | Minimum odds-enhancer score | 8 |
+| 19 | Stop buffer ("just beyond distal") | `max(2 ticks, 0.1 x ATR(14))` |
+| 20 | Entry buffer ("before price reaches the proximal line") | Limit at the proximal line |
+| 21 | Plan #2 target (2R) versus the 3:1 minimum | `min_reward_risk = 3.0` applies to Plan #1 and the opposing-zone target. Plan #2 is an explicit exception |
+| 22 | Confirmation entry: reversal definition and order type | LTF close back across the proximal line. Market order on that bar's close |
+| 23 | Zone entry trigger | Not implemented |
+| 24 | Weekly preset LTF: 240 min or 60 min | 240 min |
+| 25 | Missed entry: price moves toward the target without filling | Cancel at 1/3 of the way to the target (the current code uses 2/3) |
+| 26 | Breakeven price (fees) | Entry price. A fee offset is not specified |
+| 27 | Key Conditions, Asset-Class Specific and All Asset Classes enhancers | Not implemented |
+| 28 | Technical trail: "violated" on a close or a touch, which demand zone is "newly formed" | Close beyond the zone. The nearest fresh zone below price |
+| 29 | Short-side trail | Mirror of the long side |
+| 30 | The stop cannot be placed after the entry fills | Close the position at market and raise an alert. Behaviour on a lost connection is not specified here |
+
+---
+
+## 13. Parameters
+
+Confidence is taken from the alignment plan, section 5, where the plan lists the item. "Stated" means the source gives the value. "Decision" means a plan decision. Other rows are spec defaults. They are marked low.
+
+| Name | Default | Allowed values | Confidence | Source |
+|---|---|---|---|---|
+| `market` | BTC-PERPETUAL | any Deribit instrument | decision D1 | decision D1 |
+| `timeframe_preset` | daily (Daily / 60 min / 15 min) | hourly, daily, weekly, monthly | decision D3 | md, decision D3 |
+| `weekly_ltf_minutes` | 240 | 240, 60 | low | md |
+| `boring_body_max_ratio` | 0.50 | 0 to 1 | stated | md |
+| `atr_period` | 14 | integer, 1 or more | medium | research default |
+| `min_legin_candles` | 1 | integer, 1 or more | low | research default |
+| `min_legout_candles` | 1 | integer, 1 or more | low | research default |
+| `allowContinuation` | false | true, false | low | research default (RBR/DBD are in no image) |
+| `distal_span` | base plus first leg-out candle | base_plus_first_legout, entire_structure | medium | image1, research default |
+| `freshness_touch` | wick | wick, close | medium | image28, research default |
+| `invalidate_depth` | 0.50 of zone height (close), or any close beyond distal | 0 to 1 | low | research default |
+| `strength_best_atr` | 1.5 | number, above `strength_good_atr` | medium | research default (image24 has no numbers; md gives degrees) |
+| `strength_good_atr` | 1.0 | number, above 0 | medium | research default |
+| `time_best_max_base` | 3 | integer | stated | md |
+| `time_good_max_base` | 6 | integer | stated | md |
+| `profit_best_r` | 3.0 | number | stated | image17 |
+| `profit_good_r` | 2.0 (exactly 2 is Good) | number | reasoned | image17 |
+| `score_mode` | threshold | threshold, seiden | medium | research default |
+| `min_score` | 8 | 0 to 10 | medium | research default (md gives no number) |
+| `pivot_len` | 2 bars each side | integer, 1 or more | low | image7, research default |
+| `equal_tolerance_atr` | 0.25 | number, 0 or more | low | research default |
+| `curve_outside_range` | above supply proximal is High, below demand proximal is Low | fixed | reasoned | image14 |
+| `entry_mode` | limit at proximal | limit, confirmation | medium | image21, md |
+| `stop_buffer_ticks` | 2 | integer, 0 or more | low | research default |
+| `stop_buffer_atr` | 0.1 | number, 0 or more | low | research default |
+| `tick_size` | 0.5 (USD) | instrument value | stated by plan | decision D1 |
+| `exit_plan` | plan1 | plan1, plan2, opposing_zone | decision D2 | md |
+| `breakeven_at_r` | 2.0 (Plan #1), 1.0 (Plan #2) | number | stated | md |
+| `take_profit_at_r` | 3.0 (Plan #1), 2.0 (Plan #2) | number | stated | md |
+| `min_reward_risk` | 3.0 | number, 1 or more | stated | md |
+| `trail_mode` | off | off, technical | low | image20 |
+| `missed_entry_fraction` | 0.333 (1/3 of the way to target) | 0 to 1 | low | research default (current code uses 2/3) |
+| `risk_pct` | 0.01 | 0 to 0.02 | low | md caps it at 2%. The default is a research default |
+
+All tunables are tuned on training folds only. Record how many parameter sets were tried.
+
+---
+
+## 14. Evidence and limitations
+
+- **No backtest exists yet.** There is no win rate, expectancy or comparison against a baseline. Every claim in this file that a setup, an enhancer, an entry type or an exit plan gives higher probability or higher profit is a source claim. It is untested.
+- **The break-even win rate at 3R is 25%, before costs.** With a win of +3R and a loss of -1R, expectancy is zero when `p * 3 - (1 - p) = 0`, so `p = 0.25`. This ignores fees, funding, slippage and the breakeven stop moves. Costs raise it. Plan #2 with a 2R target and no stop moves breaks even at about 33%.
+- **Costs to include (plan defaults).** Deribit perpetual fees are assumed to be 0.015% maker and 0.035% taker. This is unverified: the backtest data task (T04 in the plan) records the instrument response and its date. Funding comes from history. Stop slippage is 1 to 2 ticks of $0.50.
+- **Published evidence for support and resistance is weak.** The plan found no peer-reviewed study of supply and demand zones. It cites Osler (2000, FRBNY Economic Policy Review): published levels in FX held 60.8% of the time, against 56.2% for random levels. That is a small effect. The plan notes these figures were not re-checked against the paper. A backtest must beat a random-entry baseline, not only show a profit.
+- **Known bias in a backtest.** Live stops trigger on mark price. A backtest uses trade price.
+- **Many values are guesses.** See section 13. Rows marked low are untuned guesses.
+
+### Go/no-go for testnet
+
+All five are required. They are measured on out-of-sample data, net of costs.
+
+1. Expectancy above 0R, with the 95% bootstrap lower bound above 0.
+2. Above the random-entry baseline's 95th percentile.
+3. At least 100 out-of-sample trades. If the daily set cannot reach that, also run the Hourly set (60 / 15 / 5) for robustness.
+4. Maximum drawdown at most 20% at the chosen `risk_pct` (test at 0.5% to 1%).
+5. No single year carries the result.
+
+Validation: anchored walk-forward with 12 months of training and 3 months of testing. A final holdout stays untouched until the go/no-go run.
+
+Live trading after 4 or more weeks on testnet is the owner's decision, not an agent's.
