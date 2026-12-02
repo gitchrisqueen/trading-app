@@ -1,0 +1,166 @@
+{
+  "name": "08d-funding-short-negative",
+  "title": "Short, negative funding",
+  "covers": "a short held across three funding times with a negative rate",
+  "description": "A short of 1000 USD is opened with a market order and closed with a market order, held at the open of three 8-hour bars (bars 2, 3 and 4) with a negative funding rate that differs per bar. A positive rate means longs pay shorts; here the short pays. Bars are 8 hours long (`barMs` = 28800000) so that one bar is one funding period.",
+  "instrument": "BTC-PERPETUAL",
+  "options": {
+    "barMs": 28800000,
+    "fundingSeries": [
+      {
+        "time_ms": 1700057600000,
+        "rate": -0.0002
+      },
+      {
+        "time_ms": 1700086400000,
+        "rate": -0.0001
+      },
+      {
+        "time_ms": 1700115200000,
+        "rate": -0.00035
+      }
+    ]
+  },
+  "bars": [
+    {
+      "time": 1700000000000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    },
+    {
+      "time": 1700028800000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    },
+    {
+      "time": 1700057600000,
+      "open": 10500,
+      "high": 10500,
+      "low": 10500,
+      "close": 10500
+    },
+    {
+      "time": 1700086400000,
+      "open": 9500,
+      "high": 9500,
+      "low": 9500,
+      "close": 9500
+    },
+    {
+      "time": 1700115200000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    }
+  ],
+  "orders": [
+    {
+      "afterBar": 0,
+      "orderType": "sell_market",
+      "amount": 1000,
+      "price": 0,
+      "label": "e1|entry",
+      "reduceOnly": false
+    },
+    {
+      "afterBar": 3,
+      "orderType": "buy_market",
+      "amount": 1000,
+      "price": 0,
+      "label": "x1|exit",
+      "reduceOnly": false
+    }
+  ],
+  "probes": [],
+  "exactEquity": false,
+  "expected": {
+    "ledger": [
+      {
+        "type": "deposit",
+        "time": null,
+        "amount": 1,
+        "position": 0,
+        "equity": 1
+      },
+      {
+        "type": "fill",
+        "time": 1700028800000,
+        "direction": "sell",
+        "price": 9999,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0.000035003500350035,
+        "realized_pnl": 0,
+        "position": -1000
+      },
+      {
+        "type": "fee",
+        "time": 1700028800000,
+        "price": 9999,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0.000035003500350035,
+        "position": -1000,
+        "equity": 0.99996499649965
+      },
+      {
+        "type": "funding",
+        "time": 1700057600000,
+        "price": 10500,
+        "amount": -0.000019047619047619046,
+        "rate_8h": -0.0002,
+        "position": -1000,
+        "equity": 0.9999459488806024
+      },
+      {
+        "type": "funding",
+        "time": 1700086400000,
+        "price": 9500,
+        "amount": -0.000010526315789473684,
+        "rate_8h": -0.0001,
+        "position": -1000,
+        "equity": 0.9999354225648128
+      },
+      {
+        "type": "funding",
+        "time": 1700115200000,
+        "price": 10000,
+        "amount": -0.000035,
+        "rate_8h": -0.00035,
+        "position": -1000,
+        "equity": 0.9999004225648128
+      },
+      {
+        "type": "fill",
+        "time": 1700115200000,
+        "direction": "buy",
+        "price": 10001,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0.000034996500349965,
+        "realized_pnl": -0.0000200000002,
+        "position": 0
+      },
+      {
+        "type": "fee",
+        "time": 1700115200000,
+        "price": 10001,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0.000034996500349965,
+        "position": 0,
+        "equity": 0.9998454260642629
+      }
+    ],
+    "finalPosition": 0,
+    "realizedPnlBtc": -0.0000200000002,
+    "feesBtc": 0.0000700000007,
+    "fundingBtc": -0.00006457393483709273,
+    "finalEquityBtc": 0.9998454260642629
+  }
+}

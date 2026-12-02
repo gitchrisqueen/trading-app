@@ -1,0 +1,109 @@
+{
+  "name": "06c-long-limit-gap-capped",
+  "title": "Marketable limit entry capped at the limit price, long",
+  "covers": "a gap through a limit entry (marketable on arrival, slippage capped by the limit)",
+  "description": "As 06b, but the open is so close to the limit that open plus slippage is worse than the limit. The fill is capped at the limit price, still as taker.",
+  "instrument": "BTC-PERPETUAL",
+  "options": {},
+  "bars": [
+    {
+      "time": 1700000000000,
+      "open": 9990,
+      "high": 9995,
+      "low": 9985,
+      "close": 9985
+    },
+    {
+      "time": 1700000060000,
+      "open": 9989.5,
+      "high": 9990,
+      "low": 9988,
+      "close": 9989
+    },
+    {
+      "time": 1700000120000,
+      "open": 9980,
+      "high": 9980,
+      "low": 9980,
+      "close": 9980
+    }
+  ],
+  "orders": [
+    {
+      "afterBar": 0,
+      "orderType": "buy_limit",
+      "amount": 1000,
+      "price": 9990,
+      "label": "e1|entry",
+      "reduceOnly": false
+    },
+    {
+      "afterBar": 1,
+      "orderType": "sell_market",
+      "amount": 1000,
+      "price": 0,
+      "label": "x1|exit",
+      "reduceOnly": false
+    }
+  ],
+  "probes": [],
+  "exactEquity": false,
+  "expected": {
+    "ledger": [
+      {
+        "type": "deposit",
+        "time": null,
+        "amount": 1,
+        "position": 0,
+        "equity": 1
+      },
+      {
+        "type": "fill",
+        "time": 1700000060000,
+        "direction": "buy",
+        "price": 9990,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0.00003503503503503503,
+        "realized_pnl": 0,
+        "position": 1000
+      },
+      {
+        "type": "fee",
+        "time": 1700000060000,
+        "price": 9990,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0.00003503503503503503,
+        "position": 1000,
+        "equity": 0.999964964964965
+      },
+      {
+        "type": "fill",
+        "time": 1700000120000,
+        "direction": "sell",
+        "price": 9979,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0.00003507365467481712,
+        "realized_pnl": -0.0001103418279488026,
+        "position": 0
+      },
+      {
+        "type": "fee",
+        "time": 1700000120000,
+        "price": 9979,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0.00003507365467481712,
+        "position": 0,
+        "equity": 0.9998195494823413
+      }
+    ],
+    "finalPosition": 0,
+    "realizedPnlBtc": -0.0001103418279488026,
+    "feesBtc": 0.00007010868970985215,
+    "fundingBtc": 0,
+    "finalEquityBtc": 0.9998195494823413
+  }
+}
