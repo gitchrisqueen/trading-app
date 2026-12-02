@@ -15,7 +15,9 @@ const crypto = require('crypto');
 const BASE_URL = 'https://www.deribit.com/api/v2';
 const MAX_CANDLES_PER_CALL = 5000;
 const FUNDING_WINDOW_MS = 30 * 24 * 3600 * 1000; // 720 hourly rows, under the 744-row cap
-const EARLIEST_DEFAULT = '2018-08-14';
+const DAY_MS = 24 * 3600 * 1000;
+const INSTRUMENT_PATTERN = /^[A-Z0-9][A-Z0-9_-]{0,63}$/;
+const DEFAULT_INSTRUMENT = 'BTC-PERPETUAL';
 const CANDLE_HEADER = 'time_ms,open,high,low,close,volume';
 const FUNDING_HEADER = 'time_ms,interest_8h,interest_1h,index_price,prev_index_price';
 const RESOLUTION_MINUTES = {
@@ -24,10 +26,13 @@ const RESOLUTION_MINUTES = {
 
 const HELP = `Usage: node scripts/data/fetch-deribit-history.js [options]
 
-  --instrument <name>   default BTC-PERPETUAL
+  --instrument <name>   default ${DEFAULT_INSTRUMENT}; uppercase letters, digits, _ and - only
+  --instruments <a,b>   several instruments, fetched one after another (not with --instrument or --out)
   --resolution <res>    1 3 5 10 15 30 60 120 180 360 720 1D (default 1)
-  --from <date|ms>      UTC, inclusive (default ${EARLIEST_DEFAULT})
-  --to <date|ms>        UTC, exclusive (default now)
+  --from <date|s|ms>    UTC, inclusive: ISO date or datetime, 10-digit epoch seconds or 13-digit
+                        epoch milliseconds (default: the instrument's creation day, then the
+                        first day that has data)
+  --to <date|s|ms>      UTC, exclusive, same formats (default now)
   --out <dir>           default data/deribit/<instrument>/<resolution>/
   --delay-ms <n>        pause between requests (default 250)
   --max-retries <n>     retries on 429/5xx/network error (default 6)
@@ -41,10 +46,50 @@ const alignDown = (ms, step) => Math.floor(ms / step) * step;
 const alignUp = (ms, step) => Math.ceil(ms / step) * step;
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const ISO_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+/**
+ * Accepts exactly three forms: an ISO date or datetime (no zone means UTC),
+ * 13-digit epoch milliseconds, or 10-digit epoch seconds. Anything else,
+ * including 11, 12 or 14+ digit numbers, is ambiguous and rejected.
+ */
 function parseTime(value, label) {
-  const ms = /^\d{10,}$/.test(String(value)) ? Number(value) : Date.parse(value);
-  if (!Number.isFinite(ms)) throw new Error(`Invalid ${label}: ${value}`);
+  const text = String(value).trim();
+  let ms = NaN;
+  if (/^\d{13}$/.test(text)) {
+    ms = Number(text);
+  } else if (/^\d{10}$/.test(text)) {
+    ms = Number(text) * 1000;
+  } else {
+    const m = ISO_PATTERN.exec(text);
+    if (m) {
+      const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+      const day = new Date(Date.UTC(y, mo - 1, d));
+      // Date.parse rolls 2024-02-31 into March; reject it instead.
+      if (day.getUTCFullYear() === y && day.getUTCMonth() === mo - 1 && day.getUTCDate() === d) {
+        const iso = text.replace(' ', 'T');
+        ms = Date.parse(m[4] === undefined || m[7] !== undefined ? iso : `${iso}Z`);
+      }
+    }
+  }
+  if (!Number.isFinite(ms)) {
+    throw new Error(
+      `Invalid ${label}: ${value} ` +
+        '(use an ISO date such as 2024-01-31, 10-digit epoch seconds or 13-digit epoch milliseconds)'
+    );
+  }
   return ms;
+}
+
+function validateInstrument(name) {
+  if (typeof name !== 'string' || !INSTRUMENT_PATTERN.test(name)) {
+    throw new Error(
+      `Invalid instrument name: ${JSON.stringify(name)} ` +
+        '(uppercase letters, digits, _ and - only, for example BTC-PERPETUAL)'
+    );
+  }
+  return name;
 }
 
 function parseArgs(argv, now = Date.now()) {
@@ -63,16 +108,31 @@ function parseArgs(argv, now = Date.now()) {
       raw[key] = argv[++i];
     }
   }
-  const known = ['help', 'no-funding', 'instrument', 'resolution', 'from', 'to', 'out', 'delay-ms', 'max-retries'];
+  const known = [
+    'help', 'no-funding', 'instrument', 'instruments', 'resolution', 'from', 'to', 'out', 'delay-ms', 'max-retries',
+  ];
   for (const key of Object.keys(raw)) {
     if (!known.includes(key)) throw new Error(`Unknown option: --${key}`);
   }
-  const instrument = raw.instrument || 'BTC-PERPETUAL';
+  if (raw.instrument !== undefined && raw.instruments !== undefined) {
+    throw new Error('Use either --instrument or --instruments, not both');
+  }
+  let instruments = [DEFAULT_INSTRUMENT];
+  if (raw.instruments !== undefined) {
+    instruments = [...new Set(String(raw.instruments).split(',').map((n) => n.trim()))];
+    if (raw.out !== undefined && instruments.length > 1) {
+      throw new Error('--out cannot be combined with several --instruments');
+    }
+  } else if (raw.instrument !== undefined) {
+    instruments = [raw.instrument];
+  }
+  instruments.forEach(validateInstrument);
+  const instrument = instruments[0];
   const resolution = String(raw.resolution || '1');
   if (!(resolution in RESOLUTION_MINUTES)) throw new Error(`Unsupported resolution: ${resolution}`);
-  const from = parseTime(raw.from || EARLIEST_DEFAULT, '--from');
-  const to = raw.to ? parseTime(raw.to, '--to') : now;
-  if (to <= from) throw new Error('--to must be after --from');
+  const from = raw.from === undefined ? null : parseTime(raw.from, '--from');
+  const to = raw.to === undefined ? now : parseTime(raw.to, '--to');
+  if (from !== null && to <= from) throw new Error('--to must be after --from');
   const delayMs = raw['delay-ms'] === undefined ? 250 : Number(raw['delay-ms']);
   const maxRetries = raw['max-retries'] === undefined ? 6 : Number(raw['max-retries']);
   if (!(delayMs >= 0) || !Number.isInteger(maxRetries) || maxRetries < 0) {
@@ -82,6 +142,7 @@ function parseArgs(argv, now = Date.now()) {
     help: !!raw.help,
     funding: !raw['no-funding'],
     instrument,
+    instruments,
     resolution,
     from,
     to,
@@ -291,49 +352,101 @@ async function processMonth(ctx, month) {
 
 // ---------------------------------------------------------------- funding
 
+async function fetchFundingWindow(getJson, { instrument, start, end }) {
+  // The API window is (start, end], so start one ms early to keep a row at `start`.
+  const result = await getJson('get_funding_rate_history', {
+    instrument_name: instrument,
+    start_timestamp: String(start - 1),
+    end_timestamp: String(end),
+  });
+  const rows = [];
+  for (const r of Array.isArray(result) ? result : []) {
+    if (r.timestamp >= start && r.timestamp <= end) {
+      rows.push([r.timestamp, r.interest_8h, r.interest_1h, r.index_price, r.prev_index_price]);
+    }
+  }
+  return rows;
+}
+
 async function fetchFunding(getJson, { instrument, from, to }) {
   const byTs = new Map();
   let cursor = from;
   while (cursor < to) {
     const winEnd = Math.min(to - 1, cursor + FUNDING_WINDOW_MS);
-    // The API window is (start, end], so start one ms early to keep a row at `cursor`.
-    const result = await getJson('get_funding_rate_history', {
-      instrument_name: instrument,
-      start_timestamp: String(cursor - 1),
-      end_timestamp: String(winEnd),
-    });
-    for (const r of Array.isArray(result) ? result : []) {
-      if (r.timestamp >= from && r.timestamp < to) {
-        byTs.set(r.timestamp, [r.timestamp, r.interest_8h, r.interest_1h, r.index_price, r.prev_index_price]);
-      }
+    for (const row of await fetchFundingWindow(getJson, { instrument, start: cursor, end: winEnd })) {
+      byTs.set(row[0], row);
     }
     cursor = winEnd + 1;
   }
   return [...byTs.values()].sort((a, b) => a[0] - b[0]);
 }
 
-async function processFunding(ctx) {
-  const { manifest, log } = ctx;
-  const finalPath = ctx.fundingPath;
-  const entry = manifest.funding;
-  if (entry && fileSha(finalPath) === entry.sha256 && entry.from_ms <= ctx.from && entry.to_ms >= ctx.to) {
-    log('funding: complete, skipped');
-    return { skipped: true, rows: entry.rows };
+/** Existing funding file plus its coverage, or null when absent or no longer matching its sha256. */
+function loadFundingState(ctx) {
+  let entry;
+  try {
+    entry = JSON.parse(fs.readFileSync(ctx.fundingManifestPath, 'utf8'));
+  } catch (err) {
+    return null;
   }
-  const rows = await fetchFunding(ctx.getJson, { instrument: ctx.instrument, from: ctx.from, to: ctx.to });
-  const content = [FUNDING_HEADER, ...rows.map((r) => r.join(','))].join('\n') + '\n';
-  fs.mkdirSync(path.dirname(finalPath), { recursive: true });
-  writeAtomic(finalPath, content);
-  manifest.funding = {
-    file: path.basename(finalPath),
-    rows: rows.length,
-    sha256: sha256(content),
-    from_ms: ctx.from,
-    to_ms: ctx.to,
-  };
-  saveManifest(ctx);
-  log(`funding: ${rows.length} rows`);
-  return { skipped: false, rows: rows.length };
+  if (!entry || entry.instrument !== ctx.instrument || fileSha(ctx.fundingPath) !== entry.sha256) return null;
+  const lines = loadCsvRows(ctx.fundingPath, FUNDING_HEADER, -Infinity, Infinity);
+  return { lines, from_ms: entry.from_ms, to_ms: entry.to_ms };
+}
+
+function saveFundingState(ctx, state) {
+  const content = [FUNDING_HEADER, ...state.lines].join('\n') + '\n';
+  fs.mkdirSync(path.dirname(ctx.fundingPath), { recursive: true });
+  writeAtomic(ctx.fundingPath, content);
+  writeAtomic(
+    ctx.fundingManifestPath,
+    JSON.stringify(
+      {
+        version: 1,
+        instrument: ctx.instrument,
+        file: path.basename(ctx.fundingPath),
+        rows: state.lines.length,
+        sha256: sha256(content),
+        from_ms: state.from_ms,
+        to_ms: state.to_ms,
+        source: 'Deribit public API (get_funding_rate_history)',
+      },
+      null,
+      2
+    ) + '\n'
+  );
+}
+
+/**
+ * Funding belongs to the instrument, not to a candle resolution: one file and
+ * one manifest per instrument, shared by every resolution. The file covers one
+ * contiguous range [from_ms, to_ms). A wider request extends it forward and/or
+ * backward, saving after every window, so an interrupted run resumes from what
+ * is on disk and a narrower request never shrinks it.
+ */
+async function processFunding(ctx) {
+  const { getJson, log } = ctx;
+  let state = loadFundingState(ctx);
+  const existing = state ? state.lines.length : 0;
+  if (!state) state = { lines: [], from_ms: ctx.from, to_ms: ctx.from };
+  if (state.from_ms <= ctx.from && state.to_ms >= ctx.to) {
+    log('funding: complete, skipped');
+    return { skipped: true, rows: state.lines.length };
+  }
+  while (state.to_ms < ctx.to) {
+    const end = Math.min(ctx.to - 1, state.to_ms + FUNDING_WINDOW_MS);
+    const rows = await fetchFundingWindow(getJson, { instrument: ctx.instrument, start: state.to_ms, end });
+    state = { lines: [...state.lines, ...rows.map((r) => r.join(','))], from_ms: state.from_ms, to_ms: end + 1 };
+    saveFundingState(ctx, state);
+  }
+  while (state.from_ms > ctx.from) {
+    const start = Math.max(ctx.from, state.from_ms - FUNDING_WINDOW_MS);
+    const rows = await fetchFundingWindow(getJson, { instrument: ctx.instrument, start, end: state.from_ms - 1 });
+    state = { lines: [...rows.map((r) => r.join(',')), ...state.lines], from_ms: start, to_ms: state.to_ms };
+    saveFundingState(ctx, state);
+  }
+  log(`funding: ${state.lines.length} rows (${state.lines.length - existing} new)`);
+  return { skipped: false, rows: state.lines.length };
 }
 
 // --------------------------------------------------------------- manifest
@@ -359,13 +472,79 @@ function saveManifest(ctx) {
     rows: files.reduce((a, f) => a + f.rows, 0),
     gaps: files.reduce((a, f) => a + f.gaps, 0),
   };
-  manifest.source = 'Deribit public API (get_tradingview_chart_data, get_funding_rate_history)';
+  manifest.source = 'Deribit public API (get_tradingview_chart_data)';
   writeAtomic(path.join(ctx.out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+}
+
+// ------------------------------------------------------------- instrument
+
+/** Confirms the instrument exists (public/get_instrument) and keeps the facts a backtest needs. */
+async function fetchInstrumentInfo(getJson, instrument) {
+  const r = await getJson('get_instrument', { instrument_name: instrument });
+  const valid =
+    r &&
+    r.instrument_name === instrument &&
+    Number.isFinite(r.tick_size) &&
+    Number.isFinite(r.contract_size) &&
+    Number.isFinite(r.creation_timestamp);
+  if (!valid) throw new Error(`Unexpected get_instrument response for ${instrument}`);
+  return {
+    instrument_name: r.instrument_name,
+    kind: r.kind,
+    instrument_type: r.instrument_type === undefined ? null : r.instrument_type,
+    inverse: r.instrument_type === undefined ? null : r.instrument_type === 'reversed',
+    tick_size: r.tick_size,
+    contract_size: r.contract_size,
+    base_currency: r.base_currency,
+    quote_currency: r.quote_currency,
+    settlement_currency: r.settlement_currency,
+    maker_commission: r.maker_commission,
+    taker_commission: r.taker_commission,
+    creation_timestamp: r.creation_timestamp,
+    creation_date: new Date(r.creation_timestamp).toISOString().slice(0, 10),
+    fetched_at: new Date().toISOString(),
+    source: 'Deribit public API (get_instrument)',
+  };
+}
+
+/**
+ * First day with candle data at or after `from`. Probes daily candles, at most
+ * 5,000 days per call, so an instrument with a late start costs a few calls
+ * instead of one per window at the requested resolution.
+ */
+async function findFirstDataDay(getJson, { instrument, from, to, log }) {
+  let cursor = from;
+  while (cursor < to) {
+    const end = Math.max(cursor, Math.min(to - 1, cursor + (MAX_CANDLES_PER_CALL - 1) * DAY_MS));
+    const result = await getJson('get_tradingview_chart_data', {
+      instrument_name: instrument,
+      start_timestamp: String(cursor),
+      end_timestamp: String(end),
+      resolution: '1D',
+    });
+    const rows = candleRows(result).filter((row) => row[0] >= cursor && row[0] <= end);
+    if (rows.length) {
+      const first = alignDown(Math.min(...rows.map((row) => row[0])), DAY_MS);
+      if (first > from) log(`no data before ${new Date(first).toISOString().slice(0, 10)}, starting there`);
+      return first;
+    }
+    cursor = end + 1;
+  }
+  throw new Error(`No candle data for ${instrument} before ${new Date(to).toISOString()}`);
+}
+
+function firstBarOf(out, files) {
+  for (const file of files) {
+    const lines = fs.readFileSync(path.join(out, file), 'utf8').split('\n');
+    if (lines.length > 1 && lines[1]) return Number(lines[1].split(',')[0]);
+  }
+  return null;
 }
 
 // ------------------------------------------------------------------- main
 
 async function run(options, deps = {}) {
+  validateInstrument(options.instrument); // before any file or network access: the name is part of a path
   const step = RESOLUTION_MINUTES[options.resolution] * 60000;
   const log = deps.log || ((m) => console.log(m));
   const getJson = createClient({
@@ -376,13 +555,29 @@ async function run(options, deps = {}) {
     backoffMs: deps.backoffMs,
     log,
   });
+  const info = await fetchInstrumentInfo(getJson, options.instrument);
   fs.mkdirSync(options.out, { recursive: true });
+  const instrumentDir = path.dirname(path.resolve(options.out));
+  writeAtomic(path.join(instrumentDir, 'instrument.json'), JSON.stringify(info, null, 2) + '\n');
+
+  let from = options.from;
+  if (from === null || from === undefined) {
+    from = await findFirstDataDay(getJson, {
+      instrument: options.instrument,
+      from: alignDown(info.creation_timestamp, DAY_MS),
+      to: options.to,
+      log,
+    });
+  }
+  if (options.to <= from) throw new Error('--to must be after --from');
+
   const ctx = {
     out: options.out,
-    fundingPath: path.join(path.dirname(path.resolve(options.out)), 'funding.csv'),
+    fundingPath: path.join(instrumentDir, 'funding.csv'),
+    fundingManifestPath: path.join(instrumentDir, 'funding.manifest.json'),
     instrument: options.instrument,
     resolution: options.resolution,
-    from: options.from,
+    from,
     to: options.to,
     step,
     getJson,
@@ -390,14 +585,32 @@ async function run(options, deps = {}) {
     manifest: loadManifest(options.out, options.instrument, options.resolution),
   };
   const months = [];
-  for (const month of monthsInRange(options.from, options.to)) {
+  for (const month of monthsInRange(from, options.to)) {
     const r = await processMonth(ctx, month);
     if (r) months.push(r);
   }
   let funding = null;
   if (options.funding && /-PERPETUAL$/.test(options.instrument)) funding = await processFunding(ctx);
+  const firstBar = firstBarOf(options.out, months.filter((m) => m.rows > 0).map((m) => m.file));
+  if (firstBar !== null) ctx.manifest.first_bar_ms = firstBar;
   saveManifest(ctx);
-  return { months, funding, summary: ctx.manifest.summary };
+  return { instrument: info, from, months, funding, firstBar, summary: ctx.manifest.summary };
+}
+
+/** Runs each instrument in sequence; an error stops the batch. */
+async function runAll(options, deps = {}) {
+  const log = deps.log || ((m) => console.log(m));
+  const results = [];
+  for (const instrument of options.instruments) {
+    const out =
+      options.instruments.length === 1 ? options.out : path.join('data', 'deribit', instrument, options.resolution);
+    log(`== ${instrument}`);
+    const result = await run({ ...options, instrument, out }, { ...deps, log });
+    const { rows, gaps, months } = result.summary;
+    log(`done ${instrument}: ${rows} rows, ${gaps} gaps across ${months} month file(s)`);
+    results.push(result);
+  }
+  return results;
 }
 
 async function main(argv) {
@@ -406,9 +619,7 @@ async function main(argv) {
     console.log(HELP);
     return;
   }
-  const result = await run(options);
-  const { rows, gaps, months } = result.summary;
-  console.log(`done: ${rows} rows, ${gaps} gaps across ${months} month file(s)`);
+  await runAll(options);
 }
 
 if (require.main === module) {
@@ -418,4 +629,15 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, monthsInRange, createClient, fetchCandles, fetchFunding, run, MAX_CANDLES_PER_CALL };
+module.exports = {
+  parseArgs,
+  parseTime,
+  validateInstrument,
+  monthsInRange,
+  createClient,
+  fetchCandles,
+  fetchFunding,
+  run,
+  runAll,
+  MAX_CANDLES_PER_CALL,
+};
