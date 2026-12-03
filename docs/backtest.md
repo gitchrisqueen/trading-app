@@ -241,7 +241,9 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   loop and the report therefore write, hash and read the ledger one element at a time
   (`src/backtest/jsonarray.js`), giving exactly the bytes and hash `JSON.stringify` would. Give Node more heap for
   such a run (`node --max-old-space-size=12000 scripts/backtest/run.js ...`). The baselines command
-  ([backtest-baselines.md](backtest-baselines.md)) still reads the ledger as one string.
+  ([backtest-baselines.md](backtest-baselines.md)) reads and hashes the ledger the same way, and a run with no R trades
+  gets buy-and-hold on the risk-based metrics instead of a refusal. It keeps the ledger's rows in memory with the
+  funding rows cut to six fields, so it needs the same heap; the full multi-year ledger was not measured with it.
 - **Fill timing at the bar open.** Fills in (a) are delivered while the engine's price is still the previous close.
   Live, the engine sees the fill a few milliseconds after it happens, at about the fill price.
 - **No forming-bar updates.** Live, bar callbacks fire on every update of the forming bar; the replay fires once per

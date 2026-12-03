@@ -338,7 +338,8 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Baselines (issue #59). Measured locally (statements / branches / functions / lines): 100 / 97.25 / 100 / 100.
+        // Baselines (issues #59 and #146). Measured locally (statements / branches / functions / lines):
+        // 100 / 97.5 / 100 / 100.
         "**/src/backtest/baselines.js": {
             "statements": 99,
             "branches": 96,
