@@ -1,8 +1,8 @@
 # Zone-break continuation (variant V03, `zoneTradeMode`)
 
 The written strategy bets that price turns at a fresh supply or demand zone. The
-[plan](plans/strategy-alignment-plan.md) (section 8, V03) lists the opposite bet on the same zones as "a strong diagnostic": when a zone breaks, trade the
-continuation on the retest of the broken line. Run both on the same zones, same data and same exits, and read the
+[plan](plans/strategy-alignment-plan.md) (section 8, V03) lists the opposite bet on the same zones as "a strong
+diagnostic": when a zone breaks, trade the continuation on the retest of the broken line. Run both on the same zones, same data and same exits, and read the
 pair:
 
 | Reversal (the strategy) | Break and retest (this variant) | What it suggests |
