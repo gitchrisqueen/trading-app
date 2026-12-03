@@ -126,6 +126,10 @@ function exitReason(lastExit, entryPlanned, edits) {
     if (role === 'target') {
         return 'target';
     }
+    if (role === 'tstop') {
+        // The engine's time stop (variant V08a): a reduce_only market close labelled `<uid>|tstop`
+        return 'time_stop';
+    }
     if (role === 'stop') {
         const moved = edits.filter(e => e.orderId === lastExit.order_id && e.time <= lastExit.time);
         if (moved.length === 0) {
