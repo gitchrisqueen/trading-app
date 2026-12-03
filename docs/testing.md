@@ -31,6 +31,8 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 | `tradinglogic.bars.unit.test.js` | `getAPIBars`, `addBarToMap`, `removeFirstBarFromMap`, `addSubscribedBarToMap`, `init` and its bar and order callbacks |
 | `tradinglogic.bracket.unit.test.js` | The bracket order flow (entry first, `reduce_only` legs after the fill). Written for T02, not part of this suite |
 
+The spec-correct counterpart of this suite is the code eval ([eval-code.md](eval-code.md)): a library of golden fixtures with one expected answer per spec rule. This suite pins what the engine does today; the code eval pins what the spec says.
+
 Three kinds of test live in these files:
 
 1. **Golden tests** pin current behaviour that matches the spec or that the spec does not cover.
