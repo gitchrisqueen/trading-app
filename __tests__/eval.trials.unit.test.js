@@ -384,6 +384,25 @@ describe('counting', () => {
         expect(start(dir, {}, {time: at(4), git: dirty, allowDirty: true}).record.repeat_of).toBeNull();
     });
 
+    test('the same config on different data is a new trial, not a repeat', () => {
+        const dir = freshDir();
+        trials.finishTrial(start(dir, {}, {time: at(0)}), FINISH, {time: at(1)});
+        const regenerated = {manifest_sha256: sha256('regenerated manifest'), files: {'a.csv': sha256('b')}};
+        const second = start(dir, {data: regenerated}, {time: at(2)});
+        expect(second.record.repeat_of).toBeNull();
+        trials.finishTrial(second, FINISH, {time: at(3)});
+        expect(start(dir, {data: regenerated}, {time: at(4)}).record.repeat_of).toBe(second.trialId);
+        const counts = trials.countTrials(trials.buildTrials(trials.loadLedgers(dir)));
+        expect(counts.overall).toMatchObject({started: 3, new_trials: 2, repeats: 1});
+    });
+
+    test('a lock error says what to do', () => {
+        const dir = freshDir();
+        start(dir);
+        fs.writeFileSync(path.join(dir, 'w1.jsonl.lock'), '');
+        expect(() => start(dir, {config: {sizingMode: 'legacy'}}, {time: at(1)})).toThrow(/trash that file/);
+    }, 20000);
+
     test('a failed or abandoned earlier trial does not make a later one a repeat', () => {
         const dir = freshDir();
         trials.failTrial(start(dir, {}, {time: at(0)}), {error: new Error('x')}, {time: at(1)});

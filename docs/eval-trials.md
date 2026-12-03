@@ -51,9 +51,10 @@ git add eval/trials && git commit -m "Trials for <variant>"
 ```
 
 - The ledger file is `eval/trials/<writer>.jsonl`. The writer defaults to the current branch name (characters other than letters, digits, `.`, `_`, `-` become `-`); pass `--writer <name>` on a detached checkout. Commit the file with the PR that reports the result.
-- `--allow-dirty` lets a run go ahead on uncommitted code. It is recorded (`git.allow_dirty`, the changed paths, and a hash of the difference) and those trials are not repeats of anything. Prefer committing.
+- `--allow-dirty` lets a run go ahead on uncommitted code. It is recorded (`git.allow_dirty`, the changed paths, and a hash of the difference) and the trial is a repeat only of an earlier finished trial with the same config, commit, hash of the difference and data. Prefer committing.
 - `--no-report` skips building the report at the end of the run. The trial then carries no metrics (`metrics_error` says so), which weakens the statistics: use it only for smoke runs.
 - Never edit a ledger file by hand, and never delete a line. Add the files in the same PR as the code they ran.
+- Records are committed to a public repo and can hold absolute paths (the data manifest path, an error message, changed file names). Run from a checkout whose paths you are content to publish, and put no secret or personal data in `purpose`.
 
 ## What a record holds
 
@@ -72,7 +73,7 @@ Every line is one JSON object ending with `prev`, the sha256 of the previous lin
 | `costs` | The resolved broker settings (fill rule, penetration and slippage ticks, same-bar mode, gap fill, fees, funding, starting equity) and the instrument spec, so a default that changes later cannot change what an old record means |
 | `data` | The data manifest's sha256 and the sha256 of each CSV file it lists |
 | `family`, `purpose` | See above |
-| `repeat_of` | The earliest earlier finished trial with the same config hash and code, else `null` |
+| `repeat_of` | The earliest earlier finished trial with the same config hash, commit, hash of the uncommitted difference and data manifest hash, else `null`. The same config on different data is a new trial |
 | `run_id`, `writer`, `seq`, `v`, `stage` | The run folder, the file, the line number, the record version, `started` |
 
 `finished`: the same `trial_id`, `config_hash`, `run_id`, `ledger_sha256` (the broker ledger of the run), `wall_seconds`, a small `summary` (bars, fills, order requests) and `metrics`, the inputs the later statistics need from the run's trade log: `n_trades`, `mean_r`, `sd_r` (sample), `skew`, `kurtosis` (not excess), `sharpe_per_trade`, `r_sha256` (a hash of the R series) and `weekly_r` (net R by exit week, weeks starting Monday, from `week_start`). `metrics` is `null` with a `metrics_error` when the report could not be built.
@@ -92,7 +93,21 @@ The design is **one chain per writer**: `eval/trials/<writer>.jsonl`, each file 
 - `repeat_of` is written by a writer that can only see the files in its own checkout. The merged view recomputes it over every file, so two writers who each ran the same config count as one new trial and one repeat; the recorded value stays in the table as `repeat_of_recorded`.
 - A file name that is not `<writer>.jsonl`, a record whose `writer` differs from its file name, or a trial id that is not derived from its own writer and line (a line copied between files) fails verification, so a renamed or copied file cannot hide or duplicate trials.
 - Two checkouts must not share one writer name: if they both extend the same file, the merged file stops chaining and fails verification. Use `--writer` to give each its own.
-- Two runs of one writer in one checkout are serialised by a lock file (`<writer>.jsonl.lock`, replaced after 30 seconds if stale), so they cannot fork the chain.
+- Two runs of one writer in one checkout are serialised by a lock file (`<writer>.jsonl.lock`, git-ignored, replaced after 30 seconds if stale), so they cannot fork the chain. A `LOCKED` error that persists means a crash left the file: confirm no run is active, then `trash eval/trials/<writer>.jsonl.lock`.
+- Writer names come from branch names, so `feature/x` and `feature-x` give one writer, and `Foo` and `foo` collide on a case-insensitive file system. The collision shows up at merge time as a chain that no longer verifies; give one of the checkouts a `--writer`.
+
+## If the ledger does not verify
+
+One broken file stops every run and `npm run eval:trials`, for every writer, because the count must be complete. The message names the file and line. Each case has one allowed fix; none rewrites a line that was ever committed.
+
+| Message | Cause | Fix |
+|---|---|---|
+| `last line is not newline-terminated`, or `not valid JSON` on the last line | A kill or full disk tore the final write | The torn line was never committed. Restore the file from the last commit (`git checkout HEAD -- eval/trials/<file>`). Any run that was lost has a run folder: `npm run eval:trials -- --runs runs` lists the folders the ledger does not know. Run those trials again (they are counted again, which is the honest direction) and say in the PR that a ledger write was torn |
+| `does not chain to the line before it`, or `out of sequence`, in a file two branches wrote | Two checkouts shared one writer name and both extended it | Restore the file from the base branch, give each checkout its own `--writer`, and run again. The trials that were only in the discarded side are re-run under the new writer, and the PR names the writer that was lost |
+| `writer does not match the file name`, `trial_id does not match its inputs`, `not a ledger file name` | A file was renamed or copied, or a line was edited | Restore from git. A file that is not `<writer>.jsonl` is removed by moving it out of `eval/trials/`, not by renaming it into a valid name |
+| `does not extend the committed copy`, `fewer lines than the reference copy`, `exists in the reference but not here` | Lines or a file were removed or changed after they were committed | Restore from the ref (`git checkout <ref> -- eval/trials/`). If the loss was deliberate, it is an owner decision: record it in the PR and in the issue, and do not rewrite history |
+
+If a chain is lost for good (the file was never committed), start a new writer, state the lost writer name and its last known head in the PR, and treat the count as a lower bound from then on. The statistics must say so.
 
 ## Commands and the CI check
 
@@ -116,6 +131,8 @@ A hash chain cannot see lines cut off the end of a file, or a whole file removed
 
 The statistics task (deflated Sharpe ratio and probability of backtest overfitting) reads `npm run eval:trials -- --table json`:
 
+- **What is missing from a row.** A failed trial, an abandoned trial (including one whose results exist in a run folder because the process died before `finished` was written) and a finished trial whose report could not be built have no `sharpe_per_trade`, `skew`, `kurtosis` or `weekly_r`. They count in the number of trials and are left out of the dispersion of the Sharpe ratios. The ledger cannot be amended, so the way to give a lost result a row is to run the trial again; that run is a repeat of nothing (the first never finished) and is counted as a new trial, so the count errs high. Trades with no R multiple or no exit time, and a position still open at the end of the run, are not in the R series or the weekly series; the run's `metrics.json` lists them.
+- **Per trade and per week.** `sharpe_per_trade`, `skew` and `kurtosis` are per trade, so trials with different trade frequencies are not comparable on them. `weekly_r` is the series to compute a weekly Sharpe ratio, skew and kurtosis from, when the statistics need a common time basis.
 - **Number of trials.** `new_trials` overall is the count of distinct things tried; the deflated Sharpe ratio's expected maximum over N trials uses it, not the count of runs that happened to finish. Abandoned and failed trials are included: a trial that crashed after showing a bad number is exactly the one the correction exists for. The independent-trial count is lower than N when parameter sets are correlated; `weekly_r` gives the return series needed to estimate it from the correlation between trials.
 - **Variance of the Sharpe ratios.** `sharpe_per_trade` for every finished trial gives the dispersion across trials; `n_trades`, `skew` and `kurtosis` are the other inputs of the deflated Sharpe ratio formula.
 - **Probability of backtest overfitting.** For one family, `weekly_r` of every parameter set (one row per `param_hash`, taking the first finished trial) forms the matrix of returns by configuration and time that the combinatorially symmetric cross-validation needs.

@@ -110,7 +110,8 @@ function withLock(file, fn) {
         }
     }
     if (fd === null) {
-        throw new TrialError(`Trial ledger is locked (${path.basename(lock)}); another run is writing to it`, 'LOCKED');
+        throw new TrialError(`Trial ledger is locked (${path.basename(lock)}). If no run is active, a crash left ` +
+            `it: trash that file (a lock older than ${LOCK_STALE_MS / 1000} seconds is replaced on its own)`, 'LOCKED');
     }
     try {
         return fn();
@@ -209,9 +210,10 @@ function trialIdFor({writer, seq, configHash, commit, time}) {
     return `tr_${sha256(JSON.stringify([writer, seq, configHash, commit, time])).slice(0, 16)}`;
 }
 
-/** What makes a trial a repeat: the same config on the same code. */
+/** What makes a trial a repeat: the same config on the same code (and uncommitted difference) and the same data. */
 function repeatKey(started) {
-    return [started.config_hash, started.git.commit, started.git.dirty_sha256 || ''].join('|');
+    return [started.config_hash, started.git.commit, started.git.dirty_sha256 || '', started.data.manifest_sha256]
+        .join('|');
 }
 
 // ------------------------------------------------------------------ record validation
@@ -661,7 +663,8 @@ function startTrial(input, options = {}) {
         const prev = own ? own.head : GENESIS_PREV;
         const commit = ctx.git.commit;
         const trialId = trialIdFor({writer: ctx.writer, seq, configHash: input.configHash, commit, time});
-        const probe = {config_hash: input.configHash, git: {commit, dirty_sha256: ctx.git.dirty_sha256}};
+        const probe = {config_hash: input.configHash, git: {commit, dirty_sha256: ctx.git.dirty_sha256},
+            data: {manifest_sha256: input.data.manifest_sha256}};
         const key = repeatKey(probe);
         const repeat = buildTrials(view).find(t => t.status === 'finished' && repeatKey(t.started) === key);
         const record = {
