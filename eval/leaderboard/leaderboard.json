@@ -2522,15 +2522,15 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "cannot compute (no_r_trades)"
+            "detail": "cannot compute (no_weekly_return_series)"
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (no_r_trades)"
+            "detail": "cannot compute (no_weekly_return_series)"
           },
           {
             "condition": "spa_random_entry",
-            "detail": "cannot compute (no_r_trades)"
+            "detail": "cannot compute (no_weekly_return_series)"
           }
         ],
         "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
@@ -2544,23 +2544,23 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "no_weekly_return_series",
           "status": "cannot_compute",
           "value": null
         },
         "pbo": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "no_weekly_return_series",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "no_weekly_return_series",
           "status": "cannot_compute",
           "value": null
         }
@@ -6964,15 +6964,15 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "cannot compute (no_r_trades)"
+            "detail": "cannot compute (no_weekly_return_series)"
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (no_r_trades)"
+            "detail": "cannot compute (no_weekly_return_series)"
           },
           {
             "condition": "spa_random_entry",
-            "detail": "cannot compute (no_r_trades)"
+            "detail": "cannot compute (no_weekly_return_series)"
           }
         ],
         "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
@@ -6986,23 +6986,23 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "no_weekly_return_series",
           "status": "cannot_compute",
           "value": null
         },
         "pbo": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "no_weekly_return_series",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "no_weekly_return_series",
           "status": "cannot_compute",
           "value": null
         }
@@ -7704,15 +7704,15 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "cannot compute (no_r_trades)"
+            "detail": "cannot compute (judged_series_missing)"
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (no_r_trades)"
+            "detail": "cannot compute (judged_series_missing)"
           },
           {
             "condition": "spa_random_entry",
-            "detail": "cannot compute (no_r_trades)"
+            "detail": "cannot compute (judged_series_missing)"
           }
         ],
         "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
@@ -7726,23 +7726,23 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no judged daily series for run(s) v06-carry-61e05b3 (write judged-daily.json in each run folder with the command of issue #194 and pass --runs)",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "judged_series_missing",
           "status": "cannot_compute",
           "value": null
         },
         "pbo": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no judged daily series for run(s) v06-carry-61e05b3 (write judged-daily.json in each run folder with the command of issue #194 and pass --runs)",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "judged_series_missing",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no judged daily series for run(s) v06-carry-61e05b3 (write judged-daily.json in each run folder with the command of issue #194 and pass --runs)",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "judged_series_missing",
           "status": "cannot_compute",
           "value": null
         }
@@ -8023,23 +8023,23 @@
       ],
       "statistics": {
         "dsr": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "no_weekly_return_series",
           "status": "cannot_compute",
           "value": null
         },
         "pbo": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "no_weekly_return_series",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "no_weekly_return_series",
           "status": "cannot_compute",
           "value": null
         }
@@ -8073,23 +8073,23 @@
       ],
       "statistics": {
         "dsr": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no judged daily series for run(s) v06-carry-61e05b3 (write judged-daily.json in each run folder with the command of issue #194 and pass --runs)",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "judged_series_missing",
           "status": "cannot_compute",
           "value": null
         },
         "pbo": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no judged daily series for run(s) v06-carry-61e05b3 (write judged-daily.json in each run folder with the command of issue #194 and pass --runs)",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "judged_series_missing",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no judged daily series for run(s) v06-carry-61e05b3 (write judged-daily.json in each run folder with the command of issue #194 and pass --runs)",
           "passes": false,
-          "reason": "no_r_trades",
+          "reason": "judged_series_missing",
           "status": "cannot_compute",
           "value": null
         }
