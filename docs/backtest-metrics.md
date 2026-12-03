@@ -159,6 +159,46 @@ All R metrics use the trades that have an R multiple, ordered by exit time. `n` 
 Everything is deterministic for a given seed: the bootstrap uses its own seeded generator (mulberry32) and nothing
 reads a clock.
 
+## Risk-based metrics
+
+The R metrics need a stop: R is measured against the planned risk to the stop. A strategy with no stop, such as the
+time-series momentum benchmark ([benchmark-tsmom.md](benchmark-tsmom.md)), has no R multiple and none is invented; its
+trades are counted as excluded. So the report also gives, for **every** run, a set of metrics built from the account's
+daily equity, which need no stop. The zone strategy and the benchmark are then compared on the same terms: the same
+starting equity, the same data and costs, each at its own sizing (the zone strategy at its configured risk fraction).
+The R metrics above are unchanged. They are in `metrics.json` under `risk_based` and in `report.md` under "Risk-based
+metrics (no stop needed)". Code: `src/backtest/riskmetrics.js`.
+
+**Daily equity.** Points at the replay start, at every daily boundary inside the window (Deribit's 08:00 UTC, the venue
+offset of the daily bar) and at the replay end. Equity at a point is the realised equity from the ledger (deposits,
+realised P&L, fees, funding) for every entry dated before the point, plus the open position's unrealised P&L at the
+last 1-minute close at or before the point. Equity is in the settlement currency (BTC for BTC-PERPETUAL). The average
+entry is rebuilt from the fills as the broker keeps it (harmonic for an inverse contract, arithmetic for a linear one;
+a flip restarts it). A daily return is `E(k) / E(k-1) - 1`; a return after equity reached 0 or below is -100%. The
+first and last returns cover part of a day when the window does not start or end on a boundary.
+
+| Metric | Definition | n | What it can hide |
+|---|---|---|---|
+| Daily returns, days | Number of daily returns; window length in days; start and end equity | returns | |
+| Total return | `E_end / E_start - 1` | returns | |
+| Annualised return | `(E_end / E_start)^(365 / days) - 1`, compounded | returns | A short window annualises to extreme figures |
+| Annualised volatility | Sample standard deviation of the daily returns x `sqrt(365)` | returns | Daily points only: a move inside a day that reverses is not seen |
+| Sharpe ratio | Mean / sample standard deviation of the daily returns x `sqrt(365)`; risk-free rate 0 | returns | |
+| Sharpe standard error | `sqrt((1 + SR^2 / 2 - skew x SR + (kurtosis - 3) / 4 x SR^2) / n) x sqrt(365)`, with SR the daily Sharpe and skew and kurtosis (not excess) the population moments of the daily returns. This is the non-normal, independent-returns form (Mertens 2002; Opdyke 2007) | returns | Assumes independent returns: a trend follower's returns are autocorrelated, so the true error can be larger |
+| Max drawdown | Largest `1 - E / running peak` over the daily points | points | Intraday drawdowns are not seen |
+| Return over max drawdown | Annualised return / max drawdown; null without a drawdown | returns | Rests on one worst episode |
+| Turnover | Notional traded (inverse: `amount / price`; linear: `amount x price`, in the settlement currency) / mean daily equity, a year (x 365 / days); `total` is the same for the whole window | fills | |
+| Fees, funding | Sums over the ledger, in the settlement currency and as a share of starting equity; funding received is positive | fills; funding rows | Funding is 0 when the run did not model it |
+| Exposure | Share of the window with a position open, the position changing at each fill's bar time | fills | Says nothing about size |
+| Average gross leverage | Mean over the daily points of position notional at the mark / equity | points with a mark | |
+| Results by year | Per UTC year of each return's end: `n`, compounded return, annualised volatility, Sharpe | returns per year | A year with few returns is flagged as a small sample (n < 30) |
+
+The bars come from the same guarded re-read the report already does. When they cannot be read, the section says so and
+holds no figure.
+
+Sources for the standard error: Mertens, E. "Comments on variance of the IID estimator in Lo (2002)", 2002; Opdyke, J.
+D. "Comparing Sharpe ratios: so where are the p-values?", Journal of Asset Management 8(5), 2007.
+
 ## What these metrics cannot do
 
 - They describe one run. They do not correct for the number of variants tried; a trial ledger, the deflated Sharpe

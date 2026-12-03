@@ -31,6 +31,7 @@ module.exports = {
         "**/src/backtest/holdout.js",
         "**/src/backtest/simbroker.js",
         "**/src/engine/*.js",
+        "**/src/strategies/*.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/vendor/**",
@@ -261,6 +262,32 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Time-series momentum benchmark, risk-based metrics and funding history (issue #100). Floors just under
+        // measured (statements / branches / functions / lines).
+        "**/src/strategies/tsmom.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 94,
+            "lines": 99
+        },
+        "**/src/backtest/riskmetrics.js": {
+            "statements": 99,
+            "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/jsonarray.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/fundinghistory.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Trial ledger (issue #82). Measured 94.73-94.94 / 85.36-86.44 / 98.59-100 / 98.19 (a local run and the CI
         // run differ slightly).
         "**/src/backtest/trials.js": {
@@ -273,6 +300,13 @@ module.exports = {
         "**/src/backtest/baselines.js": {
             "statements": 99,
             "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
+        // Profit score (issue #84). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/score.js": {
+            "statements": 99,
+            "branches": 97,
             "functions": 99,
             "lines": 99
         },

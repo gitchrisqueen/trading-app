@@ -24,11 +24,18 @@ const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, createParams, DEFAULT_PA
 const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
+const tsmom = require('../../src/strategies/tsmom');
+const {loadFundingSeries} = require('../../src/backtest/fundinghistory');
+const {writeJsonArray} = require('../../src/backtest/jsonarray');
 const trials = require('../../src/backtest/trials');
 
 const MINUTE_MS = 60000;
+// `zones` is the trading engine (TradingLogic); `tsmom` the time-series momentum benchmark (docs/benchmark-tsmom.md)
+const STRATEGIES = ['zones', 'tsmom'];
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
+const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode',
+    'marketSetup'].concat(EXIT_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -68,6 +75,9 @@ function parseTime(value, label) {
 
 /**
  * Validate a config object and fill in defaults.
+ *
+ * `strategy` picks what is replayed: `zones` (default) or `tsmom`. A `zones` config normalises to exactly what it
+ * did before the key existed (no `strategy` field), so its config hash and every output are unchanged.
  * @returns {Object} the normalised config that the run uses and hashes
  */
 function normaliseConfig(raw) {
@@ -75,8 +85,8 @@ function normaliseConfig(raw) {
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode', 'marketSetup', 'family', 'purpose']
-        .concat(EXIT_KEYS);
+        'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode', 'marketSetup', 'family', 'purpose', 'strategy',
+        'tsmom', 'fundingHistory'].concat(EXIT_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -92,6 +102,29 @@ function normaliseConfig(raw) {
     }
     const equity = raw.startingEquityBTC === undefined ? 1 : raw.startingEquityBTC;
     if (!(typeof equity === 'number' && equity > 0)) throw new Error('Config startingEquityBTC must be above 0');
+    const strategy = raw.strategy === undefined ? 'zones' : raw.strategy;
+    if (!STRATEGIES.includes(strategy)) {
+        throw new Error(`Config strategy must be one of ${STRATEGIES.join(', ')}`);
+    }
+    if (raw.fundingHistory !== undefined && typeof raw.fundingHistory !== 'string') {
+        throw new Error('Config fundingHistory must be the path of a funding.csv file');
+    }
+    const funding = raw.fundingHistory === undefined ? {} : {fundingHistory: raw.fundingHistory};
+    const common = {
+        instrument: raw.instrument || 'BTC-PERPETUAL',
+        venue: venue,
+        data: {manifest: raw.data.manifest},
+        from: new Date(from).toISOString(),
+        to: new Date(to).toISOString(),
+    };
+    if (strategy === 'tsmom') {
+        for (const key of ZONE_ONLY_KEYS) {
+            if (raw[key] !== undefined) throw new Error(`Config ${key} applies to the zones strategy only`);
+        }
+        return Object.assign({strategy: strategy}, common, {broker: broker, startingEquityBTC: equity,
+            tsmom: tsmom.resolveParams(raw.tsmom === undefined ? {} : raw.tsmom)}, funding);
+    }
+    if (raw.tsmom !== undefined) throw new Error('Config tsmom applies to the tsmom strategy only');
     const contextRules = raw.contextRules === undefined ? 'spec' : raw.contextRules;
     if (!CONTEXT_RULES.includes(contextRules)) {
         throw new Error(`Config contextRules must be one of ${CONTEXT_RULES.join(', ')}`);
@@ -121,12 +154,7 @@ function normaliseConfig(raw) {
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
-    return Object.assign({
-        instrument: raw.instrument || 'BTC-PERPETUAL',
-        venue: venue,
-        data: {manifest: raw.data.manifest},
-        from: new Date(from).toISOString(),
-        to: new Date(to).toISOString(),
+    return Object.assign(common, {
         timeframes: resolveTimeframes(raw.timeframes || 'daily', marketSetup),
         broker: broker,
         startingEquityBTC: equity,
@@ -135,7 +163,7 @@ function normaliseConfig(raw) {
         freshnessRules: freshnessRules,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
-    }, exitParams);
+    }, exitParams, funding);
 }
 
 function sha256File(file) {
@@ -238,15 +266,20 @@ function trialInput(config, configHash, runId, meta) {
     const manifest = JSON.parse(manifestText.toString('utf8'));
     const files = {};
     for (const name of Object.keys(manifest.files || {})) files[name] = manifest.files[name].sha256;
-    const params = createParams(engineParams(config));
+    const isTsmom = config.strategy === 'tsmom';
+    // The benchmark has its own parameters (every one written out by normaliseConfig) and one daily decision
+    const params = isTsmom ? Object.assign({strategy: 'tsmom'}, config.tsmom) : createParams(engineParams(config));
+    const timeframes = isTsmom ? {decision: tsmom.TIMEFRAME} : config.timeframes;
     const costs = resolveCosts(config);
     return {
         family: meta.family, purpose: meta.purpose, runId: runId, config: config, configHash: configHash,
-        paramHash: hashJson({instrument: config.instrument, venue: config.venue, timeframes: config.timeframes,
+        paramHash: hashJson({instrument: config.instrument, venue: config.venue, timeframes: timeframes,
             params: params, costs: costs}),
         params: params, instrument: config.instrument, venue: config.venue, from: config.from, to: config.to,
-        timeframes: config.timeframes, timeframePreset: timeframePreset(config.timeframes), costs: costs,
-        data: {manifest_sha256: crypto.createHash('sha256').update(manifestText).digest('hex'), files: files},
+        timeframes: timeframes, timeframePreset: isTsmom ? 'custom' : timeframePreset(config.timeframes), costs: costs,
+        // The funding file changes results too, so its hash is recorded beside the bars' (docs/benchmark-tsmom.md)
+        data: Object.assign({manifest_sha256: crypto.createHash('sha256').update(manifestText).digest('hex'),
+            files: files}, config.fundingHistory ? {funding_sha256: sha256File(config.fundingHistory)} : {}),
     };
 }
 
@@ -338,18 +371,28 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     const replayFrom = Date.parse(config.from);
     const replayTo = Date.parse(config.to);
     const venue = HistoricalDataConnector.VENUES[config.venue];
-    const loadFrom = warmupStart(replayFrom, config.timeframes, venue);
+    const isTsmom = config.strategy === 'tsmom';
+    const loadFrom = isTsmom ? tsmom.warmupStart(replayFrom, config.tsmom, venue) :
+        warmupStart(replayFrom, config.timeframes, venue);
 
     const started = process.hrtime.bigint();
+    const broker = Object.assign({}, config.broker, {depositBTC: config.startingEquityBTC});
+    let funding = null;
+    if (config.fundingHistory) {
+        // Funding is accounting, not a signal: the series is read for the replay range only, through the guard
+        funding = loadFundingSeries({file: config.fundingHistory, from: replayFrom, to: replayTo, evalDir});
+        broker.fundingSeries = funding.series;
+    }
     const connector = new HistoricalDataConnector({
         instrument: config.instrument,
         venue: venue,
-        timeframes: [config.timeframes.HTF, config.timeframes.ITF, config.timeframes.LTF],
+        timeframes: isTsmom ? [tsmom.TIMEFRAME] :
+            [config.timeframes.HTF, config.timeframes.ITF, config.timeframes.LTF],
         replayFrom: replayFrom,
         data: {manifestPath: config.data.manifest, from: loadFrom, to: replayTo},
         holdout: {purpose: 'research'},
         evalDir: evalDir,
-        broker: Object.assign({}, config.broker, {depositBTC: config.startingEquityBTC}),
+        broker: broker,
     });
     state.connector = connector;
     if (connector.dataStart > loadFrom) {
@@ -362,15 +405,22 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         loaded_from: new Date(loadFrom).toISOString(),
         bars_loaded: connector.store.length,
         manifest_gaps: connector.store.meta.manifestGaps,
-    });
+    }, funding ? {funding: {file: config.fundingHistory, sha256: sha256File(config.fundingHistory),
+        rows_used: funding.rows,
+        first: funding.first_ms === null ? null : new Date(funding.first_ms).toISOString(),
+        end: funding.last_ms === null ? null : new Date(funding.last_ms).toISOString()}} : {});
     const loaded = process.hrtime.bigint();
     log(`Loaded ${connector.store.length} 1-minute bars (warm-up from ${new Date(loadFrom).toISOString()})`);
 
     let lastLog = 0;
-    const result = await runBacktest({
-        connector: connector,
+    const strategyOptions = isTsmom ? {
+        engineFactory: (c, {onDecision}) => new tsmom.TsmomStrategy(c, {params: config.tsmom, onDecision}),
+    } : {
         timeframes: config.timeframes,
         params: engineParams(config),
+    };
+    const result = await runBacktest(Object.assign(strategyOptions, {
+        connector: connector,
         replayTo: replayTo,
         onBar: ({index}) => {
             state.replayed = index;
@@ -379,10 +429,11 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
                 log(`Replayed ${index} bars`);
             }
         },
-    });
+    }));
     const finished = process.hrtime.bigint();
 
-    fs.writeFileSync(path.join(dir, 'ledger.json'), JSON.stringify(result.ledger) + '\n');
+    // The bytes of JSON.stringify(ledger) + '\n', written in pieces: a multi-year ledger is too long for one string
+    writeJsonArray(path.join(dir, 'ledger.json'), result.ledger);
     fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
     fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
 
@@ -413,7 +464,10 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
             replay_seconds: replaySeconds,
             bars_per_second: replaySeconds > 0 ? result.barsReplayed / replaySeconds : null,
         },
-        decisions: 'decisions.json holds the facts of each bracket the engine queued (zone, timeframe, odds ' +
+        decisions: isTsmom ? 'decisions.json holds one record per daily decision of the tsmom benchmark (returns, ' +
+            'signs, blend, realised volatility, weight, equity, current and target position, action); requests.json ' +
+            'holds every order call it made.' :
+            'decisions.json holds the facts of each bracket the engine queued (zone, timeframe, odds ' +
             'enhancers, curve, trend); requests.json holds every order call it made.',
     };
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
@@ -450,4 +504,5 @@ if (require.main === module) {
     );
 }
 
-module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams};
+module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
+    STRATEGIES};
