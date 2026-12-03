@@ -97,8 +97,17 @@ The gate-on config is the same with `"family": "v02-slow-trend"`, `"purpose": "V
 
 - **Instrument and data:** BTC-PERPETUAL, the 1-minute candles and the funding history fetched with
   `--to 2025-12-01` ([benchmark-tsmom.md](benchmark-tsmom.md), "Running it").
-- **Costs:** the simulated broker's defaults (no `broker` key: taker 0.035%, 2 ticks of slippage), with funding from
-  the fetched history, as in the benchmark's reference run.
+- **Costs:** the simulated broker's defaults (no `broker` key): maker 0.015% and taker 0.035% of notional
+  (`DEFAULT_MAKER_FEE` and `DEFAULT_TAKER_FEE` in `src/backtest/simbroker.js`), 2 ticks of slippage on market and stop
+  fills ([backtest-simbroker.md](backtest-simbroker.md)), with funding from the fetched history, as in the benchmark's
+  reference run. The fee rates are the ones Deribit's public API (`public/get_instrument`) reports for BTC-PERPETUAL:
+  `maker_commission` 0.00015 and `taker_commission` 0.00035, read on 2026-12-03 (also in the fetched
+  `instrument.json`). The API gives today's rates, not the schedule in force from 2024-12 to 2025-12. Third-party
+  reviews also quote an older Deribit schedule of 0% maker and 0.05% taker for BTC futures and perpetuals, undated.
+  Deribit's legacy fee page that they cite could not be opened. So the fees here may be understated for part of the
+  year. At 0% maker and 0.05% taker the fees would be 0.539R (gate off) and 0.288R (gate on) a trade instead of 0.410R
+  and 0.255R, and the net means about -1.06R and -0.21R instead of -0.933R and -0.176R. This is a recomputation from the
+  runs' own fills, not a re-run.
 - **Range: 2024-12-01 to 2025-12-01**, the range of the merged breadth run (PR #157,
   [backtest-portfolio.md](backtest-portfolio.md)). It ends at the holdout boundary. The zone engine loads 93 days of
   history before `from`, which the data covers.
@@ -194,16 +203,21 @@ bracket, 150 daily bars with a record, none unknown): up from 2024-12-19 to 2025
 2025-04-21, up from 2025-04-22 to 2025-09-23, down on 2025-09-24 and 25, up again to 2025-09-30. So it changed
 sign four times. The gate-on run's trading period (to 2025-04-11) holds one up phase and most of one down phase.
 
-**What this shows.** In this year, on these rules, both runs lose money net of costs, and the risk limits end both
-early. The baseline is halted by drawdown after a month. The gated run is stopped by an engine defect after four
-months. Before that, the gated run lost less per trade. Over the first month the gate blocked the baseline's shorts
-against a rising slow trend, and those were losers (-0.761R). Before costs the gated run is near zero (0.081R) and
-the baseline is negative (-0.527R).
+**What this shows.** In this year, on these rules, both runs lose money net of costs, and both stop trading early.
+The baseline is halted by drawdown after about a month; the gated run is stopped by an engine defect (issue #192)
+after about four months. Over the baseline's month, the gate blocked 25 of its 35 trades: all of them shorts against
+a rising slow trend, and those 25 lost a mean of -0.761R. That is all the pair shows. The full-run figures in the
+table have no matched baseline: the gated run's 120 trades are mostly shorts (102) taken in the falling-trend phase
+from February to April, a period in which the baseline was already halted and made no trade. So the table's per-trade
+figures, net or before costs, are not a comparison of the gate with no gate. The only matched slice is the one above
+("The same period"), and its 18 and 35 trades are too few to tell apart from noise.
 
-**What it cannot show.** The two runs cover different periods: about one month against about four months. So
-"the gated run halted later" and "the gated run is better per trade" are different claims, and neither is
-established. Neither interval rests on enough weekly blocks to rely on. The smallest edge the gated run's count can
-detect is 0.48R, larger than the 0.08R it shows before costs. Under
+**What it cannot show.** These results are exploratory, not a holdout test: the same year was already used by the
+breadth run (PR #157) and, for 2025-03 to 2025-06, by T21's A/B runs with the same rule settings
+(`eval/trials/v01c-portfolio-runner.jsonl`, `eval/trials/t21-odds-enhancers.jsonl`). The two runs cover different
+periods: about one month against about four months. So "the gated run halted later" and "the gated run is better per
+trade" are different claims, and neither is established. Neither interval rests on enough weekly blocks to rely on. The
+smallest edge the gated run's count can detect is 0.48R, larger than the 0.08R it shows before costs. Under
 [go-no-go/preregistration.md](go-no-go/preregistration.md), section 1, a halt in a test window fails a candidate. The
 baseline is halted. The gated run is not halted, but its trades stop on 2025-04-11 (issue #192), so it does not cover
 the year either. Nothing here says whether zones add anything to the time-series momentum benchmark: the benchmark's
@@ -211,6 +225,12 @@ reference run covers 2019-05-01 to 2025-12-01 and has no R. The full range is is
 
 ## Rolling back
 
-`git revert` the pull request: it adds the module, the switch and tests; with the switch absent the engine and every
-hash are master's. The trial records stay in `eval/trials/` ([eval-trials.md](eval-trials.md)); a revert does not
-lower the trial count.
+1. **Switch it off (no code change).** The gate acts only where a config or parameters object sets
+   `"slowTrendGate": "on"`. Remove that key, or set it to `"off"`, in the backtest config file or in the `params`
+   passed to `TradingLogic` or `StrategyEngine`. Absent or `"off"` is exactly the engine without the gate: the same
+   normalised config, config hash and parameter hash (pinned by `__tests__/backtest.slowtrend-config.unit.test.js`).
+2. **Remove the code.** `git revert` the pull request's merge commit on a branch. A plain revert also deletes
+   `eval/trials/v02-slow-trend-gate.jsonl`, which this pull request adds, and a removed ledger file fails the ledger
+   check ([eval-trials.md](eval-trials.md): trials are never deleted). Restore it in the same commit before you push:
+   `git checkout <merge-sha> -- eval/trials/v02-slow-trend-gate.jsonl`, then
+   `npm run eval:trials -- --against origin/master` must pass. The trial count does not go down.
