@@ -8,6 +8,6 @@
   },
   "from": "2025-01-01", "to": "2025-06-02",
   "mode": "anchored", "trainMonths": 2, "testMonths": 1,
-  "minTrainTrades": 1, "minTrainExpectancyR": -100,
+  "selection": "expectancy_r", "minTrainTrades": 1, "minTrainExpectancyR": -100,
   "candidates": [{"exitPlan": "plan1"}, {"exitPlan": "plan2"}]
 }

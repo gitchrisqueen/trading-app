@@ -18,6 +18,7 @@ function raw(extra = {}) {
     return Object.assign({
         family: 'wf-test', purpose: 'unit test', base: {data: {manifest: 'm.json'}},
         from: '2022-01-01', to: '2024-01-01', trainMonths: 12, testMonths: 3, minTrainTrades: 5,
+        selection: 'expectancy_r',
         candidates: [{exitPlan: 'plan1'}, {exitPlan: 'plan2'}],
     }, extra);
 }
@@ -123,10 +124,10 @@ describe('fold arithmetic', () => {
 });
 
 describe('config', () => {
-    test('defaults: anchored, 12 and 3 months, expectancy in R, a floor of 30 trades, candidates numbered', () => {
+    test('defaults: anchored, 12 and 3 months, the profit score, a floor of 30 trades, candidates numbered', () => {
         const c = wf.normaliseConfig({family: 'wf-x', base: {data: {manifest: 'm'}}, from: '2022-01-01',
             candidates: [{}, {exitPlan: 'plan2'}]});
-        expect(c).toMatchObject({mode: 'anchored', trainMonths: 12, testMonths: 3, selection: 'expectancy_r',
+        expect(c).toMatchObject({mode: 'anchored', trainMonths: 12, testMonths: 3, selection: 'profit_score',
             minTrainTrades: 30, minTrainExpectancyR: 0, maxCandidates: 32, to: '2025-12-01T00:00:00.000Z',
             edge_offset_minutes: 480});
         expect(c.candidates.map(x => x.id)).toEqual(['c01', 'c02']);
@@ -255,7 +256,7 @@ describe('candidates', () => {
 
 describe('selection', () => {
     const floors = {minTrainTrades: 10, minTrainExpectancyR: 0};
-    const row = (id, n, mean) => ({candidate_id: id, n_trades: n, mean_r: mean});
+    const row = (id, n, score) => ({candidate_id: id, n_trades: n, score: score});
 
     test('the best training expectancy among the selectable candidates wins', () => {
         const r = wf.selectCandidate([row('c01', 20, 0.2), row('c02', 20, 0.5), row('c03', 20, 0.3)], floors);
@@ -283,11 +284,39 @@ describe('selection', () => {
         expect(wf.selectCandidate([], floors).selected).toBeNull();
     });
 
+    test('profit_score: the lower bound of the weekly block bootstrap, never above the mean, null with under 2 weeks',
+        () => {
+            const week = 7 * 24 * HOUR_MS;
+            const start = Date.UTC(2023, 0, 2, 8);
+            const trades = [];
+            for (let w = 0; w < 40; w++) {
+                for (const r of [2, -1, -1]) {
+                    trades.push({r_multiple: r + (w % 3 === 0 ? 1 : 0), exit_ms: start + w * week + HOUR_MS,
+                        entry_ms: start + w * week});
+                }
+            }
+            const own = wf.scoreTrades(trades, 'profit_score');
+            const plain = wf.scoreTrades(trades, 'expectancy_r');
+            expect(own.n_trades).toBe(120);
+            expect(own.mean_r).toBeCloseTo(plain.mean_r, 12);
+            expect(own.score).toBeLessThan(plain.score);                // the lower bound, below the mean
+            expect(own.score).toBeGreaterThan(-1);
+            expect(wf.scoreTrades(trades, 'profit_score')).toEqual(own);                      // deterministic
+            const oneWeek = trades.slice(0, 3);
+            expect(wf.scoreTrades(oneWeek, 'profit_score')).toMatchObject({n_trades: 3, score: null});
+        });
+
+    test('a candidate with no defined score is not selectable and says why', () => {
+        const r = wf.selectCandidate([{candidate_id: 'c01', n_trades: 50, score: null}, row('c02', 50, 0.1)], floors);
+        expect(r.selected).toBe('c02');
+        expect(r.selectable.c01).toMatch(/not defined \(fewer than 2 weekly blocks/);
+    });
+
     test('the score counts only trades with an R multiple and an exit time', () => {
         const s = wf.scoreTrades([{r_multiple: 1, exit_ms: 1}, {r_multiple: -0.5, exit_ms: 2},
             {r_multiple: null, exit_ms: 3}, {r_multiple: 2, exit_ms: null}]);
-        expect(s).toEqual({n_trades: 2, mean_r: 0.25});
-        expect(wf.scoreTrades([])).toEqual({n_trades: 0, mean_r: null});
+        expect(s).toEqual({n_trades: 2, mean_r: 0.25, score: 0.25});
+        expect(wf.scoreTrades([])).toEqual({n_trades: 0, mean_r: null, score: null});
     });
 });
 
@@ -330,6 +359,7 @@ describe('running a walk-forward', () => {
         expect(result.metrics.expectancy_r.value).toBeCloseTo(-0.1, 9);
         // the training figure is the training winner's, the test figure its test result
         expect(result.folds[0].train.n_trades).toBe(12);
+        expect(result.folds[0].train.score).toBeCloseTo(0.6, 9);
         expect(result.folds[0].train.mean_r).toBeCloseTo(0.6, 9);
         expect(result.folds[0].test.n_trades).toBe(4);
         expect(result.folds[0].test.mean_r).toBeCloseTo(-0.1, 9);

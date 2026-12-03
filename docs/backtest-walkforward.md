@@ -50,8 +50,8 @@ folds can be reviewed before anything runs. `--allow-dirty` and `--writer` are p
 | `trainMonths`, `testMonths` | 12, 3 | Whole calendar months. The step between folds is `testMonths` |
 | `candidates` or `grid` | one required | A list of override objects, or a grid whose keys each list values (the cartesian product, keys sorted, values in the order written). An override may set a run-config key except `from`, `to`, `family`, `purpose`, `data`, `instrument`, `venue`, `broker` and `startingEquityBTC`: a candidate is a parameter set, and the costs and the account are in `base`, shared by every candidate. (Selection is by training expectancy, so a candidate allowed to lower its own costs would tend to win and pass the cheaper execution to the out-of-sample log.) The keys `__proto__`, `constructor` and `prototype` are refused |
 | `maxCandidates` | 32 | May be lowered, never raised. A list or a grid above the limit is refused before anything runs |
-| `selection` | `expectancy_r` | The selection rule (below). Only one exists today |
-| `minTrainTrades`, `minTrainExpectancyR` | 30, 0 | The floors a candidate must meet on the training window to be selectable |
+| `selection` | `profit_score` | The selection rule (below): `profit_score` or `expectancy_r` |
+| `minTrainTrades`, `minTrainExpectancyR` | 30, 0 | The floors a candidate must meet on the training window to be selectable: at least `minTrainTrades` trades, and a selection score above `minTrainExpectancyR` (in R, whichever rule is used) |
 
 Unknown keys are refused. The normalised config is hashed (sha256 of its JSON) and the hash is in `report.md`,
 `metrics.json` and the purpose of every run.
@@ -78,13 +78,21 @@ Unknown keys are refused. The normalised config is hashed (sha256 of its JSON) a
 ## The selection rule
 
 For each fold, every candidate is run on the training window. The candidate to apply is chosen from those training
-results only, by `selectCandidate` (one function, so the profit score (`docs/eval-profit.md`, `src/backtest/score.js`) can replace
-it; neither had merged when this was written):
+results only, by `selectCandidate`, on a **selection score** that `scoreTrades` computes (one function, so the rule can
+be replaced):
+
+- `profit_score` (the default): the profit score of [eval-profit.md](eval-profit.md), `measure` in
+  `src/backtest/score.js` at its default settings: the lower bound of the 95% weekly block bootstrap of the mean R of the
+  training trades, never above the mean. It is not defined (null) when the trades fall in fewer than two weekly blocks.
+  The profit score's floors (a doubled-cost run, the random-entry baseline, 30 weekly blocks, drawdown and year
+  concentration) need extra runs per candidate and are not applied here: they apply to the stitched out-of-sample
+  result, when it is scored as the go/no-go evidence. Here the floors below stand in for them.
+- `expectancy_r`: the mean R of the training trades.
 
 1. A candidate is **selectable** only if its training window has at least `minTrainTrades` trades with an R multiple and
-   an exit time, and a mean R above `minTrainExpectancyR`. A candidate that fails a floor is never selected, however
-   good its other figures look.
-2. The highest mean R in training wins.
+   an exit time, and a selection score above `minTrainExpectancyR` (an undefined score fails). A candidate that fails a
+   floor is never selected, however good its other figures look.
+2. The highest selection score in training wins.
 3. A tie goes to the candidate with more training trades, then to the one listed first. The result does not depend on
    anything but the training figures and the config order.
 4. If nothing is selectable, the fold records **no trade**: no test run is made, and the test window is scored as flat
@@ -216,8 +224,9 @@ testing, and the gap. Read it this way:
 - **The holdout.** Walk-forward uses only research data. It does not replace the single go/no-go run on the holdout.
 - **The simulator's own limits**: no queue model, trade-price stops, no funding unless configured, and the engine's open
   defects ([backtest.md](backtest.md), "Known limits"). They apply to every window.
-- **Selection on mean R only.** The default rule ignores variance and drawdown beyond the trade-count floor, so a candidate
-  with a high mean from a few large wins can win.
+- **The selection score ignores drawdown, year concentration and costs beyond the trade-count floor.** The default
+  profit score is a lower bound on the mean R, so a spread-out edge ranks above one from a few large wins, but a candidate
+  that needs a 40% drawdown can still win a training window. `expectancy_r` ignores even the spread.
 
 ## A demonstration on real data (tooling only)
 

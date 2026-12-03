@@ -22,12 +22,15 @@ const {assertRangeAllowed, loadConfig: loadHoldoutConfig, HoldoutError} = requir
 const {computeMetrics} = require('./metrics');
 const {CSV_COLUMNS} = require('./tradelog');
 const HistoricalDataConnector = require('./historicalconnector');
+const {measure: measureProfit, resolveConfig: resolveProfitConfig} = require('./score');
 
 /** The most candidates one walk-forward may try. A config may lower it, never raise it. */
 const MAX_CANDIDATES = 32;
 const MAX_MONTHS = 240;
 const MODES = ['anchored', 'rolling'];
-const SELECTIONS = ['expectancy_r'];
+// The selection rules: the mean R of the training trades, or the profit score (docs/eval-profit.md): the lower bound
+// of the weekly block bootstrap of that mean
+const SELECTIONS = ['profit_score', 'expectancy_r'];
 /** Test windows with fewer trades than this are called thin in the report (a reporting threshold, not a rule). */
 const THIN_TEST_TRADES = 10;
 // Keys of the run config that the walk-forward sets itself, so neither `base` nor a candidate may carry them
@@ -185,7 +188,7 @@ function normaliseConfig(raw, options = {}) {
     }
     const trainMonths = intInRange(raw.trainMonths === undefined ? 12 : raw.trainMonths, 'trainMonths', 1, MAX_MONTHS);
     const testMonths = intInRange(raw.testMonths === undefined ? 3 : raw.testMonths, 'testMonths', 1, MAX_MONTHS);
-    const selection = raw.selection === undefined ? 'expectancy_r' : raw.selection;
+    const selection = raw.selection === undefined ? 'profit_score' : raw.selection;
     if (!SELECTIONS.includes(selection)) {
         throw new WalkForwardError(`Config selection must be one of ${SELECTIONS.join(', ')}`, 'BAD_CONFIG');
     }
@@ -286,20 +289,30 @@ function formatFoldTable(config, folds) {
 const usable = (t) => Number.isFinite(t.r_multiple) && Number.isFinite(t.exit_ms);
 
 /**
- * The selection score of a trade log: the mean R multiple of its trades that have an R and an exit time, and how
- * many that is. This is the one function to replace when the profit score (docs/eval-profit.md) is used.
+ * The selection figures of a trade log: how many trades have an R and an exit time, their mean R, and `score`, the
+ * number a candidate is ranked on. For `expectancy_r` the score is the mean R. For `profit_score` it is the profit
+ * score's own figure (`measure` in src/backtest/score.js, default thresholds): the lower bound of the weekly block
+ * bootstrap of the mean R, never above the mean, and null when the trades fall in fewer than two weekly blocks. The
+ * profit score's floors need baselines and a doubled-cost run per candidate and are not applied here: the trade floor
+ * below stands in for them. This is the one function to replace to change the rule.
  */
-function scoreTrades(trades) {
-    const rs = trades.filter(usable).map(t => t.r_multiple);
-    const n = rs.length;
-    return {n_trades: n, mean_r: n ? rs.reduce((a, b) => a + b, 0) / n : null};
+function scoreTrades(trades, selection = 'expectancy_r') {
+    const used = trades.filter(usable);
+    const n = used.length;
+    const mean = n ? used.reduce((a, t) => a + t.r_multiple, 0) / n : null;
+    if (selection === 'profit_score') {
+        const m = measureProfit(used, resolveProfitConfig());
+        return {n_trades: n, mean_r: mean, score: m.score};
+    }
+    return {n_trades: n, mean_r: mean, score: mean};
 }
 
 /**
  * Pick one candidate from TRAINING results only. A candidate is selectable when its training window has at least
- * `minTrainTrades` trades and a mean R above `minTrainExpectancyR`. The best score wins; a tie goes to the candidate
- * with more training trades, then to the earlier one in the config. No selectable candidate gives null.
- * @param {Array<{candidate_id: string, n_trades: number, mean_r: (number|null)}>} scored in config order
+ * `minTrainTrades` trades and a selection score above `minTrainExpectancyR` (a score that is not defined fails). The
+ * best score wins; a tie goes to the candidate with more training trades, then to the earlier one in the config. No
+ * selectable candidate gives null.
+ * @param {Array<{candidate_id: string, n_trades: number, score: (number|null)}>} scored in config order
  * @returns {{selected: (string|null), selectable: Object}} `selectable` maps each id to null or the reason it failed
  */
 function selectCandidate(scored, floors) {
@@ -308,12 +321,14 @@ function selectCandidate(scored, floors) {
     for (const s of scored) {
         if (!(s.n_trades >= floors.minTrainTrades)) {
             failed[s.candidate_id] = `${s.n_trades} training trades, below the floor of ${floors.minTrainTrades}`;
-        } else if (!(s.mean_r > floors.minTrainExpectancyR)) {
-            failed[s.candidate_id] = `training expectancy ${s.mean_r} R, not above ${floors.minTrainExpectancyR} R`;
+        } else if (!(s.score > floors.minTrainExpectancyR)) {
+            failed[s.candidate_id] = s.score === null || s.score === undefined ?
+                'training score not defined (fewer than 2 weekly blocks of trades)' :
+                `training score ${s.score} R, not above ${floors.minTrainExpectancyR} R`;
         } else {
             failed[s.candidate_id] = null;
-            const better = best === null || s.mean_r > best.mean_r ||
-                (s.mean_r === best.mean_r && s.n_trades > best.n_trades);
+            const better = best === null || s.score > best.score ||
+                (s.score === best.score && s.n_trades > best.n_trades);
             if (better) best = s;
         }
     }
@@ -378,7 +393,7 @@ async function runWalkForward(config, {runWindow, id, log = () => {}} = {}) {
                 run_id: `f${pad2(f.fold)}-train-${candidate.id}`});
             checkWindowTrades(res, window, `fold ${f.fold} train ${candidate.id}`);
             counts.train_runs++;
-            train.push(Object.assign({candidate_id: candidate.id}, scoreTrades(res.trades),
+            train.push(Object.assign({candidate_id: candidate.id}, scoreTrades(res.trades, config.selection),
                 {run_id: res.run_id || null, trial_id: res.trial_id || null}));
         }
         const {selected, selectable} = selectCandidate(train, config);
@@ -390,7 +405,7 @@ async function runWalkForward(config, {runWindow, id, log = () => {}} = {}) {
             const candidate = config.candidates.find(c => c.id === selected);
             entry.selected_overrides = candidate.overrides;
             const chosen = train.find(r => r.candidate_id === selected);
-            entry.train = {n_trades: chosen.n_trades, mean_r: chosen.mean_r};
+            entry.train = {n_trades: chosen.n_trades, mean_r: chosen.mean_r, score: chosen.score};
             const window = {from_ms: f.test_from_ms, to_ms: f.test_to_ms};
             log(`fold ${f.fold}/${folds.length} test with ${selected}`);
             const res = await runWindow({role: 'test', fold: f.fold, candidate: candidate, from: f.test_from,
@@ -526,7 +541,7 @@ function renderReport(config, result) {
         `- Out-of-sample span: ${iso(result.window.from_ms)} to ${iso(result.window.to_ms)}`,
         `- Candidates: ${config.candidates.length}; folds: ${result.counts.folds}; runs (trials): ` +
         `${result.counts.runs} (${result.counts.train_runs} training, ${result.counts.test_runs} test)`,
-        `- Selection: ${config.selection}, floor ${config.minTrainTrades} training trades and a mean R above ` +
+        `- Selection: ${config.selection}, floor ${config.minTrainTrades} training trades and a score above ` +
         `${config.minTrainExpectancyR}`, ''];
     if (result.warnings.length > 0) {
         lines.push('## Read this first', '', ...result.warnings.map(w => `- ${w}`), '');

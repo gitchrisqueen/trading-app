@@ -41,6 +41,7 @@ function configFile(extra = {}) {
     fs.writeFileSync(file, JSON.stringify(Object.assign({
         family: 'wf-cmd', purpose: 'command test', base: {data: {manifest: manifestPath}, timeframes: 'daily'},
         from: '2022-01-01', to: '2024-01-01', trainMonths: 12, testMonths: 3, minTrainTrades: 2,
+        selection: 'expectancy_r',
         candidates: [{exitPlan: 'plan1'}, {exitPlan: 'plan2'}],
     }, extra)));
     return file;
