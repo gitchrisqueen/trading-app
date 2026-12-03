@@ -115,6 +115,10 @@ those exits out of the baselines report's warning about moved stops (`baselines.
   from the first poll and the trail counts pivots from then (the late, safe side).
 - **One timeframe.** Pivots and the bar count use the LTF only.
 - **Not swept.** One value of `timeStopBars` and the spec's `pivotLen` are run. Nothing is tuned.
+- **Taker entries and fees (issue #179).** Entries sent as stop-market orders fill as taker, so fees can be a large
+  share of R on tight stops. The exits do not change how entries are sent; the results give R before and after costs.
+- **Risk limits (task T24).** The engine's drawdown halt, loss-streak pause and daily loss limit apply in every run.
+  A halt stops new entries for the rest of the run, so the four runs can stop trading at different times.
 
 ## Pre-registered runs
 
@@ -180,9 +184,39 @@ So:
   prove is larger: a variant can look better or worse by chance. The fallback answers "did the exit change trades in
   this year", not "is the exit better".
 
+**Change of range (2026-12-03, 09:40 UTC, before any result existed).** The result runs are the one-year range
+**2024-12-01 to 2025-12-01** (the range of the merged breadth run, PR #157), the same four configurations, the same
+settings otherwise. The full range moves to issue #188 (V08c), which depends on #134.
+
+- Why: the four full-range runs started at 07:29 to 07:30 UTC were killed at about 09:27 UTC by a 2-hour limit on
+  background commands in the tool that ran them, after replaying about 2.1 of 3.6 million 1-minute bars. None of
+  them wrote a result. At the speed they had reached, a full run was projected at about 5 hours, because the cost
+  per bar grows with the length of the run (issue #134).
+- The switch was decided on run time alone. No trade list, metric or report of these configurations existed. What
+  had been seen is the runs' log: each of the four hit the engine's drawdown halt (`maxDrawdownPct` 0.15, task T24,
+  [risk-limits.md](risk-limits.md)) in June 2019. That halt is the engine's default and applies to the one-year runs
+  too.
+- The four full-range trials stay in the ledger as abandoned (a `started` record and nothing after):
+  `tr_2c48d6cf8f3069bb` (baseline), `tr_b35dcac26243a428` (structure trail), `tr_ea764d7bf2b65dc2` (time stop),
+  `tr_f352ac78d2edf096` (both).
+- What one year and one market regime cannot show: see "What one year cannot show" above. In short, the one-year
+  runs say whether the exits changed the trades in that year, not whether an exit is better in general.
+
+| Run id | Family | Extra keys |
+|---|---|---|
+| `v08a-1y-baseline` | `zone-baseline` | none (both exits off) |
+| `v08a-1y-structure` | `v08-exit-engineering` | `"trailMode": "structure"` |
+| `v08a-1y-timestop` | `v08-exit-engineering` | `"timeStopBars": 96` |
+| `v08a-1y-both` | `v08-exit-engineering` | `"trailMode": "structure", "timeStopBars": 96` |
+
+Each config is the common config above with `"from": "2024-12-01"` and `"to": "2025-12-01"`.
+
 **What is reported**, side by side for the four runs: the trade count; exits by reason; expectancy in R with its 95%
-weekly block-bootstrap interval; mean winner and mean loser in R; time in trade (mean and median holding minutes);
-and the smallest edge the count can tell from zero (the report's `min_detectable_edge_r`). Three variant runs
+weekly block-bootstrap interval; mean R before costs and fees in R beside the net figure, and how many entries
+filled as taker (issue #179: when price is already inside the zone the engine sends the entry as a stop-market
+order, so many entries pay the taker fee, and with tight stops the fees are a large share of R); mean winner and mean
+loser in R; time in trade (mean and median holding minutes); and the smallest edge the count can tell from zero (the
+report's `min_detectable_edge_r`). Three variant runs
 against one baseline are three looks at the same data: a difference that clears one 95% interval by a small margin
 is weaker evidence than it appears. The comparison can show whether an exit changed the trade mix and expectancy on
 this sample; it cannot show that a variant is better out of sample, because the four runs share the same entries,
