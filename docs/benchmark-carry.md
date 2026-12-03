@@ -170,6 +170,10 @@ Fixed before the first run and committed with this document:
 - **Configurations: one.** The defaults above (`"carry": {}`), 1 BTC starting equity. One trial in the family
   `v06-funding-carry`. No other configuration is run, so the trial count of this family is 1 unless a run fails and is
   repeated; any such run stays in the ledger and is named here.
+- **Wall-clock cap:** 6 hours. A run that passes it is stopped (it stays in the ledger as an abandoned trial and is
+  named here), and the fallback range 2024-12-01 to 2025-12-01 is reported instead. One year and one market regime
+  could not show whether the carry holds across bull, bear and quiet funding periods. The tsmom benchmark ran the full
+  period in under 90 seconds, so the cap is not expected to bind.
 - **Expected at the start:** the funding history starts on 2019-04-30, so the 7-day window is less than 90% covered for
   about the first week of May 2019; those days are skipped (flat) by the `minCoverage` rule.
 - **Reported:** trade count (fills), funding received and fees paid (in BTC and in USD), maximum drawdown, Sharpe ratio
