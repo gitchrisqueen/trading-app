@@ -225,7 +225,7 @@ inverse long with a fall to 8,000 and a rise to 12,500, are in the test file.
 | `version`, `run_id`, `config_sha256`, `ledger_sha256` | Which run, verified |
 | `window`, `settings` | Replay window and bar count; the fill and cost settings the scan used |
 | `strategy` | Trades, longs, shorts, expectancy, profit factor, maximum drawdown in R, exposure, fees in R per trade, exit mix |
-| `random_entry` | The primary model: `trades_per_seed`, `resampling_pool_size`, `max_hold_minutes`, `master_seed`, `seeds_count`, `seeds`, and `expectancy_r`, `profit_factor`, `max_drawdown_r` each as `{strategy, orientation, runs_with_value, runs_without_value, distribution, placement}`; `passes_p95`, `passes_p95_upper_ci`; `diagnostics` (mean exposure, mean fees in R per trade, exit mix, draws per trade); `warnings` |
+| `random_entry` | The primary model: `trades_per_seed`, `resampling_pool_size`, `max_hold_minutes`, `master_seed`, `seeds_count`, `seeds`, and `expectancy_r`, `profit_factor`, `max_drawdown_r` each as `{strategy, orientation, runs_with_value, runs_without_value, distribution, placement}`; `passes_p95`, `passes_p95_upper_ci`; `diagnostics` (mean exposure, mean fees in R per trade, exit mix, draws per trade); `warnings`; `weekly_mean_r` (`{week_start, values}`: the mean over the seeds of net R per exit week, bucketed as the trial ledger buckets the strategy's `weekly_r`, trades open at the end left out; the benchmark of the SPA test, [eval-stats.md](eval-stats.md)) |
 | `random_entry_entry_cost_bound` | The same, for the cost-bound entry, with the same seeds (the list is not repeated) |
 | `buy_and_hold` | `hold_coin` and `perpetual_long`, each with USD and coin figures |
 | `strategy_beside` | `fixed_fraction` and `actual_account` |

@@ -914,6 +914,40 @@ describe('the committed ledger', () => {
         }
     });
 
+    test('holds no local absolute path in any record (the repo is public)', () => {
+        expect(trials.findLocalPathRecords(trials.loadLedgers(trials.DEFAULT_TRIALS_DIR))).toEqual([]);
+    });
+
+    test('the benchmark trials committed with PR #142 are unchanged, and are not amend records', () => {
+        const view = trials.loadLedgers(trials.DEFAULT_TRIALS_DIR);
+        const own = view.records.filter(r => r.writer === 'v05a-tsmom-benchmark');
+        expect(own.slice(0, 4).map(r => [r.stage, r.trial_id, r.v])).toEqual([
+            ['started', 'tr_470803881dd1e3c9', 1], ['finished', 'tr_470803881dd1e3c9', 1],
+            ['started', 'tr_de28070d71a19360', 1], ['finished', 'tr_de28070d71a19360', 1]]);
+        expect(own.some(r => r.stage === 'amend')).toBe(false);
+    });
+
+    test('the five benchmark runs that were not in the ledger are counted as amended trials citing #142', () => {
+        const view = trials.loadLedgers(trials.DEFAULT_TRIALS_DIR);
+        const amended = trials.buildTrials(view).filter(t => t.writer === 'amend-pr142-tsmom-benchmark');
+        expect(amended).toHaveLength(5);
+        for (const t of amended) {
+            expect(t).toMatchObject({status: 'amended', amended: true, repeat_of: null, family: 'v05-tsmom'});
+            expect(t.started.source).toMatch(/gitchrisqueen\/trading-app#142/);
+            expect(t.started.added_by).not.toBe('');
+        }
+        const labels = amended.map(t => t.started.run_label);
+        expect(labels).toEqual(['smoke-3-month-long-short', 'full-long-short-199ac97', 'full-long-only-199ac97',
+            'set-aside-record-1', 'set-aside-record-2']);
+        // what PR #142 does not say is marked unknown, with the reason, and not invented
+        expect(amended[0].started).toMatchObject({config_hash: null, commit: null});
+        expect(Object.keys(amended[3].started.unknown).sort()).toEqual(['commit', 'config_hash', 'param_hash']);
+        expect(amended[1].started.commit).toBe('199ac979a998a19e788853dcf479e70de06d50bc');
+        const family = trials.countTrials(trials.buildTrials(view)).families['v05-tsmom'];
+        expect(family.amended).toBeGreaterThanOrEqual(5);
+        expect(family.started).toBeGreaterThanOrEqual(family.finished + family.amended);
+    });
+
     test('the folder is tracked, so a checkout always has it', () => {
         expect(fs.existsSync(path.join(trials.DEFAULT_TRIALS_DIR, '.gitkeep')) ||
             fs.readdirSync(trials.DEFAULT_TRIALS_DIR).some(f => f.endsWith('.jsonl'))).toBe(true);

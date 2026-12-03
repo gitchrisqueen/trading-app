@@ -113,6 +113,8 @@ Every window run is one call of the backtest command's own code (`runFromConfig`
 A fold that is flat adds no test trial. The purpose of every run reads
 `walk-forward <id> config <hash12>: <F> folds x <C> candidates; fold <k>/<F> <train|test>, candidate <cNN>`, so the
 later statistics can count the trials of one walk-forward, and tell training runs from test runs, from the ledger alone.
+How `npm run eval:stats` reads them (the counts, the stitched series and each statistic) is in
+[eval-stats.md](eval-stats.md), "Walk-forward trials".
 `metrics.json` repeats the count (`counts`, `trial_count_note`). The runs are serial: the ledger takes a per-writer
 lock for each run, so parallel candidates would only queue. Commit `eval/trials/<writer>.jsonl` with the PR that reports
 a walk-forward result.

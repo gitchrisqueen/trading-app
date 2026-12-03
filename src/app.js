@@ -10,7 +10,10 @@ const TradingLogic = require('./tradinglogic.js');
 const logicType = process.argv[2] || process.env.LOGIC_TYPE || 'none';
 
 // Environment Variables
-const {deribit_api_url, deribit_api_key, deribit_api_secret, port, host} = require('../config');
+const {deribit_api_url, deribit_api_key, deribit_api_secret, port, host, risk_state_file, kill_switch_file} =
+    require('../config');
+const liveGate = require('./engine/livegate');
+const riskLimits = require('./engine/risklimits');
 
 const debug = true;
 
@@ -21,11 +24,24 @@ function startDeribitLogic(app) {
 
 
     if (deribit_api_url && deribit_api_key && deribit_api_secret) {
+        // Live gate and risk state file (T24, docs/risk-limits.md): checked before any connection. The message
+        // names the host only, never a key or secret. A refusal exits non-zero.
+        const startup = liveGate.startupRefusal({apiUrl: deribit_api_url, riskStateFile: risk_state_file,
+            killSwitchFile: kill_switch_file, assertStatePath: riskLimits.assertStatePath});
+        console.error(`[App.js] ${startup.gate.message}`);
+        if (startup.refusal) {
+            console.error(`[App.js] Cannot start trading: ${startup.refusal}`);
+            process.exit(1);
+            return;
+        }
+        console.error(`[App.js] Risk state file: ${risk_state_file}`);
+        console.error(`[App.js] ${liveGate.killSwitchStatus(kill_switch_file)}`);
         utils.log('App.js', 'Connecting to API', false, '#800080', 23);
         let dbvws = new DBV2WS({
             key: deribit_api_key,
             secret: deribit_api_secret,
-            domain: deribit_api_url,
+            // The host the gate decided on (T24), not the raw setting, so the gate and the connection read one string
+            domain: startup.gate.host,
             debug: debug
         });
         let deribitApi = new Deribit(dbvws, debug);
@@ -35,7 +51,17 @@ function startDeribitLogic(app) {
             utils.log(`Cannot start trading: ${error && error.message ? error.message : error}`);
             process.exit(1);
         };
-        let tradingLogic = new TradingLogic(deribitApi, debug);
+        let tradingLogic;
+        try {
+            // Risk limits (T24): the halt, the high-water mark and the day's start equity persist in the state file
+            tradingLogic = new TradingLogic(deribitApi, debug, {riskStateFile: risk_state_file,
+                killSwitchFile: kill_switch_file || null});
+            // Remove the state file's lock on every stop, so the next start does not find it held
+            riskLimits.releaseOnExit(tradingLogic.riskLimits.store);
+        } catch (error) {
+            refuseStart(error);
+            return;
+        }
         let incomeLevel = (process.env.INCOMELEVEL) ? process.env.INCOMELEVEL : tradingLogic.getIncomeLevels().daily;
         try {
             tradingLogic.setIncomeLevel(incomeLevel);
@@ -57,7 +83,10 @@ function startDeribitLogic(app) {
 // TODO: Return zones as json to be charted (including fresh zones)
 
     } else {
-        utils.log(`Cannot connect to Deribit. Missing Credentials: deribit_api_key=${deribit_api_key} | deribit_api_secret=${deribit_api_secret} | deribit_api_url=${deribit_api_url}`);
+        // Names what is missing, never the values (T24: a set secret was printed here before)
+        const missing = [['DERIBIT_API_URL', deribit_api_url], ['DERIBIT_API_KEY', deribit_api_key],
+            ['DERIBIT_API_SECRET', deribit_api_secret]].filter(([, value]) => !value).map(([name]) => name);
+        utils.log(`Cannot connect to Deribit. Missing: ${missing.join(', ')}`);
         //process.exit(1);
     }
 }
