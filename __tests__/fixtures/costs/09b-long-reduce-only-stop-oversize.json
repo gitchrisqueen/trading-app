@@ -1,0 +1,109 @@
+{
+  "name": "09b-long-reduce-only-stop-oversize",
+  "title": "Reduce-only stop larger than a long position",
+  "covers": "a reduce-only order larger than the position (stop)",
+  "description": "The position is 500 USD but the reduce-only stop asks for 1000 USD. A stop is not cut while it waits; when it triggers it fills at most the position size.",
+  "instrument": "BTC-PERPETUAL",
+  "options": {},
+  "bars": [
+    {
+      "time": 1700000000000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    },
+    {
+      "time": 1700000060000,
+      "open": 10000,
+      "high": 10005,
+      "low": 9985,
+      "close": 9995
+    },
+    {
+      "time": 1700000120000,
+      "open": 9995,
+      "high": 10000,
+      "low": 9940,
+      "close": 9945
+    }
+  ],
+  "orders": [
+    {
+      "afterBar": 0,
+      "orderType": "buy_limit",
+      "amount": 500,
+      "price": 9990,
+      "label": "e1|entry",
+      "reduceOnly": false
+    },
+    {
+      "afterBar": 1,
+      "orderType": "sell_stop_market",
+      "amount": 1000,
+      "price": 9950,
+      "label": "x1|stop",
+      "reduceOnly": true
+    }
+  ],
+  "probes": [],
+  "exactEquity": false,
+  "expected": {
+    "ledger": [
+      {
+        "type": "deposit",
+        "time": null,
+        "amount": 1,
+        "position": 0,
+        "equity": 1
+      },
+      {
+        "type": "fill",
+        "time": 1700000060000,
+        "direction": "buy",
+        "price": 9990,
+        "amount": 500,
+        "liquidity": "maker",
+        "fee": 0.000007507507507507507,
+        "realized_pnl": 0,
+        "position": 500
+      },
+      {
+        "type": "fee",
+        "time": 1700000060000,
+        "price": 9990,
+        "amount": 500,
+        "liquidity": "maker",
+        "fee": 0.000007507507507507507,
+        "position": 500,
+        "equity": 0.9999924924924924
+      },
+      {
+        "type": "fill",
+        "time": 1700000120000,
+        "direction": "sell",
+        "price": 9949,
+        "amount": 500,
+        "liquidity": "taker",
+        "fee": 0.00001758970750829229,
+        "realized_pnl": -0.0002062571164993519,
+        "position": 0
+      },
+      {
+        "type": "fee",
+        "time": 1700000120000,
+        "price": 9949,
+        "amount": 500,
+        "liquidity": "taker",
+        "fee": 0.00001758970750829229,
+        "position": 0,
+        "equity": 0.9997686456684849
+      }
+    ],
+    "finalPosition": 0,
+    "realizedPnlBtc": -0.0002062571164993519,
+    "feesBtc": 0.0000250972150157998,
+    "fundingBtc": 0,
+    "finalEquityBtc": 0.9997686456684849
+  }
+}

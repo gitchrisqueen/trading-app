@@ -1,0 +1,1140 @@
+[
+  {
+    "id": "candle.boring.small_body",
+    "section": "3",
+    "statement": "A candle whose body is at most 50% of its range is boring.",
+    "source": "md",
+    "implemented": true
+  },
+  {
+    "id": "candle.boring.body_equals_half",
+    "section": "3",
+    "statement": "A body of exactly 50% of the range is boring (the limit is inclusive).",
+    "source": "md",
+    "implemented": true
+  },
+  {
+    "id": "candle.exciting.body_above_half",
+    "section": "3",
+    "statement": "A candle whose body is more than 50% of its range is exciting.",
+    "source": "md",
+    "implemented": true
+  },
+  {
+    "id": "candle.body.absolute_value",
+    "section": "3",
+    "statement": "The body is |open - close|, so falling candles count the same as rising ones.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "candle.zero_range.boring",
+    "section": "3, 12 item 1",
+    "statement": "A zero-range candle (open = high = low = close) is boring.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "zone.dbr.demand",
+    "section": "4",
+    "statement": "Drop, Base, Rally is a demand zone (buy).",
+    "source": "image32, image13",
+    "implemented": true
+  },
+  {
+    "id": "zone.rbd.supply",
+    "section": "4",
+    "statement": "Rally, Base, Drop is a supply zone (sell).",
+    "source": "image32, image13",
+    "implemented": true
+  },
+  {
+    "id": "zone.type.fixed.demand_price_inside",
+    "section": "4, 5.1",
+    "statement": "A demand zone stays demand when price trades inside it without a deep close.",
+    "source": "image13, research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "zone.type.fixed.supply_price_inside",
+    "section": "4, 5.1",
+    "statement": "A supply zone stays supply when price trades inside it without a deep close.",
+    "source": "image13, research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "zone.continuation.rbr_off",
+    "section": "4, 13",
+    "statement": "Rally, Base, Rally is not a zone while allowContinuation is off (the default).",
+    "source": "research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "zone.continuation.dbd_off",
+    "section": "4, 13",
+    "statement": "Drop, Base, Drop is not a zone while allowContinuation is off (the default).",
+    "source": "research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "zone.continuation.rbr_on_is_demand",
+    "section": "4, 13",
+    "statement": "With allowContinuation on, Rally, Base, Rally is a demand zone (the leg-out sets the type).",
+    "source": "image2, research default",
+    "implemented": true
+  },
+  {
+    "id": "zone.continuation.dbd_on_is_supply",
+    "section": "4, 13",
+    "statement": "With allowContinuation on, Drop, Base, Drop is a supply zone (the leg-out sets the type).",
+    "source": "image2, research default",
+    "implemented": true
+  },
+  {
+    "id": "zone.legin.required",
+    "section": "4, 12 item 2",
+    "statement": "A zone needs a leg-in of at least one exciting candle before the base.",
+    "source": "image2, research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "zone.legout.required",
+    "section": "4, 12 item 2",
+    "statement": "A zone needs a leg-out of at least one exciting candle after the base.",
+    "source": "image2, research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "zone.legout.run_ends_at_first_boring",
+    "section": "12 item 3",
+    "statement": "The leg-out is the run of exciting candles after the base; the first boring candle ends it.",
+    "source": "image4, research default",
+    "implemented": true
+  },
+  {
+    "id": "zone.invalidation.close_beyond_distal",
+    "section": "5.1",
+    "statement": "A close beyond the distal line drops the zone.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "zone.invalidation.close_deeper_than_half",
+    "section": "5.1",
+    "statement": "A close more than 50% of the zone height into the zone drops it.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "zone.invalidation.close_at_half_is_valid",
+    "section": "5.1",
+    "statement": "A close exactly 50% into the zone keeps it (the rule says \"more than\").",
+    "source": "research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "zone.invalidation.wick_beyond_distal_is_valid",
+    "section": "5.1",
+    "statement": "Only a close, not a wick, beyond the distal line drops the zone.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "lines.demand.proximal",
+    "section": "4.3",
+    "statement": "Demand proximal line is the top of the highest candle body in the base.",
+    "source": "image1",
+    "implemented": true
+  },
+  {
+    "id": "lines.demand.distal",
+    "section": "4.3",
+    "statement": "Demand distal line is the lowest wick of the base and the first leg-out candle.",
+    "source": "image1, research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "lines.demand.distal.first_legout_wick",
+    "section": "4.3",
+    "statement": "The demand distal line reaches the first leg-out candle wick when it is the lowest.",
+    "source": "image1, research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "lines.demand.distal.ignores_leg_in_wick",
+    "section": "4.3, 12 item 7",
+    "statement": "By default the demand distal line ignores leg-in wicks.",
+    "source": "research default (image1 reads wider; entire_structure follows image1)",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "lines.demand.distal.entire_structure",
+    "section": "4.3, 13",
+    "statement": "distal_span = entire_structure: the demand distal is the lowest wick of the whole Drop-Base-Rally.",
+    "source": "image1",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "lines.supply.proximal",
+    "section": "4.3",
+    "statement": "Supply proximal line is the bottom of the lowest candle body in the base (mirror of demand).",
+    "source": "image1 (mirror), image32",
+    "implemented": true
+  },
+  {
+    "id": "lines.supply.distal",
+    "section": "4.3",
+    "statement": "Supply distal line is the highest wick of the base and the first leg-out candle.",
+    "source": "image1 (mirror), research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "lines.supply.distal.first_legout_wick",
+    "section": "4.3",
+    "statement": "The supply distal line reaches the first leg-out candle wick when it is the highest.",
+    "source": "image1 (mirror), research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "lines.supply.distal.ignores_leg_in_wick",
+    "section": "4.3, 12 item 7",
+    "statement": "By default the supply distal line ignores leg-in wicks.",
+    "source": "research default (image1 reads wider; entire_structure follows image1)",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "lines.supply.distal.entire_structure",
+    "section": "4.3, 13",
+    "statement": "distal_span = entire_structure: the supply distal is the highest wick of the whole Rally-Base-Drop.",
+    "source": "image1 (mirror)",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "freshness.zero_retracements",
+    "section": "5",
+    "statement": "A zone price has not come back to is fresh and scores 3 (Best).",
+    "source": "image28, image29",
+    "implemented": true
+  },
+  {
+    "id": "freshness.first_retracement.wick_touch",
+    "section": "5",
+    "statement": "A single wick into the zone is one retracement: not fresh, score 1.5.",
+    "source": "image28, image29, research default",
+    "implemented": false,
+    "task": "T20"
+  },
+  {
+    "id": "freshness.first_retracement.single_bar_visit",
+    "section": "5",
+    "statement": "One bar inside the zone is one retracement: score 1.5.",
+    "source": "image29, research default",
+    "implemented": false,
+    "task": "T20"
+  },
+  {
+    "id": "freshness.first_retracement.multi_bar_visit",
+    "section": "5",
+    "statement": "Consecutive bars inside the zone are one visit, so one retracement: score 1.5.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T20"
+  },
+  {
+    "id": "freshness.second_retracement",
+    "section": "5",
+    "statement": "A second separate visit to the zone scores 0 (Poor).",
+    "source": "image29",
+    "implemented": true
+  },
+  {
+    "id": "freshness.third_retracement",
+    "section": "5",
+    "statement": "Three or more visits still score 0.",
+    "source": "image29",
+    "implemented": true
+  },
+  {
+    "id": "curve.high.top_third",
+    "section": "6",
+    "statement": "Price in the top third between the nearest fresh supply and demand proximal lines is High.",
+    "source": "image14",
+    "implemented": true
+  },
+  {
+    "id": "curve.equilibrium.middle_third",
+    "section": "6",
+    "statement": "Price in the middle third is Equilibrium.",
+    "source": "image14",
+    "implemented": true
+  },
+  {
+    "id": "curve.low.bottom_third",
+    "section": "6",
+    "statement": "Price in the bottom third is Low in the Curve.",
+    "source": "image14",
+    "implemented": true
+  },
+  {
+    "id": "curve.boundary.upper_third_line",
+    "section": "6, 12 item 11",
+    "statement": "Price exactly on the upper third line is Equilibrium.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "curve.boundary.lower_third_line",
+    "section": "6, 12 item 11",
+    "statement": "Price exactly on the lower third line is Equilibrium.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "curve.outside.above_supply_proximal",
+    "section": "6",
+    "statement": "Price above the supply proximal line is High.",
+    "source": "image14 (extended), research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "curve.outside.below_demand_proximal",
+    "section": "6",
+    "statement": "Price below the demand proximal line is Low.",
+    "source": "image14 (extended), research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "curve.nearest_fresh.demand",
+    "section": "6, 12 item 14",
+    "statement": "The curve uses the nearest fresh demand below price, not the newest.",
+    "source": "image14, research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "curve.nearest_fresh.supply",
+    "section": "6, 12 item 14",
+    "statement": "The curve uses the nearest fresh supply above price, not the newest.",
+    "source": "image14, research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "curve.retraced_zone_skipped",
+    "section": "6, 12 item 9",
+    "statement": "A retraced zone is not fresh, so the curve skips it for the next fresh zone.",
+    "source": "image14, research default",
+    "implemented": true
+  },
+  {
+    "id": "curve.no_fresh_supply.unknown",
+    "section": "6, 12 item 11",
+    "statement": "With no fresh supply the curve is unknown.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "curve.no_fresh_demand.unknown",
+    "section": "6, 12 item 11",
+    "statement": "With no fresh demand the curve is unknown.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "trend.up.higher_lows_higher_highs",
+    "section": "7",
+    "statement": "Higher lows and higher highs on the ITF is an uptrend.",
+    "source": "image35, image7",
+    "implemented": true
+  },
+  {
+    "id": "trend.up.higher_lows_equal_highs",
+    "section": "7",
+    "statement": "Higher lows with equal highs is an uptrend (higher highs are optional).",
+    "source": "image35",
+    "implemented": true
+  },
+  {
+    "id": "trend.up.higher_lows_highs_within_tolerance",
+    "section": "7, 12 item 12",
+    "statement": "Higher lows with highs falling less than 0.25 x ATR is an uptrend.",
+    "source": "image35, research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "trend.sideways.higher_lows_lower_highs",
+    "section": "7",
+    "statement": "Higher lows with lower highs (a mix) is sideways.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "trend.down.lower_highs_lower_lows",
+    "section": "7",
+    "statement": "Lower highs and lower lows is a downtrend.",
+    "source": "image35, image10",
+    "implemented": true
+  },
+  {
+    "id": "trend.down.lower_highs_equal_lows",
+    "section": "7",
+    "statement": "Lower highs with equal lows is a downtrend (lower lows are optional).",
+    "source": "image35",
+    "implemented": true
+  },
+  {
+    "id": "trend.down.lower_highs_lows_within_tolerance",
+    "section": "7, 12 item 12",
+    "statement": "Lower highs with lows rising less than 0.25 x ATR is a downtrend.",
+    "source": "image35, research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "trend.sideways.equal_highs_equal_lows",
+    "section": "7",
+    "statement": "Equal highs and equal lows is sideways.",
+    "source": "image35",
+    "implemented": true
+  },
+  {
+    "id": "trend.sideways.equal_within_tolerance",
+    "section": "7, 12 item 12",
+    "statement": "Highs and lows within 0.25 x ATR of each other are equal, so sideways.",
+    "source": "image35, research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "trend.sideways.lower_lows_higher_highs",
+    "section": "7",
+    "statement": "Lower lows with higher highs (an expanding range) is sideways.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "trend.pivot.swing_in_progress_ignored",
+    "section": "7",
+    "statement": "The swing in progress is not a pivot until 2 bars confirm it.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "trend.pivot.len_two_on_any_preset",
+    "section": "7, 13",
+    "statement": "A pivot has 2 bars on each side whatever the timeframe preset.",
+    "source": "image7, research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "matrix.high.supply.down",
+    "section": "8",
+    "statement": "High in the Curve, supply zone, downtrend: Sell.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.high.supply.sideways",
+    "section": "8",
+    "statement": "High in the Curve, supply zone, sideways: Sell.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.high.supply.up",
+    "section": "8",
+    "statement": "High in the Curve, supply zone, uptrend: Sell.",
+    "source": "image5",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "matrix.high.demand.down",
+    "section": "8",
+    "statement": "High in the Curve, demand zone, downtrend: Wait.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.high.demand.sideways",
+    "section": "8",
+    "statement": "High in the Curve, demand zone, sideways: Wait.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.high.demand.up",
+    "section": "8",
+    "statement": "High in the Curve, demand zone, uptrend: Wait.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.equilibrium.supply.down",
+    "section": "8",
+    "statement": "Equilibrium, supply zone, downtrend: Sell.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.equilibrium.supply.sideways",
+    "section": "8",
+    "statement": "Equilibrium, supply zone, sideways: Sell.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.equilibrium.supply.up",
+    "section": "8",
+    "statement": "Equilibrium, supply zone, uptrend: Wait.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.equilibrium.demand.down",
+    "section": "8",
+    "statement": "Equilibrium, demand zone, downtrend: Wait.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.equilibrium.demand.sideways",
+    "section": "8",
+    "statement": "Equilibrium, demand zone, sideways: Buy.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.equilibrium.demand.up",
+    "section": "8",
+    "statement": "Equilibrium, demand zone, uptrend: Buy.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.low.supply.down",
+    "section": "8",
+    "statement": "Low in the Curve, supply zone, downtrend: Wait.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.low.supply.sideways",
+    "section": "8",
+    "statement": "Low in the Curve, supply zone, sideways: Wait.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.low.supply.up",
+    "section": "8",
+    "statement": "Low in the Curve, supply zone, uptrend: Wait.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.low.demand.down",
+    "section": "8",
+    "statement": "Low in the Curve, demand zone, downtrend: Buy.",
+    "source": "image5",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "matrix.low.demand.sideways",
+    "section": "8",
+    "statement": "Low in the Curve, demand zone, sideways: Buy.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.low.demand.up",
+    "section": "8",
+    "statement": "Low in the Curve, demand zone, uptrend: Buy.",
+    "source": "image5",
+    "implemented": true
+  },
+  {
+    "id": "matrix.unknown_trend.wait",
+    "section": "6, 8",
+    "statement": "An unknown trend means Wait, never an error.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "matrix.unknown_curve.wait",
+    "section": "6, 8",
+    "statement": "An unknown curve means Wait, never an error.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T22"
+  },
+  {
+    "id": "score.default_min_8.take_at_8",
+    "section": "9, 13",
+    "statement": "With the default minimum score of 8, a setup scoring 8 is taken.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "score.default_min_8.skip_at_7_5",
+    "section": "9, 13",
+    "statement": "With the default minimum score of 8, a setup scoring 7.5 is skipped.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "score.min_score_param.raise",
+    "section": "9, 13",
+    "statement": "Raising min_score above a setup score skips it.",
+    "source": "md",
+    "implemented": true
+  },
+  {
+    "id": "score.min_score_param.lower",
+    "section": "9, 13",
+    "statement": "Lowering min_score to a setup score takes it.",
+    "source": "md",
+    "implemented": true
+  },
+  {
+    "id": "score.max_is_10",
+    "section": "9",
+    "statement": "The four enhancers add up to a maximum of 10 (3 + 2 + 2 + 3).",
+    "source": "image29, image24, image31, image17",
+    "implemented": true
+  },
+  {
+    "id": "score.seiden.limit_at_9",
+    "section": "9, 13",
+    "statement": "In seiden mode a score of 9 or more is a limit entry.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "score.seiden.confirmation_at_8",
+    "section": "9, 13",
+    "statement": "In seiden mode a score of 8 is a confirmation entry.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "score.seiden.skip_at_7",
+    "section": "9, 13",
+    "statement": "In seiden mode a score of 7 or less is skipped.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.time.best",
+    "section": "9",
+    "statement": "A base of 3 or fewer candles scores 2 for time.",
+    "source": "md, image31",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.time.good",
+    "section": "9",
+    "statement": "A base of 4 to 6 candles scores 1 for time.",
+    "source": "md, image31",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.time.poor",
+    "section": "9",
+    "statement": "A base of more than 6 candles scores 0 for time.",
+    "source": "md, image31",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.strength.best",
+    "section": "9",
+    "statement": "A leg-out range of at least 1.5 x ATR(14) scores 2 for strength.",
+    "source": "image24, research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.strength.good",
+    "section": "9",
+    "statement": "A leg-out range of at least 1.0 x ATR(14) and under 1.5 x ATR scores 1.",
+    "source": "image24, research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.strength.poor",
+    "section": "9",
+    "statement": "A leg-out range under 1.0 x ATR(14) scores 0 for strength.",
+    "source": "image24, research default",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.profit.best",
+    "section": "9",
+    "statement": "A reward of 3R or more to the opposing fresh zone scores 3 for profit zone.",
+    "source": "image17",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.profit.just_below_best",
+    "section": "9",
+    "statement": "A reward just under 3R (2.975R) scores 1.5.",
+    "source": "image17",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.profit.good_at_exactly_2r",
+    "section": "9, 12 item 16",
+    "statement": "A reward of exactly 2R scores 1.5 (Good), not 0.",
+    "source": "image17, research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.profit.just_below_good",
+    "section": "9",
+    "statement": "A reward just under 2R (1.975R) scores 0.",
+    "source": "image17",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.profit.poor",
+    "section": "9",
+    "statement": "A reward under 2R scores 0 for profit zone.",
+    "source": "image17",
+    "implemented": true
+  },
+  {
+    "id": "trade.entry.limit_at_proximal.demand",
+    "section": "10",
+    "statement": "A demand trade enters with a buy limit at the proximal line.",
+    "source": "image21, md",
+    "implemented": true
+  },
+  {
+    "id": "trade.entry.limit_at_proximal.supply",
+    "section": "10",
+    "statement": "A supply trade enters with a sell limit at the proximal line.",
+    "source": "image21, md",
+    "implemented": true
+  },
+  {
+    "id": "trade.entry.confirmation.demand",
+    "section": "10, 12 item 22",
+    "statement": "In confirmation mode, demand enters with a market buy on the LTF close back above the proximal line.",
+    "source": "md, research default",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "trade.stop.at_distal_without_buffer.demand",
+    "section": "11.2",
+    "statement": "With no buffer a buy stop sits on the distal line, as a stop-market order.",
+    "source": "image20, image22",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "trade.stop.at_distal_without_buffer.supply",
+    "section": "11.2",
+    "statement": "With no buffer a sell stop sits on the distal line, as a stop-market order.",
+    "source": "image20, image22",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "trade.stop.buffer_beyond_distal.demand",
+    "section": "11.2, 12 item 19",
+    "statement": "The buy stop sits a buffer of max(2 ticks, 0.1 x ATR) below the distal line.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "trade.stop.buffer_beyond_distal.supply",
+    "section": "11.2, 12 item 19",
+    "statement": "The sell stop sits a buffer of max(2 ticks, 0.1 x ATR) above the distal line.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "trade.target.opposing_zone",
+    "section": "11.3",
+    "statement": "With exit plan opposing_zone the target is the opposing zone proximal line, as a limit order.",
+    "source": "md",
+    "implemented": true
+  },
+  {
+    "id": "exit.plan1.target_3r",
+    "section": "11.3",
+    "statement": "Plan #1 takes profit at 3R.",
+    "source": "md",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "exit.plan1.target_3r.sell",
+    "section": "11.3",
+    "statement": "Plan #1 on a sell takes profit 3R below the entry.",
+    "source": "md",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "exit.plan2.target_2r",
+    "section": "11.3",
+    "statement": "Plan #2 takes profit at 2R.",
+    "source": "md",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "exit.plan1.breakeven_at_2r",
+    "section": "11.3",
+    "statement": "Plan #1 moves the stop to breakeven (the entry) at +2R.",
+    "source": "md",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "exit.plan1.no_move_below_2r",
+    "section": "11.3",
+    "statement": "Plan #1 leaves the stop alone below +2R.",
+    "source": "md",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "exit.plan2.breakeven_at_1r",
+    "section": "11.3",
+    "statement": "Plan #2 moves the stop to breakeven at +1R.",
+    "source": "md",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "exit.plan2.no_move_below_1r",
+    "section": "11.3",
+    "statement": "Plan #2 leaves the stop alone below +1R.",
+    "source": "md",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "exit.stop_moves_only_toward_profit",
+    "section": "11.2",
+    "statement": "A stop is only ever moved toward profit.",
+    "source": "md",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "entry.missed.cancel_at_one_third",
+    "section": "12 item 25",
+    "statement": "An unfilled entry is cancelled once price is 1/3 of the way to the target.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "entry.missed.keep_before_one_third",
+    "section": "12 item 25",
+    "statement": "An unfilled entry is kept while price is short of 1/3 of the way to the target.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "rr.raw_ratio_not_floored",
+    "section": "1",
+    "statement": "Reward to risk is reward divided by risk, not rounded down.",
+    "source": "md",
+    "implemented": false,
+    "task": "T18"
+  },
+  {
+    "id": "rr.exact_ratio",
+    "section": "1",
+    "statement": "A reward of 30 over a risk of 10 is a 3R trade.",
+    "source": "md",
+    "implemented": true
+  },
+  {
+    "id": "rr.min_3.take_at_3r",
+    "section": "11.2, 13",
+    "statement": "A trade at exactly 3R meets the 3:1 minimum and is taken.",
+    "source": "md",
+    "implemented": true
+  },
+  {
+    "id": "rr.min_3.skip_below_3r",
+    "section": "11.2, 13",
+    "statement": "A trade under 3R is skipped.",
+    "source": "md",
+    "implemented": false,
+    "task": "T19"
+  },
+  {
+    "id": "rr.plan2_exempt_from_min_3",
+    "section": "11.3, 12 item 21",
+    "statement": "Plan #2 (2R target) is an explicit exception to the 3:1 minimum.",
+    "source": "md",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "trail.technical.long_moves_after_supply_violated",
+    "section": "11.4",
+    "statement": "Technical trail: after a close beyond a supply zone, move the stop under a new demand.",
+    "source": "image20",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "trail.technical.no_move_without_violation",
+    "section": "11.4",
+    "statement": "Technical trail: with no close beyond a supply zone, the stop does not move.",
+    "source": "image20",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "trail.technical.short_mirror",
+    "section": "11.4, 12 item 29",
+    "statement": "Technical trail, short side: the mirror of the long side.",
+    "source": "image20 (mirror)",
+    "implemented": false,
+    "task": "T23"
+  },
+  {
+    "id": "sizing.tick.units",
+    "section": "11.5",
+    "statement": "Tick form: units = floor(account x risk_pct / (risk ticks x tick value)).",
+    "source": "md",
+    "implemented": false,
+    "task": "T18"
+  },
+  {
+    "id": "sizing.tick.round_down",
+    "section": "11.5",
+    "statement": "Tick form: size rounds down to the size step, never up.",
+    "source": "md",
+    "implemented": false,
+    "task": "T18"
+  },
+  {
+    "id": "sizing.tick.skip_below_one_lot",
+    "section": "11.5",
+    "statement": "Tick form: a size under one lot is skipped (0).",
+    "source": "md",
+    "implemented": false,
+    "task": "T18"
+  },
+  {
+    "id": "sizing.stop_distance_sets_size",
+    "section": "11.5",
+    "statement": "A tighter stop gives a larger size: the stop distance sets the size.",
+    "source": "md",
+    "implemented": false,
+    "task": "T18"
+  },
+  {
+    "id": "sizing.risk_capped_at_2_percent",
+    "section": "11.5, 13",
+    "statement": "Risk per trade is capped at 2% of the account.",
+    "source": "md",
+    "implemented": false,
+    "task": "T18"
+  },
+  {
+    "id": "sizing.inverse.units",
+    "section": "11.5",
+    "statement": "Inverse form: USD amount = risk_BTC / |1/entry - 1/stop|.",
+    "source": "md",
+    "implemented": false,
+    "task": "T18"
+  },
+  {
+    "id": "sizing.inverse.round_down",
+    "section": "11.5",
+    "statement": "Inverse form: the USD amount rounds down to the contract step.",
+    "source": "md",
+    "implemented": false,
+    "task": "T18"
+  },
+  {
+    "id": "sizing.inverse.skip_below_one_lot",
+    "section": "11.5",
+    "statement": "Inverse form: an amount under one contract is skipped (0).",
+    "source": "md",
+    "implemented": false,
+    "task": "T18"
+  },
+  {
+    "id": "freshness.supply.zero_retracements",
+    "section": "5",
+    "statement": "Supply side: a zone price has not come back to is fresh and scores 3 (Best).",
+    "source": "image28, image29",
+    "implemented": true
+  },
+  {
+    "id": "freshness.supply.first_retracement.wick_touch",
+    "section": "5",
+    "statement": "Supply side: a single wick into the zone is one retracement: not fresh, score 1.5.",
+    "source": "image28, image29, research default",
+    "implemented": false,
+    "task": "T20"
+  },
+  {
+    "id": "freshness.supply.first_retracement.single_bar_visit",
+    "section": "5",
+    "statement": "Supply side: one bar inside the zone is one retracement: score 1.5.",
+    "source": "image29, research default",
+    "implemented": false,
+    "task": "T20"
+  },
+  {
+    "id": "freshness.supply.first_retracement.multi_bar_visit",
+    "section": "5",
+    "statement": "Supply side: consecutive bars inside the zone are one visit, so one retracement: score 1.5.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T20"
+  },
+  {
+    "id": "freshness.supply.second_retracement",
+    "section": "5",
+    "statement": "Supply side: a second separate visit to the zone scores 0 (Poor).",
+    "source": "image29",
+    "implemented": true
+  },
+  {
+    "id": "freshness.supply.third_retracement",
+    "section": "5",
+    "statement": "Supply side: three or more visits still score 0.",
+    "source": "image29",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.time.best.supply",
+    "section": "9",
+    "statement": "Supply side: a base of 3 or fewer candles scores 2 for time.",
+    "source": "md, image31",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.time.good.supply",
+    "section": "9",
+    "statement": "Supply side: a base of 4 to 6 candles scores 1 for time.",
+    "source": "md, image31",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.time.poor.supply",
+    "section": "9",
+    "statement": "Supply side: a base of more than 6 candles scores 0 for time.",
+    "source": "md, image31",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.strength.best.supply",
+    "section": "9",
+    "statement": "Supply side: a leg-out range of at least 1.5 x ATR(14) scores 2 for strength.",
+    "source": "image24, research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.strength.good.supply",
+    "section": "9",
+    "statement": "Supply side: a leg-out range of at least 1.0 x ATR(14) and under 1.5 x ATR scores 1.",
+    "source": "image24, research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.strength.poor.supply",
+    "section": "9",
+    "statement": "Supply side: a leg-out range under 1.0 x ATR(14) scores 0 for strength.",
+    "source": "image24, research default",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.profit.best.supply",
+    "section": "9",
+    "statement": "Supply side: a reward of 3R or more to the opposing fresh zone scores 3 for profit zone.",
+    "source": "image17",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.profit.just_below_best.supply",
+    "section": "9",
+    "statement": "Supply side: a reward just under 3R (2.975R) scores 1.5.",
+    "source": "image17",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.profit.good_at_exactly_2r.supply",
+    "section": "9, 12 item 16",
+    "statement": "Supply side: a reward of exactly 2R scores 1.5 (Good), not 0.",
+    "source": "image17, research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.profit.just_below_good.supply",
+    "section": "9",
+    "statement": "Supply side: a reward just under 2R (1.975R) scores 0.",
+    "source": "image17",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.profit.poor.supply",
+    "section": "9",
+    "statement": "Supply side: a reward under 2R scores 0 for profit zone.",
+    "source": "image17",
+    "implemented": true
+  },
+  {
+    "id": "trade.entry.confirmation.supply",
+    "section": "10, 12 item 22",
+    "statement": "In confirmation mode, supply enters with a market sell on an LTF close back below proximal.",
+    "source": "md, research default",
+    "implemented": false,
+    "task": "T23"
+  }
+]

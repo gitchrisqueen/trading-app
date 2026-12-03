@@ -1,0 +1,295 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+// Drivers for the golden fixtures (issue #87, docs/eval-code.md). A driver feeds one fixture to the REAL
+// engine (TradingLogic and ChartHelper on the in-memory fake connector) and returns what the engine
+// did, in the spec's terms, so it can be compared with the fixture's expected result.
+//
+// This file is the only place the golden suite touches engine internals. When a task renames or
+// moves an engine function, fix it here. When a task adds a spec parameter to the engine, move that
+// parameter from ENGINE_FIXED to SETTERS (or add a setter) so fixtures that use it can pass.
+
+const TradingLogic = require('../../../src/tradinglogic');
+const ChartHelper = require('../../../src/charthelper');
+const FakeDataConnector = require('../../../__mocks__/fakeDataConnector');
+const {T0, MINUTE, series} = require('./bars');
+const {toBarMap} = require('../candles');
+
+const ch = new ChartHelper();
+const INSTRUMENT = 'BTC-PERPETUAL';
+// Minutes per timeframe role. HTF / ITF = 3, so the engine's pivot size is 2 bars on each side.
+const DEFAULT_TIMEFRAMES = {HTF: 15, ITF: 5, LTF: 1};
+
+// Spec parameters (wiki/TradingStrategyDoc_text_only.md section 13) the engine can be told today.
+const SETTERS = {
+    min_score: (tl, v) => { tl.minOddsEnhancerScore = v; },
+    min_reward_risk: (tl, v) => { tl.minRewardRiskRatio = v; },
+    tick_size: (tl, v) => { tl.minTickSize = v; },
+    size_step: (tl, v) => { tl.contractMultiple = v; },
+    // Applied together with tick_size after the loop: tick_value = tick_size x multiplier
+    multiplier: () => {}
+};
+
+// Spec parameters the engine cannot be told, with the one value its fixed behaviour matches today.
+// A fixture that sets one of these to another value cannot pass, so it is reported as unsupported.
+const ENGINE_FIXED = {
+    allowContinuation: true,       // every run of boring bars is a zone, whatever its legs
+    stop_buffer_ticks: 0,          // the stop sits on the zone line with no buffer
+    stop_buffer_atr: 0,
+    exit_plan: 'opposing_zone',    // the target is the opposing zone's proximal line
+    entry_mode: 'limit',
+    score_mode: 'threshold',
+    risk_pct: 0.02                 // getMaxAccountRiskUSD() defaults to 2%
+};
+
+const CURVE_ENGINE = {high: 'HIGH', equilibrium: 'EQUAL', low: 'LOW', unknown: 'UNKOWN'};
+const CURVE_SPEC = {High: 'High', Equal: 'Equilibrium', Low: 'Low', Unknown: 'Unknown'};
+const TREND_ENGINE = {up: 'UP', sideways: 'SIDEWAYS', down: 'DOWN', unknown: 'UNKOWN'};
+const TREND_SPEC = {
+    'Uptrend': 'Up', 'Strong Uptrend': 'Up', 'Downtrend': 'Down', 'Strong Downtrend': 'Down',
+    'Sideways': 'Sideways', 'UNKOWN': 'Unknown'
+};
+
+function timeframesOf(fx) {
+    return Object.assign({}, DEFAULT_TIMEFRAMES, fx.timeframes);
+}
+
+/** A fixed "now" one hour after the last bar of the fixture, so every bar counts as closed. */
+function fixtureNow(fx) {
+    const tf = timeframesOf(fx);
+    let last = T0;
+    for (const [role, rows] of Object.entries(fx.bars || {})) {
+        last = Math.max(last, T0 + (rows.length - 1) * tf[role] * MINUTE);
+    }
+    return last + 60 * MINUTE;
+}
+
+/** Apply the fixture's parameters. Returns the ones the engine cannot honour, as "name=value". */
+function applyParams(tl, params) {
+    const unsupported = [];
+    for (const [name, value] of Object.entries(params || {})) {
+        if (SETTERS[name]) {
+            SETTERS[name](tl, value);
+        } else if (!(name in ENGINE_FIXED && ENGINE_FIXED[name] === value)) {
+            unsupported.push(`${name}=${value}`);
+        }
+    }
+    if (params && params.multiplier !== undefined) {
+        tl.tickValue = tl.minTickSize * params.multiplier;
+    }
+    return unsupported;
+}
+
+function buildEngine(fx) {
+    const tf = timeframesOf(fx);
+    const connector = new FakeDataConnector(fx.connector || {});
+    const tl = new TradingLogic(connector, false);
+    tl.HTF = tf.HTF;
+    tl.ITF = tf.ITF;
+    tl.LTF = tf.LTF;
+    tl.insturmentTimeframeMap = new Map([[tf.HTF, INSTRUMENT], [tf.ITF, INSTRUMENT], [tf.LTF, INSTRUMENT]]);
+    for (const [role, rows] of Object.entries(fx.bars || {})) {
+        tl.barMap.set(tf[role], toBarMap(series(tf[role], rows)));
+    }
+    if (fx.price !== undefined) {
+        connector.setPrice(INSTRUMENT, fx.price);
+    }
+    const unsupported = applyParams(tl, fx.params);
+    return {tl, connector, tf, unsupported};
+}
+
+/** The bars of a zone: rows first..last (inclusive) of the LTF series, as engine bars. */
+function zoneBars(fx, tf) {
+    const [first, last] = fx.base;
+    return series(tf.LTF, fx.bars.LTF).slice(first, last + 1);
+}
+
+const barIndex = (time, tfMinutes) => (time - T0) / (tfMinutes * MINUTE);
+
+function bracketMap(b, currentStop, withEntry) {
+    const uid = `S:${b.stop}|E:${b.entry}|T:${b.target}|1700000000|1700000100`;
+    const exitSide = b.direction === 'buy' ? 'sell' : 'buy';
+    const legs = new Map();
+    if (withEntry) {
+        legs.set('entry', {label: uid + '|entry', direction: b.direction});
+    } else {
+        legs.set('stop', {label: uid + '|stop', direction: exitSide, stop_price: currentStop,
+            order_id: 's1', amount: 400});
+        legs.set('target', {label: uid + '|target', direction: exitSide, price: b.target,
+            order_id: 't1', amount: 400});
+    }
+    return new Map([[uid, legs]]);
+}
+
+const KINDS = {
+    // fx.bar = [open, high, low, close]
+    candle(e, fx) {
+        const [open, high, low, close] = fx.bar;
+        const bar = {time: T0, open, high, low, close};
+        return {
+            class: ch.isBoringBar(bar) ? 'boring' : (ch.isExcitingBar(bar) ? 'exciting' : 'neither'),
+            body: ch.getBarBody(bar),
+            range: ch.getBarRange(bar)
+        };
+    },
+
+    // The zones the engine maps on the LTF: type, first and last base bar, lines and freshness
+    zones({tl, tf}, fx) {
+        tl.assessTimeFrame(tf.LTF);
+        const map = tl.zoneMap.get(tf.LTF);
+        const zones = [];
+        for (const type of ['supply', 'demand']) {
+            for (const [time, base] of map[type]) {
+                const props = ch.getZoneProperties(base, fx.price);
+                zones.push({
+                    type, firstBar: barIndex(time, tf.LTF), lastBar: barIndex(base[base.length - 1].time, tf.LTF),
+                    proximal: props.proximal, distal: props.distal, fresh: map['fresh' + type].has(time)
+                });
+            }
+        }
+        return {zones: zones.sort((a, b) => a.firstBar - b.firstBar)};
+    },
+
+    // The lines the engine draws for the base fx.base = [first, last]
+    lines({tf}, fx) {
+        const props = ch.getZoneProperties(zoneBars(fx, tf), fx.price);
+        return {type: props.isSupply ? 'supply' : (props.isDemand ? 'demand' : 'none'),
+            proximal: props.proximal, distal: props.distal};
+    },
+
+    legOut({tl, tf}, fx) {
+        const legs = tl.getLegsOut(zoneBars(fx, tf), tf.LTF);
+        return {legOutCount: legs ? legs.length : 0};
+    },
+
+    freshness({tl, tf}, fx) {
+        const base = zoneBars(fx, tf);
+        return {fresh: tl.isFreshZone(base, tf.LTF), freshnessScore: tl.getOddEnhancers(base, tf.LTF).freshness};
+    },
+
+    // Zone-level enhancers for the base fx.base
+    enhancer({tl, tf}, fx) {
+        return tl.getOddEnhancers(zoneBars(fx, tf), tf.LTF);
+    },
+
+    // Enhancers carried by the trade the engine builds from the entry zone fx.base
+    tradeEnhancer({tl, tf}, fx) {
+        tl.assessTimeFrame(tf.LTF);
+        const order = tl.getTradeOrder(zoneBars(fx, tf), tf.LTF);
+        return order ? Object.assign({}, order.bracketOrder.oddsEnhancer) : {};
+    },
+
+    scoreTotal({tl}, fx) {
+        return {total: tl.getBracketOrderOddsEnhancerScore({oddsEnhancer: fx.enhancers})};
+    },
+
+    curve({tl, tf}) {
+        tl.assessTimeFrame(tf.HTF);
+        tl.determineCurve();
+        return {curve: CURVE_SPEC[tl.getCurve()]};
+    },
+
+    trend({tl}) {
+        tl.determineTrend();
+        return {trend: TREND_SPEC[tl.getTrend()]};
+    },
+
+    // determineTrades with the curve and trend given, and the enhancer scores fixed by the fixture
+    // so that only the rule under test decides. fx.zone ('supply' | 'demand') asks for one action.
+    queue({tl, tf}, fx) {
+        tl.assessTimeFrame(tf.LTF);
+        if (fx.bars.ITF) {
+            tl.assessTimeFrame(tf.ITF);
+        }
+        tl.curve = tl.curvePlacements[CURVE_ENGINE[fx.curve]];
+        tl.trend = tl.trends[TREND_ENGINE[fx.trend]];
+        if (fx.enhancers) {
+            tl.getOddEnhancers = () => Object.assign({}, fx.enhancers);
+        }
+        tl.determineTrades();
+        const queued = [...tl.getQueuedOrders().values()].map((o) => o.direction).sort();
+        const result = {queued, entry: queued.length ? 'limit' : 'skip'};
+        if (fx.zone === 'supply') {
+            result.action = queued.includes('sell') ? 'Sell' : 'Wait';
+        } else if (fx.zone === 'demand') {
+            result.action = queued.includes('buy') ? 'Buy' : 'Wait';
+        }
+        return result;
+    },
+
+    // The bracket the engine builds from the entry zone fx.base
+    trade({tl, tf}, fx) {
+        tl.assessTimeFrame(tf.LTF);
+        const order = tl.getTradeOrder(zoneBars(fx, tf), tf.LTF);
+        if (!order) {
+            return {order: false};
+        }
+        const bo = order.bracketOrder;
+        return {
+            direction: bo.direction, entry: bo.entry.price, stop: bo.stop.price, target: bo.target.price,
+            entryOrder: bo.entry.orderType, stopOrder: bo.stop.orderType, targetOrder: bo.target.orderType
+        };
+    },
+
+    // A bracket with the given prices: risk, reward and reward-to-risk as the engine computes them
+    bracket({tl}, fx) {
+        const blank = tl.getBracketOrderBlank();
+        const b = fx.bracket;
+        const bo = tl.createCompleteBracketOrder(b.direction === 'buy' ? blank.BUY : blank.SELL,
+            b.stop, b.entry, b.target, {});
+        return {risk: tl.getBORisk(bo), reward: tl.getBOReward(bo), rr: tl.getBORRratio(bo)};
+    },
+
+    // Stop management: the stop price after one pass of the engine's trail logic at fx.price
+    async manage({tl, connector}, fx) {
+        const start = fx.currentStop !== undefined ? fx.currentStop : fx.bracket.stop;
+        await tl.updateTrailStops(bracketMap(fx.bracket, start, false));
+        const edits = connector.callsTo('editStopOrder');
+        return {stop: edits.length ? edits[edits.length - 1].args[2] : start};
+    },
+
+    // An unfilled entry with price at fx.price: is it cancelled as a missed entry?
+    async missed({tl, connector}, fx) {
+        await tl.handleMissedEntries(bracketMap(fx.bracket, fx.bracket.stop, true));
+        return {cancelled: connector.callsTo('cancelByLabel').length > 0};
+    },
+
+    // Position size in contracts or USD (fx.form 'tick' or 'inverse')
+    size({tl}, fx) {
+        if (fx.form === 'tick') {
+            const ticks = tl.getRiskInTicks(Math.abs(fx.entry - fx.stop));
+            return {size: tl.getTradeSize(ticks)};
+        }
+        // The engine has no inverse-contract sizing function yet (task T18)
+        return {};
+    },
+
+    // The engine has no confirmation entry yet (task T23)
+    confirmation() {
+        return {};
+    },
+
+    // The engine has no technical trail yet: it steps the stop by 1R (task T23)
+    trail() {
+        return {};
+    }
+};
+
+/**
+ * Run one fixture through the engine.
+ * @returns {Promise<{result: Object, unsupported: string[]}>} what the engine did, and the fixture
+ *   parameters it cannot honour. A throw inside the engine is returned as {threw: message}.
+ */
+async function run(fx) {
+    const engine = buildEngine(fx);
+    let result;
+    try {
+        result = await KINDS[fx.kind](engine, fx);
+    } catch (err) {
+        result = {threw: err.message};
+    }
+    return {result, unsupported: engine.unsupported};
+}
+
+module.exports = {run, fixtureNow, KINDS, DEFAULT_TIMEFRAMES, SETTERS, ENGINE_FIXED};
