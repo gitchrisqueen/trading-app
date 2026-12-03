@@ -262,7 +262,8 @@ configurations as "Real-data runs" above, with only the range changed back to th
 reversal and `0447fe94…` for the break, in the trial records). From the repo root, with the data fetched under `data/`
 as [benchmark-tsmom.md](benchmark-tsmom.md) ("Running it") describes and the code committed. The two config files and
 the logs live in a folder outside the repo (`$CFG` below): the run command refuses a working tree with changes or
-untracked files that are not git-ignored (the trial ledger aside) unless `--allow-dirty` is given, which these runs did not use (their trial records show a clean tree).
+untracked files that are not git-ignored (the trial ledger aside) unless `--allow-dirty` is given, which these runs
+did not use (their trial records show a clean tree).
 
 ```bash
 node --max-old-space-size=12000 scripts/backtest/run.js --config "$CFG/v03b-reversal.json" --run-id v03b-reversal \
