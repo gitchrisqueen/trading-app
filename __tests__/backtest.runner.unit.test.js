@@ -419,6 +419,19 @@ describe('the real TradingLogic', () => {
         expect(replayFrom - earliest[TIMEFRAMES.LTF]).toBe(ENGINE_WARMUP_DAYS.LTF * DAY);
     });
 
+    test('the default engine is a backtest engine and gets the run\'s params (T19)', async () => {
+        const {store, replayFrom} = scenarioStore();
+        const c = connectorFor(store, replayFrom);
+        const result = await runBacktest({connector: c, timeframes: TIMEFRAMES, replayTo: replayFrom,
+            params: {zoneDetection: 'legacy'}});
+        expect(result.engine.isBacktest).toBe(true);
+        expect(result.engine.params.zoneDetection).toBe('legacy');
+        // The legacy detection ran: its bases are plain bar arrays with no detected type
+        const ltf = [...result.engine.baseMap.get(TIMEFRAMES.LTF).values()];
+        expect(ltf.length).toBeGreaterThan(0);
+        expect(ltf.every((z) => z.zoneType === undefined)).toBe(true);
+    });
+
     test('warm-up data that starts one minute late fails the run with a WarmupError', async () => {
         const s = scenario();
         // The engine asks for HTF bars from exactly 93 days before the replay; the data starts one minute after
@@ -440,19 +453,20 @@ describe('the real TradingLogic', () => {
         const {store, replayFrom} = scenarioStore();
         const {c, result} = await runScenario(store, replayFrom);
         // The uid carries the first-bar times (seconds) of the target zone (supply base, 13 bars before the replay)
-        // and the entry zone (demand base, 5 bars before)
-        const uid = `S:100|E:101|T:107|${(replayFrom - 13 * MINUTE) / 1000}|${(replayFrom - 5 * MINUTE) / 1000}`;
+        // and the entry zone (demand base, 5 bars before). The stop is the demand distal line 99.5, the lowest
+        // wick of the base (bodies 100 to 101, wicks half a point beyond): T19 moved it from the body (100)
+        const uid = `S:99.5|E:101|T:107|${(replayFrom - 13 * MINUTE) / 1000}|${(replayFrom - 5 * MINUTE) / 1000}`;
         const req = result.requests.map(r => [r.time - replayFrom, r.method, ...r.args]);
-        // Size (T18), by hand: equity 1 BTC, riskPct 1%, so risk 0.01 BTC. Entry 101, stop 100: 1.0 point. Costs:
-        // stop slippage 2 ticks x 0.5 = 1.0, so the stop fills at 99; taker fee 0.00035 (the legacy config rate).
-        // Loss per USD = (1/99 - 1/101) + 0.00035 / 99 = 0.00020002 + 0.00000354 = 0.00020355 BTC.
-        // 0.01 / 0.00020355 = 49.13 USD, below the 3x cap (307.5 USD), rounded down to the 10 USD step: 40
-        const SIZE = 40;
+        // Size (T18), by hand: equity 1 BTC, riskPct 1%, so risk 0.01 BTC. Entry 101, stop 99.5 (T19): 1.5 points.
+        // Costs: stop slippage 2 ticks x 0.5 = 1.0, so the stop fills at 98.5; taker fee 0.00035 (the legacy config
+        // rate). Loss per USD = (1/98.5 - 1/101) + 0.00035 / 98.5 = 0.00025129 + 0.00000355 = 0.00025485 BTC.
+        // 0.01 / 0.00025485 = 39.24 USD, below the 3x cap (307.5 USD), rounded down to the 10 USD step: 30
+        const SIZE = 30;
         expect(req.slice(0, 6)).toEqual([
             // Queued at init, placed after the first replayed bar closes at 102.5 (within a third of the reward)
             [MINUTE, 'placeOrder', INSTRUMENT, 'buy_limit', SIZE, 101, uid + '|entry', false],
             // The entry filled on bar 3 (low 100.5 trades through 101); legs placed on delivery of the fill
-            [3 * MINUTE, 'placeOrder', INSTRUMENT, 'sell_stop_market', SIZE, 100, uid + '|stop', true],
+            [3 * MINUTE, 'placeOrder', INSTRUMENT, 'sell_stop_market', SIZE, 99.5, uid + '|stop', true],
             [3 * MINUTE, 'placeOrder', INSTRUMENT, 'sell_limit', SIZE, 107, uid + '|target', true],
             // The target filled on bar 4 (high 108); the engine cancels the rest of the bracket
             [4 * MINUTE, 'cancelByLabel', uid + '|stop'],

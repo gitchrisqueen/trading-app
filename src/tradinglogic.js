@@ -13,7 +13,7 @@ const oddsEnhancers = require('./engine/oddsenhancers');
 const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
-const {createParams, assertContextRules} = require('./engine/params');
+const {createParams, assertContextRules, assertZoneDetection} = require('./engine/params');
 const market = require('./engine/market');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
@@ -39,8 +39,8 @@ class TradingLogic {
      *        default 60000) while one event handler is still running
      * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js)
      * @param {boolean} [options.backtest] - true when this engine replays history. Only a backtest may run with
-     *        `contextRules`, `sizingMode` or `marketSetup` set to 'legacy'; the constructor and `init` refuse them
-     *        otherwise.
+     *        `contextRules`, `zoneDetection`, `sizingMode` or `marketSetup` set to 'legacy'; the
+     *        constructor and `init` refuse them otherwise.
      * @param {Object} [options.instrumentSpec] - the instrument facts for sizing (tick size, contract size,
      *        inverse or linear, minimum size, taker fee), see sizing.normalizeSizingSpec. Defaults to the
      *        connector's optional `getInstrumentSpec(instrument)`. With neither, no trade is sized.
@@ -51,6 +51,7 @@ class TradingLogic {
         this.isBacktest = !!(options && options.backtest === true);
         this.instrumentSpec = (options && options.instrumentSpec) || null;
         assertContextRules(this.params, this.isBacktest);
+        assertZoneDetection(this.params, this.isBacktest);
         sizing.validateSizingConfig(this.params, this.runMode);
         // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
         this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
@@ -110,6 +111,10 @@ class TradingLogic {
         this.barMap = new Map();
         this.baseMap = new Map();
         this.zoneMap = new Map();
+        // Invalidated zones per timeframe, for logging and the trade log only (T19)
+        this.invalidatedZones = new Map();
+        // Keys of removed zones per timeframe, so a rescan does not find (and report) one again
+        this.removedZoneKeys = new Map();
 
         this.curvePlacements = {
             HIGH:
@@ -255,6 +260,14 @@ class TradingLogic {
     }
 
     /**
+     * Throws unless the zone detection may run here: `spec` always; `legacy` (the pre-T19 detection, kept for A/B
+     * comparison) only in a backtest (`options.backtest`). Called first by `init`, before any connection.
+     */
+    assertZoneDetectionAllowed() {
+        assertZoneDetection(this.params, this.isBacktest);
+    }
+
+    /**
      * Initiate all the asynchronous methods that need to run for this instance
      * @returns {Promise<void>}
      */
@@ -265,6 +278,7 @@ class TradingLogic {
         market.assertTimeframesSupplied({HTF: this.HTF, ITF: this.ITF, LTF: this.LTF}, this.isBacktest);
         market.assertMarketSetup(this.params, this.isBacktest);
         this.log('Started');
+        this.assertZoneDetectionAllowed();
         // Parameters can change after construction: check the sizing configuration again before anything runs
         sizing.validateSizingConfig(this.params, this.runMode);
         await this._DataConnector.init();
@@ -789,10 +803,94 @@ class TradingLogic {
     }
 
     /**
-     *
+     * Update the zones (bases) of the timeframe. Under `zoneDetection: 'spec'` (the default) the zones are found
+     * per spec section 4 and invalidated per section 5.1; see `updateSpecZoneMap`. Under `'legacy'` (backtest
+     * comparison only) every run of `baseMinSize` boring bars is a base, as before T19.
      * @param timeframe
      */
     updateBaseMap(timeframe) {
+        if (this.params.zoneDetection === zones.DETECTION.LEGACY) {
+            return this.legacyUpdateBaseMap(timeframe);
+        }
+        if (this.params.zoneDetection !== zones.DETECTION.SPEC) {
+            throw new Error(`Unknown zoneDetection ${JSON.stringify(this.params.zoneDetection)}: use spec or legacy`);
+        }
+        return this.updateSpecZoneMap(timeframe);
+    }
+
+    /**
+     * Spec zone update: rescan from the first leg-in bar of the newest zone (so a zone still forming is found
+     * again with its latest leg-out), keep older zones, drop the invalidated ones and record each in the
+     * invalidated-zone history (logged, never traded).
+     * @param timeframe
+     */
+    updateSpecZoneMap(timeframe) {
+        let previous = this.baseMap.has(timeframe) ? this.baseMap.get(timeframe) : new Map();
+        if (!this.removedZoneKeys.has(timeframe)) {
+            this.removedZoneKeys.set(timeframe, new Set());
+        }
+        let removedKeys = this.removedZoneKeys.get(timeframe);
+        let scanStart = zones.getScanStartTime(previous);
+        let bars = this.getBarsMapped(timeframe, scanStart === undefined ? 0 : scanStart);
+        let updated = zones.updateZoneMap(previous, bars, scanStart, this.params, removedKeys);
+        this.baseMap.set(timeframe, updated.zones);
+        for (const removed of updated.invalidated) {
+            removedKeys.add(removed.key);
+            this.recordInvalidatedZone(timeframe, removed);
+        }
+        // A removed zone can only be found again by a scan that starts at or before its key, from bars still held:
+        // forget the keys before the next scan start or before the oldest bar
+        let nextScanStart = zones.getScanStartTime(updated.zones);
+        let oldestBar = Infinity;
+        for (const time of this.barMap.get(timeframe).keys()) {
+            oldestBar = Math.min(oldestBar, time);
+        }
+        let forgetBefore = Math.max(nextScanStart === undefined ? -Infinity : nextScanStart, oldestBar);
+        for (const key of removedKeys) {
+            if (key < forgetBefore) {
+                removedKeys.delete(key);
+            }
+        }
+    }
+
+    /**
+     * Keep a removed zone in the timeframe's invalidated-zone history (at most `invalidatedZoneHistory` entries,
+     * oldest dropped first) and log it.
+     * @param timeframe
+     * @param {{key: number, zone: Array<Object>, time: number, close: number, reason: string}} removed
+     */
+    recordInvalidatedZone(timeframe, removed) {
+        if (!this.invalidatedZones.has(timeframe)) {
+            this.invalidatedZones.set(timeframe, []);
+        }
+        let history = this.invalidatedZones.get(timeframe);
+        let entry = {
+            zoneTime: removed.key, zoneType: removed.zone.zoneType, pattern: removed.zone.pattern,
+            proximal: removed.zone.proximal, distal: removed.zone.distal,
+            invalidatedAt: removed.time, close: removed.close, reason: removed.reason
+        };
+        history.push(entry);
+        while (history.length > this.params.invalidatedZoneHistory) {
+            history.shift();
+        }
+        this.log(`Zone invalidated on timeframe ${timeframe}: ${entry.zoneType} ${entry.pattern} ` +
+            `proximal ${entry.proximal} distal ${entry.distal}, ${entry.reason} (close ${entry.close})`);
+    }
+
+    /**
+     * Invalidated zones of the timeframe, oldest first. For logging and the trade log only, never for trading.
+     * @param timeframe
+     * @returns {Array<Object>}
+     */
+    getInvalidatedZones(timeframe) {
+        return this.invalidatedZones.has(timeframe) ? this.invalidatedZones.get(timeframe).slice() : [];
+    }
+
+    /**
+     * LEGACY zone update (backtest comparison only): the pre-T19 base search.
+     * @param timeframe
+     */
+    legacyUpdateBaseMap(timeframe) {
         //Dont delete bases. They dont change. Just update since last bar time
         //this.log(`Updating BaseMap for Timeframe: ${timeframe}`);
         let merged;
@@ -809,13 +907,14 @@ class TradingLogic {
             let bars = this.getBarsMapped(timeframe, lastBaseTime);
             //this.log(`Bars Count: ${bars.size}`);
 
-            let newBaseMap = zones.discoverBasesFromBars(bars, this.params.baseMinSize,
+            let newBaseMap = zones.legacyDiscoverBasesFromBars(bars, this.params.baseMinSize,
                 this.params.excitingBodyFraction);
             merged = new Map([...currentBaseMap, ...newBaseMap]);
         } else {
             let bars = this.getBarsMapped(timeframe);
             //this.log(`Bars Count: ${bars.size}`);
-            merged = zones.discoverBasesFromBars(bars, this.params.baseMinSize, this.params.excitingBodyFraction);
+            merged = zones.legacyDiscoverBasesFromBars(bars, this.params.baseMinSize,
+                this.params.excitingBodyFraction);
         }
 
         this.baseMap.set(timeframe, merged);
@@ -924,9 +1023,11 @@ class TradingLogic {
 
     /**
      * Drop the oldest bar of the timeframe, so one new bar replaces one old bar and the map keeps the
-     * size it was loaded with. A bar is kept when a known base still needs it: freshness counts touches
-     * on every bar after a base, and updateBaseMap restarts from the first bar of the newest base.
-     * Zones never expire, so while one is older than the loaded window the map grows past it.
+     * size it was loaded with. A bar is kept when a known zone still needs it (`zones.getOldestRetainedTime`:
+     * from a spec zone's first leg-in bar, or a legacy base's first bar): freshness counts touches on every bar
+     * after a zone, and updateBaseMap rescans from the newest zone. Under spec detection an invalidated zone is
+     * removed from the map, so its bars may be evicted: invalidation is the zone expiry rule. A zone that is
+     * never invalidated is never evicted, so while one is older than the loaded window the map grows past it.
      * @param timeframe
      * @returns {boolean} true when a bar was removed
      */
@@ -937,12 +1038,8 @@ class TradingLogic {
             firstTime = Math.min(firstTime, time);
         }
 
-        let oldestBaseTime = Infinity;
-        if (this.baseMap.has(timeframe)) {
-            for (const baseTime of this.baseMap.get(timeframe).keys()) {
-                oldestBaseTime = Math.min(oldestBaseTime, baseTime);
-            }
-        }
+        let oldestBaseTime = this.baseMap.has(timeframe) ?
+            zones.getOldestRetainedTime(this.baseMap.get(timeframe)) : Infinity;
 
         if (firstTime >= oldestBaseTime) {
             this.log(`Bar map for timeframe ${timeframe} not trimmed: a known zone starts at its oldest bar. ` +
@@ -1103,7 +1200,8 @@ class TradingLogic {
                 let calculatedOddEnhancers = this.getOddEnhancers(opposingZone, timeframe);
                 // Buy when the stop is below the target, else sell
                 tradeOrder = tradePlan.buildTradeOrder(entryAndStop, opposingZone, currentPrice,
-                    calculatedOddEnhancers, this.getBracketOrderBlank(), this.bracketOrder.BUY.status.pending);
+                    calculatedOddEnhancers, this.getBracketOrderBlank(), this.bracketOrder.BUY.status.pending,
+                    (reason) => this.logError(reason));
             }
         }
         return tradeOrder;

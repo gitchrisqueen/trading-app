@@ -19,7 +19,7 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson} = require('../../src/backtest/runner');
-const {CONTEXT_RULES} = require('../../src/engine/params');
+const {CONTEXT_RULES, ZONE_DETECTIONS} = require('../../src/engine/params');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 
@@ -64,7 +64,7 @@ function parseTime(value, label) {
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'sizingMode', 'marketSetup'];
+        'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -84,6 +84,10 @@ function normaliseConfig(raw) {
     if (!CONTEXT_RULES.includes(contextRules)) {
         throw new Error(`Config contextRules must be one of ${CONTEXT_RULES.join(', ')}`);
     }
+    const zoneDetection = raw.zoneDetection === undefined ? 'spec' : raw.zoneDetection;
+    if (!ZONE_DETECTIONS.includes(zoneDetection)) {
+        throw new Error(`Config zoneDetection must be one of ${ZONE_DETECTIONS.join(', ')}`);
+    }
     const sizingMode = raw.sizingMode === undefined ? 'spec' : raw.sizingMode;
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
@@ -102,6 +106,7 @@ function normaliseConfig(raw) {
         broker: broker,
         startingEquityBTC: equity,
         contextRules: contextRules,
+        zoneDetection: zoneDetection,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
     };
@@ -226,8 +231,9 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     const result = await runBacktest({
         connector: connector,
         timeframes: config.timeframes,
-        params: {contextRules: config.contextRules, sizingMode: config.sizingMode,
-            marketSetup: config.marketSetup, instrument: config.instrument},
+        params: {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
+            sizingMode: config.sizingMode, marketSetup: config.marketSetup,
+            instrument: config.instrument},
         replayTo: replayTo,
         onBar: ({index}) => {
             state.replayed = index;

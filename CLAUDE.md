@@ -55,3 +55,12 @@ npm run testintdebug      # integration tests only (*.int.test.js)
   `*.js` change, and pushes it only from `master` or a `v*` tag. Both cancel superseded PR runs.
 - Jest mocks chalk (ESM-only) in `__mocks__/chalk.js`. Integration tests (`*.int.test.js`) skip unless
   `DERIBIT_TEST_KEY` and `DERIBIT_TEST_SECRET` are set. Coverage floors are per file in `jest.config.js`.
+
+## graft code index and caveman style (optional tooling)
+
+- graft is a code-graph index. This repo adds a `graft` MCP server (`.mcp.json`) and a skill (`.claude/skills/graft/`). Package: `@nanonets/graft` (install is not version-pinned). Nothing runs automatically: there are no hooks and no status line, and nothing is pre-approved.
+- Install: `npm install -g @nanonets/graft`, then run `graft build` once in the repo. `graft build` creates the local `graft/` index, which is gitignored (`/graft/`) and never committed. Until it exists the skill is inert.
+- Without the CLI: the `graft` MCP server fails to start and agents use normal Grep and Read. With it, Claude Code starts `graft mcp` (the `graft` binary already on your PATH, no download) only when you approve the project MCP server, under your normal permission settings.
+- Opt out for yourself: decline the `graft` MCP server when Claude Code asks (or leave `graft` off PATH, or run `npm uninstall -g @nanonets/graft`). The skill then skips itself.
+- Remove everything: delete `.mcp.json`, `.claude/skills/graft/`, `.ignore`, the `/graft/` line in `.gitignore`, the caveman files (`.cursor/rules/caveman.mdc`, `.windsurf/rules/caveman.md`, `.clinerules/caveman.md`) and the blocks between `<!-- caveman-begin -->` and `<!-- caveman-end -->` in `AGENTS.md` and `.github/copilot-instructions.md` (delete those two files if nothing else is in them).
+- The caveman rules ask agents for terse replies. They do not apply to code, commits, PRs or docs.

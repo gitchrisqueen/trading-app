@@ -49,6 +49,7 @@ and timeframes (see the `marketSetup` row below).
    | `startingEquityBTC` | 1 | Starting deposit |
    | `sizingMode` | `spec` | `spec` (size from the stop distance, `riskPct` of the realised balance) or `legacy` (the sizing before T18, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `contextRules` | `spec` | `spec` (curve, trend and decision table as the spec gives them) or `legacy` (the rules before T22, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
+   | `zoneDetection` | `spec` | `spec` (zone detection per the diagrams) or `legacy` (the detection before T19, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -82,9 +83,11 @@ of any hash.
 ## Event order
 
 The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true,
-params: ...})` (`backtest: true` is what lets `contextRules`, `sizingMode` and `marketSetup` set to `'legacy'` run; a
-live engine refuses all three). The runner fills in the engine's `instrument` (the connector's) and `timeframePreset`
-(the run's timeframes) parameters, so a backtest and a live run read the same ones. Going back to the pre-T18 sizing in a live run means reverting the T18 PR. To compare the two sizings,
+params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'`, `zoneDetection: 'legacy'`,
+`sizingMode: 'legacy'` and `marketSetup: 'legacy'` run; a live engine refuses all four). The runner fills in the
+engine's `instrument` (the connector's) and `timeframePreset` (the run's timeframes) parameters, so a backtest and
+a live run read the same ones. Going back to the pre-T18 sizing in a live run means reverting the T18 PR. To
+compare the two sizings,
 set `"sizingMode": "legacy"` in the run config (the table below), or pass `params` to `runBacktest`:
 
 ```js
@@ -202,4 +205,5 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   manifest and profile summary are posted on the pull request that added this file.
 - **Engine defects show up in results.** The smoke run hit a defect where a finished bracket is re-placed and its
   fill is never protected (issue #121, fixed: a finished uid is no longer queued again), and the zone-type defect
-  pinned for T19. A backtest of today's engine measures the defects still open.
+  that T19 fixed (issue #64: the type followed the price, so a broken zone flipped). A backtest of today's engine
+  measures the defects still open: see the pinned-defect list in [testing.md](testing.md).

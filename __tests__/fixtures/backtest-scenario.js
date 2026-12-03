@@ -57,7 +57,8 @@ class PathBuilder {
  *   ITF (5m):  a rising zig-zag (higher highs, higher lows);
  *   LTF (1m):  a 2-bar supply base 107-108, a drop, a 2-bar demand base 100-101 (the hand-built demand zone)
  *              and a small rally to 103.
- * The engine queues a buy: entry 101 (demand proximal), stop 100 (distal), target 107 (supply proximal).
+ * The engine queues a buy: entry 101 (demand proximal), stop 99.5 (distal: the lowest wick of the demand base,
+ * whose bars wick half a point below their bodies; T19), target 107 (supply proximal).
  * Replay: price dips to 100.5 (the entry trades through 101 and fills), then one bar rallies to 108 (the target
  * trades through 107 and fills).
  */

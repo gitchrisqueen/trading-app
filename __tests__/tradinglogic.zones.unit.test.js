@@ -4,10 +4,12 @@
 
 // Characterisation tests (issue #52): zone discovery and zone lines, as the code behaves today.
 // Pinned defects are marked KNOWN DEFECT; spec rules the code does not meet are test.failing.
-// See docs/testing.md.
+// See docs/testing.md. Since T19 (issue #64) the engine uses the spec detection by default; the tests that pin the
+// pre-T19 detection run it through `zoneDetection: 'legacy'` (backtest comparison only) and say so in their title.
+// The spec detection itself is tested in engine.zones.unit.test.js.
 
 const f = require('./fixtures/candles');
-const {makeLogic, useFixedClock, LTF} = require('./fixtures/harness');
+const {makeLogic, useFixedClock, LTF, LEGACY_ZONES} = require('./fixtures/harness');
 const ChartHelper = require('../src/charthelper');
 
 const ch = new ChartHelper();
@@ -50,15 +52,15 @@ describe('charthelper.discoverBasesFromBars on the fixtures', () => {
         expect(ch.isExcitingBar(f.bar(0, 5, 5, 5, 5))).toBe(false);
     });
 
-    test('KNOWN DEFECT (T19): a Rally-Base-Rally base is found like any other', () => {
-        // KNOWN DEFECT (plan section 4, Zones): fixed by T19.
-        // legs are not checked, so continuation bases are zones too.
+    test('legacy detection: a Rally-Base-Rally base is found like any other', () => {
+        // Was KNOWN DEFECT (T19). The legacy base search (ChartHelper, zoneDetection 'legacy') still does not
+        // check legs, by design: it is kept unchanged for backtest comparison. The spec detection drops RBR.
         const bases = ch.discoverBasesFromBars(f.toBarMap(f.RBR));
         expect([...bases.keys()]).toEqual([f.RBR[1].time]);
     });
 });
 
-describe('charthelper.getZoneProperties', () => {
+describe('charthelper.getZoneProperties on a plain base (the legacy reading)', () => {
     test('demand below price: proximal is the base body top, distal the base body bottom', () => {
         expect(ch.getZoneProperties(f.DBR_BASE, 105)).toEqual(
             {proximal: 92, distal: 91, isSupply: false, isDemand: true});
@@ -73,15 +75,14 @@ describe('charthelper.getZoneProperties', () => {
         expect(ch.getZoneProperties(f.DBR_BASE, 92)).toMatchObject({isSupply: false, isDemand: false});
     });
 
-    test('KNOWN DEFECT (T19): distal uses the body, not the wick', () => {
-        // KNOWN DEFECT (plan section 4, Zones): fixed by T19.
-        // the DBR's lowest wick is 88, the code returns 91.
+    test('legacy reading: a plain base uses the bodies for both lines', () => {
+        // Was KNOWN DEFECT (T19). A plain array of bars carries no detected type, so it is read the pre-T19 way
+        // (zoneDetection 'legacy'). Zones from the spec detection carry their lines; see the spec tests below.
         expect(ch.getZoneProperties(f.DBR_BASE, 105).distal).toBe(91);
     });
 
-    test('KNOWN DEFECT (T19): a demand base below price reads as supply', () => {
-        // KNOWN DEFECT (plan section 4, Zones): fixed by T19.
-        // type comes from price position, so a broken demand zone flips.
+    test('legacy reading: a plain demand base below price reads as supply', () => {
+        // Was KNOWN DEFECT (T19). Kept for the legacy detection only; a spec zone keeps its type.
         expect(ch.getZoneProperties(f.DBR_BASE, 80)).toEqual(
             {proximal: 91, distal: 92, isSupply: true, isDemand: false});
     });
@@ -127,6 +128,7 @@ describe('updateBaseMap', () => {
     });
 
     test('the first call with no base yet leaves an empty map, and a later call searches every bar', () => {
+        // A drop (bar 0), a base (bars 1-2) and a rally (bar 3): a Drop-Base-Rally once bar 3 closes
         const {tl} = makeLogic({bars: {[LTF]: [f.bar(0, 10, 11, 0, 1), f.bar(1, 1, 3, 0, 1.5)]}});
         tl.updateBaseMap(LTF);
         expect(tl.baseMap.get(LTF).size).toBe(0);
@@ -145,9 +147,9 @@ describe('updateBaseMap', () => {
         expect(before).toEqual([[2, 3], [7, 8, 9, 10]]);
     });
 
-    test('a base that is still forming grows under its own key, then closes at the same length', () => {
+    test('legacy detection: a base still forming grows under its own key, then closes at the same length', () => {
         const forming = [f.bar(0, 10, 11, 0, 1), f.bar(1, 1, 3, 0, 1.5), f.bar(2, 1.5, 3, 0, 2)];
-        const {tl} = makeLogic({bars: {[LTF]: forming}});
+        const {tl} = makeLogic({bars: {[LTF]: forming}, logic: LEGACY_ZONES});
         tl.updateBaseMap(LTF);
         expect(baseSpans(tl)).toEqual([[1, 2]]);
         addBars(tl, [f.bar(3, 2, 3.5, 0.5, 2.5)]);
@@ -158,8 +160,9 @@ describe('updateBaseMap', () => {
         expect(baseSpans(tl)).toEqual([[1, 2, 3]]);
     });
 
-    test('a lone boring bar after the newest base joins the next bar as a new base', () => {
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR.concat([f.bar(6, 111, 113, 109, 111.5)])}, price: 105});
+    test('legacy detection: a lone boring bar after the newest base joins the next bar as a new base', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR.concat([f.bar(6, 111, 113, 109, 111.5)])}, price: 105,
+            logic: LEGACY_ZONES});
         tl.updateBaseMap(LTF);
         expect(baseSpans(tl)).toEqual([[2, 3]]);
         addBars(tl, [NEW_BASE[1]]);
@@ -167,8 +170,8 @@ describe('updateBaseMap', () => {
         expect(baseSpans(tl)).toEqual([[2, 3], [6, 7]]);
     });
 
-    test('the newest base is chosen by time, not by the text order of its key', () => {
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+    test('legacy detection: the newest base is chosen by time, not by the text order of its key', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, logic: LEGACY_ZONES});
         tl.updateBaseMap(LTF);
         // keys with different digit counts sort wrongly as text: '9' > '10'
         tl.baseMap.set(LTF, new Map([[9, [{time: 9}]], [10, [{time: 10}]]]));
@@ -198,28 +201,60 @@ describe('discoverZones / assessTimeFrame', () => {
     });
 
     test('a retested zone is mapped but not as fresh', () => {
+        // T19: bars 6 (drop), 7 (one boring bar) and 8 (rally) are a Drop-Base-Rally with a one-candle base, so the
+        // retest forms a second, fresh demand zone at bar 7. Bar 7 closes at 92, the proximal line of the first
+        // zone (depth 0), so the first zone stays valid. Before T19 a one-candle base was not a zone.
         const {tl} = makeLogic({bars: {[LTF]: f.DBR_FULL_RETEST}, price: 110});
+        tl.assessTimeFrame(LTF);
+        expect(zoneIndexes(tl, LTF)).toEqual({supply: [], demand: [2, 7], freshsupply: [], freshdemand: [7]});
+    });
+
+    test('legacy detection: a retested zone is mapped but not as fresh', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR_FULL_RETEST}, price: 110, logic: LEGACY_ZONES});
         tl.assessTimeFrame(LTF);
         expect(zoneIndexes(tl, LTF)).toEqual({supply: [], demand: [2], freshsupply: [], freshdemand: []});
     });
 
-    test('a base whose proximal line equals price is not mapped', () => {
+    test('a zone whose proximal line equals price is still mapped: its type was fixed when it was found', () => {
+        // T19: spec section 4. Before T19 a base with its proximal line at the price was neither type
         const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 92});
+        tl.assessTimeFrame(LTF);
+        expect(zoneIndexes(tl, LTF)).toEqual({supply: [], demand: [2], freshsupply: [], freshdemand: [2]});
+    });
+
+    test('legacy detection: a base whose proximal line equals price is not mapped', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 92, logic: LEGACY_ZONES});
         tl.assessTimeFrame(LTF);
         expect(zoneIndexes(tl, LTF)).toEqual({supply: [], demand: [], freshsupply: [], freshdemand: []});
     });
 
-    test('KNOWN DEFECT (T19): price below a DBR maps it as supply', () => {
-        // KNOWN DEFECT (plan section 4, Zones): fixed by T19.
-        // zone type follows price, not the leg pattern.
+    test('a DBR stays demand with the price below it (no close has broken it)', () => {
+        // Was KNOWN DEFECT (T19): the type followed the price, so this DBR was mapped as supply. Spec section 4:
+        // the type is fixed when the zone is found. Only a close beyond the distal line removes it (5.1).
         const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 80});
         tl.assessTimeFrame(LTF);
+        expect(zoneIndexes(tl, LTF)).toEqual({supply: [], demand: [2], freshsupply: [], freshdemand: [2]});
+    });
+
+    test('legacy detection: price below a DBR maps it as supply', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 80, logic: LEGACY_ZONES});
+        tl.assessTimeFrame(LTF);
         expect(zoneIndexes(tl, LTF)).toEqual({supply: [2], demand: [], freshsupply: [2], freshdemand: []});
+    });
+
+    test('a close below the distal line removes the zone and records it as invalidated, never as supply', () => {
+        // Spec section 5.1: bar 6 closes at 85, below the distal line 88
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR.concat([f.bar(6, 111, 112, 84, 85)])}, price: 85});
+        tl.assessTimeFrame(LTF);
+        expect(zoneIndexes(tl, LTF)).toEqual({supply: [], demand: [], freshsupply: [], freshdemand: []});
+        expect(tl.getInvalidatedZones(LTF)).toEqual([expect.objectContaining({
+            zoneTime: f.DBR[2].time, zoneType: 'demand', pattern: 'DBR', proximal: 92, distal: 88,
+            invalidatedAt: f.T0 + 6 * f.MINUTE, close: 85, reason: 'close beyond distal'})]);
     });
 });
 
 describe('getZonePropertiesAdvanced', () => {
-    test('adds isFresh to the chart-helper properties', () => {
+    test('adds isFresh to the chart-helper properties (a plain base: the legacy reading)', () => {
         const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
         expect(tl.getZonePropertiesAdvanced(f.DBR_BASE, LTF)).toEqual(
             {proximal: 92, distal: 91, isSupply: false, isDemand: true, isFresh: true});
@@ -233,18 +268,26 @@ describe('getZonePropertiesAdvanced', () => {
     });
 });
 
-describe('spec rules (not implemented yet)', () => {
-    // Spec: wiki/TradingStrategyDoc_text_only.md section 4.3. Fixed by T19.
-    test.failing('demand distal is the lowest wick of the Drop-Base-Rally (88)', () => {
-        expect(ch.getZoneProperties(f.DBR_BASE, 105).distal).toBe(88);
+describe('spec rules (implemented by T19)', () => {
+    /** The zone the engine maps at the first base bar of `bars` row `i`. */
+    function mappedZone(bars, price, i) {
+        const {tl} = makeLogic({bars: {[LTF]: bars}, price: price});
+        tl.assessTimeFrame(LTF);
+        const map = tl.zoneMap.get(LTF);
+        return map.demand.get(bars[i].time) || map.supply.get(bars[i].time);
+    }
+
+    // Spec: wiki/TradingStrategyDoc_text_only.md section 4.3
+    test('demand distal is the lowest wick of the base and the first leg-out candle (88)', () => {
+        expect(ch.getZoneProperties(mappedZone(f.DBR, 105, 2), 105).distal).toBe(88);
     });
 
-    test.failing('supply distal is the highest wick of the Rally-Base-Drop (113)', () => {
-        expect(ch.getZoneProperties(f.RBD_BASE, 95).distal).toBe(113);
+    test('supply distal is the highest wick of the base and the first leg-out candle (113)', () => {
+        expect(ch.getZoneProperties(mappedZone(f.RBD, 95, 2), 95).distal).toBe(113);
     });
 
     // Spec section 4: RBR and DBD continuation patterns are off (allowContinuation = false).
-    test.failing('a Rally-Base-Rally is not a zone', () => {
+    test('a Rally-Base-Rally is not a zone', () => {
         const {tl} = makeLogic({bars: {[LTF]: f.RBR}, price: 120});
         tl.assessTimeFrame(LTF);
         const zones = tl.zoneMap.get(LTF);
@@ -252,14 +295,14 @@ describe('spec rules (not implemented yet)', () => {
     });
 
     // Spec section 4: the zone type is fixed when the zone is found.
-    test.failing('a DBR stays demand after price breaks below it', () => {
+    test('a DBR stays demand after price breaks below it', () => {
         const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 80});
         tl.assessTimeFrame(LTF);
         expect(tl.zoneMap.get(LTF).demand.has(f.DBR[2].time)).toBe(true);
     });
 
     // Spec section 4: a zone needs a leg-in and a leg-out of exciting candles.
-    test.failing('two boring bars with no leg-in are not a zone', () => {
+    test('two boring bars with no leg-in are not a zone', () => {
         const bars = [f.bar(0, 100, 102, 98, 100.5), f.bar(1, 100.5, 102, 98, 100), f.bar(2, 100, 110, 99, 109)];
         const {tl} = makeLogic({bars: {[LTF]: bars}, price: 120});
         tl.assessTimeFrame(LTF);
