@@ -244,5 +244,47 @@ function computeRiskMetrics(input) {
     return out;
 }
 
-module.exports = {computeRiskMetrics, seriesMetrics, equityPoints, dailyPoints, maxDrawdown, lastClosedBar,
+/**
+ * The same account valued in USD, for an inverse contract: equity in BTC times the mark (the last 1-minute trade close
+ * at or before each daily point; at a point before any bar has closed, the first bar's open). Added for the carry
+ * benchmark (docs/benchmark-carry.md), whose 1x short hedges the BTC collateral, so its result is read in USD.
+ * Nothing above uses it: every settlement-currency figure is unchanged.
+ * @param {Object} input  as for equityPoints; `bars` also needs the `open` column
+ * @returns {Object} seriesMetrics in USD, funding and fees in USD at the price of each row, and the daily USD returns
+ *          split by the position held at the end of each day (short, flat, long): a daily decision fills one minute
+ *          into the day, so that is the position held for all but that minute
+ */
+function usdView(input) {
+    const {ledger, bars, spec, window} = input;
+    if (!spec.inverse) {
+        return undef('the contract is not inverse: its settlement currency is already the quote currency');
+    }
+    const first = bars.open && bars.open.length ? bars.open[0] : null;
+    const points = equityPoints(input).map(p => Object.assign({}, p, {mark: p.mark !== null ? p.mark : first}));
+    if (points.some(p => !(p.mark > 0))) {
+        return undef('a daily point has no price to convert at');
+    }
+    const usd = points.map(p => ({time: p.time, equity: p.equity * p.mark}));
+    const out = Object.assign({currency: 'USD', price: 'last 1-minute trade close (not the index)'},
+        seriesMetrics(usd));
+    const rows = ledger.filter(e => (!e.currency || e.currency === spec.settlementCurrency) && e.time !== null &&
+        e.time >= window.from_ms && e.time < window.to_ms);
+    const funding = rows.filter(e => e.type === 'funding');
+    const fills = rows.filter(e => e.type === 'fill');
+    out.funding_usd = {value: sum(funding.map(e => e.amount * e.price)), n: funding.length,
+        note: 'each payment at the bar open it was valued at; negative is paid'};
+    out.fees_usd = {value: sum(fills.map(e => (e.fee || 0) * e.price)), n: fills.length,
+        note: 'each fee at its fill price'};
+    const states = {short: [], flat: [], long: []};
+    for (let k = 1; k < usd.length; k++) {
+        const size = points[k].position;
+        const state = size < -EPS ? 'short' : (size > EPS ? 'long' : 'flat');
+        states[state].push(usd[k - 1].equity > 0 ? usd[k].equity / usd[k - 1].equity - 1 : -1);
+    }
+    out.by_state = Object.keys(states).map(state => ({state: state, n: states[state].length,
+        return: states[state].reduce((a, r) => a * (1 + r), 1) - 1}));
+    return out;
+}
+
+module.exports = {computeRiskMetrics, seriesMetrics, equityPoints, dailyPoints, maxDrawdown, lastClosedBar, usdView,
     YEAR_DAYS, DAY_MS};
