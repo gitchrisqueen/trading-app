@@ -76,7 +76,8 @@ const DEFAULT_PARAMS = Object.freeze({
 
     // --- Sizing (T18) ---
     // 'spec': size from the stop distance, rounded down (src/engine/sizing.js positionSize).
-    // 'legacy': the pre-T18 sizing, for A/B comparison in backtests only; refused unless the engine's backtest option is true.
+    // 'legacy': the pre-T18 sizing, for A/B comparison in backtests only; refused unless the engine's
+    // backtest option is true.
     sizingMode: 'spec',
     // Share of the realised balance the loss at the stop may use. Above 0.02 (the hard cap) it is refused at start-up
     riskPct: 0.01,
