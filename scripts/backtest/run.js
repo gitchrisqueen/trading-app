@@ -28,6 +28,9 @@ const tsmom = require('../../src/strategies/tsmom');
 const {loadFundingSeries} = require('../../src/backtest/fundinghistory');
 const {writeJsonArray} = require('../../src/backtest/jsonarray');
 const trials = require('../../src/backtest/trials');
+// V01c: a run on an instrument the venue does not list (ETH-PERPETUAL) carries its own spec and deposit
+const {loadInstrumentSpec, validateSpec} = require('../../src/backtest/instruments');
+const holdout = require('../../src/backtest/holdout');
 
 const MINUTE_MS = 60000;
 // `zones` is the trading engine (TradingLogic); `tsmom` the time-series momentum benchmark (docs/benchmark-tsmom.md)
@@ -82,6 +85,7 @@ function parseTime(value, label) {
  */
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
+    if (raw.instrumentSpec !== undefined || raw.startingEquity !== undefined) return normaliseSpecConfig(raw);
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
@@ -166,6 +170,42 @@ function normaliseConfig(raw) {
     }, exitParams, funding);
 }
 
+/**
+ * A config with its own instrument spec (V01c): `instrumentSpec` is the path of a fetched `instrument.json` (or the
+ * spec object itself) and `startingEquity` the deposit in the spec's settlement currency (default 1). The normalised
+ * config is the plain one without `startingEquityBTC`, plus the loaded spec and the deposit, so the spec's contents
+ * are in the config hash. A config without these keys never comes here and normalises exactly as before.
+ */
+function normaliseSpecConfig(raw) {
+    if (raw.instrumentSpec === undefined) {
+        throw new Error('Config startingEquity needs instrumentSpec (a run on a venue instrument uses ' +
+            'startingEquityBTC)');
+    }
+    if (raw.startingEquityBTC !== undefined) {
+        throw new Error('Config with instrumentSpec gives startingEquity, in the settlement currency, not ' +
+            'startingEquityBTC');
+    }
+    const spec = typeof raw.instrumentSpec === 'string' ? loadInstrumentSpec(raw.instrumentSpec) :
+        validateSpec(raw.instrumentSpec, 'Config instrumentSpec');
+    const instrument = raw.instrument || 'BTC-PERPETUAL';
+    if (spec.name !== instrument) throw new Error(`Config instrumentSpec is for ${spec.name}, not ${instrument}`);
+    if (!spec.inverse) throw new Error(`Config instrumentSpec ${spec.name} is linear; only inverse contracts replay`);
+    const amount = raw.startingEquity === undefined ? 1 : raw.startingEquity;
+    if (!(typeof amount === 'number' && Number.isFinite(amount) && amount > 0)) {
+        throw new Error('Config startingEquity must be above 0');
+    }
+    const rest = Object.assign({}, raw);
+    delete rest.instrumentSpec;
+    delete rest.startingEquity;
+    const config = normaliseConfig(rest);
+    if (config.sizingMode === 'legacy' && spec.settlementCurrency !== 'BTC') {
+        throw new Error(`Config sizingMode legacy sizes from the BTC account; ${spec.name} settles in ` +
+            `${spec.settlementCurrency}`);
+    }
+    delete config.startingEquityBTC;
+    return Object.assign(config, {instrumentSpec: Object.assign({}, spec), startingEquity: amount});
+}
+
 function sha256File(file) {
     return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
@@ -238,7 +278,7 @@ function resolveCosts(config) {
     const b = config.broker;
     const pick = (key, fallback) => (b[key] !== undefined ? b[key] : fallback);
     const venue = HistoricalDataConnector.VENUES[config.venue];
-    const spec = venue.instruments.find(i => i.name === config.instrument);
+    const spec = config.instrumentSpec || venue.instruments.find(i => i.name === config.instrument);
     return {
         broker: {
             fillRule: pick('fillRule', 'trade_through'), penetrateTicks: pick('penetrateTicks', 2),
@@ -248,6 +288,8 @@ function resolveCosts(config) {
             makerFee: pick('makerFee', null), takerFee: pick('takerFee', null), fundingRate8h: pick('fundingRate8h', 0),
         },
         startingEquityBTC: config.startingEquityBTC,
+        ...(config.instrumentSpec ? {startingEquity: config.startingEquity,
+            settlementCurrency: config.instrumentSpec.settlementCurrency} : {}),
         instrument_spec: spec ? JSON.parse(JSON.stringify(spec)) : null,
     };
 }
@@ -301,7 +343,7 @@ function summariseRun(dir, config) {
         const {trades} = generateReport(dir);
         const window = {from_ms: Date.parse(config.from), to_ms: Date.parse(config.to)};
         const metrics = trials.summariseReturns(trades, window);
-        return {metrics: metrics, metricsError: null};
+        return {metrics: metrics, metricsError: null, trades: trades};
     } catch (error) {
         return {metrics: null, metricsError: `${error.name || 'Error'}: ${error.message}`};
     }
@@ -336,7 +378,8 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
     const state = {connector: null, replayed: 0};
     try {
         const result = await replay(config, configHash, id, dir, state, {log, evalDir, trialInfo});
-        const {metrics, metricsError} = report ? summariseRun(dir, config) : {metrics: null, metricsError: null};
+        const {metrics, metricsError, trades} = report ? summariseRun(dir, config) :
+            {metrics: null, metricsError: null};
         const summary = result.manifest.summary;
         trials.finishTrial(handle, {
             ledgerSha256: result.manifest.ledger_sha256,
@@ -345,7 +388,7 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
                 order_requests: summary.order_requests},
             metrics: metrics, metricsError: report ? metricsError : 'report skipped (--no-report)',
         }, {time: now()});
-        return result;
+        return Object.assign(result, {trades: trades || null});
     } catch (error) {
         const failure = {
             run_id: id,
@@ -367,6 +410,46 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
     }
 }
 
+/**
+ * Every check of a run that can be made without writing anything (V01c): the run id, the trial (family, writer,
+ * clean tree, the ledger verifies and extends the committed copy), a free run folder, an instrument the venue lists
+ * or a spec, the holdout guard over the whole load range (warm-up included) and the data manifest reaching back to
+ * the warm-up start. The portfolio command runs it for every leg before the first replay, so a bad later leg cannot
+ * leave the earlier ones run and the rest missing. runFromConfig repeats its own checks when it runs.
+ * @returns {{configHash: string, runId: string}}
+ */
+function checkRun(config, {out = 'runs', runId, evalDir, trial} = {}) {
+    const configHash = hashJson(config);
+    const id = checkRunId(runId || defaultRunId(configHash));
+    if (!trial) {
+        throw new trials.TrialError('A backtest needs a trial for the trial ledger (family, purpose)', 'NO_TRIAL');
+    }
+    const venue = HistoricalDataConnector.VENUES[config.venue];
+    if (!config.instrumentSpec && !venue.instruments.some(i => i.name === config.instrument)) {
+        throw new Error(`Instrument ${config.instrument} is not listed for venue ${config.venue}: give ` +
+            'instrumentSpec, the instrument.json the fetcher wrote next to the data (docs/data.md)');
+    }
+    trials.preflight(trialInput(config, configHash, id, trial), {trialsDir: trial.trialsDir, writer: trial.writer,
+        git: trial.git, allowDirty: trial.allowDirty, reference: committedReference(trial)});
+    if (fs.existsSync(path.join(out, id))) {
+        throw new Error(`Run directory ${path.join(out, id)} already exists; pick another --run-id`);
+    }
+    const replayFrom = Date.parse(config.from);
+    const loadFrom = config.strategy === 'tsmom' ? tsmom.warmupStart(replayFrom, config.tsmom, venue) :
+        warmupStart(replayFrom, config.timeframes, venue);
+    holdout.assertRangeAllowed({from: loadFrom, to: Date.parse(config.to), purpose: 'research'}, {evalDir});
+    const manifest = JSON.parse(fs.readFileSync(config.data.manifest, 'utf8'));
+    const starts = Object.values(manifest.files || {}).map(f => f.from_ms).filter(Number.isFinite);
+    const first = Number.isFinite(manifest.first_bar_ms) ? manifest.first_bar_ms :
+        (starts.length ? Math.min(...starts) : Infinity);
+    if (first > loadFrom) {
+        throw new HistoricalDataConnector.WarmupError(`Warm-up data too short: the run needs 1-minute data from ` +
+            `${new Date(loadFrom).toISOString()}, the data manifest starts at ` +
+            `${Number.isFinite(first) ? new Date(first).toISOString() : 'nowhere'}`);
+    }
+    return {configHash, runId: id};
+}
+
 async function replay(config, configHash, id, dir, state, {log, evalDir, trialInfo}) {
     const replayFrom = Date.parse(config.from);
     const replayTo = Date.parse(config.to);
@@ -377,6 +460,10 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
 
     const started = process.hrtime.bigint();
     const broker = Object.assign({}, config.broker, {depositBTC: config.startingEquityBTC});
+    if (config.instrumentSpec) {
+        Object.assign(broker, {depositBTC: undefined,
+            deposits: {[config.instrumentSpec.settlementCurrency]: config.startingEquity}});
+    }
     let funding = null;
     if (config.fundingHistory) {
         // Funding is accounting, not a signal: the series is read for the replay range only, through the guard
@@ -385,6 +472,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     }
     const connector = new HistoricalDataConnector({
         instrument: config.instrument,
+        instrumentSpec: config.instrumentSpec,
         venue: venue,
         timeframes: isTsmom ? [tsmom.TIMEFRAME] :
             [config.timeframes.HTF, config.timeframes.ITF, config.timeframes.LTF],
@@ -506,3 +594,4 @@ if (require.main === module) {
 
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
     STRATEGIES};
+module.exports.checkRun = checkRun;
