@@ -175,8 +175,9 @@ describe('a run', () => {
         expect(manifest.git).toHaveProperty('commit');
         expect(manifest.summary.bars_replayed).toBe(5);
         expect(manifest.summary.fills).toBe(2);
-        // The buy bracket's entry and two legs, then the queued sell bracket's entry after the exit
-        expect(manifest.summary.order_requests).toBe(4);
+        // The buy bracket's entry and two legs. The sell bracket queued after the exit finds price in its supply zone:
+        // a missed limit entry (#179), so it sends nothing (before #179 its stop-market entry was the fourth request)
+        expect(manifest.summary.order_requests).toBe(3);
         expect(manifest.summary.closes_already_pending).toBe(0);
         const onDisk = JSON.parse(fs.readFileSync(path.join(runDir, 'manifest.json'), 'utf8'));
         expect(onDisk.ledger_sha256).toBe(manifest.ledger_sha256);
