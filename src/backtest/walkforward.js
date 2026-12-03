@@ -36,9 +36,11 @@ const THIN_TEST_TRADES = 10;
 // Keys of the run config that the walk-forward sets itself, so neither `base` nor a candidate may carry them
 const WINDOW_KEYS = ['from', 'to', 'family', 'purpose'];
 // Keys a candidate may not change: a candidate is a parameter set, not another market, another data set or another
-// cost model. Selection is by training expectancy, so a candidate allowed to lower the costs (or change the account)
-// would tend to win and hand its cheaper execution to the out-of-sample log. Costs live in `base` only.
-const FIXED_KEYS = WINDOW_KEYS.concat(['data', 'instrument', 'venue', 'broker', 'startingEquityBTC']);
+// cost model (`broker`, `fundingHistory`) or market setup (`marketSetup`). Selection is by training score, so a
+// candidate allowed to lower the costs (or change the account) would tend to win and hand its cheaper execution to
+// the out-of-sample log. Costs, funding, the account and the market setup live in `base` only.
+const FIXED_KEYS = WINDOW_KEYS.concat(['data', 'instrument', 'venue', 'broker', 'startingEquityBTC', 'marketSetup',
+    'fundingHistory']);
 const UNSAFE_KEYS = ['__proto__', 'constructor', 'prototype'];
 const KNOWN_KEYS = ['family', 'purpose', 'base', 'from', 'to', 'mode', 'trainMonths', 'testMonths', 'candidates',
     'grid', 'maxCandidates', 'selection', 'minTrainTrades', 'minTrainExpectancyR'];
