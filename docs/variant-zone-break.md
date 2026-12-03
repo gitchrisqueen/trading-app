@@ -1,7 +1,7 @@
 # Zone-break continuation (variant V03, `zoneTradeMode`)
 
-The written strategy bets that price turns at a fresh supply or demand zone. The [plan](plans/strategy-alignment-plan.md)
-(section 8, V03) lists the opposite bet on the same zones as "a strong diagnostic": when a zone breaks, trade the
+The written strategy bets that price turns at a fresh supply or demand zone. The
+[plan](plans/strategy-alignment-plan.md) (section 8, V03) lists the opposite bet on the same zones as "a strong diagnostic": when a zone breaks, trade the
 continuation on the retest of the broken line. Run both on the same zones, same data and same exits, and read the
 pair:
 
@@ -179,7 +179,38 @@ can detect is large. The pair over one year describes that year; it is not evide
 
 ## Results
 
-Not run yet.
+Run on 2026-12-03 at commit 52190f3, BTC-PERPETUAL, 2024-12-01 to 2025-12-01, the configurations above, from
+`npm run backtest:report` on each run folder. Trials (`eval/trials/v03-zone-break.jsonl`): `tr_af2ba45e8182ce4e`
+(reversal, `zone-baseline`) and `tr_f1405eb584e8cbd8` (break and retest, `v03-zone-break`), both finished. The two
+full-range starts named above are abandoned.
+
+| | Reversal (`zone-baseline`) | Break and retest (`v03-zone-break`) |
+|---|---|---|
+| Trades | 35 | 91 |
+| Expectancy, R (95% weekly block bootstrap) | -0.933 (-1.567 to -0.661) | -0.067 (-0.432 to 0.318) |
+| Win rate (95% Wilson) | 11.4% (4.5% to 26.0%) | 29.7% (21.3% to 39.7%) |
+| Profit factor | 0.25 | 0.93 |
+| Average win / average loss, R | 2.775 / -1.411 | 2.811 / -1.281 |
+| Max drawdown, cumulative R | 32.64 | 20.95 |
+| Max drawdown, % of equity (the run's own sizing, daily points) | 15.28% | 15.45% |
+| Smallest edge the count can tell from zero (95%, 80% power) | 0.682 R | 0.563 R |
+| Dec 2024: trades, total R, mean R, win rate | 16, -9.92, -0.620, 18.8% | 20, +4.82, +0.241, 40.0% |
+| 2025 (to 2025-12-01): trades, total R, mean R, win rate | 19, -22.72, -1.196, 5.3% | 71, -10.91, -0.154, 26.8% |
+| Break decisions queued | (not applicable) | 859 |
+
+The report's own warnings apply to both: each count is under the 100-trade floor, and each bootstrap interval rests
+on fewer than 30 weekly blocks (5 for the reversal run, 22 for the break run), so it is probably too narrow. R is net
+of fees, funding and slippage against the planned stop ([backtest-metrics.md](backtest-metrics.md)), so an average
+loss beyond 1 R is those costs and gaps. Both runs pause
+entries after five losses in a row (the T24 loss-streak limit), the same rule in both.
+
+**Reading.** Of the four rows at the top, the pair is closest to "the zones carry no usable information": the
+reversal rules lost clearly over this year (the whole interval is below zero, even allowing that it is too narrow),
+and the break-and-retest rules on the same zones did not make money (expectancy -0.067 R, an interval that holds zero,
+and a measured edge far smaller than the 0.563 R this count can detect). The break side lost less than the reversal
+side, but that does not show the zones mark levels traded the wrong way round: that reading needs the break side to
+win, and it did not. The evidence is weak: one year, one regime, 35 and 91 trades. It counts against the course's
+reversal rules on this year and says nothing yet about the full range, which is issue #187.
 
 ## Rolling back
 
