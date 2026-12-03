@@ -206,7 +206,7 @@ examined here; it is worth a look before the next zone run.
 BTC and 2019-07 for ETH) would take many times longer on the hourly preset. One year is one sample of market
 conditions. It cannot show whether the result holds in the other years of the data, in a different trend or
 volatility regime, or out of sample. Its 36 trading weeks are too few to separate a rule's effect from what that year
-happened to do. A full-history breadth run waits for #134 (follow-up issue linked in the pull request).
+happened to do. A full-history breadth run waits for #134 (issue #174).
 
 **The code this ran on.** The run used master as of db4bb88 plus this change. T21 (odds enhancers, #149) merged
 while the run was in progress and changes the zone rules' scoring. So these trials measure the rules before T21, and
