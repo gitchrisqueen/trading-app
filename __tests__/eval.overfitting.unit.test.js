@@ -760,3 +760,70 @@ describe('from the ledger table to the statistics', () => {
         expect(b.spa.p_upper).not.toBe(a.spa.p_upper);
     });
 });
+
+describe('P3 weekly return bases', () => {
+    const weeks = 120;
+    const alternating = (a, b) => Array.from({length: weeks}, (_, i) => i % 2 ? b : a);
+    const row = (id, family, values, equity = false) => ({
+        trial_id: id, run_id: id, param_hash: id, family, status: 'finished', n_trades: equity ? 0 : 10,
+        [equity ? 'weekly_equity_return' : 'weekly_r']: values && {
+            week_start: '2020-01-06', values, ...(equity ? {basis: 'btc_equity'} : {}),
+        },
+    });
+    const counts = (n) => ({overall: {new_trials: n}, families: {}});
+    const btc = [
+        row('btc-1', 'tsmom', alternating(0.01, 0.03), true),
+        row('btc-2', 'hold', alternating(-0.01, 0.01), true),
+    ];
+    const r = [row('r-1', 'zones', alternating(9, 11)), row('r-2', 'zones', alternating(-11, -9))];
+
+    test('B1 uses only Sharpes on the candidate basis and counts old and other-basis rows in N', () => {
+        const old = row('old', 'tsmom', null, true);
+        old.weekly_r = {week_start: '2020-01-06', values: alternating(0, 0)};
+        const out = S.ledgerStatistics([...btc, ...r, old], counts(5), {reps: 99});
+        // Sample SD of two equally frequent values one unit either side of their mean is sqrt(120/119).
+        // BTC Sharpes are 2*sqrt(119/120) and 0. R Sharpes are +/-10*sqrt(119/120).
+        expect(out.families.tsmom.dsr).toMatchObject({status: 'ok', trials: 5, finished_trials: 2});
+        expect(out.families.tsmom.dsr.variance).toBeCloseTo(2 * 119 / 120, 12);
+        expect(out.families.zones.dsr).toMatchObject({status: 'ok', trials: 5, finished_trials: 2});
+        expect(out.families.zones.dsr.variance).toBeCloseTo(200 * 119 / 120, 12);
+    });
+
+    test('other-basis Sharpe ratios cannot affect V or the DSR when N is fixed', () => {
+        const before = S.ledgerStatistics(btc, counts(4), {reps: 99});
+        const after = S.ledgerStatistics([...btc, ...r], counts(4), {reps: 99});
+        expect(after.families.tsmom.dsr).toEqual(before.families.tsmom.dsr);
+    });
+
+    test('B3 tests BTC equity returns against zero even when a benchmark reader is supplied', () => {
+        const benchmarkFor = jest.fn();
+        const {spa} = S.ledgerStatistics(btc, counts(2), {benchmarkFor, reps: 99}).families.tsmom;
+        expect(benchmarkFor).not.toHaveBeenCalled();
+        expect(spa).toMatchObject({status: 'ok', benchmark: 'zero', p_consistent: 0.01});
+    });
+
+    test('the candidate parameter-set count floors N, even for sets without a weekly series', () => {
+        const rows = [...btc, row('older', 'tsmom', null, true), row('another', 'tsmom', null, true)];
+        expect(S.ledgerStatistics(rows, counts(2), {reps: 99}).families.tsmom.dsr.trials).toBe(3);
+    });
+
+    test('equity model weeks must align for B3', () => {
+        const later = {...btc[1], family: 'tsmom',
+            weekly_equity_return: {...btc[1].weekly_equity_return, week_start: '2020-01-13'}};
+        const {spa} = S.ledgerStatistics([btc[0], later], counts(2)).families.tsmom;
+        expect(spa).toMatchObject({status: 'cannot_compute', reason: 'misaligned_weeks', benchmark: 'zero'});
+    });
+
+    test('a row cannot declare both actual R and equity returns or an unknown basis', () => {
+        expect(() => S.ledgerStatistics([{...r[0], weekly_equity_return: btc[0].weekly_equity_return}], counts(1)))
+            .toThrow(expect.objectContaining({code: 'MIXED_WEEKLY_BASES'}));
+        const bad = {...btc[0], weekly_equity_return: {...btc[0].weekly_equity_return, basis: 'unknown'}};
+        expect(() => S.ledgerStatistics([bad], counts(1)))
+            .toThrow(expect.objectContaining({code: 'BAD_WEEKLY_EQUITY'}));
+    });
+
+    test('a family with R and equity models cannot form one pool', () => {
+        expect(() => S.ledgerStatistics([r[0], {...btc[0], family: 'zones'}], counts(2)))
+            .toThrow(/mixed weekly return bases/i);
+    });
+});

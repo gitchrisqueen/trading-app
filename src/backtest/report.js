@@ -20,6 +20,7 @@ const HistoricalDataConnector = require('./historicalconnector');
 const {buildTradeLog, toCsv} = require('./tradelog');
 const {computeMetrics} = require('./metrics');
 const {computeRiskMetrics, usdView} = require('./riskmetrics');
+const {weeklyEquity} = require('./weekly-equity');
 const {hashJsonArray, readJsonArray} = require('./jsonarray');
 const {validateSpec} = require('./instruments');
 
@@ -441,7 +442,12 @@ function generateReport(runDir, options = {}) {
         `\n[report] risk-based: ${risk.sample.daily_returns} daily returns, ` +
         `annualised return ${pct(risk.annualised_return.value, 2)}, Sharpe ${fmt(risk.sharpe.value, 2)}, ` +
         `max drawdown ${pct(risk.max_drawdown.value, 2)}`;
-    return {trades: log.trades, unfilled: log.unfilled, metrics, risk, markdown, summary: summary + riskSummary};
+    const result = {trades: log.trades, unfilled: log.unfilled, metrics, risk, markdown,
+        summary: summary + riskSummary};
+    if (options.weeklyEquity && bars && spec.settlementCurrency === 'BTC' && metrics.sample.trades === 0) {
+        result.weeklyEquityReturn = weeklyEquity({ledger, bars, spec, window});
+    }
+    return result;
 }
 
 module.exports = {generateReport, resolveSpec, takerFeeRate, renderReport, readJson};

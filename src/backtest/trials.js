@@ -30,6 +30,8 @@ const crypto = require('crypto');
 const {execFileSync} = require('child_process');
 const {GENESIS_PREV} = require('./holdout');
 const {findLocalPaths, redactLocalPaths} = require('./localpaths');
+const {validWeeklyEquity} = require('./weekly-equity');
+const {WEEK_MS, weekStartMs, weekCount} = require('./metrics');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const TRIALS_REL = 'eval/trials';
@@ -63,7 +65,6 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const MAX_PURPOSE = 500;
 const MAX_DIRTY_PATHS = 50;
-const WEEK_MS = 7 * 24 * 3600 * 1000;
 const LOCK_STALE_MS = 30000;
 
 class TrialError extends Error {
@@ -371,6 +372,10 @@ const checkFinished = validating((rec) => {
     need(isHex64(rec.ledger_sha256), 'ledger_sha256 is malformed');
     need(isSeconds(rec.wall_seconds), 'wall_seconds is malformed');
     need(orNull(isObject)(rec.metrics), 'metrics is malformed');
+    if (has(rec, 'weekly_equity_return')) {
+        need(validWeeklyEquity(rec.weekly_equity_return), 'weekly_equity_return is malformed');
+        need(!rec.metrics || !(rec.metrics.n_trades > 0), 'mixed weekly return bases in finished record');
+    }
 });
 
 const checkFailed = validating((rec) => {
@@ -703,6 +708,7 @@ function summaryTable(trials) {
                 param_hash: s.param_hash, instrument: null, timeframe_preset: null, from: null, to: null,
                 run_id: s.run_id, ledger_sha256: s.ledger_sha256, n_trades: null, mean_r: null, sd_r: null,
                 skew: null, kurtosis: null, sharpe_per_trade: null, r_sha256: null, weekly_r: null,
+                weekly_equity_return: null, strategy: null,
                 metrics_error: null, error: null, added_by: s.added_by, amend_source: s.source,
                 amend_unknown: Object.keys(s.unknown).sort().join(' ') || null,
             };
@@ -721,6 +727,8 @@ function summaryTable(trials) {
             n_trades: pick('n_trades'), mean_r: pick('mean_r'), sd_r: pick('sd_r'), skew: pick('skew'),
             kurtosis: pick('kurtosis'), sharpe_per_trade: pick('sharpe_per_trade'), r_sha256: pick('r_sha256'),
             weekly_r: pick('weekly_r'),
+            weekly_equity_return: e && e.weekly_equity_return || null,
+            strategy: s.config && s.config.strategy || null,
             metrics_error: e && e.stage === 'finished' && e.metrics_error ? e.metrics_error : null,
             error: e && e.stage === 'failed' ? `${e.error.name || 'Error'}: ${e.error.message}` : null,
         };
@@ -764,10 +772,8 @@ function summariseReturns(trades, window) {
         skew = m3 / Math.pow(m2, 1.5);
         kurtosis = m4 / (m2 * m2);
     }
-    const day = 24 * 3600 * 1000;
-    const dow = (new Date(window.from_ms).getUTCDay() + 6) % 7;                 // Monday = 0
-    const weekStart = Math.floor(window.from_ms / day) * day - dow * day;
-    const weeks = Math.max(1, Math.ceil((window.to_ms - weekStart) / WEEK_MS));
+    const weekStart = weekStartMs(window.from_ms);
+    const weeks = weekCount(window.from_ms, window.to_ms);
     const values = new Array(weeks).fill(0);
     for (const t of used) {
         const w = Math.min(weeks - 1, Math.max(0, Math.floor((t.exit_ms - weekStart) / WEEK_MS)));
@@ -932,11 +938,14 @@ function endTrial(handle, stage, fields, options) {
 
 /**
  * Write the `finished` record: {ledgerSha256, wallSeconds, metrics (an object from summariseReturns, or null),
- * metricsError (text, optional), summary (optional counts)}.
+ * metricsError (text, optional), weeklyEquityReturn (optional), summary (optional counts)}.
  */
 function finishTrial(handle, fields, options = {}) {
     const extra = {ledger_sha256: fields.ledgerSha256, wall_seconds: fields.wallSeconds,
         summary: fields.summary || null, metrics: fields.metrics || null};
+    if (fields.weeklyEquityReturn !== undefined && fields.weeklyEquityReturn !== null) {
+        extra.weekly_equity_return = fields.weeklyEquityReturn;
+    }
     if (fields.metricsError) {
         extra.metrics_error = redactLocalPaths(String(fields.metricsError), REPO_ROOT);
     }

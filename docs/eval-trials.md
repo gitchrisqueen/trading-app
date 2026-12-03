@@ -99,6 +99,14 @@ Every line is one JSON object ending with `prev`, the sha256 of the previous lin
 
 `finished`: the same `trial_id`, `config_hash`, `run_id`, `ledger_sha256` (the broker ledger of the run), `wall_seconds`, a small `summary` (bars, fills, order requests) and `metrics`, the inputs the later statistics need from the run's trade log: `n_trades`, `mean_r`, `sd_r` (sample), `skew`, `kurtosis` (not excess), `sharpe_per_trade`, `r_sha256` (a hash of the R series) and `weekly_r` (net R by exit week, weeks starting Monday, from `week_start`). `metrics` is `null` with a `metrics_error` when the report could not be built.
 
+An optional top-level `weekly_equity_return` on `finished` holds `{basis, week_start, values}`. The
+`btc_equity` basis uses BTC returns for no-R runs, marked at the window endpoints and each Monday at
+00:00 UTC. A judged funding-carry series uses the same no-R dispersion pool and records
+`source: "judged_carry"`. It contains weekly compounding of the risk bar's judged daily returns.
+Since the risk bar normally writes `judged-daily.json` after the trial finishes, `eval:stats -- --runs runs`
+can use that sidecar directly. It checks the sidecar against the run id and broker-ledger hash.
+The optional field preserves the encoding and hashes of previous records.
+
 `failed`: the same identifiers, `error` (`name`, `message`) and `bars_replayed`.
 
 The run's own `manifest.json` and `error.json` carry `trial` (`trial_id`, `writer`, `family`), so a result can be matched to its record.
@@ -233,10 +241,25 @@ A hash chain cannot see lines cut off the end of a file, or a whole file removed
 
 The statistics task (deflated Sharpe ratio and probability of backtest overfitting) reads `npm run eval:trials -- --table json` (built: [eval-stats.md](eval-stats.md), `npm run eval:stats`, which states the conventions it chose for each point below):
 
-- **What is missing from a row.** An amended trial, a failed trial, an abandoned trial (including one whose results exist in a run folder because the process died before `finished` was written) and a finished trial whose report could not be built have no `sharpe_per_trade`, `skew`, `kurtosis` or `weekly_r`. They count in the number of trials and are left out of the dispersion of the Sharpe ratios. To give a lost result a row, run the trial again (that run is a repeat of nothing, since the first never finished, and is counted as a new trial, so the count errs high), or, for a run that happened outside the ledger, amend it (see above): an amended trial has a row with `amended` true and no metrics. Trades with no R multiple or no exit time, and a position still open at the end of the run, are not in the R series or the weekly series; the run's `metrics.json` lists them.
+- **What is missing from a row.** An amended trial, a failed trial, an abandoned trial (including one whose results
+  exist in a run folder because the process died before `finished` was written) and a finished trial whose report
+  could not be built have no `sharpe_per_trade`, `skew`, `kurtosis` or `weekly_r`. They count in the number of
+  trials and are left out of the dispersion of the Sharpe ratios. To give a lost result a row, run the trial again
+  (that run is a repeat of nothing, since the first never finished, and is counted as a new trial, so the count errs
+  high), or, for a run that happened outside the ledger, amend it (see above): an amended trial has a row with
+  `amended` true and no metrics. Trades with no R multiple or no exit time, and a position still open at the end of
+  the run, are excluded from weekly R; the run's `metrics.json` lists them.
 - **Per trade and per week.** `sharpe_per_trade`, `skew` and `kurtosis` are per trade, so trials with different trade frequencies are not comparable on them. `weekly_r` is the series to compute a weekly Sharpe ratio, skew and kurtosis from, when the statistics need a common time basis.
-- **Number of trials.** `new_trials` overall is the count of distinct things tried; the deflated Sharpe ratio's expected maximum over N trials uses it, not the count of runs that happened to finish. Amended, abandoned and failed trials are included (an amended trial is never left out as a repeat, so the count errs high; where a field of an amend is unknown the count is an over-count, never an under-count): a trial that crashed after showing a bad number is exactly the one the correction exists for. The independent-trial count is lower than N when parameter sets are correlated; `weekly_r` gives the return series needed to estimate it from the correlation between trials.
-- **Variance of the Sharpe ratios.** `sharpe_per_trade` for every finished trial gives the dispersion across trials; `n_trades`, `skew` and `kurtosis` are the other inputs of the deflated Sharpe ratio formula.
+- **Number of trials.** `new_trials` overall is the count of distinct things tried; the deflated Sharpe ratio's
+  expected maximum over N trials uses it, not the count of runs that happened to finish. Amended, abandoned and
+  failed trials are included (an amended trial is never left out as a repeat, so the count errs high; where a field
+  of an amend is unknown the count is an over-count, never an under-count): a trial that crashed after showing a bad
+  number is exactly the one the correction exists for. The independent-trial count is lower than N when parameter
+  sets are correlated; the weekly series give the return series needed to estimate it from correlation between
+  trials.
+- **Variance of the Sharpe ratios.** Weekly Sharpe ratios from finished, non-repeat trials on the candidate's
+  basis give the dispersion. R trials use `weekly_r`. Equity trials use `weekly_equity_return` or a validated
+  carry sidecar. Older trials without a usable weekly series keep counting in N.
 - **Probability of backtest overfitting.** For one family, `weekly_r` of every parameter set (one row per `param_hash`, taking the first finished trial) forms the matrix of returns by configuration and time that the combinatorially symmetric cross-validation needs.
 - **Provenance.** `commit`, `dirty_sha256`, `data` hashes and `config_hash` say whether two trials are the same experiment.
 

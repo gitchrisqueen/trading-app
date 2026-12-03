@@ -216,6 +216,11 @@ describe('a carry run through the command', () => {
             tsmom: {lookbackDays: [2, 4, 6], volWindowDays: 4}});
         const {dir: runDir} = await runFromConfig(cfg, opts('tsmom-report'));
         const out = generateReport(runDir, {seed: 1, bootstrapReps: 200});
+        const records = fs.readFileSync(path.join(trialsDir, 'w.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+        const finished = records.find(r => r.stage === 'finished' && r.run_id === 'tsmom-report');
+        expect(finished).toMatchObject({weekly_equity_return: {basis: 'btc_equity'}});
+        const total = finished.weekly_equity_return.values.reduce((a, r) => a * (1 + r), 1) - 1;
+        expect(total).toBeCloseTo(out.risk.total_return.value, 12);
         expect(out.risk).not.toHaveProperty('usd_view');
         expect(out.markdown).toMatch(/Strategy \| tsmom: one decision per daily close \(docs\/benchmark-tsmom.md\)/);
         expect(out.markdown).not.toMatch(/in USD \(carry benchmark\)/);

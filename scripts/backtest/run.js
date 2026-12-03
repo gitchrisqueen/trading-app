@@ -427,10 +427,11 @@ function committedReference(trial) {
 function summariseRun(dir, config) {
     try {
         const {generateReport} = require('../../src/backtest/report');
-        const {trades} = generateReport(dir);
+        const weeklyEquity = config.strategy && config.strategy !== 'zones' && config.strategy !== 'carry';
+        const {trades, weeklyEquityReturn} = generateReport(dir, {weeklyEquity});
         const window = {from_ms: Date.parse(config.from), to_ms: Date.parse(config.to)};
         const metrics = trials.summariseReturns(trades, window);
-        return {metrics: metrics, metricsError: null, trades: trades};
+        return {metrics: metrics, metricsError: null, trades: trades, weeklyEquityReturn};
     } catch (error) {
         return {metrics: null, metricsError: `${error.name || 'Error'}: ${error.message}`};
     }
@@ -465,7 +466,7 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
     const state = {connector: null, replayed: 0};
     try {
         const result = await replay(config, configHash, id, dir, state, {log, evalDir, trialInfo});
-        const {metrics, metricsError, trades} = report ? summariseRun(dir, config) :
+        const {metrics, metricsError, trades, weeklyEquityReturn} = report ? summariseRun(dir, config) :
             {metrics: null, metricsError: null};
         const summary = result.manifest.summary;
         trials.finishTrial(handle, {
@@ -474,6 +475,7 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
             summary: {bars_replayed: summary.bars_replayed, fills: summary.fills,
                 order_requests: summary.order_requests},
             metrics: metrics, metricsError: report ? metricsError : 'report skipped (--no-report)',
+            weeklyEquityReturn,
         }, {time: now()});
         return Object.assign(result, {trades: trades || null});
     } catch (error) {

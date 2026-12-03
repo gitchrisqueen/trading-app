@@ -25,6 +25,16 @@ const SMALL_SAMPLE = 30;
 const GO_NO_GO_MIN_TRADES = 100;
 const MIN_BLOCKS = 30;
 
+/** Monday 00:00 UTC on or before a timestamp. */
+function weekStartMs(ms) {
+    return MONDAY_EPOCH_MS + Math.floor((ms - MONDAY_EPOCH_MS) / WEEK_MS) * WEEK_MS;
+}
+
+/** Number of calendar weeks touched by a run, including any partial endpoints. */
+function weekCount(fromMs, toMs) {
+    return Math.max(1, Math.ceil((toMs - weekStartMs(fromMs)) / WEEK_MS));
+}
+
 // Two-sided 95% t critical values, df 1 to 30
 const T_975 = [12.7062047, 4.30265273, 3.18244631, 2.77644511, 2.57058184, 2.44691185, 2.36462425, 2.30600414,
     2.26215716, 2.22813885, 2.20098516, 2.17881283, 2.16036866, 2.14478669, 2.13144955, 2.1199053, 2.11047152,
@@ -417,4 +427,4 @@ function computeMetrics(trades, options = {}) {
 }
 
 module.exports = {computeMetrics, blockBootstrap, seededRandom, tCritical, drawdownR, drawdownPct, wilson,
-    expectancyR, profitFactorOf, quantile, stdev, DEFAULTS, WEEK_MS, MONDAY_EPOCH_MS};
+    expectancyR, profitFactorOf, quantile, stdev, DEFAULTS, WEEK_MS, MONDAY_EPOCH_MS, weekStartMs, weekCount};

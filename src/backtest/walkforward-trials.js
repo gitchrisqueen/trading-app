@@ -18,8 +18,7 @@
 
 const {MAX_CANDIDATES} = require('./walkforward');
 
-const WEEK_MS = 7 * 24 * 3600 * 1000;
-const DAY_MS = 24 * 3600 * 1000;
+const {WEEK_MS, weekStartMs, weekCount} = require('./metrics');
 // The most folds a purpose may claim. The runner has no fold cap of its own (the folds come from the research period
 // and the test length), so this is far above any real run: 1,000 monthly folds is 83 years. Ledger text is input,
 // not trust (docs/eval-stats.md): a purpose claiming more is not read as a walk-forward, so a crafted count cannot
@@ -50,17 +49,6 @@ function parsePurpose(purpose) {
     }
     return {id: m[1], config12: m[2], folds, candidates, fold, role: m[7], candidate: m[8],
         note: m[9] === undefined ? null : m[9]};
-}
-
-/** Monday 00:00 UTC on or before `ms`: where the ledger's weekly series starts (trials.summariseReturns). */
-function weekStartMs(ms) {
-    const dow = (new Date(ms).getUTCDay() + 6) % 7;
-    return Math.floor(ms / DAY_MS) * DAY_MS - dow * DAY_MS;
-}
-
-/** The number of weekly values the ledger keeps for a window (trials.summariseReturns). */
-function weekCount(fromMs, toMs) {
-    return Math.max(1, Math.ceil((toMs - weekStartMs(fromMs)) / WEEK_MS));
 }
 
 /** `ms` moved by `months` calendar months, keeping the day and the time of day (fold edges are the 1st of a month). */
@@ -190,9 +178,10 @@ function testWindows(wf) {
  * @param {Object} wf  an entry of groupWalkForwards
  * @param {function(Object): ?{week_start, values}} [seriesOf]  the series of a test trial (default: its `weekly_r`);
  *        the SPA test passes the random-entry series of the trial's run here
+ * @param {Object} [options]  compound equity factors across fold edges when `compound` is true
  * @returns {{status: 'ok', week_start, values, weeks, test_trials, flat_folds} | {status: 'cannot_compute', reason}}
  */
-function stitchedSeries(wf, seriesOf = (row) => row.weekly_r) {
+function stitchedSeries(wf, seriesOf = (row) => row.weekly_r, {compound = false} = {}) {
     if (wf.status !== 'complete') {
         return cannot(`walk_forward_${wf.status}`, `walk-forward ${wf.id}: ${wf.train.finished} of ` +
             `${wf.train.expected} training trials finished, ${wf.test.finished} of ${wf.test.seen} test trials ` +
@@ -216,14 +205,17 @@ function stitchedSeries(wf, seriesOf = (row) => row.weekly_r) {
             return cannot('window_mismatch', `fold ${w.fold}'s weekly series does not cover its test window`);
         }
         const offset = Math.round((Date.parse(s.week_start) - start) / WEEK_MS);
-        s.values.forEach((v, i) => { values[offset + i] += v; });
+        s.values.forEach((v, i) => {
+            const k = offset + i;
+            values[k] = compound ? (1 + values[k]) * (1 + v) - 1 : values[k] + v;
+        });
     }
     if (missing.length) {
         return Object.assign(cannot('test_series_missing', `no weekly series for test run(s) ${missing.join(', ')}`),
             {runs: missing});
     }
     return {status: 'ok', week_start: new Date(start).toISOString().slice(0, 10),
-        values: values.map(v => Math.round(v * 1e6) / 1e6), weeks: values.length,
+        values: compound ? values : values.map(v => Math.round(v * 1e6) / 1e6), weeks: values.length,
         test_trials: tw.windows.filter(w => w.trial).map(w => w.trial.trial_id), flat_folds: wf.flat_folds.slice()};
 }
 
@@ -238,7 +230,7 @@ function lastFoldTraining(wf) {
 
 /**
  * Per candidate, its finished training trial on the latest fold it reached: one trial per parameter set, with no
- * overlapping windows of the same set. The dispersion of trial Sharpe ratios reads these (docs/eval-stats.md).
+ * overlapping windows of the same set.
  */
 function widestTraining(wf) {
     const best = new Map();

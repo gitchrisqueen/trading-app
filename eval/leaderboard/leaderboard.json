@@ -742,21 +742,21 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
         "pbo": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
@@ -2852,21 +2852,21 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
         "pbo": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
@@ -3064,21 +3064,21 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
         "pbo": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
@@ -3313,21 +3313,21 @@
       ],
       "statistics": {
         "dsr": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
         "pbo": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
@@ -3363,21 +3363,21 @@
       ],
       "statistics": {
         "dsr": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
         "pbo": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "detail": "no finished trial has an R multiple or a weekly equity return series",
           "passes": false,
           "reason": "no_r_trades",
           "status": "cannot_compute",
@@ -3845,15 +3845,32 @@
   },
   "statistics": {
     "dispersion": {
-      "all_windows": {
+      "btc_equity": {
+        "all_windows": {
+          "trials": 0,
+          "variance": null
+        },
+        "one_per_set": {
+          "trials": 0,
+          "variance": null
+        },
+        "trials": 0,
+        "used": "all_windows",
+        "variance": null
+      },
+      "weekly_r": {
+        "all_windows": {
+          "trials": 37,
+          "variance": 0.0811567254528
+        },
+        "one_per_set": {
+          "trials": 28,
+          "variance": 0.0763194017364
+        },
         "trials": 37,
+        "used": "all_windows",
         "variance": 0.0811567254528
-      },
-      "one_per_set": {
-        "trials": 28,
-        "variance": 0.0763194017364
-      },
-      "used": "all_windows"
+      }
     },
     "effective_trials": {
       "used": false,

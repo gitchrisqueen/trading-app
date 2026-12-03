@@ -279,14 +279,14 @@ describe('the statistics of a walk-forward', () => {
         expect(w.series).toMatchObject({week_start: series.week_start, weeks: series.weeks});
         expect(w.series.weeks).toBeGreaterThanOrEqual(30);
         expect(w.dsr.trials).toBe(24);                                  // 16 training + 8 test trials
-        // The pool: every window (24) or one per parameter set (the 2 candidates' widest windows)
-        expect(out.dispersion.all_windows.trials).toBe(24);
-        expect(out.dispersion.one_per_set.trials).toBe(2);
+        // The pool, within the weekly R basis: every window (24) or one per parameter set (the 2 candidates' widest)
+        expect(out.dispersion.weekly_r.all_windows.trials).toBe(24);
+        expect(out.dispersion.weekly_r.one_per_set.trials).toBe(2);
         const all = rows.map(r => S.weeklyMoments(r.weekly_r.values).sharpe);
         const widest = rows.filter(r => /fold 8\/8 train/.test(r.purpose)).map(r => S.weeklyMoments(
             r.weekly_r.values).sharpe);
         const larger = S.sampleVariance(widest) > S.sampleVariance(all) ? widest : all;
-        expect(out.dispersion.used).toBe(larger === widest ? 'one_per_set' : 'all_windows');
+        expect(out.dispersion.weekly_r.used).toBe(larger === widest ? 'one_per_set' : 'all_windows');
         const direct = S.deflatedSharpe({weekly: series.values, trials: 24, trialSharpes: larger});
         expect(w.dsr.status).toBe('ok');
         expect(w.dsr.value).toBe(direct.value);
@@ -307,9 +307,10 @@ describe('the statistics of a walk-forward', () => {
         const c = {overall: Object.assign({}, counts.overall, {new_trials: counts.overall.new_trials + 1}),
             families: Object.assign({}, counts.families, {other: {new_trials: 1}})};
         const out = S.ledgerStatistics(more, c);
-        expect(out.dispersion.used).toBe('one_per_set');
-        expect(out.dispersion.one_per_set.variance).toBeGreaterThan(out.dispersion.all_windows.variance);
-        expect(findWf(out, 'wf-main').dsr.variance).toBe(out.dispersion.one_per_set.variance);
+        const pool = out.dispersion.weekly_r;
+        expect(pool.used).toBe('one_per_set');
+        expect(pool.one_per_set.variance).toBeGreaterThan(pool.all_windows.variance);
+        expect(findWf(out, 'wf-main').dsr.variance).toBe(pool.one_per_set.variance);
     });
 
     test('N never falls below the number of candidates tried', () => {
@@ -323,6 +324,32 @@ describe('the statistics of a walk-forward', () => {
         expect(w.status).toBe('complete');
         expect(w.dsr.trials).toBe(2);
         expect(w.dsr.reason).toBe('too_few_finished_trials');            // repeats are not in the dispersion
+    });
+
+    test('an equity walk-forward compounds the test folds and uses zero for B3', () => {
+        const {counts} = full;
+        const expectedFactors = new Map();
+        const rows = full.rows.map(row => {
+            const multiplier = / test,/.test(row.purpose) ? 1.01 : 1.02;
+            const {week_start, values} = row.weekly_r;
+            const equity = {basis: 'btc_equity', week_start, values: values.map((_, i) => i % 2 ? 0 : multiplier - 1)};
+            if (multiplier === 1.01) {
+                equity.values.forEach((r, i) => {
+                    const week = Date.parse(week_start) + i * 7 * 86400000;
+                    expectedFactors.set(week, (expectedFactors.get(week) || 1) * (1 + r));
+                });
+            }
+            return {...row, weekly_equity_return: equity, n_trades: 0, weekly_r: null};
+        });
+        const w = wft.groupWalkForwards(rows)[0];
+        const s = wft.stitchedSeries(w, row => row.weekly_equity_return, {compound: true});
+        const expected = s.values.map((_, i) =>
+            (expectedFactors.get(Date.parse(s.week_start) + i * 7 * 86400000) || 1) - 1);
+        expect(s.values).toEqual(expected);
+        const evaluated = findWf(S.ledgerStatistics(rows, counts, {spaMinWeeks: 30, reps: 99}), 'wf-main');
+        expect(evaluated.candidate.basis).toBe('btc_equity');
+        expect(evaluated.spa).toMatchObject({status: 'ok', benchmark: 'zero'});
+        expect(evaluated.pbo.status).toBe('not_applicable');
     });
 
     test('PBO: one column per candidate, its training trial on the last fold', () => {

@@ -40,8 +40,9 @@ function gauss(seed) {
 }
 
 /** Write one trial through the ledger's public functions; `weekly` null writes a failed trial. */
-function writeTrial(dir, i, family, paramKey, weekly) {
+function writeTrial(dir, i, family, paramKey, weekly, extra = {}) {
     const config = {instrument: 'BTC-PERPETUAL', key: paramKey, i};
+    if (extra.strategy) config.strategy = extra.strategy;
     const params = {key: paramKey};
     const handle = trials.startTrial({
         family, purpose: 'stats test', runId: `run-${i}`, config, configHash: sha256(JSON.stringify(config)),
@@ -54,9 +55,11 @@ function writeTrial(dir, i, family, paramKey, weekly) {
             {time: new Date(T0 + i * 60000 + 1000)});
         return null;
     }
-    const metrics = {n_trades: 40, mean_r: 0.1, sd_r: 1, skew: 0, kurtosis: 3, sharpe_per_trade: 0.1,
+    const metrics = {n_trades: extra.strategy ? 0 : 40, mean_r: 0.1, sd_r: 1, skew: 0, kurtosis: 3,
+        sharpe_per_trade: 0.1,
         r_sha256: sha256(String(i)), weekly_r: {week_start: '2020-01-06', values: weekly}};
-    trials.finishTrial(handle, {ledgerSha256: sha256(`ledger-${i}`), wallSeconds: 1, metrics},
+    trials.finishTrial(handle, {ledgerSha256: sha256(`ledger-${i}`), wallSeconds: 1, metrics,
+        weeklyEquityReturn: extra.weeklyEquityReturn},
         {time: new Date(T0 + i * 60000 + 1000)});
     return sha256(`ledger-${i}`);
 }
@@ -83,6 +86,38 @@ function fixture({withBaselines = false} = {}) {
 }
 
 describe('the command', () => {
+    test('uses the carry sidecar after finish and accepts a judged series in a new finished record', () => {
+        const dir = path.join(root, 'judged-trials');
+        const runs = path.join(root, 'judged-runs');
+        const zero = new Array(WEEKS).fill(0);
+        const hash = writeTrial(dir, 1, 'carry', 'first', zero, {strategy: 'carry'});
+        const provided = {basis: 'btc_equity', source: 'judged_carry', week_start: '2020-01-06',
+            values: zero.map((_, i) => i % 2 ? 0.01 : -0.01)};
+        writeTrial(dir, 2, 'carry', 'second', zero, {strategy: 'carry', weeklyEquityReturn: provided});
+        const points = zero.map((_, i) => ({time: new Date(Date.UTC(2020, 0, 6 + 7 * (i + 1))).toISOString(),
+            r: i % 2 ? 0.02 : 0.04}));
+        fs.mkdirSync(path.join(runs, 'run-1'), {recursive: true});
+        const file = path.join(runs, 'run-1', 'judged-daily.json');
+        const view = trials.loadLedgers(dir);
+        const rows = trials.summaryTable(trials.buildTrials(view));
+        expect(view.ok).toBe(true);
+        expect(rows[0].weekly_equity_return).toBeNull();
+        expect(rows[1].weekly_equity_return).toEqual(provided);
+        const evaluate = () => {
+            let output;
+            expect(run(['--runs', runs, '--dir', dir, '--json'], (line) => { output = JSON.parse(line); })).toBe(0);
+            return output.families.carry;
+        };
+        fs.writeFileSync(file, JSON.stringify({run_id: 'different', ledger_sha256: hash, points}));
+        expect(evaluate().dsr.reason).toBe('too_few_finished_trials');
+        fs.writeFileSync(file, JSON.stringify({run_id: 'run-1', ledger_sha256: hash, points}));
+        const result = evaluate();
+        expect(result.candidate.run_id).toBe('run-1');
+        expect(result.dsr).toMatchObject({status: 'ok', trials: 2, finished_trials: 2});
+        expect(result.spa).toMatchObject({status: 'ok', benchmark: 'zero'});
+        expect(trials.loadLedgers(dir).records).toEqual(view.records);
+    });
+
     test('on the committed ledger: exits 0 and names why benchmark runs cannot be scored', () => {
         const out = [];
         expect(run([], (m) => out.push(m))).toBe(0);

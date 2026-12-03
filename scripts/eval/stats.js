@@ -18,6 +18,8 @@ const path = require('path');
 const trials = require('../../src/backtest/trials');
 const stats = require('../../src/backtest/overfitting');
 const {buildFolds, configHash} = require('../../src/backtest/walkforward');
+const {parsePurpose} = require('../../src/backtest/walkforward-trials');
+const {compoundJudgedDaily} = require('../../src/backtest/weekly-equity');
 
 function usage() {
     return 'Usage: npm run eval:stats -- [--dir <trials folder>] [--runs <runs folder>] ' +
@@ -59,32 +61,39 @@ function inside(dir, file) {
     return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
-/**
- * The random-entry weekly benchmark of a ledger row, from `<runs>/<run id>/baselines.json` (for a walk-forward window,
- * `<walkforward>/<walk-forward id>/runs/<run id>/baselines.json`), or null when the file is missing, unreadable, made
- * from another run (run id or trade-ledger hash differ) or older than the weekly series.
- */
+function readRunJson(row, runsDir, walkforwardDir, name) {
+    if (!safeName(row.run_id)) return null;
+    let dir = runsDir;
+    if (row.walk_forward) {
+        if (!walkforwardDir || !safeName(row.walk_forward.id)) return null;
+        dir = path.join(walkforwardDir, row.walk_forward.id, 'runs');
+    }
+    if (!dir) return null;
+    const file = path.resolve(dir, row.run_id, name);
+    if (!inside(dir, file)) return null;
+    try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+        return null;
+    }
+}
+
+/** The random-entry weekly benchmark, bound to the run and its trade-ledger hash. */
 function benchmarkReader(runsDir, walkforwardDir) {
     return (row) => {
-        if (!safeName(row.run_id)) return null;
-        let dir = runsDir;
-        if (row.walk_forward) {
-            if (!walkforwardDir || !safeName(row.walk_forward.id)) return null;
-            dir = path.join(walkforwardDir, row.walk_forward.id, 'runs');
-        }
-        if (!dir) return null;
-        const file = path.resolve(dir, row.run_id, 'baselines.json');
-        if (!inside(dir, file)) return null;
-        let b;
-        try {
-            b = JSON.parse(fs.readFileSync(file, 'utf8'));
-        } catch (error) {
-            return null;
-        }
-        if (b.run_id !== row.run_id || b.ledger_sha256 !== row.ledger_sha256) return null;
+        const b = readRunJson(row, runsDir, walkforwardDir, 'baselines.json');
+        if (!b || b.run_id !== row.run_id || b.ledger_sha256 !== row.ledger_sha256) return null;
         const w = b.random_entry && b.random_entry.weekly_mean_r;
         return w && Array.isArray(w.values) ? w : null;
     };
+}
+
+/** Carry's judged return file can arrive after its immutable finished record. */
+function withJudgedCarry(row, runsDir, walkforwardDir) {
+    if (row.status !== 'finished' || row.strategy !== 'carry' || row.weekly_equity_return) return row;
+    const carry = {...row, walk_forward: parsePurpose(row.purpose)};
+    const doc = readRunJson(carry, runsDir, walkforwardDir, 'judged-daily.json');
+    return {...row, weekly_equity_return: compoundJudgedDaily(doc, row)};
 }
 
 /** Rebuild the planned fold table from the normalized config saved before the first training trial. */
@@ -122,10 +131,11 @@ function render(result, out) {
     out(`trials: N = ${t.n} (started ${t.started}, finished ${t.finished}, failed ${t.failed}, abandoned ` +
         `${t.abandoned}, amended ${t.amended}, repeats ${t.repeats}); finished with a weekly Sharpe ratio ` +
         `${t.with_sharpe}; walk-forwards ${t.walk_forwards}`);
-    const v = result.dispersion;
-    out(`dispersion V: ${v.used === 'one_per_set' ? 'one trial per parameter set' : 'every window'} (the larger): ` +
-        `every window ${fix(v.all_windows.variance, 6)} over ${v.all_windows.trials}, one per parameter set ` +
-        `${fix(v.one_per_set.variance, 6)} over ${v.one_per_set.trials}`);
+    out('dispersion V: sample variance of weekly Sharpe ratios by basis');
+    for (const [basis, v] of Object.entries(result.dispersion)) {
+        out(`  ${basis}: ${v.used === 'one_per_set' ? 'one trial per parameter set' : 'every window'} (the larger): ` +
+            `${fix(v.variance, 6)} over ${v.trials} trial(s)`);
+    }
     const e = result.effective_trials;
     out(`effective trials (reported, not used): ${e.value === null ? `n/a (${e.reason})` :
         `${fix(e.value, 1)} from mean correlation ${fix(e.mean_correlation)} over ${e.pairs} pair(s)`}`);
@@ -161,7 +171,7 @@ function renderStatistics(f, out, indent) {
         `kurtosis ${fix(d.moments.kurtosis)}` +
         (d.note ? `, ${d.note}` : '') : ''));
     const p = f.pbo;
-    const pboVerdict = p.status === 'not_applicable' ? 'not applicable (one parameter set)' :
+    const pboVerdict = p.status === 'not_applicable' ? `not applicable (${p.detail || 'one parameter set'})` :
         `${fix(p.value)} ${verdict(p)}`;
     out(`${indent}probability of backtest overfitting: ${pboVerdict}` + (p.status === 'ok' ?
         `; parameter sets ${p.parameter_sets}, weeks ${p.weeks} (used ${p.weeks_used}, dropped ` +
@@ -170,7 +180,8 @@ function renderStatistics(f, out, indent) {
         `${fix(p.logit_summary.median)}` : '') +
         (p.training_folds ? `; training folds ${p.training_folds.join(', ')}` : ''));
     const s = f.spa;
-    out(`${indent}SPA test against random entry: p ${fix(s.value)} ${verdict(s)}` + (s.status === 'ok' ?
+    const benchmark = s.benchmark === 'zero' ? 'zero' : 'random entry';
+    out(`${indent}SPA test against ${benchmark}: p ${fix(s.value)} ${verdict(s)}` + (s.status === 'ok' ?
         `; models ${s.models_used} of ${s.models}, weeks ${s.weeks}, block length ${s.block_length}, ` +
         `p lower ${fix(s.p_lower)}, consistent ${fix(s.p_consistent)}, upper ${fix(s.p_upper)}, resamples ` +
         `${s.reps}` : ''));
@@ -190,7 +201,8 @@ function run(argv, out = console.log) {
     const view = trials.loadLedgers(args.dir);
     if (!view.ok) throw new Error(`Trial ledger does not verify: ${view.errors[0]}`);
     const list = trials.buildTrials(view);
-    const result = stats.ledgerStatistics(trials.summaryTable(list), trials.countTrials(list),
+    const rows = trials.summaryTable(list).map(row => withJudgedCarry(row, args.runs, args.walkforward));
+    const result = stats.ledgerStatistics(rows, trials.countTrials(list),
         {benchmarkFor: benchmarkReader(args.runs, args.walkforward),
             trainingFoldsFor: trainingFoldReader(args.walkforward), seed: args.seed});
     if (args.json) out(JSON.stringify(result, null, 2));
