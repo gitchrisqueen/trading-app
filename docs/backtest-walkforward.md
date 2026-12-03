@@ -229,11 +229,14 @@ finishes, it writes `costs2x.json` beside them. A failed run stops the command b
 
 **If it stops partway.** What is left: `progress.json` (status `failed`, the folds done and the one that failed), the run
 folders of the folds done, and their finished trials in the ledger; there is no `costs2x.json`. The ledger is append
-only, so nothing is rolled back, and the output folder blocks its own `--id` (`trash` the folder, or take the next id).
-The command refuses to run a walk-forward that already has a finished doubled-cost trial in the ledger (at most one
+only, so nothing is rolled back, and the output folder blocks its own `--id`. If no doubled-cost trial finished before
+the failure, `trash` the folder or take a new `--id`. If any fold's trial finished, a plain new `--id` is refused (below):
+the only route is the one permitted `-a2` re-run. The command refuses to run a walk-forward that already has a finished doubled-cost trial in the ledger (at most one
 finished run per fold), unless its `--id` ends in `-a2`: the pre-registration's one permitted re-run, which starts from
 fold 1 and is allowed only for a cause outside the strategy and the code, after the coordinator's comment on issue #71
-that section 4 requires (the coordinator decides; the command cannot check the comment). Both attempts' trials count in N,
+that section 4 requires (the coordinator decides; the command cannot check the comment). After an `-a2` re-run the walk-forward holds two
+`costs2x/<id>/costs2x.json` files, and the reader refuses to choose: pass `--costs2x <folder>` to name the one to use.
+Both attempts' trials count in N,
 and the card names the doubled trial of each fold it uses. Failed and abandoned
 doubled-cost trials do not block a re-run and, like every trial, count in N. A walk-forward whose doubled-cost run
 cannot be completed has no A6 and fails it ("incomplete"); it is not scored on the folds that finished. The command is
