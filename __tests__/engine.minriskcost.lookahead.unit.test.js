@@ -9,8 +9,9 @@
  * changing the bars from a cut time T on must not change anything the run emitted before T.
  *
  * Scenario: E06b's zones scenario (seeded 1-minute bars, hourly preset, seed 8) with minRiskCostMultiple 6 at the
- * default costs. Of its four queued brackets the one decided at 04:30 risks 5.7 round-trip costs and is blocked; the
- * other three are kept, and both trades of the scenario still happen (05:43 to 05:48, and 11:33 to 13:53).
+ * default costs. The bracket decided at 04:30 risks 5.7 round-trip costs and is blocked; two brackets are queued (one
+ * bracket per zone pair since issue #193), and both trades of the scenario still happen (05:43 to 05:48, and 11:33 to
+ * 13:53).
  */
 
 const {syntheticBars} = require('./fixtures/replay-synthetic');
@@ -48,11 +49,11 @@ afterAll(() => {
 
 const blockedBefore = (run, T) => run.decisions.filter(d => d.uid === null && d.time <= T).length;
 
-test('the filter is on in the run: one bracket blocked, three kept, both trades made', () => {
+test('the filter is on in the run: one bracket blocked, two queued, both trades made', () => {
     const blocked = original.decisions.filter(d => d.uid === null);
     expect(blocked.map(d => d.time)).toEqual([utc(2, 4, 30)]);
     expect(blocked[0].blocked).toMatch(/is under 6 x the round-trip cost/);
-    expect(original.decisions.filter(d => d.uid !== null).length).toBe(3);
+    expect(original.decisions.filter(d => d.uid !== null).length).toBe(2);
     expect(original.decisions.every(d => d.minRiskCost && d.minRiskCost.multiple === 6)).toBe(true);
     expect(original.trades.map(t => [t.side, t.entry_time, t.exit_time])).toEqual([
         ['long', '2024-02-02T05:43:00.000Z', '2024-02-02T05:48:00.000Z'],

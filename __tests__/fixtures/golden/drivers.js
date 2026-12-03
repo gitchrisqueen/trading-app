@@ -311,6 +311,59 @@ const KINDS = {
         return {sent: sent.length ? sent[0] : 'none', queued: tl.getQueuedOrders().has(uid)};
     },
 
+    // One zone pair over several LTF bars (issue #193). fx.steps run in order: `{bars: [rows]}` adds LTF bars after
+    // the fixture's (and re-assesses the LTF), `{price}` moves the price, `'decide'` runs determineTrades with the
+    // curve and trend given and the strength, time and profit-zone scores fixed by fx.enhancers (the freshness is
+    // the engine's own), `'place'` runs one placement pass, `'finish'` ends the active bracket as a fill and a target
+    // would (the engine's own finish and release). Returns the entry labels sent, as `first`, `repeat` (the same
+    // uid with a repeat marker) or `other`, how many brackets are queued at the end, and the zone-pair counts.
+    async zonePair({tl, connector, tf}, fx) {
+        tl.assessTimeFrame(tf.LTF);
+        tl.curve = tl.curvePlacements[CURVE_ENGINE[fx.curve]];
+        tl.trend = tl.trends[TREND_ENGINE[fx.trend]];
+        const own = tl.getOddEnhancers.bind(tl);
+        tl.getOddEnhancers = (...args) => Object.assign(own(...args), fx.enhancers);
+        const added = [];
+        const sent = [];
+        const tm = tl.tradeManager;
+        const placeAndRecord = async () => {
+            const before = connector.callsTo('placeOrder').length;
+            await tl.placeQueuedBracketOrders();
+            for (const call of connector.callsTo('placeOrder').slice(before)) {
+                sent.push(call.args[4]);
+            }
+        };
+        for (const step of fx.steps) {
+            if (step === 'decide') {
+                tl.determineTrades();
+            } else if (step === 'place') {
+                await placeAndRecord();
+            } else if (step === 'finish') {
+                const uid = tl.activeBracket.uid;
+                tm.markBracketFinished(uid);
+                tm.releaseBracket(uid);
+            } else if (step.bars) {
+                const all = series(tf.LTF, fx.bars.LTF.concat(added, step.bars));
+                for (const bar of all.slice(fx.bars.LTF.length + added.length)) {
+                    tl.addBarToMap(tf.LTF, bar);
+                }
+                added.push(...step.bars);
+                tl.assessTimeFrame(tf.LTF);
+            } else if (step.price !== undefined) {
+                connector.setPrice(INSTRUMENT, step.price);
+            }
+        }
+        const first = sent.length ? sent[0].replace(/\|entry$/, '') : null;
+        const kind = (label) => {
+            const uid = label.replace(/\|entry$/, '');
+            return uid === first ? 'first' : (uid.startsWith(first + '|r') ? 'repeat' : 'other');
+        };
+        const counts = tl.getZonePairCounts();
+        return {entries: sent.filter((label) => label.endsWith('|entry')).map(kind),
+            queued: tl.getQueuedOrders().size, replaced: counts.queuedReplaced,
+            staleDropped: counts.staleQueuedDropped + counts.staleEntriesCancelled};
+    },
+
     // Position size in contracts or USD (fx.form 'tick' or 'inverse'), as the engine sizes a bracket (T18).
     // The fixtures test the risk rule alone: costs are off and the leverage check is out of the way (it has its
     // own tests), so the size is exactly floor(risk amount / loss at the stop).
