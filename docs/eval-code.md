@@ -205,7 +205,8 @@ npm run eval:determinism -- -t 'walk-forward'   # walk-forward, doubled costs an
 npm run eval:determinism -- -t 'comparison catches'   # clock and randomness negative controls
 ```
 
-The full command took 5.96 seconds wall time without coverage on the shared host on 2026-12-03. It runs
+The suite took 5.977 s in CI (run 47230032702, 2026-12-03, with coverage) and 3.3 s in a local run without
+coverage (Jest time, 2026-12-03, not reproduced by CI). It needs Node 22 and `npm ci`, like the rest of the suite. It runs
 `__tests__/eval.determinism.unit.test.js`, an ordinary Jest suite included in `npm test` and CI. Run it separately
 from the golden-fixture command, `npm run eval:code`.
 
@@ -245,6 +246,14 @@ path. If a negative control fails, check that its injected decision reaches the 
 **Limits.** The pairs run in one Jest process on one host. The suite does not establish reproducibility
 across Node versions, operating systems, machines or input datasets. It exercises the scorer on a small
 research fixture and does not run leaderboard generation, the locked holdout or the live exchange.
+
+The ambient perturbation is narrow: the faked clock differs between passes only by the day of the month, and it
+is frozen inside a run, so elapsed-time deltas, month or year logic, `crypto.randomUUID`, `randomBytes` and a
+`Math.random` reference captured at import time are not perturbed. Object key order, directory listing order and
+input file order are the same in both passes, and only two passes are compared, so a rare ordering effect can
+pass. The negative controls cover the `tsmom` replay and its `decisions.json` byte comparison only. The go/no-go
+path, which defaults to the current time, is not run. A hard kill of Jest (out of memory, SIGKILL) leaves its
+temporary folders in the system temp directory; they are safe to delete.
 
 ## Not covered
 
