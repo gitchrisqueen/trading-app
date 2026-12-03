@@ -51,6 +51,9 @@ afterEach(() => {
 
 const riskLines = () => errorSpy.mock.calls.map((c) => c[0] + '').filter((m) => m.includes('RISK LIMIT'));
 
+// The content of a lock that fileStore wrote for `pid`: the pid and a token unique to that store
+const lockToken = (pid) => new RegExp(`^${pid}:${pid}\\.\\d+\\.[a-z0-9]*$`);
+
 function tmpDir() {
     return fs.mkdtempSync(path.join(os.tmpdir(), 't24-risk-'));
 }
@@ -1299,11 +1302,11 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
     test('the lock: a live holder refuses, a dead holder is taken over, release removes it', () => {
         const file = path.join(tmpDir(), 'risk-state.json');
         const first = rl.fileStore(file, {lock: true, pid: 111, isAlive: () => true, heldLocks: new Set()});
-        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('111');
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toMatch(lockToken(111));
         expect(() => rl.fileStore(file, {lock: true, pid: 222, isAlive: () => true, heldLocks: new Set()}))
             .toThrow(/process 111/);
         const taker = rl.fileStore(file, {lock: true, pid: 222, isAlive: () => false, heldLocks: new Set()});
-        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('222');
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toMatch(lockToken(222));
         taker.release();
         taker.release();
         expect(fs.existsSync(file + '.lock')).toBe(false);
@@ -1315,7 +1318,7 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
         // the same pid): taken over
         fs.writeFileSync(file + '.lock', String(process.pid));
         const again = rl.fileStore(file, {lock: true});
-        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe(String(process.pid));
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toMatch(lockToken(process.pid));
         again.release();
         expect(fs.existsSync(file + '.lock')).toBe(false);
         const io = {lock: true, fs: Object.assign({}, fs, {writeFileSync: () => { throw new Error('EROFS'); }})};
@@ -1576,7 +1579,7 @@ describe('atomic stale-lock takeover (#167)', () => {
             fs: memFs,
             wait: () => {}
         })).toThrow(/in use|already/i);
-        expect(memFs.files.get(lockPath)).toBe('222');
+        expect(memFs.files.get(lockPath)).toMatch(lockToken(222));
     });
 
     test('an initially empty lock file populated by a live creator during bounded re-reads refuses takeover', () => {
@@ -1615,18 +1618,35 @@ describe('atomic stale-lock takeover (#167)', () => {
             wait: () => { waits += 1; }
         });
         expect(waits).toBeGreaterThan(0);
-        expect(memFs.files.get(lockPath)).toBe('555');
+        expect(memFs.files.get(lockPath)).toMatch(lockToken(555));
         store.release();
     });
 
-    test('every interleaving of three stores taking over one stale lock leaves exactly one holder', () => {
+    // A copy of `fsys` that runs `preempt` just before its `at`-th file system call (another process running then)
+    function preemptAt(fsys, at, preempt) {
+        let calls = 0;
+        const hooked = {};
+        Object.keys(fsys).filter((k) => typeof fsys[k] === 'function').forEach((k) => {
+            hooked[k] = (...args) => {
+                calls += 1;
+                if (calls === at) {
+                    preempt();
+                }
+                return fsys[k](...args);
+            };
+        });
+        return hooked;
+    }
+
+    test('every nested interleaving of three stores taking over one stale lock leaves exactly one holder', () => {
         const file = '/state/risk-state.json';
         const lockPath = `${file}.lock`;
         const live = (p) => [111, 222, 333].includes(p);
         const failures = [];
-        // Store 111 starts; store 222 runs whole just before its k1-th file system call, store 333 before its k2-th
-        for (let k1 = 1; k1 <= 20; k1 += 1) {
-            for (let k2 = k1; k2 <= 20; k2 += 1) {
+        // Store 111 starts; store 222 starts just before 111's k-th file system call; store 333 starts just before
+        // 222's j-th call and runs whole. So 111 is preempted by 222, and 222 by 333, at every pair of points.
+        for (let k = 1; k <= 30; k += 1) {
+            for (let j = 1; j <= 30; j += 1) {
                 const memFs = makeMemFs({[lockPath]: '99999'});
                 const holders = [];
                 const errors = [];
@@ -1639,26 +1659,62 @@ describe('atomic stale-lock takeover (#167)', () => {
                         errors.push(e.message);
                     }
                 };
-                let calls = 0;
-                const hooked = {};
-                Object.keys(memFs).filter((k) => typeof memFs[k] === 'function').forEach((k) => {
-                    hooked[k] = (...args) => {
-                        calls += 1;
-                        if (calls === k1) {
-                            run(222, memFs);
-                        }
-                        if (calls === k2) {
-                            run(333, memFs);
-                        }
-                        return memFs[k](...args);
-                    };
-                });
-                run(111, hooked);
-                const ok = holders.length === 1 && memFs.files.get(lockPath) === String(holders[0]) &&
+                const fs222 = preemptAt(memFs, j, () => run(333, memFs));
+                run(111, preemptAt(memFs, k, () => run(222, fs222)));
+                const ok = holders.length === 1 && parseInt(memFs.files.get(lockPath), 10) === holders[0] &&
                     memFs.files.size === 1 && errors.every((m) => /in use by process|takeover is in progress/.test(m));
                 if (!ok) {
-                    failures.push({k1, k2, holders, files: [...memFs.files.entries()], errors});
+                    failures.push({k, j, holders, files: [...memFs.files.entries()], errors});
                 }
+            }
+        }
+        expect(failures).toEqual([]);
+    });
+
+    test('a store started with the pid of a stale lock keeps its lock when a paused taker resumes', () => {
+        // The stale lock names pid 99999. Store A (pid 111) judges it stale; before A goes on, store C starts with pid
+        // 99999 (a container restarted with the same pid), runs whole and takes the lock. Then A resumes. A must not
+        // remove C's lock. Pause point 0 is right after A's liveness check; n > 0 is just before A's n-th call.
+        const file = '/state/risk-state.json';
+        const lockPath = `${file}.lock`;
+        const failures = [];
+        for (let at = 0; at <= 30; at += 1) {
+            const memFs = makeMemFs({[lockPath]: '99999'});
+            const running = new Set([111]);
+            const holders = [];
+            const errors = [];
+            let cLock = null;
+            const runC = () => {
+                running.add(99999);
+                try {
+                    rl.fileStore(file, {lock: true, pid: 99999, isAlive: (p) => running.has(p), heldLocks: new Set(),
+                        fs: memFs, wait: () => {}});
+                    holders.push(99999);
+                    cLock = memFs.files.get(lockPath);
+                } catch (e) {
+                    errors.push(e.message);
+                }
+            };
+            const aliveForA = (p) => {
+                const alive = running.has(p);
+                if (at === 0 && p === 99999 && !running.has(99999)) {
+                    runC(); // A has its answer (not alive); C starts before A acts on it
+                }
+                return alive;
+            };
+            try {
+                rl.fileStore(file, {lock: true, pid: 111, isAlive: aliveForA, heldLocks: new Set(), wait: () => {},
+                    fs: at === 0 ? memFs : preemptAt(memFs, at, runC)});
+                holders.push(111);
+            } catch (e) {
+                errors.push(e.message);
+            }
+            const lock = memFs.files.get(lockPath);
+            const ok = holders.length === 1 && parseInt(lock, 10) === holders[0] && memFs.files.size === 1 &&
+                (holders[0] !== 99999 || lock === cLock) &&
+                errors.every((m) => /in use by process|takeover is in progress/.test(m));
+            if (!ok) {
+                failures.push({at, holders, files: [...memFs.files.entries()], errors});
             }
         }
         expect(failures).toEqual([]);
@@ -1675,7 +1731,7 @@ describe('atomic stale-lock takeover (#167)', () => {
         expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('99999');
         fs.unlinkSync(file + '.lock.takeover');
         const store = rl.fileStore(file, io);
-        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('222');
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toMatch(lockToken(222));
         expect(fs.readdirSync(path.dirname(file)).sort()).toEqual(['risk-state.json.lock']);
         store.release();
     });
@@ -1690,7 +1746,7 @@ describe('atomic stale-lock takeover (#167)', () => {
             return read(f, enc);
         };
         rl.fileStore(file, {lock: true, pid: 222, isAlive: () => true, heldLocks: new Set(), fs: memFs});
-        expect(memFs.files.get(lockPath)).toBe('222');
+        expect(memFs.files.get(lockPath)).toMatch(lockToken(222));
     });
 
     test('a lock whose content keeps changing is refused after a bounded number of attempts', () => {
@@ -1734,13 +1790,67 @@ describe('atomic stale-lock takeover (#167)', () => {
         expect([...unreadable.files.keys()]).toEqual([lockPath]);
     });
 
+    test('release removes the lock only while it holds this store\'s token', () => {
+        const file = '/state/risk-state.json';
+        const lockPath = `${file}.lock`;
+        const memFs = makeMemFs();
+        const store = rl.fileStore(file, {lock: true, pid: 111, heldLocks: new Set(), fs: memFs});
+        memFs.files.set(lockPath, '111:111.0.other'); // another store with the same pid took it over meanwhile
+        store.release();
+        expect(memFs.files.get(lockPath)).toBe('111:111.0.other');
+        const unreadable = makeMemFs();
+        const held = rl.fileStore(file, {lock: true, pid: 222, heldLocks: new Set(), fs: unreadable});
+        unreadable.readFileSync = () => {
+            const err = new Error('EACCES: permission denied');
+            err.code = 'EACCES';
+            throw err;
+        };
+        held.release();
+        expect(unreadable.files.get(lockPath)).toMatch(lockToken(222));
+        const own = rl.fileStore(file, {lock: true, pid: 333, heldLocks: new Set(), fs: makeMemFs()});
+        own.release();
+        own.release();
+    });
+
+    test('a takeover file that cannot be removed is logged, and the lock is still taken', () => {
+        const file = '/state/risk-state.json';
+        const lockPath = `${file}.lock`;
+        const memFs = makeMemFs({[lockPath]: '99999'});
+        const unlink = memFs.unlinkSync;
+        memFs.unlinkSync = (f) => {
+            if (f === `${lockPath}.takeover`) {
+                const err = new Error('EIO: i/o error, unlink');
+                err.code = 'EIO';
+                throw err;
+            }
+            return unlink(f);
+        };
+        rl.fileStore(file, {lock: true, pid: 222, isAlive: () => false, heldLocks: new Set(), fs: memFs});
+        expect(memFs.files.get(lockPath)).toMatch(lockToken(222));
+        expect(errorSpy.mock.calls.map((c) => c[0] + '')).toContainEqual(expect.stringMatching(
+            /could not remove the takeover file .*risk-state\.json\.lock\.takeover: EIO/));
+    });
+
+    test('a temporary lock file whose write fails is removed', () => {
+        const file = '/state/risk-state.json';
+        const memFs = makeMemFs();
+        memFs.writeFileSync = (f) => {
+            memFs.files.set(f, '2'); // a partial write, then the disk is full
+            const err = new Error('ENOSPC: no space left on device, write');
+            err.code = 'ENOSPC';
+            throw err;
+        };
+        expect(() => rl.fileStore(file, {lock: true, pid: 222, heldLocks: new Set(), fs: memFs})).toThrow(/ENOSPC/);
+        expect(memFs.files.size).toBe(0);
+    });
+
     test('an empty lock is re-read after a real bounded wait before it is taken over', () => {
         const file = path.join(tmpDir(), 'risk-state.json');
         fs.writeFileSync(file + '.lock', '');
         const started = Date.now();
         const store = rl.fileStore(file, {lock: true, pid: 222, isAlive: () => false, heldLocks: new Set()});
         expect(Date.now() - started).toBeGreaterThanOrEqual(25);
-        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('222');
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toMatch(lockToken(222));
         store.release();
     });
 });
