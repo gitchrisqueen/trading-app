@@ -502,6 +502,8 @@ describe('rendering every kind of row', () => {
         expect(md).toContain('- Whether a card\'s trade times are the run\'s: the ledger\'s R hash binds the R ' +
             'values and their exit-time order, not the times, so the weekly blocks and the out-of-sample split rest ' +
             'on the card writer.');
+        expect(md).toContain('The control is npm run eval:trials -- --against origin/master on every PR');
+        expect(md).toContain('Only the deflated Sharpe ratio uses the ledger-wide N. Issue #191.');
     });
 
     test('a promoted row, a repeat, a run with no metrics and an undefined score each render', () => {

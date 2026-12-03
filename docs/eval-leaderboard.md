@@ -2,8 +2,9 @@
 
 Agents on several machines run strategy variants and benchmarks. The leaderboard is the one place that says, for
 everything tried, how it scored and whether it may go forward to the go/no-go run. Its worth is that nobody can edit it
-and nothing can be left off it: it is a pure function of committed inputs, and a test fails when the committed file is
-not exactly what those inputs give.
+and nothing in the committed ledger can be left off it: it is a pure function of committed inputs, and a test fails when
+the committed file is not exactly what those inputs give. It cannot see ledger lines or files removed before the commit
+(see "What the leaderboard cannot tell you").
 
 This is task E05 of section 8 of [the strategy alignment plan](plans/strategy-alignment-plan.md) ("CI regenerates the
 leaderboard file; nobody edits it by hand"). It joins the profit score ([eval-profit.md](eval-profit.md)), the
@@ -199,6 +200,14 @@ A card is optional: a trial with no card is still on the leaderboard, as not sco
 - Whether a flat last fold of a walk-forward was really flat or a run stopped early (the ledger cannot tell them apart),
   which is why a flat last fold blocks promotion.
 - Selection beyond what N counts: the statistics correct for the tries the ledger records, nothing else.
+- Whether ledger lines or whole ledger files were removed after they were committed. The check test regenerates from
+  whatever ledger is committed, so a PR that cuts lines off a ledger file or deletes one, and regenerates, passes it
+  with a smaller N. The control is `npm run eval:trials -- --against origin/master`, run by the reviewer or the lane
+  merging any PR that touches `eval/` ([eval-trials.md](eval-trials.md)).
+- Whether the PBO and SPA tests count every comparable try. They are scoped by the family label the writer chooses, and
+  SPA only takes walk-forwards of that family over the same weeks as models: a writer who puts each walk-forward in its
+  own family, or runs it over different weeks, shrinks the SPA model set. Only the deflated Sharpe ratio (ledger-wide
+  N) does not depend on the label. Pooling SPA models across families is issue #191.
 
 ## Decisions
 
@@ -214,4 +223,4 @@ strategy was taken.
 | DSR for a plain row only when it is the family's candidate | `ledgerStatistics` computes the DSR for the family's best weekly Sharpe ratio, the one a selection would pick | Call `deflatedSharpe` per row |
 | Cards bind to the ledger through the R hash; the random-entry figures and the writer's checks are trusted | Run folders and bars are not in the repo; recomputing the baseline needs the bars | Commit the baseline inputs or run baselines in CI |
 | Numbers in the JSON are rounded to 12 significant digits | A last-bit difference in a math library between machines must not make the check fail | Remove the rounding in `canonical` |
-| Ties ranked by entry id, a hash | A chosen name cannot buy a place | Change `compareEntries` |
+| Ties ranked by entry id, a hash | A chosen name cannot buy a place in a tie. The family name still scopes PBO and SPA (see "What the leaderboard cannot tell you"; issue #191) | Change `compareEntries` |

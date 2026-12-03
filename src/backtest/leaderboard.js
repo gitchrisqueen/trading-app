@@ -765,7 +765,13 @@ function renderMarkdown(board) {
         'recomputed).',
         '- Whether a card\'s trade times are the run\'s: the ledger\'s R hash binds the R values and their exit-time ' +
         'order, not the times, so the weekly blocks and the out-of-sample split rest on the card writer.',
-        '- Whether a single run\'s declared out-of-sample periods were really unseen.', '');
+        '- Whether a single run\'s declared out-of-sample periods were really unseen.',
+        '- Whether ledger lines or files were removed after they were committed: this file is regenerated from the ' +
+        'committed ledger, so it cannot see them. The control is npm run eval:trials -- --against origin/master on ' +
+        'every PR that touches eval/.',
+        '- Whether PBO and SPA count every comparable try: they are scoped by the family label the writer chooses ' +
+        '(and SPA by the same weeks), so splitting families shrinks their model sets. Only the deflated Sharpe ' +
+        'ratio uses the ledger-wide N. Issue #191.', '');
     return lines.join('\n');
 }
 
