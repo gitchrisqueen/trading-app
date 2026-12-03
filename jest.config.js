@@ -96,6 +96,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // zonefeatures (V10a, issue #238): measured 100 / 100 / 100 / 100
+        "**/src/engine/zonefeatures.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // zonebreak (V03, issue #98): measured 100 / 100 / 100 / 100
         "**/src/engine/zonebreak.js": {
             "statements": 99,

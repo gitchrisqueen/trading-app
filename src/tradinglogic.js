@@ -16,6 +16,7 @@ const sizing = require('./engine/sizing');
 const exits = require('./engine/exits');
 const slowTrend = require('./engine/slowtrend');
 const zoneBreak = require('./engine/zonebreak');
+const zoneFeatures = require('./engine/zonefeatures');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./engine/params');
 const market = require('./engine/market');
@@ -1033,6 +1034,12 @@ class TradingLogic {
      */
     measureNewZones(timeframe, zoneMap, previous) {
         oddsEnhancers.measureZones(zoneMap, previous, this.getBarSource(timeframe), this.params);
+        if (this.onDecision) {
+            // V10: zone features for the decision record (docs/zone-features.md); nothing reads them, so a run
+            // without a decision callback skips them
+            zoneFeatures.featureZones(zoneMap, this.getBarSource(timeframe),
+                tlUtils.getTimeFrameInMinutes(timeframe) * 60 * 1000, this.clock.now());
+        }
     }
 
     /**
@@ -1924,7 +1931,8 @@ class TradingLogic {
                     let facts = {
                         zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
                         curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal,
-                        entryMode: decision.entryMode};
+                        entryMode: decision.entryMode,
+                        zoneFeatures: entryZones[i].zone.features || null};
                     let filter = this.entryFilter(bracketOrder);
                     if (filter !== null && filter.blocked !== null) {
                         this.reportBlocked(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli,
