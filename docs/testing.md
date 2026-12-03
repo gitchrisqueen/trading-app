@@ -31,6 +31,12 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 | `tradinglogic.bars.unit.test.js` | `getAPIBars`, `addBarToMap`, `removeFirstBarFromMap`, `addSubscribedBarToMap`, `init` and its bar and order callbacks |
 | `tradinglogic.bracket.unit.test.js` | The bracket order flow (entry first, `reduce_only` legs after the fill). Written for T02, not part of this suite |
 | `tradinglogic.events.unit.test.js` | The injected clock and the serial event queue (`enqueueEvent`, `drain`). Written for T10, not part of this suite |
+| `engine.strategyengine.unit.test.js` | `StrategyEngine.evaluate` gives TradingLogic's answers on the fixtures. Written for T17, not part of this suite |
+| `engine.modules.unit.test.js`, `iBroker.contract.unit.test.js` | The engine module boundaries, the parameters object and the Broker interface. Written for T17, not part of this suite |
+
+Since T17 (issue #62) the rules these tests reach through `TradingLogic` live in pure modules under `src/engine/`
+and the order side in `src/engine/trademanager.js`; see [architecture.md](architecture.md) for which module holds
+what. The tests still drive the real `TradingLogic`, whose methods delegate to those modules.
 
 The spec-correct counterpart of this suite is the code eval ([eval-code.md](eval-code.md)): a library of golden fixtures with one expected answer per spec rule. This suite pins what the engine does today; the code eval pins what the spec says.
 
@@ -148,3 +154,5 @@ Start-up event types:
 ## Coverage
 
 `src/tradinglogic.js` has per-file floors in `jest.config.js`. Statement coverage went from 46.48% (bracket test only) to 91.51% with this suite. The lines left uncovered are mainly `getIncomeLevels` and `setIncomeLevel`, the error and retry branches of the bracket-safety code, and debug logging.
+Since T17 each file under `src/engine/` has its own floors too; the bracket-safety code and its uncovered error
+branches are now in `src/engine/trademanager.js`.

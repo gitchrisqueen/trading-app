@@ -1,0 +1,142 @@
+# Engine architecture
+
+Task T17 (issue #62) split `src/tradinglogic.js`, one class of about 2,800 lines, into modules with clear inputs
+and outputs. Nothing about what the engine does changed: the same rules, the same defaults, the same order flow
+and the same known defects (each still pinned in [testing.md](testing.md) and fixed by its own task). The proof
+is that the characterisation suites, the bracket-flow tests and the code eval ([eval-code.md](eval-code.md)) pass
+with no assertion edited.
+
+The split lets the rule tasks of wave 5 (T18 to T25 in the [plan](plans/strategy-alignment-plan.md), section 7)
+each change one module, test it on its own and merge without colliding with the others.
+
+## Module map
+
+```
+src/app.js
+  └─ TradingLogic (src/tradinglogic.js)          orchestrator: same constructor, method names and events
+       ├─ params        (src/engine/params.js)   one parameters object: tl.params
+       ├─ rule modules  (src/engine/*.js)         pure functions, no I/O, no `this`
+       │    candles · zones · freshness · curve · trend · oddsenhancers · matrix · tradeplan · sizing
+       ├─ TradeManager  (src/engine/trademanager.js)   order side, owns the order state
+       │    └─ Broker   (src/interfaces/iBroker.js)    orders, position, account
+       └─ data connector (src/interfaces/iDataConnector.js)   bars, prices, subscriptions
+
+StrategyEngine (src/engine/strategyengine.js)    evaluate(snapshot): the rule modules in one pure call
+ChartHelper    (src/charthelper.js)              old helper class, now delegates to candles and zones
+```
+
+| Module | What it holds | Inputs | Output |
+|---|---|---|---|
+| `params.js` | Every number or switch the rules use, named, with the value the code used before T17 | overrides | a mutable copy of the defaults |
+| `candles.js` | Bar body and range, boring and exciting bars, base extremes, zone time | a bar or a base | numbers, booleans |
+| `zones.js` | Base discovery, zone type, proximal and distal lines, zone maps, latest and opposing zone | bars, bases, current price | bases, zone maps, zones |
+| `freshness.js` | Touch count, fresh test | a zone, the bars after it | a count, a boolean |
+| `curve.js` | Curve placement, HTF reward and risk | HTF supply and demand zones, price | `{placement, htfReward, htfRisk}` |
+| `trend.js` | Pivot size, pivot highs and lows, trend | ITF bars, pivot size | `{trend, HL, HH, LL, LH}` |
+| `oddsenhancers.js` | Legs out, the four scores, their total | touch count, legs, zone length, HTF reward and risk | `{freshness, strength, time, profitZone}` |
+| `matrix.js` | The curve, trend and zone decision table as data | curve key, trend key | list of `{zone, timeframe}` cells |
+| `tradeplan.js` | Entry, stop and target; bracket order object; uid and label; reward-to-risk | zones, price, odds enhancers, order types | bracket orders, numbers, strings |
+| `sizing.js` | Risk in ticks, trade size, account risk, leverage, risk multiplier | risk, account total, position, parameters | numbers |
+| `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
+| `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, trail stops, broken-bracket clean-up | a Broker and its host (TradingLogic) | orders on the broker |
+
+## Data that flows between modules
+
+1. **Bars in.** The data connector fills `tl.barMap` (per timeframe) through `getAPIBars` and the bar
+   subscriptions. Each event runs through the serial event queue and the injected clock added by T10; both are
+   unchanged.
+2. **Bases and zones.** `updateBaseMap` reads a window of bars (`StrategyEngine.getBarsMapped`) and
+   `zones.discoverBasesFromBars` finds the bases. `discoverZones` sorts them with `zones.classifyZones`, using
+   `freshness` for each base, into `tl.zoneMap`.
+3. **Curve and trend.** On the HTF, `curve.placeOnCurve` sets `tl.curve`, `tl.htfReward` and `tl.htfRisk`. On the
+   ITF, `trend.determineTrend` sets `tl.trend`.
+4. **Trade intents.** On the LTF, `determineTrades` asks `matrix.lookup` which zones to trade, builds each trade
+   with `tradeplan` (entry and stop from the zone, target from the opposing zone, scores from `oddsenhancers`),
+   filters on reward-to-risk and score, and queues the bracket on the TradeManager.
+5. **Orders out.** The TradeManager places queued brackets when price is ready, sized through the host's
+   `getTradeSize`, `getRiskInTicks` and `getRiskMultiplier` (which call `sizing`). It places the entry first and
+   the reduce_only stop and target after the fill, keeps one bracket per instrument, and reconciles on every poll.
+   It reaches the exchange only through its Broker.
+
+`StrategyEngine.evaluate` runs steps 2 to 4 for all three timeframes in one call, with everything it reads passed
+in the snapshot. `__tests__/engine.strategyengine.unit.test.js` checks it against TradingLogic on 480 fixture
+cases (curve, trend, HTF reward and risk, zones per timeframe, the orders queued, and the unknown-trend error).
+
+## How the split keeps behaviour the same
+
+- **One copy of each value.** The old numeric fields (`tl.minRewardRiskRatio`, `tl.tickValue`, `tl.minTickSize`,
+  `tl.contractMultiple`, ...) are accessors on `tl.params`; the TradeManager reads the same object. The order
+  state (`tl.activeBracket`, `tl.orders`, `tl.ordersQueue`, `tl._arming`, ...) is defined once, on the
+  TradeManager, and TradingLogic's fields read and write it.
+- **Same entry points.** Every public method of TradingLogic keeps its name. Methods whose code moved are
+  one-line delegates that return the moved method's own result (no extra `await`), so promise timing is unchanged.
+- **Same hooks.** Code that used to call `this.getTradeSize`, `this.getOddEnhancers`, `this.handleOpenOrders` and
+  the like still calls them on the TradingLogic, so a test or a subclass that replaces one still sees its
+  replacement used.
+- **Moved, not rewritten.** The TradeManager methods are the old method bodies, with only the references to the
+  connector, the clock, the trading timeframe and the sizing helpers pointed at the broker and the host.
+
+## Who owns which module next
+
+| Task | Module | Change |
+|---|---|---|
+| T18 | `sizing.js`, `tradeplan.js` (`getBORRratio`) | Size from stop distance, round down, no leverage multiplier, raw R:R |
+| T19 | `zones.js`, `candles.js` | Zone detection per the diagrams, wick distal, zone type fixed at detection |
+| T20 | `freshness.js` | Freshness per spec section 5 |
+| T21 | `oddsenhancers.js` | Scores on the entry zone, ATR strength, profit zone per trade |
+| T22 | `curve.js`, `trend.js`, `matrix.js` | Nearest fresh zones, price outside the range, sideways tolerance, the spec's table |
+| T23 | `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter |
+| T24 | `trademanager.js` (risk limits) | Daily loss limit, max open positions, kill switch, live-trading gate |
+| T25 | `params.js` (`zoneInstrument`, `timeframePresets`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets |
+
+Each task changes the defaults it owns in `params.js`. A changed default is a behaviour change and follows
+[testing.md](testing.md): the matching known-defect and spec tests move in the same PR.
+
+## Parameters
+
+Every value below is the value the code used before T17. Names are the keys of `tl.params` (and of
+`createParams()` in `src/engine/params.js`).
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `excitingBodyFraction` | 0.5 | candles: a bar is exciting when its body is more than this share of its range |
+| `baseMinSize` | 2 | zones: fewest boring bars in a base |
+| `freshMaxTouches` | 1 | freshness: a zone is fresh at or below this touch count |
+| `curveDivisions` | 3 | curve: the supply-to-demand range is split into thirds |
+| `initialHtfReward`, `initialHtfRisk` | 1, 11 | curve: reward and risk before the first curve |
+| `pivotCount` | 2 | trend: pivot highs and lows needed |
+| `freshnessFreshMaxTouches`, `freshnessScoreFresh` | 1, 3 | odds enhancers: freshness score |
+| `freshnessRetestedTouches`, `freshnessScoreRetested`, `freshnessScoreStale` | 2, 1.5, 0 | odds enhancers: freshness score |
+| `strengthAngleStrong`, `strengthScoreStrong` | 60, 2 | odds enhancers: strength score |
+| `strengthAngleMedium`, `strengthScoreMedium`, `strengthScoreWeak` | 45, 1, 0 | odds enhancers: strength score |
+| `timeMaxBarsBest`, `timeScoreBest` | 3, 2 | odds enhancers: time score |
+| `timeMaxBarsGood`, `timeScoreGood`, `timeScoreSlow` | 6, 1, 0 | odds enhancers: time score |
+| `profitZoneRatioBest`, `profitZoneScoreBest` | 3, 3 | odds enhancers: profit-zone score |
+| `profitZoneRatioGood`, `profitZoneScoreGood`, `profitZoneScoreNone` | 2, 1.5, 0 | odds enhancers: profit-zone score |
+| `maxOddsEnhancerScore` | 10 | sizing: the risk multiplier divides the score by this |
+| `minRewardRiskRatio` | 3 | trade filter |
+| `minOddsEnhancerScore` | 7 | trade filter |
+| `tickValue` | 10 | sizing (USD) |
+| `minTickSize` | 0.5 | sizing (USD) |
+| `contractMultiple` | 10 | sizing, blank bracket trade size |
+| `minRiskMultiplier` | 1 | sizing |
+| `minLeverage`, `maxLeverage` | 0, 100 | sizing: passed by `placeBracketOrder` |
+| `maxAccountRiskPercent` | 0.02 | sizing: default of `getMaxAccountRiskUSD` |
+| `leverageCapFraction` | 0.75 | sizing: share of the exchange leverage used |
+| `fallbackLeverage`, `leverageFloor` | 1, 1 | sizing: leverage when none is reported; lower clamp |
+| `leverageDefaultMin`, `leverageDefaultMax` | 1, 100 | sizing: defaults of `getLeverage()` |
+| `riskMultiplierDefaultOeScore` | 5 | sizing: default score of `getRiskMultiplier()` |
+| `queuedEntryReadyFraction` | 1/3 | trade manager: a queued limit entry goes out within this share of the reward |
+| `missedEntryCancelFraction` | 2/3 | trade manager: an open entry is cancelled past this share of the reward |
+| `trailStepR` | 1 | trade manager: trail stop step in multiples of the bracket's risk |
+| `bracketReleaseGraceMs` | 15000 | trade manager: wait before freeing a flat bracket |
+| `finishedUidsLimit` | 200 | trade manager: finished bracket uids remembered |
+| `uidMaxLength`, `uidSuffixReserve` | 64, 7 | trade plan: the uid length warning |
+| `maxAPIBarInterval` | 5000 | bars: bars per `getBars` request |
+| `historyMinutes` | HTF 133920, ITF 44640, LTF 4320, other 1 | bars: history loaded at start (3 x 31 days, 31 days, 3 days) |
+| `zoneInstrument` | `BTC-PERPETUAL` | instruments: HTF and ITF bars, and the fallback instrument |
+| `timeframePresets` | intraday 30/5/1, hourly 60/15/5, daily `1D`/180/60 | `setIncomeLevel` |
+| `maxEventQueueLength`, `maxEventDurationMs` | 100, 60000 | event queue warnings (the constructor options still win) |
+
+`new TradingLogic(connector, debug, {params: {...}})` overrides a default for one engine. Nothing in `src/app.js`
+passes it, so the live engine runs on the defaults above.
