@@ -18,6 +18,9 @@ const zones = require('./zones');
 const candles = require('./candles');
 const exits = require('./exits');
 const zoneBreak = require('./zonebreak');
+const tradePlan = require('./tradeplan');
+const freshness = require('./freshness');
+const oddsEnhancers = require('./oddsenhancers');
 
 /**
  * What a TradeManager reads from its host (TradingLogic implements all of it).
@@ -47,6 +50,9 @@ const zoneBreak = require('./zonebreak');
  *                                               entry is placed
  * @property {function(): number} [getRiskEquity] equity for the risk limits (realised plus unrealised), or NaN
  * @property {function(): number} [getRiskShare]  the share of equity one trade risks at most (sizing)
+ * @property {function(*, number): ({visits: number, inVisit: boolean}|null)} [getZoneFreshness] the visits to a zone
+ *                                               now, by timeframe and the zone's first bar time, or null when the
+ *                                               engine no longer holds the zone (issue #193)
  */
 
 class TradeManager {
@@ -72,9 +78,11 @@ class TradeManager {
         this._arming = new Map();
         this._armedAmounts = new Map();
         // Uids of brackets this process has finished (oldest first, at most params.finishedUidsLimit).
-        // Interim rule (issue #121), until the zone and freshness tasks T19 and T20 say when a zone may be traded
-        // again: a finished uid is never queued or placed again, so one zone pair at one stop, entry and target is
-        // traded at most once per process lifetime. A late or replayed update for a finished uid never arms legs.
+        // A finished uid is never placed again, and a late or replayed update for it never arms legs (issue #121).
+        // Under `exitRules: 'legacy'` it is never queued again either, so one zone pair at one stop, entry and target
+        // is traded at most once per process lifetime. Under the spec rules (issue #193) whether a zone pair trades
+        // again is decided by its score with the freshness of then; a new trade whose uid equals a finished one gets
+        // a repeat marker in its label (`unusedLabel`).
         this._finishedUids = new Set();
         // Finished uids whose repeat signal has already been logged (one line per uid, not one per bar)
         this._repeatRefusalLogged = new Set();
@@ -97,6 +105,14 @@ class TradeManager {
         // Variant V03 (zoneTradeMode 'break_retest'): the setup of each queued break bracket, by uid, until its retest
         // window ends (expireBreakRetests). Always empty under the reversal rules.
         this.breakRetests = new Map();
+        // Zone pairs (issue #193, spec rules only): what each bracket's score was built on, by uid, from the decision
+        // that queued it until it leaves the queue or the exchange: {enhancers, timeframe, zoneKey, visits}. A
+        // bracket queued without it (a direct call) is not re-scored.
+        this._scored = new Map();
+        // Counts for a backtest report (issue #193): brackets dropped because their score no longer met the minimum
+        // (queued, or an entry resting on the exchange), queued brackets replaced by a newer decision for their zone
+        // pair, and decisions not queued because their zone pair already had a bracket on the exchange
+        this.zonePairCounts = {staleQueuedDropped: 0, staleEntriesCancelled: 0, queuedReplaced: 0, pairBusySkipped: 0};
     }
 
     /**
@@ -275,14 +291,37 @@ class TradeManager {
         this.log(`Total Open Orders: ${totalOrders}`);
     }
 
-    queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli) {
+    /**
+     * Add a bracket to the queue. Under the spec rules (issue #193) a zone pair has at most one bracket in the queue
+     * or on the exchange: a decision for a pair whose bracket is on the exchange is not queued (a resting limit is
+     * set-and-forget), and a newer decision replaces the pair's queued bracket. A pair that traded before may trade
+     * again: the decision was scored with the freshness of now, which counts the earlier trade's visit. Under
+     * `exitRules: 'legacy'` a finished uid is refused (#121) and every uid is queued on its own, as before.
+     * @param {Object} bracketOrder
+     * @param {number} targetZoneTimeStampMilli
+     * @param {number} entryZoneTimeStampMilli
+     * @param {{timeframe: *, zoneKey: number, visits: number}} [scored] - the entry zone the score was built on and
+     *        its visits then, for the re-score while the bracket waits or rests (spec rules)
+     * @returns {string|null} the uid when this call put a bracket in the queue, else null
+     */
+    queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, scored) {
 
         //TODO: Make these go into and pull from a database
 
         let uid = this.host.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+        if (this.params.exitRules === 'legacy') {
+            return this.legacyQueueOrder(uid, bracketOrder);
+        }
 
-        if (this.refuseRepeat(uid)) {
-            return;
+        let pair = tradePlan.getZonePairKey(uid);
+        if (pair !== null && this.zonePairOnExchange(pair)) {
+            this.zonePairCounts.pairBusySkipped++;
+            this.log(`Order UID: ${uid} | Not queued: zone pair ${pair} has a bracket on the exchange`);
+            return null;
+        }
+        uid = this.unusedLabel(uid);
+        if (uid === null) {
+            return null;
         }
 
         // Risk limits (T24): no new bracket is queued during a pause or a halt
@@ -290,14 +329,151 @@ class TradeManager {
         let trip = risk ? risk.activeTrip() : 'no risk limits configured';
         if (trip) {
             this.logRiskRefusal(uid, trip);
-            return;
+            return null;
+        }
+
+        if (this.ordersQueue.has(uid)) {
+            // The same bracket, prices included, is already queued: it keeps its place and its score
+            return null;
+        }
+        let queued = pair === null ? undefined : [...this.ordersQueue.keys()]
+            .find((other) => tradePlan.getZonePairKey(other) === pair);
+        if (queued !== undefined) {
+            this.zonePairCounts.queuedReplaced++;
+            this.log(`Order UID: ${queued} | Replaced in the queue by ${uid} (same zone pair, newer decision)`);
+            this.ordersQueue.delete(queued);
+            this._scored.delete(queued);
+        }
+        this.ordersQueue.set(uid, bracketOrder);
+        if (scored && bracketOrder.oddsEnhancer) {
+            this._scored.set(uid, Object.assign({enhancers: Object.assign({}, bracketOrder.oddsEnhancer)}, scored));
+        }
+        return uid;
+    }
+
+    /** LEGACY (`exitRules: 'legacy'`, backtest only): the queue before issue #193, keyed by the uid alone. */
+    legacyQueueOrder(uid, bracketOrder) {
+        if (this.refuseRepeat(uid)) {
+            return null;
+        }
+
+        // Risk limits (T24): no new bracket is queued during a pause or a halt
+        let risk = this.host.riskLimits;
+        let trip = risk ? risk.activeTrip() : 'no risk limits configured';
+        if (trip) {
+            this.logRiskRefusal(uid, trip);
+            return null;
         }
 
         // see if order already queued
         if (!this.ordersQueue.has(uid)) {
             this.ordersQueue.set(uid, bracketOrder);
-        } else {
-            //this.log(`Bracket Order (${uid}) Already Queue'd`);
+            return uid;
+        }
+        return null;
+    }
+
+    /**
+     * Spec rules (issue #193): true when a bracket of the zone pair is on the exchange or held by this process: the
+     * active bracket (placing, resting, armed, closing or being cleaned up) or any open order of the last fetch.
+     * @param {string} pair - `tradePlan.getZonePairKey`
+     * @returns {boolean}
+     */
+    zonePairOnExchange(pair) {
+        if (this.activeBracket && tradePlan.getZonePairKey(this.activeBracket.uid) === pair) {
+            return true;
+        }
+        for (const uid of (this.orders || new Map()).keys()) {
+            if (tradePlan.getZonePairKey(uid) === pair) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Spec rules (issue #193): the label for a new bracket. A finished uid is never sent again as the same order
+     * (#121): when the uid of a new decision equals a finished one, prices included, the new trade gets a repeat
+     * marker (`tradePlan.getRepeatUid`). Null when that label would be longer than the exchange allows.
+     * @param {string} uid
+     * @returns {string|null}
+     */
+    unusedLabel(uid) {
+        let label = uid;
+        for (let n = 2; this._finishedUids.has(label); n++) {
+            label = tradePlan.getRepeatUid(uid, n);
+        }
+        if (label !== uid && label.length + this.params.uidSuffixReserve > this.params.uidMaxLength) {
+            this.log(`Order UID: ${uid} | Not queued: the repeat label ${label} is longer than` +
+                ` ${this.params.uidMaxLength - this.params.uidSuffixReserve} characters`);
+            return null;
+        }
+        return label;
+    }
+
+    /**
+     * Spec rules (issue #193): the bracket's odds-enhancer score with the freshness of now. The score was built when
+     * the bracket was queued (kept in `_scored`); strength and time are fixed on the zone when it is detected, and the
+     * profit zone by the bracket's own entry, stop and target, so only the freshness is read again. With `resting` (an
+     * entry on the exchange) a visit in progress that started after the bracket was queued is left out: the visit
+     * that fills a limit entry is the retracement being traded (spec section 5).
+     * @param {string} uid
+     * @param {boolean} resting
+     * @returns {{score: number, visits: number}|null} null when there is nothing to re-score (no record, or not
+     *          the spec freshness and scoring)
+     */
+    rescore(uid, resting) {
+        let scored = this._scored.get(uid);
+        if (!scored || this.params.freshnessRules !== 'spec' || this.params.scoringRules !== 'spec') {
+            return null;
+        }
+        let now = typeof this.host.getZoneFreshness === 'function' ?
+            this.host.getZoneFreshness(scored.timeframe, scored.zoneKey) : null;
+        if (now === null) {
+            // The engine no longer holds the zone (it was invalidated, spec section 5.1): it is never traded
+            return {score: -Infinity, visits: NaN};
+        }
+        let visits = now.visits;
+        if (resting && now.inVisit && visits > scored.visits) {
+            visits--;
+        }
+        let enhancers = scored.enhancers;
+        let score = oddsEnhancers.getTotalScore(enhancers) - enhancers.freshness + freshness.scoreVisits(visits,
+            this.params);
+        return {score: score, visits: visits};
+    }
+
+    /**
+     * Spec rules (issue #193): why a limit bracket's score no longer holds, or null while it does. It holds while
+     * the score with the freshness of now still takes a limit entry (`oddsEnhancers.decide`).
+     * @param {string} uid
+     * @param {boolean} resting
+     * @returns {string|null}
+     */
+    staleScoreReason(uid, resting) {
+        let now = this.rescore(uid, resting);
+        if (now === null) {
+            return null;
+        }
+        let decision = oddsEnhancers.decide(now.score, this.params);
+        if (decision.accepted && decision.entryMode === 'limit') {
+            return null;
+        }
+        return Number.isFinite(now.visits) ?
+            `score ${now.score} with ${now.visits} visits to the entry zone no longer takes a limit entry` :
+            'the entry zone is no longer held';
+    }
+
+    /**
+     * Forget the score records of brackets that are neither queued nor on the exchange, so the map stays as small as
+     * the queue.
+     */
+    pruneScored() {
+        for (const uid of this._scored.keys()) {
+            if (!this.ordersQueue.has(uid) && !(this.orders && this.orders.has(uid)) &&
+                !(this.activeBracket && this.activeBracket.uid === uid)) {
+                this._scored.delete(uid);
+            }
         }
     }
 
@@ -306,9 +482,9 @@ class TradeManager {
     }
 
     /**
-     * Interim rule (issue #121): a bracket uid this process has finished is not queued or placed again.
-     * Removes the uid from the queue (it may have been queued again while its bracket was still open) and prints
-     * one line per uid the first time a repeat is refused.
+     * Issue #121: a bracket uid this process has finished is not placed again (and, under `exitRules: 'legacy'`, not
+     * queued again). Removes the uid from the queue (it may have been queued again while its bracket was still open)
+     * and prints one line per uid the first time a repeat is refused.
      * @param uid
      * @returns {boolean} true when the uid is finished and the repeat was refused
      */
@@ -320,7 +496,8 @@ class TradeManager {
         if (!this._repeatRefusalLogged.has(uid)) {
             this._repeatRefusalLogged.add(uid);
             console.warn(`[TradingLogic.js] Bracket UID: ${uid} | Finished earlier in this process. ` +
-                `Repeat signal refused (one trade per zone pair per process).`);
+                (this.params.exitRules === 'legacy' ? `Repeat signal refused (one trade per zone pair per process).` :
+                    `Repeat signal refused (a finished order label is never sent again).`));
         }
         return true;
     }
@@ -420,6 +597,16 @@ class TradeManager {
                 this.ordersQueue.delete(uid);
                 continue;
             }
+            // Spec rule (issue #193, spec section 5): the score must still hold when the entry would be placed. A
+            // bracket whose entry zone was visited or traded since it was queued, so that the score with the
+            // freshness of now no longer takes a limit entry, leaves the queue, whether or not the instrument is free.
+            let stale = legacyEntries ? null : this.staleScoreReason(uid, false);
+            if (stale !== null) {
+                this.zonePairCounts.staleQueuedDropped++;
+                this.log(`Order UID: ${uid} | Stale score: ${stale}. Not placed, removed from the queue.`);
+                this.ordersQueue.delete(uid);
+                continue;
+            }
             // One bracket per instrument: wait until the current bracket is finished and the position is flat
             if (!this.canOpenNewBracket()) {
                 this.log(`Bracket already active or position open. Queued orders wait.`);
@@ -466,6 +653,7 @@ class TradeManager {
                 this.log(`Order UID: ${uid} | Not ready to be placed`);
             }
         }
+        this.pruneScored();
     }
 
     /**
@@ -726,8 +914,8 @@ class TradeManager {
     }
 
     /**
-     * Remember that a bracket is finished, so a late or replayed update for it never re-arms legs and its
-     * signal is never queued again (interim rule, issue #121).
+     * Remember that a bracket is finished, so a late or replayed update for it never re-arms legs and its label is
+     * never sent again (issue #121; under `exitRules: 'legacy'` its signal is never queued again either).
      *
      * The set is bounded: it keeps the params.finishedUidsLimit most recently finished uids and forgets the
      * oldest one past the limit, printing one line. A forgotten uid may be traded again. The set is not pruned
@@ -1352,6 +1540,12 @@ class TradeManager {
                 .catch((error) => {
                     this.log(`Error Handling Missed Entries While Handling Open Orders`, error);
                 });
+            if (this.params.exitRules !== 'legacy') {
+                await this.cancelStaleRestingEntries(this.orders)
+                    .catch((error) => {
+                        this.log(`Error Cancelling Stale Entries While Handling Open Orders`, error);
+                    });
+            }
             await this.updateTrailStops(this.orders)
                 .catch((error) => {
                     this.log(`Error Updating Trail Stops While Handling Open Orders`, error);
@@ -1403,6 +1597,38 @@ class TradeManager {
                 this.log(`Bracket UID: ${uid} | Price ${currentPrice} is past ${this.params.missedEntryFraction}` +
                     ` of the way to the target without filling the entry. Cancelling the entry.`);
                 await this.closeBracket(false, false, uid + '|entry');
+            }
+        }
+    }
+
+    /**
+     * Spec rule (issue #193, spec section 5): the score of a limit entry must still hold while it rests. An entry with
+     * no fill yet whose zone was visited after the bracket was queued, by a visit that ended without filling it, so
+     * that the score no longer takes a limit entry, is cancelled. A visit in progress is not counted: it may be the
+     * one that fills the entry. Only the entry is cancelled; an entry with legs (a partial fill) is a trade in
+     * progress and is left alone. The cancel's own order update finishes the bracket and frees the instrument, as for
+     * a missed entry; nothing is placed in its place.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
+    async cancelStaleRestingEntries(bracketOrderMap) {
+        for (const uid of bracketOrderMap.keys()) {
+            let legs = bracketOrderMap.get(uid);
+            if (!legs.has('entry') || legs.has('stop') || legs.has('target') || this._arming.has(uid) ||
+                this._armedAmounts.get(uid) > 0) {
+                continue;
+            }
+            let stale = this.staleScoreReason(uid, true);
+            if (stale === null) {
+                continue;
+            }
+            if (this.host.riskLimits && !this.host.riskLimits.closeRetryAllowed()) {
+                // Risk limits (T24): a failed cancel is retried after a backoff, not on every poll
+                continue;
+            }
+            this.log(`Bracket UID: ${uid} | Stale score: ${stale}. Cancelling the resting entry.`);
+            if (await this.closeBracket(false, false, uid + '|entry')) {
+                this.zonePairCounts.staleEntriesCancelled++;
             }
         }
     }

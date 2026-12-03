@@ -191,8 +191,10 @@ Run on 2026-12-03 at commit 52190f3, BTC-PERPETUAL, `from` 2024-12-01 to `to` 20
 read from each run's log (`RISK LIMIT` lines), `tradelog.csv` and `npm run backtest:report`. Trials
 (`eval/trials/v03-zone-break.jsonl`): `tr_af2ba45e8182ce4e` (reversal, `zone-baseline`) and `tr_f1405eb584e8cbd8`
 (break and retest, `v03-zone-break`), both finished. The two full-range starts named above are abandoned. Both runs
-were made before PR #184 (issue #179) changed how a queued limit entry is handled, so they show the engine without
-that rule; the full-range runs in #187 will use the current engine.
+were made before PR #184 (issue #179) changed how a queued limit entry is handled and before PR #207 (issue #193)
+made the queue keep one bracket per zone pair, so they show the engine without those rules; the full-range runs in
+#187 will use the current engine. A break bracket is queued without an odds-enhancer score, so #207's re-scoring
+never drops it; its zone pair (the broken zone and the break bar) is its own.
 
 **Both runs were halted by the drawdown limit, so neither covers the year.** The risk limits of PR #145 run in every
 backtest and the config cannot turn them off ([risk-limits.md](risk-limits.md)). A halt refuses every later entry,

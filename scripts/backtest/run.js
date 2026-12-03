@@ -657,6 +657,10 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
             // Repeat closes the connector accepted without a new order (docs/backtest.md, "Known limits")
             closes_already_pending: result.requests.filter(r => r.method === 'closeOpenPosition' &&
                 r.args[1] === 'already pending').length,
+            // The zone-pair queue rules of the zone strategy (issue #193): brackets dropped for a stale score,
+            // queued brackets replaced, decisions not queued because the pair had a bracket on the exchange
+            zone_pair_queue: typeof result.engine.getZonePairCounts === 'function' ?
+                result.engine.getZonePairCounts() : undefined,
             account: result.account,
         },
         timing: {
