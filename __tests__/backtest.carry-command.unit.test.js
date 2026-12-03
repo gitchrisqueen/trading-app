@@ -195,7 +195,7 @@ describe('a carry run through the command', () => {
         const report = fs.readFileSync(path.join(runDir, 'report.md'), 'utf8');
         expect(report).toMatch(/Strategy \| carry: one decision per daily close \(docs\/benchmark-carry.md\)/);
         expect(report).toMatch(/## Risk-based metrics in USD \(carry benchmark\)/);
-        expect(report).toMatch(/\| Days starting short \| -?\d+\.\d\d% \| \d+ \|/);
+        expect(report).toMatch(/\| Days ending short \| -?\d+\.\d\d% \| \d+ \|/);
         expect(report).toMatch(/funding-carry benchmark .* no R multiple/);
         const metrics = JSON.parse(fs.readFileSync(path.join(runDir, 'metrics.json'), 'utf8'));
         expect(metrics.risk_based.usd_view.currency).toBe('USD');

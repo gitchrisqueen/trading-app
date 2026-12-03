@@ -190,7 +190,7 @@ function usdLines(u) {
         row('Max drawdown', pct(u.max_drawdown.value, 2), u.max_drawdown.n, 'daily points'),
         row('Funding (received)', `${fmt(u.funding_usd.value, 2)} USD`, u.funding_usd.n, u.funding_usd.note),
         row('Fees', `${fmt(u.fees_usd.value, 2)} USD`, u.fees_usd.n, u.fees_usd.note),
-        ...u.by_state.map(x => row(`Days starting ${x.state}`, pct(x.return, 2), x.n, 'compounded USD return')),
+        ...u.by_state.map(x => row(`Days ending ${x.state}`, pct(x.return, 2), x.n, 'compounded USD return')),
         '', '| Year | Daily returns (n) | Return in USD | Annualised volatility | Sharpe | |',
         '|---|---|---|---|---|---|',
         ...riskYearRows(u), '']);
