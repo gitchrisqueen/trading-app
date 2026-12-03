@@ -5,25 +5,32 @@ Releases are automatic, hourly and batched. Merging to master never publishes by
 ## How a release happens
 
 `.github/workflows/release.yml` runs at minute 17 of every hour, and on demand (Actions tab, Release,
-Run workflow). A cheap first job checks two things and stops before any install if either fails:
+Run workflow, branch master). A cheap first job checks two things and stops before any install if either fails:
 
 1. master has at least one releasable commit since the newest `v*` tag: `feat`, `fix`, `perf`, a
    `!` breaking marker, or a `BREAKING CHANGE:` footer.
-2. The newest "TradingApp Workflow CI" push run on master HEAD succeeded. A run that is still going,
-   failed, or missing (a docs-only HEAD commit has no Jest run) means "not yet"; the next hour tries again.
+2. Jest passed on master HEAD: the newest "TradingApp Workflow CI" push run for HEAD is `completed:success`.
+   That workflow skips pushes that change only markdown, `docs/` or `wiki/`, so a docs-only HEAD has no run
+   of its own. In that case the newest earlier commit that has a run stands in for it, but only when
+   everything between that commit and HEAD is docs-only (looks back at most 25 first-parent commits).
+   A run that is still going or has failed means "not yet"; the next hour decides again.
 
 When both hold, the release job runs `semantic-release`, which picks the version, pushes tag `vX.Y.Z` and
-creates a GitHub Release with generated notes. A third job then builds the image from that tag's commit,
-runs the smoke test (`test -f lib/app.js`), and pushes `frostbyte07/btc-trading-app:vX.Y.Z` and `:latest`
-with OCI revision and version labels.
+creates a GitHub Release with generated notes. The pre-check is deliberately a little wider than
+semantic-release (for example it also counts GitHub `Revert "..."` subjects). If semantic-release then
+finds nothing to release, the run ends green with no tag and no image. That is a normal outcome.
+A third job builds the image from the tag's commit, runs the smoke test (`test -f lib/app.js`),
+and pushes `frostbyte07/btc-trading-app:vX.Y.Z` and `:latest` with OCI revision and version labels.
 
 There is no release PR, no commit pushed back to master and no npm publish. Several merges in one hour
-become one release.
+become one release. Images were previously tagged `X.Y.Z` for a human-pushed tag; they are now `vX.Y.Z`.
 
 ## PR titles drive the version
 
-The repository squash-merges, so the PR title becomes the commit subject (for a PR with a single commit,
-the commit message is used instead; `pr-title.yml` checks both). Use `type(scope): summary`.
+The repository squash-merges. A multi-commit PR is squashed with the PR title as the subject; a PR with a
+single commit uses that commit's message (`squash_merge_commit_title: COMMIT_OR_PR_TITLE`).
+`pr-title.yml` checks the title, and the commit subject too when the PR has exactly one commit. Use
+`type(scope): summary`.
 
 | Type | Bump |
 |---|---|
@@ -32,38 +39,75 @@ the commit message is used instead; `pr-title.yml` checks both). Use `type(scope
 | any type with `!`, or a `BREAKING CHANGE:` footer | major |
 | `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `revert` | no release |
 
+The squash body lists every commit message of the PR. A `BREAKING CHANGE:` line in any of them can force
+a major bump, and release notes quote commit text, so read the squash message before merging.
+
+## Prerequisites
+
+- Repository secret `DOCKERHUB_TOKEN` (Docker Hub user `frostbyte07`). Only the `image` job reads it.
+- Actions enabled, and the default workflow permissions may stay read-only: each job asks for what it needs.
+- No ruleset on `v*` tags that blocks creation by `github-actions`. The branch ruleset on master does not
+  cover tags; semantic-release only pushes a tag and creates a Release, never a commit.
+- To undo by hand: `gh` logged in with repo write access, and a Docker Hub login for `frostbyte07`.
+- GitHub turns off scheduled workflows after 60 days without repository activity. If the hourly run
+  stops, re-enable it on the Actions tab.
+
 ## First version
 
-No `v*` tag exists yet and `package.json` says `0.1.1`. semantic-release ignores that field and cuts
-`v1.0.0` as the first release from the existing history. After that it follows the table. To start lower,
-push a one-time tag (for example `v0.1.1`) on a commit that already has a green Jest run on master
-before the first release runs; semantic-release then counts from there.
+No `v*` tag exists yet and `package.json` says `0.1.1`. semantic-release ignores that field and, with no
+tag, cuts `v1.0.0` from the whole history. The first minute-17 run after the workflow reaches master does
+this on its own if Jest is green, so choose before merging:
 
-## Run it by hand
+- Accept `v1.0.0`: do nothing.
+- Start lower: before merging, push one baseline tag on a master commit, for example
+  `git tag v0.1.1 <master-sha>` then `git push origin v0.1.1`. The next release counts from that tag
+  (a `feat` after it gives `v0.2.0`). A baseline tag has no GitHub Release and no image.
+- Not ready: disable the Release workflow (Actions, Release, Disable workflow) and enable it later.
 
-Actions, Release, Run workflow, branch `master`. The same two checks apply. Nothing is released if
-there is nothing to release or Jest is not green on HEAD.
+## If something fails
 
-If a tag and GitHub Release exist but the image push failed, the hourly job will not retry (there are
-no new commits since the tag). Run the workflow with `republish_tag` set to that tag, for example `v1.2.3`.
-It checks the tag is on master and was tested, refuses if the image already exists on the registry, and
-moves `:latest` only when the tag is the newest.
+The release job logs a notice when it decides not to release. A red run (tag push refused, Release API
+error, Docker login) repeats every hour until fixed; GitHub emails the person who last changed the
+workflow, so look at the Actions tab. After merge, run the workflow once by hand and watch the `release`
+job: a refused tag push usually means a tag ruleset or restricted Actions permissions.
+
+State left behind by a failed run, and what to do:
+
+| Tag | GitHub Release | Image `vX.Y.Z` | Action |
+|---|---|---|---|
+| yes | no | no | `gh release create vX.Y.Z --verify-tag --generate-notes`, then run the workflow with `republish_tag` |
+| yes | yes | no | run the workflow with `republish_tag` = `vX.Y.Z` |
+| yes | yes | yes, but `:latest` is older | `docker pull frostbyte07/btc-trading-app:vX.Y.Z`, `docker tag` it as `:latest`, `docker push` `:latest` |
+
+`republish_tag` checks that the tag is on master and its commit had a successful Jest push run, refuses if
+the image already exists, and moves `:latest` only when the tag is the newest. The hourly job never repairs
+these states by itself, because there are no new commits since the tag.
 
 ## Undo a release
 
-1. Delete the GitHub Release (Releases page, or `gh release delete vX.Y.Z`).
-2. Delete the tag (`gh api -X DELETE repos/gitchrisqueen/trading-app/git/refs/tags/vX.Y.Z`). Without this,
-   semantic-release still counts the version as taken.
-3. Re-point `latest` at the previous good image. In a shell that is logged in to Docker Hub:
-   `docker pull frostbyte07/btc-trading-app:vPREVIOUS`, then
-   `docker tag frostbyte07/btc-trading-app:vPREVIOUS frostbyte07/btc-trading-app:latest`, then
-   `docker push frostbyte07/btc-trading-app:latest`. Optionally delete the bad `vX.Y.Z` image tag on
-   Docker Hub.
-4. The commits stay on master. To stop them shipping again, merge a revert PR, or note that the next
-   release will include any new `feat` or `fix` merged after it.
+Preferred, and safest: roll forward.
 
-A deleted tag leaves the commit releasable again, so the next hourly run would cut the same version
-again. Merge the revert first, or pause the workflow (Actions, Release, Disable workflow), then undo.
+1. Re-point `latest` at the previous good image: `docker pull frostbyte07/btc-trading-app:vPREVIOUS`,
+   `docker tag frostbyte07/btc-trading-app:vPREVIOUS frostbyte07/btc-trading-app:latest`,
+   `docker push frostbyte07/btc-trading-app:latest`.
+2. Edit the bad GitHub Release and mark it as not the latest or add a warning.
+3. Merge a `fix:` PR. The next hourly run cuts the next version and moves `latest` forward.
+
+Full undo (remove the version completely):
+
+1. Disable the Release workflow (Actions, Release, Disable workflow). Do this first: an hourly run between
+   the later steps would otherwise cut the same version again.
+2. Delete the GitHub Release (`gh release delete vX.Y.Z`).
+3. Delete the tag (`gh api -X DELETE repos/gitchrisqueen/trading-app/git/refs/tags/vX.Y.Z`).
+4. Delete the `vX.Y.Z` tag on Docker Hub (Docker Hub, repository `btc-trading-app`, Tags). This is required:
+   the workflow refuses to push a version that already exists, so a re-cut would otherwise stop there.
+5. Re-point `latest` as in the roll-forward step 1.
+6. The bad commits are still on master and still count as releasable. Merge the fix (or a revert PR typed
+   `fix:` or `feat:`, since `revert:` alone does not release), then re-enable the workflow. The next run
+   cuts `vX.Y.Z` again, this time with the fix.
+
+If the Docker Hub token leaks, rotate it on Docker Hub and in the repository secret, then compare the Hub
+tag list with the GitHub Releases list; any tag without a Release is suspect.
 
 ## Notes
 
@@ -74,5 +118,5 @@ again. Merge the revert first, or pause the workflow (Actions, Release, Disable 
 - semantic-release and its plugins are pinned to exact versions in `package.json`; the lockfile
   carries the integrity hashes. Release config is `.releaserc.json` (commit-analyzer,
   release-notes-generator and github plugins only).
-- The pre-check regex lives in `scripts/ci/is-releasable.sh` and is covered by
+- The pre-check lives in `scripts/ci/` and its regex is covered by
   `__tests__/ci.release-classifier.unit.test.js`.

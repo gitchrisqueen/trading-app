@@ -62,7 +62,8 @@ npm run testintdebug      # integration tests only (*.int.test.js)
   `revert` cut no release. `.github/workflows/pr-title.yml` checks the title (not a required check).
 - Releases: `.github/workflows/release.yml` runs at minute 17 of every hour and by hand (Actions, Release,
   Run workflow). It releases only when master has a feat, fix, perf or breaking commit since the last `v*`
-  tag AND the newest Jest push run on master HEAD passed. It then pushes tag `vX.Y.Z`, a GitHub Release
+  tag AND Jest passed on master HEAD (the newest Jest push run; a docs-only HEAD uses the newest tested
+  commit below it). It then pushes tag `vX.Y.Z`, a GitHub Release
   with generated notes, and Docker image `frostbyte07/btc-trading-app:vX.Y.Z` plus `:latest`. No release
   PR, no commit back to master, no npm publish. This is the only place that publishes the image.
   Undo a release: delete the GitHub Release and its tag, then re-point `latest` (steps in

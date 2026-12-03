@@ -70,10 +70,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          jest_conclusion() {
-            # Conclusion of the NEWEST Jest push run on master for the commit ($1); empty if none.
+          jest_state() {
+            # "status:conclusion" of the NEWEST Jest push run on master for the commit ($1), for
+            # example "completed:success" or "in_progress:". Empty when the commit has no run.
             gh api "repos/$REPO/actions/workflows/tradingapp_workflow.yml/runs?branch=master&event=push&head_sha=$1&per_page=1" \
-              --jq '.workflow_runs[0].conclusion // ""'
+              --jq '.workflow_runs[0] | if . == null then "" else "\(.status):\(.conclusion // "")" end'
           }
 
           HEAD_SHA=$(git rev-parse HEAD)
@@ -81,7 +82,8 @@ jobs:
           if [ -n "$REPUBLISH_TAG" ]; then
             # Recovery path: push the image for a tag that exists. Same bar as a release: the
             # tagged commit is on master and its Jest push run succeeded.
-            if ! printf '%s' "$REPUBLISH_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            # [[ =~ ]] anchors on the whole string; `grep` would accept a second line.
+            if ! [[ "$REPUBLISH_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "::error::republish_tag must look like v1.2.3."
               exit 1
             fi
@@ -93,7 +95,7 @@ jobs:
               echo "::error::$REPUBLISH_TAG is not on master."
               exit 1
             fi
-            if [ "$(jest_conclusion "$TAG_SHA")" != "success" ]; then
+            if [ "$(jest_state "$TAG_SHA")" != "completed:success" ]; then
               echo "::error::No successful Jest push run on master for $TAG_SHA."
               exit 1
             fi
@@ -123,15 +125,31 @@ jobs:
             exit 0
           fi
 
-          # (b) Jest passed on exactly this commit.
-          CONCLUSION=$(jest_conclusion "$HEAD_SHA")
-          if [ "$CONCLUSION" != "success" ]; then
-            echo "::notice::$COUNT releasable commit(s), but the newest Jest push run on master HEAD $HEAD_SHA is '${CONCLUSION:-missing}', not success. The next run tries again."
+          # (b) Jest passed on this commit. The Jest workflow skips pushes that change only
+          # markdown, docs/ or wiki/ (its paths-ignore), so such a HEAD has no run of its own.
+          # Then the newest commit below HEAD that has a run stands in for it, but only when
+          # everything between that commit and HEAD is docs-only, so the code is the tested code.
+          TESTED_SHA=""
+          STATE=""
+          for C in $(git rev-list --first-parent -n 25 HEAD); do
+            if [ "$C" != "$HEAD_SHA" ]; then
+              if git diff --name-only "$C" "$HEAD_SHA" | grep -Evq '(\.md$|^docs/|^wiki/)'; then
+                break
+              fi
+            fi
+            STATE=$(jest_state "$C")
+            if [ -n "$STATE" ]; then
+              TESTED_SHA=$C
+              break
+            fi
+          done
+          if [ "$STATE" != "completed:success" ]; then
+            echo "::notice::$COUNT releasable commit(s), but Jest on master is '${STATE:-missing}' for ${TESTED_SHA:-HEAD $HEAD_SHA}, not completed:success. The next run tries again."
             echo "go=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          echo "::notice::$COUNT releasable commit(s) and Jest is green on $HEAD_SHA. Releasing."
+          echo "::notice::$COUNT releasable commit(s) and Jest is green on $TESTED_SHA (HEAD is $HEAD_SHA). Releasing."
           echo "go=true" >> "$GITHUB_OUTPUT"
 
   release:
@@ -173,7 +191,8 @@ jobs:
           # The token is on this step only. semantic-release uses it to push the tag and to
           # create the GitHub Release.
           GITHUB_TOKEN: ${{ github.token }}
-        run: npx semantic-release
+        # --no-install: a missing local binary must never fetch from the registry with a write token.
+        run: npx --no-install semantic-release
       - name: Read the tag semantic-release created
         id: created
         env:
@@ -215,7 +234,7 @@ jobs:
     steps:
       - name: Check the tag name
         run: |
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Unexpected tag name."
             exit 1
           fi
@@ -250,9 +269,14 @@ jobs:
       - name: Push Docker image
         run: |
           set -euo pipefail
-          # One image per version, ever.
-          if docker manifest inspect "$IMAGE_NAME:$TAG" > /dev/null 2>&1; then
+          # One image per version, ever. Push only on a positive "not found": any other failure
+          # (rate limit, network, auth) stops the job rather than risk overwriting a release tag.
+          if INSPECT=$(docker manifest inspect "$IMAGE_NAME:$TAG" 2>&1); then
             echo "::error::$IMAGE_NAME:$TAG is already on the registry. Not publishing it twice."
+            exit 1
+          fi
+          if ! printf '%s' "$INSPECT" | grep -Eqi 'no such manifest|manifest unknown'; then
+            echo "::error::Could not tell whether $IMAGE_NAME:$TAG exists. Not pushing. Registry said: $INSPECT"
             exit 1
           fi
           docker push "$IMAGE_NAME:$TAG"
