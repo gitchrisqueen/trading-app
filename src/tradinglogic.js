@@ -1493,7 +1493,8 @@ class TradingLogic {
      * The entry filters (variants, each off by default) for a bracket that passed every rule of the strategy: null
      * when none is on, else `{blocked, ...facts}` where `blocked` is the reason it may not be queued, or null. A filter
      * can only stop a bracket from being queued. Today the one filter is the cost-aware minimum risk
-     * (src/engine/minriskcost.js), on the bracket's planned entry and stop; StrategyEngine.entryFilter applies the same.
+     * (src/engine/minriskcost.js), on the bracket's planned entry and stop; StrategyEngine.entryFilter applies the
+     * same.
      * @param {Object} bracketOrder
      * @returns {{blocked: (string|null)}|null}
      */
