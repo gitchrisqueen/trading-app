@@ -16,6 +16,7 @@ const sizing = require('./engine/sizing');
 const {createParams} = require('./engine/params');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
+const {BarSeries} = require('./engine/barseries');
 
 /** The default clock: the wall clock. A backtest passes its own `{now()}` to replay history. */
 const WALL_CLOCK = Object.freeze({now: () => Date.now()});
@@ -277,7 +278,8 @@ class TradingLogic {
             // loaded bar map. A failed load still stops init, as it did before the queue.
             let loaded = await this.enqueueEvent(`startupLoadBars:${timeframe}`, async () => {
                 // Setup bar map for each time frame
-                this.barMap.set(timeframe, new Map());
+                // A Map kept in time order, so range reads and touch counts do not copy and sort it (issue #123)
+                this.barMap.set(timeframe, new BarSeries());
                 await this.getAPIBars(timeframe);
             });
             if (!loaded) {
@@ -892,8 +894,13 @@ class TradingLogic {
     removeFirstBarFromMap(timeframe) {
         let barsMapped = this.barMap.get(timeframe);
         let firstTime = Infinity;
-        for (const time of barsMapped.keys()) {
-            firstTime = Math.min(firstTime, time);
+        if (barsMapped instanceof BarSeries && barsMapped.isRegular()) {
+            // Keys in time order: the first one is the smallest
+            firstTime = barsMapped.firstKey();
+        } else {
+            for (const time of barsMapped.keys()) {
+                firstTime = Math.min(firstTime, time);
+            }
         }
 
         let oldestBaseTime = Infinity;
@@ -939,6 +946,11 @@ class TradingLogic {
     }
 
     getZoneTouchCount(zone, timeframe) {
+        let barMap = this.barMap.get(timeframe);
+        if (barMap instanceof BarSeries) {
+            // Same count as below, extended from the last call instead of recounted (src/engine/barseries.js)
+            return StrategyEngine.getZoneTouchCount(zone, barMap, this.clock.now());
+        }
         let lastZoneBar = zone[zone.length - 1];
         let lastZoneBarTime = lastZoneBar.time;
         let searchBars = this.getBarsMapped(timeframe, lastZoneBarTime);

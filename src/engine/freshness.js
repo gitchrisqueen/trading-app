@@ -10,13 +10,14 @@ const candles = require('./candles');
 const {DEFAULT_PARAMS} = require('./params');
 
 /**
- * Number of times the bars move into or out of the zone (lowest low to highest high of the zone).
+ * A touch counter for one zone: feed it the bars after the zone, in time order, one at a time with `add`, and
+ * read the count so far with `count`. `getZoneTouchCount` is this counter run over a whole range; the engine's
+ * bar series (src/engine/barseries.js) keeps one per zone and feeds it only the bars added since its last call.
+ * `key` names the zone extremes the count depends on.
  * @param {Array<Object>} zone
- * @param {Iterable<[*, Object]>} barsFromZoneEnd - `[key, bar]` pairs in time order, from the zone's last bar on
- *        (the engine passes `getBarsMapped(timeframe, lastZoneBarTime)`)
- * @returns {number}
+ * @returns {{add: function(Object): void, count: function(): number, key: string}}
  */
-function getZoneTouchCount(zone, barsFromZoneEnd) {
+function createTouchCounter(zone) {
     let zoneMin = candles.getMinBaseLow(zone);
     let zoneMax = candles.getMaxBaseHigh(zone);
 
@@ -27,23 +28,42 @@ function getZoneTouchCount(zone, barsFromZoneEnd) {
     let crosses = 0;
     let processFirstBar = true;
 
-    for (const [, bar] of barsFromZoneEnd) {
-        currentAbove = Math.max(bar.open, bar.close, bar.low, bar.high) > zoneMax;
-        currentBelow = Math.min(bar.open, bar.close, bar.low, bar.high) < zoneMin;
-        currentInside = !currentAbove && !currentBelow;
-        if (processFirstBar) {
+    return {
+        key: zoneMin + '|' + zoneMax,
+        add(bar) {
+            currentAbove = Math.max(bar.open, bar.close, bar.low, bar.high) > zoneMax;
+            currentBelow = Math.min(bar.open, bar.close, bar.low, bar.high) < zoneMin;
+            currentInside = !currentAbove && !currentBelow;
+            if (processFirstBar) {
+                inside = currentInside;
+                processFirstBar = false;
+            }
+
+            if (currentInside !== inside) {
+                crosses++;
+            }
+
             inside = currentInside;
-            processFirstBar = false;
+        },
+        count() {
+            return crosses;
         }
+    };
+}
 
-        if (currentInside !== inside) {
-            crosses++;
-        }
-
-        inside = currentInside;
+/**
+ * Number of times the bars move into or out of the zone (lowest low to highest high of the zone).
+ * @param {Array<Object>} zone
+ * @param {Iterable<[*, Object]>} barsFromZoneEnd - `[key, bar]` pairs in time order, from the zone's last bar on
+ *        (the engine passes `getBarsMapped(timeframe, lastZoneBarTime)`)
+ * @returns {number}
+ */
+function getZoneTouchCount(zone, barsFromZoneEnd) {
+    let counter = createTouchCounter(zone);
+    for (const [, bar] of barsFromZoneEnd) {
+        counter.add(bar);
     }
-
-    return crosses;
+    return counter.count();
 }
 
 /**
@@ -60,4 +80,4 @@ function isFresh(touchCount, maxTouches = DEFAULT_PARAMS.freshMaxTouches) {
     return fresh;
 }
 
-module.exports = {getZoneTouchCount, isFresh};
+module.exports = {getZoneTouchCount, createTouchCounter, isFresh};
