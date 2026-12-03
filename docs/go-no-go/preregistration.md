@@ -155,15 +155,21 @@ meta-labelling (#102), sizing (#104) and zone features (#105) are not tested.
   config sets, and the trial count of its own ledger family at the frozen commit (those trials count in N).
 - **Exclusion rule.** A conditional candidate is excluded, and named as not tested, if any default its config takes was
   changed by a commit after this document merged, or if its own PR reports a choice of parameters made from
-  research-period results (a grid, a sweep or a comparison of settings on data before the holdout boundary).
+  research-period results (a grid, a sweep or a comparison of settings on data before the holdout boundary), or if the
+  freeze PR cannot state that every research-period run of it (data before 2025-12-01) is in the trial ledger.
+- **Not blind.** If an included candidate's own PR reports a research-period result, its OOS stage is not blind and
+  the report says so, as for tsmom and carry below.
 
 **Already seen.** The two tsmom configurations and the carry configuration were each run once on 2026-12-03 over
 2019-05-01 to 2025-12-01: tsmom Sharpe in BTC 0.95 (standard error 0.38) long-short and 0.90 (0.39) long-only,
 maximum drawdown 19.8% and 18.5% ([benchmark-tsmom.md](../benchmark-tsmom.md)); carry Sharpe 0.94 (0.39) in USD and
 -0.02 (0.39) in BTC ([benchmark-carry.md](../benchmark-carry.md)). Their parameters were fixed before those runs and
 are not changed. Their research-period results are therefore known before this document: for them the OOS stage below
-is not blind, and the holdout is their only unseen test. The report says so. Carry is not judged on either of its two
-seen readings: its pass criteria use the hedged-day series of section 4C, which no earlier run reported.
+is not blind, and the holdout is their only unseen test. The report says so. Carry's pass criteria use the hedged-day
+series of section 4C. That series was not blind either: the carry document reports that the 1,398 days that ended
+short compounded by +93.69% in USD over the same span, and the series was defined here after its BTC (-0.02) and USD
+(0.94) Sharpe ratios and that figure were all known. The definition differs slightly (section 4C counts a day only when
+it starts and ends short), but its sign and rough size were known.
 
 ## 3. Selection
 
@@ -255,12 +261,13 @@ the coin, for every strategy except one.
 **The funding-carry benchmark is judged on its hedged days only.** Neither of its two currencies isolates the carry
 ([benchmark-carry.md](../benchmark-carry.md), "Which currency it is judged in"): in BTC a hedged day is also a short BTC
 position, and in USD a flat day is a long BTC position. So its **judged series** is, for each daily return of the OOS
-span, the USD return (`usdView`: BTC equity times the last 1-minute close at each daily point) when the day ended
-short, and **0** when it ended flat. A short of 1 x equity hedges the BTC collateral, so that series holds funding
+span, the USD return (`usdView`: BTC equity times the last 1-minute close at each daily point) when the position was
+short at **both** the daily point that starts the return and the one that ends it, and **0** otherwise. A day that
+opens flat and ends short, or the reverse, is 0, so no day on which the account was long its collateral enters it. A short of 1 x equity hedges the BTC collateral, so that series holds funding
 minus fees minus the hedge error and no BTC exposure; a flat day's BTC move cannot enter it. C1 to C4, B1 and B3 use
 that series, and B3's null is zero. A carry run that is never short has an all-zero series: C1 is not defined (zero
-variance) and fails. Its full USD and BTC figures are reported beside it and decide nothing. This series is chosen
-here; it is neither of the two readings whose research-period results are known (section 2).
+variance) and fails. Its full USD and BTC figures are reported beside it and decide nothing. This series was chosen
+here, after carry's research-period results were known (section 2, "Already seen").
 
 **One currency for ranking and comparison.** The G2 finalist ranking (section 3) and the benchmark-versus-zone
 sentences of section 6 use C1 **in BTC** for every candidate, carry included (its BTC C1 is computed on its full BTC
@@ -298,8 +305,8 @@ this document before the freeze, while no `gng-` trial exists.
 | # | Prerequisite | Needed for |
 |---|---|---|
 | P1 | Scoring of a stitched walk-forward: A1 to A7, the doubled-cost re-runs and the stitched random entry | A, B3 for walk-forwards |
-| P2 | The joined daily series and C1 to C4; the `perpetual_long` daily series and D1 | C, D |
-| P3 | A weekly return-on-equity series for runs without R (issue #163), in BTC, and in USD for the carry benchmark, so B1 and B3 can be computed for them | B for benchmarks |
+| P2 | The joined daily series and C1 to C4; the carry judged daily series of section 4C; the `perpetual_long` daily series and D1 | C, D |
+| P3 | A weekly return-on-equity series for runs without R (issue #163), in BTC, and for carry the weekly compounding of its judged daily series, so B1 and B3 can be computed for them | B for benchmarks |
 | P4 | The B2 matrix from the six non-overlapping training windows | B2 for G1 |
 | P5 | The go/no-go command of section 5: one holdout read for both finalists, the holdout figures of section 5 | Section 5 |
 
@@ -307,10 +314,16 @@ The freeze also follows the leaderboard (#86) and the first baseline report (#61
 
 ### Compute budget
 
-**Machine class `gng-16`:** 16 vCPUs (x86-64), at least 32 GiB of memory, at least 200 GB of local disk, Linux, the
-Node major version CI uses. The freeze block records the host's CPU model, memory and Node version. **Eight parallel
+**Machine class `gng-16`:** 16 vCPUs (x86-64), at least 64 GiB of memory, at least 200 GB of local disk, Linux, the
+Node major version CI uses. The freeze block records the host's CPU model, memory and Node version. **Four parallel
 slots**, each running one command at a time, each command with its own `--writer` (`gng-<config name>`), so the
-ledger's per-writer lock never makes them queue on each other. A walk-forward command is serial inside itself; its
+ledger's per-writer lock never makes them queue on each other. Each command is one Node process doing its work on one
+thread, so four slots leave the host's vCPUs mostly idle and no process waits for a core. Memory: each command gets
+`--max-old-space-size=12000` (12,000 MB of heap, section 9), and 4 x 12,000 MB = 48,000 MB is under 64 GiB. The heap
+setting is a ceiling, not a measured need: the largest measured peak is 1.7 GB resident for a 6.5-year tsmom run
+([benchmark-tsmom.md](../benchmark-tsmom.md)), and a zone replay held under 80 MB of heap over six weeks (issue #134).
+The wall-clock `stuck-handler` limit (section 1) is therefore not expected to trip from load; if it does, it follows
+the re-run rule below. A walk-forward command is serial inside itself; its
 parameter sets cannot be spread over slots without changing the selection rule.
 
 Run counts (zone walk-forwards: folds x parameter sets training runs, plus at most one test run per fold):
@@ -352,8 +365,9 @@ of 300 trades on one year of 1-minute bars took 14 seconds for one entry model (
 measured once, not reproduced by CI). Two models on 22 three-month windows is therefore about 22 x 2 x 14 / 4 s, under
 3 minutes per walk-forward if time grows with the bars scanned; B3's 10,000 resamples and B2's 12,870 combinations
 work on a few hundred weekly values. Every scoring command runs under the 4 h cap below. Seeds, resamples and
-combinations are never reduced to fit a cap. With eight slots the wall-clock time is
-set by the G1 walk-forward: about 7.4 days at the upper estimate, about 1.9 days at the lower.
+combinations are never reduced to fit a cap.
+
+With four slots the wall-clock time is set by the G1 walk-forward, which runs alone in its slot for its whole run: about 7.4 days at the upper estimate, about 1.9 days at the lower.
 
 **Time caps, fixed now.** Every command runs under `timeout --signal=TERM <cap>` (coreutils): **360 h** for the G1
 walk-forward (about twice the upper estimate), **24 h** for any other walk-forward, **4 h** for any other command. If a
@@ -371,8 +385,7 @@ commit, only when it stopped for a cause outside the strategy and the code (the 
 filled, a ledger lock error, a `stuck-handler` halt). Before the re-run starts, the program's coordinator, who decides,
 posts a comment on issue #71 that names the command, the cause and its evidence (the log's last lines, the out-of-memory
 or host record), and states that nothing of the stopped attempt was read except its log and `progress.json`. No re-run
-without that comment. Both attempts' trials count. An engine error, a data gap or a cap is
-never re-run: fixing it would change the frozen code or data, so the candidate fails with that reason. A second
+without that comment. Both attempts' trials count. An engine error, a data gap or a cap is never re-run: fixing it would change the frozen code or data, so the candidate fails with that reason. A second
 failure of a re-run also fails the candidate.
 
 **Anchored robustness check.** An anchored walk-forward (training from 2019-05-01, growing) of the G1 finalist's one
@@ -380,9 +393,9 @@ parameter set, over the same 22 test windows, run after the OOS results and befo
 issue #134 is closed at the freeze commit** (without that fix a training window of up to 6.25 years is not feasible:
 the upper estimate grows with the square of its length). It is reported and decides nothing: if its stitched profit
 score is at or below 0, the G1 sentence adds "The result depends on the training window: an anchored walk-forward of
-the same parameter set scored `<x>`." If its stitched profit score is above 0, the G1 sentence adds "An anchored walk-forward of the same parameter set
-scored `<x>`." If #134 is open at the freeze commit, the report states "Anchored robustness
-check not run: issue #134 was open at the freeze commit." Its trials count in N.
+the same parameter set scored `<x>`." If its stitched profit score is above 0, the G1 sentence adds "An anchored
+walk-forward of the same parameter set scored `<x>`." If #134 is open at the freeze commit, the report states
+"Anchored robustness check not run: issue #134 was open at the freeze commit." Its trials count in N.
 
 ## 5. The holdout protocol
 
@@ -400,7 +413,9 @@ check not run: issue #134 was open at the freeze commit." Its trials count in N.
    through that command. The guard accepts one call per approval id and logs the range it is given
    ([eval-holdout.md](../eval-holdout.md)); its "one variant" wording describes how ids are issued, not a check in the
    code. Here one id covers both finalists because they are read in that one call, so the log shows exactly one look.
-   P5's tests must show that the command makes one guard call for both runs and refuses a second call.
+   `__tests__/gonogo.preregistration.unit.test.js` shows, on a scratch copy of the eval folder, that the guard accepts
+   one `gonogo` call with this id over a range that covers both finalists and refuses a second call with it
+   (`APPROVAL_REUSED`). P5's tests must show that its command makes that one call for both runs.
    The guard is a tripwire with a hash-chained log, not access control: the id is public in this document. The new line of `eval/holdout-access.jsonl` is committed with the holdout report.
 3. **What is computed**, for each finalist, on its holdout run: the trade log and metrics (R strategies), the
    risk-based metrics, the random-entry baseline (1,000 seeds, master seed 1, R strategies) and, for strategies under
@@ -413,7 +428,8 @@ check not run: issue #134 was open at the freeze commit." Its trials count in N.
    - **Too few trades to tell**: an R strategy with fewer than 30 holdout trades (the trade log's "very small sample"
      line). Checked before the others.
    - **Not run**: the finalist has no parameter set (section 3), or its run did not finish.
-   The holdout checks are point estimates. Twelve months cannot prove an edge; they can only contradict one.
+   For the carry benchmark, H2 and H3 use its judged series (section 4C) in place of the BTC series. The holdout
+   checks are point estimates. Twelve months cannot prove an edge; they can only contradict one.
 4. **No parameter changes afterwards**, for any candidate, for any reason. The holdout figures cannot change a
    finalist, a parameter set, a criterion or a sentence of section 6.
 5. **No second read.** If anything goes wrong during the read (a crash, a data gap, a run that stops), the run is
@@ -500,7 +516,9 @@ touches only the freeze block, those configs and that `.gitignore` line. Every `
 - Machine (CPU model, vCPUs, memory, Node version): (unfilled)
 - sha256 of every file under `backtests/go-no-go/`, one line each as `` `<file name>` sha256 `<64 hex>` ``; and the
   `Config sha256` that `--folds-only` prints for each walk-forward config: (unfilled)
-- Each included conditional candidate: merge commit, parameter values, ledger family and its trial count: (unfilled)
+- Each included conditional candidate: merge commit, parameter values, ledger family and its trial count, the
+  statement "every research-period run of it is in the trial ledger", and whether its PR reported a research-period
+  result: (unfilled)
 - Public pointer to approval id `ruling-269-2026-12-03` (issue #71 comment URL): (unfilled)
 - Issue #134 open or closed at the frozen commit (decides the anchored check): (unfilled)
 <!-- freeze:end -->
@@ -530,7 +548,11 @@ results PR adds the logs with `git add -f`.
 | `g1-zones-spec.walkforward.json` | `timeout --signal=TERM 360h node --max-old-space-size=12000 scripts/backtest/walkforward.js backtests/go-no-go/g1-zones-spec.walkforward.json --out walkforward --id gng-g1-zones-spec-a1 --writer gng-g1-zones-spec > gng-logs/g1-zones-spec-a1.log 2>&1` | 360 h |
 | `g1-zones-legacy-reference.walkforward.json` and each conditional zone walk-forward | the same with that config, `--id gng-<name>-a1`, `--writer gng-<name>`, log `gng-logs/<name>-a1.log` | 24 h |
 | each `.run.json` (tsmom, carry and their twins) | `timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/backtest/run.js --config backtests/go-no-go/<name>.run.json --out runs --run-id gng-<name>-a1 --writer gng-<name> > gng-logs/<name>-a1.log 2>&1`, then `node --max-old-space-size=12000 scripts/backtest/report.js runs/gng-<name>-a1` | 4 h |
-| doubled-cost re-runs of a walk-forward (A6, C4), stitched scoring (A, B, C, D) and the holdout read | the commands P1 to P5 add, named in the freeze block; each under `timeout --signal=TERM 4h`, logged to `gng-logs/` the same way | 4 h |
+| doubled-cost re-runs of a zone walk-forward (A6, C4) | the command P1 adds, named in the freeze block, with `--id gng-<name>-costs2x-a1`, `--writer gng-<name>-costs2x`, log `gng-logs/<name>-costs2x-a1.log` | 4 h |
+| stitched scoring of A1 to A7 and the stitched random entry | the command P1 adds, `--id gng-<name>-score-a1`, log `gng-logs/<name>-score-a1.log` (no trial: scoring replays nothing) | 4 h |
+| C1 to C4, D1 and the carry judged series | the command P2 adds, log `gng-logs/<name>-risk-a1.log` | 4 h |
+| B1 to B3 (`npm run eval:stats` with the P3 and P4 additions) | `npm run eval:stats -- --runs runs --walkforward walkforward --json > gng-logs/eval-stats-a1.json` | 4 h |
+| the holdout read | the command P5 adds, run once, `--writer gng-holdout`, log `gng-logs/holdout-a1.log`; never `a2` (section 5) | 4 h |
 
 Each writer is distinct, so parallel commands never wait on one ledger lock. Do not pass `--quiet` to a walk-forward:
 its progress lines and the `RISK LIMIT` lines (section 1) are the record.
@@ -548,6 +570,12 @@ its progress lines and the `RISK LIMIT` lines (section 1) are the record.
   never a pattern). A hang is treated as an engine failure: the candidate fails with the reason "hung at fold k", and
   it is not re-run. If the process died with no line in the log (out of memory, host lost), that is an outside cause
   and the re-run rule of section 4 applies.
+- **Risk-limit lines.** At least every 3 hours, run `grep 'RISK LIMIT' gng-logs/<name>-a1.log | tail`. A
+  `stuck-handler` line means the engine halted on a wall-clock limit: stop the command with `kill -TERM <pid>` and
+  follow the re-run rule of section 4. Any other `RISK LIMIT` line is not a reason to stop: it is recorded for the
+  halt rule of section 1 (A4, C2) and the table of limit lines in the results PR.
+- **Surviving logout.** `systemd-run --user` units stop at logout unless lingering is enabled for the user
+  (`loginctl enable-linger <user>`); `nohup` does not need it.
 - **No resume.** The walk-forward command has no resume option. After an outside cause the one permitted re-run
   (`-a2`) starts from fold 1, and every trial of `a1` stays in the ledger and counts in N.
 

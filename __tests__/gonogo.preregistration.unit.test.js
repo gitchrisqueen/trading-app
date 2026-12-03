@@ -11,6 +11,7 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const wf = require('../src/backtest/walkforward');
@@ -203,6 +204,25 @@ describe('go/no-go pre-registration configs', () => {
             return !freeze.includes(`\`${name}\` sha256 \`${sha}\``);
         });
         expect(missing).toEqual([]);
+    });
+
+    test('one guard call with the approval id covers both finalists; a second call is refused', () => {
+        // A scratch copy of the eval folder, so the real access log is never written
+        const evalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gng-holdout-'));
+        try {
+            fs.copyFileSync(path.join(ROOT, 'eval', 'holdout.json'), path.join(evalDir, 'holdout.json'));
+            const approvalId = /\*\*`(ruling-[0-9a-z-]+)`\*\*/.exec(docText)[1];
+            expect(approvalId).toBe('ruling-269-2026-12-03');
+            // From the earliest warm-up start either finalist could need to the end of the holdout year (section 5)
+            const range = {from: '2025-08-01T00:00:00Z', to: '2026-12-01T08:00:00Z', purpose: 'gonogo', approvalId};
+            const opts = {evalDir, now: new Date('2026-12-10T00:00:00Z'), commitSha: 'a'.repeat(40)};
+            const first = assertRangeAllowed(range, opts);
+            expect(first.allowed).toBe(true);
+            expect(first.repeat).toBe(false);
+            expect(() => assertRangeAllowed(range, opts)).toThrow(expect.objectContaining({code: 'APPROVAL_REUSED'}));
+        } finally {
+            fs.rmSync(evalDir, {recursive: true, force: true});
+        }
     });
 
     test('no go/no-go trial exists while the freeze block is unfilled', () => {
