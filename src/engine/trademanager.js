@@ -60,8 +60,13 @@ class TradeManager {
         this._bracketSeq = 0;
         this._arming = new Map();
         this._armedAmounts = new Map();
-        // Uids of brackets this process has finished. A late or replayed update for one of them is ignored.
+        // Uids of brackets this process has finished (oldest first, at most params.finishedUidsLimit).
+        // Interim rule (issue #121), until the zone and freshness tasks T19 and T20 say when a zone may be traded
+        // again: a finished uid is never queued or placed again, so one zone pair at one stop, entry and target is
+        // traded at most once per process lifetime. A late or replayed update for a finished uid never arms legs.
         this._finishedUids = new Set();
+        // Finished uids whose repeat signal has already been logged (one line per uid, not one per bar)
+        this._repeatRefusalLogged = new Set();
         // False while the last open-orders fetch failed: the book is unknown, so no new bracket may open
         this._ordersKnown = true;
     }
@@ -101,6 +106,10 @@ class TradeManager {
 
         let uid = this.host.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
 
+        if (this.refuseRepeat(uid)) {
+            return;
+        }
+
         // see if order already queued
         if (!this.ordersQueue.has(uid)) {
             this.ordersQueue.set(uid, bracketOrder);
@@ -113,12 +122,35 @@ class TradeManager {
         return this.ordersQueue;
     }
 
+    /**
+     * Interim rule (issue #121): a bracket uid this process has finished is not queued or placed again.
+     * Removes the uid from the queue (it may have been queued again while its bracket was still open) and prints
+     * one line per uid the first time a repeat is refused.
+     * @param uid
+     * @returns {boolean} true when the uid is finished and the repeat was refused
+     */
+    refuseRepeat(uid) {
+        if (!this._finishedUids.has(uid)) {
+            return false;
+        }
+        this.ordersQueue.delete(uid);
+        if (!this._repeatRefusalLogged.has(uid)) {
+            this._repeatRefusalLogged.add(uid);
+            console.warn(`[TradingLogic.js] Bracket UID: ${uid} | Finished earlier in this process. ` +
+                `Repeat signal refused (one trade per zone pair per process).`);
+        }
+        return true;
+    }
+
     async placeQueuedBracketOrders() {
         //TODO: Make these pull from a database
 
         this.log(`Queued Bracket Orders: ${this.ordersQueue.size}`);
 
         for (let [uid, bracketOrder] of this.ordersQueue) {
+            if (this.refuseRepeat(uid)) {
+                continue;
+            }
             // One bracket per instrument: wait until the current bracket is finished and the position is flat
             if (!this.canOpenNewBracket()) {
                 this.log(`Bracket already active or position open. Queued orders wait.`);
@@ -167,6 +199,9 @@ class TradeManager {
     }
 
     async placeBracketOrder(uid, bracketOrder) {
+        if (this.refuseRepeat(uid)) {
+            return false;
+        }
         let risk = this.host.getBORisk(bracketOrder);
         let rewardRisk = this.host.getBORRratio(bracketOrder);
         let oeScore = this.host.getBracketOrderOddsEnhancerScore(bracketOrder);
@@ -314,14 +349,23 @@ class TradeManager {
     }
 
     /**
-     * Remember that a bracket is finished, so a late or replayed update for it never re-arms legs.
+     * Remember that a bracket is finished, so a late or replayed update for it never re-arms legs and its
+     * signal is never queued again (interim rule, issue #121).
+     *
+     * The set is bounded: it keeps the params.finishedUidsLimit most recently finished uids and forgets the
+     * oldest one past the limit, printing one line. A forgotten uid may be traded again. The set is not pruned
+     * by zone, because zone lifetime belongs to the zone tasks (T19, T20).
      * @param uid
      */
     markBracketFinished(uid) {
         this._finishedUids.delete(uid);
         this._finishedUids.add(uid);
         while (this._finishedUids.size > this.params.finishedUidsLimit) {
-            this._finishedUids.delete(this._finishedUids.values().next().value);
+            let oldest = this._finishedUids.values().next().value;
+            this._finishedUids.delete(oldest);
+            this._repeatRefusalLogged.delete(oldest);
+            console.warn(`[TradingLogic.js] Bracket UID: ${oldest} | Forgotten as finished ` +
+                `(limit ${this.params.finishedUidsLimit} finished uids). Its signal may be traded again.`);
         }
     }
 
@@ -395,19 +439,26 @@ class TradeManager {
         return await this.serializeForUid(uid, () => this._armProtectiveLegs(uid, entryDirection, filledAmount));
     }
 
+    // Invariant (issue #121): an entry fill for this process ends in one of two states, protective legs placed
+    // for the filled amount or the position closed at market (flattenBracket). Every return below is one of:
+    // legs placed now or already placed for this amount; the position flattened; nothing open to protect
+    // (position flat); or the fill belongs to another bracket's position, which that bracket's poll protects.
     async _armProtectiveLegs(uid, entryDirection, filledAmount) {
         if (this._finishedUids.has(uid)) {
-            // A late or replayed update for a bracket that is already finished (OCO, flatten, release)
-            this.log(`Bracket UID: ${uid} | Update for a finished bracket ignored`);
-            return true;
+            return await this.closeFinishedFill(uid, filledAmount);
         }
         if (this.activeBracket && this.activeBracket.uid !== uid) {
-            // Never arm legs for another bracket's uid: they would act on the active bracket's position
+            // Never arm legs for another bracket's uid: they would act on the active bracket's position.
+            // A real extra fill shows up as a position above the active bracket's protected amount, and the poll
+            // that follows every order update arms or resizes the active bracket's legs to it.
             this.alert(`Fill update for UID ${uid} ignored: bracket ${this.activeBracket.uid} is active`);
             return false;
         }
         if (this.activeBracket && ['unprotected', 'cleanup'].includes(this.activeBracket.state)) {
-            // The bracket is being flattened or cleaned up; the poll retries
+            // The bracket is being flattened or cleaned up: a fill now is never protected, it is closed
+            this.alert(`UID ${uid} | Entry fill ${filledAmount} while the bracket is ${this.activeBracket.state}.` +
+                ` Closing position.`);
+            await this.flattenBracket(uid);
             return false;
         }
         let armed = this._armedAmounts.get(uid) || 0;
@@ -422,8 +473,16 @@ class TradeManager {
             let direction = (entryDirection + '').toLowerCase();
             let matches = size !== null && ((size > 0 && direction.indexOf('buy') !== -1) ||
                 (size < 0 && direction.indexOf('sell') !== -1));
-            if (!matches) {
+            if (size === 0) {
+                // Nothing is open, so there is nothing to protect
                 this.log(`Bracket UID: ${uid} | Fill for an untracked bracket not adopted (position: ${size})`);
+                return false;
+            }
+            if (!matches) {
+                // Unknown, or open against the entry: no bracket can own it, so close it now
+                this.alert(`UID ${uid} | Fill for an untracked bracket with position ${size} that it cannot own.` +
+                    ` Closing position.`);
+                await this.flattenBracket(uid);
                 return false;
             }
             this.activeBracket = {
@@ -474,6 +533,32 @@ class TradeManager {
             this.activeBracket.idleSince = null;
         }
         return true;
+    }
+
+    /**
+     * An entry fill for a bracket this process has already finished (a late or replayed update, or an entry
+     * remainder that filled after the bracket ended). Its legs are gone and are never placed again, so:
+     * another active bracket owns the position (its poll protects it); a flat position needs nothing; any other
+     * position is closed at market now.
+     * @param uid
+     * @param filledAmount
+     * @returns {Promise<boolean>} true when nothing had to be closed
+     */
+    async closeFinishedFill(uid, filledAmount) {
+        if (this.activeBracket && this.activeBracket.uid !== uid) {
+            this.log(`Bracket UID: ${uid} | Fill update for a finished bracket ignored:` +
+                ` bracket ${this.activeBracket.uid} is active`);
+            return true;
+        }
+        let size = this.readPositionSize();
+        if (size === 0) {
+            this.log(`Bracket UID: ${uid} | Fill update for a finished bracket ignored: position flat`);
+            return true;
+        }
+        this.alert(`UID ${uid} | Entry fill ${filledAmount} for a finished bracket with position ${size}.` +
+            ` Legs are never re-armed for a finished bracket. Closing position.`);
+        await this.flattenBracket(uid);
+        return false;
     }
 
     /**
@@ -653,7 +738,9 @@ class TradeManager {
         let filledAmount = parseFloat(order['filled_amount'] + '');
         filledAmount = isFinite(filledAmount) ? filledAmount : 0;
 
-        if (this._finishedUids.has(uid)) {
+        if (this._finishedUids.has(uid) && !(orderType === 'entry' && filledAmount > 0)) {
+            // An entry fill for a finished bracket still goes through the fill path below, which closes any
+            // position it left open (closeFinishedFill). Every other update for a finished bracket is ignored.
             this.log(`Bracket UID: ${uid} | ${orderType} ${orderState} update for a finished bracket ignored`);
             return;
         }
@@ -661,6 +748,8 @@ class TradeManager {
         if (orderType === 'entry') {
             if (filledAmount > 0) {
                 await this.armProtectiveLegs(uid, order['direction'], filledAmount);
+                // If arming stopped without legs or a close (for example it threw), close the position now
+                await this.flattenIfNotArmed(uid);
             } else if (['cancelled', 'rejected'].includes(orderState)) {
                 // Entry gone without a fill: no protective legs exist, so the instrument is free again
                 await this.serializeForUid(uid, async () => {

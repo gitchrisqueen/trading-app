@@ -1335,11 +1335,31 @@ class TradingLogic {
     }
 
     /**
-     * Remember that a bracket is finished, so a late or replayed update for it never re-arms legs.
+     * Remember that a bracket is finished, so a late or replayed update for it never re-arms legs and its
+     * signal is never queued again (interim rule, issue #121).
      * @param uid
      */
     markBracketFinished(uid) {
         return this.tradeManager.markBracketFinished(uid);
+    }
+
+    /**
+     * Interim rule (issue #121): a finished bracket uid is not queued or placed again.
+     * @param uid
+     * @returns {boolean} true when the repeat was refused
+     */
+    refuseRepeat(uid) {
+        return this.tradeManager.refuseRepeat(uid);
+    }
+
+    /**
+     * An entry fill for a finished bracket: never re-armed; any position it left open is closed.
+     * @param uid
+     * @param filledAmount
+     * @returns {Promise<boolean>}
+     */
+    closeFinishedFill(uid, filledAmount) {
+        return this.tradeManager.closeFinishedFill(uid, filledAmount);
     }
 
     /**
