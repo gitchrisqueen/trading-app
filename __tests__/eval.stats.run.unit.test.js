@@ -15,6 +15,8 @@ const crypto = require('crypto');
 const trials = require('../src/backtest/trials');
 const {seededRandom} = require('../src/backtest/metrics');
 const {run, parseArgs, benchmarkReader} = require('../scripts/eval/stats');
+const amendCli = require('../scripts/eval/amend');
+const stats = require('../src/backtest/overfitting');
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const CLEAN = {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
@@ -96,7 +98,7 @@ describe('the command', () => {
         const out = [];
         expect(run(['--dir', dir], (m) => out.push(m))).toBe(0);
         const text = out.join('\n');
-        expect(text).toMatch(/trials: N = 5 \(started 5, finished 4, failed 1, abandoned 0, repeats 0\)/);
+        expect(text).toMatch(/trials: N = 5 \(started 5, finished 4, failed 1, abandoned 0, amended 0, repeats 0\)/);
         expect(text).toMatch(/candidate tr_[0-9a-f]{16} \(run run-1\)/);
         expect(text).toMatch(/deflated Sharpe ratio: \d\.\d{3} (pass|FAIL); N 5, finished used 4, weeks 120/);
         expect(text).toMatch(/backtest overfitting: \d\.\d{3} (pass|FAIL); parameter sets 4, weeks 120 /);
@@ -115,6 +117,30 @@ describe('the command', () => {
         const result = JSON.parse(json.join('\n'));
         expect(result.families['zone-test'].spa.status).toBe('ok');
         expect(result.families['zone-test'].dsr.trials).toBe(5);
+    });
+
+    test('amended trials (runs made outside the ledger) count in N and stay out of the dispersion', () => {
+        const {dir} = fixture();
+        const table = () => {
+            const list = trials.buildTrials(trials.loadLedgers(dir));
+            return stats.ledgerStatistics(trials.summaryTable(list), trials.countTrials(list));
+        };
+        const before = table();
+        amendCli.amendTrials([1, 2].map(i => ({family: 'zone-test', config_hash: sha256(`c${i}`),
+            commit: 'c'.repeat(40), param_hash: sha256(`p${i}`), run_label: `outside-${i}`,
+            reason: 'run made outside the ledger', added_by: 'unit test', source: 'example/repo#1'})),
+        {trialsDir: dir, writer: 'amend-w', time: new Date(T0 + 3600000)});
+        const after = table();
+        expect(after.trials).toMatchObject({n: before.trials.n + 2, amended: 2, finished: before.trials.finished,
+            with_sharpe: before.trials.with_sharpe});
+        expect(after.dispersion).toEqual(before.dispersion);
+        const f = after.families['zone-test'];
+        expect(f.dsr.trials).toBe(7);
+        expect(f.dsr.finished_trials).toBe(before.families['zone-test'].dsr.finished_trials);
+        expect(f.dsr.value).toBeLessThan(before.families['zone-test'].dsr.value);     // a larger N deflates more
+        const out = [];
+        run(['--dir', dir], (m) => out.push(m));
+        expect(out.join('\n')).toMatch(/trials: N = 7 \(started 7, finished 4, failed 1, abandoned 0, amended 2, /);
     });
 
     test('a ledger that does not verify is an error, not a failing statistic', () => {

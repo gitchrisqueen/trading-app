@@ -708,7 +708,8 @@ function ledgerStatistics(rows, counts, options = {}) {
     }
     return {
         trials: {n: n, started: counts.overall.started, finished: counts.overall.finished,
-            failed: counts.overall.failed, abandoned: counts.overall.abandoned, repeats: counts.overall.repeats,
+            failed: counts.overall.failed, abandoned: counts.overall.abandoned,
+            amended: counts.overall.amended || 0, repeats: counts.overall.repeats,
             with_sharpe: withSharpe.length, walk_forwards: walkForwards.length},
         dispersion: {used: pool.used, all_windows: pool.all_windows, one_per_set: pool.one_per_set},
         effective_trials: eff, thresholds: THRESHOLDS, families: families,

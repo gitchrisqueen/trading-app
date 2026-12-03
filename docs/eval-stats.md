@@ -88,7 +88,7 @@ Code: `src/backtest/walkforward-trials.js` reads the purpose (the one parser; a 
 
 **The ledger is input, not trust.** The hash chain proves that records were not changed, not who wrote them: anyone who can add to `eval/trials/` can write any purpose or run id. The command therefore reads only purposes whose fold and candidate counts are within the runner's own limits (at most 1,000 folds and 32 candidates) and only run ids that name one folder inside `--runs` or `--walkforward`.
 
-**Amended trials.** Issue #147 adds an amend record (a trial run outside the ledger, recorded afterwards). It is a trial that was run and has no metrics: it counts in N and stays out of V. A walk-forward window with a status the counts above do not list is seen and not finished, so its walk-forward is incomplete.
+**Amended trials.** An amend record (issue #147, `npm run eval:amend`, [eval-trials.md](eval-trials.md)) adds a run made outside the ledger. It is a trial that was run and has no metrics: it counts in N (as a new trial, never a repeat) and stays out of V. The command prints the count (`amended`). A test writes amend records with the ledger's own amend writer and checks both. The committed ledger holds 5, the benchmark runs amended in #147. A walk-forward window with a status the counts above do not list is seen and not finished, so its walk-forward is incomplete.
 
 ## The command
 
