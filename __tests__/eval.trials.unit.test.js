@@ -223,6 +223,25 @@ describe('refusals', () => {
         expect(() => start(dir)).toThrow(expect.objectContaining({code: 'LEDGER_BROKEN'}));
     });
 
+    test('the documented recovery for a torn last line: cut the partial text, keep every complete record', () => {
+        const dir = freshDir();
+        trials.finishTrial(start(dir, {}, {time: at(0)}), FINISH, {time: at(1)});
+        const file = path.join(dir, 'w1.jsonl');
+        const complete = fs.readFileSync(file, 'utf8');
+        fs.appendFileSync(file, complete.split('\n')[0].slice(0, 40));                // a write that did not finish
+        expect(trials.loadLedgers(dir).error).toMatch(/not newline-terminated/);
+        const torn = fs.readFileSync(file, 'utf8');
+        fs.writeFileSync(file, torn.slice(0, torn.lastIndexOf('\n') + 1));           // cut after the last newline
+        expect(trials.loadLedgers(dir).ok).toBe(true);
+        expect(fs.readFileSync(file, 'utf8')).toBe(complete);
+        // a whole valid record that only lacks its newline: adding the newline is enough
+        fs.writeFileSync(file, complete.slice(0, -1));
+        expect(trials.loadLedgers(dir).ok).toBe(false);
+        fs.writeFileSync(file, complete);
+        expect(trials.loadLedgers(dir).ok).toBe(true);
+        start(dir, {config: {sizingMode: 'legacy'}}, {time: at(2)});
+    });
+
     test('lines cut off the end verify as a chain; the committed copy reveals them', () => {
         const dir = freshDir();
         for (let i = 0; i < 3; i++) {
