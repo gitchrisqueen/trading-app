@@ -533,22 +533,29 @@ describe('the real TradingLogic', () => {
         }
     });
 
-    test('appending future bars changes nothing up to the end of the shorter data', async () => {
-        const s = scenarioStore();
-        const short = await runScenario(s.store, s.replayFrom);
-        // Wild future: a crash through the stop, then a spike, after the shorter data ends
-        const p = new PathBuilder(s.end, 108);
-        p.ramp(60, 5).ramp(200, 5).ramp(100, 30);
-        const longBars = [warmupSentinel(s.replayFrom)].concat(s.bars, p.bars);
-        const long = await runScenario(toStore(longBars), s.replayFrom);
-        expect(long.result.barsReplayed).toBe(short.result.barsReplayed + p.bars.length);
-        // Everything the shorter run produced is a prefix of the longer run, item for item
-        const prefix = (a, b) => expect(b.slice(0, a.length)).toEqual(a);
-        prefix(short.result.ledger, long.result.ledger);
-        prefix(short.result.requests, long.result.requests);
-        prefix(short.c.trace, long.c.trace);
-        expect(long.result.ledger.length).toBeGreaterThan(short.result.ledger.length);
-    });
+    // The future trades only under exitRules 'legacy': the sell bracket that follows the exit is queued while price
+    // sits in the supply zone, which the legacy rule turns into a stop-market entry and the spec rule (#179) treats
+    // as a missed limit entry. Both are checked: the prefix property is about the runner, not the rules.
+    test.each([['spec', false], ['legacy', true]])(
+        'appending future bars changes nothing up to the end of the shorter data (exitRules %s)',
+        async (exitRules, trades) => {
+            const s = scenarioStore();
+            const extra = {params: Object.assign({contextRules: 'legacy', exitRules}, ZONE_LINE_EXITS)};
+            const short = await runScenario(s.store, s.replayFrom, extra);
+            // Wild future: a crash through the stop, then a spike, after the shorter data ends
+            const p = new PathBuilder(s.end, 108);
+            p.ramp(60, 5).ramp(200, 5).ramp(100, 30);
+            const longBars = [warmupSentinel(s.replayFrom)].concat(s.bars, p.bars);
+            const long = await runScenario(toStore(longBars), s.replayFrom, extra);
+            expect(long.result.barsReplayed).toBe(short.result.barsReplayed + p.bars.length);
+            // Everything the shorter run produced is a prefix of the longer run, item for item
+            const prefix = (a, b) => expect(b.slice(0, a.length)).toEqual(a);
+            prefix(short.result.ledger, long.result.ledger);
+            prefix(short.result.requests, long.result.requests);
+            prefix(short.c.trace, long.c.trace);
+            expect(long.c.trace.length).toBeGreaterThan(short.c.trace.length);
+            expect(long.result.ledger.length > short.result.ledger.length).toBe(trades);
+        });
 
     test('two runs on the same data give the same ledger hash', async () => {
         const s = scenarioStore();

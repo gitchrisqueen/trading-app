@@ -406,19 +406,34 @@ class TradeManager {
                 this.ordersQueue.delete(uid);
                 continue;
             }
+            let legacyEntries = this.params.exitRules === 'legacy';
+            let currentPrice = this.host.getCurrentPrice(this.host.LTF);
+            // Spec rule (issue #179, spec section 10): a limit entry goes before price reaches the proximal line. Once
+            // price is at the entry or past it toward the stop, the limit entry is missed: nothing is sent and the
+            // bracket leaves the queue, whether or not the instrument is free. Kept queued, it would be placed after
+            // this visit with the freshness score it was queued with. It is not a finished trade: a later signal for
+            // the same zones, scored again, may be queued.
+            if (!legacyEntries && exits.isLimitEntryMissed(bracketOrder.direction, bracketOrder.entry.price,
+                currentPrice)) {
+                this.log(`Order UID: ${uid} | Limit entry missed: price ${currentPrice}` +
+                    ` is at or past the entry ${bracketOrder.entry.price}. Not placed, removed from the queue.`);
+                this.ordersQueue.delete(uid);
+                continue;
+            }
             // One bracket per instrument: wait until the current bracket is finished and the position is flat
             if (!this.canOpenNewBracket()) {
                 this.log(`Bracket already active or position open. Queued orders wait.`);
                 continue;
             }
-            let currentPrice = this.host.getCurrentPrice(this.host.LTF);
             let reward = this.host.getBOReward(bracketOrder);
             let priceDelta = Math.abs(bracketOrder.entry.price - currentPrice);
             let orderReady = false;
 
-            //TODO: Determine if the potential profit is not wiped out by the fees and if so remove the queued order
+            // A minimum stop distance or fee filter is not a rule of the spec: the cost-aware variant is issue #180
 
-            // If price is between stop and entry than change entry to "stop_market type" and place order
+            // LEGACY (exitRules 'legacy', backtest comparison only): if price is between stop and entry, change the
+            // entry to a stop-market order and place it. Under the spec rules this branch is never taken: a price
+            // between stop and entry is at or past the entry, and that bracket left the queue above (#179)
             if (tlUtils.btw(currentPrice, bracketOrder.stop.price, bracketOrder.entry.price, false)) {
                 this.log(`Order ${bracketOrder.entry.orderType}| UID: ${uid} | Entry Changed to Stop Market Entry` +
                     ` | Current Price: ${currentPrice}`);

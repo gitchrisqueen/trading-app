@@ -44,7 +44,7 @@ The registry checks fail the suite when: a registry rule has no fixture; a fixtu
 ## Adding a rule and a fixture
 
 1. Add the rule to `eval/rules.json`: a stable id such as `lines.demand.distal` (lower-case letters, digits, `_` and `.`, at least two dot-separated parts), the spec `section` (required, non-empty), a one-line `statement`, the `source`, `"implemented": false` and the `task` that will make the engine meet it, written like `T19` (`/^[TV][0-9]+[a-z]?$/`), or `"implemented": true` with no `task` if the engine already does.
-2. Add a fixture to the matching file in `__tests__/fixtures/golden/` (or a new file listed in `golden/index.js`). Keep the candles few. Write the expected result in spec terms and put a comment on every number that shows how the spec gives it. Use a `kind` that already exists in `drivers.js` (`candle`, `zones`, `lines`, `legOut`, `freshness`, `enhancer`, `tradeEnhancer`, `scoreTotal`, `curve`, `trend`, `queue`, `trade`, `bracket`, `manage`, `missed`, `size`, `confirmation`, `trail`), or add one.
+2. Add a fixture to the matching file in `__tests__/fixtures/golden/` (or a new file listed in `golden/index.js`). Keep the candles few. Write the expected result in spec terms and put a comment on every number that shows how the spec gives it. Use a `kind` that already exists in `drivers.js` (`candle`, `zones`, `lines`, `legOut`, `freshness`, `enhancer`, `tradeEnhancer`, `scoreTotal`, `curve`, `trend`, `queue`, `trade`, `bracket`, `manage`, `missed`, `place`, `size`, `confirmation`, `trail`), or add one.
 3. If the spec is silent, do not invent an answer. Leave the rule out and raise it as an open spec question in the PR.
 4. Run `npm run eval:code`. A new `implemented: false` rule must show as expected failing. A new `implemented: true` rule must show as passing.
 
@@ -75,13 +75,13 @@ Every non-zero line of the summary other than "expected failing" and "passing" n
 
 ## Current counts
 
-Measured on 2026-12-03 from `npm run eval:code` on the T21 branch (issue #66) merged with T23, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Before T21 the counts were 156 rules, 158 fixtures, 142 passing and 14 expected failing, all 14 owned by T21; T21 implemented all 14 and added 2 rules with one fixture each (`enhancer.profit.no_fresh_opposing` and its supply twin). Before T23 the counts were 125 passing and 31 expected failing; before T20, 156 rules, 158 fixtures, 119 passing and 37 expected failing.
+Measured on 2026-12-03 from `npm run eval:code` on the #179 branch, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Issue #179 added 3 rules and 6 fixtures for a queued limit entry once price reaches the zone (the `place` kind runs one placement pass); before it the counts were 158 rules, 160 fixtures, 158 passing. Earlier: measured on the T21 branch (issue #66) merged with T23, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Before T21 the counts were 156 rules, 158 fixtures, 142 passing and 14 expected failing, all 14 owned by T21; T21 implemented all 14 and added 2 rules with one fixture each (`enhancer.profit.no_fresh_opposing` and its supply twin). Before T23 the counts were 125 passing and 31 expected failing; before T20, 156 rules, 158 fixtures, 119 passing and 37 expected failing.
 
 | | Count |
 |---|---|
-| Rules in the registry | 158 |
-| Fixtures | 160 |
-| Passing (implemented) | 158 |
+| Rules in the registry | 161 |
+| Fixtures | 166 |
+| Passing (implemented) | 161 |
 | Expected failing | 0 |
 | Unexpected pass or fail | 0 |
 | Decision-matrix cells covered | 18 of 18, all pass (T22 fixed the two that read the ITF zone: High / Supply / Uptrend and Low / Demand / Downtrend) |
