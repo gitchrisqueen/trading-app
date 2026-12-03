@@ -88,11 +88,12 @@ run and not tuned. There is one parameter set; nothing is swept.
 
 ## Real-data runs (fixed before the first run)
 
-Fixed on 2026-12-03, before any run of this variant. Exactly two configurations, run once each, at the same time:
+First fixed on 2026-12-03, before any run of this variant. Exactly two configurations, run once each, at the same
+time:
 
 1. **Filter off**, family `zone-baseline`: the same config the V02 and V08a pull requests (#159, #161) pre-registered
-   as their zone baseline on this data, so the three baselines are comparable: every rule switch at its spec value,
-   the `daily` preset, the engine defaults, no `broker` key, funding from the fetched history.
+   as their zone baseline on this data, so the baselines are comparable: every rule switch at its spec value, the
+   `daily` preset, the engine defaults, no `broker` key, funding from the fetched history.
 2. **Filter on**, family `v04-funding-decile`: the same config plus `"fundingFilter": "on"`.
 
 ```json
@@ -102,7 +103,7 @@ Fixed on 2026-12-03, before any run of this variant. Exactly two configurations,
   "instrument": "BTC-PERPETUAL",
   "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
   "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
-  "from": "2019-05-01",
+  "from": "2024-12-01",
   "to": "2025-12-01",
   "timeframes": "daily",
   "startingEquityBTC": 1
@@ -115,17 +116,27 @@ The filter-on config is the same with `"family": "v04-funding-decile"`, `"purpos
 - **Instrument and data:** BTC-PERPETUAL, the 1-minute candles and the funding history fetched with
   `--to 2025-12-01` (the holdout boundary).
 - **Costs:** the simulated broker's defaults (no `broker` key), with funding charged from the fetched history.
-- **Primary range: 2019-05-01 to 2025-12-01.** The funding history starts with the row of 2019-04-30 11:00 UTC, so
-  the window first holds 7,884 measures at the decision hour **2020-03-24 05:00 UTC** (computed with this module on
-  the fetched file, reading row times only). Before that the filter blocks nothing, so the first ten and a half
-  months of both runs are the same trades.
-- **Cap and fallback.** A one-year zone run (2024-12-01 to 2025-12-01, daily preset, BTC) took 159 s on the host that
-  runs these (measured 2026-12-03, not reproduced by CI). The cost per bar grows with the length of the run (issue
-  #134), so a multi-year run can take hours. Each run has a wall-clock cap of 6 hours. A run that passes it is
-  stopped; it stays in the trial ledger as an abandoned trial and is named in the pull request. The pull request then
-  reports the fallback range, **2024-12-01 to 2025-12-01**, for both configurations (the same two configs with only
-  `from` changed), and a follow-up issue for the primary range is filed with "Depends on: #134". In the fallback range
-  the filter acts from the first decision (the funding history covers the year before it).
+- **Range: 2024-12-01 to 2025-12-01**, the range of the merged breadth run (PR #157,
+  [backtest-portfolio.md](backtest-portfolio.md)). This replaced the first registration (2019-05-01 to 2025-12-01,
+  with a 6-hour cap and this year as the fallback) on 2026-12-03, on run time alone, before any result of these
+  configurations existed: the first full-range zone runs on the host that runs these were killed by a 2-hour limit
+  on background commands after replaying about 2.0 of 3.4 million bars, with no result, and a full run was projected
+  at about 5 hours because the cost per bar grows with the length of the run (issue #134). A one-year zone run
+  (daily preset, BTC) took 159 s there (measured 2026-12-03, not reproduced by CI). Both configurations of this
+  variant had been started once on the full range at 09:32 UTC under the first registration; they were stopped
+  before finishing, when the range changed, and stay in the trial ledger as two abandoned trials. The full range
+  moves to a follow-up issue that depends on #134.
+- **Which funding the deciles use.** For a decision at time t the window is the year of measures before t, so at the
+  first decision (2024-12-01) it reaches back to 2023-12-01. That is past data, before the replay and before the
+  holdout; the run loads the funding rows from 2023-11-30 16:00 UTC (`from` minus 365 days and 8 hours) through the
+  holdout guard. The funding history starts in 2019, so the window is full from the first decision and the filter
+  can act on every decision of the year.
+- **How few vetoes one year can give.** Roughly a tenth of the hours are in the top decile of their own trailing year
+  (more when funding has risen through the year, fewer when it has fallen), and only the longs decided in those hours
+  are vetoed. The breadth run's one-year BTC daily leg had 351 trades in this range
+  ([backtest-portfolio.md](backtest-portfolio.md)). If about half of a similar count were longs and a tenth of
+  those fell in top-decile hours, the filter would remove on the order of 15 to 20 trades. That is an arithmetic
+  estimate, not a measurement. A mean R over so few trades has an interval far wider than any plausible effect.
 - **What is reported for both, side by side,** from `npm run backtest:report` on each run folder
   (`metrics.json`, `tradelog.csv`) and from `decisions.json`: trade count; expectancy in R with its 95% weekly
   block-bootstrap interval; mean R before costs (`gross_pnl_ccy / risk_ccy`) and fees in R; the smallest edge the
@@ -134,10 +145,11 @@ The filter-on config is the same with `"family": "v04-funding-decile"`, `"purpos
   (baseline trades whose `uid` is a `blockedUid` in the filter-on run) and their mean R against the mean R of the
   baseline trades it kept; and how many trades appear only in the filter-on run, with their mean R.
 
-**What one year, or one market regime, cannot show.** Funding extremes come in episodes (a leveraged rally, a squeeze),
-a few a year. One year holds only a few such episodes, so the removed trades come from one or two market episodes and
-say little about the next. And one regime cannot tell "crowded longs do worse" from "this year's rallies ended
-badly": a result over the fallback range is a description of that year, not evidence for or against the variant.
+**What one year, or one market regime, cannot show.** Extreme funding tends to cluster in a few stretches, such as a
+leveraged rally, rather than spreading evenly over the year. One year may hold only a few such stretches, so the
+removed trades can come from one or two market episodes and say little about the next. One regime also cannot tell
+"crowded longs do worse" from "this year's rallies ended badly". The one-year result is a description of that
+year, not evidence for or against the variant in general.
 
 ## Results
 
