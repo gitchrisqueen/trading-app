@@ -144,8 +144,8 @@ daily bar (08:00 UTC), at the day a position flips, and near the start and the e
 
 A failure names the first differing record and its time, with both versions, and says how many kinds of record
 differ. Each case first asserts activity before T (orders placed, fills, decisions, and whether a position is held at
-T), so a quiet fixture fails loudly, and that the change reaches the strategy (the future of a changed run differs from
-the original's), so a change that is ignored cannot pass.
+T), so a quiet fixture fails loudly, and that the `shift` and `reflect` changes, of bars and of funding alone, reach
+the strategy (the future of a changed run differs from the original's), so those two cannot pass by being ignored.
 
 **The test can fail.** A property test without a negative control is not evidence. The last block builds three
 deliberately leaky stand-ins, in the test file only (nothing in `src/`, and the run command has no way to select
@@ -167,8 +167,19 @@ run at its own: the funding amounts and the running balance in the ledger differ
 decision, and the hours before it are identical. A test pins exactly that difference and that order calls, decisions and fills are unaffected
 in that case. The funding perturbation changes hours that begin at or after T, so it does not exercise this hour.
 
+**When it fails.** Read the first line of the message: it gives the earliest differing record, its time, both versions
+and the kind of change that produced it. Re-run that one cut (`-t 'cut: <name>'`). If the `truncate` run is the only one
+that differs, the harness used something it should not have had at T. If only `shift` or `reflect` differ, a decision
+depends on the size of a later price. The test relies on `connector.store`, `processBar`, the venue's
+`barOffsetsMinutes` and the ledger field names `type`, `time` and `position`; a rename in `src/` shows as a TypeError,
+not as a lookahead message. CI took 26.7 s for this suite with coverage (run 47073137843); each test has a 120 s
+timeout, which is the failure to expect on a very slow runner.
+
 **What it does not cover.**
 
+- Reach beyond the tail: every run except `truncate` ends at the cut plus a tail (6 hours for the `zones` scenarios, 3
+  days for `tsmom` and `carry`) and its data file stops there. A leak that reads further ahead than the tail finds no
+  data in the changed run and none in the truncated run, so it is not caught.
 - A leak through data preparation outside the run loop: how the data files are written and loaded, resampling done
   before the run, indicator caches built on the full series. The test writes the data it changes itself.
 - Parameters tuned on the full period: a threshold chosen with the whole sample in view leaks in a way no change of

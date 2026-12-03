@@ -241,6 +241,11 @@ describe.each(SCENARIOS)('lookahead: $name', (scenario) => {
                 if (failures.length) {
                     throw new Error(`Lookahead through funding: ${failures.join('\n\n')}`);
                 }
+                // The funding change must reach the run (a charge or a decision after T differs), or it proves nothing
+                for (const {label, other} of results.filter(r => /^funding only, (shift|reflect)/.test(r.label))) {
+                    expect({label, changed: futureOf(other, cut.T, other.to) !== futureOf(original, cut.T, other.to)})
+                        .toEqual({label, changed: true});
+                }
             });
     }
 });
