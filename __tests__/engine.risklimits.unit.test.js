@@ -777,11 +777,15 @@ describe('the choke point: every placement path asks the risk limits first', () 
 
     // Each path, with a halt in force: nothing is placed
     const PATHS = [
-        ['queued limit entry', async (tl) => {
+        ['queued limit entry', async (tl, x) => {
+            // Above the entry: price exactly on it is a missed limit entry (#179)
+            x.price = 10050;
             tl.ordersQueue.set(UID, buyBracket(tl));
             await tl.placeQueuedBracketOrders();
         }],
-        ['queued stop-market entry (price between stop and entry)', async (tl, x) => {
+        ['queued stop-market entry (legacy exit rules, price between stop and entry)', async (tl, x) => {
+            // Only exitRules 'legacy' (backtest comparison) still converts an entry inside the zone (#179)
+            tl.params.exitRules = 'legacy';
             x.price = 9950;
             tl.ordersQueue.set(UID, buyBracket(tl));
             await tl.placeQueuedBracketOrders();
@@ -806,7 +810,7 @@ describe('the choke point: every placement path asks the risk limits first', () 
             await tl.handleOrderUpdates([{label: UID2 + '|entry', order_state: 'cancelled', filled_amount: 0,
                 direction: 'buy'}]);
             expect(tl.activeBracket).toBeNull();
-            x.price = 10000;
+            x.price = 10050;
             x.placeOrder.mockClear();
             tl.queueOrder(buyBracket(tl), 1700000000, 1700000100);
             await tl.placeQueuedBracketOrders();
@@ -818,6 +822,21 @@ describe('the choke point: every placement path asks the risk limits first', () 
         const tl = engine(x, {missedEntryFraction: 1 / 3});
         await run(tl, x);
         expect(entriesPlaced(x)).toHaveLength(1);
+    });
+
+    test.each([false, true])('a limit entry missed in the zone (#179) sends nothing, halted: %s', async (halted) => {
+        const x = exchange();
+        const tl = engine(x);
+        if (halted) {
+            tl.riskLimits.halt('test', 'x', 'y');
+        }
+        x.price = 9950;
+        tl.ordersQueue.set(UID, buyBracket(tl));
+        await tl.placeQueuedBracketOrders();
+        expect(x.placeOrder).not.toHaveBeenCalled();
+        expect(tl.ordersQueue.has(UID)).toBe(false);
+        expect(tl.activeBracket).toBeNull();
+        expect(tl.riskLimits.isHalted()).toBe(halted);
     });
 
     test.each(PATHS)('%s: nothing placed while halted', async (name, run) => {
@@ -1197,7 +1216,8 @@ describe('backtest replays', () => {
     }, 120000);
 
     test('the drawdown stop halts and no entry is placed after it, to the end of the replay', async () => {
-        const {result, alerts, entryOrders, entryFills} = await replay({maxDrawdownPct: 0.03,
+        // 2%: since #179 (no stop-market entries from inside the zone) this replay's drawdown stays under 3%
+        const {result, alerts, entryOrders, entryFills} = await replay({maxDrawdownPct: 0.02,
             maxDailyLossPct: 0.2, lossStreakLimit: 100});
         const trip = alerts.find((a) => a.limit === 'drawdown');
         expect(trip).toBeDefined();
@@ -1358,6 +1378,8 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
         const tl = engine(x, {}, {clock});
         expect(await tl.placeBracketOrder(UID, buyBracket(tl))).toBe(false);
         expect(x.placeOrder).not.toHaveBeenCalled();
+        // Above the entry: price exactly on it is a missed limit entry (#179)
+        x.price = 10050;
         tl.ordersQueue.set(UID, buyBracket(tl));
         await tl.placeQueuedBracketOrders();
         expect(x.refreshAccountIfOlderThan).toHaveBeenCalled();

@@ -157,6 +157,45 @@ module.exports = [
         expected: {cancelled: false}
     },
 
+    // A queued limit entry once price has reached the zone (issue #179). Spec section 10: the limit goes "before
+    // price reaches the proximal line"; the zone entry ("anywhere inside the zone") is not implemented. A line
+    // touched exactly counts as reached (section 5). So nothing is sent and the bracket leaves the queue.
+    {
+        rule: 'entry.limit.not_sent_inside_zone.demand', name: 'buy: price inside the zone, nothing is sent',
+        kind: 'place', bracket: BRACKET, price: 90,
+        // Entry 92 (proximal), stop 88: 90 is between them, inside the demand zone
+        expected: {sent: 'none', queued: false}
+    },
+    {
+        rule: 'entry.limit.not_sent_inside_zone.demand', name: 'buy: price exactly on the proximal line',
+        kind: 'place', bracket: BRACKET, price: 92,
+        // 92 is the entry: price has reached the proximal line
+        expected: {sent: 'none', queued: false}
+    },
+    {
+        rule: 'entry.limit.not_sent_inside_zone.demand', name: 'buy: price beyond the stop',
+        kind: 'place', bracket: BRACKET, price: 87,
+        // 87 is below the stop 88: past the zone, the limit entry is missed as well
+        expected: {sent: 'none', queued: false}
+    },
+    {
+        rule: 'entry.limit.not_sent_inside_zone.supply', name: 'sell: price inside the zone, nothing is sent',
+        kind: 'place', bracket: {direction: 'sell', stop: 112, entry: 108, target: 96}, price: 110,
+        // Entry 108 (proximal), stop 112: 110 is between them, inside the supply zone
+        expected: {sent: 'none', queued: false}
+    },
+    {
+        rule: 'entry.limit.not_sent_inside_zone.supply', name: 'sell: price exactly on the proximal line',
+        kind: 'place', bracket: {direction: 'sell', stop: 112, entry: 108, target: 96}, price: 108,
+        expected: {sent: 'none', queued: false}
+    },
+    {
+        rule: 'entry.limit.sent_before_proximal', name: 'buy: price above the proximal line, a limit is sent',
+        kind: 'place', bracket: BRACKET, price: 93,
+        // 93 is 1 above the entry 92, within a third of the 12-point reward: a buy limit at 92 is sent
+        expected: {sent: 'limit', queued: false}
+    },
+
     // Reward to risk
     {
         rule: 'rr.raw_ratio_not_floored', name: 'reward to risk is not floored', kind: 'bracket',

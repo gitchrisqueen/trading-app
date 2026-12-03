@@ -150,7 +150,9 @@ describe('one bracket per instrument', () => {
 
     test('a second queued bracket waits while one is active', async () => {
         const c = makeConnector();
-        c.getCurrentPriceStored.mockReturnValue(10000);
+        // Price above both entries (#179: price exactly on an entry is a missed limit entry), within a third of
+        // each reward
+        c.getCurrentPriceStored.mockReturnValue(10050);
         const tl = makeLogic(c);
         tl.ordersQueue.set(UID, buyBracket(tl));
         tl.ordersQueue.set(UID2, tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 9800, 9950, 10400,
