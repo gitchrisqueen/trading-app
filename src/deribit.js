@@ -6,6 +6,7 @@
 //let bluebird = require('bluebird');
 const utils = require('./utils');
 const iDataConnector = require('./interfaces/iDataConnector');
+const liveGate = require('./engine/livegate');
 
 const chalk = import("chalk").then(m => m.default || m);
 
@@ -16,10 +17,16 @@ class Deribit extends iDataConnector {
      * @param {Connection} deribitApi
      * @param {boolean} debug - flag used to decide when to print logging information
      */
-    constructor(deribitApi, debug = false) {
+    constructor(deribitApi, debug = false, options = {}) {
         super();
         this._debug = debug;
         this._deribitApi = deribitApi;
+        // The live gate (T24, src/engine/livegate.js), decided once here from the connection's host and the
+        // environment, and checked before every order: no order goes to a host other than Deribit's test network
+        // unless ALLOW_LIVE_TRADING and LIVE_TRADING_HOST both allow that exact host. Fixed for the connector's life,
+        // so a protective order for a position opened under it is never refused by a later change.
+        this._liveGate = liveGate.checkLiveGate(deribitApi ? deribitApi.WSdomain : undefined,
+            (options && options.env) || process.env);
         this._chalk = null;
         this.loadChalk();
 
@@ -610,7 +617,16 @@ class Deribit extends iDataConnector {
             });
     }
 
+    /** The live gate decided at construction (T24): {allowed, host, testnet, message}. */
+    getLiveGate() {
+        return Object.assign({}, this._liveGate);
+    }
+
     async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false) {
+        if (!this._liveGate.allowed) {
+            // Live gate (T24): refuse before anything reaches the exchange
+            throw new Error(this._liveGate.message);
+        }
 
         let orderLabelArray = label.split('|');
         let orderSETType = orderLabelArray.pop(); // Is this a stop, entry, or target
