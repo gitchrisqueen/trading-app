@@ -275,6 +275,14 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Funding-carry benchmark (issue #101). Measured 100 / 100 / 100 / 100 (statements / branches / functions /
+        // lines).
+        "**/src/strategies/carry.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Time-series momentum benchmark, risk-based metrics and funding history (issue #100). Floors just under
         // measured (statements / branches / functions / lines).
         "**/src/strategies/tsmom.js": {

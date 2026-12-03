@@ -63,6 +63,7 @@ Choosing parameters on one window and testing them on the next, unseen one is [b
    | `strategy` | `zones` | What is replayed: `zones` (the trading engine) or `tsmom` (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md)). A `zones` config normalises to exactly what it did before this key existed (no `strategy` field), so its config hash and every output are unchanged; a test pins them. `tsmom` refuses `timeframes`, `contextRules`, `zoneDetection`, `freshnessRules`, `sizingMode`, `marketSetup` and the T23 entry and exit keys |
    | `tsmom` | the defaults in [benchmark-tsmom.md](benchmark-tsmom.md) | Overrides of the benchmark's parameters (`strategy: "tsmom"` only). The normalised config records every parameter, so the hash covers them |
    | `fundingHistory` | none | Path of the fetched `funding.csv` ([data.md](data.md)). Its rows inside the replay range become the broker's `fundingSeries` (below, "Funding history"); the manifest records the file's sha256 and the rows used. Either strategy |
+   | `carry` | the defaults in [benchmark-carry.md](benchmark-carry.md) | `strategy: "carry"` runs the funding-carry benchmark. This block overrides its parameters; the normalised config records every one, so the hash covers them. `carry` needs `fundingHistory` (its signal), refuses the zone-only keys above and a `tsmom` block; a `carry` block is refused on `zones` and `tsmom` |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -112,6 +113,11 @@ knows which strategy it is. `strategy` in the config picks the object:
   fills on the next 1-minute bar at the earliest) and the same lookahead guard. It has no timeframe roles, so
   `runBacktest` is called without `timeframes`. Its warm-up is its own: `historyDays + 1` days before `from`, moved back
   to the 08:00 UTC boundary.
+- `carry` builds `CarryStrategy` (`src/strategies/carry.js`, [benchmark-carry.md](benchmark-carry.md)) the same way:
+  one daily decision in the bar callback, no timeframe roles. It reads no price history, so its warm-up is one daily
+  bar. Its signal is the hourly funding rows from `fundingHistory`, loaded from `lookbackDays` before `from` with
+  `loadFundingRows` (`src/backtest/fundinghistory.js`) through the holdout guard; it reads only the rows whose hour has
+  ended at the decision time.
 
 ## Event order
 
