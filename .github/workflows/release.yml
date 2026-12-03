@@ -70,13 +70,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          jest_state() {
-            # "status:conclusion" of the NEWEST Jest push run on master for the commit ($1), for
-            # example "completed:success" or "in_progress:". Empty when the commit has no run.
-            gh api "repos/$REPO/actions/workflows/tradingapp_workflow.yml/runs?branch=master&event=push&head_sha=$1&per_page=1" \
-              --jq '.workflow_runs[0] | if . == null then "" else "\(.status):\(.conclusion // "")" end'
-          }
-
           HEAD_SHA=$(git rev-parse HEAD)
 
           if [ -n "$REPUBLISH_TAG" ]; then
@@ -95,8 +88,11 @@ jobs:
               echo "::error::$REPUBLISH_TAG is not on master."
               exit 1
             fi
-            if [ "$(jest_state "$TAG_SHA")" != "completed:success" ]; then
-              echo "::error::No successful Jest push run on master for $TAG_SHA."
+            # Same rule as a release: the tagged commit's own Jest run, or for a docs-only tag
+            # commit the newest tested commit below it (scripts/ci/tested-state.sh).
+            TESTED=$(bash scripts/ci/tested-state.sh "$TAG_SHA")
+            if [ "${TESTED#* }" != "completed:success" ]; then
+              echo "::error::No successful Jest push run on master vouches for $TAG_SHA (got '${TESTED:-none}')."
               exit 1
             fi
             NEWEST=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -n 1)
@@ -125,24 +121,19 @@ jobs:
             exit 0
           fi
 
-          # (b) Jest passed on this commit. The Jest workflow skips pushes that change only
-          # markdown, docs/ or wiki/ (its paths-ignore), so such a HEAD has no run of its own.
-          # Then the newest commit below HEAD that has a run stands in for it, but only when
-          # everything between that commit and HEAD is docs-only, so the code is the tested code.
-          TESTED_SHA=""
-          STATE=""
-          for C in $(git rev-list --first-parent -n 25 HEAD); do
-            if [ "$C" != "$HEAD_SHA" ]; then
-              if git diff --name-only "$C" "$HEAD_SHA" | grep -Evq '(\.md$|^docs/|^wiki/)'; then
-                break
-              fi
-            fi
-            STATE=$(jest_state "$C")
-            if [ -n "$STATE" ]; then
-              TESTED_SHA=$C
-              break
-            fi
-          done
+          # A newest v* tag with no GitHub Release means an earlier release run failed after the tag.
+          # Later runs see no new commits since that tag and stay green, so say it loudly here.
+          LAST_TAG=$(git tag -l 'v[0-9]*' --merged HEAD --sort=-v:refname | head -n 1)
+          if [ -n "$LAST_TAG" ] && ! gh release view "$LAST_TAG" --repo "$REPO" > /dev/null 2>&1; then
+            echo "::warning::Tag $LAST_TAG has no GitHub Release. See 'If something fails' in docs/releasing.md."
+          fi
+
+          # (b) Jest passed on this commit, or for a docs-only HEAD on the newest tested commit
+          # below it (scripts/ci/tested-state.sh prints "<sha> <status>:<conclusion>").
+          TESTED=$(bash scripts/ci/tested-state.sh "$HEAD_SHA")
+          TESTED_SHA=${TESTED%% *}
+          STATE=${TESTED#* }
+          if [ -z "$TESTED" ]; then STATE=""; fi
           if [ "$STATE" != "completed:success" ]; then
             echo "::notice::$COUNT releasable commit(s), but Jest on master is '${STATE:-missing}' for ${TESTED_SHA:-HEAD $HEAD_SHA}, not completed:success. The next run tries again."
             echo "go=false" >> "$GITHUB_OUTPUT"

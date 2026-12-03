@@ -66,8 +66,9 @@ npm run testintdebug      # integration tests only (*.int.test.js)
   commit below it). It then pushes tag `vX.Y.Z`, a GitHub Release
   with generated notes, and Docker image `frostbyte07/btc-trading-app:vX.Y.Z` plus `:latest`. No release
   PR, no commit back to master, no npm publish. This is the only place that publishes the image.
-  Undo a release: delete the GitHub Release and its tag, then re-point `latest` (steps in
-  `docs/releasing.md`).
+  Undo a release: roll forward with a `fix:` PR, or fully undo in this order: disable the Release workflow,
+  delete the GitHub Release, the tag and the Docker Hub `vX.Y.Z` tag, re-point `latest`, merge the fix,
+  re-enable the workflow (details in `docs/releasing.md`).
 - Jest mocks chalk (ESM-only) in `__mocks__/chalk.js`. Integration tests (`*.int.test.js`) skip unless
   `DERIBIT_TEST_KEY` and `DERIBIT_TEST_SECRET` are set. Coverage floors are per file in `jest.config.js`.
 

@@ -12,8 +12,11 @@ Run workflow, branch master). A cheap first job checks two things and stops befo
 2. Jest passed on master HEAD: the newest "TradingApp Workflow CI" push run for HEAD is `completed:success`.
    That workflow skips pushes that change only markdown, `docs/` or `wiki/`, so a docs-only HEAD has no run
    of its own. In that case the newest earlier commit that has a run stands in for it, but only when
-   everything between that commit and HEAD is docs-only (looks back at most 25 first-parent commits).
-   A run that is still going or has failed means "not yet"; the next hour decides again.
+   everything between that commit and HEAD is docs-only (looks back at most 25 first-parent commits;
+   a rename of a code file into `docs/` counts as a code change). `scripts/ci/tested-state.sh` does this.
+   A run that is still going means "not yet"; the next hour decides again. A run that failed, was
+   cancelled or was skipped stays "not yet" until Jest is re-run on that commit (Actions, TradingApp
+   Workflow CI, Re-run) or a newer commit lands.
 
 When both hold, the release job runs `semantic-release`, which picks the version, pushes tag `vX.Y.Z` and
 creates a GitHub Release with generated notes. The pre-check is deliberately a little wider than
@@ -59,17 +62,30 @@ tag, cuts `v1.0.0` from the whole history. The first minute-17 run after the wor
 this on its own if Jest is green, so choose before merging:
 
 - Accept `v1.0.0`: do nothing.
-- Start lower: before merging, push one baseline tag on a master commit, for example
+- Start lower, the safe default: before merging, push one baseline tag on a master commit, for example
   `git tag v0.1.1 <master-sha>` then `git push origin v0.1.1`. The next release counts from that tag
   (a `feat` after it gives `v0.2.0`). A baseline tag has no GitHub Release and no image.
-- Not ready: disable the Release workflow (Actions, Release, Disable workflow) and enable it later.
+- Not ready: the workflow cannot be disabled before it exists on master. Push a baseline tag as above
+  and merge when ready, or merge and disable the workflow at once (Actions, Release, Disable workflow);
+  the first scheduled run can come up to 60 minutes after the merge.
+
+Running the workflow by hand with no baseline tag also publishes `v1.0.0`.
 
 ## If something fails
 
-The release job logs a notice when it decides not to release. A red run (tag push refused, Release API
-error, Docker login) repeats every hour until fixed; GitHub emails the person who last changed the
-workflow, so look at the Actions tab. After merge, run the workflow once by hand and watch the `release`
-job: a refused tag push usually means a tag ruleset or restricted Actions permissions.
+The release job logs a notice when it decides not to release. How a failure behaves depends on when it
+happens:
+
+- Before the tag exists (tag push refused, install failure): the run is red and repeats every hour
+  until fixed. A refused tag push usually means a tag ruleset or restricted Actions permissions.
+- After the tag exists (the GitHub Release call fails, or Docker login or push fails): the run is red
+  once. Later hourly runs see no new commits since the tag and stay green, so nothing repeats. The
+  pre-check adds a `::warning::` annotation each hour while the newest tag has no GitHub Release, but a
+  missing image is not detected. After any red Release run, open it the same day and use the table below.
+  GitHub emails only the person who last changed the workflow, so the owner should watch the Actions tab.
+
+After merge, run the workflow once by hand and watch the `release` job (with no baseline tag this
+publishes `v1.0.0`).
 
 State left behind by a failed run, and what to do:
 
@@ -79,7 +95,8 @@ State left behind by a failed run, and what to do:
 | yes | yes | no | run the workflow with `republish_tag` = `vX.Y.Z` |
 | yes | yes | yes, but `:latest` is older | `docker pull frostbyte07/btc-trading-app:vX.Y.Z`, `docker tag` it as `:latest`, `docker push` `:latest` |
 
-`republish_tag` checks that the tag is on master and its commit had a successful Jest push run, refuses if
+`republish_tag` checks that the tag is on master and that a successful Jest push run vouches for its commit
+(its own run, or for a docs-only commit the newest tested commit below it), refuses if
 the image already exists, and moves `:latest` only when the tag is the newest. The hourly job never repairs
 these states by itself, because there are no new commits since the tag.
 
@@ -96,7 +113,8 @@ Preferred, and safest: roll forward.
 Full undo (remove the version completely):
 
 1. Disable the Release workflow (Actions, Release, Disable workflow). Do this first: an hourly run between
-   the later steps would otherwise cut the same version again.
+   the later steps would otherwise cut the same version again. Check the Actions tab for a Release run that
+   is still in progress and let it finish or cancel it before you go on.
 2. Delete the GitHub Release (`gh release delete vX.Y.Z`).
 3. Delete the tag (`gh api -X DELETE repos/gitchrisqueen/trading-app/git/refs/tags/vX.Y.Z`).
 4. Delete the `vX.Y.Z` tag on Docker Hub (Docker Hub, repository `btc-trading-app`, Tags). This is required:
@@ -104,7 +122,8 @@ Full undo (remove the version completely):
 5. Re-point `latest` as in the roll-forward step 1.
 6. The bad commits are still on master and still count as releasable. Merge the fix (or a revert PR typed
    `fix:` or `feat:`, since `revert:` alone does not release), then re-enable the workflow. The next run
-   cuts `vX.Y.Z` again, this time with the fix.
+   cuts the version again, this time with the fix: `vX.Y.Z` if the fix does not raise the bump level,
+   otherwise a higher one.
 
 If the Docker Hub token leaks, rotate it on Docker Hub and in the repository secret, then compare the Hub
 tag list with the GitHub Releases list; any tag without a Release is suspect.
