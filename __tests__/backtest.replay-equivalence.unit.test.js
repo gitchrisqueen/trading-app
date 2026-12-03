@@ -9,7 +9,7 @@
  * unmodified master, with no engine performance work, so a change that is meant to keep every result (bar
  * storage, range reads, freshness counting) must leave them exactly as they are. First pinned on 97308fb;
  * regenerated on 0eeb248, whose fix for #121 (#128) stops a finished bracket from being placed again, and on
- * 619677e, after the curve and trend rules of T22 (#132).
+ * 619677e, after the curve and trend rules of T22 (#132), and on 20c165d, after the sizing rules of T18 (#131).
  *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
@@ -19,13 +19,13 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest, hashJson} = require('../src/backtest/runner');
 const {syntheticReplay} = require('./fixtures/replay-synthetic');
 
-// Computed on unmodified master 619677e (2026-12-03)
+// Computed on unmodified master 20c165d (2026-12-03)
 const EXPECTED = Object.freeze({
     barsReplayed: 2880,
     ledgerEntries: 33,
-    ledgerHash: 'da571c3542fc94cbf5e4909acffb3e2c9507a7ca8381d0e662089a59fc077b16',
+    ledgerHash: 'e26dcd8f70f54947f1ab6d859221adbd9c5e7f14c703f7b6004c86ba64341e19',
     requests: 62,
-    requestsHash: '211398d617bfa0601f4c2d25af820dbfdf24ab5442999d395c8d055cd76f8382',
+    requestsHash: '2971bb1806142eab1d01deee37b2c4b9bb8f6c064e84ce6dbe8c4c494772bee0',
     methods: {placeOrder: 29, cancelByLabel: 29, editStopOrder: 4},
     fills: {entry: 8, stop: 8},
 });
