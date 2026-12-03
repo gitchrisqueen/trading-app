@@ -31,6 +31,9 @@ const BRACKET = {direction: 'buy', stop: 88, entry: 92, target: 104};
 // Technical trail (spec section 11.4): a long from the demand of supplyDemand(100), entry 92, stop 88, target 100
 const TRAIL_PARAMS = Object.assign({trail_mode: 'technical', exit_plan: 'opposing_zone'}, NO_BUFFER);
 const TRAIL_LONG = {direction: 'buy', stop: 88, entry: 92, target: 100};
+// The entry fills at row 7 (the leg-out bar trades back to 92; mirrored, to 108): the trail counts only violations
+// after the fill (spec section 11.4: "after entry")
+const FILLED_BAR = 7;
 // Rows 8-12 after the scenario (rows 0-7). A new demand zone must be a Drop-Base-Rally, so each series is a rally,
 // a drop (leg-in), a two-candle base and a rally (leg-out).
 // Violated: row 8 closes at 109, above the supply distal line 103 (a close beyond the zone). The new zone sits wholly
@@ -198,7 +201,7 @@ module.exports = [
     {
         rule: 'trail.technical.long_moves_after_supply_violated',
         name: 'a close above the supply moves the stop under the new demand', kind: 'trail',
-        params: TRAIL_PARAMS, bracket: TRAIL_LONG, currentStop: 88, price: 116,
+        params: TRAIL_PARAMS, bracket: TRAIL_LONG, currentStop: 88, price: 116, filledBar: FILLED_BAR,
         bars: {LTF: supplyDemand(100).concat(TRAIL_VIOLATED)},
         // Row 8 closes at 109, above the supply distal line 103: the supply is violated. Row 9 is a drop, rows 10-11
         // a base (bodies 104 to 106, wicks 104 to 107.5) and row 12 a rally: a new demand zone. Its distal is the
@@ -208,6 +211,7 @@ module.exports = [
     {
         rule: 'trail.technical.no_move_without_violation', name: 'no close beyond the supply: the stop stays',
         kind: 'trail', params: TRAIL_PARAMS, bracket: TRAIL_LONG, currentStop: 88, price: 101.5,
+        filledBar: FILLED_BAR,
         bars: {LTF: supplyDemand(100).concat(TRAIL_NOT_VIOLATED)},
         // Row 8 closes at 102.5, inside the supply zone (100 to 103) and not beyond it, and no later close is beyond
         // it (the last close is 101.5), so the supply is never violated. A new demand zone forms at rows 10-11, but the
@@ -217,7 +221,7 @@ module.exports = [
     {
         rule: 'trail.technical.short_mirror',
         name: 'short side: a close below the demand moves the stop above the new supply',
-        kind: 'trail', params: TRAIL_PARAMS, currentStop: 112, price: 84,
+        kind: 'trail', params: TRAIL_PARAMS, currentStop: 112, price: 84, filledBar: FILLED_BAR,
         bracket: {direction: 'sell', stop: 112, entry: 108, target: 100},
         bars: {LTF: mirror(supplyDemand(100).concat(TRAIL_VIOLATED), 200)},
         // Mirror of the long case about 200 (price p becomes 200 - p): the new supply distal is 200 - 104 = 96.

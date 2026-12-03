@@ -80,14 +80,16 @@ function scoreProfitZone(htfReward, htfRisk, p = DEFAULT_PARAMS) {
 
 /**
  * The four scores for one zone.
- * @param {{touchCount: number, legs: (Array<Object>|false), zoneLength: number, htfReward: number,
- *          htfRisk: number}} input
+ * @param {{touchCount: number, freshnessScore: (number|null|undefined), legs: (Array<Object>|false),
+ *          zoneLength: number, htfReward: number, htfRisk: number}} input - `freshnessScore` is the score from the
+ *          spec freshness rules (src/engine/freshness.js, T20); without it the legacy touch count is scored
  * @param {Object} [p] - parameters
  * @returns {{freshness: number, strength: number, time: number, profitZone: number}}
  */
 function getOddEnhancers(input, p = DEFAULT_PARAMS) {
     return {
-        freshness: scoreFreshness(input.touchCount, p),
+        freshness: Number.isFinite(input.freshnessScore) ? input.freshnessScore :
+            scoreFreshness(input.touchCount, p),
         strength: scoreStrength(input.legs, p),
         time: scoreTime(input.zoneLength, p),
         profitZone: scoreProfitZone(input.htfReward, input.htfRisk, p)

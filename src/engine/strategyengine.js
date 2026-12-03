@@ -18,7 +18,9 @@ const trend = require('./trend');
 const oddsEnhancers = require('./oddsenhancers');
 const matrix = require('./matrix');
 const tradePlan = require('./tradeplan');
-const {createParams, assertContextRules, assertZoneDetection} = require('./params');
+const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules} = require('./params');
+const exits = require('./exits');
+const candles = require('./candles');
 const tlUtils = require('../utils');
 const barseries = require('./barseries');
 
@@ -55,6 +57,67 @@ function getZoneTouchCount(zone, barMap, now) {
 }
 
 /**
+ * Bars of a bar map that have closed by `now` (a bar opened at t closes at t plus the timeframe), oldest first.
+ * Same result as `TradingLogic.getClosedBars`.
+ * @param {Map<number, Object>} barMap
+ * @param {*} timeframe - minutes or a resolution string
+ * @param {number} now
+ * @returns {Array<Object>}
+ */
+function closedBars(barMap, timeframe, now) {
+    if (!barMap || barMap.size === 0) {
+        return [];
+    }
+    let length = tlUtils.getTimeFrameInMinutes(timeframe) * 60 * 1000;
+    return Array.from(getBarsMapped(barMap, 0, now, now).values()).filter((bar) => bar.time + length <= now)
+        .sort((a, b) => a.time - b.time);
+}
+
+/**
+ * The bars at or after `from` and up to `now`, oldest first, as an array. A BarSeries answers with binary searches;
+ * any other Map is sorted by time. An empty map gives an empty array.
+ * @param {Map<number, Object>} barMap
+ * @param {number} from
+ * @param {number} now
+ * @returns {Array<Object>}
+ */
+function getBarsFrom(barMap, from, now) {
+    if (barMap.size === 0) {
+        return [];
+    }
+    if (barMap instanceof barseries.BarSeries && barMap.isRegular()) {
+        return Array.from(barMap.range(from, now, now).values()).filter((bar) => bar.time >= from);
+    }
+    let bars = [];
+    for (const bar of barMap.values()) {
+        if (bar.time >= from && bar.time <= now) {
+            bars.push(bar);
+        }
+    }
+    return bars.sort((a, b) => a.time - b.time);
+}
+
+/**
+ * Freshness of a zone under `p.freshnessRules`: `{count, fresh, score}` (src/engine/freshness.js). `spec` advances
+ * the zone's visit counter in `trackers` over the bars it has not seen; `legacy` is the touch count before T20
+ * (`getZoneTouchCount`, so a BarSeries still extends its cached count), with no score (the odds enhancers score the
+ * touch count).
+ * @param {Array<Object>} zone
+ * @param {Map<number, Object>} barMap
+ * @param {number} now
+ * @param {Object} p - parameters
+ * @param {Map<number, Object>} [trackers]
+ * @returns {{count: number, fresh: boolean, score: (number|null)}}
+ */
+function assessFreshness(zone, barMap, now, p, trackers) {
+    if (p.freshnessRules === 'legacy') {
+        let count = getZoneTouchCount(zone, barMap, now);
+        return {count: count, fresh: freshness.legacyIsFresh(count, p.freshMaxTouches), score: null};
+    }
+    return freshness.assess(zone, (from) => getBarsFrom(barMap, from, now), p, trackers);
+}
+
+/**
  * Bars as a Map keyed by time. A Map is returned as is; an array of bars is keyed by each bar's `time`.
  * @param {Map<number, Object>|Array<Object>} bars
  * @returns {Map<number, Object>}
@@ -79,6 +142,8 @@ class StrategyEngine {
         this.isBacktest = !!(options && options.backtest === true);
         assertContextRules(this.params, this.isBacktest);
         assertZoneDetection(this.params, this.isBacktest);
+        exits.assertExitRules(this.params, this.isBacktest);
+        assertFreshnessRules(this.params, this.isBacktest);
     }
 
     /**
@@ -92,13 +157,18 @@ class StrategyEngine {
      * @param {{buylimit: string, selllimit: string, buystopmarket: string, sellstopmarket: string}}
      *        snapshot.orderTypes - order-type strings for the bracket orders
      * @param {{HTF: Map, ITF: Map, LTF: Map}} [snapshot.baseMaps] - bases found so far; new bases are merged in
+     * @param {{HTF: Map, ITF: Map, LTF: Map}} [snapshot.freshnessStates] - the visit counters a previous call
+     *        returned (spec freshness, T20). Passing them back makes each call count only the new bars; without
+     *        them every call counts from scratch. The answer is the same either way.
      * @param {number} [snapshot.htfReward] - kept when the curve cannot be placed (default: params)
      * @param {number} [snapshot.htfRisk] - kept when the curve cannot be placed (default: params)
      * @param {string} [snapshot.trend] - previous trend key, kept when too few pivots are found under
      *        `contextRules: 'legacy'` (default unknown). Under 'spec' too few pivots name the trend Unknown.
      * @param {Object} [snapshot.params] - parameter overrides for this call only
-     * @returns {{baseMaps: Object, zones: Object, curve: string, trend: string, htfReward: number,
-     *          htfRisk: number, intents: Array<Object>}}
+     * @param {number} [snapshot.tickSize] - tick size of the order instrument for the stop buffer and plan targets
+     *        (T23; default: `params.minTickSize`)
+     * @returns {{baseMaps: Object, freshnessStates: Object, zones: Object, curve: string, trend: string,
+     *          htfReward: number, htfRisk: number, intents: Array<Object>}}
      * @throws {Error} Under `contextRules: 'legacy'` only: "Trend is not known" when the ITF has too few pivots and
      *         no previous trend is given, and "Curve is not known", as TradingLogic.determineTrades does. Under
      *         'spec' an unknown curve or trend means no intents.
@@ -107,9 +177,12 @@ class StrategyEngine {
         let p = snapshot.params ? Object.assign({}, this.params, snapshot.params) : this.params;
         assertContextRules(p, this.isBacktest);
         assertZoneDetection(p, this.isBacktest);
+        exits.assertExitRules(p, this.isBacktest);
+        assertFreshnessRules(p, this.isBacktest);
         let now = snapshot.now;
         let result = {
             baseMaps: {},
+            freshnessStates: {},
             zones: {},
             curve: curve.CURVE.UNKNOWN,
             trend: snapshot.trend || trend.TREND.UNKNOWN,
@@ -126,8 +199,9 @@ class StrategyEngine {
             result.baseMaps[role] = this.updateBases(barMap, previous, now, p);
 
             let bases = Array.from(result.baseMaps[role].values());
+            let trackers = this.trackersFor(snapshot, result, role, result.baseMaps[role]);
             result.zones[role] = zones.classifyZones(bases, snapshot.prices[role],
-                (base) => freshness.isFresh(this.touchCount(base, barMap, now), p.freshMaxTouches));
+                (base) => assessFreshness(base, barMap, now, p, trackers).fresh);
 
             if (role === 'HTF') {
                 this.placeCurve(result, p, snapshot.prices.HTF, barMap, now);
@@ -171,10 +245,24 @@ class StrategyEngine {
             p.excitingBodyFraction);
     }
 
-    /** @private */
-    touchCount(zone, barMap, now) {
-        return getZoneTouchCount(zone, barMap, now);
+    /**
+     * The visit counters of one role: the ones passed in, kept for the zones that still exist, else new. Stored in
+     * `result.freshnessStates` for the caller to pass back. @private
+     */
+    trackersFor(snapshot, result, role, baseMap) {
+        let given = snapshot.freshnessStates && snapshot.freshnessStates[role];
+        let trackers = new Map();
+        if (given) {
+            for (const [key, tracker] of given) {
+                if (baseMap.has(key)) {
+                    trackers.set(key, tracker);
+                }
+            }
+        }
+        result.freshnessStates[role] = trackers;
+        return trackers;
     }
+
 
     /** @private */
     placeCurve(result, p, price, barMap, now) {
@@ -211,7 +299,9 @@ class StrategyEngine {
             let rr = tradePlan.getBORRratio(bo);
             let score = oddsEnhancers.getTotalScore(bo.oddsEnhancer);
             let reason = null;
-            if (!(rr >= p.minRewardRiskRatio)) {
+            // Spec exit rules (T23): the room to the opposing zone, Plan #2 exempt from the 3:1 minimum
+            let rrPass = p.exitRules === 'spec' ? exits.rewardRiskCheck(bo, p).pass : rr >= p.minRewardRiskRatio;
+            if (!rrPass) {
                 reason = 'RR was too low';
             } else if (!(score >= p.minOddsEnhancerScore)) {
                 reason = 'Score was too low';
@@ -249,8 +339,10 @@ class StrategyEngine {
         // Scored on the opposing zone (KNOWN DEFECT, fixed by T21)
         let barMap = barMaps[role];
         let lastTime = opposing[opposing.length - 1].time;
+        let fresh = assessFreshness(opposing, barMap, snapshot.now, p, result.freshnessStates[role]);
         let enhancers = oddsEnhancers.getOddEnhancers({
-            touchCount: this.touchCount(opposing, barMap, snapshot.now),
+            touchCount: fresh.count,
+            freshnessScore: fresh.score,
             legs: oddsEnhancers.getLegsOut(Array.from(getBarsMapped(barMap, lastTime, snapshot.now,
                 snapshot.now).values()), p.excitingBodyFraction),
             zoneLength: opposing.length,
@@ -258,13 +350,27 @@ class StrategyEngine {
             htfRisk: result.htfRisk
         }, p);
         let blank = tradePlan.getBracketOrderBlank(snapshot.orderTypes, p.contractMultiple);
-        return tradePlan.buildTradeOrder(entryAndStop, opposing, price, enhancers, blank, 'pending');
+        let order = tradePlan.buildTradeOrder(entryAndStop, opposing, price, enhancers, blank, 'pending');
+        if (order && p.exitRules === 'spec') {
+            // Entry mode, stop buffer and exit plan (T23), as TradingLogic.getTradeOrder applies them
+            let closed = closedBars(barMap, snapshot.timeframes[role], snapshot.now);
+            let baseEnd = zone[zone.length - 1].time;
+            let applied = exits.applySpecPlan(order.bracketOrder, p, {
+                tick: snapshot.tickSize > 0 ? snapshot.tickSize : p.minTickSize,
+                atr: candles.getAtr(closed, p.atrPeriod, p.atrSmoothing),
+                barsAfterLegOut: closed.filter((bar) => bar.time > baseEnd).slice(1),
+                orderTypes: snapshot.orderTypes
+            });
+            order = applied ? order : false;
+        }
+        return order;
     }
 }
 
 StrategyEngine.ROLES = ROLES;
 StrategyEngine.getBarsMapped = getBarsMapped;
 StrategyEngine.getZoneTouchCount = getZoneTouchCount;
+StrategyEngine.assessFreshness = assessFreshness;
 StrategyEngine.toBarMap = toBarMap;
 
 module.exports = StrategyEngine;

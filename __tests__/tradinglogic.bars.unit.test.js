@@ -179,8 +179,9 @@ describe('addSubscribedBarToMap', () => {
         reference.tl.assessTimeFrame(LTF);
         const zone = live.tl.getBasesTimeFrame(LTF)[0];
         expect(live.tl.getZoneTouchCount(zone, LTF)).toBe(reference.tl.getZoneTouchCount(zone, LTF));
-        // bar 7 enters the zone, bar 8 leaves it, bar 9 and later are further below
-        expect(live.tl.getZoneTouchCount(zone, LTF)).toBe(3);
+        // bar 7 enters the zone and bar 8 leaves it: one visit (T20; the legacy count was 3). Bar 9 and later are
+        // further below
+        expect(live.tl.getZoneTouchCount(zone, LTF)).toBe(1);
         expect(live.tl.isFreshZone(zone, LTF)).toBe(false);
         expect(live.tl.zoneMap.get(LTF)).toEqual(reference.tl.zoneMap.get(LTF));
         expect(keyIndexes(live.tl.barMap.get(LTF))).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);

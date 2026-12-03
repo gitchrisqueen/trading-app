@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const {main, parseArgs, normaliseConfig, runFromConfig, parseTime} = require('../scripts/backtest/run');
 const {CSV_HEADER} = require('../src/backtest/barstore');
 const {scenario, warmupSentinel, TIMEFRAMES} = require('./fixtures/backtest-scenario');
+const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
@@ -59,7 +60,7 @@ function config(extra = {}) {
         startingEquityBTC: 1,
         // The scenario was built under the pre-T22 context rules (a sell bracket follows the exit)
         contextRules: 'legacy',
-    }, extra);
+    }, ZONE_LINE_EXITS, extra);
 }
 
 describe('config', () => {
@@ -69,8 +70,23 @@ describe('config', () => {
             instrument: 'BTC-PERPETUAL', venue: 'deribit', data: {manifest: 'm.json'},
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
-            contextRules: 'spec', zoneDetection: 'spec', sizingMode: 'spec', marketSetup: 'spec',
+            contextRules: 'spec', zoneDetection: 'spec', freshnessRules: 'spec', sizingMode: 'spec',
+            marketSetup: 'spec',
+            // T23 entry and exit defaults
+            exitRules: 'spec', exitPlan: 'plan1', trailMode: 'off', entryMode: 'limit', stopBufferTicks: 2,
+            stopBufferAtr: 0.1,
         });
+    });
+
+    test('the exit keys (T23) accept the engine values, including legacy, and refuse anything else', () => {
+        const base = {data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01'};
+        const c = normaliseConfig(Object.assign({exitRules: 'legacy', exitPlan: 'plan2', trailMode: 'technical',
+            entryMode: 'confirmation', stopBufferTicks: 0, stopBufferAtr: 0}, base));
+        expect([c.exitRules, c.exitPlan, c.trailMode, c.entryMode, c.stopBufferTicks, c.stopBufferAtr]).toEqual(
+            ['legacy', 'plan2', 'technical', 'confirmation', 0, 0]);
+        expect(() => normaliseConfig(Object.assign({exitRules: 'old'}, base))).toThrow(/Config exitRules/);
+        expect(() => normaliseConfig(Object.assign({exitPlan: 'plan3'}, base))).toThrow(/Config exitPlan/);
+        expect(() => normaliseConfig(Object.assign({stopBufferTicks: -1}, base))).toThrow(/stopBufferTicks/);
     });
 
     test('marketSetup accepts spec and legacy; legacy Daily is 1D / 180 / 60; weekly is refused with a reason', () => {
@@ -111,6 +127,12 @@ describe('config', () => {
     test('zoneDetection (T19) accepts legacy and is recorded in the config', () => {
         const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
         expect(normaliseConfig(Object.assign({zoneDetection: 'legacy'}, base)).zoneDetection).toBe('legacy');
+    });
+
+    test('freshnessRules (T20) accepts spec and legacy, refuses anything else, and is recorded in the config', () => {
+        const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({freshnessRules: 'legacy'}, base)).freshnessRules).toBe('legacy');
+        expect(() => normaliseConfig(Object.assign({freshnessRules: 'old'}, base))).toThrow(/freshnessRules/);
     });
 
     test('times accept epoch ms', () => {

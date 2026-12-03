@@ -49,11 +49,14 @@ and timeframes (see the `marketSetup` row below).
    | `marketSetup` | `spec` | `spec` (the instrument above for zones and orders, the preset above) or `legacy` (the setup before T25, for an A/B comparison: the Daily preset becomes `1D` / 180 / 60; only a backtest may run it). Recorded in the run's config and its hash |
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
+   | `freshnessRules` | `spec` | `spec` (freshness as visits to the zone, spec section 5) or `legacy` (the count before T20, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `sizingMode` | `spec` | `spec` (size from the stop distance, `riskPct` of the realised balance) or `legacy` (the sizing before T18, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `family` | required | Names the strategy variant for the trial ledger (`docs/eval-trials.md`). A label, not an engine setting: it is not in the normalised config or its hash |
    | `purpose` | empty | Free text for the trial ledger: why this run was made |
    | `contextRules` | `spec` | `spec` (curve, trend and decision table as the spec gives them) or `legacy` (the rules before T22, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
    | `zoneDetection` | `spec` | `spec` (zone detection per the diagrams) or `legacy` (the detection before T19, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
+   | `exitRules` | `spec` | `spec` (exit plans, stop buffer, entry modes and missed-entry rule of T23) or `legacy` (the entries and exits before T23, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
+   | `exitPlan`, `trailMode`, `entryMode`, `stopBufferTicks`, `stopBufferAtr` | `plan1`, `off`, `limit`, 2, 0.1 | The T23 parameters of the same names (see [architecture.md](architecture.md), Entries and exits). Recorded in the run's config and its hash |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -93,7 +96,7 @@ of any hash.
 
 The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true,
 params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'`, `zoneDetection: 'legacy'`,
-`sizingMode: 'legacy'` and `marketSetup: 'legacy'` run; a live engine refuses all four). The runner fills in the
+`sizingMode: 'legacy'`, `marketSetup: 'legacy'` and `exitRules: 'legacy'` run; a live engine refuses all five). The runner fills in the
 engine's `instrument` (the connector's) and `timeframePreset` (the run's timeframes) parameters, so a backtest and
 a live run read the same ones. Going back to the pre-T18 sizing in a live run means reverting the T18 PR. To
 compare the two sizings,

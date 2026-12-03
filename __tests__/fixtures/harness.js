@@ -25,6 +25,13 @@ const LEGACY_RULES = Object.freeze({backtest: true, params: Object.freeze({conte
 const LEGACY_ZONES = Object.freeze({backtest: true, params: Object.freeze({zoneDetection: 'legacy'})});
 
 /**
+ * Spec exit parameters that keep a bracket on the zone lines (T23): target at the opposing zone, no stop buffer. For
+ * tests of zone, trade-selection and backtest machinery written before T23, so their prices keep their meaning. The
+ * T23 rules themselves are tested in engine.exits.unit.test.js.
+ */
+const ZONE_LINE_EXITS = Object.freeze({exitPlan: 'zone_target', stopBufferTicks: 0, stopBufferAtr: 0});
+
+/**
  * Build a TradingLogic on the fake connector.
  * @param {Object} [options]
  * @param {Object} [options.bars]       timeframe -> array of bars, loaded into barMap
@@ -50,4 +57,5 @@ function makeLogic(options = {}) {
     return {tl, connector};
 }
 
-module.exports = {HTF, ITF, LTF, INSTRUMENT, LEGACY_RULES, LEGACY_ZONES, useFixedClock, makeLogic};
+module.exports = {HTF, ITF, LTF, INSTRUMENT, LEGACY_RULES, LEGACY_ZONES, ZONE_LINE_EXITS, useFixedClock,
+    makeLogic};

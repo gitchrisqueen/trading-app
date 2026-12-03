@@ -9,7 +9,8 @@
 // boundary is Equilibrium. With no fresh supply or no fresh demand the curve is unknown.
 // The last bar of each series closes at the price of the fixture (the spec reads the last closed bar).
 // Since T19 a close beyond a zone's distal line, or more than half the zone height into it, removes the zone
-// (spec section 5.1), so the fixtures that put price outside the range close inside the zone, at most half deep.
+// (spec section 5.1). Since T20 a bar that reaches into a zone is a visit, so the zone is not fresh (section 5). The
+// fixtures that put price outside the range therefore gap over a zone, on the legacy zones.
 // Rows are [open, high, low, close].
 
 const {mirror} = require('./bars');
@@ -99,19 +100,21 @@ module.exports = [
     {
         rule: 'curve.outside.above_supply_proximal', name: 'price above the supply proximal line is High',
         kind: 'curve',
-        bars: {HTF: TWO_ZONES.concat([[113, 123.5, 112.5, 123]])}, price: 123,
-        // The last bar rallies into the supply zone (122 to 126) and closes at 123: 1 point deep of a height of
-        // 4, so the supply stays valid (spec 5.1) and fresh. 123 is above the supply proximal line 122: High
-        // (spec section 6). Before T19 this fixture closed above the whole zone (131); that close now removes it
+        // zone_detection legacy (T19, T20): under the spec detection a close beyond a zone's distal line removes the
+        // zone (5.1), and a close inside it is a visit, which makes it not fresh (5). A fresh zone price is above can
+        // only be one price gapped over, and the spec detection removes that one, so this runs on the legacy zones
+        bars: {HTF: TWO_ZONES.concat([[128, 132, 127.5, 131]])}, price: 131, params: {zone_detection: 'legacy'},
+        // The last bar gaps up over the supply (bodies 122 to 123): its low 127.5 is above the zone, so no visit and
+        // the supply stays fresh. 131 is above the supply proximal line 122: High (spec section 6)
         expected: {curve: 'High'}
     },
     {
         rule: 'curve.outside.below_demand_proximal', name: 'price below the demand proximal line is Low',
         kind: 'curve',
-        bars: {HTF: TWO_ZONES.concat([[113, 113.5, 90.5, 91]])}, price: 91,
-        // The last bar drops into the demand zone (88 to 92) and closes at 91: 1 point deep of a height of 4, so
-        // the demand stays valid (spec 5.1) and fresh. 91 is below the demand proximal line 92: Low (spec section
-        // 6). Before T19 this fixture closed below the whole zone (78); that close now removes it
+        // zone_detection legacy, as in the supply case above
+        bars: {HTF: TWO_ZONES.concat([[90, 90.5, 77.5, 78]])}, price: 78, params: {zone_detection: 'legacy'},
+        // The last bar gaps down under the demand (bodies 91 to 92): its high 90.5 is below the zone, so no visit and
+        // the demand stays fresh. 78 is below the demand proximal line 92: Low (spec section 6)
         expected: {curve: 'Low'}
     },
     {

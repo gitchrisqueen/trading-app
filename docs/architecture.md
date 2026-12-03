@@ -16,7 +16,7 @@ src/app.js
   └─ TradingLogic (src/tradinglogic.js)          orchestrator: same constructor, method names and events
        ├─ params        (src/engine/params.js)   one parameters object: tl.params
        ├─ rule modules  (src/engine/*.js)         pure functions, no I/O, no `this`
-       │    candles · zones · freshness · curve · trend · oddsenhancers · matrix · tradeplan · sizing
+       │    candles · zones · freshness · curve · trend · oddsenhancers · matrix · tradeplan · sizing · exits
        ├─ TradeManager  (src/engine/trademanager.js)   order side, owns the order state
        │    └─ Broker   (src/interfaces/iBroker.js)    orders, position, account
        └─ data connector (src/interfaces/iDataConnector.js)   bars, prices, subscriptions
@@ -31,7 +31,7 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `market.js` | The market setup (T25): the instrument, the timeframe presets (`daily`, `hourly`, `weekly`, `monthly`, or a custom triple), the history window per preset, and the start-up checks that refuse an unknown instrument, a preset whose bars cannot be supplied, and `marketSetup: 'legacy'` outside a backtest | parameters, the connector's instrument list | `{HTF, ITF, LTF}`, days of history, or an error |
 | `candles.js` | Bar body and range, boring and exciting bars, base extremes, zone time, true range and ATR | a bar, a base or bars | numbers, booleans |
 | `zones.js` | Zone detection (spec and legacy), zone type, proximal and distal lines, invalidation, the bar-eviction rule, zone maps, latest and opposing zone | bars, zones, current price, parameters | zones, zone maps, invalidated zones |
-| `freshness.js` | Touch count (whole range, or a counter fed one bar at a time), fresh test | a zone, the bars after it | a count, a boolean |
+| `freshness.js` | Visit count (spec) with an incremental per-zone counter, fresh test, freshness score; the pre-T20 count (whole range, or a counter fed one bar at a time) as `legacyGetZoneTouchCount` | a zone, the bars, a counter kept per zone | `{count, fresh, score}` |
 | `barseries.js` | `BarSeries`: the bar map of one timeframe, a Map kept in time order, with binary-search range reads and per-zone touch counts that are extended, not recounted (issue #123) | bars | the same ranges and counts as the old copy-and-sort code |
 | `curve.js` | Nearest fresh supply and demand, curve placement, HTF reward and risk; the pre-T22 curve as `placeOnCurveLegacy` | HTF zone maps, HTF bars, price | `{placement, htfReward, htfRisk}` |
 | `trend.js` | Pivots, trend; the pre-T22 trend as `determineTrendLegacy` | ITF bars, parameters | `{trend, HL, HH, LL, LH}` |
@@ -39,8 +39,9 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `matrix.js` | The 18-cell decision table of image5 as data (`DECISION_TABLE`); the pre-T22 table as `lookupLegacy` | curve key, trend key | list of `{zone, timeframe}` cells; empty means Wait |
 | `tradeplan.js` | Entry, stop and target; bracket order object (refused when the stop or target is on the wrong side of the entry); uid and label; reward-to-risk | zones, price, odds enhancers, order types | bracket orders, numbers, strings |
 | `sizing.js` | `positionSize` (size from the stop distance, tick form and inverse form, round down, leverage check), config checks, the instrument-spec view, and the legacy sizing kept for backtests | entry, stop, equity, instrument spec, parameters | `{size, reason, ...}`, numbers |
+| `exits.js` | Entries and exits (T23): stop buffer, limit and confirmation entries, the exit plans and their targets, the reward-to-risk filter per plan, the stop moves (breakeven, technical trail), the missed-entry rule, the parameter checks | a bracket, prices, bars, zone lines, parameters | prices, `{stop, reason}` or null, booleans |
 | `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
-| `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, trail stops, broken-bracket clean-up | a Broker and its host (TradingLogic) | orders on the broker |
+| `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, stop moves (spec and legacy), broken-bracket clean-up | a Broker and its host (TradingLogic) | orders on the broker |
 
 ## Data that flows between modules
 
@@ -59,7 +60,8 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 4. **Trade intents.** On the LTF, `determineTrades` asks `matrix.lookupFor` which zones to trade (nothing for an
    unknown curve or trend), builds each trade
    with `tradeplan` (entry and stop from the zone, target from the opposing zone, scores from `oddsenhancers`),
-   filters on reward-to-risk and score, and queues the bracket on the TradeManager.
+   applies the entry mode, stop buffer and exit plan with `exits.applySpecPlan` (T23, under `exitRules: 'spec'`),
+   filters on reward-to-risk (`exits.rewardRiskCheck`) and score, and queues the bracket on the TradeManager.
 5. **Orders out.** The TradeManager places queued brackets when price is ready, sized through the host's
    `getBracketTradeSize` (which calls `sizing.positionSize`; size 0 means the trade is skipped and the reason is
    logged). It places the entry first and
@@ -69,7 +71,8 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
    times. Once a bracket finishes (a leg filled, the entry was cancelled or missed, or it was flattened), the
    TradeManager remembers its uid and never queues or places that uid again in the same process; the first refused
    repeat prints one `console.warn` line. The set holds the `finishedUidsLimit` most recent uids. The zone and
-   freshness tasks T19 and T20 will define when a zone may be traded again and replace this rule. Independently,
+   a later task (not T19 or T20, which did not define it) will define when a zone may be traded again and replace
+   this rule. Independently,
    every entry fill ends with reduce_only legs placed for the filled amount or the position closed at market: a
    fill for a finished uid, for a bracket being cleaned up or flattened, or for an untracked uid that no bracket
    can own is closed at once, and a fill whose arming throws is closed by `flattenIfNotArmed`.
@@ -114,10 +117,10 @@ split, while `__tests__/engine.strategyengine.unit.test.js` only checks that Str
 |---|---|---|
 | T18 | `sizing.js`, `tradeplan.js` (`getBORRratio`) | Size from stop distance, round down, no leverage multiplier, raw R:R |
 | T19 | `zones.js`, `candles.js` | Zone detection per the diagrams, wick distal, zone type fixed at detection |
-| T20 | `freshness.js` | Freshness per spec section 5 |
+| T20 (landed) | `freshness.js` | Freshness per spec section 5: visits, incremental counter; the old count stays as `freshnessRules: 'legacy'` |
 | T21 | `oddsenhancers.js` | Scores on the entry zone, ATR strength, profit zone per trade |
 | T22 (landed) | `curve.js`, `trend.js`, `matrix.js` | Nearest fresh zones, price outside the range, sideways tolerance, the spec's table; the old rules stay as `contextRules: 'legacy'` |
-| T23 | `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter |
+| T23 (landed) | `exits.js`, `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter; the old rules stay as `exitRules: 'legacy'` |
 | T24 | `trademanager.js` (risk limits) | Daily loss limit, max open positions, kill switch, live-trading gate |
 | T25 (landed) | `market.js`, `params.js` (`instrument`, `timeframePreset`, `marketSetup`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets; the old map and the Daily / 180 / 60 set stay as `marketSetup: 'legacy'` |
 
@@ -141,7 +144,8 @@ in `src/engine/params.js`).
 | `proximalMode` | `base_body` | zones (T19): the highest base body (demand) or lowest base body (supply), image1. The only value |
 | `invalidateDepth` | 0.5 | zones (T19): a close more than this share of the zone height into the zone removes it, as does any close beyond the distal line. Research default, untested (spec section 5.1) |
 | `invalidatedZoneHistory` | 50 | zones (T19): removed zones kept per timeframe for the log. Not a strategy value |
-| `freshMaxTouches` | 1 | freshness: a zone is fresh at or below this touch count |
+| `freshnessRules`, `freshnessTouch`, `freshMaxVisits` | `spec`, `wick`, 0 | freshness (T20), see the Freshness section below |
+| `freshMaxTouches` | 1 | freshness, `legacy` rules only: a zone is fresh at or below this touch count |
 | `curveDivisions` | 3 | curve: the supply-to-demand range is split into thirds |
 | `initialHtfReward`, `initialHtfRisk` | 1, 11 | curve: reward and risk before the first curve |
 | `pivotCount` | 2 | trend: pivot highs and lows needed |
@@ -172,8 +176,9 @@ in `src/engine/params.js`).
 | `leverageDefaultMin`, `leverageDefaultMax` | 1, 100 | legacy sizing: defaults of `getLeverage()` |
 | `riskMultiplierDefaultOeScore` | 5 | legacy sizing: default score of `getRiskMultiplier()` |
 | `queuedEntryReadyFraction` | 1/3 | trade manager: a queued limit entry goes out within this share of the reward |
-| `missedEntryCancelFraction` | 2/3 | trade manager: an open entry is cancelled past this share of the reward |
-| `trailStepR` | 1 | trade manager: trail stop step in multiples of the bracket's risk |
+| `missedEntryCancelFraction` | 2/3 | trade manager, `exitRules: 'legacy'` only: an open entry is cancelled past this share of the reward, either way |
+| `trailStepR` | 1 | trade manager, `exitRules: 'legacy'` only: trail stop step in multiples of the bracket's risk |
+| Entries and exits | see below | T23 |
 | `bracketReleaseGraceMs` | 15000 | trade manager: wait before freeing a flat bracket |
 | `finishedUidsLimit` | 200 | trade manager: finished bracket uids remembered and never queued again (#121) |
 | `uidMaxLength`, `uidSuffixReserve` | 64, 7 | trade plan: the uid length warning |
@@ -328,5 +333,160 @@ for a long stretch is not by itself a fault: when the HTF holds no fresh supply 
 below it, the curve is Unknown and the decision table says Wait (the two-week replay on the T19 pull request,
 2025-09-01 to 2025-09-15, placed no order for this reason).
 
+### Freshness (T20)
+
+`freshnessRules` changes how the live engine judges whether a zone has been used up. The bot is not deployed.
+Source: image29 only ("Fresh Level" is a level price has not returned to; score 3 / 1.5 / 0 for no return, a 1st
+retracement, a 2nd or later one). Everything else below is a research default, untested.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `freshnessRules` | `spec` | `spec`: count visits to the zone (`src/engine/freshness.js`). `legacy`: exactly the count before T20 (crossings of the zone's wick range; a wick that pokes in and leaves is missed, and a zone with one crossing, its own leg-out, was still fresh), for backtest comparison only. `TradingLogic` and `StrategyEngine` refuse it unless built with `backtest: true`, and `init` checks again (a config file selects it with `"freshnessRules": "legacy"`) |
+| `freshnessTouch` | `wick` | a bar overlaps the zone by its whole high-to-low range (`wick`, research default, untested: image29 draws retracements at the zone line and gives no wick or body rule) or only by its open-to-close body (`body`) |
+| `freshMaxVisits` | 0 | a zone is fresh while its visits are at most this many. 0 follows spec section 12 item 9 (a zone scored 1.5 is not fresh; research default) |
+
+The rules, as `freshness.js` implements them:
+
+- **Where counting starts.** After the leg-out ends (`legOutEndTime` on a spec zone), not after the base. A plain base
+  (found by the legacy zone detection) has no leg-out time: counting starts after its last base bar and skips the
+  exciting bars that follow at once.
+- **What a visit is.** A run of consecutive bars that overlap the zone between its proximal and distal lines (a plain
+  base: between its lowest and highest candle body, where the legacy detection draws its lines). A line touched exactly
+  counts. A bar that spans the zone counts. Price must leave the zone completely (a bar with no overlap) before a new
+  visit can start. A gap over the zone is not a visit.
+- **Score.** 0 visits 3, 1 visit 1.5, 2 or more 0.
+- **One definition of fresh.** `isFreshVisits(visits, freshMaxVisits)`. `classifyZones` fills `freshsupply` and
+  `freshdemand` from it, and the curve reads those maps, so the curve and the score cannot disagree. Trade selection
+  does not need a fresh entry zone: it takes the latest zone of the cell and the freshness enhancer scores it (a
+  1.5 or 0 zone can still trade if the minimum score allows it). Open spec question: spec section 9 says the profit
+  zone reads the opposing fresh zone, but the engine picks the opposing zone without a freshness test. That belongs to
+  T21 (profit zone per trade) and is not changed here.
+- **A visit in progress counts.** The bar in progress at the newest bar is examined each time it changes, so a zone
+  that price is inside is not fresh. The one place this reaches the curve is price inside an HTF zone: spec section 6
+  used to say a price inside a fresh zone is High or Low, which cannot happen now (inside means visited). Price above
+  a supply proximal line or below a demand proximal line is still reachable by a gap over the zone.
+- **The visit that fills an entry is the retracement being traded.** A bracket takes its odds-enhancer scores when it
+  is queued, and the queue is never re-scored, so the bracket keeps the freshness it was queued with (3 for an
+  untouched zone) when its own limit order is touched. After that visit the zone has 1 visit: it is no longer fresh
+  and a new signal on it scores 1.5. A zone first evaluated when price is already inside it scores 1.5, the
+  conservative reading.
+- **Incremental count.** `TradingLogic.freshnessTrackers` keeps one counter per timeframe and zone key: the visit
+  count, whether a visit is open and the last bar examined (with the state before it, so the bar in progress can be
+  examined again). A new bar advances the counter; old bars are not scanned again. The counter is rebuilt when the
+  zone's lines, its leg-out end or `freshnessTouch` change. `StrategyEngine.evaluate` does the same through
+  `snapshot.freshnessStates` (returned in its result). Bars are sorted once per assessment, not once per zone.
+  A test checks incremental counting against a full recount on 300 random series.
+- **Do the old bars still have to be kept for freshness?** No: with a counter, freshness reads only the bars after the
+  last one it examined. The engine still keeps every bar from the first leg-in bar of its oldest zone
+  (`zones.getOldestRetainedTime`), and that is not for freshness: `getLegsOut` (the strength enhancer) and the curve's
+  `legOutDirection` read a zone's leg-out from the bar map, and the zone scan restarts from the newest zone's leg-in.
+  So issue #134 is not closed by this change. It can be closed by engineering alone, with no zone-expiry rule: store
+  what those readers need on the zone when it is detected (its leg-out bars or their summary), and keep only the
+  window the zone scan and the trend need. That belongs to the bar-storage work.
+
+**Real-data replay, `legacy` against `spec` freshness.** Measured on 2026-12-03, not reproduced by CI. BTC-PERPETUAL
+1-minute Deribit candles, daily preset (1D / 60 / 15), replay 2025-03-01 to 2025-06-01 (132,480 bars, all before the
+holdout), everything else at its default (spec zone detection, spec context rules, spec sizing, no funding). One run
+each. To reproduce the brackets, `placeOrder` and fills rows: fetch the data (the warm-up starts 93 days before
+`from`), then run the same config twice, changing only `freshnessRules`:
+
+```bash
+npm run fetch:deribit -- --resolution 1 --from 2024-11-25 --to 2025-06-01 --out data/deribit/BTC-PERPETUAL/1
+# config: {"instrument": "BTC-PERPETUAL", "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+#          "from": "2025-03-01", "to": "2025-06-01", "timeframes": "daily", "startingEquityBTC": 1,
+#          "freshnessRules": "spec"}          (and "legacy")
+npm run backtest -- --config <config file> --run-id <id>
+```
+
+The brackets row is `decisions.json`, `placeOrder` is `requests.json` and fills is `ledger.json` in the run folder.
+The three zone rows and the Curve Unknown row came from a throwaway wrapper that counted zones and curve results at each
+assessment; it is not in the repo, so those rows are not reproducible from the repo. The runs were first made on the T20 branch
+before it was merged with the bar-series change (#136), and repeated at commit 5cc012b (the branch merged with #136 and
+#139): every figure in the table was identical. The synthetic replay under `legacy` freshness is byte-identical to
+master's pinned ledger and request hashes (`backtest.replay-equivalence.unit.test.js`).
+
+| | `legacy` | `spec` |
+|---|---|---|
+| Distinct zones seen: HTF / ITF / LTF | 15 / 315 / 1131 | 15 / 315 / 1131 (detection is the same) |
+| Mean zones held per assessment: HTF / ITF / LTF | 4.19 / 15.96 / 24.65 | 4.19 / 15.96 / 24.65 |
+| Mean zones judged fresh per assessment: HTF / ITF / LTF | 2.60 / 13.87 / 18.58 | 1.37 / 5.24 / 11.49 |
+| Curve Unknown (HTF assessments, one per daily bar) | 63 of 93 (68%) | 77 of 93 (83%) |
+| Brackets queued (`decisions.json`) | 395 | 191 |
+| `placeOrder` requests | 350 | 161 |
+| Fills (ledger) | 214 | 100 |
+| Realised P&L, fees (BTC) | 0.196, 0.171 | 0.114, 0.084 |
+
+Under the spec rules the engine queued about half the brackets and the curve was Unknown on 83% of days, so the
+trade count is lower but not near zero: 100 fills in three months. The legacy count flatters freshness (a zone whose
+only visits are wick touches stays fresh and scores 3), which is where the extra brackets came from. These counts
+say how often the rules fire; they are not evidence of an edge (no baseline, no out-of-sample split, no funding, one
+window). The two runs differ only in `freshnessRules`.
+
+**Rolling back T20.** `freshnessRules: 'legacy'` is for backtest comparison only and does not roll back a live engine.
+To undo the change, `git revert <sha>` the T20 squash commit on `master` (find the sha with
+`git log --oneline --grep '(#141)'`). Run configs and hashes made before T20 will not match new ones,
+because the normalised config gained a `freshnessRules` key. Nothing is deployed, so a revert needs no migration.
+
 `new TradingLogic(connector, debug, {params: {...}})` overrides a default for one engine. Nothing in `src/app.js`
 passes it, so the live engine runs on the defaults above.
+
+### Entries and exits (T23)
+
+T23 changes how the live engine enters and manages a trade. The bot is not deployed. The rules are in
+`src/engine/exits.js` (pure functions); `TradingLogic.getTradeOrder` and `StrategyEngine` apply them when a bracket
+is built, and the TradeManager applies the stop moves and the missed-entry rule on each poll of the open orders.
+A default marked "research default" is a guess the source does not give. It is untested.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `exitRules` | `spec` | `spec`: the rules below. `legacy`: exactly the behaviour before T23 (stop on the distal line, target at the opposing zone, the stop stepped `trailStepR` risk units at a time, the entry cancelled `missedEntryCancelFraction` of the reward away in either direction), kept in `TradeManager.legacyUpdateTrailStops` and `legacyHandleMissedEntries` for backtest comparison only. `TradingLogic` and `StrategyEngine` refuse it unless built with `backtest: true`, and `init` checks again (`exits.assertExitRules`, next to `assertContextRules`). A backtest config selects it with `"exitRules": "legacy"` |
+| `exitPlan` | `plan1` | `plan1`: breakeven at 2R, target 3R. `plan2`: breakeven at 1R, target 2R. `zone_target` (the spec's `opposing_zone`): target at the opposing zone's proximal line, no breakeven (spec section 11.3). Plan #1 is the provisional default (decision D2), untested |
+| `breakevenAtR`, `takeProfitAtR` | null, null | overrides of the plan's levels in R; null keeps the plan's values |
+| `trailMode` | `off` | `technical` turns on the technical trail (image20). Off by default (spec section 11.4) |
+| `entryMode` | `limit` | `limit`: a resting limit at the proximal line plus `entryOffsetTicks`. `confirmation`: a market order on the close of the first LTF bar that closes back across the proximal line after price entered the zone (spec item 22). Research default, untested |
+| `entryOffsetTicks` | 0 | the limit sits this many ticks before the proximal line, toward price (spec item 20). Research default |
+| `stopBufferTicks`, `stopBufferAtr` | 2, 0.1 | the stop sits beyond the distal line by `max(stopBufferTicks x tick, stopBufferAtr x ATR)`, rounded away from the entry to the tick (spec section 11.2, item 19). The ATR is `candles.getAtr` over the closed bars of the zone's timeframe (`atrPeriod`, `atrSmoothing`). Research default, untested |
+| `confirmationMaxSlipR` | 0.25 | a confirmation (market) entry is not sent when price is more than this many R worse than the confirming close, because the size, stop and target were set from that close. Research default, untested |
+| `minStopDistanceTicks` | 2 | a stop is only moved to a price at least this many ticks from the current price, so the exchange accepts it and it does not trigger at once. Research default, untested |
+| `missedEntryFraction` | 1/3 | an unfilled entry is cancelled once price has moved more than this share of the reward from the entry toward the target (spec item 25). Research default, untested |
+
+How they apply:
+
+- **Building the bracket.** The entry, the buffered stop and the plan's target replace the zone lines. Plan targets
+  are rounded toward the entry to the tick. The opposing zone's line is kept on the bracket as `zoneTarget`.
+- **Reward-to-risk filter** (`exits.rewardRiskCheck`). The room is the distance from the entry to the opposing zone
+  over the risk (with the buffer). Plan #1 and the zone target need `minRewardRiskRatio` (3), or the plan's own R
+  target if that is larger. Plan #2 needs only room for its 2R target: the spec's explicit exception (item 21). An
+  opposing zone on the wrong side of the entry is negative room and never passes.
+- **Stop moves** (`TradeManager.specUpdateStops`, once the entry is filled and no entry rests). The R is the label's
+  risk: the stop the trade was planned with. Breakeven is the entry price: the spec states no fee allowance (item
+  26). The best price seen since the fill is kept in memory per bracket uid, so a level reached between two polls
+  still counts. With `trailMode: 'technical'`, each time an opposing zone is violated after the fill (its first LTF
+  close beyond its distal line comes after the fill; a zone already broken before it does not count) the trail stop
+  is the newest fresh zone in the trade's direction that started after the violation, at its distal line plus the
+  buffer (items 28 and 29). The zone list is read only through `getZoneMapFor`,
+  `zones.getZoneProperties` and, for zones the detection has already removed, `getInvalidatedZones`. The move used
+  is the most profitable candidate that is toward profit and at least `minStopDistanceTicks` from price on the
+  losing side; otherwise the stop stays. A stop edit that fails leaves the old stop resting (it still protects) and
+  the next poll retries. No edit runs while legs are being armed or resized, or for a finished bracket.
+- **Confirmation entries.** The bracket carries a market entry (`buy_market` or `sell_market`; `Deribit` sends them
+  without a price). It is single-shot: it is sent on the first queue pass only if the instrument is free, no LTF
+  bar later than the one after the confirming bar has closed, price is at least `minStopDistanceTicks` clear of the
+  stop, at most `confirmationMaxSlipR` worse than the confirming close and short of the missed-entry line. Placed or
+  not, it leaves the queue, so it is never sent later at a worse price. The stop and target follow the fill as for
+  any entry. A connector without market order types cannot take confirmation entries: no bracket is built.
+- **Missed entries** (`TradeManager.specHandleMissedEntries`): only the entry is cancelled; legs placed for a partial
+  fill stay and protect it.
+
+Limits. After a restart the best price starts again from the current price, so a breakeven level reached before
+the restart and given back is not applied until price reaches it again; the stop stays where it rests, which is the
+safe side. Likewise the technical trail counts violations from the first poll after the restart. If legs are
+re-armed from the label (a missed fill update, or legs that disappeared), they go back to the
+planned stop, and the next poll moves the stop toward profit again from the best price seen. A confirmation entry's
+label carries the confirming close as its entry; the send is refused past `confirmationMaxSlipR`, but the market
+fill itself can still slip beyond the price checked, which changes the real risk.
+
+**Rolling back T23.** To compare, run the same backtest config with `"exitRules": "spec"` and with `"legacy"`. To
+undo the change, `git revert <sha>` the T23 squash commit on `master` (find it with
+`git log --oneline -- src/engine/exits.js`). Run configs and hashes made before T23 will not match new ones,
+because the normalised config gained the exit keys. Nothing is deployed, so a revert needs no migration.

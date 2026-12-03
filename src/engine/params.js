@@ -33,8 +33,19 @@ const DEFAULT_PARAMS = Object.freeze({
     // Invalidated zones kept per timeframe for logging (not traded)
     invalidatedZoneHistory: 50,
 
-    // --- Freshness ---
-    // A zone stays fresh while price has crossed its edges at most this many times
+    // --- Freshness (T20, spec section 5) ---
+    // 'spec' (default): count visits to the zone after its leg-out (src/engine/freshness.js). 'legacy': the count
+    // before T20 (crossings of the zone's wick range, a wick-only touch missed), kept for backtest comparison
+    // only: TradingLogic.init refuses it outside a backtest.
+    freshnessRules: 'spec',
+    // What makes a bar part of a visit: 'wick' (the whole bar, high to low, overlaps the zone; research default,
+    // image29 draws the retracements at the proximal line and gives no wick or body rule) or 'body' (only the
+    // open-to-close body overlaps it)
+    freshnessTouch: 'wick',
+    // A zone is fresh for the curve while its visits are at most this many. 0: only a zone price has not come back
+    // to is fresh (spec section 12 item 9, research default); a zone scored 1.5 is not fresh. Spec rules only
+    freshMaxVisits: 0,
+    // Legacy rules only: a zone stays fresh while price has crossed its edges at most this many times
     freshMaxTouches: 1,
 
     // --- Context rules (curve, trend and the decision table; task T22) ---
@@ -65,6 +76,7 @@ const DEFAULT_PARAMS = Object.freeze({
     atrSmoothing: 'simple',
 
     // --- Odds enhancers ---
+    // Legacy freshness rules only (the odds enhancers score the legacy touch count)
     freshnessScoreFresh: 3, // touch count at or below freshnessFreshMaxTouches
     freshnessFreshMaxTouches: 1,
     freshnessScoreRetested: 1.5, // touch count equal to freshnessRetestedTouches
@@ -119,12 +131,43 @@ const DEFAULT_PARAMS = Object.freeze({
     leverageDefaultMax: 100,
     riskMultiplierDefaultOeScore: 5, // getRiskMultiplier() called without a score
 
+    // --- Entries and exits (T23, src/engine/exits.js; spec sections 10, 11.2 to 11.4) ---
+    // 'spec': the rules below. 'legacy': the behaviour before T23 (stop on the distal line, target at the opposing
+    // zone, stop stepped by trailStepR, entry cancelled at missedEntryCancelFraction), kept for backtest comparison
+    // only. A live start-up refuses it (assertExitRules in src/engine/exits.js).
+    exitRules: 'spec',
+    // 'plan1' (breakeven at 2R, target 3R), 'plan2' (breakeven at 1R, target 2R) or 'zone_target' (the spec's
+    // `opposing_zone`: target at the opposing zone's proximal line, no breakeven). Plan #1 is the provisional default
+    // (decision D2); the choice is untested.
+    exitPlan: 'plan1',
+    // Overrides of the plan's breakeven and take-profit levels in R; null keeps the plan's values
+    breakevenAtR: null,
+    takeProfitAtR: null,
+    // 'off' or 'technical' (image20). Off by default (spec section 11.4)
+    trailMode: 'off',
+    // 'limit' (a resting limit at the proximal line) or 'confirmation' (a market order on the close of the first LTF
+    // bar that closes back across the proximal line). Limit is a research default, untested
+    entryMode: 'limit',
+    // A confirmation (market) entry is not sent when price is more than this many R worse than the confirming
+    // close: the size, stop and target were set from that close (research default, untested)
+    confirmationMaxSlipR: 0.25,
+    // The limit sits this many ticks before the proximal line, toward price (research default 0, untested)
+    entryOffsetTicks: 0,
+    // Stop beyond the distal line by max(stopBufferTicks x tick, stopBufferAtr x ATR) (research default, untested)
+    stopBufferTicks: 2,
+    stopBufferAtr: 0.1,
+    // A stop is only moved to a price at least this many ticks from the current price (research default, untested)
+    minStopDistanceTicks: 2,
+    // An unfilled entry is cancelled once price has moved this share of the reward toward the target (spec item 25,
+    // research default, untested)
+    missedEntryFraction: 1 / 3,
+
     // --- Order management ---
     // A queued limit entry is placed once price is within this share of the reward from the entry
     queuedEntryReadyFraction: 1 / 3,
-    // An open entry is cancelled once price has moved this share of the reward toward the target
+    // Legacy exit rules only: an open entry is cancelled once price has moved this share of the reward either way
     missedEntryCancelFraction: 2 / 3,
-    // Trail stop step, in multiples of the bracket's risk
+    // Legacy exit rules only: trail stop step, in multiples of the bracket's risk
     trailStepR: 1,
     bracketReleaseGraceMs: 15000,
     finishedUidsLimit: 200,
@@ -206,5 +249,31 @@ function assertZoneDetection(params, isBacktest) {
     }
 }
 
-module.exports = {DEFAULT_PARAMS, CONTEXT_RULES, ZONE_DETECTIONS, createParams, assertContextRules,
-    assertZoneDetection};
+/** Freshness rules (`freshnessRules`, task T20). 'legacy' is the pre-T20 count, kept for backtests only. */
+const FRESHNESS_RULES = Object.freeze(['spec', 'legacy']);
+/** What counts as touching a zone (`freshnessTouch`, task T20). */
+const FRESHNESS_TOUCHES = Object.freeze(['wick', 'body']);
+
+/**
+ * Throws unless the freshness setting may run here: a known `freshnessRules` and `freshnessTouch`, and 'spec'
+ * always; 'legacy' only in a backtest (the same rule as `assertZoneDetection`).
+ * @param {Object} params
+ * @param {boolean} isBacktest
+ */
+function assertFreshnessRules(params, isBacktest) {
+    if (!FRESHNESS_RULES.includes(params.freshnessRules)) {
+        throw new Error(`freshnessRules must be one of ${FRESHNESS_RULES.join(', ')}; got ${params.freshnessRules}`);
+    }
+    if (!FRESHNESS_TOUCHES.includes(params.freshnessTouch)) {
+        throw new Error(`freshnessTouch must be one of ${FRESHNESS_TOUCHES.join(', ')}; got ${params.freshnessTouch}`);
+    }
+    if (!(Number.isInteger(params.freshMaxVisits) && params.freshMaxVisits >= 0)) {
+        throw new Error('freshMaxVisits must be an integer of 0 or more');
+    }
+    if (params.freshnessRules === 'legacy' && !isBacktest) {
+        throw new Error("freshnessRules 'legacy' is for backtest comparison only: refused outside a backtest");
+    }
+}
+
+module.exports = {DEFAULT_PARAMS, CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, FRESHNESS_TOUCHES, createParams,
+    assertContextRules, assertZoneDetection, assertFreshnessRules};

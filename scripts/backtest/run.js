@@ -19,12 +19,16 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
-const {CONTEXT_RULES, ZONE_DETECTIONS, createParams} = require('../../src/engine/params');
+const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, createParams, DEFAULT_PARAMS} =
+    require('../../src/engine/params');
+const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const trials = require('../../src/backtest/trials');
 
 const MINUTE_MS = 60000;
+// Entry and exit parameters a run may set (T23); missing keys take the engine defaults
+const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -71,7 +75,8 @@ function normaliseConfig(raw) {
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup', 'family', 'purpose'];
+        'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode', 'marketSetup', 'family', 'purpose']
+        .concat(EXIT_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -95,6 +100,10 @@ function normaliseConfig(raw) {
     if (!ZONE_DETECTIONS.includes(zoneDetection)) {
         throw new Error(`Config zoneDetection must be one of ${ZONE_DETECTIONS.join(', ')}`);
     }
+    const freshnessRules = raw.freshnessRules === undefined ? 'spec' : raw.freshnessRules;
+    if (!FRESHNESS_RULES.includes(freshnessRules)) {
+        throw new Error(`Config freshnessRules must be one of ${FRESHNESS_RULES.join(', ')}`);
+    }
     const sizingMode = raw.sizingMode === undefined ? 'spec' : raw.sizingMode;
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
@@ -103,7 +112,16 @@ function normaliseConfig(raw) {
     if (!MARKET_SETUPS.includes(marketSetup)) {
         throw new Error(`Config marketSetup must be one of ${MARKET_SETUPS.join(', ')}`);
     }
-    return {
+    const exitParams = {};
+    for (const key of EXIT_KEYS) {
+        exitParams[key] = raw[key] === undefined ? DEFAULT_PARAMS[key] : raw[key];
+    }
+    try {
+        exits.assertExitRules(Object.assign({}, DEFAULT_PARAMS, exitParams), true);
+    } catch (e) {
+        throw new Error(`Config ${e.message}`);
+    }
+    return Object.assign({
         instrument: raw.instrument || 'BTC-PERPETUAL',
         venue: venue,
         data: {manifest: raw.data.manifest},
@@ -114,9 +132,10 @@ function normaliseConfig(raw) {
         startingEquityBTC: equity,
         contextRules: contextRules,
         zoneDetection: zoneDetection,
+        freshnessRules: freshnessRules,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
-    };
+    }, exitParams);
 }
 
 function sha256File(file) {
@@ -180,8 +199,10 @@ function createRunDir(out, id) {
  * engine, and the trial record writes it out over the defaults, so the record cannot miss a switch.
  */
 function engineParams(config) {
-    return {contextRules: config.contextRules, zoneDetection: config.zoneDetection, sizingMode: config.sizingMode,
-        marketSetup: config.marketSetup, instrument: config.instrument};
+    return {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
+        freshnessRules: config.freshnessRules, sizingMode: config.sizingMode,
+        marketSetup: config.marketSetup, instrument: config.instrument,
+        ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]]))};
 }
 
 /** The SimBroker settings a config resolves to, written out so the trial record does not rely on defaults. */

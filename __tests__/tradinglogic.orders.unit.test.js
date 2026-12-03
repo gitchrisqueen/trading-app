@@ -23,6 +23,13 @@ function logic(price) {
     return {tl, connector};
 }
 
+/** The pre-T23 exit rules, allowed in a backtest only. */
+function legacyLogic(price) {
+    const {tl, connector} = makeLogic({price: price, logic: {backtest: true, params: {exitRules: 'legacy'}}});
+    tl.bracketReleaseGraceMs = 0;
+    return {tl, connector};
+}
+
 function buyBracket(tl) {
     return tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 9900, 10000, 10300, OE);
 }
@@ -137,14 +144,35 @@ describe('placeQueuedBracketOrders', () => {
 });
 
 describe('handleMissedEntries', () => {
-    test('cancels only the entry once price is more than 2/3 of the reward past it', async () => {
-        const {tl, connector} = logic(10250);
+    // Spec rule (item 25, T23): cancel once price is more than 1/3 of the reward toward the target. Reward 300, so
+    // the line is 10100 for the buy bracket
+    test('cancels only the entry once price is more than 1/3 of the reward toward the target', async () => {
+        const {tl, connector} = logic(10101);
         await tl.handleMissedEntries(bracketMap(UID, {entry: {direction: 'buy'}}));
         expect(connector.callsTo('cancelByLabel').map((c) => c.args)).toEqual([[UID + '|entry']]);
     });
 
-    test('keeps the entry while price is within 2/3 of the reward', async () => {
-        const {tl, connector} = logic(10150);
+    test('keeps the entry while price is within 1/3 of the reward', async () => {
+        const {tl, connector} = logic(10100);
+        await tl.handleMissedEntries(bracketMap(UID, {entry: {direction: 'buy'}}));
+        expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
+    });
+
+    test('a move toward the stop is not a missed entry', async () => {
+        const {tl, connector} = logic(9800);
+        await tl.handleMissedEntries(bracketMap(UID, {entry: {direction: 'buy'}}));
+        expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
+    });
+
+    test('a sell entry is missed once price falls more than 1/3 of the reward', async () => {
+        const {tl, connector} = logic(9899);
+        await tl.handleMissedEntries(bracketMap(SELL_UID, {entry: {direction: 'sell'}}));
+        expect(connector.callsTo('cancelByLabel').map((c) => c.args)).toEqual([[SELL_UID + '|entry']]);
+    });
+
+    test('missedEntryFraction sets the line', async () => {
+        const {tl, connector} = logic(10101);
+        tl.params.missedEntryFraction = 0.5;
         await tl.handleMissedEntries(bracketMap(UID, {entry: {direction: 'buy'}}));
         expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
     });
@@ -159,6 +187,26 @@ describe('handleMissedEntries', () => {
         const {tl, connector} = logic(10250);
         await tl.handleMissedEntries(bracketMap('S:x|E:y|T:z|1|2', {entry: {direction: 'buy'}}));
         expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
+    });
+
+    describe('legacy exit rules (before T23, backtest comparison only)', () => {
+        test('cancels only the entry once price is more than 2/3 of the reward past it', async () => {
+            const {tl, connector} = legacyLogic(10250);
+            await tl.handleMissedEntries(bracketMap(UID, {entry: {direction: 'buy'}}));
+            expect(connector.callsTo('cancelByLabel').map((c) => c.args)).toEqual([[UID + '|entry']]);
+        });
+
+        test('keeps the entry while price is within 2/3 of the reward', async () => {
+            const {tl, connector} = legacyLogic(10150);
+            await tl.handleMissedEntries(bracketMap(UID, {entry: {direction: 'buy'}}));
+            expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
+        });
+
+        test('skips a label it cannot parse', async () => {
+            const {tl, connector} = legacyLogic(10250);
+            await tl.handleMissedEntries(bracketMap('S:x|E:y|T:z|1|2', {entry: {direction: 'buy'}}));
+            expect(connector.callsTo('cancelByLabel')).toHaveLength(0);
+        });
     });
 });
 
@@ -200,51 +248,29 @@ describe('updateTrailStops', () => {
         target: {direction: 'buy', price: 9700, order_id: 't2', amount: 400}
     });
 
-    test('KNOWN DEFECT (T23): a long stop steps up by 1R once price reaches it', async () => {
-        // KNOWN DEFECT (plan section 4, Trade management): fixed by T23.
-        // no preset plan; the stop moves to max(stop, entry) + 1R
+    // Spec (T23, Plan #1 by default): breakeven at +2R, the stop only toward profit (spec section 11.3)
+    test('Plan #1: at +1R the stop does not move yet', async () => {
         const {tl, connector} = logic(10100);
-        await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
-        expect(connector.callsTo('editStopOrder').map((c) => c.args)).toEqual([['s1', 400, 10100]]);
-    });
-
-    test('a long stop does not move while price is below the next step', async () => {
-        const {tl, connector} = logic(10099);
         await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
         expect(connector.callsTo('editStopOrder')).toHaveLength(0);
     });
 
-    test('a long stop already above entry steps from the stop', async () => {
+    test('Plan #1: at +2R the stop moves to breakeven (the entry)', async () => {
+        const {tl, connector} = logic(10200);
+        await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
+        expect(connector.callsTo('editStopOrder').map((c) => c.args)).toEqual([['s1', 400, 10000]]);
+    });
+
+    test('Plan #1, short: at -2R the stop moves down to the entry', async () => {
+        const {tl, connector} = logic(9800);
+        await tl.updateTrailStops(bracketMap(SELL_UID, shortLegs(10100)));
+        expect(connector.callsTo('editStopOrder').map((c) => c.args)).toEqual([['s2', 400, 10000]]);
+    });
+
+    test('a stop already past breakeven is left alone', async () => {
         const {tl, connector} = logic(10250);
         await tl.updateTrailStops(bracketMap(UID, longLegs(10100)));
-        expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([10200]);
-    });
-
-    test('a long stop moves to a fresh LTF demand distal when that is higher', async () => {
-        const {tl, connector} = logic(10600);
-        const demand = [f.bar(0, 10490, 10520, 10480, 10500), f.bar(1, 10500, 10520, 10480, 10495)];
-        const zones = tl.getZoneTypes();
-        zones.freshdemand.set(demand[0].time, demand);
-        tl.zoneMap.set(LTF, zones);
-        await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
-        // distal (the body farther from 10600) is 10490
-        expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([10490]);
-    });
-
-    test('a short stop steps down by 1R once price reaches it', async () => {
-        const {tl, connector} = logic(9900);
-        await tl.updateTrailStops(bracketMap(SELL_UID, shortLegs(10100)));
-        expect(connector.callsTo('editStopOrder').map((c) => c.args)).toEqual([['s2', 400, 9900]]);
-    });
-
-    test('a short stop moves to a fresh LTF supply distal when that is lower', async () => {
-        const {tl, connector} = logic(9400);
-        const supply = [f.bar(0, 9500, 9520, 9480, 9510), f.bar(1, 9510, 9520, 9480, 9505)];
-        const zones = tl.getZoneTypes();
-        zones.freshsupply.set(supply[0].time, supply);
-        tl.zoneMap.set(LTF, zones);
-        await tl.updateTrailStops(bracketMap(SELL_UID, shortLegs(10100)));
-        expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([9510]);
+        expect(connector.callsTo('editStopOrder')).toHaveLength(0);
     });
 
     test('a bracket with its entry still open is not trailed', async () => {
@@ -253,27 +279,60 @@ describe('updateTrailStops', () => {
         await tl.updateTrailStops(bracketMap(UID, legs));
         expect(connector.callsTo('editStopOrder')).toHaveLength(0);
     });
-});
 
-describe('spec rules (not implemented yet)', () => {
-    // Spec section 11.3: Plan #1 (the provisional default) moves the stop to breakeven at 2R,
-    // not 1R past the entry at 1R. Fixed by T23.
-    test.failing('Plan #1: at +1R the stop does not move yet', async () => {
-        const {tl, connector} = logic(10100);
-        await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
-        expect(connector.callsTo('editStopOrder')).toHaveLength(0);
+    describe('legacy exit rules (before T23, backtest comparison only)', () => {
+        test('a long stop steps up by 1R once price reaches it', async () => {
+            // The pre-T23 rule (formerly KNOWN DEFECT (T23)), kept as exitRules 'legacy':
+            // no preset plan; the stop moves to max(stop, entry) + 1R
+            const {tl, connector} = legacyLogic(10100);
+            await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
+            expect(connector.callsTo('editStopOrder').map((c) => c.args)).toEqual([['s1', 400, 10100]]);
+        });
+
+        test('a long stop does not move while price is below the next step', async () => {
+            const {tl, connector} = legacyLogic(10099);
+            await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
+            expect(connector.callsTo('editStopOrder')).toHaveLength(0);
+        });
+
+        test('a long stop already above entry steps from the stop', async () => {
+            const {tl, connector} = legacyLogic(10250);
+            await tl.updateTrailStops(bracketMap(UID, longLegs(10100)));
+            expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([10200]);
+        });
+
+        test('a long stop moves to a fresh LTF demand distal when that is higher', async () => {
+            const {tl, connector} = legacyLogic(10600);
+            const demand = [f.bar(0, 10490, 10520, 10480, 10500), f.bar(1, 10500, 10520, 10480, 10495)];
+            const zones = tl.getZoneTypes();
+            zones.freshdemand.set(demand[0].time, demand);
+            tl.zoneMap.set(LTF, zones);
+            await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
+            // distal (the body farther from 10600) is 10490
+            expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([10490]);
+        });
+
+        test('a short stop steps down by 1R once price reaches it', async () => {
+            const {tl, connector} = legacyLogic(9900);
+            await tl.updateTrailStops(bracketMap(SELL_UID, shortLegs(10100)));
+            expect(connector.callsTo('editStopOrder').map((c) => c.args)).toEqual([['s2', 400, 9900]]);
+        });
+
+        test('a short stop moves to a fresh LTF supply distal when that is lower', async () => {
+            const {tl, connector} = legacyLogic(9400);
+            const supply = [f.bar(0, 9500, 9520, 9480, 9510), f.bar(1, 9510, 9520, 9480, 9505)];
+            const zones = tl.getZoneTypes();
+            zones.freshsupply.set(supply[0].time, supply);
+            tl.zoneMap.set(LTF, zones);
+            await tl.updateTrailStops(bracketMap(SELL_UID, shortLegs(10100)));
+            expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([9510]);
+        });
+
+        test('a bracket with its entry still open is not trailed', async () => {
+            const {tl, connector} = legacyLogic(10500);
+            const legs = Object.assign({entry: {direction: 'buy'}}, longLegs(9900));
+            await tl.updateTrailStops(bracketMap(UID, legs));
+            expect(connector.callsTo('editStopOrder')).toHaveLength(0);
+        });
     });
-
-    test.failing('Plan #1: at +2R the stop moves to breakeven (the entry)', async () => {
-        const {tl, connector} = logic(10200);
-        await tl.updateTrailStops(bracketMap(UID, longLegs(9900)));
-        expect(connector.callsTo('editStopOrder').map((c) => c.args[2])).toEqual([10000]);
-    });
-
-    function longLegs(stopPrice) {
-        return {
-            stop: {direction: 'sell', stop_price: stopPrice, order_id: 's1', amount: 400},
-            target: {direction: 'sell', price: 10300, order_id: 't1', amount: 400}
-        };
-    }
 });

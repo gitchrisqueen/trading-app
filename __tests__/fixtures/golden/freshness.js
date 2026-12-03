@@ -2,7 +2,7 @@
  * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
  */
 
-// Golden fixtures: freshness (spec section 5; diagrams image28, image29).
+// Golden fixtures: freshness (spec section 5; diagram image29).
 // Score: 0 retracements = Best 3, 1 retracement = Good 1.5, 2 or more = Poor 0. A zone is "fresh" for
 // the curve only with zero retracements. A retracement is any wick inside the zone after the leg-out
 // (research default); consecutive bars inside the zone are one visit.
