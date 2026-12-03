@@ -46,11 +46,11 @@ jobs:
           DERIBIT_TEST_SECRET: ${{ github.event_name == 'push' && secrets.DERIBIT_TEST_SECRET || '' }}
         run: npm test
       - name: Upload coverage to Codecov
-        if: ${{ !cancelled() && hashFiles('coverage/clover.xml') != '' }}
+        if: ${{ !cancelled() && hashFiles('coverage/coverage-final.json') != '' }}
         uses: codecov/codecov-action@5975040f7f7d40edaff8d784b576fd65ae95c073 # v5.5.5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage/clover.xml
+          files: coverage/coverage-final.json
           flags: unittests
           name: codecov-umbrella
           fail_ci_if_error: false
