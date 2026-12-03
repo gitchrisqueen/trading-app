@@ -234,6 +234,66 @@ describe('getBracketTradeSize (spec mode)', () => {
         expect(tl.getBracketTradeSize(bracket(tl, 9999.5))).toEqual({size: 30000, reason: null});
     });
 
+    test('an exchange position that is still unknown (size and P&L null): no trade', () => {
+        const tl = logic(10000, {position: {size: null, leverage: 1, floating_profit_loss: null}});
+        const r = tl.getBracketTradeSize(bracket(tl));
+        expect(r.size).toBe(0);
+        expect(r.reason).toMatch(/equity is zero, unknown or stale/);
+    });
+
+    describe('every skip says so on console.warn, even with debug off', () => {
+        let warn;
+        beforeEach(() => {
+            warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        });
+        afterEach(() => warn.mockRestore());
+        const warned = () => warn.mock.calls.map((c) => c[0]);
+
+        test.each([
+            ['no instrument spec', (c) => { c.getInstrumentSpec = undefined; }, /no instrument spec for sizing/],
+            ['unknown equity', (c) => { c.loggedIn = false; }, /equity is zero, unknown or stale/],
+            ['a size below the minimum', (c) => { c.accountTotalBTC = 0.0001; }, /below the minimum size 10/]
+        ])('%s', (name, arrange, pattern) => {
+            const {tl, connector} = makeLogic({price: 10000});
+            arrange(connector);
+            expect(tl.getBracketTradeSize(bracket(tl)).size).toBe(0);
+            expect(warned()).toHaveLength(1);
+            expect(warned()[0]).toMatch(/^\[TradingLogic\.js\] WARN no trade sized: /);
+            expect(warned()[0]).toMatch(pattern);
+        });
+
+        test('legacy sizing in a live run', () => {
+            const tl = logic(10000);
+            tl.params.sizingMode = 'legacy';
+            tl.getBracketTradeSize(bracket(tl));
+            expect(warned()[0]).toMatch(/backtest comparison only/);
+        });
+
+        test('the same reason is printed once, and a sized trade prints nothing', () => {
+            const {tl, connector} = makeLogic({price: 10000});
+            connector.accountTotalBTC = 0.0001;
+            tl.getBracketTradeSize(bracket(tl));
+            tl.getBracketTradeSize(bracket(tl));
+            // Same reason with different numbers (equity, size) is the same key
+            connector.accountTotalBTC = 0.0002;
+            tl.getBracketTradeSize(bracket(tl));
+            expect(warn).toHaveBeenCalledTimes(1);
+            connector.accountTotalBTC = 1;
+            warn.mockClear();
+            expect(tl.getBracketTradeSize(bracket(tl)).size).toBe(9330);
+            expect(warn).not.toHaveBeenCalled();
+        });
+
+        test('at most 50 distinct reasons are printed', () => {
+            const tl = logic(10000);
+            for (let i = 0; i < 80; i++) {
+                const letters = String.fromCharCode(97 + (i % 26)) + String.fromCharCode(97 + Math.floor(i / 26));
+                tl.warnNoTrade('reason-' + letters);
+            }
+            expect(warn).toHaveBeenCalledTimes(50);
+        });
+    });
+
     test('with no instrument spec there is no trade, and the reason says so', () => {
         const {tl, connector} = makeLogic({price: 10000});
         connector.getInstrumentSpec = undefined;

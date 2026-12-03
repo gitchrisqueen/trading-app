@@ -1523,6 +1523,29 @@ class TradingLogic {
      * @returns {{size: number, reason: (string|null)}} size 0 means do not place; reason says why
      */
     getBracketTradeSize(bracketOrder) {
+        const result = this.sizeBracket(bracketOrder);
+        if (!(result.size > 0)) {
+            this.warnNoTrade(result.reason);
+        }
+        return result;
+    }
+
+    /**
+     * Print why no trade was sized, even with debug off, once per distinct reason (numbers ignored; at most 50
+     * reasons per engine), so a bot that stops trading says so.
+     * @param {string} reason
+     */
+    warnNoTrade(reason) {
+        const key = String(reason).replace(/[-+]?\d[\d.,eE+-]*/g, '#');
+        this._noTradeWarned = this._noTradeWarned || new Set();
+        if (this._noTradeWarned.has(key) || this._noTradeWarned.size >= 50) {
+            return;
+        }
+        this._noTradeWarned.add(key);
+        console.warn(`[TradingLogic.js] WARN no trade sized: ${reason}`);
+    }
+
+    sizeBracket(bracketOrder) {
         const p = this.params;
         try {
             sizing.validateSizingMode(p, this.runMode);

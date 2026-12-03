@@ -189,6 +189,32 @@ the size is 0 and logs the reason. In `spec` mode it calls `sizing.positionSize`
   `getInstrumentSpec(instrument)` (`Deribit` reads them from its instrument list, `SimBroker` from its spec).
   With neither, no trade is sized.
 
+When no trade is sized the engine says why even with debug off: `console.warn` prints
+`[TradingLogic.js] WARN no trade sized: <reason>` once per distinct reason (numbers ignored, at most 50 reasons per
+engine). With debug on the log also has `Sizing | Size: ... | Skipped: <reason>` for every bracket and
+`Will not place order with 0 or infinity +/- value. ... | Reason: <reason>` from the TradeManager. The reasons, and
+what to check for each:
+
+| Reason starts with | Check |
+|---|---|
+| `no instrument spec for sizing` | The connector has no `getInstrumentSpec`, or it returned nothing. `Deribit` fills its specs in `retrieveAPIInstruments`, so they are empty before the first load and after a failed load: with debug on, look for `Could not get Instruments Error` in the log |
+| `instrument spec <field> must be ...` | The spec has a missing or bad field; the message names it |
+| `equity is zero, unknown or stale` | Not logged in, no current price, a zero or negative balance, or a position the exchange has not reported yet (size and floating P&L null) |
+| `entry ... and stop ... must be prices above 0`, `the stop fill (...) is not above 0` | Bad bracket prices, or a stop so close to 0 that the slippage reaches it |
+| `stop is ... ticks from the entry: less than one tick` | The stop sits less than one tick from the entry |
+| `size ... is below the minimum size ...` | The risk budget buys less than one contract; `after the Nx leverage cap` means the cap did it |
+| `riskPct ... must be above 0`, `maxLeverage ... must be above 0` | A parameter changed after start-up |
+| `the loss at the stop is not a finite number` | Numeric overflow |
+| `sizingMode "legacy" is for backtest comparison only` | `params.sizingMode` was changed to `legacy` on a live engine |
+
+Limits of the risk bound. `riskPct` bounds the loss at the stop price plus the assumed slippage and the taker fee on
+the stop fill. It does not cover the entry fee (a limit entry pays the maker fee; a market entry pays a taker fee,
+for example 0.0005 of notional: 56,480 USD x 0.0005 / 60000 = 0.00047 BTC, 4.7% of the 0.01 BTC budget in the
+600-point example of the sizing tests), a stop that fills through a gap by more than the assumed slippage, or a
+mark-price trigger. The live slippage is `exitSlippageTicks` (2), the simulator's default, not a measured live
+value. Risk is not added up across brackets: the engine opens one bracket per instrument, and a new bracket is sized
+from the realised balance while another position is open elsewhere.
+
 `sizingMode: 'legacy'` keeps the pre-T18 calculation in `sizing.legacyBracketSize` (risk capped at one tick, size
 rounded up, a leverage multiplier with an inverted clamp) so a backtest can compare the two. The engine takes a
 `runMode` constructor option, `live` by default; the backtest runner passes `backtest`. `legacy` with any other

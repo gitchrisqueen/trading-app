@@ -106,7 +106,9 @@ function normalizeSizingSpec(raw) {
     const out = {
         inverse: inverse,
         tickSize: raw.tickSize,
-        tickValue: raw.tickValue !== undefined ? raw.tickValue : raw.tickSize,
+        // A backtest spec has no tick value: a linear contract is sized in base units, so a tick is worth tickSize.
+        // An engine-shaped linear spec must give it: a default would size a futures contract 50x too large.
+        tickValue: raw.tickValue !== undefined ? raw.tickValue : ((fromBacktest || inverse) ? raw.tickSize : undefined),
         sizeStep: sizeStep,
         minSize: raw.minSize !== undefined ? raw.minSize : sizeStep,
         takerFee: raw.takerFee !== undefined ? raw.takerFee : 0,
@@ -147,10 +149,12 @@ function roundDownToStep(value, step) {
  * Account balance in the settlement currency without the unrealised P&L of open trades: the connector's total
  * less the position's floating P&L (the engine opens one bracket at a time, so this is the balance the new
  * trade is sized from). The position's P&L is removed only when it is in the same currency.
+ * A position that may be open (size not a known 0) with a floating P&L that is not a number, as the exchange
+ * connector reports until it knows the position, gives NaN: the unrealised part of the total is unknown.
  * @param {number} total - connector account total, settlement currency
  * @param {Object} [position] - the connector's position
  * @param {string} currency
- * @returns {number} NaN when the total is not a finite number
+ * @returns {number} NaN when the total, or the realised part of it, is not known
  */
 function realisedBalance(total, position, currency) {
     if (!Number.isFinite(total)) {
@@ -158,7 +162,13 @@ function realisedBalance(total, position, currency) {
     }
     let floating = position ? position.floating_profit_loss : 0;
     let sameCurrency = !position || !position.settlement_currency || position.settlement_currency === currency;
-    return (sameCurrency && Number.isFinite(floating)) ? total - floating : total;
+    if (!sameCurrency) {
+        return total;
+    }
+    if (Number.isFinite(floating)) {
+        return total - floating;
+    }
+    return (position && position.size !== 0) ? NaN : total;
 }
 
 /**

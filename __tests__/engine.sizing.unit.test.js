@@ -296,10 +296,22 @@ describe('realisedBalance', () => {
         expect(sizing.realisedBalance(0.8, {floating_profit_loss: -0.2}, 'BTC')).toBeCloseTo(1, 12);
     });
 
-    test('leaves the total alone when the P&L is in another currency or unknown', () => {
+    test('leaves the total alone when the P&L is in another currency or there is no position', () => {
         expect(sizing.realisedBalance(1.5, {floating_profit_loss: 0.5, settlement_currency: 'ETH'}, 'BTC')).toBe(1.5);
-        expect(sizing.realisedBalance(1.5, {floating_profit_loss: null}, 'BTC')).toBe(1.5);
+        expect(sizing.realisedBalance(1.5, {size: null, floating_profit_loss: null, settlement_currency: 'ETH'},
+            'BTC')).toBe(1.5);
         expect(sizing.realisedBalance(1.5, undefined, 'BTC')).toBe(1.5);
+    });
+
+    test('a flat position with no P&L figure leaves the total alone', () => {
+        expect(sizing.realisedBalance(1.5, {size: 0, floating_profit_loss: null}, 'BTC')).toBe(1.5);
+    });
+
+    test('a position that may be open with an unknown P&L gives NaN: the realised part is unknown', () => {
+        // The exchange connector reports {size: null, floating_profit_loss: null} until it knows the position
+        expect(sizing.realisedBalance(1.5, {size: null, floating_profit_loss: null}, 'BTC')).toBeNaN();
+        expect(sizing.realisedBalance(1.5, {size: 30, floating_profit_loss: undefined}, 'BTC')).toBeNaN();
+        expect(sizing.realisedBalance(1.5, {floating_profit_loss: null}, 'BTC')).toBeNaN();
     });
 
     test('an unknown total stays unknown', () => {
@@ -324,6 +336,13 @@ describe('normalizeSizingSpec', () => {
             inverse: false, tickSize: 0.01, contractSize: 0.1, takerFee: 0.0004, settlementCurrency: 'USDC'
         });
         expect(s).toMatchObject({inverse: false, tickValue: 0.01, sizeStep: 0.1, minSize: 0.1, quoteSettled: true});
+    });
+
+    test('an engine-shaped linear spec must give its tick value: a default could be 50x off', () => {
+        expect(() => sizing.normalizeSizingSpec({inverse: false, tickSize: 0.25, sizeStep: 1}))
+            .toThrow(/tickValue must be a finite number above 0/);
+        // An engine-shaped inverse spec never reads it
+        expect(sizing.normalizeSizingSpec({inverse: true, tickSize: 0.5, sizeStep: 10}).tickValue).toBe(0.5);
     });
 
     test('an engine-shaped spec passes through, and a missing fee is 0', () => {

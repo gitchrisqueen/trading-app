@@ -76,7 +76,17 @@ of any hash.
 
 The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, runMode: 'backtest'})`
 (`runMode: 'backtest'` is what lets a run pick `params.sizingMode: 'legacy'` through its own `engineFactory`, to
-compare the pre-T18 sizing with the spec sizing; a live engine refuses it). It sizes from the connector's
+compare the pre-T18 sizing with the spec sizing; a live engine refuses it, so going back to the pre-T18 sizing in
+a live run means reverting the T18 PR). To run the legacy sizing, pass the factory to `runBacktest`:
+
+```js
+const engineFactory = (connector) => new TradingLogic(connector, false,
+    {clock: connector.clock, runMode: 'backtest', params: {sizingMode: 'legacy'}});
+const result = await runBacktest({connector, timeframes, engineFactory});
+```
+
+`__tests__/backtest.runner.unit.test.js` ("A/B: sizingMode legacy runs in a backtest and gives the pre-T18 size of
+10") runs exactly this on the end-to-end scenario. The engine sizes from the connector's
 `getInstrumentSpec`, so the broker's tick size, contract size, taker fee and slippage are the ones in the risk. Its
 timeframe roles are set, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()`
 are delivered and the engine drained. Then, for each 1-minute bar t in `[from, to)`:
