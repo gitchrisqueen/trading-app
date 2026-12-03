@@ -202,6 +202,13 @@ describe('run config: default off, and the cost figures the broker charges', () 
             .toThrow(/Config minRiskCostMultiple must be null \(off\) or a number above 0/);
     });
 
+    test('it is refused with V03 break_retest, whose trades it would not filter', () => {
+        expect(() => normaliseConfig(Object.assign({minRiskCostMultiple: 10, zoneTradeMode: 'break_retest'}, base)))
+            .toThrow(/filters the reversal trades only/);
+        expect(normaliseConfig(Object.assign({minRiskCostMultiple: 10, zoneTradeMode: 'reversal'}, base))
+            .minRiskCostMultiple).toBe(10);
+    });
+
     test('the benchmarks refuse it', () => {
         expect(() => normaliseConfig(Object.assign({strategy: 'tsmom', minRiskCostMultiple: 10}, base)))
             .toThrow(/zones strategy only/);

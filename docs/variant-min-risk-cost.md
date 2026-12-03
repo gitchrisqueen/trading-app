@@ -309,4 +309,6 @@ The off configuration of this first run is master after #179 (PR #184) and befor
 - Three values of N are three looks at the same data, and each was run on two engine versions (before and after
   #193): twelve counted trials of the filter on, besides the four of the off configuration.
 - The inverse-contract approximation above (a factor E / S).
+- It filters the reversal trades of `TradingLogic.determineTrades` only. Variant V03's break trades
+  (`zoneTradeMode: "break_retest"`) take another path, so the run command refuses the two settings together.
 - Not live: the bot is not deployed and this adds no live order path. The filter is off unless a config sets it.

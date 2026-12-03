@@ -24,6 +24,7 @@ const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const tsmom = require('../../src/strategies/tsmom');
+const zoneBreak = require('../../src/engine/zonebreak');
 const minRiskCost = require('../../src/engine/minriskcost');
 const SimBroker = require('../../src/backtest/simbroker');
 const carry = require('../../src/strategies/carry');
@@ -100,10 +101,14 @@ function normaliseConfig(raw) {
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
         'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
+        'zoneTradeMode',
         'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory',
         'carry'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
+    }
+    if (raw.zoneTradeMode !== undefined && raw.strategy !== undefined && raw.strategy !== 'zones') {
+        throw new Error('Config zoneTradeMode applies to the zones strategy only');
     }
     if (!raw.data || typeof raw.data.manifest !== 'string') throw new Error('Config data.manifest is required');
     const venue = raw.venue || 'deribit';
@@ -185,6 +190,15 @@ function normaliseConfig(raw) {
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
+    // Variant V03 (docs/variant-zone-break.md): written only when break_retest, so a reversal config hashes as master
+    let zoneMode;
+    try {
+        zoneMode = zoneBreak.configEntry(raw.zoneTradeMode);
+        zoneBreak.assertZoneTradeMode(Object.assign({}, DEFAULT_PARAMS, exitParams, {sizingMode: sizingMode},
+            zoneMode));
+    } catch (e) {
+        throw new Error(`Config ${e.message}`);
+    }
     return Object.assign(common, {
         timeframes: resolveTimeframes(raw.timeframes || 'daily', marketSetup),
         broker: broker,
@@ -196,7 +210,7 @@ function normaliseConfig(raw) {
         scoreMode: scoreMode,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
-    }, exitParams, funding,
+    }, exitParams, funding, zoneMode,
     normaliseMinRiskCost(raw));
 }
 
@@ -209,6 +223,11 @@ function normaliseMinRiskCost(raw) {
     if (n === undefined || n === null) return {};
     if (!(typeof n === 'number' && Number.isFinite(n) && n > 0)) {
         throw new Error('Config minRiskCostMultiple must be null (off) or a number above 0');
+    }
+    // The filter sits on the reversal trades (TradingLogic.determineTrades); V03's break trades would pass unfiltered
+    if (raw.zoneTradeMode === 'break_retest') {
+        throw new Error('Config minRiskCostMultiple filters the reversal trades only: not with zoneTradeMode ' +
+            "'break_retest'");
     }
     return {minRiskCostMultiple: n};
 }
@@ -318,6 +337,7 @@ function engineParams(config) {
         ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]])),
         ...Object.fromEntries(OPTIONAL_EXIT_KEYS.filter((key) => config[key] !== undefined)
             .map((key) => [key, config[key]])),
+        ...zoneBreak.configEntry(config.zoneTradeMode),
         ...minRiskCostParams(config)};
 }
 
