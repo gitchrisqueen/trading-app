@@ -484,6 +484,22 @@ describe('scoring run folders', () => {
             writeJson(path.join(base, 'score.json'), {eligible: true, stale: true});
             expect(() => command.main([base, '--bogus'], () => {})).toThrow(/Unknown argument/);
             expect(readJson(path.join(base, 'score.json')).eligible).toBe(false);
+            // the doubled-cost folder named first is not the run folder: only the real one is overwritten
+            const costed = await makeRun({broker: DOUBLED});
+            writeJson(path.join(base, 'score.json'), {eligible: true, stale: true});
+            expect(() => command.main(['--costs2x', costed, base, '--oos', 'bad'], () => {})).toThrow(S.ScoreError);
+            expect(readJson(path.join(base, 'score.json')).eligible).toBe(false);
+            expect(fs.existsSync(path.join(costed, 'score.json'))).toBe(false);
+            // a folder with no manifest still gets the failure verdict; a missing one is left alone
+            const bare = fs.mkdtempSync(path.join(dir, 'bare-'));
+            writeJson(path.join(bare, 'score.json'), {eligible: true, stale: true});
+            expect(() => command.main([bare, '--bogus'], () => {})).toThrow(/Unknown argument/);
+            expect(readJson(path.join(bare, 'score.json')).eligible).toBe(false);
+            expect(() => command.main([path.join(dir, 'absent'), '--bogus'], () => {})).toThrow(/Unknown argument/);
+            // a folder that cannot be written does not hide the argument error
+            const locked = fs.mkdtempSync(path.join(dir, 'locked-'));
+            fs.mkdirSync(path.join(locked, 'score.json'));
+            expect(() => command.main([locked, '--bogus'], () => {})).toThrow(/Unknown argument/);
             // no run folder named: nothing is written anywhere
             expect(() => command.main(['--bogus'], () => {})).toThrow(/Unknown argument/);
         }, 120000);

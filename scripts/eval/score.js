@@ -42,16 +42,32 @@ function parseArgs(argv) {
     return args;
 }
 
+/** The run folder as parseArgs would take it: the first argument that is neither a flag nor a flag's value. */
+function runFolderOf(argv) {
+    for (let i = 0; i < argv.length; i++) {
+        if (argv[i] === '--oos' || argv[i] === '--costs2x') {
+            i++;
+        } else if (!argv[i].startsWith('-')) {
+            return argv[i];
+        }
+    }
+    return undefined;
+}
+
 /** `overrides` (tests only) replaces the ledger, holdout and bar sources; the command has no flag for them. */
 function main(argv, log = console.log, overrides = {}) {
     let args;
     try {
         args = parseArgs(argv);
     } catch (error) {
-        // A bad argument must not leave an earlier verdict standing in a run folder named on the same line
-        const named = argv.find(a => !a.startsWith('-') && fs.existsSync(path.join(a, 'manifest.json')));
-        if (named !== undefined) {
-            score.writeScore(named, score.failureResult(error.message));
+        // A bad argument must not leave an earlier verdict standing in the run folder named on the same line
+        const named = runFolderOf(argv);
+        if (named !== undefined && fs.existsSync(named) && fs.statSync(named).isDirectory()) {
+            try {
+                score.writeScore(named, score.failureResult(error.message));
+            } catch (writeError) {
+                // Not writable: the argument error below is the one to report
+            }
         }
         throw error;
     }
