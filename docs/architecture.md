@@ -28,6 +28,7 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | Module | What it holds | Inputs | Output |
 |---|---|---|---|
 | `params.js` | Every number or switch the rules use, named, with the value the code used before T17 | overrides | a mutable copy of the defaults |
+| `market.js` | The market setup (T25): the instrument, the timeframe presets (`daily`, `hourly`, `weekly`, `monthly`, or a custom triple), the history window per preset, and the start-up checks that refuse an unknown instrument, a preset whose bars cannot be supplied, and `marketSetup: 'legacy'` outside a backtest | parameters, the connector's instrument list | `{HTF, ITF, LTF}`, days of history, or an error |
 | `candles.js` | Bar body and range, boring and exciting bars, base extremes, zone time, true range and ATR | a bar, a base or bars | numbers, booleans |
 | `zones.js` | Zone detection (spec and legacy), zone type, proximal and distal lines, invalidation, the bar-eviction rule, zone maps, latest and opposing zone | bars, zones, current price, parameters | zones, zone maps, invalidated zones |
 | `freshness.js` | Touch count (whole range, or a counter fed one bar at a time), fresh test | a zone, the bars after it | a count, a boolean |
@@ -118,7 +119,7 @@ split, while `__tests__/engine.strategyengine.unit.test.js` only checks that Str
 | T22 (landed) | `curve.js`, `trend.js`, `matrix.js` | Nearest fresh zones, price outside the range, sideways tolerance, the spec's table; the old rules stay as `contextRules: 'legacy'` |
 | T23 | `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter |
 | T24 | `trademanager.js` (risk limits) | Daily loss limit, max open positions, kill switch, live-trading gate |
-| T25 | `params.js` (`zoneInstrument`, `timeframePresets`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets |
+| T25 (landed) | `market.js`, `params.js` (`instrument`, `timeframePreset`, `marketSetup`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets; the old map and the Daily / 180 / 60 set stay as `marketSetup: 'legacy'` |
 
 Each task changes the defaults it owns in `params.js`. A changed default is a behaviour change and follows
 [testing.md](testing.md): the matching known-defect and spec tests move in the same PR.
@@ -177,10 +178,62 @@ in `src/engine/params.js`).
 | `finishedUidsLimit` | 200 | trade manager: finished bracket uids remembered and never queued again (#121) |
 | `uidMaxLength`, `uidSuffixReserve` | 64, 7 | trade plan: the uid length warning |
 | `maxAPIBarInterval` | 5000 | bars: bars per `getBars` request |
-| `historyMinutes` | HTF 133920, ITF 44640, LTF 4320, other 1 | bars: history loaded at start (3 x 31 days, 31 days, 3 days) |
-| `zoneInstrument` | `BTC-PERPETUAL` | instruments: HTF and ITF bars, and the fallback instrument |
-| `timeframePresets` | intraday 30/5/1, hourly 60/15/5, daily `1D`/180/60 | `setIncomeLevel` |
+| `historyMinutes` | HTF 133920, ITF 44640, LTF 4320, other 1 | bars: history loaded at start for a custom timeframe set and under `marketSetup: 'legacy'` (3 x 31 days, 31 days, 3 days). A named preset has its own windows, see "Market setup (T25)" |
+| `marketSetup` | `spec` | `spec`: one instrument, the preset below. `legacy`: the pre-T25 setup, backtest only (a live start-up refuses it) |
+| `instrument` | `BTC-PERPETUAL` | market data on every timeframe, zones and every order. The connector must list it, or start-up is refused. Under `legacy` it is the HTF and ITF instrument and the fallback |
+| `timeframePreset` | `daily` | `daily`, `hourly`, `weekly`, `monthly`, or a custom `{HTF, ITF, LTF}` (`setIncomeLevel` sets it) |
+| `weeklyLtfMinutes` | 240 | the `weekly` preset's LTF: 240 or 60 |
 | `maxEventQueueLength`, `maxEventDurationMs` | 100, 60000 | event queue warnings (the constructor options still win) |
+
+### Market setup (T25)
+
+`src/engine/market.js` is the one definition of the instrument and the timeframes. `TradingLogic` reads it at
+construction (HTF, ITF and LTF come from `timeframePreset`), in `getAPIBars` (history windows), and in `init` (the
+instrument checks). The backtest runner and `npm run backtest` take their presets from it too: the run config's
+`timeframes` becomes the engine's `timeframePreset` and its `instrument` the engine's `instrument`.
+
+| Preset | HTF | ITF | LTF | History loaded at start (HTF / ITF / LTF) | Can start today |
+|---|---|---|---|---|---|
+| `daily` (default) | Daily | 60 | 15 | 93 / 31 / 3 days | yes |
+| `hourly` | 60 | 15 | 5 | 93 / 31 / 3 days | yes |
+| `weekly` | Weekly | Daily | `weeklyLtfMinutes` (240 default, or 60) | 364 / 93 / 31 days (research defaults, untested) | no |
+| `monthly` | Monthly | Weekly | Daily | 730 / 364 / 93 days (research defaults, untested) | no |
+
+Daily and hourly keep the windows the engine used before T25 (3 x 31 days, 31 days, 3 days). A custom triple uses
+`historyMinutes`, unless it equals a preset.
+
+Start-up refuses a preset that cannot be supplied, with the role and the reason, instead of approximating it:
+
+- Weekly and monthly bars: Deribit's chart data has no resolution above 1D, and the backtest aggregator builds
+  none above one day. `weekly` and `monthly` refuse to start until both can.
+- A 240-minute LTF live: Deribit has no 4h resolution and the connector does not yet build it from smaller bars.
+  The backtest aggregator can build it, but `weekly` is refused anyway because of its Weekly HTF. `weeklyLtfMinutes: 60`
+  has the same Weekly HTF problem.
+
+`__tests__/engine.market.unit.test.js` holds a `test.failing` for each missing piece (weekly bars, monthly bars,
+a 240-minute bar live). When a piece lands, the matching test starts passing, Jest reports it, and the test becomes
+a normal test.
+
+Instrument: one instrument serves market data on every timeframe, the zones and every order (decision D1). Instrument
+facts for sizing come from the instrument spec. `marketSetup: 'legacy'` (backtest only) rebuilds the old map: HTF and
+ITF read `instrument`, the LTF and every order use the most liquid listed instrument, and the Daily set is
+1D / 180 / 60. The `intraday` set (30 / 5 / 1) is a custom triple that also starts live (see below).
+
+#### Choosing the preset when running live
+
+`src/app.js` reads the environment variable `INCOMELEVEL` and passes it to `setIncomeLevel`. The values are
+case-sensitive: `Intra-Day` (30 / 5 / 1, a custom triple), `Hourly`, `Daily` (the default when unset), `Weekly` and
+`Monthly`. Today `Intra-Day`, `Hourly` and `Daily` start; `Weekly` and `Monthly` are refused. Any other value is
+refused too, instead of falling back to Daily. There is no environment variable for the instrument: it is the
+`instrument` parameter, default `BTC-PERPETUAL`.
+
+A refusal (unknown level, a preset whose bars cannot be supplied, an instrument the exchange does not list, `legacy`
+outside a backtest) prints `Cannot start trading: <reason>` and the process exits with code 1. The container script starts it with `--restart unless-stopped`, so a refusal restarts it in a loop: watch `docker logs` for `Cannot start trading`. The instrument check
+runs in `init`, after the connector has connected, so the connection is already open when it fails.
+
+The live default changed with T25 from Daily / 180 / 60 to Daily / 60 / 15 (spec decision D3). Outside a backtest
+there is no way back to the old set; `marketSetup: 'legacy'` is refused. An existing deployment that relied on the old
+default sees different timeframes after upgrading.
 
 ### Sizing (T18)
 

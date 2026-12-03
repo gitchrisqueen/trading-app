@@ -20,6 +20,7 @@ const {execFileSync} = require('child_process');
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson} = require('../../src/backtest/runner');
 const {CONTEXT_RULES, ZONE_DETECTIONS} = require('../../src/engine/params');
+const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const tsmom = require('../../src/strategies/tsmom');
 const {loadFundingSeries} = require('../../src/backtest/fundinghistory');
@@ -27,7 +28,7 @@ const {loadFundingSeries} = require('../../src/backtest/fundinghistory');
 const MINUTE_MS = 60000;
 // `zones` is the trading engine (TradingLogic); `tsmom` the time-series momentum benchmark (docs/benchmark-tsmom.md)
 const STRATEGIES = ['zones', 'tsmom'];
-const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'sizingMode'];
+const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup'];
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -71,7 +72,7 @@ function parseTime(value, label) {
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'sizingMode', 'strategy', 'tsmom', 'fundingHistory'];
+        'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup', 'strategy', 'tsmom', 'fundingHistory'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -122,13 +123,18 @@ function normaliseConfig(raw) {
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
     }
+    const marketSetup = raw.marketSetup === undefined ? 'spec' : raw.marketSetup;
+    if (!MARKET_SETUPS.includes(marketSetup)) {
+        throw new Error(`Config marketSetup must be one of ${MARKET_SETUPS.join(', ')}`);
+    }
     return Object.assign(common, {
-        timeframes: resolveTimeframes(raw.timeframes || 'daily'),
+        timeframes: resolveTimeframes(raw.timeframes || 'daily', marketSetup),
         broker: broker,
         startingEquityBTC: equity,
         contextRules: contextRules,
         zoneDetection: zoneDetection,
         sizingMode: sizingMode,
+        marketSetup: marketSetup,
     }, funding);
 }
 
@@ -266,7 +272,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     } : {
         timeframes: config.timeframes,
         params: {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
-            sizingMode: config.sizingMode},
+            sizingMode: config.sizingMode, marketSetup: config.marketSetup,
+            instrument: config.instrument},
     };
     const result = await runBacktest(Object.assign(strategyOptions, {
         connector: connector,

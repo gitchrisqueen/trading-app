@@ -18,39 +18,34 @@
 
 const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
+const market = require('../engine/market');
 
 const MINUTE_MS = 60000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /**
- * How far back the engine's init() reads each timeframe role, in days. Copied from `historyMinutes` in
- * src/engine/params.js, which TradingLogic.getAPIBars reads: HTF 3 x 31 days, ITF 31 days, LTF 3 days.
- * The connector checks the real requests (WarmupError), so a change in the engine fails loudly; this
- * table only decides how much data the runner loads before the first replayed bar.
+ * How far back the engine's init() reads each timeframe role, in days, for a custom timeframe set: HTF 3 x 31 days,
+ * ITF 31 days, LTF 3 days. A named preset has its own windows: `market.historyDaysFor` (src/engine/market.js) is the
+ * one definition, which the engine's `getAPIBars` and `warmupStart` both read. The connector checks the real
+ * requests (WarmupError), so a change in the engine fails loudly; this only decides how much data the runner loads
+ * before the first replayed bar.
  */
-const ENGINE_WARMUP_DAYS = Object.freeze({HTF: 93, ITF: 31, LTF: 3});
+const ENGINE_WARMUP_DAYS = market.HISTORY_DAYS_DEFAULT;
 
-/** Timeframe presets: engine timeframe values per role. */
-const PRESETS = Object.freeze({
-    daily: Object.freeze({HTF: '1D', ITF: 60, LTF: 15}),
-    hourly: Object.freeze({HTF: 60, ITF: 15, LTF: 5}),
-});
+/** Timeframe presets: engine timeframe values per role (src/engine/market.js, the only definition). */
+const PRESETS = market.TIMEFRAME_PRESETS;
 
 /**
- * Resolve a timeframe preset name or a {HTF, ITF, LTF} object.
+ * Resolve a timeframe preset name or a {HTF, ITF, LTF} object, through the engine's own rules. A set the backtest
+ * cannot supply (weekly and monthly bars) is refused with the reason.
+ * @param {string|Object} [timeframes]
+ * @param {string} [marketSetup] 'spec' (default) or 'legacy' (Daily is then 1D / 180 / 60)
  * @returns {{HTF: (number|string), ITF: (number|string), LTF: (number|string)}}
  */
-function resolveTimeframes(timeframes = 'daily') {
-    const tf = typeof timeframes === 'string' ? PRESETS[timeframes] : timeframes;
-    if (!tf || tf.HTF === undefined || tf.ITF === undefined || tf.LTF === undefined) {
-        throw new Error(`Unknown timeframe preset ${JSON.stringify(timeframes)}: use ` +
-            `${Object.keys(PRESETS).join(', ')} or {HTF, ITF, LTF}`);
-    }
-    const minutes = ['HTF', 'ITF', 'LTF'].map(r => HistoricalDataConnector.timeframeMinutes(tf[r]));
-    if (!(minutes[0] > minutes[1] && minutes[1] > minutes[2])) {
-        throw new Error('Timeframes must satisfy HTF > ITF > LTF');
-    }
-    return {HTF: tf.HTF, ITF: tf.ITF, LTF: tf.LTF};
+function resolveTimeframes(timeframes = 'daily', marketSetup = 'spec') {
+    const tf = market.resolveTimeframes({timeframePreset: timeframes, marketSetup: marketSetup, weeklyLtfMinutes: 240});
+    market.assertTimeframesSupplied(tf, true);
+    return tf;
 }
 
 /**
@@ -59,11 +54,12 @@ function resolveTimeframes(timeframes = 'daily') {
  */
 function warmupStart(replayFrom, timeframes, venue = HistoricalDataConnector.VENUES.deribit) {
     let start = replayFrom;
+    const days = market.historyDaysFor(timeframes);
     for (const role of ['HTF', 'ITF', 'LTF']) {
         const minutes = HistoricalDataConnector.timeframeMinutes(timeframes[role]);
         const tfMs = minutes * MINUTE_MS;
         const offsetMs = ((venue.barOffsetsMinutes && venue.barOffsetsMinutes[minutes]) || 0) * MINUTE_MS;
-        const from = replayFrom - ENGINE_WARMUP_DAYS[role] * DAY_MS;
+        const from = replayFrom - days[role] * DAY_MS;
         start = Math.min(start, Math.floor((from - offsetMs) / tfMs) * tfMs + offsetMs);
     }
     return start;
@@ -100,8 +96,9 @@ async function settle(connector, engine) {
  *        backtest (the only place the engine accepts `contextRules: 'legacy'` or `zoneDetection: 'legacy'`), and
  *        the decision callback that fills `decisions`. A custom factory may ignore the second argument.
  * @param {Object} [options.params]  Rule parameter overrides for the default engine, for example
- *        `{contextRules: 'legacy'}` to compare the pre-T22 rules or `{zoneDetection: 'legacy'}` the pre-T19 zone
- *        detection. Ignored when `engineFactory` is given.
+ *        `{contextRules: 'legacy'}` to compare the pre-T22 rules, `{zoneDetection: 'legacy'}` for the pre-T19 zone
+ *        detection, or `{marketSetup: 'legacy'}` for the pre-T25 instrument map. `instrument` (the connector's)
+ *        and `timeframePreset` (`timeframes`) are filled in. Ignored when `engineFactory` is given.
  * @param {function(Object): void} [options.onBar]  Called after each replayed bar (progress reporting)
  * @returns {Promise<{engine: Object, barsReplayed: number, ledger: Array, ledgerHash: string,
  *          requests: Array, decisions: Array, account: Object}>}  `decisions`: one record each time the engine
@@ -111,12 +108,14 @@ async function settle(connector, engine) {
 async function runBacktest({connector, timeframes, replayTo = Infinity, engineFactory, params, onBar} = {}) {
     const decisions = [];
     const onDecision = (decision) => decisions.push(decision);
+    // The instrument and the timeframes reach the engine through its own parameters (src/engine/params.js), the same
+    // ones a live run reads. The caller's `params` win, so a test can still pass its own.
+    const engineParams = Object.assign({instrument: connector.instrument, timeframePreset: timeframes}, params);
     const engine = engineFactory ? engineFactory(connector, {onDecision: onDecision}) :
-        defaultEngineFactory(connector, params, onDecision);
-    // The engine's timeframe roles. TradingLogic has no constructor option for them; app.js sets them through
-    // setIncomeLevel(), whose presets do not include these values, so they are set as properties. A strategy
-    // with no timeframe roles (the tsmom benchmark, src/strategies/tsmom.js) is run without `timeframes`.
-    if (timeframes) {
+        defaultEngineFactory(connector, engineParams, onDecision);
+    // A custom engine gets no parameters from here, so it gets the roles as properties. A strategy with no timeframe
+    // roles (the tsmom benchmark, src/strategies/tsmom.js) is run without `timeframes`.
+    if (engineFactory && timeframes) {
         engine.HTF = timeframes.HTF;
         engine.ITF = timeframes.ITF;
         engine.LTF = timeframes.LTF;

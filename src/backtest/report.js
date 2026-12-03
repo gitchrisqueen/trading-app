@@ -390,4 +390,4 @@ function generateReport(runDir, options = {}) {
     return {trades: log.trades, unfilled: log.unfilled, metrics, risk, markdown, summary: summary + riskSummary};
 }
 
-module.exports = {generateReport, resolveSpec, takerFeeRate, renderReport};
+module.exports = {generateReport, resolveSpec, takerFeeRate, renderReport, readJson};

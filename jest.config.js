@@ -138,6 +138,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // market (T25): measured 100 / 100 / 100 / 100
+        "**/src/engine/market.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // params: measured 100 / 100 / 100 / 100
         "**/src/engine/params.js": {
             "statements": 99,
@@ -265,6 +272,13 @@ module.exports = {
         "**/src/backtest/fundinghistory.js": {
             "statements": 99,
             "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        // Baselines (issue #59). Measured locally (statements / branches / functions / lines): 100 / 97.25 / 100 / 100.
+        "**/src/backtest/baselines.js": {
+            "statements": 99,
+            "branches": 96,
             "functions": 99,
             "lines": 99
         },
