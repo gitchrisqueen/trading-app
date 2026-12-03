@@ -1,0 +1,23 @@
+{
+  "family": "gng-g2-carry-costs2x",
+  "purpose": "G2: funding carry, costs doubled (go-no-go pre-registration)",
+  "strategy": "carry",
+  "instrument": "BTC-PERPETUAL",
+  "venue": "deribit",
+  "data": {
+    "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"
+  },
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2020-05-01T08:00:00Z",
+  "to": "2025-11-01T08:00:00Z",
+  "broker": {
+    "fillRule": "trade_through",
+    "slippageTicks": 4,
+    "sameBarMode": "pessimistic",
+    "restingGapFill": "limit",
+    "makerFee": 0.0003,
+    "takerFee": 0.0007
+  },
+  "startingEquityBTC": 1,
+  "carry": {}
+}
