@@ -3,8 +3,7 @@
  */
 
 // Trade plan for a zone: entry, stop and target, the bracket order object, its uid and label, and
-// reward-to-risk. Pure functions. Moved from `src/tradinglogic.js` (task T17) with the same results: the ratio
-// is floored (KNOWN DEFECT, fixed by T18).
+// reward-to-risk. Pure functions. Moved from `src/tradinglogic.js` (task T17). The ratio is the raw ratio since T18.
 
 const zones = require('./zones');
 const candles = require('./candles');
@@ -174,12 +173,12 @@ function getBOReward(bo) {
 }
 
 /**
- * Reward-to-risk, floored (KNOWN DEFECT, fixed by T18).
+ * Reward-to-risk, the raw ratio (not floored: 2.5 stays 2.5). Round it only for a log line.
  * @param {Object} bo - bracket order
  * @returns {number}
  */
 function getBORRratio(bo) {
-    return Math.floor(getBOReward(bo) / getBORisk(bo));
+    return getBOReward(bo) / getBORisk(bo);
 }
 
 /**

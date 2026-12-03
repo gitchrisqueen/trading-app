@@ -365,6 +365,19 @@ class HistoricalDataConnector extends iDataConnector {
         return this.broker.getEquityBTC() + this._unrealized();
     }
 
+    /**
+     * Account total of the replayed instrument's settlement currency, with its unrealised P&L. The one instrument
+     * is the only thing that settles, so any other currency is an error from the broker.
+     */
+    getAccountTotal(currency) {
+        return this.broker.getEquity(currency) + this._unrealized();
+    }
+
+    /** The instrument facts the engine sizes from (optional connector method). */
+    getInstrumentSpec(instrument) {
+        return this.broker.getInstrumentSpec(instrument);
+    }
+
     getPosition() {
         const p = this.broker.getPosition();
         return Object.assign({}, p, {floating_profit_loss: this._unrealized()});

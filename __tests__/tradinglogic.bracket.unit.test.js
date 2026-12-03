@@ -54,9 +54,8 @@ function makeLogic(connector) {
     tl.LTF = LTF;
     tl.insturmentTimeframeMap = new Map([[LTF, INSTRUMENT]]);
     tl.bracketReleaseGraceMs = 0;
-    // Sizing is owned by another task: pin it so these tests only cover order flow
-    jest.spyOn(tl, 'getTradeSize').mockReturnValue(30);
-    jest.spyOn(tl, 'getRiskMultiplier').mockReturnValue(1);
+    // Pin the size so these tests only cover order flow (sizing has its own tests)
+    jest.spyOn(tl, 'getBracketTradeSize').mockReturnValue({size: 30, reason: null});
     return tl;
 }
 

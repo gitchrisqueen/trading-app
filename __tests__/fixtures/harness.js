@@ -28,7 +28,8 @@ const LEGACY_RULES = Object.freeze({backtest: true, params: Object.freeze({conte
  * @param {Object} [options.bars]       timeframe -> array of bars, loaded into barMap
  * @param {number} [options.price]      current price for every timeframe
  * @param {Object} [options.connector]  options passed to FakeDataConnector
- * @param {Object} [options.logic]      options passed to TradingLogic (for example `LEGACY_RULES`)
+ * @param {Object} [options.logic]      options passed to TradingLogic (for example `LEGACY_RULES`, or params,
+ *                                      backtest, instrumentSpec)
  */
 function makeLogic(options = {}) {
     const connector = new FakeDataConnector(options.connector || {});

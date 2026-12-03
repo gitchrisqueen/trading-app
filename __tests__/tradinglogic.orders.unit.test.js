@@ -66,9 +66,12 @@ describe('placeQueuedBracketOrders', () => {
     test('price between stop and entry: the entry becomes a stop-market order', async () => {
         const {tl, connector} = queued(9950);
         await tl.placeQueuedBracketOrders();
-        // Size: 2% of 9950 USD = 199; 199 / 0.5 = 398, rounded up to 400; multiplier 1
+        // Size (T18), by hand. Equity 1 BTC, risk 1% = 0.01 BTC. Entry 10000, stop 9900. Stop slippage 2 ticks x 0.5
+        // = 1, so the stop fills at 9899; taker fee 0.0005. Loss per USD = (1/9899 - 1/10000) + 0.0005 / 9899
+        // = 1.020305e-6 + 5.0510e-8 = 1.070815e-6 BTC. 0.01 / 1.070815e-6 = 9338.68 USD. Leverage cap 3 x 9950 =
+        // 29850 USD does not bind. Rounded down to the 10 USD step: 9330
         expect(connector.callsTo('placeOrder').map((c) => c.args)).toEqual(
-            [[INSTRUMENT, 'buy_stop_market', 400, 10000, UID + '|entry', false]]);
+            [[INSTRUMENT, 'buy_stop_market', 9330, 10000, UID + '|entry', false]]);
         expect(tl.getQueuedOrders().size).toBe(0);
     });
 

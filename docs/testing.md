@@ -71,18 +71,16 @@ From the plan, section 4. Each is still present in the code and has at least one
 |---|---|---|
 | Strength angle is atan(price / milliseconds), so it is always about 0; uses `legEnd.low` for `legEnd.high` | trades | T21 |
 | Odds enhancers are scored on the opposing zone, not the entry zone | trades | T21 |
-| Risk is capped at the tick size, so size ignores stop distance; size rounds up; leverage clamp is inverted (always 1x) | sizing | T18 |
-| `getBORRratio` floors the ratio | trades | T18 |
 | Zones: legs are not checked (continuation bases count); type follows price, so a broken zone flips; distal uses the body | zones, curve | T19 |
 | Freshness: wick-only touches are ignored | freshness | T20 |
 | Trail stop steps by 1R; neither preset plan exists | orders | T23 |
 | Zones come from `BTC-PERPETUAL` but orders go to the most liquid dated future | bars | T25 |
 
-Not pinned, because they are already fixed: the curve, trend and decision-table defects (fixed by T22: the curve used the latest zones and called price outside the range Equal, the trend had no tolerance and an unknown trend threw, and two matrix cells read the ITF zone). The old behaviour is still selectable with `contextRules: 'legacy'`, in a backtest only, and the `legacy` blocks in the curve, trend, trades and bars tests pin it, so an A/B backtest compares against exactly what ran before. The unknown-trend crash of `init` and the overlapping `handleOpenOrders` calls (fixed by T10, issue #55; `tradinglogic.bars.unit.test.js` now pins the fixed behaviour), the zone update and bar eviction defects (fixed by T11, issue #56: `updateBaseMap` now calls `pop()`, and `removeFirstBarFromMap` evicts from the bar map of the timeframe, keeping every bar from the oldest known zone onward, so the map is not yet bounded in practice, see the last row of the spec rules table), the bracket safety and `placeBracketOrder` result defects (fixed by T02, PR #77) and the Dockerfile run path (fixed by T01, PR #76). The plan's "any position in profit is closed when no orders remain" rule was replaced in T02 by `reconcileOrphanPosition`, which the bracket test covers. Nothing here pins `src/deribit.js`; the fake connector stands in for it.
+Not pinned, because they are already fixed: the sizing defects (risk capped at the tick size so size ignored the stop distance, size rounded up, an inverted leverage clamp) and the floored reward-to-risk ratio (fixed by T18, issue #63: `sizing.positionSize` sizes from the stop distance and rounds down, `getBORRratio` returns the raw ratio; the old sizing stays only as `sizingMode: 'legacy'`, which a backtest can select and a live run refuses, and `tradinglogic.sizing.unit.test.js` pins it under "legacy sizing"), the curve, trend and decision-table defects (fixed by T22: the curve used the latest zones and called price outside the range Equal, the trend had no tolerance and an unknown trend threw, and two matrix cells read the ITF zone). The old behaviour is still selectable with `contextRules: 'legacy'`, in a backtest only, and the `legacy` blocks in the curve, trend, trades and bars tests pin it, so an A/B backtest compares against exactly what ran before. The unknown-trend crash of `init` and the overlapping `handleOpenOrders` calls (fixed by T10, issue #55; `tradinglogic.bars.unit.test.js` now pins the fixed behaviour), the zone update and bar eviction defects (fixed by T11, issue #56: `updateBaseMap` now calls `pop()`, and `removeFirstBarFromMap` evicts from the bar map of the timeframe, keeping every bar from the oldest known zone onward, so the map is not yet bounded in practice, see the last row of the spec rules table), the bracket safety and `placeBracketOrder` result defects (fixed by T02, PR #77) and the Dockerfile run path (fixed by T01, PR #76). The plan's "any position in profit is closed when no orders remain" rule was replaced in T02 by `reconcileOrphanPosition`, which the bracket test covers. Nothing here pins `src/deribit.js`; the fake connector stands in for it.
 
 ## Spec rules not implemented yet
 
-20 `test.failing` tests. Spec sections refer to `wiki/TradingStrategyDoc_text_only.md`.
+16 `test.failing` tests. Spec sections refer to `wiki/TradingStrategyDoc_text_only.md`.
 
 | Rule | Spec section | Test file | Task |
 |---|---|---|---|
@@ -90,8 +88,6 @@ Not pinned, because they are already fixed: the curve, trend and decision-table 
 | Continuation (RBR) bases are not zones; a zone needs a leg-in; zone type is fixed at detection | 4 | zones | T19 |
 | A wick-only retest is a retracement (not fresh, freshness 1.5); one full retest scores 1.5 | 5 | freshness | T20 |
 | Odds enhancers on the entry zone; profit zone per trade; ATR strength; minimum score 8 | 9 | trades | T21 |
-| R:R is not floored | 1 | trades | T18 |
-| Size from stop distance, rounded down | 11.5 | sizing | T18 |
 | Plan #1: stop to breakeven at 2R, not 1R steps | 11.3 | orders | T23 |
 | Orders go to `BTC-PERPETUAL` (decision D1) | 2 | bars | T25 |
 | The bar map holds its loaded size even while an old zone exists. Today, once a zone sits near the start of the window, eviction is skipped and the map grows by one bar per new bar (about 1440 a day on the 1-minute LTF). Since #123 range reads are binary searches and touch counts are extended bar by bar, but `determineTrend` still reads every ITF bar and each new zone is counted from its end, so the work per bar and the memory still grow with the map. Watch the debug log line `Bar map for timeframe <tf> not trimmed ... Bars held: <n>`, which appears on every new bar while this holds. No spec section states a zone expiry rule, so the spec owner has to supply one (issue #134) | none | bars | none yet, needs the spec owner |

@@ -17,6 +17,8 @@ class FakeDataConnector extends iDataConnector {
      * @param {Array} [options.openOrders]
      * @param {boolean} [options.loggedIn]
      * @param {number} [options.accountTotalBTC]
+     * @param {Object} [options.instrumentSpec]  what getInstrumentSpec returns (default: BTC-PERPETUAL as Deribit
+     *        lists it: inverse, tick 0.5 USD, contract 10 USD, taker fee 0.05%)
      */
     constructor(options = {}) {
         super();
@@ -27,6 +29,10 @@ class FakeDataConnector extends iDataConnector {
         this.openOrders = options.openOrders || [];
         this.loggedIn = options.loggedIn !== undefined ? options.loggedIn : true;
         this.accountTotalBTC = options.accountTotalBTC !== undefined ? options.accountTotalBTC : 1;
+        this.instrumentSpec = options.instrumentSpec || {
+            name: 'BTC-PERPETUAL', inverse: true, tickSize: 0.5, contractSize: 10, settlementCurrency: 'BTC',
+            takerFee: 0.0005
+        };
         this.prices = new Map();
         this.orderTypes = {
             buylimit: "buy_limit",
@@ -107,6 +113,12 @@ class FakeDataConnector extends iDataConnector {
     isLoggedIn() {
         this._record('isLoggedIn', arguments);
         return this.loggedIn;
+    }
+
+    /** Optional method (not in iDataConnector.METHOD_NAMES): the instrument facts the engine sizes from. */
+    getInstrumentSpec(instrument) {
+        this._record('getInstrumentSpec', arguments);
+        return this.instrumentSpec;
     }
 
     getAccountTotalBTC() {
