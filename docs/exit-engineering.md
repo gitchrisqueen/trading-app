@@ -451,6 +451,13 @@ The common config (`purpose` differs per run):
 }
 ```
 
+**Rerun on the new master (added 2026-12-03 after 20:12 UTC, before any run on it).** After the two trials below were
+run, `master` moved to 24e1f15 (PR #207, issue #193: one bracket per zone pair; a queued or resting bracket keeps its
+score only while it holds), which changes which entries the engine takes. Trials from before that commit are not
+comparable with later ones. So the same two configurations, unchanged, are run again with run ids
+`v08b-1y-baseline-m24e1f15` and `v08b-1y-partial-m24e1f15` on the branch with 24e1f15 merged, and those are the
+reported result. The first two trials stay in the ledger and are labelled "before #193" wherever they are named.
+
 **What is reported**, for each run: the risk-limit halt (which limit, date, equity) and the pauses, from the run's log;
 the first and last entry dates; the trade count; exits by reason and how many trades took the partial; gross R
 (before fees and funding), fees in R, net R (expectancy) with the report's 95% weekly block-bootstrap interval; how
