@@ -308,6 +308,12 @@ describe('the funding-carry benchmark: its judged daily series, compounded by we
         expect(f.spa).toMatchObject({status: 'ok', benchmark: 'zero', models: 1});
         expect(f.spa.value).toBe(spa.p_consistent);
         expect(f.pbo).toMatchObject({status: 'cannot_compute', reason: 'too_few_parameter_sets'});
+        // The one cross-basis statistic says so (docs/eval-stats.md, "Never mixed, with one exception")
+        expect(f.dsr.basis_note).toMatch(/^cross-basis: .* judged USD series; V is the pool of weekly BTC return/);
+        expect(result.families['bench-tsmom'].dsr).not.toHaveProperty('basis_note');
+        const text = [];
+        run(['--dir', dir, '--runs', runs], (m) => text.push(m));
+        expect(text.join('\n')).toMatch(/family bench-carry:[^]*?deflated Sharpe ratio: .*\[cross-basis: /);
     });
 
     test('an all-zero judged series is not defined: named, never a zero or a pass', () => {

@@ -181,7 +181,7 @@ function renderStatistics(f, out, indent) {
         `; N ${d.trials}, finished used ${d.finished_trials}, weeks ${d.weeks}, ` +
         `SR0 ${fix(d.expected_max_sharpe, 4)}, V ${fix(d.variance, 6)}, skew ${fix(d.moments.skew)}, ` +
         `kurtosis ${fix(d.moments.kurtosis)}` +
-        (d.note ? `, ${d.note}` : '') : ''));
+        (d.note ? `, ${d.note}` : '') : '') + (d.basis_note ? ` [${d.basis_note}]` : ''));
     const p = f.pbo;
     out(`${indent}probability of backtest overfitting: ${fix(p.value)} ${verdict(p)}` + (p.status === 'ok' ?
         `; parameter sets ${p.parameter_sets}, weeks ${p.weeks} (used ${p.weeks_used}, dropped ` +

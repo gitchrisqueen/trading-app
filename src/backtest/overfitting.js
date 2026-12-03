@@ -887,6 +887,11 @@ function returnStatistics(finished, strategy, {n, equitySharpes, judgedFor, seed
         weekly_sharpe: best.m.sharpe, weeks: best.m.weeks};
     out.dsr = deflatedSharpe({weekly: best.w.values, trials: n, trialSharpes: equitySharpes},
         {minWeeks: options.minWeeks});
+    if (carry) {
+        out.dsr.basis_note = 'cross-basis: SR, skew, kurtosis and T are the judged USD series; V is the pool of ' +
+            'weekly BTC return Sharpe ratios. A screen for selection bias, not a like-for-like deflation: never rank ' +
+            'it against another family\'s DSR';
+    }
     const firstBySet = new Map();
     for (const x of usable) if (!firstBySet.has(x.row.param_hash)) firstBySet.set(x.row.param_hash, x);
     const sets = Array.from(firstBySet.values());
