@@ -102,11 +102,29 @@ describe('hand-built sample of 10 trades', () => {
         expect(m.funding_r.value).toBe(0);
     });
 
-    test('smallest detectable edge: t(9) * se = 2.262157 * 0.541603 = 1.2252 R', () => {
-        expect(m.min_detectable_edge_r.value).toBeCloseTo(1.2252, 4);
-        expect(m.min_detectable_edge_r.n).toBe(10);
-        expect(m.min_detectable_edge_r.with_80pct_power).toBeCloseTo((2.26215716 + 0.8416212) * 0.541603, 4);
-        expect(m.min_detectable_edge_r.bootstrap_half_width).toBeGreaterThan(0);
+    test('smallest reliably detectable edge: (t(9) + 0.8416) * se, se the larger of the two standard errors', () => {
+        // plain se = 0.541603. The weekly bootstrap implies half-width / 1.96. The larger of the two is used.
+        // With the plain se: (2.262157 + 0.841621) * 0.541603 = 1.6810 R; the 95% interval half-width t * se = 1.2252 R
+        const d = m.min_detectable_edge_r;
+        expect(d).toMatchObject({n: 10, power: 0.8});
+        expect(d.standard_error_plain).toBeCloseTo(0.541603, 6);
+        expect(d.standard_error_used).toBeGreaterThanOrEqual(d.standard_error_plain);
+        expect(d.standard_error_used).toBeCloseTo(Math.max(0.541603, d.bootstrap_half_width / 1.959964), 5);
+        expect(d.value).toBeCloseTo((2.26215716 + 0.8416212) * d.standard_error_used, 6);
+        expect(d.ci_half_width_95).toBeCloseTo(2.26215716 * d.standard_error_used, 6);
+        expect(d.value).toBeGreaterThan(d.ci_half_width_95);
+        expect(d.value).toBeGreaterThanOrEqual(1.681);
+    });
+
+    test('with the bootstrap wider than the plain error, the bootstrap error is the one used', () => {
+        // 40 weeks; the first 20 weeks hold only wins, the rest only losses: the weeks differ far more than the
+        // trades inside them, so the block interval is wider than the plain one
+        const monday = (k) => MONDAY_EPOCH_MS + k * WEEK_MS;
+        const rows = Array.from({length: 80}, (_, i) =>
+            trade(i + 1, i < 40 ? 1.5 : -1, monday(Math.floor(i / 2)) + DAY));
+        const d = computeMetrics(rows, {seed: 1, bootstrapReps: 2000}).min_detectable_edge_r;
+        expect(d.bootstrap_half_width / 1.959964).toBeGreaterThan(d.standard_error_plain);
+        expect(d.standard_error_used).toBeCloseTo(d.bootstrap_half_width / 1.959964, 6);
     });
 
     test('trades per month: 10 trades over 24.016 months', () => {
@@ -196,7 +214,7 @@ describe('figures that are not defined are null with a reason, never 0 or Infini
     test('one trade: no standard error, no interval, no detectable edge', () => {
         const m = computeMetrics([trade(1, 2, EXITS[0])], {window: WINDOW});
         expect(m.expectancy_r).toMatchObject({value: 2, standard_error: null, bootstrap_ci95: null,
-            ci_excludes_zero: null});
+            ci_excludes_zero: null, ci_reliable: false});
         expect(m.expectancy_r.standard_error_reason).toMatch(/fewer than 2/);
         expect(m.expectancy_r.bootstrap_reason).toMatch(/fewer than 2 weekly blocks/);
         expect(m.min_detectable_edge_r).toMatchObject({value: null, n: 1});
@@ -314,7 +332,18 @@ describe('bootstrap', () => {
         expect(high - low).toBeLessThan(0.32);
         expect(m.expectancy_r.standard_error).toBeCloseTo(1.1547 / 20, 1);
         expect(m.expectancy_r.ci_excludes_zero).toBe(true);
+        expect(m.expectancy_r.ci_reliable).toBe(true);
         expect(m.expectancy_r.bootstrap_blocks).toBe(100);
+    });
+
+    test('a rough interval makes no claim about zero: 3 weeks that all win give null, not true', () => {
+        const monday = (k) => MONDAY_EPOCH_MS + k * WEEK_MS;
+        const rows = Array.from({length: 9}, (_, i) => trade(i + 1, 1 + (i % 3), monday(Math.floor(i / 3)) + DAY));
+        const e = computeMetrics(rows, {seed: 1, bootstrapReps: 500}).expectancy_r;
+        expect(e.bootstrap_ci95[0]).toBeGreaterThan(0);
+        expect(e.ci_excludes_zero).toBeNull();
+        expect(e.ci_reliable).toBe(false);
+        expect(e.ci_reliable_reason).toMatch(/too rough/);
     });
 
     test('an edge of exactly 0 is not called significant', () => {

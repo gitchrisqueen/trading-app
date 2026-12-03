@@ -14,7 +14,8 @@
  *   net P&L      = realised P&L - fees + funding, over the whole round trip
  *   planned risk = entry amount x the distance from the PLANNED entry price to the PLANNED stop price
  *                  (inverse: amount * |1/entry - 1/stop|; linear: amount * |entry - stop|)
- * Slippage and fees are not in the denominator, so they lower R and never raise it. A zero, missing or
+ * Slippage, fees and funding are measured in the numerator against a risk fixed by the plan: adverse ones lower R,
+ * favourable ones (a gap through the target, a better fill) can raise it. A zero, missing or
  * non-finite planned risk gives `r_multiple: null` and a reason, never 0.
  */
 
@@ -81,13 +82,15 @@ function lowerBound(times, t) {
 }
 
 /**
- * Worst and best excursion of a trade in R, from the 1-minute bars while it was open.
+ * Worst and best excursion of a trade in price-R, from the 1-minute bars while it was open.
  *   MAE: the lowest low (long) or highest high (short) over the bars from the entry bar to the exit bar inclusive.
- *        The extreme may have come before the entry fill inside the entry bar, so MAE is overstated, never understated.
+ *        The extreme may have come before the entry fill inside the entry bar, so MAE is overstated in price,
+ *        never understated.
  *   MFE: the best price over the bars strictly between the entry bar and the exit bar. The ordering inside the entry
  *        and exit bars is unknown, so those two bars do not count; the entry and exit prices themselves do.
- *        MFE is understated, never overstated.
- * Both are price distances divided by the planned risk in price, signed so MAE <= 0 <= MFE.
+ *        MFE is understated in price, never overstated.
+ * Both are price distances divided by the planned risk in PRICE, signed so MAE <= 0 <= MFE. For an inverse contract
+ * a price-R is not the same as the r_multiple (P&L in BTC is not linear in price), so the two are not comparable.
  */
 function excursions(bars, long, entryMs, exitMs, entryPrice, exitPrice, riskPrice) {
     if (!bars) {

@@ -6,8 +6,9 @@
  * Turn a finished run folder (docs/backtest.md) into `tradelog.csv`, `metrics.json` and `report.md`
  * (docs/backtest-metrics.md). Reporting only: no order, no engine, no exchange.
  *
- * Reads `manifest.json`, `ledger.json`, `requests.json` and (when the run wrote it) `decisions.json`. The ledger
- * must match the sha256 in the manifest, so a report is never made from an edited ledger. The 1-minute bars are
+ * Reads `manifest.json`, `ledger.json`, `requests.json` and (when the run wrote it) `decisions.json`. Each must match
+ * the sha256 in the manifest (a run from before the hashes were recorded gets a caveat instead), so a report is never
+ * made from edited run files. The manifest itself is trusted. The 1-minute bars are
  * read again, through the holdout guard, for the excursions and the end-of-run mark.
  */
 
@@ -28,6 +29,19 @@ function readJson(file, label) {
         return JSON.parse(fs.readFileSync(file, 'utf8'));
     } catch (error) {
         throw new Error(`Cannot read ${label} (${path.basename(file)}): ${error.message}`);
+    }
+}
+
+/** Refuse a run file whose sha256 differs from the manifest's; say so when the manifest has no hash for it. */
+function checkHash(name, value, expected, caveats) {
+    if (expected === undefined) {
+        caveats.push(`${name} has no sha256 in the manifest (the run predates it): it is read unverified.`);
+        return;
+    }
+    const actual = crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    if (actual !== expected) {
+        throw new Error(`${name} does not match the manifest: sha256 ${actual}, manifest ${expected}. ` +
+            `No report is made from an edited run file.`);
     }
 }
 
@@ -86,7 +100,8 @@ function metricRows(m) {
         row('Expectancy (mean R)', fmt(e.value), e.n, `total ${fmt(e.total_r, 2)} R; standard error ` +
             `${fmt(e.standard_error)}`),
         row('95% block-bootstrap interval of mean R', ci, e.n, e.bootstrap_reason ||
-            `${e.bootstrap_blocks} weekly blocks, ${e.bootstrap_reps} draws, seed ${e.bootstrap_seed}`),
+            `${e.bootstrap_blocks} weekly blocks, ${e.bootstrap_reps} draws, seed ${e.bootstrap_seed}` +
+            (e.ci_reliable ? '' : `; not reliable: ${e.ci_reliable_reason}`)),
         row('Median R', fmt(m.median_r.value), m.median_r.n),
         row('Profit factor', pf.value === null ? `n/a (${pf.reason})` : fmt(pf.value, 2), pf.n,
             `gross profit ${fmt(pf.gross_profit_r, 2)} R, gross loss ${fmt(pf.gross_loss_r, 2)} R`),
@@ -108,8 +123,9 @@ function metricRows(m) {
         row('Fees (R, a cost)', fmt(m.fees_r.value, 2), m.fees_r.n),
         row('Funding (R, received)', fmt(m.funding_r.value, 2), m.funding_r.n,
             m.funding_r.funding_modelled === false ? 'funding was NOT modelled in this run' : ''),
-        row('Smallest edge this sample can tell from zero (95%)', mde.value === null ? `n/a (${mde.reason})` :
-            `${fmt(mde.value)} R`, mde.n, mde.value === null ? '' : `with 80% power: ${fmt(mde.with_80pct_power)} R`),
+        row('Smallest edge this sample reliably tells from zero (95%, 80% power)', mde.value === null ?
+            `n/a (${mde.reason})` : `${fmt(mde.value)} R`, mde.n, mde.value === null ? '' :
+            `an edge of ${fmt(mde.ci_half_width_95)} R (the 95% interval half-width) is missed half the time`),
     ];
 }
 
@@ -208,10 +224,12 @@ function generateReport(runDir, options = {}) {
     }
     const requests = readJson(path.join(runDir, 'requests.json'), 'the order record');
     const caveats = [];
+    checkHash('requests.json', requests, manifest.requests_sha256, caveats);
     let decisions = [];
     const decisionsFile = path.join(runDir, 'decisions.json');
     if (fs.existsSync(decisionsFile)) {
         decisions = readJson(decisionsFile, 'the decision record');
+        checkHash('decisions.json', decisions, manifest.decisions_sha256, caveats);
     } else {
         caveats.push('This run has no decisions.json (it predates the decision record): zone, timeframe, ' +
             'odds-enhancer, curve and trend columns are empty.');

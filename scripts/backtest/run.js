@@ -231,6 +231,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
         data: data,
         git: gitState(),
         ledger_sha256: result.ledgerHash,
+        requests_sha256: hashJson(result.requests),
+        decisions_sha256: hashJson(result.decisions),
         summary: {
             bars_replayed: result.barsReplayed,
             order_requests: result.requests.filter(r => r.method === 'placeOrder').length,

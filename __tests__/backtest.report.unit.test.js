@@ -211,6 +211,36 @@ describe('report on a real run', () => {
         expect(() => generateReport(runDir)).toThrow(/does not match the manifest/);
     });
 
+    test('an edited order record or decision record is refused, naming the file', async () => {
+        const {dir: runDir} = await makeRun();
+        const requestsFile = path.join(runDir, 'requests.json');
+        const original = fs.readFileSync(requestsFile, 'utf8');
+        const requests = JSON.parse(original);
+        requests[0].args[3] = 150;
+        fs.writeFileSync(requestsFile, JSON.stringify(requests));
+        expect(() => generateReport(runDir)).toThrow(/requests\.json does not match the manifest/);
+        fs.writeFileSync(requestsFile, original);
+        const decisionsFile = path.join(runDir, 'decisions.json');
+        const decisions = JSON.parse(fs.readFileSync(decisionsFile, 'utf8'));
+        decisions[0].zone = 'supply';
+        fs.writeFileSync(decisionsFile, JSON.stringify(decisions));
+        expect(() => generateReport(runDir)).toThrow(/decisions\.json does not match the manifest/);
+    });
+
+    test('a run whose manifest has no request or decision hash is read with a loud caveat', async () => {
+        const {dir: runDir} = await makeRun();
+        const file = path.join(runDir, 'manifest.json');
+        const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+        expect(manifest.requests_sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(manifest.decisions_sha256).toMatch(/^[0-9a-f]{64}$/);
+        delete manifest.requests_sha256;
+        delete manifest.decisions_sha256;
+        fs.writeFileSync(file, JSON.stringify(manifest));
+        const text = generateReport(runDir).markdown;
+        expect(text).toMatch(/requests\.json has no sha256 in the manifest/);
+        expect(text).toMatch(/decisions\.json has no sha256 in the manifest/);
+    });
+
     test('a folder that is not a finished run is refused with the file named', async () => {
         const empty = fs.mkdtempSync(path.join(dir, 'empty-'));
         expect(() => generateReport(empty)).toThrow(/Cannot read the run manifest \(manifest.json\)/);

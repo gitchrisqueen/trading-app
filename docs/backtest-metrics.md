@@ -19,8 +19,11 @@ npm run backtest:report -- runs/try-1 --seed 7 --reps 20000
 | `metrics.json` | Every metric with its sample size, the exclusions, the warnings, the never-filled brackets, the ledger anomalies and the caveats |
 | `report.md` | The same in a short readable report: config hash, data range, cost settings, funding yes or no, every caveat |
 
-The report is built only from the run folder. It refuses a ledger whose sha256 differs from `manifest.json`, so a
-report is never made from an edited ledger. It re-reads the 1-minute bars (through the holdout guard, purpose
+The report is built only from the run folder. It refuses a ledger, order record or decision record whose sha256
+differs from `manifest.json`, so a report is never made from edited run files. A run from before the order and
+decision hashes were recorded is read with a caveat that says so. The manifest itself is trusted: anyone who can edit
+the folder can edit it too. The three output files are written one after another and overwrite the earlier ones; after
+a crash, run the command again. It re-reads the 1-minute bars (through the holdout guard, purpose
 `research`) for the excursions and for marking a trade still open at the end. Running it twice with the same seed gives
 byte-identical files.
 
@@ -101,8 +104,9 @@ planned risk = entry amount x distance from the PLANNED entry to the PLANNED sto
 R            = net P&L / planned risk
 ```
 
-- The risk is the engine's plan, not what happened. Slippage, a gap through the stop and fees are in the numerator and
-  not the denominator, so they can only lower R. A stop that fills at a gap can lose more than 1 R.
+- The risk is the engine's plan, not what happened. Slippage, a gap, fees and funding are measured in the numerator
+  against that fixed risk: adverse ones lower R (a stop that fills at a gap can lose more than 1 R), favourable ones (a
+  gap through the target, a better fill) can raise it.
 - The amount is the amount actually entered, so a position the engine sized differently is still measured against its
   own planned risk.
 - A zero, missing, unreadable or non-finite planned risk gives `r_multiple: null` and an `r_null_reason`, never 0.
@@ -116,14 +120,16 @@ metric. The exchange index price is not used.
 
 ### Excursions
 
-`mae_r` and `mfe_r` are price distances divided by the planned risk in price, signed so MAE is at most 0 and MFE at
-least 0. The 1-minute bars cannot say what came first inside a bar, so both are bounded the safe way:
+`mae_r` and `mfe_r` are price distances divided by the planned risk in price ("price-R"), signed so MAE is at most 0
+and MFE at least 0. For an inverse contract a price-R is not the `r_multiple` (the P&L in BTC is not linear in price),
+so do not compare the two. The 1-minute bars cannot say what came first inside a bar, so both are bounded the safe way
+in price terms:
 
 - MAE uses the lowest low (long) or highest high (short) over the bars from the entry bar to the exit bar, both
   inclusive. The extreme may have come before the entry fill or after the exit inside those bars, so MAE is
-  overstated, never understated.
+  overstated in price, never understated.
 - MFE uses only the bars strictly between the entry bar and the exit bar, plus the exit price itself. MFE is
-  understated, never overstated.
+  understated in price, never overstated.
 
 ## Metrics
 
@@ -145,9 +151,9 @@ All R metrics use the trades that have an R multiple, ordered by exit time. `n` 
 | Trades per month | Trades in the log divided by the window length in months (365.25 / 12 days). Null when the window is shorter than a month | Counts every trade in the log, excluded ones too |
 | Results by calendar year | Per UTC year of exit: `n`, total R, mean R, win rate, and a small-sample flag (n < 30). Years with no trade in the window show `n` 0 | Few trades per year; a year of 4 trades is noise |
 | Share of total R from the best year | Total R of the year with the most R divided by total R. Null unless total R > 0 | Can exceed 100% when other years lost |
-| Share of total R from the best 5% of trades | The best `ceil(0.05 x n)` trades' R divided by total R. Null unless total R > 0 | For n < 20 it is the single best trade |
+| Share of total R from the best 5% of trades | The best `ceil(0.05 x n)` trades' R divided by total R. Null unless total R > 0 | For n up to 20 it is the single best trade |
 | Fees and funding in R | Sum of `fees_r` (a cost) and of `funding_r` (received; negative is paid) | Funding is 0 when the run did not model it; the report says so |
-| Smallest detectable edge | `t(0.975, n-1) x standard error`: the half-width of the 95% t interval of mean R. A true average edge below this cannot be told from zero by this sample. Also with 80% power `(t + 0.8416) x se`, and the half-width of the bootstrap interval for comparison. Null for `n` < 2 or zero variance | The plain standard error assumes independent trades. Read the larger of it and the bootstrap half-width |
+| Smallest detectable edge | `(t(0.975, n-1) + 0.8416) x se`: the smallest true average edge this sample would reliably (80% power) tell from zero at 95%. `se` is the larger of the plain standard error `sd / sqrt(n)` and the standard error the weekly bootstrap implies (its half-width / 1.96). Also reported: `ci_half_width_95` (`t x se`), the smaller 50%-power figure: an edge that size is missed half the time. Null for `n` < 2 or zero variance | Assumes the spread seen is the true spread; a sample with few trades under-states it |
 
 Everything is deterministic for a given seed: the bootstrap uses its own seeded generator (mulberry32) and nothing
 reads a clock.
@@ -159,6 +165,13 @@ reads a clock.
 - They are in-sample unless the run's date range is out of sample. Nothing here knows which it is.
 - They measure the engine as it is, defects included (`docs/testing.md`), on the simulated broker's fills
   (`docs/backtest-simbroker.md`, "Known biases"), with funding off unless the run modelled it.
-- A 3 R trade has an R spread of about 1.8. Proving a 0.1 R edge takes about 1,250 trades; 100 trades only prove an
-  edge of about 0.35 R or more (plan section 8). The smallest-detectable-edge figure is there so a reader sees this for the actual
-  count.
+- Sample size and edge, at 80% power and 95% confidence: the trades needed are `((1.96 + 0.84) x sd / edge)^2`. With
+  an R standard deviation of 1.8 (the plan's working figure for a 3 R target, plan section 8) a 0.1 R edge needs about
+  2,540 trades, and 100 trades resolve only an edge of about `2.8 x 1.8 / 10 = 0.5 R`. At 50% power (an edge the
+  sample finds half the time) the figures are about 1,250 trades and 0.35 R; plan section 8 quotes those. The
+  smallest-detectable-edge figure is there so a reader sees this for the actual count.
+- A scale-in is measured against the first bracket's planned stop and entry but the total amount entered, so a
+  scale-in placed at another stop has an approximate planned risk.
+- `expectancy_r.ci_excludes_zero` is `null` (and `ci_reliable` false, with a reason) when there are fewer than 30
+  trades or 30 weekly blocks: an interval that rough says nothing about zero. Later tasks that read `metrics.json`
+  must check `ci_reliable` first.

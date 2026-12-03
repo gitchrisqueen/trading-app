@@ -300,8 +300,21 @@ function computeMetrics(trades, options = {}) {
         bootstrap_ci95: boot.low === null ? null : [boot.low, boot.high],
         bootstrap_reason: boot.reason, bootstrap_blocks: boot.blocks, bootstrap_reps: boot.reps,
         bootstrap_seed: boot.seed,
-        ci_excludes_zero: boot.low === null ? null : (boot.low > 0 || boot.high < 0),
+        ci_excludes_zero: null,
+        ci_reliable: false,
+        ci_reliable_reason: null,
     };
+    // A percentile interval on few weeks or few trades has poor coverage: no verdict on zero is offered for it
+    const ci = out.expectancy_r;
+    if (boot.low === null) {
+        ci.ci_reliable_reason = boot.reason;
+    } else if (n < SMALL_SAMPLE || boot.blocks < MIN_BLOCKS) {
+        ci.ci_reliable_reason = `fewer than ${SMALL_SAMPLE} trades or ${MIN_BLOCKS} weekly blocks (${n} trades, ` +
+            `${boot.blocks} blocks): the interval is too rough to say whether it excludes zero`;
+    } else {
+        ci.ci_reliable = true;
+        ci.ci_excludes_zero = boot.low > 0 || boot.high < 0;
+    }
     out.median_r = {value: median(sorted), n: n};
 
     const grossWin = sum(wins);
@@ -355,12 +368,17 @@ function computeMetrics(trades, options = {}) {
             'fewer than 2 trades', {n: n});
     } else {
         const t = tCritical(n - 1);
+        const bootHalf = boot.low === null ? null : (boot.high - boot.low) / 2;
+        // The wider of the two standard errors: the plain one and the one the weekly bootstrap implies
+        const seUsed = bootHalf === null ? se : Math.max(se, bootHalf / Z_975);
         out.min_detectable_edge_r = {
-            value: t * se, n: n, critical_value: t,
-            with_80pct_power: (t + Z_80_POWER) * se,
-            bootstrap_half_width: boot.low === null ? null : (boot.high - boot.low) / 2,
-            definition: 'half-width of the 95% t interval of the mean R: a true average edge smaller than this ' +
-                'cannot be told from zero by this sample',
+            value: (t + Z_80_POWER) * seUsed, n: n, power: 0.8, critical_value: t,
+            standard_error_used: seUsed,
+            ci_half_width_95: t * seUsed,
+            standard_error_plain: se, bootstrap_half_width: bootHalf,
+            definition: 'the smallest true average edge this sample would reliably (80% power) tell from zero at ' +
+                '95%: (t + 0.8416) x se, with se the larger of the plain and the bootstrap standard error. ' +
+                'ci_half_width_95 (t x se) is the smaller 50%-power figure: an edge that size is missed half the time',
         };
     }
 
