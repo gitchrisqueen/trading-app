@@ -191,10 +191,11 @@ The log lines carry no time. The halt date comes from the ledger, whose last fil
 | 95% block-bootstrap interval of mean R | -1.567 to -0.661 (5 weekly blocks: the report marks it not reliable) | the same |
 | Mean R before costs (gross P&L over planned risk) | -0.527 | -0.527 |
 | Fees, mean R per trade (total) | 0.410 (14.36 R) | the same |
+| Funding received, total R (`funding_r`) | 0.162 (about 0.005 R a trade) | the same |
 | Smallest edge the count can tell from zero (95%, 80% power) | 0.682 R | the same |
 | Entries filled as taker | 24 of 35 | 24 of 35 |
 | Ledger sha256 | `54e92c38...5219d` | the same |
-| Order calls | 233 | 233, the same calls |
+| Order requests in `requests.json` (115 `placeOrder`, 115 `cancelByLabel`, 3 `editStopOrder`; the trial record's `order_requests` counts the 115 `placeOrder` only) | 233 | 233, the same requests |
 
 The two sides cover the same period, so the figures compare like for like. But they are the same trades, so the
 comparison says nothing about the filter.
@@ -227,7 +228,7 @@ run long enough, and rules that survive long enough, for the filter to meet trad
 `decisions.json` records queue checks, not trades. The filter-off run has 7,899 records: 34 for the 19 brackets the
 filter-on run vetoed (a bracket is recorded again each time it is found again while not in the queue) and 7,865 for
 the rest. The filter-on run has 7,886: the 19 vetoes (`uid: null`) and 7,867 others. None of these differences reached
-an order: the order calls and the ledger are identical. The run manifests say "tracked files modified" because the
+an order: the order requests and the ledger are identical. The run manifests say "tracked files modified" because the
 run appends to the tracked ledger file before it writes the manifest. The trial records leave `eval/trials/` out of
 that check and say `dirty: false`.
 
