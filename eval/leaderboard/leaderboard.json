@@ -1,0 +1,1459 @@
+{
+  "entries": [
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "wf-tooling-demo",
+      "id": "wf_989603d4dfddab48",
+      "kind": "walk_forward",
+      "note": null,
+      "out_of_sample": "stitched_test_windows",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "rank": 1,
+      "score": null,
+      "statistics": {
+        "applies_to": "this walk-forward (its stitched out-of-sample series)",
+        "dsr": {
+          "detail": "14 weeks, fewer than 30",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "18 weeks give 1 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for test run(s) f01-test-c02, f02-test-c02, f03-test-c02 (make baselines.json in each test run folder with npm run backtest:baselines and pass --walkforward)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "walk_forward": {
+        "candidates": 2,
+        "config12": "754770525794",
+        "duplicates": 0,
+        "flat_folds": [],
+        "folds": 3,
+        "id": "demo-2",
+        "not_finished": 0,
+        "status": "complete",
+        "test": {
+          "abandoned": 0,
+          "expected_at_most": 3,
+          "failed": 0,
+          "finished": 3,
+          "seen": 3
+        },
+        "train": {
+          "abandoned": 0,
+          "expected": 6,
+          "failed": 0,
+          "finished": 6,
+          "seen": 6
+        }
+      }
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "wf-tooling-demo",
+      "id": "wf_cdd749db00cbae5e",
+      "kind": "walk_forward",
+      "note": null,
+      "out_of_sample": "stitched_test_windows",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is incomplete"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (walk_forward_incomplete)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (walk_forward_incomplete)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (walk_forward_incomplete)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "rank": 2,
+      "score": null,
+      "statistics": {
+        "applies_to": "this walk-forward (its stitched out-of-sample series)",
+        "dsr": {
+          "detail": "walk-forward demo-1: 4 of 6 training trials finished, 0 of 0 test trials finished",
+          "passes": false,
+          "reason": "walk_forward_incomplete",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "walk-forward demo-1 did not run every candidate on every training window",
+          "passes": false,
+          "reason": "walk_forward_incomplete",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "walk-forward demo-1: 4 of 6 training trials finished, 0 of 0 test trials finished",
+          "passes": false,
+          "reason": "walk_forward_incomplete",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "walk_forward": {
+        "candidates": 2,
+        "config12": "7b4b9bab26fc",
+        "duplicates": 0,
+        "flat_folds": [
+          1,
+          2
+        ],
+        "folds": 3,
+        "id": "demo-1",
+        "not_finished": 0,
+        "status": "incomplete",
+        "test": {
+          "abandoned": 0,
+          "expected_at_most": 3,
+          "failed": 0,
+          "finished": 0,
+          "seen": 0
+        },
+        "train": {
+          "abandoned": 0,
+          "expected": 6,
+          "failed": 0,
+          "finished": 4,
+          "seen": 4
+        }
+      }
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "zone-baseline",
+      "from": "2025-03-01T00:00:00.000Z",
+      "id": "tr_2240bf4d757044e3",
+      "kind": "run",
+      "ledger_trades": 108,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "c7d2e77126dbfab2e7565ae6de6462f0d0ff410fb79d30e1c8fdd63db7926801",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "T21 odds enhancers: scoringRules spec (entry zone, ATR strength, profit zone per trade, minimum 8) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
+      "rank": 3,
+      "repeat_of": null,
+      "run_id": "t21-spec-merged",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "14 weeks give 0 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-06-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "zone-baseline",
+      "from": "2025-03-01T00:00:00.000Z",
+      "id": "tr_32bf8aee591d7a3b",
+      "kind": "run",
+      "ledger_trades": 86,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "e0ed397724936f684ba810673b01962e43327e477c003811556b89917fbb7dce",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "T21 odds enhancers: scoringRules legacy (the scoring and minimum 7 before T21) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
+      "rank": 4,
+      "repeat_of": null,
+      "run_id": "t21-legacy-merged",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "14 weeks give 0 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-06-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "v05-tsmom",
+      "from": "2019-05-01T00:00:00.000Z",
+      "id": "tr_470803881dd1e3c9",
+      "kind": "run",
+      "ledger_trades": 0,
+      "note": "no trades with an R multiple (a benchmark): the profit score and the statistics cannot cover it until issue #163 gives it a weekly series",
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "b591970710d61a0df6e3d2fbac99b0d55ce34c555b7c6d25cc2491ab08f11af1",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (no_r_trades)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (no_r_trades)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "pre-specified time-series momentum benchmark, long-short, default costs, funding history, research period 2019-05-01 to the holdout",
+      "rank": 5,
+      "repeat_of": null,
+      "run_id": "v05a-ls-945d378",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-12-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "zone-baseline",
+      "from": "2025-03-01T00:00:00.000Z",
+      "id": "tr_4b3ba5a8469e6f02",
+      "kind": "run",
+      "ledger_trades": 71,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "3cde592ab0361f9f8cfd1acb09e79ef28412c80cf55e1ba243c2e7a80fe3deb9",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "T21 odds enhancers: scoringRules spec (entry zone, ATR strength, profit zone per trade, minimum 8) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
+      "rank": 6,
+      "repeat_of": null,
+      "run_id": "t21-spec",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "14 weeks give 0 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-06-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "zone-baseline",
+      "from": "2025-03-01T00:00:00.000Z",
+      "id": "tr_50687d7a02f7995b",
+      "kind": "run",
+      "ledger_trades": 50,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "0d5a2030d2fc84f309be8bd2f3917a5bf5496ea7beb4eb2f7cbdad091291d979",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "T21 odds enhancers: scoringRules legacy (the scoring and minimum 7 before T21) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
+      "rank": 7,
+      "repeat_of": null,
+      "run_id": "t21-legacy",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "14 weeks, fewer than 30",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "14 weeks give 0 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-06-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "zone-baseline",
+      "from": "2025-03-01T00:00:00.000Z",
+      "id": "tr_77c8cb10e1fd2ad4",
+      "kind": "run",
+      "ledger_trades": 108,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "c7d2e77126dbfab2e7565ae6de6462f0d0ff410fb79d30e1c8fdd63db7926801",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "T21 odds enhancers: scoringRules spec (entry zone, ATR strength, profit zone per trade, minimum 8) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
+      "rank": 8,
+      "repeat_of": null,
+      "run_id": "t21-spec-head",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "14 weeks give 0 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-06-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "v05-tsmom",
+      "from": "2019-05-01T00:00:00.000Z",
+      "id": "tr_de28070d71a19360",
+      "kind": "run",
+      "ledger_trades": 0,
+      "note": "no trades with an R multiple (a benchmark): the profit score and the statistics cannot cover it until issue #163 gives it a weekly series",
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "559dd3591175d1589a9b5187553cc81b43ce1ce00942e20912e95d32ddceccab",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (no_r_trades)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (no_r_trades)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "pre-specified time-series momentum benchmark, long-only, default costs, funding history, research period 2019-05-01 to the holdout",
+      "rank": 9,
+      "repeat_of": null,
+      "run_id": "v05a-lo-945d378",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-12-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "zone-baseline",
+      "from": "2025-03-01T00:00:00.000Z",
+      "id": "tr_f0d408d2bb5cf678",
+      "kind": "run",
+      "ledger_trades": 86,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "e0ed397724936f684ba810673b01962e43327e477c003811556b89917fbb7dce",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "T21 odds enhancers: scoringRules legacy (the scoring and minimum 7 before T21) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
+      "rank": 10,
+      "repeat_of": null,
+      "run_id": "t21-legacy-head",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "14 weeks give 0 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-06-01T00:00:00.000Z"
+    }
+  ],
+  "families": [
+    {
+      "amended": [
+        {
+          "reason": "Three-month long-short smoke run of the pre-specified time-series momentum benchmark, made before the trial ledger reached the branch (PR #142, Trials disclosure). The parameter set is the committed long-short trial's, because the PR states that no parameter changed between runs.",
+          "trial_id": "tr_64876c2715b50a85"
+        },
+        {
+          "reason": "Full long-short run at 199ac97, made outside the ledger. PR #142 comment 7367947281 says it gave the same ledger hash (710468c0...) as the committed long-short trial; the full hash and the parameter set are that trial's.",
+          "trial_id": "tr_1ae3368607d9237e"
+        },
+        {
+          "reason": "Full long-only run at 199ac97, made outside the ledger. PR #142 comment 7367947281 says it gave the same ledger hash (b8003121...) as the committed long-only trial; the full hash and the parameter set are that trial's.",
+          "trial_id": "tr_8f42e309120d1800"
+        },
+        {
+          "reason": "One of two runs recorded through the ledger whose records held local data paths. They could not be committed to a public repo and were set aside, and the same configurations were run again with repo-relative paths (the committed trials). PR #142, Trials disclosure.",
+          "trial_id": "tr_6a9987ee74bacd0e"
+        },
+        {
+          "reason": "One of two runs recorded through the ledger whose records held local data paths. They could not be committed to a public repo and were set aside, and the same configurations were run again with repo-relative paths (the committed trials). PR #142, Trials disclosure.",
+          "trial_id": "tr_fdbf04b095e2fcd2"
+        }
+      ],
+      "candidate": null,
+      "counts": {
+        "abandoned": 0,
+        "amended": 5,
+        "failed": 0,
+        "finished": 2,
+        "new_trials": 7,
+        "param_sets": 2,
+        "repeats": 0,
+        "started": 7,
+        "variants": 5
+      },
+      "family": "v05-tsmom",
+      "parameter_sets": [
+        {
+          "abandoned": 0,
+          "amended": 2,
+          "failed": 0,
+          "finished": 1,
+          "param_hash": "b591970710d61a0df6e3d2fbac99b0d55ce34c555b7c6d25cc2491ab08f11af1",
+          "trials": 3
+        },
+        {
+          "abandoned": 0,
+          "amended": 1,
+          "failed": 0,
+          "finished": 1,
+          "param_hash": "559dd3591175d1589a9b5187553cc81b43ce1ce00942e20912e95d32ddceccab",
+          "trials": 2
+        }
+      ],
+      "statistics": {
+        "dsr": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "walk_forwards": 0
+    },
+    {
+      "amended": [],
+      "candidate": null,
+      "counts": {
+        "abandoned": 0,
+        "amended": 0,
+        "failed": 0,
+        "finished": 13,
+        "new_trials": 13,
+        "param_sets": 2,
+        "repeats": 0,
+        "started": 13,
+        "variants": 4
+      },
+      "family": "wf-tooling-demo",
+      "parameter_sets": [
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 5,
+          "param_hash": "2e60c7f6ec04138890bc5ddb048e4dbc7b858d7480f9cb49c195630e4d53833e",
+          "trials": 5
+        },
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 8,
+          "param_hash": "c39286e400a42f992c8fc1639288ba686be87a588e86ca3737faf690e1c97584",
+          "trials": 8
+        }
+      ],
+      "statistics": {
+        "dsr": {
+          "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+          "passes": false,
+          "reason": "walk_forward_trials_only",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+          "passes": false,
+          "reason": "walk_forward_trials_only",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+          "passes": false,
+          "reason": "walk_forward_trials_only",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "walk_forwards": 2
+    },
+    {
+      "amended": [],
+      "candidate": "tr_50687d7a02f7995b",
+      "counts": {
+        "abandoned": 0,
+        "amended": 0,
+        "failed": 0,
+        "finished": 6,
+        "new_trials": 6,
+        "param_sets": 4,
+        "repeats": 0,
+        "started": 6,
+        "variants": 6
+      },
+      "family": "zone-baseline",
+      "parameter_sets": [
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 1,
+          "param_hash": "3cde592ab0361f9f8cfd1acb09e79ef28412c80cf55e1ba243c2e7a80fe3deb9",
+          "trials": 1
+        },
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 1,
+          "param_hash": "0d5a2030d2fc84f309be8bd2f3917a5bf5496ea7beb4eb2f7cbdad091291d979",
+          "trials": 1
+        },
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 2,
+          "param_hash": "c7d2e77126dbfab2e7565ae6de6462f0d0ff410fb79d30e1c8fdd63db7926801",
+          "trials": 2
+        },
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 2,
+          "param_hash": "e0ed397724936f684ba810673b01962e43327e477c003811556b89917fbb7dce",
+          "trials": 2
+        }
+      ],
+      "statistics": {
+        "dsr": {
+          "detail": "14 weeks, fewer than 30",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "14 weeks give 0 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "walk_forwards": 0
+    }
+  ],
+  "generated_by": "npm run eval:leaderboard (docs/eval-leaderboard.md); do not edit by hand",
+  "inputs": {
+    "cards": [],
+    "holdout_start": "2025-12-01T00:00:00.000Z",
+    "ledger_files": [
+      {
+        "file": "amend-pr142-tsmom-benchmark.jsonl",
+        "head": "65e48952ed9e60ea1ebf5b2d147b2130b77e20e268d0ca21448ff3e0d9ce4ec8",
+        "records": 5
+      },
+      {
+        "file": "t15-walk-forward.jsonl",
+        "head": "4871575e4e4b1309472165e417b72b3913f532d0b099709624f0408b31f6739b",
+        "records": 26
+      },
+      {
+        "file": "t21-odds-enhancers.jsonl",
+        "head": "9520e75c99e07834d70e438a81971ed2cec6bd6bcd70fe2fcf717a2588f2d256",
+        "records": 12
+      },
+      {
+        "file": "v05a-tsmom-benchmark.jsonl",
+        "head": "333d424172cfe1da394399a39d13af865649c634937bf9d26955fe46d4ca307d",
+        "records": 4
+      }
+    ]
+  },
+  "leaderboard_version": 1,
+  "promotion_meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+  "promotion_rule": [
+    {
+      "condition": "out_of_sample",
+      "needs": "the entry is a walk-forward: its stitched test windows"
+    },
+    {
+      "condition": "walk_forward_complete",
+      "needs": "every training and test window finished, none run twice"
+    },
+    {
+      "condition": "last_fold_traded",
+      "needs": "the last fold has a test trial (not flat)"
+    },
+    {
+      "condition": "score_card",
+      "needs": "a score card that verifies against the ledger"
+    },
+    {
+      "condition": "inputs_verified",
+      "needs": "every check on the card and its runs passed"
+    },
+    {
+      "condition": "score_above_zero",
+      "needs": "profit score > 0 R (plan section 6, criterion 1)"
+    },
+    {
+      "condition": "floor_min_trades",
+      "needs": "the profit score floor passes (docs/eval-profit.md)"
+    },
+    {
+      "condition": "floor_min_weekly_blocks",
+      "needs": "the profit score floor passes (docs/eval-profit.md)"
+    },
+    {
+      "condition": "floor_max_drawdown",
+      "needs": "the profit score floor passes (docs/eval-profit.md)"
+    },
+    {
+      "condition": "floor_year_concentration",
+      "needs": "the profit score floor passes (docs/eval-profit.md)"
+    },
+    {
+      "condition": "floor_costs_doubled",
+      "needs": "the profit score floor passes (docs/eval-profit.md)"
+    },
+    {
+      "condition": "floor_random_entry_baseline",
+      "needs": "the profit score floor passes (docs/eval-profit.md)"
+    },
+    {
+      "condition": "deflated_sharpe",
+      "needs": "deflated Sharpe ratio >= 0.95"
+    },
+    {
+      "condition": "backtest_overfitting",
+      "needs": "probability of backtest overfitting <= 0.25"
+    },
+    {
+      "condition": "spa_random_entry",
+      "needs": "SPA consistent p <= 0.05 against random entry"
+    }
+  ],
+  "refused_cards": [],
+  "score_floors": {
+    "names": [
+      "min_trades",
+      "min_weekly_blocks",
+      "max_drawdown",
+      "year_concentration",
+      "costs_doubled",
+      "random_entry_baseline"
+    ],
+    "score_min_exclusive": 0,
+    "thresholds": {
+      "baselineMasterSeed": 1,
+      "baselineMinSeeds": 1000,
+      "bootstrapReps": 10000,
+      "costMultiplier": 2,
+      "maxDrawdownPct": 20,
+      "maxYearShare": 0.5,
+      "minCostedScore": 0,
+      "minTrades": 100,
+      "minWeeklyBlocks": 30,
+      "riskFraction": 0.01,
+      "seed": 1
+    }
+  },
+  "statistics": {
+    "dispersion": {
+      "all_windows": {
+        "trials": 19,
+        "variance": 0.0619953993645
+      },
+      "one_per_set": {
+        "trials": 10,
+        "variance": 0.0764847349478
+      },
+      "used": "one_per_set"
+    },
+    "effective_trials": {
+      "used": false,
+      "value": null
+    },
+    "thresholds": {
+      "dsr_min": 0.95,
+      "pbo_max": 0.25,
+      "spa_p_max": 0.05
+    }
+  },
+  "summary": {
+    "entries": 10,
+    "promoted": 0,
+    "refused_cards": 0,
+    "scored": 0
+  },
+  "trials": {
+    "abandoned": 0,
+    "amended": 5,
+    "failed": 0,
+    "finished": 21,
+    "n": 26,
+    "n_definition": "new_trials over every family of the merged ledger: every trial started (finished, failed, abandoned or amended) minus repeats of a finished trial",
+    "param_sets": 8,
+    "repeats": 0,
+    "started": 26,
+    "variants": 15,
+    "walk_forwards": 2
+  }
+}

@@ -116,6 +116,8 @@ stats.THRESHOLDS                                             // {dsr_min: 0.95, 
 
 Every result has `status` (`ok` or `cannot_compute`), `reason`, `value` and, when `ok`, `passes`. The trial-adjusted result of one walk-forward is `walkForwardStatistics(...)` (the same entry as in `families[f].walk_forwards`): its `dsr`, `pbo` and `spa`, its counts and `status`, and `series` (the stitched weeks). A statistic that cannot be computed should count as not passing: nothing becomes eligible because an input was missing.
 
+How the leaderboard uses them (which statistics sit beside which entry, and the promotion rule): [eval-leaderboard.md](eval-leaderboard.md).
+
 ## Benchmarks
 
 A benchmark run that trades without an R multiple (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md), has no stop, so no R) records `n_trades: 0` and a `weekly_r` of zeros. The three statistics cannot cover it: the command names its family with `no_r_trades`. Scoring benchmarks needs a weekly series on a basis comparable across families, such as the weekly return on equity from the risk-based metrics, in the ledger's `finished` record. That is a change to the ledger record format, tracked in issue #163 rather than made here.
