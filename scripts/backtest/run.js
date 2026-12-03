@@ -25,6 +25,7 @@ const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const tsmom = require('../../src/strategies/tsmom');
+const slowTrend = require('../../src/engine/slowtrend');
 const {loadFundingSeries} = require('../../src/backtest/fundinghistory');
 const {writeJsonArray} = require('../../src/backtest/jsonarray');
 const trials = require('../../src/backtest/trials');
@@ -34,8 +35,10 @@ const MINUTE_MS = 60000;
 const STRATEGIES = ['zones', 'tsmom'];
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
+// Entry filters (variants, each off by default and absent from the normalised config when off)
+const GATE_KEYS = ['slowTrendGate'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode',
-    'marketSetup'].concat(EXIT_KEYS);
+    'marketSetup'].concat(EXIT_KEYS, GATE_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -86,7 +89,7 @@ function normaliseConfig(raw) {
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
         'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode', 'marketSetup', 'family', 'purpose', 'strategy',
-        'tsmom', 'fundingHistory'].concat(EXIT_KEYS);
+        'tsmom', 'fundingHistory'].concat(EXIT_KEYS, GATE_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -154,8 +157,16 @@ function normaliseConfig(raw) {
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
+    const timeframes = resolveTimeframes(raw.timeframes || 'daily', marketSetup);
+    // The slow-trend gate (docs/variant-slow-trend.md) is written only when on, so an 'off' config hashes as master
+    try {
+        slowTrend.assertSlowTrendGate({slowTrendGate: raw.slowTrendGate}, timeframes);
+    } catch (e) {
+        throw new Error(`Config ${e.message}`);
+    }
+    const gate = slowTrend.isOn(raw) ? {slowTrendGate: 'on'} : {};
     return Object.assign(common, {
-        timeframes: resolveTimeframes(raw.timeframes || 'daily', marketSetup),
+        timeframes: timeframes,
         broker: broker,
         startingEquityBTC: equity,
         contextRules: contextRules,
@@ -163,7 +174,8 @@ function normaliseConfig(raw) {
         freshnessRules: freshnessRules,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
-    }, exitParams, funding);
+    }, exitParams, funding,
+    gate);
 }
 
 function sha256File(file) {
@@ -230,7 +242,8 @@ function engineParams(config) {
     return {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
         freshnessRules: config.freshnessRules, sizingMode: config.sizingMode,
         marketSetup: config.marketSetup, instrument: config.instrument,
-        ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]]))};
+        ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]])),
+        ...(config.slowTrendGate ? {slowTrendGate: config.slowTrendGate} : {})};
 }
 
 /** The SimBroker settings a config resolves to, written out so the trial record does not rely on defaults. */

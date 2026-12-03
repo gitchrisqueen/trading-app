@@ -14,6 +14,7 @@ const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
 const exits = require('./engine/exits');
+const slowTrend = require('./engine/slowtrend');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules} = require('./engine/params');
 const market = require('./engine/market');
 const TradeManager = require('./engine/trademanager');
@@ -59,6 +60,7 @@ class TradingLogic {
         sizing.validateSizingConfig(this.params, this.runMode);
         // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
         this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
+        slowTrend.assertSlowTrendGate(this.params, {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF});
         // Instrument per timeframe, built by init() and read only under marketSetup 'legacy'
         this.insturmentTimeframeMap = new Map();
         this._debug = debug;
@@ -82,6 +84,8 @@ class TradingLogic {
             throw new TypeError('TradingLogic: options.onDecision must be a function');
         }
         this.onDecision = (options && options.onDecision) || null;
+        // Uids of brackets an entry filter blocked, so each is reported once (reportBlocked)
+        this._blockedReported = new Set();
 
         // Serial event queue: every external event (bar, order update, start-up step) runs one at a time,
         // in arrival order. See enqueueEvent().
@@ -291,6 +295,7 @@ class TradingLogic {
         // Likewise the pre-T25 market setup, a preset whose bars cannot be supplied, and the timeframes in use
         market.assertTimeframesSupplied({HTF: this.HTF, ITF: this.ITF, LTF: this.LTF}, this.isBacktest);
         market.assertMarketSetup(this.params, this.isBacktest);
+        slowTrend.assertSlowTrendGate(this.params, {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF});
         this.log('Started');
         this.assertZoneDetectionAllowed();
         // Parameters can change after construction: check the sizing configuration again before anything runs
@@ -1378,9 +1383,18 @@ class TradingLogic {
 
                 if (oeScoreTotal >= this.minOddsEnhancerScore) {
 
-                    this.reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, {
+                    let facts = {
                         zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
-                        curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal});
+                        curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal};
+                    let filter = this.entryFilter(bracketOrder);
+                    if (filter !== null && filter.blocked !== null) {
+                        this.reportBlocked(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli,
+                            Object.assign(facts, filter));
+                        this.log(`Didnt place order. ${filter.blocked}`);
+                        continue;
+                    }
+                    this.reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli,
+                        filter === null ? facts : Object.assign(facts, filter));
                     this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
 
                 } else {
@@ -1394,6 +1408,48 @@ class TradingLogic {
             }
         }
 
+    }
+
+    /**
+     * The entry filters (variants, each off by default) for a bracket that passed every rule of the strategy: null
+     * when none is on, else `{blocked, ...facts}` where `blocked` is the reason it may not be queued, or null. A filter
+     * can only stop a bracket from being queued. Today the one filter is the slow-trend gate
+     * (src/engine/slowtrend.js); StrategyEngine.entryFilter applies the same ones.
+     * @param {Object} bracketOrder
+     * @returns {{blocked: (string|null)}|null}
+     */
+    entryFilter(bracketOrder) {
+        if (!slowTrend.isOn(this.params)) {
+            return null;
+        }
+        let timeframes = {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF};
+        // Throws when no timeframe is the daily bar (the constructor and init refuse such a set already)
+        slowTrend.assertSlowTrendGate(this.params, timeframes);
+        return slowTrend.check(this.params, bracketOrder.direction,
+            this.getClosedBars(this[slowTrend.dailyRole(timeframes)]), this.clock.now());
+    }
+
+    /**
+     * Tell `options.onDecision` about a bracket an entry filter kept out of the queue, the first time only. The
+     * record has `uid: null` (so the trade log never joins it to an order) and the bracket's uid as `blockedUid`.
+     * Reporting only, like reportDecision.
+     */
+    reportBlocked(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, facts) {
+        if (!this.onDecision) {
+            return;
+        }
+        let uid = this.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+        if (this.ordersQueue.has(uid) || this._blockedReported.has(uid)) {
+            return;
+        }
+        this._blockedReported.add(uid);
+        try {
+            this.onDecision(Object.assign({time: this.clock.now(), uid: null, blockedUid: uid,
+                direction: bracketOrder.direction, oddsEnhancer: Object.assign({}, bracketOrder.oddsEnhancer)},
+            facts));
+        } catch (e) {
+            this.log(`onDecision callback failed`, e);
+        }
     }
 
     /**
