@@ -358,6 +358,24 @@ function isMissedEntry(direction, entry, target, price, p) {
 }
 
 /**
+ * Has a queued limit entry been missed before it was sent (issue #179, spec section 10)? The limit goes "before price
+ * reaches the proximal line", so once price is at the entry or past it toward the stop (inside the zone, on the stop
+ * or beyond it) a limit entry is missed. Exactly on the entry counts as reached (a line touched exactly is a visit,
+ * spec section 5). The entry is the proximal line when `entryOffsetTicks` is 0. A price that is not a positive number
+ * is unknown, so nothing is decided: false.
+ * @param {'buy'|'sell'} direction
+ * @param {number} entry
+ * @param {number} price
+ * @returns {boolean}
+ */
+function isLimitEntryMissed(direction, entry, price) {
+    if (!(price > 0) || !isFinite(price)) {
+        return false;
+    }
+    return direction === 'buy' ? price <= entry : price >= entry;
+}
+
+/**
  * The confirmation entry (spec section 10, item 22): an LTF bar closes back across the proximal line after price
  * entered the zone (that bar reached the proximal line, or the bar before it closed inside the zone). Only bars after
  * the zone's first leg-out bar count, only the first such bar is a signal, it must be the last closed bar, and a
@@ -416,5 +434,6 @@ module.exports = {
     nextStop,
     technicalTrailStop,
     isMissedEntry,
+    isLimitEntryMissed,
     confirmationEntry
 };

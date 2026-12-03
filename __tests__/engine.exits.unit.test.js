@@ -307,6 +307,25 @@ describe('missed entry (spec item 25)', () => {
     });
 });
 
+describe('limit entry missed before it is sent (issue #179, spec section 10)', () => {
+    test('at the entry or past it toward the stop is missed; short of the entry is not', () => {
+        expect(exits.isLimitEntryMissed('buy', 10000, 10000.5)).toBe(false);
+        expect(exits.isLimitEntryMissed('buy', 10000, 10000)).toBe(true);
+        expect(exits.isLimitEntryMissed('buy', 10000, 9950)).toBe(true);
+        expect(exits.isLimitEntryMissed('buy', 10000, 9000)).toBe(true);
+        expect(exits.isLimitEntryMissed('sell', 10000, 9999.5)).toBe(false);
+        expect(exits.isLimitEntryMissed('sell', 10000, 10000)).toBe(true);
+        expect(exits.isLimitEntryMissed('sell', 10000, 11000)).toBe(true);
+    });
+
+    test('an unknown price (0, negative, NaN, infinite, missing) decides nothing', () => {
+        for (const price of [0, -1, NaN, Infinity, -Infinity, undefined, null]) {
+            expect(exits.isLimitEntryMissed('buy', 10000, price)).toBe(false);
+            expect(exits.isLimitEntryMissed('sell', 10000, price)).toBe(false);
+        }
+    });
+});
+
 describe('confirmation entry (spec section 10, item 22)', () => {
     // Demand: proximal 92, distal 88. Bars after the leg-out
     const bar = (time, high, low, close) => ({time, high, low, close});
@@ -933,4 +952,96 @@ describe('synthetic backtest replay (the runner scenario)', () => {
         expect(errorSpy.mock.calls.filter((call) => /POSITION UNPROTECTED/.test(call[0] + ''))).toEqual([]);
         expect(result.requests.filter((r) => r.method === 'closeOpenPosition')).toEqual([]);
     });
+});
+
+describe('issue #179: a signal that fires while price is in its zone', () => {
+    // The golden scenario (supply base at 108, demand proximal 92, distal 88), a boring bar that ends the leg-out,
+    // then one bar that dips into the demand zone and closes inside it at 90.5 (1.5 of the 4-point height, under the
+    // 50% invalidation depth): a visit in progress at the newest bar (spec section 5)
+    const FakeDataConnector = require('../__mocks__/fakeDataConnector');
+    const {T0, MINUTE, series} = require('./fixtures/golden/bars');
+    const {supplyDemand} = require('./fixtures/golden/scenarios');
+    const {toBarMap} = require('./fixtures/candles');
+    const ROWS = supplyDemand(108).concat([[96, 97, 95, 96.5], [96.5, 96.5, 90, 90.5]]);
+
+    afterEach(() => jest.useRealTimers());
+
+    function inZone(params) {
+        jest.useFakeTimers({now: T0 + (ROWS.length + 60) * MINUTE, doNotFake: ['nextTick', 'setImmediate',
+            'queueMicrotask']});
+        const connector = new FakeDataConnector();
+        const tl = new TradingLogic(connector, false, {params: Object.assign({exitPlan: 'zone_target',
+            stopBufferTicks: 0, stopBufferAtr: 0, minOddsEnhancerScore: 0}, params)});
+        tl.HTF = 15;
+        tl.ITF = 5;
+        tl.LTF = 1;
+        tl.insturmentTimeframeMap = new Map([[15, 'BTC-PERPETUAL'], [5, 'BTC-PERPETUAL'], [1, 'BTC-PERPETUAL']]);
+        tl.barMap.set(1, toBarMap(series(1, ROWS)));
+        connector.setPrice('BTC-PERPETUAL', 90.5);
+        tl.assessTimeFrame(1);
+        tl.curve = tl.curvePlacements.LOW;
+        tl.trend = tl.trends.UP;
+        return {tl, connector};
+    }
+
+    test('the visit in progress scores the zone 1.5, the signal is queued, and its limit entry is missed',
+        async () => {
+            const {tl, connector} = inZone({});
+            tl.determineTrades();
+            const queued = [...tl.getQueuedOrders().values()];
+            expect(queued.map((o) => [o.direction, o.entry.price, o.entry.orderType])).toEqual(
+                [['buy', 92, 'buy_limit']]);
+            expect(queued[0].oddsEnhancer.freshness).toBe(1.5);
+            await tl.placeQueuedBracketOrders();
+            expect(connector.callsTo('placeOrder')).toHaveLength(0);
+            expect(tl.getQueuedOrders().size).toBe(0);
+        });
+
+    test('seiden score mode: a limit entry it chooses follows the same rule', async () => {
+        const {tl, connector} = inZone({scoreMode: 'seiden', seidenLimitMinScore: 1, seidenConfirmMinScore: 0});
+        tl.determineTrades();
+        expect([...tl.getQueuedOrders().values()].map((o) => o.entry.orderType)).toEqual(['buy_limit']);
+        await tl.placeQueuedBracketOrders();
+        expect(connector.callsTo('placeOrder')).toHaveLength(0);
+        expect(tl.getQueuedOrders().size).toBe(0);
+    });
+});
+
+describe('issue #179: entries by order type and liquidity on a seeded replay', () => {
+    // Seed 5 of the replay-equivalence generator (hourly preset, four days): under exitRules 'legacy' one queued
+    // buy finds price inside its zone and goes out as a stop-market entry. The legacy path is unchanged by #179, so
+    // master gives the same legacy counts. The spec rules send no stop-market entry and every entry fill is a maker
+    // fill; before #179 (master 92743a4) they sent 5 stop-market entries (4 buy, 1 sell) here and 6 of the 11 entry
+    // fills were taker fills. Every other rule is at its default; the risk limits are wide so none trips.
+    const {syntheticReplay} = require('./fixtures/replay-synthetic');
+    const WIDE_LIMITS = {maxDailyLossPct: 0.2, maxDrawdownPct: 0.5, lossStreakLimit: 100};
+    const tally = (items, key) => items.reduce((o, i) => Object.assign(o, {[key(i)]: (o[key(i)] || 0) + 1}), {});
+
+    async function entries(exitRules) {
+        const s = syntheticReplay({seed: 5});
+        const c = new HistoricalDataConnector({instrument: s.instrument,
+            timeframes: [s.timeframes.HTF, s.timeframes.ITF, s.timeframes.LTF], replayFrom: s.replayFrom,
+            store: s.store});
+        const spies = ['log', 'error', 'warn'].map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
+        let result;
+        try {
+            result = await runBacktest({connector: c, timeframes: s.timeframes,
+                params: Object.assign({exitRules}, WIDE_LIMITS)});
+        } finally {
+            spies.forEach((spy) => spy.mockRestore());
+        }
+        expect(c.fatalError).toBeNull();
+        const placed = result.requests.filter((r) => r.method === 'placeOrder' && /\|entry$/.test(r.args[4]));
+        const filled = result.ledger.filter((e) => e.type === 'fill' && /\|entry$/.test(e.label || ''));
+        return {types: tally(placed, (r) => r.args[1]), liquidity: tally(filled, (e) => e.liquidity)};
+    }
+
+    test('spec rules: no stop-market entry, every entry fill is a maker fill', async () => {
+        expect(await entries('spec')).toEqual({types: {buy_limit: 2, sell_limit: 1}, liquidity: {maker: 3}});
+    }, 120000);
+
+    test('legacy exit rules: the stop-market entry from inside the zone is still sent', async () => {
+        expect(await entries('legacy')).toEqual({types: {buy_limit: 5, sell_limit: 5, buy_stop_market: 1},
+            liquidity: {maker: 5, taker: 4}});
+    }, 120000);
 });
