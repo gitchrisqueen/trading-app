@@ -19,8 +19,8 @@
 //   the first exciting bar after its base), because the engine types zones by their position to price and a zone
 //   price gapped past would flip; price above the supply proximal is High and below the demand proximal is Low
 //   (reasoned from image14); price exactly on a third line is Equilibrium; price exactly on a proximal line is
-//   High (supply) or Low (demand); price inside a zone is that zone's side; no fresh zone on a side is Unknown; a range that is not
-//   positive (the zones overlap) is Unknown.
+//   High (supply) or Low (demand); price inside a zone is that zone's side; no fresh zone on a side is
+//   Unknown; a range that is not positive (the zones overlap) is Unknown.
 
 const zones = require('./zones');
 const candles = require('./candles');
