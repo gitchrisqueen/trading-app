@@ -4,7 +4,8 @@ The course's exits are fixed R targets: Plan #1 (breakeven at 2R, target 3R), Pl
 with an optional technical trail ([architecture.md](architecture.md), "Entries and exits (T23)"). The strategy
 alignment plan (section 8) lists exit engineering as a later variant (V08): does trailing the stop behind market
 structure, or closing a trade that has gone nowhere, change expectancy? This page covers two of its three exits. The
-third, partial targets, changes the bracket's one-cancels-other handling and is a separate task (V08b, issue #148).
+third, partial targets, changes the bracket's one-cancels-other handling and is a separate task (V08b, issue #148):
+see "Part 2: partial target (variant V08b)" at the end of this page.
 
 Both exits are **research variants, not course rules**. The course material says nothing about either. Both are off
 by default, and a run or an engine without them behaves exactly as before (the same normalised config, config hash,
@@ -293,3 +294,172 @@ PRs #149 and #145, so its trade count is not comparable with this baseline. The 
 
 **Abandoned trials.** The four full-range trials `tr_2c48d6cf8f3069bb`, `tr_b35dcac26243a428`, `tr_ea764d7bf2b65dc2`
 and `tr_f352ac78d2edf096` were stopped by the tool's 2-hour limit with no result (above, "Change of range").
+
+## Part 2: partial target (variant V08b)
+
+The third exit from the plan's section 8 list: take part of the position off at an earlier target, and let the rest
+run to the plan's target. It is a **research variant, not a course rule**: the course names two preset plans (Plan #1,
+breakeven at 2R and target 3R; Plan #2, breakeven at 1R and target 2R; spec section 11.3) and never a scale-out. It is
+off by default, and a run or an engine without it behaves exactly as before (the same normalised config, config hash,
+parameter hash, ledger, order calls and decisions; tests pin each of these).
+
+It changes the order path, which also runs live, so the order flow below matters more than the backtest number. It is
+not a go/no-go candidate ([go-no-go/preregistration.md](go-no-go/preregistration.md), section 2).
+
+### The rule (`partialTarget`)
+
+When the entry fills, the engine places three reduce_only legs instead of two:
+
+1. the stop, for the whole filled amount (unchanged);
+2. the **partial leg**, a limit labelled `<uid>|ptgt`, for `fraction` of the filled amount rounded down to the size
+   step (10 USD on BTC-PERPETUAL), at `atR` times the planned risk from the planned entry, rounded toward the entry to
+   the tick (as the plan's target is);
+3. the final target, at the plan's price as before, for the rest.
+
+The partial leg and the final target together are the filled amount, never more. The partial leg is sent before the
+final target, so on a bar that reaches both it fills first.
+
+When the partial leg fills, the stop is cut to the open position with one `editStopOrder`, which changes its size and,
+when `breakeven` is on and the leg filled completely, moves it to the planned entry in the same edit. The breakeven
+move follows the checks every stop move has (`exits.nextStop`): only toward profit, never to or past the current price,
+never within `minStopDistanceTicks` of it; when it fails them only the size is cut. The plan's own stop moves
+(breakeven at the plan's level, a trail) carry on afterwards and only ever tighten the stop further.
+
+No partial leg is placed when the amount cannot be split into whole size steps with something left for the final
+target (for example a 10 USD trade), or when the final target is not beyond the partial price (a `zone_target` plan
+whose opposing zone is nearer than `atR`). That trade is placed as without the setting, and the log says why.
+
+### Parameters
+
+`partialTarget` is one setting group: `null` or missing is off; on, it is an object with exactly these three keys.
+Like `timeStopBars` it is not in `DEFAULT_PARAMS`, so the recorded parameters of a run without it are unchanged.
+
+| Key | Research default | Source |
+|---|---|---|
+| `atR` | **1** | Research default. The course has no partial target; 1R is the earliest level it names, Plan #2's breakeven move, whose stated aim is "Reduces risk quickly" (spec section 11.3, read in `wiki/TradingStrategyDoc_text_only.md`). The partial takes risk off at that same level. Must be above 0 and below the plan's take-profit level (3R under the default Plan #1) |
+| `fraction` | **0.5** | Research default with no source: an even split, so neither leg dominates the result. Above 0 and below 1 |
+| `breakeven` | **true** | Research default: Plan #2's breakeven at 1R, applied where the partial fills. Under the default Plan #1 the stop would otherwise move to breakeven only at 2R |
+
+One parameter set, fixed here before any run, not swept. What it implies, before costs and with no data used: under
+Plan #1 a trade that reaches 3R makes 0.5 x 1 + 0.5 x 3 = 2R instead of 3R; one that reaches 1R and then returns to
+the entry makes +0.5R instead of the -1R of a stop-out (the breakeven stop fills at the entry); one that never reaches
+1R loses 1R as before. Slippage on the breakeven stop and the extra maker fee of the partial fill come off those
+figures.
+
+`exits.assertExitRules` refuses a `partialTarget` that is not `null` or such an object, a missing or extra key, values
+out of range, an `atR` at or above the plan's take-profit level, and the setting with `exitRules: "legacy"` (the
+legacy exit paths do not implement it). The run config refuses it under `tsmom` and `carry`.
+
+### Order flow and edge cases
+
+Each case has a test in `__tests__/engine.exits.v08b.unit.test.js`, in the engine as `TradingLogic` drives it (the
+order side is `TradeManager`, which `TradingLogic` uses; `StrategyEngine` only validates the setting and builds the
+same brackets with it on and off, tested). `__tests__/backtest.order-parity.v08b.unit.test.js` runs one seeded replay
+with the setting on through the simulated broker and through the Deribit adapter on a faked network, and requires the
+same order actions, the same ledger, and the partial leg reduce_only on the wire.
+
+| Case | What happens |
+|---|---|
+| The partial leg fills | The stop is cut to the open position (and moved to breakeven when the setting says so and the leg filled completely). An entry remainder still resting is cancelled: nothing is added to a trade after a partial exit |
+| The partial leg fills in part (live) | Each fill update cuts the stop to the position; the breakeven move waits until the leg has filled completely |
+| The stop fills, before or after the partial | One-cancels-other: the final target, the partial leg and any entry remainder are cancelled |
+| The final target fills | The stop, the partial leg and any entry remainder are cancelled. If the position is still open (the partial leg never filled: rejected, or cancelled by the exchange), the rest is closed at market at once, because its stop was just cancelled |
+| The partial leg is rejected when placed | The trade carries on with its stop for the whole position and the final target for the rest (an alert is printed). If the stop or the final target is rejected, the bracket is flattened as before, the partial leg cancelled with it |
+| The partial and the stop on the same bar | The simulated broker's same-bar rule decides the order (`sameBarMode`; the default is pessimistic: the stop first, then the reduce_only limits, which are cancelled when nothing is left to reduce). When the partial update arrives the position is already flat: the trade ends, the other legs are cancelled, no edit is sent |
+| The stop edit is refused or throws | The rest is closed at market (`flattenBracket`), so the stop is never left larger than the position |
+| The stop edit is dropped silently | The Deribit adapter logs a failed edit and resolves anyway. Each poll compares the resting stop with the position; a stop still larger after an edit to that very size was sent closes the rest at market, so it is never larger for more than one poll |
+| The position, or the open orders, are unknown when the partial fills | Nothing is changed; the next poll that knows both cuts the stop |
+| An entry fill arrives after the partial filled | A replayed update with no new fill changes nothing. A real new fill (an entry remainder that filled before its cancel) closes the position at market, as does a position found larger than the cut stop by the reconcile |
+| A partial leg rests with no stop | A broken bracket: it is cancelled (`removeBrokenBracketOrders`) |
+| The time stop (V08a) after a partial | The close is for what is left, and the partial label is cancelled with the other legs |
+| A restart with an open position and resting legs | The new process adopts the bracket from its stop and final target as before (a resting partial leg does not change that). If the partial filled before the restart and the stop was not cut, the first poll cuts it to the position, size only: the breakeven move is not applied after a restart, because the new process cannot tell a partial exit from any other reduction |
+| Labels | `|ptgt` is five characters, within `uidSuffixReserve` (7, the length of `|target`), so every label stays within `uidMaxLength` (64) |
+
+The risk limits and the live gate apply unchanged. The partial leg is reduce_only, so like every protective order it
+is never blocked by a pause or a halt; it can only reduce the position. Nothing here enables live trading.
+
+### The trade log with two exits
+
+A trade is still one round trip of the position, flat to flat (`src/backtest/tradelog.js`), so a trade with a partial
+exit is one row with two (or more) exit fills:
+
+- **R** (`r_multiple`) is the net P&L of the whole round trip over the planned risk of the **whole** entry amount:
+  realised P&L of every exit fill, minus every fee (the entry's and each exit's), plus funding, divided by
+  `entry amount x |1/entry - 1/stop|` (inverse) or `entry amount x |entry - stop|` (linear), from the planned entry
+  and stop. Each exit therefore counts by its size: half the position taken off at +1R adds 0.5R.
+- **Fees in R** (`fees_r`) are all fees of the round trip over the same planned risk.
+- **`exit_price`** is the average of the exit fills weighted by amount (harmonic for an inverse contract);
+  **`exit_time`**, **`holding_minutes`** and **`bars_in_position`** run to the last exit fill.
+- **MAE and MFE** are price excursions in R over the whole holding period, entry bar to last exit bar, as for any trade.
+  They are not weighted by the size still open: an excursion after the partial counts as if the whole position were
+  open.
+- **`exit_reason`** names the last exit fill, as for every trade: a trade that took the partial and then hit the
+  final target is `target`; one whose rest left on the stop moved to the entry is `breakeven_stop`. A stop edit that
+  only cut the size and left the stop at its planned price is not a move, so such an exit reads `stop`. The new value
+  **`partial_target`** is used when the partial leg is itself the last exit fill. No existing value or column changes;
+  the number of trades that took the partial is counted from the `|ptgt` fills in the ledger.
+
+### Limits
+
+- **Live fills.** In the replay the partial leg fills as a resting maker limit under the broker's fill rule, in full.
+  Live, a limit can fill in part or not at all; the flow above handles both, but no live run has been made.
+- **Stop trigger price.** As for V08a: live stops trigger on the mark price, the replay on 1-minute trade prices. The
+  breakeven stop sits close to price after a partial, so this matters for it.
+- **Memory only.** Which brackets have taken their partial is kept in memory. After a restart the stop is cut to the
+  position but not moved to breakeven.
+- **One parameter set.** `atR` 1, `fraction` 0.5, `breakeven` true. Nothing is tuned.
+- **Risk limits (task T24).** The drawdown halt, loss-streak pause and daily loss limit apply in every run, so the two
+  runs below can stop trading at different dates.
+
+### Pre-registered runs (V08b)
+
+Fixed on 2026-12-03, before the first real-data run with this code. Nothing here changes after a result is seen.
+
+- **Code:** `master` merged into the branch first, so the runs include PR #184 (issue #179: a queued limit entry is
+  not sent once price is inside its zone). The V08a one-year results above were made before that fix and are not
+  comparable with these.
+- **Instrument and data:** BTC-PERPETUAL, `data/deribit/BTC-PERPETUAL/1/manifest.json` and
+  `data/deribit/BTC-PERPETUAL/funding.csv`.
+- **Range: 2024-12-01 to 2025-12-01**, the range of the merged breadth run (PR #157). Why not the full research range
+  (2019-05-01 to 2025-12-01): the first full-range zone runs on the build host (V08a, above) were stopped by a 2-hour
+  tool limit after replaying about 2.1 of 3.6 million 1-minute bars, with no result, and a full run was projected at
+  about 5 hours because the cost per bar grows with the length of the run (issue #134; its fix, PR #177, is not
+  merged). This was decided on run time alone, before any V08b result existed. The full range is issue #209 (V08d),
+  which depends on #134.
+- **Preset and costs:** the daily preset (HTF 1D, ITF 60, LTF 15), default broker costs (no `broker` key), funding
+  from the fetched history, 1 BTC starting equity. Every other rule switch at its spec value (exit plan Plan #1).
+- **Exactly two configurations**, one trial each:
+
+| Run id | Family | Extra keys |
+|---|---|---|
+| `v08b-1y-baseline` | `zone-baseline` | none (partial target off) |
+| `v08b-1y-partial` | `v08-exit-engineering` | `"partialTarget": {"atR": 1, "fraction": 0.5, "breakeven": true}` |
+
+The common config (`purpose` differs per run):
+
+```json
+{
+  "family": "zone-baseline",
+  "purpose": "V08b paired baseline: every rule switch at its spec value, partial target off",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2024-12-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1
+}
+```
+
+**What is reported**, for each run: the risk-limit halt (which limit, date, equity) and the pauses, from the run's log;
+the first and last entry dates; the trade count; exits by reason and how many trades took the partial; gross R
+(before fees and funding), fees in R, net R (expectancy) with the report's 95% weekly block-bootstrap interval; how
+many entries filled as taker (issue #179); and the smallest edge the count can tell from zero. If the two runs halt at
+different dates they cover different periods: "the variant halted later" and "the variant was better per trade" are
+different claims, and only a comparison over the same entries could support the second. Under the go/no-go rules a
+halt in a test window fails a candidate.
+
+**What one year cannot show.** One year is one stretch of market conditions. A partial target pays most in a market
+that reaches 1R often and 3R rarely, and costs most in one that runs to the target, so the effect seen in one year may
+not hold in another. One year also gives few trades before a halt, so the interval is wide and the smallest edge the
+count can prove is large. The runs answer "did the partial target change the trades in this year", not "is it better".
