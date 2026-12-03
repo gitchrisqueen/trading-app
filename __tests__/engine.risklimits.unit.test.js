@@ -29,10 +29,12 @@ function clockAt(t = T) {
     return {t: t, now() { return this.t; }};
 }
 
+// The fake clock is also the monotonic clock unless a test gives one: moving it is time passing, not a jump (#168)
 function limits(overrides = {}, o = {}) {
     const clock = o.clock || clockAt();
     const r = new rl.RiskLimits({clock: clock, params: createParams(overrides), store: o.store,
-        killSwitch: o.killSwitch, onAlert: o.onAlert});
+        killSwitch: o.killSwitch, onAlert: o.onAlert, monotonicClock: o.monotonicClock || clock,
+        maxClockJumpMs: o.maxClockJumpMs});
     return {r, clock};
 }
 
@@ -1410,8 +1412,8 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
         // Fresh: no second request
         await d.refreshAccountIfOlderThan(60000);
         expect(api.get_account_summary).toHaveBeenCalledTimes(1);
-        // The sizing total still adds total_pl (unchanged by this task)
-        expect(d.getAccountTotalBTC()).toBeCloseTo(1.4, 10);
+        // The sizing total uses equity alone (equity already includes total_pl)
+        expect(d.getAccountTotalBTC()).toBeCloseTo(1.2, 10);
         d.portfolio = null;
         expect(d.getEquitySnapshot().equity).toBeNaN();
         // A portfolio pushed on the channel is stamped too
@@ -1490,6 +1492,247 @@ describe('TradeManager host contract', () => {
             expect(typeof TradeManager.prototype[name]).toBe('function');
             expect(typeof TradingLogic.prototype[name]).toBe('function');
         }
+    });
+});
+
+describe('in-process forward clock jump detection (#168)', () => {
+    test('halts with clock-skew when wall clock jumps forward relative to monotonic clock across a day boundary',
+        () => {
+        let wall = T;
+        let mono = 1000;
+        const clock = {now: () => wall};
+        const monotonicClock = {now: () => mono};
+        const r = new rl.RiskLimits({clock, monotonicClock,
+            params: {dayStartHourUtc: 8, maxDailyLossPct: 0.03, maxDrawdownPct: 0.15}, store: rl.memoryStore()});
+        r.observeEquity(100);
+        r.observeEquity(96); // triggers 3% daily loss pause
+        expect(r.state.dailyPausedDay).not.toBeNull();
+        // Host wall clock jumps forward by 12 hours while only 5 seconds elapsed monotonically
+        wall += 12 * 3600 * 1000;
+        mono += 5000;
+        r.observeEquity(96);
+        expect(r.state.halt).not.toBeNull();
+        expect(r.state.halt.limit).toBe('clock-skew');
+    });
+
+    test('does not halt when wall clock and monotonic clock advance together', () => {
+        let wall = T;
+        let mono = 1000;
+        const clock = {now: () => wall};
+        const monotonicClock = {now: () => mono};
+        const r = new rl.RiskLimits({clock, monotonicClock,
+            params: {dayStartHourUtc: 8, maxDailyLossPct: 0.03, maxDrawdownPct: 0.15}, store: rl.memoryStore()});
+        r.observeEquity(100);
+        wall += 24 * 3600 * 1000;
+        mono += 24 * 3600 * 1000;
+        r.observeEquity(100);
+        expect(r.state.halt).toBeNull();
+    });
+});
+
+describe('clock jumps inside a running process (#168)', () => {
+    const MIN = 60 * 1000;
+
+    // A wall clock and a monotonic clock the test moves apart; the alerts are collected
+    function jumpLimits(overrides = {}, o = {}) {
+        const clock = clockAt();
+        const mono = {t: 5000, now() { return this.t; }};
+        const alerts = [];
+        const {r} = limits(overrides, Object.assign({clock, monotonicClock: mono, onAlert: (a) => alerts.push(a)}, o));
+        const pass = (ms) => { clock.t += ms; mono.t += ms; };
+        return {r, clock, mono, alerts, pass};
+    }
+
+    test('on by default: built with only a clock and params, a wall jump of 2 h halts with clock-skew', () => {
+        const clock = clockAt();
+        const r = new rl.RiskLimits({clock, params: createParams()});
+        expect(r.monotonicClock).toBe(rl.MONOTONIC_CLOCK);
+        expect(r.maxClockJumpMs).toBe(HOUR);
+        r.observeEquity(100);
+        expect(r.isHalted()).toBe(false);
+        clock.t += 2 * HOUR;
+        r.observeEquity(100);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+    });
+
+    test('the live construction site gets the default monotonic clock; a backtest uses its simulated clock', () => {
+        const live = new TradingLogic(exchange(), false, {params: {}, killSwitch: () => null});
+        expect(live.riskLimits.monotonicClock).toBe(rl.MONOTONIC_CLOCK);
+        const clock = clockAt();
+        const backtest = new TradingLogic(exchange(), false, {params: {}, killSwitch: () => null, clock,
+            backtest: true});
+        expect(backtest.riskLimits.monotonicClock).toBe(clock);
+    });
+
+    test('a jump forward across the day boundary halts and does not start the next day or end the pause', () => {
+        const {r, clock, mono} = jumpLimits();
+        r.observeEquity(100);
+        r.observeEquity(96);
+        const day = r.getState().dayStart;
+        expect(r.entryRefusal(OPEN)).toMatch(/daily loss/);
+        clock.t += 21 * HOUR;
+        mono.t += 5000;
+        r.observeEquity(96);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+        expect(r.getState().dayStart).toBe(day);
+        expect(r.entryRefusal(OPEN)).toMatch(/halted \(clock-skew/);
+    });
+
+    test('a jump back of 20 h across the day boundary halts; the pause holds and the day is unchanged', () => {
+        const {r, clock, mono} = jumpLimits();
+        r.observeEquity(100);
+        r.observeEquity(96);
+        const day = r.getState().dayStart;
+        clock.t -= 20 * HOUR;
+        mono.t += 5000;
+        r.observeEquity(96);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+        expect(r.getHalt().reason).toMatch(/moved back/);
+        expect(r.getState()).toMatchObject({dayStart: day, dailyPausedDay: day});
+        expect(r.entryRefusal(OPEN)).not.toBeNull();
+    });
+
+    test('a suspended host (the wall clock moves 3 h, the monotonic clock does not) halts', () => {
+        const {r, clock} = jumpLimits();
+        r.observeEquity(100);
+        clock.t += 3 * HOUR;
+        r.observeEquity(100);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+    });
+
+    test('a forward jump during a loss-streak pause halts at the next check; the pause does not end early', () => {
+        const {r, clock} = jumpLimits({maxDailyLossPct: 0.2});
+        r.observeEquity(1);
+        for (let i = 0; i < 5; i++) {
+            r.recordTradeResult(-1);
+        }
+        clock.t += DEFAULT_PARAMS.lossStreakPauseMs;
+        expect(r.activeTrip()).toMatch(/halted \(clock-skew/);
+    });
+
+    test('a jump of exactly maxClockJumpMs does not halt; 1 ms more does, either way', () => {
+        for (const sign of [1, -1]) {
+            const under = jumpLimits({}, {maxClockJumpMs: 10 * MIN});
+            under.r.observeEquity(100);
+            under.clock.t += sign * 10 * MIN;
+            under.r.observeEquity(100);
+            expect(under.r.isHalted()).toBe(false);
+            const over = jumpLimits({}, {maxClockJumpMs: 10 * MIN});
+            over.r.observeEquity(100);
+            over.clock.t += sign * (10 * MIN + 1);
+            over.r.observeEquity(100);
+            expect(over.r.getHalt()).toMatchObject({limit: 'clock-skew'});
+        }
+    });
+
+    test('both clocks moving together for days never halts, and the trading day still rolls', () => {
+        const {r, pass} = jumpLimits();
+        r.observeEquity(100);
+        const day = r.getState().dayStart;
+        for (let i = 0; i < 3 * 24; i++) {
+            pass(HOUR);
+            r.observeEquity(100);
+            r.activeTrip();
+        }
+        expect(r.isHalted()).toBe(false);
+        expect(r.getState().dayStart).toBe(day + 3 * DAY);
+    });
+
+    test('drift is measured between checks only: 59 min a check, 10 checks, no halt', () => {
+        const {r, clock, mono} = jumpLimits();
+        r.observeEquity(100);
+        for (let i = 0; i < 10; i++) {
+            clock.t += 2 * HOUR;
+            mono.t += HOUR + MIN;
+            r.observeEquity(100);
+        }
+        expect(r.isHalted()).toBe(false);
+    });
+
+    test('a halt in force is kept: a clock jump neither replaces it nor alerts again', () => {
+        const {r, clock, alerts} = jumpLimits();
+        r.observeEquity(100);
+        r.observeEquity(80);
+        expect(r.getHalt()).toMatchObject({limit: 'drawdown'});
+        const count = alerts.length;
+        clock.t += 5 * HOUR;
+        r.observeEquity(80);
+        r.activeTrip();
+        expect(r.getHalt()).toMatchObject({limit: 'drawdown'});
+        expect(alerts).toHaveLength(count);
+    });
+
+    test('after a clock-skew halt the anchor moves: equity is tracked again and nothing alerts again', () => {
+        const {r, clock, alerts, pass} = jumpLimits();
+        r.observeEquity(100);
+        clock.t += 2 * HOUR;
+        r.observeEquity(100);
+        expect(alerts.filter((a) => a.limit === 'clock-skew')).toHaveLength(1);
+        pass(HOUR);
+        r.observeEquity(120);
+        r.activeTrip();
+        // The check passed (both clocks moved together), so the reading reached the high-water mark
+        expect(r.getState().highWater).toBe(120);
+        expect(alerts.filter((a) => a.limit === 'clock-skew')).toHaveLength(1);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+    });
+
+    test('a clock-skew halt cleared with the clear-halt script does not trip again after the restart', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        const clock = clockAt();
+        const mono = {t: 5000, now() { return this.t; }};
+        const r = new rl.RiskLimits({clock, monotonicClock: mono, params: createParams(), store: rl.fileStore(file)});
+        r.observeEquity(100);
+        clock.t += 2 * HOUR;
+        r.observeEquity(100);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+        expect(clearHaltScript.main(['--state', file, '--clear', '--by', 'Owner', '--confirm', 'clock-skew'],
+            {now: () => clock.t, print: () => {}})).toBe(0);
+        // The restart: a new process, so a new monotonic clock that starts again
+        const mono2 = {t: 0, now() { return this.t; }};
+        const r2 = new rl.RiskLimits({clock, monotonicClock: mono2, params: createParams(),
+            store: rl.fileStore(file)});
+        r2.observeEquity(100);
+        for (let i = 0; i < 48; i++) {
+            clock.t += HOUR;
+            mono2.t += HOUR;
+            r2.observeEquity(100);
+        }
+        expect(r2.isHalted()).toBe(false);
+    });
+
+    test.each([
+        ['NaN', NaN], ['null', null], ['a string', '3600000'], ['0', 0], ['a negative number', -1],
+        ['more than a day', DAY + 1], ['Infinity', Infinity]
+    ])('maxClockJumpMs of %s is refused', (name, value) => {
+        expect(() => new rl.RiskLimits({clock: clockAt(), params: createParams(), maxClockJumpMs: value}))
+            .toThrow(/maxClockJumpMs/);
+    });
+
+    test.each([
+        ['null', null], ['an object without now()', {}], ['a now() that returns NaN', {now: () => NaN}],
+        ['a now() that returns a string', {now: () => '5'}], ['a now() that returns a bigint', {now: () => 5n}]
+    ])('a monotonicClock of %s is refused', (name, value) => {
+        expect(() => new rl.RiskLimits({clock: clockAt(), params: createParams(), monotonicClock: value}))
+            .toThrow(/monotonicClock/);
+    });
+
+    test.each([
+        ['returns NaN', (m) => { m.now = () => NaN; }],
+        ['returns Infinity', (m) => { m.now = () => Infinity; }],
+        ['throws', (m) => { m.now = () => { throw new Error('clock gone'); }; }]
+    ])('a monotonic reading that later %s halts (fail closed)', (name, breakIt) => {
+        const {r, mono} = jumpLimits();
+        r.observeEquity(100);
+        breakIt(mono);
+        expect(r.activeTrip()).toMatch(/halted \(clock-skew: a clock reading is not a finite number/);
+    });
+
+    test('a wall reading that is not a finite number halts (fail closed)', () => {
+        const {r, clock} = jumpLimits();
+        r.observeEquity(100);
+        clock.t = NaN;
+        expect(r.activeTrip()).toMatch(/halted \(clock-skew/);
     });
 });
 

@@ -900,6 +900,7 @@ function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure
  * @param {number} [options.seed=1]                master seed
  * @param {number} [options.riskFraction]          the run's fixed risk fraction (default: the engine's riskPct)
  * @param {function(Object): Object} [options.loadHistory]  bar loader (default: the guarded loader)
+ * @param {string} [options.evalDir]               holdout config folder for the funding read (tests, go/no-go)
  * @param {number} [options.ledgerChunkBytes]      bytes of the ledger read at a time (tests only)
  * @returns {Object}
  */
@@ -922,7 +923,8 @@ function computeBaselines(runDir, options = {}) {
     const fundingModelled = !!(manifest.summary.account && manifest.summary.account.funding_modelled);
     if (own.sample.trades === 0) {
         // No R, so no random-entry baseline: buy-and-hold on the risk-based metrics instead (see the file header)
-        return computeHoldOnly({manifest, ledger, log, bars, spec, settings, window, fundingModelled});
+        return computeHoldOnly({manifest, ledger, log, bars, spec, settings, window, fundingModelled,
+            evalDir: options.evalDir});
     }
     const strategy = {
         expectancy_r: own.expectancy_r.value, profit_factor: own.profit_factor.value,
@@ -985,7 +987,7 @@ function dayOffsetMs(config, venues = HistoricalDataConnector.VENUES) {
  * read through the holdout guard for the replay range only. Entries are hourly; a missing hour is a gap, over which
  * the previous rate carries on (the broker's rule: an entry applies until the next one).
  */
-function loadHoldFunding(config, manifest, window) {
+function loadHoldFunding(config, manifest, window, evalDir) {
     const empty = {series: [], file_sha256: null, rows_used: 0, first_ms: null, end_ms: null, gaps: 0,
         largest_gap_hours: 0};
     if (!config.fundingHistory) {
@@ -1006,7 +1008,7 @@ function loadHoldFunding(config, manifest, window) {
         throw new BaselineError(`The funding file does not match the run: sha256 ${actual}, run ${recorded}. No ` +
             'baseline is made on different funding.');
     }
-    const loaded = loadFundingSeries({file: config.fundingHistory, from: window.from_ms, to: window.to_ms});
+    const loaded = loadFundingSeries({file: config.fundingHistory, from: window.from_ms, to: window.to_ms, evalDir});
     let gaps = 0;
     let largest = 0;
     for (let i = 1; i < loaded.series.length; i++) {
@@ -1170,10 +1172,10 @@ function holdOnlyWarnings({code, config, funding, window, fundingModelled, openA
 }
 
 /** baselines.json for a run with no R trades (or no trades at all): the holds, and no random entry. */
-function computeHoldOnly({manifest, ledger, log, bars, spec, settings, window, fundingModelled}) {
+function computeHoldOnly({manifest, ledger, log, bars, spec, settings, window, fundingModelled, evalDir}) {
     const config = manifest.config;
     const code = log.trades.length === 0 ? 'no_trades' : 'no_r_trades';
-    const funding = loadHoldFunding(config, manifest, window);
+    const funding = loadHoldFunding(config, manifest, window, evalDir);
     const risk = riskBasedComparison({ledger, bars, spec, settings, config, window, funding});
     const openAtEnd = log.trades.filter(t => t.open_at_end).length;
     return {

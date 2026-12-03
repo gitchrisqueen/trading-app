@@ -1,0 +1,286 @@
+# Hourly batched release.
+#
+# Once an hour (and on demand) this workflow cuts a release only when BOTH hold:
+#   1. master has a releasable commit (feat, fix, perf, or a breaking change) since the newest v* tag.
+#   2. the newest "TradingApp Workflow CI" push run on master HEAD succeeded.
+# A release is: tag vX.Y.Z, a GitHub Release with generated notes, and the Docker image
+# frostbyte07/btc-trading-app:vX.Y.Z plus :latest. No release PR, no commit back to master.
+#
+# Why the image is built here: tags and releases made with GITHUB_TOKEN do not trigger other
+# workflows, so docker.yml never sees them. This is the only place that publishes the image.
+#
+# Security shape: triggers are schedule and workflow_dispatch only (no pull_request_target, no
+# workflow_run). Every job refuses to run from a ref other than master, so this file does nothing
+# when dispatched from another branch. (A repository writer can still edit the file on their own
+# branch; keeping the Docker secret from that needs a GitHub Environment, a repository setting.)
+# `contents: write` exists only on the release job, which never sees the Docker secret. The image
+# job has the Docker secret and only `contents: read`.
+
+name: Release
+
+on:
+  schedule:
+    # Off the hour, to stay clear of the top-of-hour load spike.
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      republish_tag:
+        description: >-
+          Recovery only. Leave empty for a normal run. A tag such as v1.2.3 that already exists but
+          whose Docker image was never pushed: build and push that tag's image again.
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: frostbyte07/btc-trading-app
+
+jobs:
+  precheck:
+    name: Is a release due
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      go: ${{ steps.gate.outputs.go }}
+      mode: ${{ steps.gate.outputs.mode }}
+      tag: ${{ steps.gate.outputs.tag }}
+      source_sha: ${{ steps.gate.outputs.source_sha }}
+      latest: ${{ steps.gate.outputs.latest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for a release
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPUBLISH_TAG: ${{ inputs.republish_tag }}
+        run: |
+          set -euo pipefail
+
+          HEAD_SHA=$(git rev-parse HEAD)
+
+          if [ -n "$REPUBLISH_TAG" ]; then
+            # Recovery path: push the image for a tag that exists. Same bar as a release: the
+            # tagged commit is on master and its Jest push run succeeded.
+            # [[ =~ ]] anchors on the whole string; `grep` would accept a second line.
+            if ! [[ "$REPUBLISH_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::republish_tag must look like v1.2.3."
+              exit 1
+            fi
+            TAG_SHA=$(git rev-parse -q --verify "refs/tags/${REPUBLISH_TAG}^{commit}") || {
+              echo "::error::Tag $REPUBLISH_TAG does not exist."
+              exit 1
+            }
+            if ! git merge-base --is-ancestor "$TAG_SHA" "$HEAD_SHA"; then
+              echo "::error::$REPUBLISH_TAG is not on master."
+              exit 1
+            fi
+            # Same rule as a release: the tagged commit's own Jest run, or for a docs-only tag
+            # commit the newest tested commit below it (scripts/ci/tested-state.sh).
+            TESTED=$(bash scripts/ci/tested-state.sh "$TAG_SHA")
+            if [ "${TESTED#* }" != "completed:success" ]; then
+              echo "::error::No successful Jest push run on master vouches for $TAG_SHA (got '${TESTED:-none}')."
+              exit 1
+            fi
+            NEWEST=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -n 1)
+            {
+              echo "go=true"
+              echo "mode=republish"
+              echo "tag=$REPUBLISH_TAG"
+              echo "source_sha=$TAG_SHA"
+              if [ "$NEWEST" = "$REPUBLISH_TAG" ]; then echo "latest=true"; else echo "latest=false"; fi
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          {
+            echo "mode=release"
+            echo "tag="
+            echo "source_sha=$HEAD_SHA"
+            echo "latest=true"
+          } >> "$GITHUB_OUTPUT"
+
+          # A newest v* tag with no GitHub Release means an earlier release run failed after the tag.
+          # Later runs see no new commits since that tag and stay green, so warn on every run,
+          # before any early exit below.
+          LAST_TAG=$(git tag -l 'v[0-9]*' --merged HEAD --sort=-v:refname | head -n 1)
+          if [ -n "$LAST_TAG" ] && ! gh release view "$LAST_TAG" --repo "$REPO" > /dev/null 2>&1; then
+            echo "::warning::Tag $LAST_TAG has no GitHub Release. See 'If something fails' in docs/releasing.md."
+          fi
+
+          # (a) Releasable commits since the newest v* tag.
+          COUNT=$(bash scripts/ci/releasable-commits.sh)
+          if [ "$COUNT" = "0" ]; then
+            echo "::notice::No releasable commit (feat, fix, perf or breaking) since the last v* tag. Nothing to do."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # (b) Jest passed on this commit, or for a docs-only HEAD on the newest tested commit
+          # below it (scripts/ci/tested-state.sh prints "<sha> <status>:<conclusion>").
+          TESTED=$(bash scripts/ci/tested-state.sh "$HEAD_SHA")
+          TESTED_SHA=${TESTED%% *}
+          STATE=${TESTED#* }
+          if [ -z "$TESTED" ]; then STATE=""; fi
+          if [ "$STATE" != "completed:success" ]; then
+            echo "::notice::$COUNT releasable commit(s), but Jest on master is '${STATE:-missing}' for ${TESTED_SHA:-HEAD $HEAD_SHA}, not completed:success. The next run tries again."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "::notice::$COUNT releasable commit(s) and Jest is green on $TESTED_SHA (HEAD is $HEAD_SHA). Releasing."
+          echo "go=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Tag and GitHub Release
+    needs: precheck
+    if: github.ref == 'refs/heads/master' && needs.precheck.outputs.go == 'true' && needs.precheck.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Pushes the tag and creates the GitHub Release. This job never sees the Docker secret.
+      contents: write
+    outputs:
+      tag: ${{ steps.created.outputs.tag }}
+    env:
+      SOURCE_SHA: ${{ needs.precheck.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stop if master moved since the pre-check
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" != "$SOURCE_SHA" ]; then
+            echo "::error::master moved from $SOURCE_SHA after the pre-check. The next run decides again."
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          # The release tooling has its own lockfile; the app lockfile is not used by this job.
+          cache-dependency-path: tools/release/package-lock.json
+      - name: Install release tooling from its own lockfile
+        # tools/release is a separate package (exact pins, no app dependencies). --ignore-scripts:
+        # no package lifecycle script runs in the job that holds a write token.
+        run: npm ci --ignore-scripts --prefix tools/release
+      - name: Run semantic-release
+        env:
+          # The token is on this step only. semantic-release uses it to push the tag and to
+          # create the GitHub Release.
+          GITHUB_TOKEN: ${{ github.token }}
+        # Run from the repository root so it reads .releaserc.json and the git history. The local
+        # binary is called by path: a missing one must fail, never fetch from the registry with a
+        # write token.
+        run: tools/release/node_modules/.bin/semantic-release
+      - name: Read the tag semantic-release created
+        id: created
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG=$(git tag --points-at HEAD --list 'v[0-9]*' --sort=-v:refname | head -n 1)
+          if [ -z "$TAG" ]; then
+            echo "::notice::semantic-release decided there is nothing to release."
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Evidence that the release really exists before an image is built for it.
+          gh release view "$TAG" --repo "$REPO" --json tagName --jq .tagName
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "::notice::Released $TAG"
+
+  image:
+    name: Build and push the Docker image
+    needs: [precheck, release]
+    if: >-
+      always()
+      && github.ref == 'refs/heads/master'
+      && needs.precheck.result == 'success'
+      && needs.precheck.outputs.go == 'true'
+      && (needs.release.result == 'success'
+          || (needs.release.result == 'skipped' && needs.precheck.outputs.mode == 'republish'))
+      && (needs.release.outputs.tag != '' || needs.precheck.outputs.mode == 'republish')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.release.outputs.tag || needs.precheck.outputs.tag }}
+      SOURCE_SHA: ${{ needs.precheck.outputs.source_sha }}
+      PUSH_LATEST: ${{ needs.precheck.outputs.latest }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Check the tag name
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected tag name."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Confirm the tag points at the tested commit
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" != "$SOURCE_SHA" ]; then
+            echo "::error::Tag $TAG is at $(git rev-parse HEAD), not at the tested commit $SOURCE_SHA."
+            exit 1
+          fi
+      - name: Build Docker image
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          docker build . --file Dockerfile \
+            --tag "$IMAGE_NAME:$TAG" \
+            --tag "$IMAGE_NAME:latest" \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/$REPO"
+      - name: Smoke test the image
+        # `npm start` must find the compiled lib/app.js baked into the image.
+        run: docker run --rm --entrypoint sh "$IMAGE_NAME:$TAG" -c 'test -f lib/app.js'
+      - name: Log into Docker registry
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: echo "$DOCKERHUB_TOKEN" | docker login -u frostbyte07 --password-stdin
+      - name: Push Docker image
+        run: |
+          set -euo pipefail
+          # One image per version, ever. Push only on a positive "not found": any other failure
+          # (rate limit, network, auth) stops the job rather than risk overwriting a release tag.
+          if INSPECT=$(docker manifest inspect "$IMAGE_NAME:$TAG" 2>&1); then
+            echo "::error::$IMAGE_NAME:$TAG is already on the registry. Not publishing it twice."
+            exit 1
+          fi
+          if ! printf '%s' "$INSPECT" | grep -Eqi 'no such manifest|manifest unknown'; then
+            echo "::error::Could not tell whether $IMAGE_NAME:$TAG exists. Not pushing. Registry said: $INSPECT"
+            exit 1
+          fi
+          docker push "$IMAGE_NAME:$TAG"
+          if [ "$PUSH_LATEST" = "true" ]; then
+            docker push "$IMAGE_NAME:latest"
+          else
+            echo "::notice::$TAG is not the newest tag, so :latest stays where it is."
+          fi
+          echo "::notice::Pushed $IMAGE_NAME:$TAG from $SOURCE_SHA"

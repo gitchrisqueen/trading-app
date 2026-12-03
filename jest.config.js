@@ -53,7 +53,7 @@ module.exports = {
 
     // A list of reporter names that Jest uses when writing coverage reports
     coverageReporters: [
-        //"json",
+        "json",
         "text",
         //"lcov",
         "clover"
@@ -180,8 +180,22 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // fundingfilter (V04, issue #99): measured 100 / 100 / 100 / 100
+        "**/src/engine/fundingfilter.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // barseries (issue #123): measured 100 / 100 / 100 / 100
         "**/src/engine/barseries.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        // slowtrend (V02, issue #97): measured 100 / 100 / 100 / 100
+        "**/src/engine/slowtrend.js": {
             "statements": 99,
             "branches": 99,
             "functions": 99,
@@ -389,6 +403,22 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // The doubled-cost re-run's config, checks and output file, and the stitched walk-forward score (issue #173).
+        // Jest measured 100 for each with the eval.stitchedscore, eval.leaderboard, eval.scorecard and eval.score
+        // tests; the floors sit just under that
+        // (Codecov's clover report counts a line holding a branch as partial and shows lower patch percentages).
+        "**/src/backtest/costs2x.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/stitchedscore.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
         // B2 walk-forward training matrix (issue #195). Measured 100 / 100 / 100 / 100.
         "**/src/backtest/walkforward-pbo.js": {
             "statements": 99,
@@ -406,6 +436,13 @@ module.exports = {
         // Risk-based bar of the go/no-go (issue #194). Measured 100 / 100 / 100 / 100 (riskbar.js) and
         // 99.62 / 99.48 / 100 / 100 (riskbar-read.js).
         "**/src/backtest/riskbar.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        // The go/no-go holdout command (issue #196). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/gonogo.js": {
             "statements": 99,
             "branches": 99,
             "functions": 99,

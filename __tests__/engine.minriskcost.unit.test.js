@@ -321,7 +321,7 @@ describe('both engine paths apply the filter the same way', () => {
             for (const stop of [100, 101, 102]) {
                 const bo = {direction: 'buy', entry: {price: 104, orderType: ORDER_TYPES[type]}, stop: {price: stop}};
                 const a = tl.entryFilter(bo);
-                expect(engine.entryFilter(bo, {orderTypes: ORDER_TYPES, tickSize: 0.5}, p)).toEqual(a);
+                expect(engine.entryFilter(bo, {}, {orderTypes: ORDER_TYPES, tickSize: 0.5}, p)).toEqual(a);
                 expect(a.minRiskCost.entryKind).toBe({buymarket: 'market', buystopmarket: 'stop_market',
                     buylimit: 'limit'}[type]);
             }
@@ -336,7 +336,7 @@ describe('both engine paths apply the filter the same way', () => {
         // With the filter off, both paths return null
         const {tl: offTl} = makeLogic();
         expect(offTl.entryFilter({entry: {price: 104}, stop: {price: 100}})).toBeNull();
-        expect(new StrategyEngine().entryFilter({entry: {price: 104}, stop: {price: 100}}, {}, createParams()))
+        expect(new StrategyEngine().entryFilter({entry: {price: 104}, stop: {price: 100}}, {}, {}, createParams()))
             .toBeNull();
     });
 });

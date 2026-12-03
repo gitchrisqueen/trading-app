@@ -21,6 +21,8 @@ const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./params');
 const exits = require('./exits');
+const fundingFilter = require('./fundingfilter');
+const slowTrend = require('./slowtrend');
 const zoneBreak = require('./zonebreak');
 const minRiskCost = require('./minriskcost');
 const candles = require('./candles');
@@ -89,7 +91,7 @@ function getBarsFrom(barMap, from, now) {
         return [];
     }
     if (barMap instanceof barseries.BarSeries && barMap.isRegular()) {
-        return Array.from(barMap.range(from, now, now).values()).filter((bar) => bar.time >= from);
+        return barMap.rangeValues(from, now, now).filter((bar) => bar.time >= from);
     }
     let bars = [];
     for (const bar of barMap.values()) {
@@ -170,6 +172,35 @@ function toBarMap(bars) {
     return new Map((bars || []).map((bar) => [bar.time, bar]));
 }
 
+/** The facts of an entry-filter result: every key but `blocked`. */
+function filterFacts(result) {
+    let facts = Object.assign({}, result);
+    delete facts.blocked;
+    return facts;
+}
+
+/**
+ * The entry filters' results for one bracket as one: null when no filter is on, else `{blocked, ...facts}`, where
+ * `blocked` is the reason of the first filter that blocks, in the order given (slow trend, then funding), or null, and
+ * the facts are every filter's. A filter can only keep a bracket out of the queue, so with several on a bracket is
+ * queued only when none blocks it. Used by StrategyEngine.entryFilter and TradingLogic.entryFilter.
+ * @param {Array<{blocked: (string|null)}>} results
+ * @returns {{blocked: (string|null)}|null}
+ */
+function combineFilters(results) {
+    if (results.length === 0) {
+        return null;
+    }
+    let out = {blocked: null};
+    for (const result of results) {
+        Object.assign(out, filterFacts(result));
+        if (out.blocked === null && result.blocked !== null) {
+            out.blocked = result.blocked;
+        }
+    }
+    return out;
+}
+
 class StrategyEngine {
 
     /**
@@ -188,6 +219,8 @@ class StrategyEngine {
         assertFreshnessRules(this.params, this.isBacktest);
         assertScoringRules(this.params, this.isBacktest);
         minRiskCost.assertMinRiskCost(this.params);
+        slowTrend.assertSlowTrendGate(this.params);
+        fundingFilter.assertMode(this.params);
     }
 
     /**
@@ -211,6 +244,8 @@ class StrategyEngine {
      * @param {Object} [snapshot.params] - parameter overrides for this call only
      * @param {number} [snapshot.tickSize] - tick size of the order instrument for the stop buffer and plan targets
      *        (T23; default: `params.minTickSize`)
+     * @param {Array<{time_ms: number, interest_1h: number}>} [snapshot.fundingRows] - hourly funding history for the
+     *        funding-decile filter (variant V04); required when `fundingFilter` is 'on'
      * @returns {{baseMaps: Object, freshnessStates: Object, zones: Object, curve: string, trend: string,
      *          htfReward: number, htfRisk: number, intents: Array<Object>}}
      * @throws {Error} Under `contextRules: 'legacy'` only: "Trend is not known" when the ITF has too few pivots and
@@ -226,6 +261,8 @@ class StrategyEngine {
         assertFreshnessRules(p, this.isBacktest);
         assertScoringRules(p, this.isBacktest);
         minRiskCost.assertMinRiskCost(p);
+        slowTrend.assertSlowTrendGate(p, snapshot.timeframes);
+        fundingFilter.assertFundingFilter(p, snapshot.fundingRows);
         let now = snapshot.now;
         let result = {
             baseMaps: {},
@@ -374,7 +411,7 @@ class StrategyEngine {
                 reason = 'Confirmation entry needs exitRules spec';
             }
             // Entry filters (variants, off by default) see only a bracket that passed every rule, as in TradingLogic
-            let filter = reason === null ? this.entryFilter(bo, snapshot, p) : null;
+            let filter = reason === null ? this.entryFilter(bo, barMaps, snapshot, p) : null;
             if (filter !== null && filter.blocked !== null) {
                 reason = filter.blocked;
             }
@@ -394,7 +431,8 @@ class StrategyEngine {
                 entryMode: reason === null ? decision.entryMode : null,
                 reason: reason
             };
-            intents.push(filter === null ? intent : Object.assign(intent, {minRiskCost: filter.minRiskCost}));
+            // Every filter's facts go on the intent; `blocked` is already in `reason`
+            intents.push(filter === null ? intent : Object.assign(intent, filterFacts(filter)));
         }
         return intents;
     }
@@ -447,18 +485,6 @@ class StrategyEngine {
     }
 
     /**
-     * The entry filters for a bracket that passed every rule (TradingLogic.entryFilter): null when none is on, else
-     * `{blocked, ...facts}`. Today the one filter is the cost-aware minimum risk, on the tick size the stop buffer
-     * uses (`snapshot.tickSize`, else `minTickSize`).
-     * @private
-     */
-    entryFilter(bo, snapshot, p) {
-        // filterBracket is null when the filter is off
-        return minRiskCost.filterBracket(bo, snapshot.orderTypes, snapshot.tickSize > 0 ? snapshot.tickSize :
-            p.minTickSize, p);
-    }
-
-    /**
      * The four odds-enhancer scores of a setup. `spec` scoring (T21): the ENTRY zone is scored, strength and time from
      * the measures stored on it, the profit zone from this trade's reward and risk. `legacy`: the opposing zone is
      * scored as before T21. A zone with no measures yet (built outside the engine's own detection) is measured now.
@@ -495,6 +521,31 @@ class StrategyEngine {
             reward: reward,
             risk: Math.abs(planned.entry - planned.stop)
         }, p);
+    }
+
+    /**
+     * The entry filters for a bracket that passed every rule (TradingLogic.entryFilter): null when none is on, else
+     * `{blocked, ...facts}` (combineFilters). The slow-trend gate (V02) reads the closed bars of the daily role; the
+     * funding-decile filter (V04) reads `snapshot.fundingRows`; the cost-aware minimum risk (V13) the bracket's
+     * planned entry, stop and entry order type.
+     * @private
+     */
+    entryFilter(bo, barMaps, snapshot, p) {
+        let results = [];
+        if (slowTrend.isOn(p)) {
+            let role = slowTrend.dailyRole(snapshot.timeframes);
+            results.push(slowTrend.check(p, bo.direction,
+                closedBars(barMaps[role], snapshot.timeframes[role], snapshot.now), snapshot.now));
+        }
+        if (fundingFilter.isOn(p)) {
+            results.push(fundingFilter.check(bo.direction, snapshot.fundingRows, snapshot.now));
+        }
+        // V13 reads the tick size the stop buffer uses (`snapshot.tickSize`, else `minTickSize`)
+        if (minRiskCost.isOn(p)) {
+            results.push(minRiskCost.filterBracket(bo, snapshot.orderTypes, snapshot.tickSize > 0 ? snapshot.tickSize :
+                p.minTickSize, p));
+        }
+        return combineFilters(results);
     }
 
     /** Entry zone to trade order (TradingLogic.getTradeOrder). @private */
@@ -546,5 +597,6 @@ StrategyEngine.getBarsTail = getBarsTail;
 StrategyEngine.barSource = barSource;
 StrategyEngine.assessFreshness = assessFreshness;
 StrategyEngine.toBarMap = toBarMap;
+StrategyEngine.combineFilters = combineFilters;
 
 module.exports = StrategyEngine;
