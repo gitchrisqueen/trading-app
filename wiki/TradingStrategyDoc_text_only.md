@@ -128,6 +128,7 @@ Default touch rule (research default, medium confidence; how the engine applies 
 - A retracement (one visit) is a run of consecutive bars that overlap the zone between its proximal and distal lines, by wick or by body (`freshness_touch`, default wick). A line touched exactly counts. Several consecutive bars inside the zone are one visit. Price must leave the zone completely before a new visit can start. A gap over the zone is not a visit.
 - A visit in progress at the newest bar counts as a visit.
 - The visit that fills a limit entry is the retracement being traded: the bracket keeps the freshness score it was queued with. After the fill the zone has one visit, so a signal evaluated afterwards scores 1.5.
+- Zone pairs (issue #193, research default, section 12 item 45). A bracket's score, freshness included, must still meet the minimum when its entry would be placed and while it rests, so a bracket whose entry zone was visited after it was queued, by a visit that did not fill it, leaves the queue or has its resting entry cancelled. A zone pair (the entry zone, the target zone and the direction) has at most one bracket queued or on the exchange: a newer decision replaces the queued one, and a resting entry is kept. A zone pair that was traded may be traded again when a later decision, scored with the freshness after the earlier fill, still meets the minimum.
 
 A zone is "fresh" for curve purposes only when it has zero retracements (`fresh_max_visits = 0`). The source does not say whether a 1.5-score zone is fresh. See section 12. Trade selection does not require a fresh entry zone: the freshness enhancer scores it.
 
@@ -404,6 +405,7 @@ Each item below is not precise enough to code. The default is a spec choice. It 
 | 42 | Strength: which ATR | ATR(`atr_period`) read at the zone's last base candle, over that candle and the ones before it: a value known before the leg-out starts. Measured once when the zone is detected and kept on the zone |
 | 43 | Profit zone with no opposing fresh zone ahead of the entry (none exists, or the only one has been revisited) | Scores 0. The conservative reading: image17 shows a reward in units of risk, not unlimited room. Open question for the spec owner |
 | 44 | Seiden mode with a score between its whole-number steps (7.5, 8.5) | 8 or more and under 9 is a confirmation entry, under 8 is skipped. Open question: the six-factor sheet gives whole numbers only |
+| 45 | How often one zone pair (entry zone, target zone, direction) may be traded, and which score a queued or resting bracket carries | One bracket per zone pair queued or on the exchange; a newer decision replaces the queued one and a resting limit is kept. Before the entry is placed and while it rests, the score is read again with the freshness of now (a visit in progress is left out for a resting entry, because it may be the one that fills it); under the minimum, the bracket is dropped or its entry cancelled. A pair may trade again when a later decision, scored with the freshness after the earlier fill, meets the minimum. Section 5. Research default, untested (issue #193) |
 
 ---
 
@@ -455,7 +457,7 @@ Confidence is taken from the alignment plan, section 5, where the plan lists the
 | `min_stop_distance_ticks` | 2 | number, 0 or more | low | research default (item 37) |
 | `confirmation_max_slip_r` | 0.25 | number, 0 or more | low | research default (item 38) |
 | `entry_offset_ticks` | 0 | number, 0 or more | low | research default (item 20) |
-| `exit_rules` | spec | spec, legacy | decision | `legacy` is the engine's entry and exit behaviour before T23, and the stop-market entry sent from inside the zone before #179. It is for backtest comparison only, and a live start-up refuses it |
+| `exit_rules` | spec | spec, legacy | decision | `legacy` is the engine's entry and exit behaviour before T23, the stop-market entry sent from inside the zone before #179, and the queue keyed by bracket prices before #193 (item 45). It is for backtest comparison only, and a live start-up refuses it |
 | `risk_pct` | 0.01 | 0 to 0.02 | low | md caps it at 2%. The default is a research default |
 | `max_leverage` | 3 | number above 0 | low | implementation guard, not in the source: notional over equity never above this; a larger size is cut to it (engine parameter `maxLeverage`) |
 | `include_costs_in_risk` | on | on, off | low | implementation choice, not in the source: the loss at the stop includes the taker fee on the stop fill and the stop slippage (engine parameter `includeCostsInRisk`) |

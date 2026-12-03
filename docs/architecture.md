@@ -69,12 +69,20 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
    logged). It places the entry first and
    the reduce_only stop and target after the fill, keeps one bracket per instrument, and reconciles on every poll.
    It reaches the exchange only through its Broker.
-6. **One trade per zone pair (interim rule, issue #121).** A bracket uid names its stop, entry, target and zone
-   times. Once a bracket finishes (a leg filled, the entry was cancelled or missed, or it was flattened), the
-   TradeManager remembers its uid and never queues or places that uid again in the same process; the first refused
-   repeat prints one `console.warn` line. The set holds the `finishedUidsLimit` most recent uids. The zone and
-   a later task (not T19 or T20, which did not define it) will define when a zone may be traded again and replace
-   this rule. Independently,
+6. **Zone pairs (issue #193) and finished brackets (issue #121).** A bracket uid names its stop, entry, target and
+   zone times; its zone pair (`tradeplan.getZonePairKey`) is the direction and the two zone times, without the
+   prices, which move by a few ticks from one LTF bar to the next. Under `exitRules: 'spec'` a zone pair has at most
+   one bracket queued or on the exchange (a newer decision replaces the queued one; a decision while the pair's
+   bracket is on the exchange is not queued), the score of a queued or resting bracket is read again with the
+   freshness of now (`rescore`, from the record `_scored` kept since its decision; the visit that fills it is
+   excepted), and a pair may trade again when a later decision meets the minimum score (spec section 5, item 45).
+   The counts are `getZonePairCounts()` and the backtest manifest's `summary.zone_pair_queue`. Once a bracket
+   finishes (a leg filled, the entry was cancelled or missed, or it was flattened), the TradeManager remembers its
+   uid and never places that uid again in the same process; a new trade whose uid equals a finished one goes out
+   under a repeat label (`<uid>|r2`), so an exchange update for the finished label is never read as one for the new
+   trade. Under `exitRules: 'legacy'` (backtest only) the rule before #193 stands: a finished uid is never queued
+   again either, and each uid is queued on its own; the first refused repeat prints one `console.warn` line. The set
+   holds the `finishedUidsLimit` most recent uids. Independently,
    every entry fill ends with reduce_only legs placed for the filled amount or the position closed at market: a
    fill for a finished uid, for a bracket being cleaned up or flattened, or for an untracked uid that no bracket
    can own is closed at once, and a fill whose arming throws is closed by `flattenIfNotArmed`.
@@ -186,7 +194,7 @@ in `src/engine/params.js`).
 | `trailStepR` | 1 | trade manager, `exitRules: 'legacy'` only: trail stop step in multiples of the bracket's risk |
 | Entries and exits | see below | T23 |
 | `bracketReleaseGraceMs` | 15000 | trade manager: wait before freeing a flat bracket |
-| `finishedUidsLimit` | 200 | trade manager: finished bracket uids remembered and never queued again (#121) |
+| `finishedUidsLimit` | 200 | trade manager: finished bracket uids remembered and never placed again (#121; never queued again under `exitRules: 'legacy'`) |
 | `uidMaxLength`, `uidSuffixReserve` | 64, 7 | trade plan: the uid length warning |
 | `maxAPIBarInterval` | 5000 | bars: bars per `getBars` request |
 | `historyMinutes` | HTF 133920, ITF 44640, LTF 4320, other 1 | bars: history loaded at start for a custom timeframe set and under `marketSetup: 'legacy'` (3 x 31 days, 31 days, 3 days). A named preset has its own windows, see "Market setup (T25)" |
@@ -675,6 +683,14 @@ stop-market entry, but it is backtest-only and also restores the pre-T23 exits, 
 engine. With the debug log on, the line `Limit entry missed: price ... is at or past the entry ...` from
 `placeQueuedBracketOrders` shows the rule firing. The replay-equivalence pins under the default `exitRules: 'spec'`
 move back with the revert. Run configs and hashes are unchanged by #179 (it adds no config key).
+
+**Rolling back #193** (one bracket per zone pair, the re-score, repeat labels). Revert the #193 squash commit on
+`master` (`git log --oneline -S getZonePairKey -- src/engine/tradeplan.js`). As for #179, `exitRules: 'legacy'` is
+backtest-only, so it is a comparison, not a live rollback. With the debug log on, the lines `Replaced in the queue
+by`, `Not queued: zone pair`, `Stale score:` and `Cancelling the resting entry` show the rules firing. #193 adds no
+config key, so run configs and hashes are unchanged; the manifest gains `summary.zone_pair_queue`. Labels with a
+repeat marker (`|r2`) that rest on the exchange after a rollback parse as before (the prices and zone times keep
+their places), so a restart still adopts and protects them.
 
 ### Exit engineering variant V08a (structure trail and time stop)
 
