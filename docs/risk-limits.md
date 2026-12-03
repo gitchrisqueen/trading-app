@@ -17,10 +17,10 @@ Equity, for every limit here, is the account equity in the order instrument's se
 `BTC-PERPETUAL`), realised plus unrealised P&L (`TradingLogic.getRiskEquity`). On Deribit it is the `equity` field of
 the account summary and the `user.portfolio.btc` channel alone, which Deribit defines as the cash balance plus futures
 session UPL and RPL plus the options mark value (`private/get_account_summary` in Deribit's API reference), so it
-already holds the open P&L. It is not the connector's `getAccountTotalBTC`, which adds `total_pl` to that and so
-counts the open P&L twice; the sizing still reads that figure, which this task does not change. Nor is it the sizing
-balance, which leaves the open position's unrealised P&L out (`docs/architecture.md`, Sizing). On the backtest
-connectors it is the simulated account total.
+already holds the open P&L. On Deribit the connector's `getAccountTotalBTC` returns the same `equity` figure, without
+adding `total_pl` on top, and the sizing reads that one. The risk limits differ from the sizing balance in that the
+sizing leaves the open position's unrealised P&L out (`docs/architecture.md`, Sizing). On the backtest connectors it
+is the simulated account total.
 
 The limits read it before every event, on every poll of the open orders and before every entry. An equity that is
 unknown (not logged in, zero, not a number) refuses every entry until a known one arrives. So does a stale one: the
