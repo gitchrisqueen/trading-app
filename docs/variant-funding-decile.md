@@ -162,6 +162,10 @@ one-year range. In those seven weeks the filter vetoed 14 buy brackets, all insi
 limits refused every entry anyway. So it never removed a trade that could have been taken. That is not "no
 effect": the filter never had a chance to act on a trade.
 
+These runs were made at commit 7d7fbc7, before PR #184 (issue #179: a queued limit entry is no longer sent as a
+stop-market order once price is inside its zone) merged into this branch. That PR changes how entries fill, so these
+figures describe the engine before it; they were not re-run.
+
 Run on 2026-12-03 at commit 7d7fbc7, both configurations once, each in its own run slot, with `npm run backtest`
 (log kept, not `--quiet`) then `npm run backtest:report`. Trials `tr_10a38e26fa3250ec` (filter off, `zone-baseline`)
 and `tr_ffecc13af09bf947` (filter on, `v04-funding-decile`) are in `eval/trials/v04-funding-decile.jsonl`, both
