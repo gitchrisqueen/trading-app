@@ -120,9 +120,12 @@ Writes go to `<file>.tmp` and are renamed into place, mode 0600; keep the direct
 that exists but cannot be read or parsed halts the engine and is left untouched for the operator to inspect. A write
 that fails halts the engine in memory and says so on every failure: that halt is not on disk, so fix the file before
 restarting. Before each write the engine re-reads the file, and a halt found there is adopted, never overwritten.
-One engine per file: the engine takes `<file>.lock` (holding its process id) and a second engine on the same file
-refuses to start while the first runs; a lock left by a process that no longer runs is taken over. Backtests and
-tests keep the state in memory.
+One engine per file: the engine takes `<file>.lock` (holding its process id) and a second engine on the same file,
+in this process or another, refuses to start while the first runs. `src/app.js` removes the lock on a normal exit,
+SIGINT and SIGTERM. A lock left by a process that no longer runs is taken over, and so is one holding this process's
+own id that this process does not hold (a container restarted with the same process id). A lock whose id now belongs
+to an unrelated running process refuses the start; remove that lock file by hand only after checking no engine runs.
+Backtests and tests keep the state in memory.
 
 **Keep it on persistent storage.** Deleting the file, pointing `RISK_STATE_FILE` somewhere new, or keeping it on a
 container's writable layer (lost when the container is recreated) starts the engine with no halt, no high-water mark,
@@ -181,7 +184,8 @@ prints the state and, when halted, the exact command to clear it. Clearing takes
 `--by "<your name>"` and `--confirm "<the halted limit>"`, which must name the limit exactly as printed (for example
 `drawdown`). The halt record is kept as `lastHalt`, with who cleared it and when. The high-water mark stays, so a
 drawdown halt trips again at the next equity reading unless equity has recovered or you add `--reset-high-water`,
-which starts the mark again from the next reading. Any other mistake (a missing argument, a wrong `--confirm`, a
+which starts the mark again from the next reading. Clearing a `clock-skew` halt also resets the trading day, its
+start equity and the daily pause, so the next equity reading starts the day again; check the host clock first. Any other mistake (a missing argument, a wrong `--confirm`, a
 path inside the repository, a state that is not halted) is refused with exit code 1 and changes nothing.
 
 ## The live-trading gate
@@ -192,6 +196,11 @@ and again by the Deribit connector before every order:
 
 1. `ALLOW_LIVE_TRADING` holding the exact value `yes-i-understand`.
 2. `LIVE_TRADING_HOST` holding the exact host the bot connects to (the host of `DERIBIT_API_URL`).
+
+`DERIBIT_API_URL` is read strictly: a host name with an optional `https://` or `wss://` scheme, an optional port and
+an optional trailing `/`. Anything else (credentials with `@`, a backslash, a path, a query, spaces) is no host and is
+refused, so the gate can never read a different host from the one the connection uses. The connection is then made
+to the host the gate decided on, not to the raw setting.
 
 Absent, wrong, or naming a different host: `src/app.js` prints why and exits with code 1 before connecting, and the
 connector refuses every order. The start-up line names the host only, never a key or secret. The connector decides
@@ -214,8 +223,10 @@ settings name it.
   percentage. A deposit raises the mark; a withdrawal looks like a loss and can trip the drawdown halt.
 - **Clock changes.** The trading day only moves forward, so a clock set back cannot reset the day's loss or lift the
   daily pause. A clock set forward by a day or more starts a new day early and can end a pause early; once the clock
-  is corrected, the saved trading day is more than a day ahead of it and the engine halts (`clock-skew`). Retry
-  backoff is never blocked by a clock set back.
+  is corrected, the saved trading day is more than a day ahead of it and the engine halts (`clock-skew`). A jump
+  forward of a day or less is not caught: it starts the next trading day early, and the drawdown stop is the
+  backstop. The loss-streak pause also ends early on a forward jump. Retry backoff is never blocked by a clock set
+  back.
 - **Positions or orders made outside the bot.** The open-position and open-risk counts see one instrument; anything
   on another instrument or account is invisible to them.
 - **The research defaults themselves.** None has been tested on data.

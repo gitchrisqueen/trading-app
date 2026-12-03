@@ -82,7 +82,9 @@ function main(argv, io = {}) {
             locked.release();
         }
         print(`Halt by ${valid.halt.limit} cleared by ${cleared.clearedBy}` +
-            (args.resetHighWater ? '; high-water mark reset to the next equity reading' : '') + '.');
+            (args.resetHighWater ? '; high-water mark reset to the next equity reading' : '') +
+            (valid.halt.limit === 'clock-skew' ? '; the trading day and its start equity reset to the next equity' +
+                ' reading' : '') + '.');
         return 0;
     } catch (e) {
         print(`Refused: ${e.message}`);

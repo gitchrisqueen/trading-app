@@ -59,8 +59,18 @@ To start the trading bot, run:
 npm start
 ```
 
-A Deribit start (`LOGIC_TYPE=deribit`), the test network included, also needs `RISK_STATE_FILE` and refuses to start
-without it; the settings it reads are listed in [docs/risk-limits.md](docs/risk-limits.md) under "Running it".
+A Deribit start (`LOGIC_TYPE=deribit`) reads these risk settings besides the `DERIBIT_API_*` ones (details in
+[docs/risk-limits.md](docs/risk-limits.md), "Running it"):
+
+- `RISK_STATE_FILE`, required for every Deribit start, the test network included; absolute, outside the repository,
+  on storage that survives a restart, for example `/var/lib/trading-app/risk-state.json`. Without it, or when its
+  directory is missing or not writable, the start is refused with exit code 1.
+- `TRADING_KILL_SWITCH_FILE`, optional; absolute, for example `/var/lib/trading-app/KILL`. Create that file to halt a
+  running bot.
+- `ALLOW_LIVE_TRADING` and `LIVE_TRADING_HOST`: only for real-money trading on a host other than
+  `test.deribit.com`, and not needed for the test network. The first must hold the exact confirmation value given in
+  docs/risk-limits.md, the second the host named in `DERIBIT_API_URL`. Turning on live trading is the owner's
+  decision; this repository gives no ready-made setting for either.
 
 ### Contributing
 

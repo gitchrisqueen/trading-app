@@ -40,7 +40,8 @@ function startDeribitLogic(app) {
         let dbvws = new DBV2WS({
             key: deribit_api_key,
             secret: deribit_api_secret,
-            domain: deribit_api_url,
+            // The host the gate decided on (T24), not the raw setting, so the gate and the connection read one string
+            domain: startup.gate.host,
             debug: debug
         });
         let deribitApi = new Deribit(dbvws, debug);
@@ -55,6 +56,8 @@ function startDeribitLogic(app) {
             // Risk limits (T24): the halt, the high-water mark and the day's start equity persist in the state file
             tradingLogic = new TradingLogic(deribitApi, debug, {riskStateFile: risk_state_file,
                 killSwitchFile: kill_switch_file || null});
+            // Remove the state file's lock on every stop, so the next start does not find it held
+            riskLimits.releaseOnExit(tradingLogic.riskLimits.store);
         } catch (error) {
             refuseStart(error);
             return;

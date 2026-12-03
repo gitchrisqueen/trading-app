@@ -27,6 +27,28 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const STATE_VERSION = 1;
 
+/** Lock files this process holds (fileStore with `lock`). */
+const HELD_LOCKS = new Set();
+
+/**
+ * Release a store's lock when the process stops: on 'exit', and on SIGINT and SIGTERM (then exit with the usual
+ * 128 + signal code). A store without a lock is left alone.
+ * @param {Object} store
+ * @param {Object} [proc] - process (injected for tests)
+ */
+function releaseOnExit(store, proc = process) {
+    if (!store || typeof store.release !== 'function') {
+        return;
+    }
+    proc.on('exit', () => store.release());
+    for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+        proc.on(signal, () => {
+            store.release();
+            proc.exit(code);
+        });
+    }
+}
+
 /** The repository root. The state file must never be inside it. */
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -165,10 +187,17 @@ function fileStore(file, io = {}) {
     const fsys = io.fs || fs;
     const resolved = assertStatePath(file, io.repoRoot);
     const lockPath = `${resolved}.lock`;
+    const held = io.heldLocks || HELD_LOCKS;
     let locked = false;
     if (io.lock) {
-        // One engine per state file: a second one would overwrite the first one's halt. The lock file holds the pid;
-        // a lock left by a process that no longer runs is taken over.
+        // One engine per state file: a second one would overwrite the first one's halt. The lock file holds the pid.
+        // A second store in this process is refused from the in-process set. A lock left by a process that no
+        // longer runs is taken over, and so is one holding this process's own pid that this process does not hold
+        // (a container restarted with the same pid).
+        if (held.has(lockPath)) {
+            throw new Error(`the risk state file ${resolved} is already in use in this process` +
+                ` (lock ${lockPath}); run one engine per state file`);
+        }
         const pid = io.pid || process.pid;
         const alive = io.isAlive || ((p) => {
             try {
@@ -185,13 +214,14 @@ function fileStore(file, io = {}) {
                 throw e;
             }
             const holder = parseInt(String(fsys.readFileSync(lockPath, 'utf8')).trim(), 10);
-            if (Number.isInteger(holder) && holder > 0 && alive(holder)) {
+            if (Number.isInteger(holder) && holder > 0 && holder !== pid && alive(holder)) {
                 throw new Error(`the risk state file ${resolved} is in use by process ${holder}` +
                     ` (lock ${lockPath}); run one engine per state file`);
             }
             fsys.writeFileSync(lockPath, String(pid), {mode: 0o600});
         }
         locked = true;
+        held.add(lockPath);
     }
     return {
         kind: 'file',
@@ -200,6 +230,7 @@ function fileStore(file, io = {}) {
         release: () => {
             if (locked) {
                 locked = false;
+                held.delete(lockPath);
                 try {
                     fsys.unlinkSync(lockPath);
                 } catch (e) {
@@ -617,10 +648,17 @@ function clearHalt(state, {by, now, resetHighWater = false}) {
     if (resetHighWater) {
         s.highWater = null;
     }
+    if (s.lastHalt.limit === 'clock-skew') {
+        // The saved trading day is the one that cannot be trusted: start the day again from the next equity reading
+        // (the high-water mark stays, so the drawdown stop still measures from it)
+        s.dayStart = null;
+        s.dayStartEquity = null;
+        s.dailyPausedDay = null;
+    }
     return s;
 }
 
 module.exports = {
     RiskLimits, RISK_PARAM_RULES, assertRiskParams, tradingDayStart, freshState, validateState, memoryStore,
-    fileStore, assertStatePath, killSwitchCheck, clearHalt, REPO_ROOT, DAY_MS
+    fileStore, assertStatePath, killSwitchCheck, clearHalt, releaseOnExit, REPO_ROOT, DAY_MS
 };

@@ -540,7 +540,16 @@ describe('the live gate', () => {
 
     test.each([
         ['test.deribit.com', {}, true],
-        ['wss://test.deribit.com:443/ws/api/v2', {}, true],
+        ['wss://test.deribit.com:443/', {}, true],
+        ['test.deribit.com:443', {}, true],
+        ['wss://test.deribit.com:443/ws/api/v2', {}, false],
+        ['test.deribit.com/x', {}, false],
+        ['www.deribit.com\\@test.deribit.com', {}, false],
+        ['test.deribit.com@www.deribit.com', {}, false],
+        ['test.deribit.com?@www.deribit.com', {}, false],
+        ['user:pw@test.deribit.com', {}, false],
+        ['test.deribit.com #', {}, false],
+        ['test..deribit.com', {}, false],
         ['TEST.DERIBIT.COM.', {}, true],
         ['www.deribit.com', {}, false],
         ['www.deribit.com', {ALLOW_LIVE_TRADING: 'yes-i-understand'}, false],
@@ -1109,7 +1118,7 @@ describe('persistence through the engine', () => {
         const first = engine(exchange(), {}, {riskStateFile: file});
         first.riskLimits.halt('drawdown', '16%', '15%');
         // A second engine on the same file is refused while the first holds the lock
-        expect(() => engine(exchange(), {}, {riskStateFile: file})).toThrow(/in use by process/);
+        expect(() => engine(exchange(), {}, {riskStateFile: file})).toThrow(/already in use/);
         first.riskLimits.store.release();
         const x = exchange();
         const second = engine(x, {}, {riskStateFile: file});
@@ -1225,7 +1234,8 @@ describe('edges', () => {
     });
 
     test('the gate and the start-up check work with no environment and no path check', () => {
-        expect(liveGate.normalizeHost('https://user:pw@Test.Deribit.com:8443/x?y#z')).toBe('test.deribit.com');
+        expect(liveGate.normalizeHost('https://Test.Deribit.com:8443/')).toBe('test.deribit.com');
+        expect(liveGate.normalizeHost('https://user:pw@Test.Deribit.com:8443/x?y#z')).toBe('');
         expect(liveGate.normalizeHost(42)).toBe('');
         expect(liveGate.checkLiveGate('www.deribit.com', null).allowed).toBe(false);
         expect(liveGate.checkLiveGate('test.deribit.com').allowed).toBe(true);
@@ -1268,18 +1278,26 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
 
     test('the lock: a live holder refuses, a dead holder is taken over, release removes it', () => {
         const file = path.join(tmpDir(), 'risk-state.json');
-        const first = rl.fileStore(file, {lock: true, pid: 111, isAlive: () => true});
+        const first = rl.fileStore(file, {lock: true, pid: 111, isAlive: () => true, heldLocks: new Set()});
         expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('111');
-        expect(() => rl.fileStore(file, {lock: true, pid: 222, isAlive: () => true})).toThrow(/process 111/);
-        const taker = rl.fileStore(file, {lock: true, pid: 222, isAlive: () => false});
+        expect(() => rl.fileStore(file, {lock: true, pid: 222, isAlive: () => true, heldLocks: new Set()}))
+            .toThrow(/process 111/);
+        const taker = rl.fileStore(file, {lock: true, pid: 222, isAlive: () => false, heldLocks: new Set()});
         expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('222');
         taker.release();
         taker.release();
         expect(fs.existsSync(file + '.lock')).toBe(false);
         first.release();
         const own = rl.fileStore(file, {lock: true});
-        expect(() => rl.fileStore(file, {lock: true})).toThrow(/in use by process/);
+        expect(() => rl.fileStore(file, {lock: true})).toThrow(/already in use in this process/);
         own.release();
+        // A lock file holding this process's own pid that this process does not hold (a container restarted with
+        // the same pid): taken over
+        fs.writeFileSync(file + '.lock', String(process.pid));
+        const again = rl.fileStore(file, {lock: true});
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe(String(process.pid));
+        again.release();
+        expect(fs.existsSync(file + '.lock')).toBe(false);
         const io = {lock: true, fs: Object.assign({}, fs, {writeFileSync: () => { throw new Error('EROFS'); }})};
         expect(() => rl.fileStore(file, io)).toThrow(/EROFS/);
     });
@@ -1287,12 +1305,12 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
     test('clear-halt refuses while a running engine holds the lock', () => {
         const file = path.join(tmpDir(), 'risk-state.json');
         rl.fileStore(file).save(Object.assign(rl.freshState(), {halt: {limit: 'drawdown'}}));
-        const running = rl.fileStore(file, {lock: true});
+        const running = rl.fileStore(file, {lock: true, pid: 999999, isAlive: () => true, heldLocks: new Set()});
         const out = [];
         const code = clearHaltScript.main(['--state', file, '--clear', '--by', 'Owner', '--confirm', 'drawdown'],
-            {print: (l) => out.push(l)});
+            {print: (l) => out.push(l), isAlive: () => true});
         expect(code).toBe(1);
-        expect(out.join('\n')).toMatch(/in use by process/);
+        expect(out.join('\n')).toMatch(/in use by process 999999/);
         expect(JSON.parse(fs.readFileSync(file, 'utf8')).halt).not.toBeNull();
         running.release();
     });
@@ -1389,6 +1407,55 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
         expect(() => new TradingLogic(live, false, {backtest: true, killSwitch: () => null})).not.toThrow();
         const testnet = Object.assign(exchange(), {getLiveGate: () => ({allowed: true, testnet: true})});
         expect(() => new TradingLogic(testnet, false, {killSwitch: () => null})).not.toThrow();
+    });
+});
+
+describe('round 2 fixes: clearing a clock-skew halt, releasing the lock on exit', () => {
+    test('clearing a clock-skew halt starts the trading day again and keeps the high-water mark', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        const state = Object.assign(rl.freshState(), {dayStart: T + 10 * DAY, dayStartEquity: 50, highWater: 120,
+            dailyPausedDay: T + 10 * DAY});
+        rl.fileStore(file).save(state);
+        const clock = clockAt();
+        const first = limits({maxDrawdownPct: 0.5}, {clock, store: rl.fileStore(file)}).r;
+        first.observeEquity(100);
+        expect(first.getHalt()).toMatchObject({limit: 'clock-skew'});
+        const out = [];
+        expect(clearHaltScript.main(['--state', file, '--clear', '--by', 'Owner', '--confirm', 'clock-skew'],
+            {now: () => T, print: (l) => out.push(l)})).toBe(0);
+        expect(out.join('\n')).toMatch(/trading day and its start equity reset/);
+        const after = limits({maxDrawdownPct: 0.5}, {clock, store: rl.fileStore(file)}).r;
+        after.observeEquity(100);
+        expect(after.isHalted()).toBe(false);
+        expect(after.getState()).toMatchObject({dayStart: Date.UTC(2024, 2, 1, 8), dayStartEquity: 100,
+            highWater: 120, dailyPausedDay: null});
+        expect(after.entryRefusal(OPEN)).toBeNull();
+    });
+
+    test('releaseOnExit removes the lock on exit, SIGINT and SIGTERM; a store without a lock is left alone', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        const handlers = {};
+        const proc = {on: (event, fn) => { handlers[event] = fn; }, exit: jest.fn()};
+        const store = rl.fileStore(file, {lock: true});
+        rl.releaseOnExit(store, proc);
+        expect(Object.keys(handlers).sort()).toEqual(['SIGINT', 'SIGTERM', 'exit']);
+        handlers.SIGTERM();
+        expect(fs.existsSync(file + '.lock')).toBe(false);
+        expect(proc.exit).toHaveBeenCalledWith(143);
+        handlers.SIGINT();
+        expect(proc.exit).toHaveBeenCalledWith(130);
+        handlers.exit();
+        const again = rl.fileStore(file, {lock: true});
+        again.release();
+        // The default liveness check: process 1 always runs (refused); a process id far above any in use does not
+        fs.writeFileSync(file + '.lock', '1');
+        expect(() => rl.fileStore(file, {lock: true})).toThrow(/in use by process 1 /);
+        fs.writeFileSync(file + '.lock', '2147483646');
+        rl.fileStore(file, {lock: true}).release();
+        const quiet = {on: jest.fn()};
+        rl.releaseOnExit(rl.memoryStore(), quiet);
+        rl.releaseOnExit(null, quiet);
+        expect(quiet.on).not.toHaveBeenCalled();
     });
 });
 

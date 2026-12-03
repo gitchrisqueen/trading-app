@@ -27,13 +27,12 @@ function normalizeHost(url) {
     if (typeof url !== 'string') {
         return '';
     }
-    let s = url.trim().toLowerCase();
-    s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
-    s = s.replace(/[/?#].*$/, '');
-    s = s.replace(/^.*@/, '');
-    s = s.replace(/:\d*$/, '');
-    s = s.replace(/\.$/, '');
-    return s;
+    // Strict on purpose: anything that a URL parser could read as another host (credentials with '@', a backslash,
+    // a path, a query, whitespace) is no host at all, and no host is refused. Only an optional http(s) or ws(s)
+    // scheme, a host name, an optional port and an optional trailing '/' are accepted.
+    const m = /^(?:(?:https?|wss?):\/\/)?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)\.?(?::\d{1,5})?\/?$/.exec(
+        url.trim().toLowerCase());
+    return m && !m[1].includes('..') ? m[1] : '';
 }
 
 /**
