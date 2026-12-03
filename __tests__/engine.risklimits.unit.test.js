@@ -128,7 +128,7 @@ describe('daily loss limit (pause)', () => {
         expect(r.entryRefusal(OPEN) !== null).toBe(paused);
         if (paused) {
             expect(r.entryRefusal(OPEN)).toMatch(/daily loss limit/);
-            expect(r.state.halt).toBeNull();
+            expect(r.isHalted()).toBe(false);
         }
     });
 
@@ -154,7 +154,7 @@ describe('daily loss limit (pause)', () => {
         r.observeEquity(96);
         expect(r.getState().dayStartEquity).toBe(100);
         expect(r.entryRefusal(OPEN)).toMatch(/daily loss/);
-        expect(r.state.halt).toBeNull();
+        expect(r.isHalted()).toBe(false);
     });
 
     test('a saved trading day over a day ahead of the clock halts (clock-skew); one day back does not', () => {
@@ -162,7 +162,7 @@ describe('daily loss limit (pause)', () => {
         r.observeEquity(100);
         clock.t -= DAY;
         r.observeEquity(100);
-        expect(r.state.halt).toBeNull();
+        expect(r.isHalted()).toBe(false);
         clock.t -= DAY;
         r.observeEquity(100);
         expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
@@ -193,7 +193,7 @@ describe('daily loss limit (pause)', () => {
         const {r} = limits({}, {onAlert: () => { throw new Error('notifier down'); }});
         r.observeEquity(100);
         expect(() => r.observeEquity(90)).not.toThrow();
-        expect(r.state.halt).toBeNull();
+        expect(r.isHalted()).toBe(false);
         expect(r.entryRefusal(OPEN)).toMatch(/daily loss/);
     });
 });
@@ -222,7 +222,7 @@ describe('drawdown stop (halt)', () => {
         r.observeEquity(80);
         clock.t += 10 * DAY;
         r.observeEquity(200);
-        expect(r.state.halt).not.toBeNull();
+        expect(r.isHalted()).toBe(true);
     });
 });
 
@@ -308,7 +308,7 @@ describe('engine health limits', () => {
             r.recordHandlerError('bar:1');
             clock.t += DEFAULT_PARAMS.handlerErrorWindowMs / 4;
         }
-        expect(r.state.halt).toBeNull();
+        expect(r.isHalted()).toBe(false);
     });
 
     test('closes and cancels count apart: a working cancel never hides failing closes', () => {
@@ -318,7 +318,7 @@ describe('engine health limits', () => {
             r.recordCloseResult(false, 'close', 'close');
         }
         expect(r.getFailedCloses()).toEqual({close: 4, cancel: 0});
-        expect(r.state.halt).toBeNull();
+        expect(r.isHalted()).toBe(false);
         r.recordCloseResult(false, 'close', 'close');
         expect(r.getHalt()).toMatchObject({limit: 'failed-closes'});
     });
@@ -437,7 +437,7 @@ describe('persistence across a restart', () => {
         ['a halt without a limit', Object.assign(rl.freshState(), {halt: {}})]
     ])('a state with %s halts', (name, state) => {
         const {r} = limits({}, {store: rl.memoryStore(state)});
-        expect(r.state.halt).not.toBeNull();
+        expect(r.isHalted()).toBe(true);
     });
 
     test('a state that cannot be written halts in memory and says so', () => {
@@ -509,7 +509,7 @@ describe('clearing a halt (the operator step)', () => {
         expect(state).toMatchObject({halt: null, clearedBy: 'Owner', clearedAt: T + HOUR, highWater: 100,
             lastHalt: {limit: 'drawdown'}});
         const {r} = limits({}, {store: rl.fileStore(file)});
-        expect(r.state.halt).toBeNull();
+        expect(r.isHalted()).toBe(false);
     });
 
     test('--reset-high-water starts the mark again from the next equity reading', () => {
