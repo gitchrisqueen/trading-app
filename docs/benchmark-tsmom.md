@@ -159,7 +159,8 @@ Measured on 2026-12-03 with the code at commit 945d378 (pull request #142), not 
 
 Both runs read the data manifest with sha256 `6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1`
 and the funding file with sha256 `9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0` (57,741 rows used);
-each run's `manifest.json` records both. A re-run of the same config on the same data must reproduce the ledger
+each run's `manifest.json` records both, and from this pull request on, a run with `fundingHistory` also records the
+funding file's sha256 in its trial record (`data.funding_sha256`). A re-run of the same config on the same data must reproduce the ledger
 sha256. A different hash means the data, the code or the config changed: compare the data manifest and funding hashes
 first, then the commit.
 

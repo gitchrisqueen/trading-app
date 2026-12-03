@@ -170,6 +170,12 @@ describe('a tsmom run through the command', () => {
         expect(manifest.data.funding).toMatchObject({file: fundingFile, sha256: sha256(fs.readFileSync(fundingFile)),
             rows_used: 21 * 24, first: new Date(D0 + 8 * DAY).toISOString(),
             end: new Date(D0 + 29 * DAY).toISOString()});
+        // The trial record holds the funding file's hash beside the bars'
+        const records = fs.readFileSync(path.join(trialsDir, 'w.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+        const started = records.find(r => r.stage === 'started' && r.run_id === 'funded');
+        expect(started.data.funding_sha256).toBe(sha256(fs.readFileSync(fundingFile)));
+        expect(records.find(r => r.stage === 'started' && r.run_id === 'tsmom-a').data).not.toHaveProperty(
+            'funding_sha256');
         const ledger = JSON.parse(fs.readFileSync(path.join(runDir, 'ledger.json'), 'utf8'));
         const funding = ledger.filter(e => e.type === 'funding');
         expect(funding.length).toBeGreaterThan(0);

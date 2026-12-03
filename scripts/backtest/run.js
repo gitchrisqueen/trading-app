@@ -263,7 +263,9 @@ function trialInput(config, configHash, runId, meta) {
             params: params, costs: costs}),
         params: params, instrument: config.instrument, venue: config.venue, from: config.from, to: config.to,
         timeframes: timeframes, timeframePreset: isTsmom ? 'custom' : timeframePreset(config.timeframes), costs: costs,
-        data: {manifest_sha256: crypto.createHash('sha256').update(manifestText).digest('hex'), files: files},
+        // The funding file changes results too, so its hash is recorded beside the bars' (docs/benchmark-tsmom.md)
+        data: Object.assign({manifest_sha256: crypto.createHash('sha256').update(manifestText).digest('hex'),
+            files: files}, config.fundingHistory ? {funding_sha256: sha256File(config.fundingHistory)} : {}),
     };
 }
 
