@@ -48,7 +48,7 @@ folds can be reviewed before anything runs. `--allow-dirty` and `--writer` are p
 | `to` | the holdout start | The research end, a UTC date. The last fold ends at or before it. Never later than the holdout start: a later value is refused (below) |
 | `mode` | `anchored` | `anchored` (the training window starts at `from` and grows) or `rolling` (it keeps `trainMonths` and slides) |
 | `trainMonths`, `testMonths` | 12, 3 | Whole calendar months. The step between folds is `testMonths` |
-| `candidates` or `grid` | one required | A list of override objects, or a grid whose keys each list values (the cartesian product, keys sorted, values in the order written). An override may set any run-config key except `from`, `to`, `family`, `purpose`, `data`, `instrument` and `venue` |
+| `candidates` or `grid` | one required | A list of override objects, or a grid whose keys each list values (the cartesian product, keys sorted, values in the order written). An override may set a run-config key except `from`, `to`, `family`, `purpose`, `data`, `instrument`, `venue`, `broker` and `startingEquityBTC`: a candidate is a parameter set, and the costs and the account are in `base`, shared by every candidate. (Selection is by training expectancy, so a candidate allowed to lower its own costs would tend to win and pass the cheaper execution to the out-of-sample log.) The keys `__proto__`, `constructor` and `prototype` are refused |
 | `maxCandidates` | 32 | May be lowered, never raised. A list or a grid above the limit is refused before anything runs |
 | `selection` | `expectancy_r` | The selection rule (below). Only one exists today |
 | `minTrainTrades`, `minTrainExpectancyR` | 30, 0 | The floors a candidate must meet on the training window to be selectable |
@@ -110,7 +110,29 @@ lock for each run, so parallel candidates would only queue. Commit `eval/trials/
 a walk-forward result.
 
 Before any trial is written, the command checks that every candidate gives a valid run config for every window and
-that the data starts early enough for the first window's warm-up, so a bad config does not leave `failed` trials behind.
+that the data starts early enough for each candidate's first training window (its warm-up), so a config the run
+command would refuse does not leave `failed` trials behind. It cannot see a problem that only shows during a replay
+(a gap in the data, an engine error): see "If a run stops partway".
+
+`--writer` names the ledger file `eval/trials/<writer>.jsonl`; without it the writer is the current branch name, as for
+`npm run backtest`.
+
+## If a run stops partway
+
+A failure in window *N* of *M* (a data gap, a dirty working tree refused by the ledger, an engine error, a kill) stops
+the command with a non-zero exit. The message names the fold, the role (train or test), the candidate and the run
+folder, for example `fold 2 train, candidate c01 (run folder walkforward/<id>/runs/f02-train-c01): ...`.
+
+- On disk: `walkforward/<id>/config.json`, `runs/<run id>/` for every window that ran, and `progress.json`, which lists
+  each finished window with its run id and trial id, the window that failed, and a `status` of `running`, `failed` or
+  `done`. `folds.json`, `trades.csv`, `equity.csv`, `metrics.json` and `report.md` are written only when every window
+  has run, so a partial run has no result files to mistake for a result. (A kill leaves `status: running`: the last
+  window listed is the last one that finished.)
+- In the ledger: every trial written stays, and counts. A window that was started and did not finish is an abandoned
+  or `failed` trial (`npm run eval:trials`).
+- There is no resume. A rerun with the same `--id` is refused because the folder exists; a rerun with a new `--id` runs
+  every window again and writes new trials, so it raises the number of tries for the family. Fix the cause first, and
+  check `--folds-only` and the data range before running again.
 
 ## The warm-up and state decision
 
@@ -155,7 +177,8 @@ existing folder is refused):
 | `runs/<run id>/` | The run folder of every window (`docs/backtest.md`, "Output") |
 
 The standard metrics are computed on the stitched log with the replay window set to the span of the test windows, so
-exposure and trades per month include flat folds.
+exposure and trades per month include flat folds. The bootstrap interval in `report.md` treats the stitched trades as
+one process: it does not account for the choice among candidates in each fold, and the report says so beside it.
 
 ## Reading training versus test
 
@@ -208,13 +231,25 @@ Config: BTC-PERPETUAL 1-minute Deribit bars, daily preset, anchored, `from` 2025
 training, 1 of testing, `minTrainTrades` 1, candidates `exitPlan: plan1` and `plan2`, taker fee 0.035%, 2 ticks of
 slippage, no funding. That gives 3 folds (test windows March, April and May 2025) and 9 runs.
 
-Measured on 2026-12-03 on one machine, not reproduced by CI:
+The config is `docs/examples/walkforward-tooling-demo.json`. Its normalised config hash is
+`75477052579497dbcee86078c4acfb39b078b8642ffcffc965e5e2fb07ff7a34`, and the nine runs of this demonstration carry
+`config 754770525794` in their ledger purposes. Run `npm run backtest:walkforward -- docs/examples/walkforward-tooling-demo.json
+--folds-only` to print its fold table. The data path in it is relative: put the fetched bars under `data/deribit/BTC-PERPETUAL/1/`
+(`docs/data.md`) first.
+
+Measured on 2026-12-03 on one machine, not reproduced by CI. The per-run figures are the replay seconds in each run's
+`manifest.json` `timing` (run folders are git-ignored, so they are not in the PR); the ledger's `wall_seconds` are
+larger because they include loading and the report:
 
 | Item | Measured |
 |---|---|
 | Whole command, 3 folds, 9 runs | 143 s (05:05:51 to 05:08:14 UTC, from the shell's clock) |
 | Per run (the manifest's `timing`, replay only) | 1.0 to 1.6 s for a one-month test window (about 29,000 to 45,000 bars per second); 3.7 s (2 months), 14 to 15 s (3 months) and 43 to 44 s (4 months) for training windows |
 | Stitched out-of-sample trades | 115 (37, 29 and 49 by fold) |
+
+To size a grid before running it: the number of runs is `folds x candidates + folds` at most, and an anchored training
+window grows with each fold, so the cost is dominated by the last folds. Time one run of the longest training window (T);
+the whole command then costs at most about `folds x candidates x T`, plus the test runs.
 
 The replay slows as a window grows (about 23,000 bars per second at 2 months down to about 4,000 at 4 months), the
 effect issue #134 describes. An anchored 12-month training window run for every candidate will therefore cost far more

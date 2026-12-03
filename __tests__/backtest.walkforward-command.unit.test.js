@@ -122,7 +122,7 @@ describe('the command', () => {
         await run([configFile(), '--out', out, '--id', 'wf-b', '--quiet']);
         const folder = path.join(out, 'wf-b');
         expect(fs.readdirSync(folder).sort()).toEqual(['config.json', 'equity.csv', 'folds.json', 'metrics.json',
-            'report.md', 'runs', 'trades.csv']);
+            'progress.json', 'report.md', 'runs', 'trades.csv']);
         const folds = JSON.parse(fs.readFileSync(path.join(folder, 'folds.json'), 'utf8'));
         // plan 1 wins training and is applied to testing, although plan 2 would have scored better there
         expect(folds.map(f => f.selected)).toEqual(['c01', 'c01', 'c01']);
@@ -165,6 +165,53 @@ describe('the command', () => {
     });
 });
 
+describe('a run that stops partway', () => {
+    const failOnSecondWindow = async (config, options) => {
+        if (calls.length === 1) {
+            calls.push({config, options});
+            throw new Error('data gap');
+        }
+        return fakeRun(config, options);
+    };
+
+    test('the error names the fold, role, candidate and run folder, and exits non-zero from the command', async () => {
+        const out = path.join(dir, 'out');
+        let error;
+        try {
+            await run([configFile(), '--out', out, '--id', 'wf-x', '--quiet'], {runFromConfig: failOnSecondWindow});
+        } catch (e) {
+            error = e;
+        }
+        expect(error.message)
+            .toMatch(/^fold 1 train, candidate c02 \(run folder .*wf-x.runs.f01-train-c02\): data gap$/);
+        expect(calls).toHaveLength(2);
+    });
+
+    test('progress.json lists the windows done and the one that failed; no result file is written', async () => {
+        const out = path.join(dir, 'out');
+        await expect(run([configFile(), '--out', out, '--id', 'wf-x', '--quiet'], {runFromConfig: failOnSecondWindow}))
+            .rejects.toThrow(/data gap/);
+        const folder = path.join(out, 'wf-x');
+        const progress = JSON.parse(fs.readFileSync(path.join(folder, 'progress.json'), 'utf8'));
+        expect(progress.status).toBe('failed');
+        expect(progress.windows.map(w => [w.status, w.fold, w.role, w.candidate, w.run_id])).toEqual([
+            ['done', 1, 'train', 'c01', 'f01-train-c01'], ['failed', 1, 'train', 'c02', 'f01-train-c02']]);
+        expect(progress.windows[0].trial_id).toBe('tr_f01-train-c01');
+        expect(progress.windows[1].error).toBe('Error: data gap');
+        expect(fs.readdirSync(folder).sort()).toEqual(['config.json', 'progress.json', 'runs']);
+        // a rerun with the same id is refused, and does not touch what is there
+        await expect(run([configFile(), '--out', out, '--id', 'wf-x', '--quiet'])).rejects.toThrow(/already exists/);
+    });
+
+    test('a finished run leaves progress.json with status done and every window', async () => {
+        const out = path.join(dir, 'out');
+        await run([configFile(), '--out', out, '--id', 'wf-y', '--quiet']);
+        const progress = JSON.parse(fs.readFileSync(path.join(out, 'wf-y', 'progress.json'), 'utf8'));
+        expect(progress.status).toBe('done');
+        expect(progress.windows).toHaveLength(9);
+    });
+});
+
 describe('refusals that come before any trial', () => {
     test('a research end inside the holdout is refused by the guard, with nothing printed or run', async () => {
         await expect(run([configFile({to: '2026-01-01'}), '--out', path.join(dir, 'out')]))
@@ -193,10 +240,37 @@ describe('refusals that come before any trial', () => {
         fs.writeFileSync(manifestPath, JSON.stringify({resolution: '1', files: {
             '2022-01.csv': {from_ms: Date.UTC(2022, 0, 1), to_ms: Date.UTC(2022, 0, 31)}}}));
         await expect(run([configFile(), '--out', path.join(dir, 'out')]))
-            .rejects.toThrow(/data starts at 2022-01-01T00:00:00.000Z, but the first training window needs/);
+            .rejects.toThrow(/data starts at 2022-01-01T00:00:00.000Z, but candidate c01's first training window/);
         expect(calls).toHaveLength(0);
         fs.writeFileSync(manifestPath, JSON.stringify({resolution: '1', files: {}}));
         await expect(run([configFile(), '--out', path.join(dir, 'out')])).rejects.toThrow(/starts at nowhere/);
+    });
+
+    test('the warm-up is checked for every candidate, not only the first, before any trial', async () => {
+        // A candidate with its own timeframes can need earlier data. The real presets all warm up for 93 days, so the
+        // runner's warm-up function is replaced for one timeframe set.
+        jest.resetModules();
+        jest.doMock('../src/backtest/runner', () => {
+            const real = jest.requireActual('../src/backtest/runner');
+            return Object.assign({}, real, {warmupStart: (from, tf, venue) =>
+                real.warmupStart(from, tf, venue) - (tf.ITF === 240 ? 400 * 24 * HOUR_MS : 0)});
+        });
+        const isolated = require('../scripts/backtest/walkforward');
+        const file = configFile({candidates: [{exitPlan: 'plan1'},
+            {exitPlan: 'plan2', timeframes: {HTF: '1D', ITF: 240, LTF: 60}}]});
+        await expect(isolated.main([file, '--out', path.join(dir, 'out')], {runFromConfig: fakeRun,
+            generateReport: fakeReport, print: () => {}, trial: {}}))
+            .rejects.toThrow(/candidate c02's first training window needs 1-minute bars from 2020-/);
+        expect(calls).toHaveLength(0);
+        expect(fs.existsSync(path.join(dir, 'out'))).toBe(false);
+        jest.dontMock('../src/backtest/runner');
+        jest.resetModules();
+    });
+
+    test('a candidate timeframe set the run command cannot supply is refused before any trial', async () => {
+        const file = configFile({candidates: [{exitPlan: 'plan1'}, {timeframes: 'weekly'}]});
+        await expect(run([file, '--out', path.join(dir, 'out')])).rejects.toThrow(/not supplied yet/);
+        expect(calls).toHaveLength(0);
     });
 
     test('dataStartMs is the earliest file start in the manifest', () => {

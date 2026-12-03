@@ -71,15 +71,16 @@ function preflight(config, folds) {
             windowConfig(config, candidate, {from: f.train_from, to: f.train_to});
             windowConfig(config, candidate, {from: f.test_from, to: f.test_to});
         }
-    }
-    const first = windowConfig(config, config.candidates[0], {from: folds[0].train_from, to: folds[0].train_to});
-    const venue = HistoricalDataConnector.VENUES[first.venue];
-    const need = warmupStart(Date.parse(first.from), first.timeframes, venue);
-    const have = dataStartMs(first.data.manifest);
-    if (have === null || have > need) {
-        throw new Error(`The data starts at ${have === null ? 'nowhere' : new Date(have).toISOString()}, but the ` +
-            `first training window needs 1-minute bars from ${new Date(need).toISOString()} (its warm-up). Move ` +
-            `"from" later or fetch earlier data.`);
+        // Every candidate may set its own timeframes, so each one's warm-up is checked, on the earliest window
+        const first = windowConfig(config, candidate, {from: folds[0].train_from, to: folds[0].train_to});
+        const venue = HistoricalDataConnector.VENUES[first.venue];
+        const need = warmupStart(Date.parse(first.from), first.timeframes, venue);
+        const have = dataStartMs(first.data.manifest);
+        if (have === null || have > need) {
+            throw new Error(`The data starts at ${have === null ? 'nowhere' : new Date(have).toISOString()}, but ` +
+                `candidate ${candidate.id}'s first training window needs 1-minute bars from ` +
+                `${new Date(need).toISOString()} (its warm-up). Move "from" later or fetch earlier data.`);
+        }
     }
 }
 
@@ -88,16 +89,28 @@ function preflight(config, folds) {
  * ledger records it, then the trade log of that run. A window sees only bars before its own end: the run loads
  * data up to `to` and no further, and the holdout guard checks that range.
  */
-function makeWindowRunner(config, {runsDir, trial, log, runFromConfig, generateReport}) {
+function makeWindowRunner(config, {runsDir, trial, log, runFromConfig, generateReport, onWindow = () => {}}) {
     return async (req) => {
-        const runConfig = windowConfig(config, req.candidate, {from: req.from, to: req.to});
-        const {dir} = await runFromConfig(runConfig, {out: runsDir, runId: req.run_id, log,
-            trial: Object.assign({}, trial, {family: config.family, purpose: req.purpose})});
-        const {trades, unfilled} = generateReport(dir);
-        const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-        return {trades: trades, unfilled: unfilled.length, run_id: req.run_id,
-            trial_id: manifest.trial ? manifest.trial.trial_id : null,
-            funding_modelled: manifest.summary.account.funding_modelled};
+        const where = `fold ${req.fold} ${req.role}, candidate ${req.candidate.id} (run folder ` +
+            `${path.join(runsDir, req.run_id)})`;
+        try {
+            const runConfig = windowConfig(config, req.candidate, {from: req.from, to: req.to});
+            const {dir} = await runFromConfig(runConfig, {out: runsDir, runId: req.run_id, log,
+                trial: Object.assign({}, trial, {family: config.family, purpose: req.purpose})});
+            const {trades, unfilled} = generateReport(dir);
+            const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+            const result = {trades: trades, unfilled: unfilled.length, run_id: req.run_id,
+                trial_id: manifest.trial ? manifest.trial.trial_id : null,
+                funding_modelled: manifest.summary.account.funding_modelled};
+            onWindow({status: 'done', fold: req.fold, role: req.role, candidate: req.candidate.id,
+                run_id: req.run_id, trial_id: result.trial_id});
+            return result;
+        } catch (error) {
+            onWindow({status: 'failed', fold: req.fold, role: req.role, candidate: req.candidate.id,
+                run_id: req.run_id, error: `${error.name || 'Error'}: ${error.message}`});
+            error.message = `${where}: ${error.message}`;
+            throw error;
+        }
     };
 }
 
@@ -139,10 +152,19 @@ async function main(argv, overrides = {}) {
 
     const log = args.quiet ? () => {} : (m) => out(`[walkforward] ${m}`);
     const trial = Object.assign({writer: args.writer, allowDirty: args.allowDirty}, overrides.trial);
+    // progress.json lists every window finished so far, so a run that stops partway says what is on disk
+    const windows = [];
+    const writeProgress = (status) => writeJson(path.join(dir, 'progress.json'), {id, status, windows});
+    writeProgress('running');
     const runWindow = makeWindowRunner(config, {runsDir, trial, log: () => {},
+        onWindow: (entry) => {
+            windows.push(entry);
+            writeProgress(entry.status === 'failed' ? 'failed' : 'running');
+        },
         runFromConfig: overrides.runFromConfig || run.runFromConfig,
         generateReport: overrides.generateReport || require('../../src/backtest/report').generateReport});
     const result = await wf.runWalkForward(config, {runWindow, id, log});
+    writeProgress('done');
 
     writeJson(path.join(dir, 'folds.json'), result.folds);
     fs.writeFileSync(path.join(dir, 'trades.csv'), wf.tradesToCsv(result.trades));

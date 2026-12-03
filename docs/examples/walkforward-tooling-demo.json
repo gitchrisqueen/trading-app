@@ -1,0 +1,13 @@
+{
+  "family": "wf-tooling-demo",
+  "purpose": "tooling demonstration of the walk-forward command, not evidence about the strategy",
+  "base": {
+    "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+    "timeframes": "daily",
+    "broker": {"fillRule": "trade_through", "slippageTicks": 2, "makerFee": 0.00015, "takerFee": 0.00035}
+  },
+  "from": "2025-01-01", "to": "2025-06-02",
+  "mode": "anchored", "trainMonths": 2, "testMonths": 1,
+  "minTrainTrades": 1, "minTrainExpectancyR": -100,
+  "candidates": [{"exitPlan": "plan1"}, {"exitPlan": "plan2"}]
+}

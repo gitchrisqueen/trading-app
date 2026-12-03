@@ -283,7 +283,7 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Walk-forward (issue #60). Measured 99.35 / 92.72 / 100 / 100.
+        // Walk-forward (issue #60). Measured 99.36 / 92.85 / 100 / 100.
         "**/src/backtest/walkforward.js": {
             "statements": 99,
             "branches": 92,

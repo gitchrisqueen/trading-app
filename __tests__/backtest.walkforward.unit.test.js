@@ -241,6 +241,11 @@ describe('candidates', () => {
         [{candidates: [{from: '2022-02-01'}]}, /may not set from/],
         [{candidates: [{data: {manifest: 'other'}}]}, /may not set data/],
         [{candidates: [{instrument: 'ETH-PERPETUAL'}]}, /may not set instrument/],
+        [{candidates: [{broker: {slippageTicks: 0}}]}, /may not set broker/],
+        [{candidates: [{startingEquityBTC: 100}]}, /may not set startingEquityBTC/],
+        [{candidates: [JSON.parse('{"__proto__": {"x": 1}}')]}, /may not use the key __proto__/],
+        [{candidates: undefined, grid: JSON.parse('{"constructor": [1]}')}, /grid may not use the key/],
+        [{candidates: undefined, grid: {broker: [{}]}}, /may not set broker/],
         [{candidates: undefined, grid: {}}, /grid must be an object/],
         [{candidates: undefined, grid: {a: []}}, /grid.a must be a non-empty list/],
     ])('refuses a bad candidate set %j', (extra, message) => {
@@ -513,6 +518,13 @@ describe('outputs', () => {
     test('CSV cells with a comma, a quote or a newline are quoted', () => {
         const csv = wf.tradesToCsv([{trade_id: 1, uid: 'a,"b"\nc', fold: 1}]);
         expect(csv.split('\n').slice(1).join('\n')).toContain('"a,""b""\nc"');
+    });
+
+    test('the report says the interval is not a plain confidence interval and counts the selection', async () => {
+        const config = norm();
+        const result = await wf.runWalkForward(config, {runWindow: stubRunner(table).runWindow, id: 'wf-t'});
+        expect(wf.renderReport(config, result)).toMatch(
+            /does not account for the choice among 2 candidates in each of 3 folds \(9 trials in the ledger\)/);
     });
 
     test('the report states the method, the figures, every fold and the decay, with a sample size beside each figure',

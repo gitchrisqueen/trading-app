@@ -32,8 +32,11 @@ const SELECTIONS = ['expectancy_r'];
 const THIN_TEST_TRADES = 10;
 // Keys of the run config that the walk-forward sets itself, so neither `base` nor a candidate may carry them
 const WINDOW_KEYS = ['from', 'to', 'family', 'purpose'];
-// Keys a candidate may not change: a candidate is a parameter set, not another market or another data set
-const FIXED_KEYS = WINDOW_KEYS.concat(['data', 'instrument', 'venue']);
+// Keys a candidate may not change: a candidate is a parameter set, not another market, another data set or another
+// cost model. Selection is by training expectancy, so a candidate allowed to lower the costs (or change the account)
+// would tend to win and hand its cheaper execution to the out-of-sample log. Costs live in `base` only.
+const FIXED_KEYS = WINDOW_KEYS.concat(['data', 'instrument', 'venue', 'broker', 'startingEquityBTC']);
+const UNSAFE_KEYS = ['__proto__', 'constructor', 'prototype'];
 const KNOWN_KEYS = ['family', 'purpose', 'base', 'from', 'to', 'mode', 'trainMonths', 'testMonths', 'candidates',
     'grid', 'maxCandidates', 'selection', 'minTrainTrades', 'minTrainExpectancyR'];
 
@@ -90,6 +93,10 @@ function expandCandidates(raw, cap) {
             throw new WalkForwardError('Config grid must be an object with at least one key', 'BAD_CONFIG');
         }
         const keys = Object.keys(raw.grid).sort();
+        if (keys.some(k => UNSAFE_KEYS.includes(k))) {
+            throw new WalkForwardError('Config grid may not use the key __proto__, constructor or prototype',
+                'BAD_CONFIG');
+        }
         let size = 1;
         for (const key of keys) {
             if (!Array.isArray(raw.grid[key]) || raw.grid[key].length === 0) {
@@ -108,6 +115,9 @@ function expandCandidates(raw, cap) {
     return sets.map((overrides, i) => {
         if (!isPlainObject(overrides)) throw new WalkForwardError(`Candidate ${i + 1} must be an object`, 'BAD_CONFIG');
         for (const key of Object.keys(overrides)) {
+            if (UNSAFE_KEYS.includes(key)) {
+                throw new WalkForwardError(`Candidate ${i + 1} may not use the key ${key}`, 'BAD_CONFIG');
+            }
             if (FIXED_KEYS.includes(key)) {
                 throw new WalkForwardError(`Candidate ${i + 1} may not set ${key}: the walk-forward fixes it`,
                     'BAD_CONFIG');
@@ -530,6 +540,10 @@ function renderReport(config, result) {
         `| Win rate | ${fmt(m.win_rate.value)} | ${m.win_rate.n} |`,
         `| Max drawdown (R) | ${fmt(m.max_drawdown_r.value, 2)} | ${m.max_drawdown_r.n} |`, '',
         'The full metrics (by year, drawdown at fixed risk fractions, exclusions) are in `metrics.json`.', '',
+        'The interval treats the stitched trades as one process. It does not account for the choice among ' +
+        `${config.candidates.length} candidates in each of ${result.counts.folds} folds (${result.counts.runs} ` +
+        'trials in the ledger): do not quote it as a plain confidence interval. The expectancy is per trade, and ' +
+        'folds scored flat add no trades.', '',
         '## Folds', '',
         '| Fold | Train | Test | Selected | Train n | Train R | Test n | Test R |',
         '|---|---|---|---|---|---|---|---|');
