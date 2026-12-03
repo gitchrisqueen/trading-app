@@ -256,6 +256,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Portfolio runner (issue #96). Floors just under measured.
+        "**/src/backtest/portfolio.js": {
+            "statements": 99,
+            "branches": 88,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/report.js": {
             "statements": 99,
             "branches": 89,
