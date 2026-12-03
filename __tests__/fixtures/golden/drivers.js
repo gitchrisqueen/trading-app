@@ -26,6 +26,8 @@ const DEFAULT_TIMEFRAMES = {HTF: 15, ITF: 5, LTF: 1};
 // Spec parameters (wiki/TradingStrategyDoc_text_only.md section 13) the engine can be told today.
 const SETTERS = {
     min_score: (tl, v) => { tl.minOddsEnhancerScore = v; },
+    // Minimum-score mode (T21): 'threshold' or 'seiden'
+    score_mode: (tl, v) => { tl.params.scoreMode = v; },
     min_reward_risk: (tl, v) => { tl.minRewardRiskRatio = v; },
     tick_size: (tl, v) => { tl.minTickSize = v; },
     size_step: (tl, v) => { tl.contractMultiple = v; },
@@ -36,6 +38,12 @@ const SETTERS = {
     zone_detection: (tl, v) => { tl.params.zoneDetection = v; },
     atr_period: (tl, v) => { tl.params.atrPeriod = v; },
     risk_pct: (tl, v) => { tl.params.riskPct = v; },
+    // T23: entries and exits. The spec's `opposing_zone` plan is the engine's `zone_target`
+    exit_plan: (tl, v) => { tl.params.exitPlan = v === 'opposing_zone' ? 'zone_target' : v; },
+    trail_mode: (tl, v) => { tl.params.trailMode = v; },
+    entry_mode: (tl, v) => { tl.params.entryMode = v; },
+    stop_buffer_ticks: (tl, v) => { tl.params.stopBufferTicks = v; },
+    stop_buffer_atr: (tl, v) => { tl.params.stopBufferAtr = v; },
     // Applied together with tick_size after the loop: tick_value = tick_size x multiplier
     multiplier: () => {}
 };
@@ -43,11 +51,7 @@ const SETTERS = {
 // Spec parameters the engine cannot be told, with the one value its fixed behaviour matches today.
 // A fixture that sets one of these to another value cannot pass, so it is reported as unsupported.
 const ENGINE_FIXED = {
-    stop_buffer_ticks: 0,          // the stop sits on the zone line with no buffer
-    stop_buffer_atr: 0,
-    exit_plan: 'opposing_zone',    // the target is the opposing zone's proximal line
-    entry_mode: 'limit',
-    score_mode: 'threshold'
+    // The spec parameters the engine can be told are all in SETTERS now (T23, T21)
 };
 
 const CURVE_ENGINE = {high: 'HIGH', equilibrium: 'EQUAL', low: 'LOW', unknown: 'UNKOWN'};
@@ -194,14 +198,18 @@ const KINDS = {
         return {legOutCount: legs ? legs.length : 0};
     },
 
+    // The zone is the one the engine detected (it carries its lines and where its leg-out ends, T20)
     freshness({tl, tf}, fx) {
-        const base = zoneBars(fx, tf);
+        tl.assessTimeFrame(tf.LTF);
+        const base = engineZone(tl, fx, tf);
         return {fresh: tl.isFreshZone(base, tf.LTF), freshnessScore: tl.getOddEnhancers(base, tf.LTF).freshness};
     },
 
     // Zone-level enhancers for the base fx.base
+    // The zone is the one the engine detected, which carries the strength and time measured when it was found (T21)
     enhancer({tl, tf}, fx) {
-        return tl.getOddEnhancers(zoneBars(fx, tf), tf.LTF);
+        tl.assessTimeFrame(tf.LTF);
+        return tl.getOddEnhancers(engineZone(tl, fx, tf), tf.LTF);
     },
 
     // Enhancers carried by the trade the engine builds from the entry zone fx.base
@@ -240,7 +248,11 @@ const KINDS = {
         }
         tl.determineTrades();
         const queued = [...tl.getQueuedOrders().values()].map((o) => o.direction).sort();
-        const result = {queued, entry: queued.length ? 'limit' : 'skip'};
+        // The entry mode is read from the order type: a confirmation entry is a market order (T23), a limit entry
+        // rests at the proximal line
+        const orders = [...tl.getQueuedOrders().values()];
+        const entry = orders.length ? (/_market$/.test(orders[0].entry.orderType) ? 'confirmation' : 'limit') : 'skip';
+        const result = {queued, entry};
         if (fx.zone === 'supply') {
             result.action = queued.includes('sell') ? 'Sell' : 'Wait';
         } else if (fx.zone === 'demand') {
@@ -286,6 +298,72 @@ const KINDS = {
         return {cancelled: connector.callsTo('cancelByLabel').length > 0};
     },
 
+    // A queued limit entry (fx.bracket) with price at fx.price: what one placement pass sends for it ('limit',
+    // 'stop_market', 'market' or 'none') and whether it is still queued afterwards
+    async place({tl, connector}, fx) {
+        const b = fx.bracket;
+        const blank = tl.getBracketOrderBlank();
+        const uid = `S:${b.stop}|E:${b.entry}|T:${b.target}|1700000000|1700000100`;
+        tl.ordersQueue.set(uid, tl.createCompleteBracketOrder(b.direction === 'buy' ? blank.BUY : blank.SELL,
+            b.stop, b.entry, b.target, {}));
+        await tl.placeQueuedBracketOrders();
+        const sent = connector.callsTo('placeOrder').map((c) => c.args[1].replace(/^(buy|sell)_/, ''));
+        return {sent: sent.length ? sent[0] : 'none', queued: tl.getQueuedOrders().has(uid)};
+    },
+
+    // One zone pair over several LTF bars (issue #193). fx.steps run in order: `{bars: [rows]}` adds LTF bars after
+    // the fixture's (and re-assesses the LTF), `{price}` moves the price, `'decide'` runs determineTrades with the
+    // curve and trend given and the strength, time and profit-zone scores fixed by fx.enhancers (the freshness is
+    // the engine's own), `'place'` runs one placement pass, `'finish'` ends the active bracket as a fill and a target
+    // would (the engine's own finish and release). Returns the entry labels sent, as `first`, `repeat` (the same
+    // uid with a repeat marker) or `other`, how many brackets are queued at the end, and the zone-pair counts.
+    async zonePair({tl, connector, tf}, fx) {
+        tl.assessTimeFrame(tf.LTF);
+        tl.curve = tl.curvePlacements[CURVE_ENGINE[fx.curve]];
+        tl.trend = tl.trends[TREND_ENGINE[fx.trend]];
+        const own = tl.getOddEnhancers.bind(tl);
+        tl.getOddEnhancers = (...args) => Object.assign(own(...args), fx.enhancers);
+        const added = [];
+        const sent = [];
+        const tm = tl.tradeManager;
+        const placeAndRecord = async () => {
+            const before = connector.callsTo('placeOrder').length;
+            await tl.placeQueuedBracketOrders();
+            for (const call of connector.callsTo('placeOrder').slice(before)) {
+                sent.push(call.args[4]);
+            }
+        };
+        for (const step of fx.steps) {
+            if (step === 'decide') {
+                tl.determineTrades();
+            } else if (step === 'place') {
+                await placeAndRecord();
+            } else if (step === 'finish') {
+                const uid = tl.activeBracket.uid;
+                tm.markBracketFinished(uid);
+                tm.releaseBracket(uid);
+            } else if (step.bars) {
+                const all = series(tf.LTF, fx.bars.LTF.concat(added, step.bars));
+                for (const bar of all.slice(fx.bars.LTF.length + added.length)) {
+                    tl.addBarToMap(tf.LTF, bar);
+                }
+                added.push(...step.bars);
+                tl.assessTimeFrame(tf.LTF);
+            } else if (step.price !== undefined) {
+                connector.setPrice(INSTRUMENT, step.price);
+            }
+        }
+        const first = sent.length ? sent[0].replace(/\|entry$/, '') : null;
+        const kind = (label) => {
+            const uid = label.replace(/\|entry$/, '');
+            return uid === first ? 'first' : (uid.startsWith(first + '|r') ? 'repeat' : 'other');
+        };
+        const counts = tl.getZonePairCounts();
+        return {entries: sent.filter((label) => label.endsWith('|entry')).map(kind),
+            queued: tl.getQueuedOrders().size, replaced: counts.queuedReplaced,
+            staleDropped: counts.staleQueuedDropped + counts.staleEntriesCancelled};
+    },
+
     // Position size in contracts or USD (fx.form 'tick' or 'inverse'), as the engine sizes a bracket (T18).
     // The fixtures test the risk rule alone: costs are off and the leverage check is out of the way (it has its
     // own tests), so the size is exactly floor(risk amount / loss at the stop).
@@ -304,14 +382,32 @@ const KINDS = {
         return {size: tl.getBracketTradeSize(bo).size};
     },
 
-    // The engine has no confirmation entry yet (task T23)
-    confirmation() {
-        return {};
+    // The entry the engine builds for the zone fx.base in confirmation mode: the order type ('market' or 'limit')
+    // and the entry price; {} when no bracket is built
+    confirmation({tl, tf}, fx) {
+        tl.assessTimeFrame(tf.LTF);
+        const order = tl.getTradeOrder(zoneBars(fx, tf), tf.LTF);
+        if (!order) {
+            return {};
+        }
+        const type = order.bracketOrder.entry.orderType;
+        return {orderType: /_market$/.test(type) ? 'market' : (/_limit$/.test(type) ? 'limit' : type),
+            entry: order.bracketOrder.entry.price};
     },
 
-    // The engine has no technical trail yet: it steps the stop by 1R (task T23)
-    trail() {
-        return {};
+    // Technical trail: the stop after one pass of the engine's stop management at fx.price, with the LTF zones
+    // of fx.bars assessed first
+    async trail({tl, connector, tf}, fx) {
+        tl.assessTimeFrame(tf.LTF);
+        const start = fx.currentStop !== undefined ? fx.currentStop : fx.bracket.stop;
+        const map = bracketMap(fx.bracket, start, false);
+        // The entry filled at fx.filledBar (an LTF row index): the trail counts only violations after the fill
+        if (fx.filledBar !== undefined) {
+            tl.tradeManager._filledAt.set([...map.keys()][0], T0 + fx.filledBar * tf.LTF * MINUTE);
+        }
+        await tl.updateTrailStops(map);
+        const edits = connector.callsTo('editStopOrder');
+        return {stop: edits.length ? edits[edits.length - 1].args[2] : start};
     }
 };
 

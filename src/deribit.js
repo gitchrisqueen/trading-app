@@ -6,6 +6,7 @@
 //let bluebird = require('bluebird');
 const utils = require('./utils');
 const iDataConnector = require('./interfaces/iDataConnector');
+const liveGate = require('./engine/livegate');
 
 const chalk = import("chalk").then(m => m.default || m);
 
@@ -16,10 +17,16 @@ class Deribit extends iDataConnector {
      * @param {Connection} deribitApi
      * @param {boolean} debug - flag used to decide when to print logging information
      */
-    constructor(deribitApi, debug = false) {
+    constructor(deribitApi, debug = false, options = {}) {
         super();
         this._debug = debug;
         this._deribitApi = deribitApi;
+        // The live gate (T24, src/engine/livegate.js), decided once here from the connection's host and the
+        // environment, and checked before every order: no order goes to a host other than Deribit's test network
+        // unless ALLOW_LIVE_TRADING and LIVE_TRADING_HOST both allow that exact host. Fixed for the connector's life,
+        // so a protective order for a position opened under it is never refused by a later change.
+        this._liveGate = liveGate.checkLiveGate(deribitApi ? deribitApi.WSdomain : undefined,
+            (options && options.env) || process.env);
         this._chalk = null;
         this.loadChalk();
 
@@ -86,7 +93,10 @@ class Deribit extends iDataConnector {
             buylimit: "buy_limit",
             buystopmarket: "buy_stop_market",
             selllimit: "sell_limit",
-            sellstopmarket: "sell_stop_market"
+            sellstopmarket: "sell_stop_market",
+            // Market entries (the confirmation entry mode, T23)
+            buymarket: "buy_market",
+            sellmarket: "sell_market"
         };
     }
 
@@ -175,6 +185,32 @@ class Deribit extends iDataConnector {
      */
     getAccountTotalBTC() {
         return this.getPortfolioEquityBTC() + this.getPortfolioTotalPLBTC();
+    }
+
+    /**
+     * Equity for the risk limits (T24, docs/risk-limits.md): the portfolio's `equity` field alone, which Deribit
+     * defines as the cash balance plus futures session UPL and RPL plus the options mark value
+     * (private/get_account_summary), so it already holds the open P&L. `getAccountTotalBTC` adds `total_pl` on top,
+     * which counts the open P&L twice; it is left as it is because the sizing reads it. `time` is when the portfolio
+     * was last received (wall clock ms), or null before the first one.
+     * @returns {{equity: number, currency: string, time: (number|null)}}
+     */
+    getEquitySnapshot() {
+        return {equity: this.portfolio ? this.portfolio.equity : NaN, currency: 'BTC',
+            time: this._portfolioUpdatedAt || null};
+    }
+
+    /**
+     * Ask the exchange for the account summary when the portfolio is older than `maxAgeMs` (the portfolio channel
+     * may only push on a change), so the risk limits keep a fresh equity. Never rejects.
+     * @param {number} maxAgeMs
+     * @returns {Promise<void>}
+     */
+    async refreshAccountIfOlderThan(maxAgeMs) {
+        let time = this._portfolioUpdatedAt || 0;
+        if (Date.now() - time > maxAgeMs) {
+            await this.retrieveAccountSummary();
+        }
     }
 
     /**
@@ -442,6 +478,7 @@ class Deribit extends iDataConnector {
             .then(() => {
                 this._deribitApi.on(channel, (data) => {
                     this.portfolio = data;
+                    this._portfolioUpdatedAt = Date.now();
                     //dbthis.log(`Portfolio Update: `, this.portfolio);
                 });
             })
@@ -514,6 +551,7 @@ class Deribit extends iDataConnector {
             .then((data) => {
                 if (data['result']) {
                     this.portfolio = data['result'];
+                    this._portfolioUpdatedAt = Date.now();
                 }
                 this.log(`Account Summary Retrieved: ${JSON.stringify(this.portfolio)}`);
             })
@@ -607,7 +645,16 @@ class Deribit extends iDataConnector {
             });
     }
 
+    /** The live gate decided at construction (T24): {allowed, host, testnet, message}. */
+    getLiveGate() {
+        return Object.assign({}, this._liveGate);
+    }
+
     async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false) {
+        if (!this._liveGate.allowed) {
+            // Live gate (T24): refuse before anything reaches the exchange
+            throw new Error(this._liveGate.message);
+        }
 
         let orderLabelArray = label.split('|');
         let orderSETType = orderLabelArray.pop(); // Is this a stop, entry, or target
@@ -638,6 +685,13 @@ class Deribit extends iDataConnector {
                 //dbthis.log(`Order Options (After Remove Price): `,orderOptions);
                 orderOptions['stop_price'] = price;
                 orderOptions['trigger'] = "mark_price";
+            // falls through
+            case this.orderTypes.buymarket:
+                if (orderType === this.orderTypes.buymarket) {
+                    // A market order carries no price
+                    orderOptions = utils.removePriceOption(orderOptions);
+                }
+            // falls through
             case this.orderTypes.buylimit:
                 // Place buy order
                 await this.log(this._chalk.rgb(0, 255, 0)(`Placing ${orderType} | Options: ${JSON.stringify(orderOptions)}`));
@@ -659,6 +713,13 @@ class Deribit extends iDataConnector {
                 //dbthis.log(`Order Options (After Remove Price): `,orderOptions);
                 orderOptions['stop_price'] = price;
                 orderOptions['trigger'] = "mark_price";
+            // falls through
+            case this.orderTypes.sellmarket:
+                if (orderType === this.orderTypes.sellmarket) {
+                    // A market order carries no price
+                    orderOptions = utils.removePriceOption(orderOptions);
+                }
+            // falls through
             case this.orderTypes.selllimit:
                 // Place sell order
                 await this.log(this._chalk.rgb(255, 0, 0)(`Placing ${orderType} | Options: ${JSON.stringify(orderOptions)}`));

@@ -13,6 +13,7 @@ Backtest only: nothing here talks to an exchange or places a real order. Since T
 are `spec`; `contextRules: "legacy"` reproduces the earlier curve, trend and decision-table rules for a
 comparison (see the `contextRules` row below). Since T25, `marketSetup: "legacy"` does the same for the instrument
 and timeframes (see the `marketSetup` row below).
+Choosing parameters on one window and testing them on the next, unseen one is [backtest-walkforward.md](backtest-walkforward.md).
 
 ## Run one
 
@@ -49,11 +50,23 @@ and timeframes (see the `marketSetup` row below).
    | `marketSetup` | `spec` | `spec` (the instrument above for zones and orders, the preset above) or `legacy` (the setup before T25, for an A/B comparison: the Daily preset becomes `1D` / 180 / 60; only a backtest may run it). Recorded in the run's config and its hash |
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
+   | `freshnessRules` | `spec` | `spec` (freshness as visits to the zone, spec section 5) or `legacy` (the count before T20, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
+   | `scoreMode` | `threshold` | `threshold` (a score of `minOddsEnhancerScore` or more takes a limit entry) or `seiden` (9 or more a limit entry, 8 up to 9 a confirmation entry through the T23 entry rules, under 8 skipped). Recorded in the run's config and its hash |
+   | `scoringRules` | `spec` | `spec` (the odds enhancers score the entry zone, strength is the leg-out range in ATRs, the profit zone is the reward of the trade, the minimum score is 8) or `legacy` (the scoring before T21, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `sizingMode` | `spec` | `spec` (size from the stop distance, `riskPct` of the realised balance) or `legacy` (the sizing before T18, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `family` | required | Names the strategy variant for the trial ledger (`docs/eval-trials.md`). A label, not an engine setting: it is not in the normalised config or its hash |
    | `purpose` | empty | Free text for the trial ledger: why this run was made |
    | `contextRules` | `spec` | `spec` (curve, trend and decision table as the spec gives them) or `legacy` (the rules before T22, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
    | `zoneDetection` | `spec` | `spec` (zone detection per the diagrams) or `legacy` (the detection before T19, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
+   | `exitRules` | `spec` | `spec` (exit plans, stop buffer, entry modes and missed-entry rule of T23) or `legacy` (the entries and exits before T23, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
+   | `exitPlan`, `trailMode`, `entryMode`, `stopBufferTicks`, `stopBufferAtr` | `plan1`, `off`, `limit`, 2, 0.1 | The T23 parameters of the same names (see [architecture.md](architecture.md), Entries and exits). Recorded in the run's config and its hash |
+   | `strategy` | `zones` | What is replayed: `zones` (the trading engine) or `tsmom` (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md)). A `zones` config normalises to exactly what it did before this key existed (no `strategy` field), so its config hash and every output are unchanged; a test pins them. `tsmom` refuses `timeframes`, `contextRules`, `zoneDetection`, `freshnessRules`, `sizingMode`, `marketSetup` and the T23 entry and exit keys |
+   | `tsmom` | the defaults in [benchmark-tsmom.md](benchmark-tsmom.md) | Overrides of the benchmark's parameters (`strategy: "tsmom"` only). The normalised config records every parameter, so the hash covers them |
+   | `fundingHistory` | none | Path of the fetched `funding.csv` ([data.md](data.md)). Its rows inside the replay range become the broker's `fundingSeries` (below, "Funding history"); the manifest records the file's sha256 and the rows used. Either strategy |
+   | `instrumentSpec` | none | Path of the fetched `instrument.json` ([data.md](data.md)) for an instrument the venue config does not list, such as ETH-PERPETUAL (inverse contracts only). The spec is loaded into the normalised config, so its contents are in the config hash and the trial record. A config without it is unchanged ([backtest-portfolio.md](backtest-portfolio.md)) |
+   | `startingEquity` | 1 | With `instrumentSpec` only: the deposit in the spec's settlement currency (ETH for ETH-PERPETUAL). Such a config has no `startingEquityBTC`, and `sizingMode: "legacy"` is refused unless it settles in BTC |
+   | `carry` | the defaults in [benchmark-carry.md](benchmark-carry.md) | `strategy: "carry"` runs the funding-carry benchmark. This block overrides its parameters; the normalised config records every one, so the hash covers them. `carry` needs `fundingHistory` (its signal), refuses the zone-only keys above and a `tsmom` block; a `carry` block is refused on `zones` and `tsmom` |
+   | `timeStopBars` | none (off) | Variant V08a ([exit-engineering.md](exit-engineering.md)): close a position still open this many closed LTF bars after its fill, with a reduce_only market order. An integer; 0 is the same as leaving it out and is not written into the normalised config, so the config hash is unchanged. `trailMode: "structure"` is the same variant's structure trail. Both are refused with `exitRules: "legacy"` and under `tsmom` |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -67,7 +80,12 @@ and timeframes (see the `marketSetup` row below).
    Every run is a trial in the trial ledger (`docs/eval-trials.md`): the command refuses to start without a `family`
    in the config, on a ledger that does not verify, or on a dirty working tree (`--allow-dirty` overrides that and is
    recorded), and it writes the trial's `started` record before any data is read. `--writer <name>` names the ledger
-   file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps.
+   file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps. A record never holds a
+   local absolute path: the config's data paths are stored relative, and the command refuses a label that holds one
+   (`docs/eval-trials.md`, "Local paths").
+
+   Several instruments or timeframe sets in one command, with one pooled result: `npm run backtest:portfolio`
+   ([backtest-portfolio.md](backtest-portfolio.md)).
 
 ## Output (`runs/<run id>/`, git-ignored)
 
@@ -89,11 +107,30 @@ decision and use no randomness. Two runs of one config are compared in
 `__tests__/backtest.run-command.unit.test.js`. The timings and `created_at` are wall-clock values and are not part
 of any hash.
 
+## Strategies
+
+The run loop drives an object with `init()` and `drain()` through the connector and the broker; nothing in the loop
+knows which strategy it is. `strategy` in the config picks the object:
+
+- `zones` builds the real `TradingLogic`, as below.
+- `tsmom` builds `TsmomStrategy` (`src/strategies/tsmom.js`). Its `init()` reads the closed daily bars it needs and
+  subscribes to the daily bar; its decisions happen in the awaited bar callback, so `drain()` has nothing left to wait
+  for. It uses the same event order, the same broker, the same order eligibility (an order placed at a daily close
+  fills on the next 1-minute bar at the earliest) and the same lookahead guard. It has no timeframe roles, so
+  `runBacktest` is called without `timeframes`. Its warm-up is its own: `historyDays + 1` days before `from`, moved back
+  to the 08:00 UTC boundary.
+- `carry` builds `CarryStrategy` (`src/strategies/carry.js`, [benchmark-carry.md](benchmark-carry.md)) the same way:
+  one daily decision in the bar callback, no timeframe roles. It reads no price history, so its warm-up is one daily
+  bar. Its signal is the hourly funding rows from `fundingHistory`, loaded from `lookbackDays` before `from` with
+  `loadFundingRows` (`src/backtest/fundinghistory.js`) through the holdout guard; it reads only the rows whose hour has
+  ended at the decision time.
+
 ## Event order
 
 The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true,
 params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'`, `zoneDetection: 'legacy'`,
-`sizingMode: 'legacy'` and `marketSetup: 'legacy'` run; a live engine refuses all four). The runner fills in the
+`sizingMode: 'legacy'`, `marketSetup: 'legacy'`, `exitRules: 'legacy'`, `freshnessRules: 'legacy'` and
+`scoringRules: 'legacy'` run; a live engine refuses all seven). The runner fills in the
 engine's `instrument` (the connector's) and `timeframePreset` (the run's timeframes) parameters, so a backtest and
 a live run read the same ones. Going back to the pre-T18 sizing in a live run means reverting the T18 PR. To
 compare the two sizings,
@@ -137,6 +174,7 @@ polls open orders, as it does live.
 | The price is never a later close | the connector's own price, moved only in step (c); position P&L and account total use it, not the broker's mark | "price and account read-outs never use a later close" |
 | No bar or price after the simulated time reaches the engine in a whole run | every bar and price handed to the engine is recorded (`trace: true`) and checked | "no bar or price from after the simulated time ever reaches the engine" |
 | Future data cannot change the past | the scenario is run twice, the second time with 40 wild extra bars appended (a crash through the stop, then a spike); the ledger, the order requests and the trace of the shorter run are an exact prefix of the longer run's | "appending future bars changes nothing up to the end of the shorter data" |
+| Future data, in any form, cannot change the past of the real run command | `__tests__/eval.lookahead.unit.test.js` (E06b): every strategy and `fundingHistory`, with bars and funding shifted, reflected, nudged or cut from a time T on; the ledger, order requests, decisions, trades and daily equity before T must match the run that never saw T. Leaky stand-ins prove it can fail. What it does not cover is in [eval-code.md](eval-code.md) | `npm run eval:lookahead` |
 | Event order within a bar | the runner | "event order within a bar", "at a timeframe boundary every closed timeframe fires, highest first", "a gap fires the bars that closed during it" |
 | Next-bar order eligibility | the broker | "an order placed during bar t fills on bar t+1 at the earliest" |
 | Determinism | no wall clock, no randomness | "two runs on the same data give the same ledger hash"; `backtest.run-command.unit.test.js` "the same config and data give the same ledger hash" |
@@ -153,6 +191,19 @@ is opened: the whole loaded range, warm-up included, must end at or before the h
 reaches into the holdout fails with the guard's `HoldoutError` (`HOLDOUT_LOCKED`). A store passed in memory is
 checked the same way. `HistoricalDataConnector` passes a go/no-go purpose and approval id through to the guard
 only when it loads from disk; no command here does that.
+
+## Funding history
+
+`fundingHistory` points at the `funding.csv` that `npm run fetch:deribit` writes. Each row is one hour of Deribit's
+`public/get_funding_rate_history`. `interest_1h` is the funding that accrued over the hour ending at `time_ms`, and
+`interest_8h` is close to the sum of the last eight `interest_1h` values: on the BTC-PERPETUAL file fetched on
+2026-12-03 (57,755 rows from 2019-04-30) the median absolute difference is about 0.0000001, against a median
+`interest_8h` of about 0.00003. Deribit's API reference only names the fields, so this reading is checked against the
+data, not documented by Deribit. `src/backtest/fundinghistory.js` therefore turns each row into
+`{time_ms: time_ms - 1 hour, rate: 8 x interest_1h}`, and the broker, which charges `rate_8h x bar_ms / 8 h` per
+1-minute bar, charges exactly `interest_1h` of the position over that hour. Only rows whose hour lies inside the replay
+range are used, and the range goes through the holdout guard first. Before the first row (BTC-PERPETUAL funding starts
+on 2019-04-30) the constant `fundingRate8h` applies (default 0), and a gap in the rows keeps the last rate.
 
 ## Warm-up
 
@@ -182,9 +233,18 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
 
 ## Known limits
 
-- **Funding is not modelled by default.** The command accepts a constant `fundingRate8h`, not the historical
-  series, so a run reports `funding_modelled: false` in its account summary. Deribit funding is usually positive,
-  so a run without it flatters long positions (`docs/backtest-simbroker.md`).
+- **Funding is not modelled by default.** Without `fundingHistory` (or a constant `fundingRate8h`) a run reports
+  `funding_modelled: false` in its account summary. Deribit funding is usually positive, so a run without it flatters
+  long positions (`docs/backtest-simbroker.md`).
+- **Large ledgers.** The broker books a funding row on every 1-minute bar a position is held. The tsmom benchmark
+  over 2019-05-01 to 2025-12-01 with `fundingHistory` wrote a 671 MB `ledger.json` of about 2.9 million funding rows
+  (measured on 2026-12-03, not reproduced by CI), longer than the longest string V8 can build. The command, the run
+  loop and the report therefore write, hash and read the ledger one element at a time
+  (`src/backtest/jsonarray.js`), giving exactly the bytes and hash `JSON.stringify` would. Give Node more heap for
+  such a run (`node --max-old-space-size=12000 scripts/backtest/run.js ...`). The baselines command
+  ([backtest-baselines.md](backtest-baselines.md)) reads and hashes the ledger the same way, and a run with no R trades
+  gets buy-and-hold on the risk-based metrics instead of a refusal. It keeps the ledger's rows in memory with the
+  funding rows cut to six fields, so it needs the same heap; the full multi-year ledger was not measured with it.
 - **Fill timing at the bar open.** Fills in (a) are delivered while the engine's price is still the previous close.
   Live, the engine sees the fill a few milliseconds after it happens, at about the fill price.
 - **No forming-bar updates.** Live, bar callbacks fire on every update of the forming bar; the replay fires once per

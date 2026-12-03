@@ -20,9 +20,11 @@ jest.mock('../src/backtest/runner', () => {
 const runner = require('../src/backtest/runner');
 const trials = require('../src/backtest/trials');
 const SimBroker = require('../src/backtest/simbroker');
-const {main, parseArgs, normaliseConfig, runFromConfig, resolveCosts} = require('../scripts/backtest/run');
+const {main, parseArgs, normaliseConfig, runFromConfig, resolveCosts, portableConfig} =
+    require('../scripts/backtest/run');
 const {CSV_HEADER} = require('../src/backtest/barstore');
 const {scenario, warmupSentinel, TIMEFRAMES} = require('./fixtures/backtest-scenario');
+const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const CLEAN = {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
@@ -81,7 +83,7 @@ function config(extra = {}) {
         broker: {fillRule: 'trade_through', slippageTicks: 2},
         startingEquityBTC: 1,
         contextRules: 'legacy',
-    }, extra));
+    }, ZONE_LINE_EXITS, extra));
 }
 
 function trial(extra) {
@@ -139,7 +141,8 @@ describe('a run and its trial', () => {
         const recs = records();
         expect(recs.map(r => r.stage)).toEqual(['started', 'finished']);
         expect(recs[1]).toMatchObject({trial_id: recs[0].trial_id, ledger_sha256: manifest.ledger_sha256,
-            summary: {bars_replayed: 5, fills: 2, order_requests: 4}});
+            // 3 order requests: since #179 the sell queued in its supply zone is a missed limit entry, not a 4th
+            summary: {bars_replayed: 5, fills: 2, order_requests: 3}});
         expect(recs[1].wall_seconds).toBeGreaterThanOrEqual(0);
         expect(recs[1].metrics).toMatchObject({n_trades: expect.any(Number),
             r_sha256: expect.stringMatching(/^[0-9a-f]{64}$/)});
@@ -155,8 +158,10 @@ describe('a run and its trial', () => {
             broker: {slippageTicks: 3, takerFee: 0.0004}});
         await run(cfg, {runId: 'full'});
         const rec = records()[0];
+        // The path is stored relative to the data root (the folder of the manifest); the hash is of the config as run
+        const stored = Object.assign({}, cfg, {data: {manifest: 'manifest.json'}});
         expect(rec).toMatchObject({
-            family: 'zone-baseline', purpose: 'unit test', config: cfg, config_hash: sha256(JSON.stringify(cfg)),
+            family: 'zone-baseline', purpose: 'unit test', config: stored, config_hash: sha256(JSON.stringify(cfg)),
             instrument: 'BTC-PERPETUAL', venue: 'deribit', from: cfg.from, to: cfg.to, timeframe_preset: 'custom',
             timeframes: cfg.timeframes, git: {commit: CLEAN.commit, dirty: false, allow_dirty: false},
         });
@@ -171,14 +176,17 @@ describe('a run and its trial', () => {
     });
 
     test('the engine gets exactly the parameters the record holds, every mode switch included', async () => {
-        const cfg = config({contextRules: 'legacy', zoneDetection: 'legacy', sizingMode: 'legacy'});
+        const cfg = config({contextRules: 'legacy', zoneDetection: 'legacy', freshnessRules: 'legacy',
+            scoringRules: 'legacy', sizingMode: 'legacy'});
         await run(cfg, {runId: 'sw'});
         const given = runner.runBacktest.mock.calls[0][0].params;
-        expect(Object.keys(given).sort()).toEqual(['contextRules', 'instrument', 'marketSetup', 'sizingMode',
-            'zoneDetection']);
+        expect(Object.keys(given).sort()).toEqual(['contextRules', 'entryMode', 'exitPlan', 'exitRules',
+            'freshnessRules', 'instrument', 'marketSetup', 'scoreMode', 'scoringRules', 'sizingMode', 'stopBufferAtr',
+            'stopBufferTicks', 'trailMode', 'zoneDetection']);
         const rec = records()[0];
         for (const key of Object.keys(given)) expect(rec.params[key]).toBe(given[key]);
-        expect(rec.params).toMatchObject({contextRules: 'legacy', zoneDetection: 'legacy', sizingMode: 'legacy'});
+        expect(rec.params).toMatchObject({contextRules: 'legacy', zoneDetection: 'legacy', scoringRules: 'legacy',
+            sizingMode: 'legacy'});
     });
 
     test('the timeframe preset is named when the timeframes are a preset', async () => {
@@ -246,7 +254,7 @@ describe('what a run refuses', () => {
     test('the command refuses a config without a family, and takes it from the config file', async () => {
         const cfgPath = path.join(dir, `config-${counter}.json`);
         const raw = {instrument: 'BTC-PERPETUAL', data: {manifest: manifestPath}, from: config().from, to: config().to,
-            timeframes: TIMEFRAMES, contextRules: 'legacy'};
+            timeframes: TIMEFRAMES, contextRules: 'legacy', ...ZONE_LINE_EXITS};
         fs.writeFileSync(cfgPath, JSON.stringify(raw));
         await expect(main(['--config', cfgPath, '--out', out, '--quiet'], {trial: {trialsDir: trialsDir, git: CLEAN,
             writer: 'w'}})).rejects.toMatchObject({code: 'NO_FAMILY'});
@@ -311,6 +319,80 @@ describe('what a run refuses', () => {
         const cfg = config({data: {manifest: path.join(dir, 'no-such-manifest.json')}});
         await expect(run(cfg, {runId: 'nm'})).rejects.toThrow(/no-such-manifest/);
         expect(fs.existsSync(trialsDir)).toBe(false);
+    });
+});
+
+describe('local paths (issue #147)', () => {
+    const repoRoot = path.resolve(__dirname, '..');
+
+    test('a run given an absolute manifest path stores it relative to the data root, and no record holds the folder',
+        async () => {
+            await run(config(), {runId: 'lp1'});
+            const text = fs.readFileSync(path.join(trialsDir, 'w.jsonl'), 'utf8');
+            expect(records()[0].config.data).toEqual({manifest: 'manifest.json'});
+            expect(text).not.toContain(dir);
+            expect(trials.findLocalPathRecords(trials.loadLedgers(trialsDir))).toEqual([]);
+        });
+
+    test('portableConfig: repo paths become repo-relative, other absolute paths relative to the data root', () => {
+        const abs = (...p) => path.join(path.sep, 'srv', 'x', ...p);
+        const base = {data: {manifest: abs('data', 'v', '1', 'manifest.json')},
+            fundingHistory: abs('data', 'v', 'f.csv')};
+        // the deepest folder that holds both files is the data root
+        expect(portableConfig(base)).toMatchObject({data: {manifest: '1/manifest.json'}, fundingHistory: 'f.csv'});
+        // an explicit data root wins
+        expect(portableConfig(base, abs('data'))).toMatchObject({data: {manifest: 'v/1/manifest.json'},
+            fundingHistory: 'v/f.csv'});
+        // a path outside the given data root stays absolute, so the ledger refuses it
+        expect(portableConfig(base, abs('data', 'v', '1')).fundingHistory).toBe(abs('data', 'v', 'f.csv'));
+        // a path in the repo is repo-relative; a relative path is kept as it is
+        const inRepo = {data: {manifest: path.join(repoRoot, 'data', 'm.json')}, fundingHistory: 'data/f.csv'};
+        expect(portableConfig(inRepo)).toMatchObject({data: {manifest: 'data/m.json'}, fundingHistory: 'data/f.csv'});
+        expect(portableConfig({data: {manifest: 'a/m.json'}}).fundingHistory).toBeUndefined();
+        // the input is not changed
+        expect(base.data.manifest).toBe(abs('data', 'v', '1', 'manifest.json'));
+    });
+
+    test('a purpose that holds a home-directory path is refused before a folder or a record is made', async () => {
+        await expect(run(config(), {runId: 'lp2', trial: trial({purpose: 'data in /home/someone/data/x'})}))
+            .rejects.toMatchObject({name: 'TrialError', code: 'LOCAL_PATH'});
+        expect(fs.existsSync(out)).toBe(false);
+        expect(fs.existsSync(trialsDir)).toBe(false);
+        expect(runner.runBacktest).not.toHaveBeenCalled();
+    });
+
+    test('a data file outside the data root is refused with the field named, and the run makes no result', async () => {
+        const cfg = config();
+        const elsewhere = Object.assign({}, cfg, {data: {manifest: manifestPath}});
+        await expect(run(elsewhere, {runId: 'lp3', trial: trial({dataRoot: path.join(dir, 'not-here')})}))
+            .rejects.toThrow(/input\.config\.data\.manifest \(absolute-path\)/);
+        expect(fs.existsSync(path.join(out, 'lp3'))).toBe(false);
+        expect(fs.existsSync(trialsDir)).toBe(false);
+        expect(runner.runBacktest).not.toHaveBeenCalled();
+    });
+
+    test('a path in an error message is replaced in the failed record, not refused', async () => {
+        runner.runBacktest.mockImplementationOnce(() => {
+            throw new Error(`cannot read ${manifestPath} or /home/someone/x.csv or ` +
+                `${path.join(repoRoot, 'data', 'y.csv')}`);
+        });
+        await expect(run(config(), {runId: 'lp4'})).rejects.toThrow(/cannot read/);
+        const recs = records();
+        expect(recs.map(r => r.stage)).toEqual(['started', 'failed']);
+        expect(recs[1].error.message).toBe('cannot read <local-path> or <local-path> or data/y.csv');
+        // the run folder's own error.json is local and git-ignored: it keeps the full text
+        const failure = JSON.parse(fs.readFileSync(path.join(out, 'lp4', 'error.json'), 'utf8'));
+        expect(failure.error.message).toContain(manifestPath);
+    });
+
+    test('a report error with a path is replaced in the finished record', async () => {
+        const report = require('../src/backtest/report');
+        spy(report, 'generateReport').mockImplementation(() => {
+            throw new Error(`no ledger at ${path.join(dir, 'gone', 'ledger.json')}`);
+        });
+        await run(config(), {runId: 'lp5'});
+        expect(records()[1]).toMatchObject({stage: 'finished', metrics: null,
+            metrics_error: 'Error: no ledger at <local-path>'});
     });
 });
 

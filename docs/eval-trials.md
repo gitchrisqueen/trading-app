@@ -20,6 +20,26 @@ One call of the run command is one trial, whatever happens to it: a run that fin
 
 A change to anything that can change a result is a new trial: a rule or sizing mode switch (`contextRules`, `sizingMode`), a broker or cost setting, the timeframes, the instrument, the date range, or the code. Tuning by hand and then running only the best one is the failure the ledger exists to make visible; run every variant you try through the command.
 
+## Portfolio runs
+
+`npm run backtest:portfolio` ([backtest-portfolio.md](backtest-portfolio.md)) runs several legs, each one instrument on
+one timeframe set. The rule for the ledger:
+
+- **Every leg is its own trial**, with its own `started` record holding its own instrument, timeframes, costs,
+  instrument spec and data hashes. The portfolio itself is not a trial, and its pooled result is not recorded as one:
+  it is derived from the legs' trials. So a portfolio of N legs adds N trials to the count. A leg's purpose ends with
+  `[portfolio <id>, leg <i> of <N>: <instrument> <preset>]`. All legs share the config's `family`.
+- **Every leg is checked before the first replay**: config, instrument, a free run folder, the holdout range including
+  the warm-up, data that reaches the warm-up start, a clean tree and a ledger that verifies. One failing check refuses
+  the whole portfolio and writes nothing. A bad leg 3 cannot leave legs 1 and 2 run and the rest missing.
+- **The legs run one after another, in config order**, through the same code as a single run, so each `started` record
+  is written before that leg's data is read. A leg that fails while it runs gets its `failed` record, and the other legs
+  still run. The command then exits 1, and no pooled figure is computed.
+- **Fixed order and run ids** (`<id>-<leg number>-<instrument>-<preset>`): the same portfolio config gives the same set
+  of trials. Running it again is a repeat of each leg, counted as such.
+- The pooled trade count is not a count of independent trials or of independent trades: correlated legs (BTC and ETH,
+  or one instrument on two timeframe sets) overstate it. See "Pooling" in [backtest-portfolio.md](backtest-portfolio.md).
+
 ## Families
 
 `family` is required in the config. It names the strategy variant a trial belongs to, so that statistics can compare like with like (a probability of backtest overfitting is computed over the parameter sets of one family). Rules:
@@ -54,7 +74,8 @@ git add eval/trials && git commit -m "Trials for <variant>"
 - `--allow-dirty` lets a run go ahead on uncommitted code. It is recorded (`git.allow_dirty`, the changed paths, and a hash of the difference) and the trial is a repeat only of an earlier finished trial with the same config, commit, hash of the difference and data. Prefer committing.
 - `--no-report` skips building the report at the end of the run. The trial then carries no metrics (`metrics_error` says so), which weakens the statistics: use it only for smoke runs.
 - Never edit a ledger file by hand, and never delete a line. Add the files in the same PR as the code they ran.
-- Records are committed to a public repo and can hold absolute paths (the data manifest path, an error message, changed file names). Run from a checkout whose paths you are content to publish, and put no secret or personal data in `purpose`.
+- Records are committed to a public repo, so they never hold a local absolute path: see "Local paths" below. Put no secret or personal data in `purpose` either.
+- If a run happened outside the ledger, or a record cannot be committed, never set it aside: see "Amending the ledger".
 
 ## What a record holds
 
@@ -67,11 +88,11 @@ Every line is one JSON object ending with `prev`, the sha256 of the previous lin
 | `trial_id` | `tr_` and 16 hex digits of the sha256 of the writer, line number, config hash, commit and time: deterministic for fixed inputs |
 | `time` | When the record was written. It is passed in, never read inside the ledger code |
 | `git` | `commit`, `dirty`, `allow_dirty`, and when dirty the number of changes, up to 50 paths and `dirty_sha256` (a hash of the diff and the untracked files). `eval/trials/` is excluded, so writing the ledger never makes the tree dirty |
-| `config`, `config_hash` | The normalised run config exactly as hashed by the run command |
+| `config`, `config_hash` | The normalised run config as the run command made it, with its two path settings (`data.manifest`, `fundingHistory`) stored relative (see "Local paths"). `config_hash` is the hash of the config as it was run, so for a run that was given absolute paths it is not the hash of the stored copy; the data hashes below are what identify the data |
 | `params`, `param_hash` | The full engine parameters (every default written out, including each `legacy` or `spec` switch) and a hash of the parameters, costs, instrument, venue and timeframes. It ignores the date range and the data, so one parameter set tried over two periods keeps one hash |
 | `instrument`, `venue`, `from`, `to`, `timeframes`, `timeframe_preset` | What was replayed. The preset is `daily`, `hourly`, `weekly`, `monthly` or `custom` (the timeframes themselves are always written out) |
 | `costs` | The resolved broker settings (fill rule, penetration and slippage ticks, same-bar mode, gap fill, fees, funding, starting equity) and the instrument spec, so a default that changes later cannot change what an old record means |
-| `data` | The data manifest's sha256 and the sha256 of each CSV file it lists |
+| `data` | The data manifest's sha256 and the sha256 of each CSV file it lists, and for a run with `fundingHistory` the funding file's sha256 (`funding_sha256`) |
 | `family`, `purpose` | See above |
 | `repeat_of` | The earliest earlier finished trial with the same config hash, commit, hash of the uncommitted difference and data manifest hash, else `null`. The same config on different data is a new trial |
 | `run_id`, `writer`, `seq`, `v`, `stage` | The run folder, the file, the line number, the record version, `started` |
@@ -82,13 +103,88 @@ Every line is one JSON object ending with `prev`, the sha256 of the previous lin
 
 The run's own `manifest.json` and `error.json` carry `trial` (`trial_id`, `writer`, `family`), so a result can be matched to its record.
 
+## Local paths
+
+A record is committed to a public repo, so it must not carry the folder layout of the machine that wrote it (a home directory names its owner, and a `/tmp` path makes a record differ between machines). Three rules, in the order they apply:
+
+1. **Structured paths are made relative (normalised).** The run command stores the config's `data.manifest` and `fundingHistory` relative: a path under the repo becomes relative to the repo, any other absolute path becomes relative to the data root, and a relative path is kept as typed. The data root is `trial.dataRoot` when the code is called with one, else the deepest folder that holds every such file (a manifest at `.../BTC-PERPETUAL/1/manifest.json` and a funding file at `.../BTC-PERPETUAL/funding.csv` are stored as `1/manifest.json` and `funding.csv`). The manifest and funding file hashes in `data` identify the data. A path outside the data root is left absolute, so rule 3 refuses it.
+2. **Free text a run produces is redacted.** An error message in a `failed` record and a `metrics_error` in a `finished` record can hold a path the run could not choose (`ENOENT ... open '/home/x/y.csv'`). Refusing would lose the record of what happened, so a path under the repo becomes relative and any other becomes `<local-path>`. The run folder's own `error.json` is local and git-ignored and keeps the full text.
+3. **Everything else is refused.** Before a run folder is made, and again before every line is written, the ledger scans every string in the record (and the changed file names, and the keys of objects). Any of these is refused with a `LOCAL_PATH` error that names the field and the kind of path, never the path: a POSIX absolute path (`/home/...`, `/Users/...`, `/root/...`, `/tmp/...`, `/opt/...`), a `~/` or `~user/` path, a Windows drive (`C:\`, `D:/`) or UNC path, and a `file://` URL. A relative path (`data/x.csv`, `../data/x.csv`) is accepted. The check runs in the preflight, before the replay: a refusal happens before any result exists, so a run can never return a result with no trial.
+
+Why normalise some and refuse the rest: a manifest path is something the user must give to run at all, and a relative form loses nothing the data hashes do not already say, so refusing would only make every run from an outside data folder fail. A path inside `purpose`, the family, a cost note or a changed file name has no such need, and silently rewriting a label would change what the record says, so it is refused and the person fixes the label.
+
+Verification does not reject a record that already holds a path: version 1 lines made by older code must still verify, or the chain would break for everyone. `npm run eval:trials` finds them instead (`local paths: ...`, exit 1), and a test fails if a committed record holds one.
+
+A path is recognised only where it starts a word: after the start of the text, white space, a quote, a bracket, or one of `= , : ; | > & * ! #`. A path glued to letters (`path/home/a/b`) reads as a relative path. A path that holds a space is cut at the space when it is redacted, so keep paths without spaces in free text.
+
+## Amending the ledger
+
+The ledger can be extended with a run that happened outside it, and cannot be changed in any other way. An `amend` record (record version 2) is one more line on a writer's own chain, like any other line. It never removes or changes an existing record, and `--against` still catches a removed or edited line.
+
+**When to amend.** A run was made without the ledger (before it reached your branch, on a machine that could not write it, by hand), or a record cannot be committed. **What an agent must do when a record cannot be committed:** fix the cause, then amend. Never set the record aside, and never edit or delete a line. Concretely:
+
+1. Find the cause. The writer now refuses local paths, so a record that cannot be committed is one made by older code or by hand: `npm run eval:trials` exits 1 and names the file and line.
+2. Write one amend entry for every trial the lost record held (`started` and its `finished` are one trial), with the config hash and commit if you still have them, and `*_unknown` with the reason if you do not.
+3. Run the amend command (below), in the same PR as the file you could not commit.
+4. Only then move the uncommitted file out of the repo. It was never committed, so nothing shared is removed. Name it in the PR: the file, how many records it held, its last head hash.
+
+**The entry.** The command reads a JSON array, one object per run:
+
+| Field | Contents |
+|---|---|
+| `family` | The family the run belongs to, as in the config |
+| `config_hash`, or `config_hash_unknown` | The sha256 of the run's config, or the reason it is not known |
+| `commit`, or `commit_unknown` | The 40-digit commit the run used, or the reason it is not known |
+| `param_hash`, or `param_hash_unknown` | The parameter hash (as in a `started` record), or the reason it is not known |
+| `ledger_sha256` | Optional: the broker ledger hash of the run, when it is stated somewhere public |
+| `run_id` | Optional: the run folder name. It must not be the run id of a trial the ledger holds |
+| `run_label` | Optional: a short name. It tells two otherwise identical amended runs apart |
+| `reason` | Why the run was outside the ledger, at most 500 characters |
+| `added_by` | Who is adding it (a person, or the agent and its task), at most 100 characters |
+| `source` | Where the facts come from, such as an issue, a PR or a comment, at most 300 characters |
+
+Take every value from a public record or from git history. Never guess one: use `*_unknown` and say why.
+
+```bash
+npm run eval:amend -- --file eval/amendments/<name>.json --writer amend-<name>
+npm run eval:trials          # the runs are counted as amended
+git add eval/trials eval/amendments && git commit -m "Amend the ledger for <runs>"
+```
+
+Keep the entries file (in `eval/amendments/`, outside the ledger folder) in the PR, so a reviewer can read what was added. The records are written together or not at all. Choose a writer name that says what the file holds (`amend-pr142-tsmom-benchmark`), so a reader of the folder knows without opening it. Running the same file twice is refused (`ALREADY_AMENDED`): an entry is hashed over its fields (`entry_sha256`), and one already in the merged ledger is not added again. To amend two runs that are otherwise identical, give each its own `run_label`.
+
+**The record.** `v`, `seq`, `writer`, `trial_id`, `stage` (`amend`), `time` (when the record was written, not when the run happened), the entry fields above (with `null` for an unknown value, and `unknown` holding each reason), `entry_sha256` and `prev`. It has no other field, and none that names another trial.
+
+**What verification rejects.** An amend record fails verification, and so stops every run and `npm run eval:trials`, when it:
+
+- carries a field that is not in the list (`repeat_of`, `replaces`, `supersedes`, `metrics`, `error`, or anything that would point at, replace or end another trial),
+- has a `trial_id` that is not derived from its own writer, line, time, config hash and commit (so it cannot copy or reuse an existing trial's id),
+- has an `entry_sha256` that does not match its fields (a changed field is seen),
+- has a null config hash, commit or parameter hash with no reason, or a reason for a value it also gives,
+- is not version 2, or a version 2 line is not an `amend`,
+- names a `run_id` that the merged ledger already holds as a trial (it would claim the same run twice). A run that would take a run id an amend record names is refused too.
+
+**What it counts as.** An amended trial is a trial that was run, so it is in `started`, in `new_trials` and in its family's counts, and is counted separately as `amended`. Those counts feed the deflated Sharpe ratio, so an amended run raises the number of trials it deflates by. It has no metrics, so it is left out of the dispersion of the Sharpe ratios, as a failed trial is.
+
+**Repeats: the count errs high.** An amended trial is never a repeat, even when its config hash and commit match a finished trial. A real repeat of that trial would not raise `new_trials`, but an amend cannot prove the data was the same (it holds no data hash), so it is counted as new. It is also never the earlier run that a later real run repeats: a later real run is a repeat of an earlier real finished trial only. Two writers who amend the same run both count it (the merged ledger holds both); the count is higher than the number of runs, never lower.
+
+**Unknown fields.** A null config hash, commit or parameter hash is allowed only with its reason. An unknown field makes the count a lower-bound-safe over-count, not an under-count: every amended trial counts once as new, whatever is unknown about it, so the true number of runs can be lower than the count but not higher. An amend with an unknown parameter hash adds to the trial totals and to no parameter set; one with an unknown commit adds to the variant count under `unknown`.
+
+**An amend written in error.** A wrong entry, a wrong writer name or a run counted twice still verifies, so the "If the ledger does not verify" table does not apply. What to do depends on how far it got:
+
+- Not committed yet: if the amend created the file, `trash eval/trials/<writer>.jsonl`; if it extended a file that is committed, `git checkout HEAD -- eval/trials/<writer>.jsonl`. Then fix the entries file and run the command again.
+- Committed on a branch, not merged: restore the file from the base branch (`git checkout origin/master -- eval/trials/<writer>.jsonl`, or remove it if the base does not have it), fix the entries file and run the command again.
+- Merged: the line cannot be removed, because `--against` refuses a removed or changed line. The count stays high (it errs on the safe side). Correcting it is the owner's decision, recorded in the PR and the issue, never a rewrite of history. The entry's `source` and `added_by` are the audit trail. A correction that adds a record is a new amend with the right facts and a reason that names the wrong one.
+
+The amend command reads the committed ledger from git `HEAD` to check that no line was cut off. If git cannot be read it prints a warning and goes on without that check; run `npm run eval:trials -- --against origin/master` before you push.
+
 ## Concurrency and merges
 
 Two agents run trials on different branches and both add to the ledger. A single shared hash chain cannot merge: each branch extends the same last line, git merges the two text blocks, and the second block's first `prev` no longer matches the line before it. A `merge` record naming both parents would work, but someone has to write it at every merge, in an order that matters, which is the step most likely to be skipped or done wrongly.
 
 The design is **one chain per writer**: `eval/trials/<writer>.jsonl`, each file its own hash chain, and a merged view computed from the set of files.
 
-- Two branches write two different files (the writer defaults to the branch name), so a git merge never touches the same lines and never conflicts. The shared history is byte-identical on both sides and merges as a no-op. A test builds two diverging ledgers from one base and merges them.
+- Two branches write two different files (the writer defaults to the branch name; the amend command takes `--writer`, so its records go in a file of their own), so a git merge never touches the same lines and never conflicts. The shared history is byte-identical on both sides and merges as a no-op. A test builds two diverging ledgers from one base and merges them.
 - The merged view is a pure function of the set of files: every record, ordered by time, then writer, then line number. It does not depend on the order the files were merged in (tested).
 - `repeat_of` is written by a writer that can only see the files in its own checkout. The merged view recomputes it over every file, so two writers who each ran the same config count as one new trial and one repeat; the recorded value stays in the table as `repeat_of_recorded`.
 - A file name that is not `<writer>.jsonl`, a record whose `writer` differs from its file name, or a trial id that is not derived from its own writer and line (a line copied between files) fails verification, so a renamed or copied file cannot hide or duplicate trials.
@@ -105,7 +201,9 @@ One broken file stops every run and `npm run eval:trials`, for every writer, bec
 | `last line is not newline-terminated`, or `not valid JSON` on the last line | A kill or full disk tore the final write | Keep the complete lines. Copy the file aside (outside the repo), cut only the text after the last newline (a partial record, never a complete one), and run `npm run eval:trials`. If the last line is a whole valid record that only lacks its newline, add the newline instead. The partial text was a record whose write did not finish: a torn `started` means no replay began; a torn `finished` or `failed` leaves an abandoned trial that still counts. Restore the whole file from git (`git checkout HEAD -- eval/trials/<file>`) only when it is damaged anywhere else, and note that this discards its uncommitted trials. `npm run eval:trials -- --runs runs` then lists run folders the ledger does not know: move those folders out of `runs/`, name them in the PR, and re-run those trials (they count again, which is the honest direction) |
 | `does not chain to the line before it`, or `out of sequence`, in a file that two branches both extended | Two checkouts shared one writer name | Neither side can be re-chained. Restore the file from the base branch (`git checkout origin/master -- eval/trials/<file>`), give each checkout its own `--writer`, and run again. This discards the records that only the other side held: the PR states how many, the discarded file's last head hash and how many of those trials were not re-run |
 | `writer does not match the file name`, `trial_id does not match its inputs`, `not a ledger file name` | A file was renamed or copied, or a line was edited | Restore from git. A file that is not `<writer>.jsonl` is removed by moving it out of `eval/trials/`, not by renaming it into a valid name. A `--writer` that is refused (`BAD_WRITER`) only needs a valid name: letters, digits, `.`, `_`, `-` |
-| Any other message on a line (`... is malformed`, `unknown record version`, `unknown stage`, `ends trial ... which is not open`, `different config hash from its started record`) | A line was edited or corrupted | Restore the file from git, as above |
+| Any other message on a line (`... is malformed`, `unknown record version`, `unknown stage`, `ends trial ... which is not open`, `different config hash from its started record`, or an amend line: `an amend record may not carry the field ...`, `entry_sha256 does not match the record`, `... is null without a reason`) | A line was edited or corrupted | Restore the file from git, as above. If the line is an amend record that is already merged, it cannot be restored away: see "An amend written in error" |
+| None: the ledger verifies, but an amend is wrong (a wrong entry, a wrong writer name, a run counted twice) | The entry was wrong when it was written | See "An amend written in error" in "Amending the ledger": `trash` the file or `git checkout HEAD --` it if it is not committed, restore it from the base branch if it is committed, an owner decision if it is merged |
+| `amend record names run <id>, which the ledger already holds` | An amend record and a real run claim the same run id (two branches met) | Restore the file that made the later claim from git and give that run a new run id. Neither line can be edited |
 | `does not extend the committed copy`, `fewer lines than the reference copy`, `exists in the reference but not here` | Lines or a file were removed or changed after they were committed | Restore from the ref (`git checkout <ref> -- eval/trials/`). If the loss was deliberate, it is an owner decision: record it in the PR and in the issue, and do not rewrite history |
 
 If a chain is lost for good (the file was never committed), start a new writer, state the lost writer name and its last known head in the PR, and treat the count as a lower bound from then on.
@@ -118,11 +216,14 @@ npm run eval:trials -- --sets                    # also the distinct parameter s
 npm run eval:trials -- --table csv               # per-trial table, for the statistics (or --table json)
 npm run eval:trials -- --against origin/master   # also require every file to extend the copy on that ref
 npm run eval:trials -- --runs runs               # also require every run folder to name a ledger trial
+npm run eval:amend -- --file eval/amendments/<name>.json --writer amend-<name>   # add runs made outside the ledger
 ```
 
-The command exits 1 when any chain does not verify, when a file does not extend its reference copy, or when a run folder has a result the ledger does not know.
+The table has an `amended` column (true for an amend record, whose `status` is `amended`), and `added_by`, `amend_source` and `amend_unknown` (the fields it marks unknown) at the end. For an amended row `purpose` is the reason, `started_at` is when the record was written, and every metric is empty.
 
-The counts are: `started` (every trial), `finished`, `failed`, `abandoned` (a `started` with nothing after it), `repeats` (same config and code as an earlier finished trial), `new_trials` (the rest), `param_sets` (distinct `param_hash` values) and `variants` (distinct parameter sets on distinct code).
+`eval:trials` exits 1 when any chain does not verify, when a file does not extend its reference copy, when a run folder has a result the ledger does not know, or when a record holds a local path (older code made them; it names the line).
+
+The counts are: `started` (every trial, amended ones included), `finished`, `failed`, `abandoned` (a `started` with nothing after it), `amended` (runs added by an amend record; shown on the line only when there is one), `repeats` (same config and code as an earlier finished trial), `new_trials` (the rest, every amended trial included), `param_sets` (distinct `param_hash` values) and `variants` (distinct parameter sets on distinct code). `started` is `finished` + `failed` + `abandoned` + `amended`.
 
 `__tests__/eval.trials.unit.test.js` ("the committed ledger verifies") is the CI check: the files committed under `eval/trials/` must verify as chains. It runs with the rest of the test suite, and no workflow was changed.
 
@@ -130,11 +231,11 @@ A hash chain cannot see lines cut off the end of a file, or a whole file removed
 
 ## What it uses later
 
-The statistics task (deflated Sharpe ratio and probability of backtest overfitting) reads `npm run eval:trials -- --table json`:
+The statistics task (deflated Sharpe ratio and probability of backtest overfitting) reads `npm run eval:trials -- --table json` (built: [eval-stats.md](eval-stats.md), `npm run eval:stats`, which states the conventions it chose for each point below):
 
-- **What is missing from a row.** A failed trial, an abandoned trial (including one whose results exist in a run folder because the process died before `finished` was written) and a finished trial whose report could not be built have no `sharpe_per_trade`, `skew`, `kurtosis` or `weekly_r`. They count in the number of trials and are left out of the dispersion of the Sharpe ratios. The ledger cannot be amended, so the way to give a lost result a row is to run the trial again; that run is a repeat of nothing (the first never finished) and is counted as a new trial, so the count errs high. Trades with no R multiple or no exit time, and a position still open at the end of the run, are not in the R series or the weekly series; the run's `metrics.json` lists them.
+- **What is missing from a row.** An amended trial, a failed trial, an abandoned trial (including one whose results exist in a run folder because the process died before `finished` was written) and a finished trial whose report could not be built have no `sharpe_per_trade`, `skew`, `kurtosis` or `weekly_r`. They count in the number of trials and are left out of the dispersion of the Sharpe ratios. To give a lost result a row, run the trial again (that run is a repeat of nothing, since the first never finished, and is counted as a new trial, so the count errs high), or, for a run that happened outside the ledger, amend it (see above): an amended trial has a row with `amended` true and no metrics. Trades with no R multiple or no exit time, and a position still open at the end of the run, are not in the R series or the weekly series; the run's `metrics.json` lists them.
 - **Per trade and per week.** `sharpe_per_trade`, `skew` and `kurtosis` are per trade, so trials with different trade frequencies are not comparable on them. `weekly_r` is the series to compute a weekly Sharpe ratio, skew and kurtosis from, when the statistics need a common time basis.
-- **Number of trials.** `new_trials` overall is the count of distinct things tried; the deflated Sharpe ratio's expected maximum over N trials uses it, not the count of runs that happened to finish. Abandoned and failed trials are included: a trial that crashed after showing a bad number is exactly the one the correction exists for. The independent-trial count is lower than N when parameter sets are correlated; `weekly_r` gives the return series needed to estimate it from the correlation between trials.
+- **Number of trials.** `new_trials` overall is the count of distinct things tried; the deflated Sharpe ratio's expected maximum over N trials uses it, not the count of runs that happened to finish. Amended, abandoned and failed trials are included (an amended trial is never left out as a repeat, so the count errs high; where a field of an amend is unknown the count is an over-count, never an under-count): a trial that crashed after showing a bad number is exactly the one the correction exists for. The independent-trial count is lower than N when parameter sets are correlated; `weekly_r` gives the return series needed to estimate it from the correlation between trials.
 - **Variance of the Sharpe ratios.** `sharpe_per_trade` for every finished trial gives the dispersion across trials; `n_trades`, `skew` and `kurtosis` are the other inputs of the deflated Sharpe ratio formula.
 - **Probability of backtest overfitting.** For one family, `weekly_r` of every parameter set (one row per `param_hash`, taking the first finished trial) forms the matrix of returns by configuration and time that the combinatorially symmetric cross-validation needs.
 - **Provenance.** `commit`, `dirty_sha256`, `data` hashes and `config_hash` say whether two trials are the same experiment.
@@ -146,6 +247,7 @@ This is a guard for honest automation in this repo. It is **not a security bound
 - Anyone can run the engine without the command (call `runBacktest` or `TradingLogic` directly), and that run is in no ledger. The command is the only path that records.
 - Someone who can rewrite a ledger file and the git history can forge it. The defences are code review, `--against`, and the run folder audit (`--runs`), which finds results that were not recorded in the checkout it runs in. Run folders are git-ignored, so the audit sees only local ones.
 - Deleting a line breaks the chain, but deleting a whole file, or cutting lines off the end, is visible only against a committed copy.
+- An amend record is only as honest as the person who wrote it: nothing proves the run it names happened, or that it is the whole list of runs that were left out. Its `source` and `added_by` say where the facts came from, and review reads the entries file against that source. An amended trial can only raise the count; it cannot hide or change one.
 - A trial that was run on another machine and never committed is not counted. The count is only as complete as the files that reach the repository: a PR that reports a result must include its trial files.
 - A family can be named to hide how much was tried. Review reads the family names against the plan's variant list.
 - Parameter changes outside the config (an edit to a default in the code, a different data file with the same name) are caught only through `git.commit`, `dirty_sha256` and the data hashes. Git-ignored files are not part of the code identity, and `--allow-dirty` weakens it to a hash of the difference.

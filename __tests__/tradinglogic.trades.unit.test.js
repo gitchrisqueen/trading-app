@@ -8,7 +8,8 @@
 // (bodies 91-92). A buy from the demand has stop 91, entry 92 and target 120.
 
 const f = require('./fixtures/candles');
-const {makeLogic, useFixedClock, LTF, ITF, LEGACY_RULES} = require('./fixtures/harness');
+const {makeLogic, useFixedClock, LTF, ITF, LEGACY_RULES, LEGACY_SCORING, ZONE_LINE_EXITS} =
+    require('./fixtures/harness');
 
 beforeEach(useFixedClock);
 afterEach(() => jest.useRealTimers());
@@ -16,7 +17,9 @@ afterEach(() => jest.useRealTimers());
 const SUPPLY_BASE = f.TRADE.slice(2, 4);
 const DEMAND_BASE = f.TRADE.slice(7, 11);
 
+// The brackets here sit on the zone lines (ZONE_LINE_EXITS): this file tests trade selection, not the T23 exits
 function tradeLogic(price = f.TRADE_PRICE, logic) {
+    logic = Object.assign({}, logic, {params: Object.assign({}, ZONE_LINE_EXITS, logic && logic.params)});
     const {tl, connector} = makeLogic({bars: {[LTF]: f.TRADE, [ITF]: f.TRADE}, price: price, logic: logic});
     tl.assessTimeFrame(LTF);
     tl.assessTimeFrame(ITF);
@@ -72,9 +75,11 @@ describe('getLegsOut', () => {
 });
 
 describe('getOddEnhancers', () => {
-    test('scores the demand base of the trade series', () => {
+    test('scores the demand base of the trade series (T21: the entry zone)', () => {
+        // Freshness 3 (no visit), strength 2 (leg-out 91 to 106 is 15, ATR at bar 10 is 88 / 11 = 8, 1.875 times),
+        // time 1 (4 base candles), profit zone 3 (reward 120 - 92 = 28 over risk 92 - 91 = 1)
         const {tl} = tradeLogic();
-        expect(tl.getOddEnhancers(DEMAND_BASE, LTF)).toEqual({freshness: 3, strength: 0, time: 1, profitZone: 0});
+        expect(tl.getOddEnhancers(DEMAND_BASE, LTF)).toEqual({freshness: 3, strength: 2, time: 1, profitZone: 3});
     });
 
     test('time: 3 or fewer candles is 2, 4 to 6 is 1, more than 6 is 0', () => {
@@ -83,16 +88,37 @@ describe('getOddEnhancers', () => {
         expect([3, 4, 6, 7].map((n) => tl.getOddEnhancers(base(n), LTF).time)).toEqual([2, 1, 1, 0]);
     });
 
-    test('freshness: 1 touch is 3, 2 touches is 1.5, 3 or more is 0', () => {
-        const scores = [f.DBR, f.DBR.concat([f.bar(6, 93, 93.5, 89, 92)]), f.DBR_FULL_RETEST].map((bars) => {
+    test('freshness (T20): no visit is 3, one visit is 1.5, two or more is 0', () => {
+        const twoVisits = f.DBR_FULL_RETEST.concat([
+            f.bar(9, 102, 110, 101, 109), f.bar(10, 93, 93.5, 89, 92), f.bar(11, 92, 103, 91, 102)]);
+        const scores = [f.DBR, f.DBR.concat([f.bar(6, 93, 93.5, 89, 92)]), f.DBR_FULL_RETEST, twoVisits].map((bars) => {
             const {tl} = makeLogic({bars: {[LTF]: bars}, price: 110});
             return tl.getOddEnhancers(f.DBR_BASE, LTF).freshness;
         });
-        expect(scores).toEqual([3, 1.5, 0]);
+        expect(scores).toEqual([3, 1.5, 1.5, 0]);
     });
 
-    test('profit zone: HTF reward / risk of 3 or more is 3, 2 or more is 1.5, else 0', () => {
+    test('profit zone (T21): the reward of this trade over its risk, not the HTF number', () => {
         const {tl} = tradeLogic();
+        // The HTF numbers that scored 0 before T21 change nothing now
+        tl.htfReward = 1;
+        tl.htfRisk = 11;
+        expect(tl.getOddEnhancers(DEMAND_BASE, LTF).profitZone).toBe(3);
+        tl.htfReward = 3;
+        tl.htfRisk = 1;
+        expect(tl.getOddEnhancers(DEMAND_BASE, LTF).profitZone).toBe(3);
+    });
+
+    test('strength (T21): a 30-point leg-out after 2-point bars scores 2 (ATR, not an angle)', () => {
+        // DBR_MULTI_LEG_OUT: the leg-out range is far above 1.5 x ATR(14)
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR_MULTI_LEG_OUT}, price: 120});
+        expect(tl.getOddEnhancers(f.DBR_BASE, LTF).strength).toBe(2);
+    });
+});
+
+describe('getOddEnhancers, legacy scoring (scoringRules legacy, backtest only)', () => {
+    test('profit zone: HTF reward / risk of 3 or more is 3, 2 or more is 1.5, else 0', () => {
+        const {tl} = tradeLogic(f.TRADE_PRICE, LEGACY_SCORING);
         const score = (reward, risk) => {
             tl.htfReward = reward;
             tl.htfRisk = risk;
@@ -101,22 +127,25 @@ describe('getOddEnhancers', () => {
         expect([score(3, 1), score(2, 1), score(1.9, 1), score(1, 11)]).toEqual([3, 1.5, 0, 0]);
     });
 
-    test('KNOWN DEFECT (T21): strength is 0 even for a 30-point leg-out', () => {
-        // KNOWN DEFECT (plan section 4, Strength): fixed by T21.
-        // the angle is atan(price / milliseconds), always about 0
-        // degrees, and the height uses legEnd.low where legEnd.high is meant.
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR_MULTI_LEG_OUT}, price: 120});
+    test('legacy strength is 0 even for a 30-point leg-out (the angle divides price by milliseconds)', () => {
+        // Pinned as before T21: the angle is atan(price / milliseconds), always about 0 degrees, and the height uses
+        // legEnd.low where legEnd.high is meant.
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR_MULTI_LEG_OUT}, price: 120, logic: LEGACY_SCORING});
         expect(tl.getOddEnhancers(f.DBR_BASE, LTF).strength).toBe(0);
     });
 
-    test('KNOWN DEFECT (T21): strength reaches 2 only when the time step is tiny', () => {
-        // KNOWN DEFECT (plan section 4, Strength): fixed by T21.
+    test('legacy strength reaches 2 only when the time step is tiny', () => {
         // with 1 ms between leg bars the "angle" is steep
         const legs = [f.bar(0, 92, 94, 89, 91), f.bar(1, 91, 93, 88, 92),
             {time: f.T0 + 2 * f.MINUTE, open: 92, high: 102, low: 91, close: 101},
             {time: f.T0 + 2 * f.MINUTE + 1, open: 101, high: 112, low: 100, close: 111}];
-        const {tl} = makeLogic({bars: {[LTF]: legs}, price: 120});
+        const {tl} = makeLogic({bars: {[LTF]: legs}, price: 120, logic: LEGACY_SCORING});
         expect(tl.getOddEnhancers(legs.slice(0, 2), LTF).strength).toBe(2);
+    });
+
+    test('the legacy minimum is 7 and the new default is not used', () => {
+        const {tl} = makeLogic({logic: LEGACY_SCORING});
+        expect([tl.params.legacyMinOddsEnhancerScore, tl.minOddsEnhancerScore]).toEqual([7, 8]);
     });
 });
 
@@ -149,11 +178,16 @@ describe('getTradeOrder', () => {
         expect(tl.getTradeOrder(f.DBR_BASE, LTF)).toBe(false);
     });
 
-    test('KNOWN DEFECT (T21): odds enhancers are scored on the opposing zone', () => {
-        // KNOWN DEFECT (plan section 4, Odds enhancers): fixed by T21.
-        // the entry (demand) base has 4 candles, time score 1.
-        // The opposing supply base has 2 candles, time score 2, and that is what the order carries.
+    test('odds enhancers are scored on the entry zone (T21)', () => {
+        // The entry (demand) base has 4 candles, time score 1. The opposing supply base has 2 candles (time 2), which
+        // is what the order carried before T21. Strength 2: the entry zone's leg-out is 15 against an ATR of 8.
         const {tl} = tradeLogic();
+        expect(tl.getTradeOrder(DEMAND_BASE, LTF).bracketOrder.oddsEnhancer).toEqual(
+            {freshness: 3, strength: 2, time: 1, profitZone: 3});
+    });
+
+    test('legacy scoring still scores the opposing zone (pinned, backtest only)', () => {
+        const {tl} = tradeLogic(f.TRADE_PRICE, LEGACY_SCORING);
         expect(tl.getTradeOrder(DEMAND_BASE, LTF).bracketOrder.oddsEnhancer).toEqual(
             {freshness: 3, strength: 0, time: 2, profitZone: 0});
     });
@@ -192,7 +226,8 @@ describe('determineTrades', () => {
         tl.curve = tl.curvePlacements[curve];
         tl.trend = tl.trends[trend];
         if (highScore) {
-            // profit zone 3: total score 3 + 0 + 2 + 3 = 8, at or above the minimum of 7
+            // Before T21 these HTF numbers made the profit zone 3. The profit zone is per trade now, so they change
+            // nothing; they stay to show that.
             tl.htfReward = 3;
             tl.htfRisk = 1;
         }
@@ -206,8 +241,18 @@ describe('determineTrades', () => {
     const BUY_LTF = 'S:88|E:92|T:120|1700000160|1700000460';
     const SELL_LTF = 'S:124|E:120|T:92|1700000460|1700000160';
 
-    test('a score below the minimum (5 < 7) queues nothing', () => {
-        expect(decide('EQUAL', 'UP', false)).toEqual([]);
+    test('a score below the minimum queues nothing', () => {
+        // The buy scores 3 + 2 + 1 + 3 = 9 (T21); a minimum of 10 refuses it
+        const {tl} = tradeLogic();
+        tl.curve = tl.curvePlacements.EQUAL;
+        tl.trend = tl.trends.UP;
+        tl.minOddsEnhancerScore = 10;
+        tl.determineTrades();
+        expect(tl.getQueuedOrders().size).toBe(0);
+    });
+
+    test('the same buy is queued at the default minimum of 8', () => {
+        expect(decide('EQUAL', 'UP', false)).toEqual([[BUY_LTF, 'buy']]);
     });
 
     test('an R:R below 3 queues nothing', () => {
@@ -276,27 +321,27 @@ describe('determineTrades', () => {
     });
 });
 
-describe('spec rules (not implemented yet)', () => {
-    // Spec section 9: freshness, strength and time are scored on the entry zone. Fixed by T21.
-    test.failing('odds enhancers on a trade are scored on the entry zone (4-candle base: time 1)', () => {
+describe('spec rules (T21)', () => {
+    // Spec section 9: freshness, strength and time are scored on the entry zone.
+    test('odds enhancers on a trade are scored on the entry zone (4-candle base: time 1)', () => {
         const {tl} = tradeLogic();
         expect(tl.getTradeOrder(DEMAND_BASE, LTF).bracketOrder.oddsEnhancer.time).toBe(1);
     });
 
-    // Spec section 9: profit zone is scored per trade (reward 28 R here, so 3). Fixed by T21.
-    test.failing('profit zone is scored from the trade reward in units of its risk', () => {
+    // Spec section 9: profit zone is scored per trade (reward 28 R here, so 3).
+    test('profit zone is scored from the trade reward in units of its risk', () => {
         const {tl} = tradeLogic();
         expect(tl.getTradeOrder(DEMAND_BASE, LTF).bracketOrder.oddsEnhancer.profitZone).toBe(3);
     });
 
-    // Spec section 9: leg-out range of at least 1.5 x ATR(14) scores 2. Fixed by T21.
-    test.failing('a 30-point leg-out after 2-point bars scores strength 2', () => {
+    // Spec section 9: leg-out range of at least 1.5 x ATR(14) scores 2.
+    test('a 30-point leg-out after 2-point bars scores strength 2', () => {
         const {tl} = makeLogic({bars: {[LTF]: f.DBR_MULTI_LEG_OUT}, price: 120});
         expect(tl.getOddEnhancers(f.DBR_BASE, LTF).strength).toBe(2);
     });
 
-    // Spec section 9: the default minimum score is 8. Fixed by T21.
-    test.failing('the default minimum odds-enhancer score is 8', () => {
+    // Spec section 9: the default minimum score is 8.
+    test('the default minimum odds-enhancer score is 8', () => {
         const {tl} = makeLogic();
         expect(tl.minOddsEnhancerScore).toBe(8);
     });

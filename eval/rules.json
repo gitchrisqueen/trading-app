@@ -227,32 +227,29 @@
     "id": "freshness.zero_retracements",
     "section": "5",
     "statement": "A zone price has not come back to is fresh and scores 3 (Best).",
-    "source": "image28, image29",
+    "source": "image29",
     "implemented": true
   },
   {
     "id": "freshness.first_retracement.wick_touch",
     "section": "5",
     "statement": "A single wick into the zone is one retracement: not fresh, score 1.5.",
-    "source": "image28, image29, research default",
-    "implemented": false,
-    "task": "T20"
+    "source": "image29, research default",
+    "implemented": true
   },
   {
     "id": "freshness.first_retracement.single_bar_visit",
     "section": "5",
     "statement": "One bar inside the zone is one retracement: score 1.5.",
     "source": "image29, research default",
-    "implemented": false,
-    "task": "T20"
+    "implemented": true
   },
   {
     "id": "freshness.first_retracement.multi_bar_visit",
     "section": "5",
     "statement": "Consecutive bars inside the zone are one visit, so one retracement: score 1.5.",
     "source": "research default",
-    "implemented": false,
-    "task": "T20"
+    "implemented": true
   },
   {
     "id": "freshness.second_retracement",
@@ -588,8 +585,7 @@
     "section": "9, 13",
     "statement": "With the default minimum score of 8, a setup scoring 7.5 is skipped.",
     "source": "research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "score.min_score_param.raise",
@@ -617,24 +613,21 @@
     "section": "9, 13",
     "statement": "In seiden mode a score of 9 or more is a limit entry.",
     "source": "research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "score.seiden.confirmation_at_8",
     "section": "9, 13",
     "statement": "In seiden mode a score of 8 is a confirmation entry.",
     "source": "research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "score.seiden.skip_at_7",
     "section": "9, 13",
     "statement": "In seiden mode a score of 7 or less is skipped.",
     "source": "research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.time.best",
@@ -662,16 +655,14 @@
     "section": "9",
     "statement": "A leg-out range of at least 1.5 x ATR(14) scores 2 for strength.",
     "source": "image24, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.strength.good",
     "section": "9",
     "statement": "A leg-out range of at least 1.0 x ATR(14) and under 1.5 x ATR scores 1.",
     "source": "image24, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.strength.poor",
@@ -685,24 +676,21 @@
     "section": "9",
     "statement": "A reward of 3R or more to the opposing fresh zone scores 3 for profit zone.",
     "source": "image17",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.just_below_best",
     "section": "9",
     "statement": "A reward just under 3R (2.975R) scores 1.5.",
     "source": "image17",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.good_at_exactly_2r",
     "section": "9, 12 item 16",
     "statement": "A reward of exactly 2R scores 1.5 (Good), not 0.",
     "source": "image17, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.just_below_good",
@@ -716,6 +704,13 @@
     "section": "9",
     "statement": "A reward under 2R scores 0 for profit zone.",
     "source": "image17",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.profit.no_fresh_opposing",
+    "section": "9, 12 item 15",
+    "statement": "A trade with no opposing fresh zone in its direction scores 0 for profit zone.",
+    "source": "research default",
     "implemented": true
   },
   {
@@ -737,8 +732,7 @@
     "section": "10, 12 item 22",
     "statement": "In confirmation mode, demand enters with a market buy on the LTF close back above the proximal line.",
     "source": "md, research default",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trade.stop.at_distal_without_buffer.demand",
@@ -759,16 +753,14 @@
     "section": "11.2, 12 item 19",
     "statement": "The buy stop sits a buffer of max(2 ticks, 0.1 x ATR) below the distal line.",
     "source": "research default",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trade.stop.buffer_beyond_distal.supply",
     "section": "11.2, 12 item 19",
     "statement": "The sell stop sits a buffer of max(2 ticks, 0.1 x ATR) above the distal line.",
     "source": "research default",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trade.target.opposing_zone",
@@ -782,78 +774,111 @@
     "section": "11.3",
     "statement": "Plan #1 takes profit at 3R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan1.target_3r.sell",
     "section": "11.3",
     "statement": "Plan #1 on a sell takes profit 3R below the entry.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan2.target_2r",
     "section": "11.3",
     "statement": "Plan #2 takes profit at 2R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan1.breakeven_at_2r",
     "section": "11.3",
     "statement": "Plan #1 moves the stop to breakeven (the entry) at +2R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan1.no_move_below_2r",
     "section": "11.3",
     "statement": "Plan #1 leaves the stop alone below +2R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan2.breakeven_at_1r",
     "section": "11.3",
     "statement": "Plan #2 moves the stop to breakeven at +1R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan2.no_move_below_1r",
     "section": "11.3",
     "statement": "Plan #2 leaves the stop alone below +1R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.stop_moves_only_toward_profit",
     "section": "11.2",
     "statement": "A stop is only ever moved toward profit.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "entry.missed.cancel_at_one_third",
     "section": "12 item 25",
     "statement": "An unfilled entry is cancelled once price is 1/3 of the way to the target.",
     "source": "research default",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "entry.missed.keep_before_one_third",
     "section": "12 item 25",
     "statement": "An unfilled entry is kept while price is short of 1/3 of the way to the target.",
     "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "entry.limit.not_sent_inside_zone.demand",
+    "section": "5, 10",
+    "statement": "A queued buy limit entry is not sent once price is at the proximal line, inside the demand zone or beyond it; it leaves the queue.",
+    "source": "md, research default",
+    "implemented": true
+  },
+  {
+    "id": "entry.limit.not_sent_inside_zone.supply",
+    "section": "5, 10",
+    "statement": "A queued sell limit entry is not sent once price is at the proximal line, inside the supply zone or beyond it; it leaves the queue.",
+    "source": "md, research default",
+    "implemented": true
+  },
+  {
+    "id": "entry.limit.sent_before_proximal",
+    "section": "10",
+    "statement": "A queued limit entry is sent at the proximal line while price has not reached that line.",
+    "source": "md",
+    "implemented": true
+  },
+  {
+    "id": "entry.zone_pair.one_bracket",
+    "section": "5, 12 item 45",
+    "statement": "A zone pair has at most one bracket queued or on the exchange; a newer decision for the pair replaces its queued bracket, whatever its stop and target prices.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "entry.zone_pair.stale_score_dropped",
+    "section": "5, 9, 12 item 45",
+    "statement": "A queued bracket whose entry zone is visited before its entry is placed, so that the score with the lower freshness is under the minimum, is dropped; one whose score still meets the minimum is placed.",
+    "source": "image29, research default",
+    "implemented": true
+  },
+  {
+    "id": "entry.zone_pair.trade_again_lower_freshness",
+    "section": "5, 9, 12 item 45",
+    "statement": "A zone pair that was traded may be traded again when a later decision, scored with the freshness after the earlier fill, still meets the minimum score.",
+    "source": "image29, research default",
     "implemented": true
   },
   {
@@ -889,32 +914,28 @@
     "section": "11.3, 12 item 21",
     "statement": "Plan #2 (2R target) is an explicit exception to the 3:1 minimum.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trail.technical.long_moves_after_supply_violated",
     "section": "11.4",
     "statement": "Technical trail: after a close beyond a supply zone, move the stop under a new demand.",
     "source": "image20",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trail.technical.no_move_without_violation",
     "section": "11.4",
     "statement": "Technical trail: with no close beyond a supply zone, the stop does not move.",
     "source": "image20",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trail.technical.short_mirror",
     "section": "11.4, 12 item 29",
     "statement": "Technical trail, short side: the mirror of the long side.",
     "source": "image20 (mirror)",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "sizing.tick.units",
@@ -976,32 +997,29 @@
     "id": "freshness.supply.zero_retracements",
     "section": "5",
     "statement": "Supply side: a zone price has not come back to is fresh and scores 3 (Best).",
-    "source": "image28, image29",
+    "source": "image29",
     "implemented": true
   },
   {
     "id": "freshness.supply.first_retracement.wick_touch",
     "section": "5",
     "statement": "Supply side: a single wick into the zone is one retracement: not fresh, score 1.5.",
-    "source": "image28, image29, research default",
-    "implemented": false,
-    "task": "T20"
+    "source": "image29, research default",
+    "implemented": true
   },
   {
     "id": "freshness.supply.first_retracement.single_bar_visit",
     "section": "5",
     "statement": "Supply side: one bar inside the zone is one retracement: score 1.5.",
     "source": "image29, research default",
-    "implemented": false,
-    "task": "T20"
+    "implemented": true
   },
   {
     "id": "freshness.supply.first_retracement.multi_bar_visit",
     "section": "5",
     "statement": "Supply side: consecutive bars inside the zone are one visit, so one retracement: score 1.5.",
     "source": "research default",
-    "implemented": false,
-    "task": "T20"
+    "implemented": true
   },
   {
     "id": "freshness.supply.second_retracement",
@@ -1043,16 +1061,14 @@
     "section": "9",
     "statement": "Supply side: a leg-out range of at least 1.5 x ATR(14) scores 2 for strength.",
     "source": "image24, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.strength.good.supply",
     "section": "9",
     "statement": "Supply side: a leg-out range of at least 1.0 x ATR(14) and under 1.5 x ATR scores 1.",
     "source": "image24, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.strength.poor.supply",
@@ -1066,24 +1082,21 @@
     "section": "9",
     "statement": "Supply side: a reward of 3R or more to the opposing fresh zone scores 3 for profit zone.",
     "source": "image17",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.just_below_best.supply",
     "section": "9",
     "statement": "Supply side: a reward just under 3R (2.975R) scores 1.5.",
     "source": "image17",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.good_at_exactly_2r.supply",
     "section": "9, 12 item 16",
     "statement": "Supply side: a reward of exactly 2R scores 1.5 (Good), not 0.",
     "source": "image17, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.just_below_good.supply",
@@ -1100,12 +1113,18 @@
     "implemented": true
   },
   {
+    "id": "enhancer.profit.no_fresh_opposing.supply",
+    "section": "9, 12 item 15",
+    "statement": "Supply side: a trade with no opposing fresh zone in its direction scores 0 for profit zone.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
     "id": "trade.entry.confirmation.supply",
     "section": "10, 12 item 22",
     "statement": "In confirmation mode, supply enters with a market sell on an LTF close back below proximal.",
     "source": "md, research default",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "atr.simple.default",

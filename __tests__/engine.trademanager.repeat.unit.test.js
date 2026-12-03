@@ -5,11 +5,15 @@
 // Issue #121: a finished bracket was queued and placed again; its entry fill was then refused by the arming code
 // (the uid was finished), so the position sat without a stop or target until the poll closed it at market.
 //
-// Interim rule (until the zone and freshness tasks T19 and T20): a finished uid is never queued or placed again,
-// and every entry fill ends with protective legs placed or the position closed at market. These tests drive the
-// TradeManager of a real TradingLogic on an in-memory exchange.
+// A finished uid is never placed again, and every entry fill ends with protective legs placed or the position closed
+// at market. Under `exitRules: 'legacy'` a finished uid is never queued again either (the interim rule of #121). Under
+// the spec rules (issue #193) a zone pair may trade again when its score allows, and a new trade whose uid equals a
+// finished one is sent under a repeat label (`<uid>|r2`), never under the finished label; the zone-pair rules have
+// their own tests in engine.trademanager.zonepair.unit.test.js. These tests drive the TradeManager of a real
+// TradingLogic on an in-memory exchange.
 
 const TradingLogic = require('../src/tradinglogic');
+const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest} = require('../src/backtest/runner');
 const {TIMEFRAMES, INSTRUMENT: BT_INSTRUMENT, PathBuilder, scenario, warmupSentinel, toStore} =
@@ -58,8 +62,9 @@ function makeConnector() {
     return connector;
 }
 
-function makeLogic(connector) {
-    const tl = new TradingLogic(connector, false, {params: {instrument: INSTRUMENT}});
+function makeLogic(connector, legacy = false) {
+    const tl = new TradingLogic(connector, false, legacy ?
+        {backtest: true, params: {instrument: INSTRUMENT, exitRules: 'legacy'}} : {params: {instrument: INSTRUMENT}});
     tl.LTF = LTF;
     tl.insturmentTimeframeMap = new Map([[LTF, INSTRUMENT]]);
     tl.bracketReleaseGraceMs = 0;
@@ -103,9 +108,9 @@ function expectProtected(c, uid = UID) {
 }
 
 /** Queue, place and fill the entry, then fill the stop: the bracket is finished and the instrument free. */
-async function finishedBracket() {
+async function finishedBracket(legacy = false) {
     const c = makeConnector();
-    const tl = makeLogic(c);
+    const tl = makeLogic(c, legacy);
     const tm = tl.tradeManager;
     signal(tl);
     await tm.placeQueuedBracketOrders();
@@ -140,8 +145,8 @@ function alerts() {
 }
 
 describe('a finished bracket signalled again (issue #121)', () => {
-    test('the repeat is never placed, so its fill can never be left without legs', async () => {
-        const {c, tl, tm} = await finishedBracket();
+    test('legacy exit rules: the repeat is never placed, so its fill can never be left without legs', async () => {
+        const {c, tl, tm} = await finishedBracket(true);
 
         // Two later LTF bars find the same zones and build the same uid
         for (let bar = 0; bar < 2; bar++) {
@@ -159,6 +164,57 @@ describe('a finished bracket signalled again (issue #121)', () => {
         const refused = warnSpy.mock.calls.filter((call) => /Repeat signal refused/.test(call[0]));
         expect(refused).toHaveLength(1);
         expect(refused[0][0]).toContain(UID);
+    });
+
+    test('spec rules (#193): the repeat goes out under a repeat label and is protected under that label',
+        async () => {
+            const {c, tl, tm} = await finishedBracket();
+            const repeat = UID + '|r2';
+
+            // Two later LTF bars find the same zones and build the same uid: one bracket, never the finished label
+            for (let bar = 0; bar < 2; bar++) {
+                signal(tl);
+                await tm.placeQueuedBracketOrders();
+                await tl.handleOrderUpdates([]);
+            }
+            expect(entryCalls(c).map((call) => call[4])).toEqual([repeat + '|entry']);
+
+            // Its fill arms legs under the repeat label
+            c.live.delete(repeat + '|entry');
+            c.position.size = 30;
+            await tl.handleOrderUpdates([entryUpdate('filled', 30, repeat)]);
+            expect(tl.activeBracket).toMatchObject({uid: repeat, state: 'armed'});
+            expect(legCalls(c).map((call) => call[4]).sort()).toEqual([repeat + '|stop', repeat + '|target']);
+            expectProtected(c, repeat);
+
+            // A late update for the finished label is still ignored: nothing is placed or closed for it
+            c.placeOrder.mockClear();
+            await tl.handleOrderUpdates([{label: UID + '|stop', order_state: 'filled', filled_amount: 30}]);
+            expect(c.placeOrder).not.toHaveBeenCalled();
+            expect(c.closeOpenPosition).not.toHaveBeenCalled();
+            expect(tl.activeBracket).toMatchObject({uid: repeat, state: 'armed'});
+            expect(alerts()).toEqual([]);
+        });
+
+    test('spec rules (#193): a third trade under the same prices gets the next repeat label', async () => {
+        const {c, tl, tm} = await finishedBracket();
+        tm.markBracketFinished(UID + '|r2');
+
+        signal(tl);
+        await tm.placeQueuedBracketOrders();
+
+        expect(entryCalls(c).map((call) => call[4])).toEqual([UID + '|r3|entry']);
+    });
+
+    test('spec rules (#193): a repeat label longer than the exchange allows is not queued', async () => {
+        const {c, tl, tm} = await finishedBracket();
+        tl.params.uidMaxLength = UID.length + tl.params.uidSuffixReserve;
+
+        signal(tl);
+        await tm.placeQueuedBracketOrders();
+
+        expect(entryCalls(c)).toHaveLength(0);
+        expect(tm.getQueuedOrders().size).toBe(0);
     });
 
     test('a finished uid already in the queue is dropped, not placed', async () => {
@@ -334,10 +390,10 @@ describe('every entry fill ends with legs placed or the position closed', () => 
 });
 
 describe('neighbours of issue #121', () => {
-    test('an entry cancelled through the missed-entry path finishes the uid; the same signal is refused',
-        async () => {
+    test('legacy exit rules: an entry cancelled through the missed-entry path finishes the uid; the same signal is' +
+        ' refused', async () => {
             const c = makeConnector();
-            const tl = makeLogic(c);
+            const tl = makeLogic(c, true);
             const tm = tl.tradeManager;
             signal(tl);
             await tm.placeQueuedBracketOrders();
@@ -355,6 +411,29 @@ describe('neighbours of issue #121', () => {
             await tm.placeQueuedBracketOrders();
 
             expect(c.placeOrder).not.toHaveBeenCalled();
+        });
+
+    test('spec rules (#193): after a missed-entry cancel the same zones may be traded again, under a new label',
+        async () => {
+            const c = makeConnector();
+            const tl = makeLogic(c);
+            const tm = tl.tradeManager;
+            signal(tl);
+            await tm.placeQueuedBracketOrders();
+            // Price runs more than 1/3 of the way to the target without filling the entry (item 25)
+            c.getCurrentPriceStored.mockReturnValue(10250);
+            await tl.handleOrderUpdates([]);
+            expect(c.cancelByLabel).toHaveBeenCalledWith(UID + '|entry');
+            await tl.handleOrderUpdates([entryUpdate('cancelled', 0)]);
+            expect(tl.activeBracket).toBeNull();
+            c.placeOrder.mockClear();
+
+            // Price comes back toward the entry and the strategy signals the same zones, scored again
+            c.getCurrentPriceStored.mockReturnValue(10050);
+            signal(tl);
+            await tm.placeQueuedBracketOrders();
+
+            expect(entryCalls(c).map((call) => call[4])).toEqual([UID + '|r2|entry']);
         });
 
     test('a stale partial-fill update after the bracket finished places no legs and closes nothing', async () => {
@@ -407,7 +486,8 @@ describe('neighbours of issue #121', () => {
             const tm = tl.tradeManager;
             await tl.handleOpenOrders();
 
-            // The strategy signals the same zones: the uid is not finished here, but the resting entry blocks it
+            // The strategy signals the same zones: the uid is not finished here, but the resting entry blocks it (under
+            // the spec rules the signal is not even queued: its zone pair has an order on the exchange, #193)
             signal(tl);
             await tm.placeQueuedBracketOrders();
             expect(entryCalls(c)).toHaveLength(0);
@@ -466,22 +546,37 @@ describe('backtest replay with a repeat signal', () => {
         return {store: toStore([warmupSentinel(s.replayFrom)].concat(s.bars, p.bars)), replayFrom: s.replayFrom};
     }
 
-    test('the repeat is refused: no unprotected position and no market close', async () => {
+    async function replay(params) {
         const {store, replayFrom} = repeatStore();
         const c = new HistoricalDataConnector({instrument: BT_INSTRUMENT,
             timeframes: [TIMEFRAMES.HTF, TIMEFRAMES.ITF, TIMEFRAMES.LTF], replayFrom: replayFrom, store: store});
-
-        const result = await runBacktest({connector: c, timeframes: TIMEFRAMES});
-
+        const result = await runBacktest({connector: c, timeframes: TIMEFRAMES, params: params});
         // Stop 99.5: the demand distal line is the lowest wick of the base (T19), not the body (100)
         const uid = `S:99.5|E:101|T:107|${(replayFrom - 13 * 60000) / 1000}|${(replayFrom - 5 * 60000) / 1000}`;
-        const entries = result.requests.filter((r) => r.method === 'placeOrder' && r.args[4] === uid + '|entry');
-        expect(entries).toHaveLength(1);
+        const entries = result.requests.filter((r) => r.method === 'placeOrder' && /\|entry$/.test(r.args[4]));
+        expect(entries.map((r) => r.args[4])).toEqual([uid + '|entry']);
         expect(result.requests.filter((r) => r.method === 'closeOpenPosition')).toEqual([]);
         expect(errorSpy.mock.calls.filter((call) => /POSITION UNPROTECTED/.test(call[0] + ''))).toEqual([]);
+        expect(c.fatalError).toBeNull();
+        return {result, uid};
+    }
+
+    test('legacy exit rules: the repeat is refused: no unprotected position and no market close', async () => {
+        const {uid} = await replay(Object.assign({exitRules: 'legacy'}, ZONE_LINE_EXITS));
+
         const refused = warnSpy.mock.calls.filter((call) => /Repeat signal refused/.test(call[0] + ''));
         expect(refused).toHaveLength(1);
         expect(refused[0][0]).toContain(uid);
-        expect(c.fatalError).toBeNull();
+    });
+
+    test('spec rules (#193): the repeat signals arrive while the pair\'s bracket is on the exchange and are not' +
+        ' queued; no unprotected position and no market close', async () => {
+        const {result} = await replay(ZONE_LINE_EXITS);
+
+        expect(warnSpy.mock.calls.filter((call) => /Repeat signal refused/.test(call[0] + ''))).toEqual([]);
+        expect(result.engine.getZonePairCounts()).toEqual(
+            {staleQueuedDropped: 0, staleEntriesCancelled: 0, queuedReplaced: 0, pairBusySkipped: 4});
+        // One decision: the one that was queued
+        expect(result.decisions).toHaveLength(1);
     });
 });

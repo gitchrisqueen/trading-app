@@ -150,7 +150,9 @@ describe('one bracket per instrument', () => {
 
     test('a second queued bracket waits while one is active', async () => {
         const c = makeConnector();
-        c.getCurrentPriceStored.mockReturnValue(10000);
+        // Price above both entries (#179: price exactly on an entry is a missed limit entry), within a third of
+        // each reward
+        c.getCurrentPriceStored.mockReturnValue(10050);
         const tl = makeLogic(c);
         tl.ordersQueue.set(UID, buyBracket(tl));
         tl.ordersQueue.set(UID2, tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 9800, 9950, 10400,
@@ -850,6 +852,8 @@ describe('Deribit.placeOrder reduce_only', () => {
         mc = new Connection();
         mc.buy = jest.fn(() => Promise.resolve({result: {}}));
         mc.sell = jest.fn(() => Promise.resolve({result: {}}));
+        // The live gate (T24) refuses every order to a host it does not know: the test network needs no setting
+        mc.WSdomain = 'test.deribit.com';
         dbit = new Deribit(mc, false);
         await dbit.loadChalk();
     });

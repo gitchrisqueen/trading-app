@@ -15,6 +15,11 @@
 
 const tlUtils = require('../utils');
 const zones = require('./zones');
+const candles = require('./candles');
+const exits = require('./exits');
+const tradePlan = require('./tradeplan');
+const freshness = require('./freshness');
+const oddsEnhancers = require('./oddsenhancers');
 
 /**
  * What a TradeManager reads from its host (TradingLogic implements all of it).
@@ -34,6 +39,18 @@ const zones = require('./zones');
  * @property {function(Object, number, number): string} getBOUID
  * @property {function(string): Object} getBracketOrderLabelAsArray
  * @property {function(string, *=): void} log
+ * @property {function(): number} [getTickSize]             tick size of the order instrument (spec exit rules)
+ * @property {function(*): Array<Object>} [getClosedBars]   closed bars of a timeframe, oldest first (trail)
+ * @property {function(*): Object} [getZoneMapFor]          zone maps of a timeframe (trail)
+ * @property {function(*): Array<Object>} [getInvalidatedZones] zones removed by invalidation, when the zone
+ *                                                          detection keeps them (trail)
+ * @property {Object} riskLimits                 the risk limits (src/engine/risklimits.js, T24); without them no
+ *                                               entry is placed
+ * @property {function(): number} [getRiskEquity] equity for the risk limits (realised plus unrealised), or NaN
+ * @property {function(): number} [getRiskShare]  the share of equity one trade risks at most (sizing)
+ * @property {function(*, number): ({visits: number, inVisit: boolean}|null)} [getZoneFreshness] the visits to a zone
+ *                                               now, by timeframe and the zone's first bar time, or null when the
+ *                                               engine no longer holds the zone (issue #193)
  */
 
 class TradeManager {
@@ -59,14 +76,185 @@ class TradeManager {
         this._arming = new Map();
         this._armedAmounts = new Map();
         // Uids of brackets this process has finished (oldest first, at most params.finishedUidsLimit).
-        // Interim rule (issue #121), until the zone and freshness tasks T19 and T20 say when a zone may be traded
-        // again: a finished uid is never queued or placed again, so one zone pair at one stop, entry and target is
-        // traded at most once per process lifetime. A late or replayed update for a finished uid never arms legs.
+        // A finished uid is never placed again, and a late or replayed update for it never arms legs (issue #121).
+        // Under `exitRules: 'legacy'` it is never queued again either, so one zone pair at one stop, entry and target
+        // is traded at most once per process lifetime. Under the spec rules (issue #193) whether a zone pair trades
+        // again is decided by its score with the freshness of then; a new trade whose uid equals a finished one gets
+        // a repeat marker in its label (`unusedLabel`).
         this._finishedUids = new Set();
         // Finished uids whose repeat signal has already been logged (one line per uid, not one per bar)
         this._repeatRefusalLogged = new Set();
         // False while the last open-orders fetch failed: the book is unknown, so no new bracket may open
         this._ordersKnown = true;
+        // Spec exit rules (T23): the best price seen per filled bracket uid, for the breakeven trigger. Kept in
+        // memory only: after a restart it starts again from the current price, so a breakeven level reached before
+        // the restart and given back is not applied (the stop stays where it is, the safe side).
+        this._bestPrice = new Map();
+        // Spec exit rules (T23): when each bracket uid's entry first filled (or, after a restart, when this process
+        // first saw its legs). The technical trail counts only zone violations after it. Memory only.
+        this._filledAt = new Map();
+        // Risk limits (T24): loss at the stop of each placed bracket, as a share of equity, until it is released
+        this._openRisk = new Map();
+        // Risk limits (T24): equity when each bracket's legs were first armed, for its result (the loss streak)
+        this._tradeEquity = new Map();
+        // Risk limits (T24): true once the open position was closed for the current halt (flattenOnHalt)
+        this._haltFlattened = false;
+        this._riskRefusalLogged = null;
+        // Zone pairs (issue #193, spec rules only): what each bracket's score was built on, by uid, from the decision
+        // that queued it until it leaves the queue or the exchange: {enhancers, timeframe, zoneKey, visits}. A
+        // bracket queued without it (a direct call) is not re-scored.
+        this._scored = new Map();
+        // Counts for a backtest report (issue #193): brackets dropped because their score no longer met the minimum
+        // (queued, or an entry resting on the exchange), queued brackets replaced by a newer decision for their zone
+        // pair, and decisions not queued because their zone pair already had a bracket on the exchange
+        this.zonePairCounts = {staleQueuedDropped: 0, staleEntriesCancelled: 0, queuedReplaced: 0, pairBusySkipped: 0};
+    }
+
+    /**
+     * Risk limits (T24): feed the host's current equity to the limits. Never throws.
+     */
+    observeRiskEquity() {
+        let risk = this.host.riskLimits;
+        if (!risk) {
+            return;
+        }
+        let equity = NaN;
+        try {
+            equity = typeof this.host.getRiskEquity === 'function' ? this.host.getRiskEquity() : NaN;
+        } catch (e) {
+            equity = NaN;
+        }
+        risk.observeEquity(equity);
+    }
+
+    /**
+     * Risk limits (T24): ask the broker for a fresh account summary when its equity is older than half of
+     * `maxEquityAgeMs` (only brokers that offer `refreshAccountIfOlderThan`, the exchange connector). Never throws.
+     * @returns {Promise<void>}
+     */
+    async refreshRiskEquity() {
+        if (typeof this.broker.refreshAccountIfOlderThan !== 'function') {
+            return;
+        }
+        try {
+            await this.broker.refreshAccountIfOlderThan(this.params.maxEquityAgeMs / 2);
+        } catch (e) {
+            this.log(`Risk limits: account refresh failed`, e);
+        }
+    }
+
+    /**
+     * Risk limits (T24): open positions for the limit: 1 when a bracket is active or the position is not flat
+     * (an unknown position counts as open), else 0. The engine holds one bracket per instrument.
+     * @returns {number}
+     */
+    openPositionCount() {
+        if (this.activeBracket) {
+            return 1;
+        }
+        return this.readPositionSize() === 0 ? 0 : 1;
+    }
+
+    /**
+     * Risk limits (T24): the loss at the stop of the open trades, as a share of equity. A bracket adopted after a
+     * restart has no recorded figure and counts as the most one trade may risk.
+     * @returns {number}
+     */
+    openRiskFraction() {
+        let total = 0;
+        for (const fraction of this._openRisk.values()) {
+            total += fraction;
+        }
+        if (this.activeBracket && !this._openRisk.has(this.activeBracket.uid)) {
+            total += this.defaultRiskShare();
+        }
+        return total;
+    }
+
+    /** The most one trade may risk, as a share of equity (the sizing budget). */
+    defaultRiskShare() {
+        let share = typeof this.host.getRiskShare === 'function' ? this.host.getRiskShare() : NaN;
+        return Number.isFinite(share) && share > 0 ? share : 0.02;
+    }
+
+    /**
+     * Risk limits (T24): the one choke point every entry passes before it is placed. Returns why this entry may not
+     * be placed, or null when it may. Without risk limits no entry is placed (fail closed).
+     * @param {number} [newRisk] - this entry's loss at the stop as a share of equity (default: the sizing budget)
+     * @returns {string|null}
+     */
+    entryRiskRefusal(newRisk) {
+        let risk = this.host.riskLimits;
+        if (!risk) {
+            return 'no risk limits configured';
+        }
+        this.observeRiskEquity();
+        let fraction = Number.isFinite(newRisk) && newRisk >= 0 ? newRisk : this.defaultRiskShare();
+        return risk.entryRefusal({openPositions: this.openPositionCount(), openRisk: this.openRiskFraction(),
+            newRisk: fraction});
+    }
+
+    /**
+     * Log a refused entry; print it with console.warn once per distinct reason in a row (not once per bar).
+     * @param {string} uid
+     * @param {string} reason
+     */
+    logRiskRefusal(uid, reason) {
+        this.log(`Order UID: ${uid} | Not placed: ${reason}`);
+        if (this._riskRefusalLogged !== reason) {
+            this._riskRefusalLogged = reason;
+            console.warn(`[TradingLogic.js] Entry refused by the risk limits: ${reason}`);
+        }
+    }
+
+    /**
+     * Risk limits (T24), run on every poll once the open orders are known. While a pause or a halt is in force:
+     * the queue is emptied and every resting entry is cancelled (a partial fill keeps its legs). On a halt with
+     * `flattenOnHalt`, the open position is also closed at market, once per halt (a failed close is retried by the
+     * 'unprotected' poll, with backoff). Protective orders are never cancelled here.
+     * @returns {Promise<void>}
+     */
+    async enforceRiskLimits() {
+        let risk = this.host.riskLimits;
+        if (!risk) {
+            return;
+        }
+        let trip = risk.activeTrip();
+        if (!trip) {
+            this._haltFlattened = false;
+            return;
+        }
+        if (this.ordersQueue.size > 0) {
+            this.log(`Risk limits: ${trip}. Removing ${this.ordersQueue.size} queued brackets.`);
+            this.ordersQueue.clear();
+        }
+        for (const uid of this.orders.keys()) {
+            if (!this.orders.get(uid).has('entry') || this._arming.has(uid)) {
+                continue;
+            }
+            if (!risk.closeRetryAllowed()) {
+                this.log(`Risk limits: entry cancel for ${uid} waits (backoff after failed cancels)`);
+                break;
+            }
+            this.log(`Bracket UID: ${uid} | Risk limits: ${trip}. Cancelling the resting entry.`);
+            await this.closeBracket(false, false, uid + '|entry');
+        }
+        if (risk.isHalted() && this.params.flattenOnHalt && !this._haltFlattened) {
+            let size = this.readPositionSize();
+            if (size === null || size === 0) {
+                return;
+            }
+            this._haltFlattened = true;
+            let ab = this.activeBracket;
+            let uid = ab ? ab.uid : 'halt-' + this.host.clock.now();
+            this.alert(`Halt with flattenOnHalt: closing position ${size} at market (bracket ${uid}).`);
+            if (!ab) {
+                this.activeBracket = {uid: uid, direction: size > 0 ? 'buy' : 'sell', tradeSize: Math.abs(size),
+                    state: 'unprotected', idleSince: null};
+                this._bracketSeq++;
+            }
+            await this.serializeForUid(uid, () => this.flattenBracket(uid));
+        }
     }
 
     /** The host's parameters object (one object, shared). */
@@ -98,21 +286,189 @@ class TradeManager {
         this.log(`Total Open Orders: ${totalOrders}`);
     }
 
-    queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli) {
+    /**
+     * Add a bracket to the queue. Under the spec rules (issue #193) a zone pair has at most one bracket in the queue
+     * or on the exchange: a decision for a pair whose bracket is on the exchange is not queued (a resting limit is
+     * set-and-forget), and a newer decision replaces the pair's queued bracket. A pair that traded before may trade
+     * again: the decision was scored with the freshness of now, which counts the earlier trade's visit. Under
+     * `exitRules: 'legacy'` a finished uid is refused (#121) and every uid is queued on its own, as before.
+     * @param {Object} bracketOrder
+     * @param {number} targetZoneTimeStampMilli
+     * @param {number} entryZoneTimeStampMilli
+     * @param {{timeframe: *, zoneKey: number, visits: number}} [scored] - the entry zone the score was built on and
+     *        its visits then, for the re-score while the bracket waits or rests (spec rules)
+     * @returns {string|null} the uid when this call put a bracket in the queue, else null
+     */
+    queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, scored) {
 
         //TODO: Make these go into and pull from a database
 
         let uid = this.host.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+        if (this.params.exitRules === 'legacy') {
+            return this.legacyQueueOrder(uid, bracketOrder);
+        }
 
+        let pair = tradePlan.getZonePairKey(uid);
+        if (pair !== null && this.zonePairOnExchange(pair)) {
+            this.zonePairCounts.pairBusySkipped++;
+            this.log(`Order UID: ${uid} | Not queued: zone pair ${pair} has a bracket on the exchange`);
+            return null;
+        }
+        uid = this.unusedLabel(uid);
+        if (uid === null) {
+            return null;
+        }
+
+        // Risk limits (T24): no new bracket is queued during a pause or a halt
+        let risk = this.host.riskLimits;
+        let trip = risk ? risk.activeTrip() : 'no risk limits configured';
+        if (trip) {
+            this.logRiskRefusal(uid, trip);
+            return null;
+        }
+
+        if (this.ordersQueue.has(uid)) {
+            // The same bracket, prices included, is already queued: it keeps its place and its score
+            return null;
+        }
+        let queued = pair === null ? undefined : [...this.ordersQueue.keys()]
+            .find((other) => tradePlan.getZonePairKey(other) === pair);
+        if (queued !== undefined) {
+            this.zonePairCounts.queuedReplaced++;
+            this.log(`Order UID: ${queued} | Replaced in the queue by ${uid} (same zone pair, newer decision)`);
+            this.ordersQueue.delete(queued);
+            this._scored.delete(queued);
+        }
+        this.ordersQueue.set(uid, bracketOrder);
+        if (scored && bracketOrder.oddsEnhancer) {
+            this._scored.set(uid, Object.assign({enhancers: Object.assign({}, bracketOrder.oddsEnhancer)}, scored));
+        }
+        return uid;
+    }
+
+    /** LEGACY (`exitRules: 'legacy'`, backtest only): the queue before issue #193, keyed by the uid alone. */
+    legacyQueueOrder(uid, bracketOrder) {
         if (this.refuseRepeat(uid)) {
-            return;
+            return null;
+        }
+
+        // Risk limits (T24): no new bracket is queued during a pause or a halt
+        let risk = this.host.riskLimits;
+        let trip = risk ? risk.activeTrip() : 'no risk limits configured';
+        if (trip) {
+            this.logRiskRefusal(uid, trip);
+            return null;
         }
 
         // see if order already queued
         if (!this.ordersQueue.has(uid)) {
             this.ordersQueue.set(uid, bracketOrder);
-        } else {
-            //this.log(`Bracket Order (${uid}) Already Queue'd`);
+            return uid;
+        }
+        return null;
+    }
+
+    /**
+     * Spec rules (issue #193): true when a bracket of the zone pair is on the exchange or held by this process: the
+     * active bracket (placing, resting, armed, closing or being cleaned up) or any open order of the last fetch.
+     * @param {string} pair - `tradePlan.getZonePairKey`
+     * @returns {boolean}
+     */
+    zonePairOnExchange(pair) {
+        if (this.activeBracket && tradePlan.getZonePairKey(this.activeBracket.uid) === pair) {
+            return true;
+        }
+        for (const uid of (this.orders || new Map()).keys()) {
+            if (tradePlan.getZonePairKey(uid) === pair) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Spec rules (issue #193): the label for a new bracket. A finished uid is never sent again as the same order
+     * (#121): when the uid of a new decision equals a finished one, prices included, the new trade gets a repeat
+     * marker (`tradePlan.getRepeatUid`). Null when that label would be longer than the exchange allows.
+     * @param {string} uid
+     * @returns {string|null}
+     */
+    unusedLabel(uid) {
+        let label = uid;
+        for (let n = 2; this._finishedUids.has(label); n++) {
+            label = tradePlan.getRepeatUid(uid, n);
+        }
+        if (label !== uid && label.length + this.params.uidSuffixReserve > this.params.uidMaxLength) {
+            this.log(`Order UID: ${uid} | Not queued: the repeat label ${label} is longer than` +
+                ` ${this.params.uidMaxLength - this.params.uidSuffixReserve} characters`);
+            return null;
+        }
+        return label;
+    }
+
+    /**
+     * Spec rules (issue #193): the bracket's odds-enhancer score with the freshness of now. The score was built when
+     * the bracket was queued (kept in `_scored`); strength and time are fixed on the zone when it is detected, and the
+     * profit zone by the bracket's own entry, stop and target, so only the freshness is read again. With `resting` (an
+     * entry on the exchange) a visit in progress that started after the bracket was queued is left out: the visit
+     * that fills a limit entry is the retracement being traded (spec section 5).
+     * @param {string} uid
+     * @param {boolean} resting
+     * @returns {{score: number, visits: number}|null} null when there is nothing to re-score (no record, or not
+     *          the spec freshness and scoring)
+     */
+    rescore(uid, resting) {
+        let scored = this._scored.get(uid);
+        if (!scored || this.params.freshnessRules !== 'spec' || this.params.scoringRules !== 'spec') {
+            return null;
+        }
+        let now = typeof this.host.getZoneFreshness === 'function' ?
+            this.host.getZoneFreshness(scored.timeframe, scored.zoneKey) : null;
+        if (now === null) {
+            // The engine no longer holds the zone (it was invalidated, spec section 5.1): it is never traded
+            return {score: -Infinity, visits: NaN};
+        }
+        let visits = now.visits;
+        if (resting && now.inVisit && visits > scored.visits) {
+            visits--;
+        }
+        let enhancers = scored.enhancers;
+        let score = oddsEnhancers.getTotalScore(enhancers) - enhancers.freshness + freshness.scoreVisits(visits,
+            this.params);
+        return {score: score, visits: visits};
+    }
+
+    /**
+     * Spec rules (issue #193): why a limit bracket's score no longer holds, or null while it does. It holds while
+     * the score with the freshness of now still takes a limit entry (`oddsEnhancers.decide`).
+     * @param {string} uid
+     * @param {boolean} resting
+     * @returns {string|null}
+     */
+    staleScoreReason(uid, resting) {
+        let now = this.rescore(uid, resting);
+        if (now === null) {
+            return null;
+        }
+        let decision = oddsEnhancers.decide(now.score, this.params);
+        if (decision.accepted && decision.entryMode === 'limit') {
+            return null;
+        }
+        return Number.isFinite(now.visits) ?
+            `score ${now.score} with ${now.visits} visits to the entry zone no longer takes a limit entry` :
+            'the entry zone is no longer held';
+    }
+
+    /**
+     * Forget the score records of brackets that are neither queued nor on the exchange, so the map stays as small as
+     * the queue.
+     */
+    pruneScored() {
+        for (const uid of this._scored.keys()) {
+            if (!this.ordersQueue.has(uid) && !(this.orders && this.orders.has(uid)) &&
+                !(this.activeBracket && this.activeBracket.uid === uid)) {
+                this._scored.delete(uid);
+            }
         }
     }
 
@@ -121,9 +477,9 @@ class TradeManager {
     }
 
     /**
-     * Interim rule (issue #121): a bracket uid this process has finished is not queued or placed again.
-     * Removes the uid from the queue (it may have been queued again while its bracket was still open) and prints
-     * one line per uid the first time a repeat is refused.
+     * Issue #121: a bracket uid this process has finished is not placed again (and, under `exitRules: 'legacy'`, not
+     * queued again). Removes the uid from the queue (it may have been queued again while its bracket was still open)
+     * and prints one line per uid the first time a repeat is refused.
      * @param uid
      * @returns {boolean} true when the uid is finished and the repeat was refused
      */
@@ -135,7 +491,8 @@ class TradeManager {
         if (!this._repeatRefusalLogged.has(uid)) {
             this._repeatRefusalLogged.add(uid);
             console.warn(`[TradingLogic.js] Bracket UID: ${uid} | Finished earlier in this process. ` +
-                `Repeat signal refused (one trade per zone pair per process).`);
+                (this.params.exitRules === 'legacy' ? `Repeat signal refused (one trade per zone pair per process).` :
+                    `Repeat signal refused (a finished order label is never sent again).`));
         }
         return true;
     }
@@ -144,24 +501,67 @@ class TradeManager {
         //TODO: Make these pull from a database
 
         this.log(`Queued Bracket Orders: ${this.ordersQueue.size}`);
+        if (this.ordersQueue.size > 0) {
+            // Risk limits (T24): a fresh equity before any entry is weighed
+            await this.refreshRiskEquity();
+        }
 
         for (let [uid, bracketOrder] of this.ordersQueue) {
             if (this.refuseRepeat(uid)) {
                 continue;
             }
+            if (this.isMarketEntry(bracketOrder)) {
+                // A confirmation entry (T23) is a market order and single-shot: it goes out on this pass only if the
+                // instrument is free, the confirming bar is still the latest (or the one before the bar now
+                // closing), and price is still near the planned entry, clear of the stop and short of the
+                // missed-entry line. Placed or not, it leaves the queue: it is never sent later at a worse price.
+                let reason = this.marketEntryRefusal(bracketOrder, this.host.getCurrentPrice(this.host.LTF));
+                if (reason === null) {
+                    await this.placeBracketOrder(uid, bracketOrder);
+                } else {
+                    this.log(`Order UID: ${uid} | Confirmation signal expired (${reason}). Not placed.`);
+                }
+                this.ordersQueue.delete(uid);
+                continue;
+            }
+            let legacyEntries = this.params.exitRules === 'legacy';
+            let currentPrice = this.host.getCurrentPrice(this.host.LTF);
+            // Spec rule (issue #179, spec section 10): a limit entry goes before price reaches the proximal line. Once
+            // price is at the entry or past it toward the stop, the limit entry is missed: nothing is sent and the
+            // bracket leaves the queue, whether or not the instrument is free. Kept queued, it would be placed after
+            // this visit with the freshness score it was queued with. It is not a finished trade: a later signal for
+            // the same zones, scored again, may be queued.
+            if (!legacyEntries && exits.isLimitEntryMissed(bracketOrder.direction, bracketOrder.entry.price,
+                currentPrice)) {
+                this.log(`Order UID: ${uid} | Limit entry missed: price ${currentPrice}` +
+                    ` is at or past the entry ${bracketOrder.entry.price}. Not placed, removed from the queue.`);
+                this.ordersQueue.delete(uid);
+                continue;
+            }
+            // Spec rule (issue #193, spec section 5): the score must still hold when the entry would be placed. A
+            // bracket whose entry zone was visited or traded since it was queued, so that the score with the
+            // freshness of now no longer takes a limit entry, leaves the queue, whether or not the instrument is free.
+            let stale = legacyEntries ? null : this.staleScoreReason(uid, false);
+            if (stale !== null) {
+                this.zonePairCounts.staleQueuedDropped++;
+                this.log(`Order UID: ${uid} | Stale score: ${stale}. Not placed, removed from the queue.`);
+                this.ordersQueue.delete(uid);
+                continue;
+            }
             // One bracket per instrument: wait until the current bracket is finished and the position is flat
             if (!this.canOpenNewBracket()) {
                 this.log(`Bracket already active or position open. Queued orders wait.`);
-                break;
+                continue;
             }
-            let currentPrice = this.host.getCurrentPrice(this.host.LTF);
             let reward = this.host.getBOReward(bracketOrder);
             let priceDelta = Math.abs(bracketOrder.entry.price - currentPrice);
             let orderReady = false;
 
-            //TODO: Determine if the potential profit is not wiped out by the fees and if so remove the queued order
+            // A minimum stop distance or fee filter is not a rule of the spec: the cost-aware variant is issue #180
 
-            // If price is between stop and entry than change entry to "stop_market type" and place order
+            // LEGACY (exitRules 'legacy', backtest comparison only): if price is between stop and entry, change the
+            // entry to a stop-market order and place it. Under the spec rules this branch is never taken: a price
+            // between stop and entry is at or past the entry, and that bracket left the queue above (#179)
             if (tlUtils.btw(currentPrice, bracketOrder.stop.price, bracketOrder.entry.price, false)) {
                 this.log(`Order ${bracketOrder.entry.orderType}| UID: ${uid} | Entry Changed to Stop Market Entry` +
                     ` | Current Price: ${currentPrice}`);
@@ -194,6 +594,74 @@ class TradeManager {
                 this.log(`Order UID: ${uid} | Not ready to be placed`);
             }
         }
+        this.pruneScored();
+    }
+
+    /**
+     * True when the bracket's entry is a market order (a confirmation entry, T23).
+     * @param {Object} bracketOrder
+     * @returns {boolean}
+     */
+    isMarketEntry(bracketOrder) {
+        let types = this.broker.getOrderTypes();
+        let type = bracketOrder.entry.orderType;
+        return !!type && (type === types.buymarket || type === types.sellmarket);
+    }
+
+    /**
+     * A market entry may go out while price is on the right side of the stop by at least `minStopDistanceTicks` (so
+     * the stop can be placed after the fill) and has not passed the missed-entry line toward the target.
+     * @param {Object} bracketOrder
+     * @param {number} price
+     * @returns {boolean}
+     */
+    marketEntryStillValid(bracketOrder, price) {
+        let buy = bracketOrder.direction === 'buy';
+        let minGap = this.params.minStopDistanceTicks * this.tickSize();
+        let gap = buy ? price - bracketOrder.stop.price : bracketOrder.stop.price - price;
+        if (!(gap > 0) || gap < minGap) {
+            return false;
+        }
+        // The fill must stay near the planned entry: the size, stop and target were set from it
+        let risk = Math.abs(bracketOrder.entry.price - bracketOrder.stop.price);
+        let worse = buy ? price - bracketOrder.entry.price : bracketOrder.entry.price - price;
+        if (worse > this.params.confirmationMaxSlipR * risk + 1e-9) {
+            return false;
+        }
+        return !exits.isMissedEntry(bracketOrder.direction, bracketOrder.entry.price, bracketOrder.target.price,
+            price, this.params);
+    }
+
+    /**
+     * Why a queued market (confirmation) entry may not be sent now, or null when it may: the instrument is busy,
+     * the signal is stale (a closed LTF bar later than the one after the confirming bar exists), or the price
+     * checks of `marketEntryStillValid` fail.
+     * @param {Object} bracketOrder
+     * @param {number} price
+     * @returns {string|null}
+     */
+    marketEntryRefusal(bracketOrder, price) {
+        if (!this.canOpenNewBracket()) {
+            return 'another bracket is active or a position is open';
+        }
+        if (isFinite(bracketOrder.confirmedBarTime) && typeof this.host.getClosedBars === 'function') {
+            let closed = this.host.getClosedBars(this.host.LTF);
+            let latest = closed.length ? closed[closed.length - 1].time : -Infinity;
+            let length = tlUtils.getTimeFrameInMinutes(this.host.LTF) * 60 * 1000;
+            if (latest > bracketOrder.confirmedBarTime + length) {
+                return 'a later bar has closed';
+            }
+        }
+        if (!this.marketEntryStillValid(bracketOrder, price)) {
+            return `price ${price} is too close to the stop, too far from the entry or past the missed-entry line`;
+        }
+        return null;
+    }
+
+    /** Tick size from the host, else the `minTickSize` parameter. */
+    tickSize() {
+        let tick = typeof this.host.getTickSize === 'function' ? this.host.getTickSize() : NaN;
+        return tick > 0 ? tick : this.params.minTickSize;
     }
 
     async placeBracketOrder(uid, bracketOrder) {
@@ -218,6 +686,15 @@ class TradeManager {
             return false;
         }
 
+        // Risk limits (T24): the choke point. Every entry (queued limit or stop entry, confirmation market entry, a
+        // direct call) passes here before the instrument is reserved and the order goes out.
+        let refusal = this.entryRiskRefusal(sized.riskFraction);
+        if (refusal) {
+            this.logRiskRefusal(uid, refusal);
+            return false;
+        }
+        this._riskRefusalLogged = null;
+
         this.log(`Placing Order. R:R (${Number(rewardRisk).toFixed(2)})| OE: ${oeScore} | UID: ${uid}` +
             ` | Order Size: ${bracketOrder.tradeSize}`);
 
@@ -230,6 +707,8 @@ class TradeManager {
             state: 'placing',
             idleSince: null
         };
+        this._openRisk.set(uid, Number.isFinite(sized.riskFraction) && sized.riskFraction >= 0 ?
+            sized.riskFraction : this.defaultRiskShare());
 
         // Only the entry is placed now. The stop and target are placed (reduce_only) after the entry fills.
         try {
@@ -254,6 +733,18 @@ class TradeManager {
     }
 
     getOrderPromise(order, uid, index, orderSizeUSD, reduceOnly = false) {
+        // Risk limits (T24): the only call to broker.placeOrder in the engine. An order that can open a position
+        // (not reduce_only) is refused here too while a pause or halt is in force, so no path that skips
+        // placeBracketOrder's check can send one. Protective (reduce_only) orders always go out.
+        if (!reduceOnly) {
+            let risk = this.host.riskLimits;
+            this.observeRiskEquity();
+            let blocked = risk ? risk.blockReason() : 'no risk limits configured';
+            if (blocked) {
+                this.logRiskRefusal(uid, blocked);
+                return Promise.reject(`Order ${uid}|${index} | Refused by the risk limits: ${blocked}`);
+            }
+        }
         return new Promise(async (resolve, reject) => {
             await this.broker.placeOrder(this.host.getInstrumentByTimeFrame(this.host.LTF), order.orderType,
                 orderSizeUSD,
@@ -341,11 +832,31 @@ class TradeManager {
             this._bracketSeq++;
         }
         this._armedAmounts.delete(uid);
+        this._openRisk.delete(uid);
+        this.recordTradeResult(uid);
     }
 
     /**
-     * Remember that a bracket is finished, so a late or replayed update for it never re-arms legs and its
-     * signal is never queued again (interim rule, issue #121).
+     * Risk limits (T24): a bracket whose legs were armed is finished; its result (the equity change since its
+     * legs were armed, fees included) feeds the loss streak. Unknown equity records nothing.
+     * @param uid
+     */
+    recordTradeResult(uid) {
+        if (!this._tradeEquity.has(uid)) {
+            return;
+        }
+        let start = this._tradeEquity.get(uid);
+        this._tradeEquity.delete(uid);
+        let risk = this.host.riskLimits;
+        this.observeRiskEquity();
+        if (Number.isFinite(risk.equity) && Number.isFinite(start)) {
+            risk.recordTradeResult(risk.equity - start);
+        }
+    }
+
+    /**
+     * Remember that a bracket is finished, so a late or replayed update for it never re-arms legs and its label is
+     * never sent again (issue #121; under `exitRules: 'legacy'` its signal is never queued again either).
      *
      * The set is bounded: it keeps the params.finishedUidsLimit most recently finished uids and forgets the
      * oldest one past the limit, printing one line. A forgotten uid may be traded again. The set is not pruned
@@ -353,6 +864,8 @@ class TradeManager {
      * @param uid
      */
     markBracketFinished(uid) {
+        this._bestPrice.delete(uid);
+        this._filledAt.delete(uid);
         this._finishedUids.delete(uid);
         this._finishedUids.add(uid);
         while (this._finishedUids.size > this.params.finishedUidsLimit) {
@@ -522,6 +1035,14 @@ class TradeManager {
         }
 
         this._armedAmounts.set(uid, filledAmount);
+        if (!this._filledAt.has(uid)) {
+            this._filledAt.set(uid, this.host.clock.now());
+        }
+        if (!this._tradeEquity.has(uid) && this.host.riskLimits) {
+            // Equity before this trade's result: the start of its loss-streak entry
+            this.observeRiskEquity();
+            this._tradeEquity.set(uid, this.host.riskLimits.equity);
+        }
         this._bracketSeq++;
         if (this.activeBracket && this.activeBracket.uid === uid) {
             this.activeBracket.state = 'armed';
@@ -575,6 +1096,9 @@ class TradeManager {
             this.log(`Bracket UID: ${uid} | Close position threw`, error);
             closed = false;
         }
+        if (this.host.riskLimits) {
+            this.host.riskLimits.recordCloseResult(closed !== false, `market close of bracket ${uid}`, 'close');
+        }
         await this.refreshPosition();
         let size = this.readPositionSize();
         if (cancelled && closed !== false && size === 0) {
@@ -601,6 +1125,12 @@ class TradeManager {
      * @returns {Promise<void>}
      */
     async retryUnprotected(ab) {
+        if (this.host.riskLimits && !this.host.riskLimits.closeRetryAllowed()) {
+            // Risk limits (T24): after a failed close or cancel the next try waits (backoff), so a failing exchange
+            // is not retried on every poll. The instrument stays held.
+            this.log(`UID ${ab.uid} | ${ab.state}: retry waits (backoff after failed closes or cancels)`);
+            return;
+        }
         let size = this.readPositionSize();
         if (size === null) {
             await this.refreshPosition();
@@ -788,6 +1318,10 @@ class TradeManager {
             await this.retryUnprotected(ab);
             return;
         }
+        if (ab.state === 'closing') {
+            await this.settleTimeStop(ab);
+            return;
+        }
         if (seqAtFetch !== this._bracketSeq) {
             // The bracket changed after the open orders were fetched. The snapshot is stale; wait for the next poll.
             return;
@@ -916,6 +1450,14 @@ class TradeManager {
             await this.refreshPosition();
         }
 
+        // Risk limits (T24): a pause or halt empties the queue and cancels resting entries before anything else
+        await this.refreshRiskEquity();
+        this.observeRiskEquity();
+        await this.enforceRiskLimits()
+            .catch((error) => {
+                this.log(`Error Enforcing Risk Limits While Handling Open Orders`, error);
+            });
+
         await this.reconcileActiveBracket(this.orders, bracketSeq)
             .catch((error) => {
                 this.log(`Error Reconciling Active Bracket While Handling Open Orders`, error);
@@ -939,6 +1481,12 @@ class TradeManager {
                 .catch((error) => {
                     this.log(`Error Handling Missed Entries While Handling Open Orders`, error);
                 });
+            if (this.params.exitRules !== 'legacy') {
+                await this.cancelStaleRestingEntries(this.orders)
+                    .catch((error) => {
+                        this.log(`Error Cancelling Stale Entries While Handling Open Orders`, error);
+                    });
+            }
             await this.updateTrailStops(this.orders)
                 .catch((error) => {
                     this.log(`Error Updating Trail Stops While Handling Open Orders`, error);
@@ -948,7 +1496,91 @@ class TradeManager {
 
     }
 
+    /**
+     * Cancel open entries that price ran away from: `legacyHandleMissedEntries` under `exitRules: 'legacy'`,
+     * `specHandleMissedEntries` otherwise.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
     async handleMissedEntries(bracketOrderMap) {
+        if (this.params.exitRules === 'legacy') {
+            return await this.legacyHandleMissedEntries(bracketOrderMap);
+        }
+        return await this.specHandleMissedEntries(bracketOrderMap);
+    }
+
+    /**
+     * Spec rule (item 25, T23): an open entry is cancelled once price has moved more than `missedEntryFraction` of
+     * the reward from the entry toward the target. A move toward the stop is not a missed entry. Only the entry is
+     * cancelled: legs that exist protect a partial fill and stay.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
+    async specHandleMissedEntries(bracketOrderMap) {
+        let currentPrice = this.host.getCurrentPrice(this.host.LTF);
+        for (const uid of bracketOrderMap.keys()) {
+            if (!bracketOrderMap.get(uid).has('entry')) {
+                continue;
+            }
+            let labelInfo = this.host.getBracketOrderLabelAsArray(uid + '|entry');
+            let entryPrice = parseFloat(labelInfo.entryPrice);
+            let stopPrice = parseFloat(labelInfo.stopPrice);
+            let targetPrice = parseFloat(labelInfo.targetPrice);
+            if (!isFinite(entryPrice) || !isFinite(targetPrice) || !isFinite(stopPrice) || entryPrice === stopPrice) {
+                continue;
+            }
+            let direction = stopPrice < entryPrice ? 'buy' : 'sell';
+            if (exits.isMissedEntry(direction, entryPrice, targetPrice, currentPrice, this.params)) {
+                if (this.host.riskLimits && !this.host.riskLimits.closeRetryAllowed()) {
+                    // Risk limits (T24): a failed cancel is retried after a backoff, not on every poll
+                    continue;
+                }
+                this.log(`Bracket UID: ${uid} | Price ${currentPrice} is past ${this.params.missedEntryFraction}` +
+                    ` of the way to the target without filling the entry. Cancelling the entry.`);
+                await this.closeBracket(false, false, uid + '|entry');
+            }
+        }
+    }
+
+    /**
+     * Spec rule (issue #193, spec section 5): the score of a limit entry must still hold while it rests. An entry with
+     * no fill yet whose zone was visited after the bracket was queued, by a visit that ended without filling it, so
+     * that the score no longer takes a limit entry, is cancelled. A visit in progress is not counted: it may be the
+     * one that fills the entry. Only the entry is cancelled; an entry with legs (a partial fill) is a trade in
+     * progress and is left alone. The cancel's own order update finishes the bracket and frees the instrument, as for
+     * a missed entry; nothing is placed in its place.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
+    async cancelStaleRestingEntries(bracketOrderMap) {
+        for (const uid of bracketOrderMap.keys()) {
+            let legs = bracketOrderMap.get(uid);
+            if (!legs.has('entry') || legs.has('stop') || legs.has('target') || this._arming.has(uid) ||
+                this._armedAmounts.get(uid) > 0) {
+                continue;
+            }
+            let stale = this.staleScoreReason(uid, true);
+            if (stale === null) {
+                continue;
+            }
+            if (this.host.riskLimits && !this.host.riskLimits.closeRetryAllowed()) {
+                // Risk limits (T24): a failed cancel is retried after a backoff, not on every poll
+                continue;
+            }
+            this.log(`Bracket UID: ${uid} | Stale score: ${stale}. Cancelling the resting entry.`);
+            if (await this.closeBracket(false, false, uid + '|entry')) {
+                this.zonePairCounts.staleEntriesCancelled++;
+            }
+        }
+    }
+
+    /**
+     * LEGACY (backtest comparison only): the missed-entry rule before T23. Cancels the entry once price is more than
+     * `missedEntryCancelFraction` of the reward away from the entry, in either direction.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
+    async legacyHandleMissedEntries(bracketOrderMap) {
         this.log(`Handling Missed Entries`);
         let currentPrice = this.host.getCurrentPrice(this.host.LTF);
         for (const uid of bracketOrderMap.keys()) {
@@ -1045,6 +1677,9 @@ class TradeManager {
                 allClosed = false;
                 this.log(`Error Closing Bracket Order. | Error: ${e.message}`)
             });
+        if (promises.length > 0 && this.host.riskLimits) {
+            this.host.riskLimits.recordCloseResult(allClosed, `cancel ${bracketOrdersClosing.join(', ')}`, 'cancel');
+        }
         return allClosed;
     }
 
@@ -1065,7 +1700,263 @@ class TradeManager {
         });
     }
 
+    /**
+     * Move the stops of filled brackets: `legacyUpdateTrailStops` under `exitRules: 'legacy'`, `specUpdateStops`
+     * otherwise.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
     async updateTrailStops(bracketOrderMap) {
+        if (this.params.exitRules === 'legacy') {
+            return await this.legacyUpdateTrailStops(bracketOrderMap);
+        }
+        return await this.specUpdateStops(bracketOrderMap);
+    }
+
+    /**
+     * Spec stop moves (T23, spec sections 11.2 to 11.4) for each bracket whose entry is filled (stop and target
+     * resting, no entry left): breakeven at the plan's level and, with `trailMode: 'technical'`, the technical
+     * trail, or with `trailMode: 'structure'` the structure trail (V08a). A stop only moves toward profit, never to
+     * or past the current price, and never closer to it than `minStopDistanceTicks` (exits.nextStop). R is the
+     * label's risk (the stop the trade was planned with).
+     * An edit that fails leaves the old stop resting, which still protects the position; the next poll retries.
+     * With `timeStopBars` above 0 (V08a), a bracket whose stop and target rest (an entry remainder may still rest)
+     * is first checked for its time stop (closeAtTimeStop); a due time stop replaces the stop move.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
+    async specUpdateStops(bracketOrderMap) {
+        let currentPrice = this.host.getCurrentPrice(this.host.LTF);
+        let tick = this.tickSize();
+        let timeStopBars = exits.timeStopBars(this.params);
+        for (const uid of bracketOrderMap.keys()) {
+            let legs = bracketOrderMap.get(uid);
+            // The time stop (V08a) comes first: a due time stop closes the trade, and no stop is moved for it
+            if (timeStopBars > 0 && legs.has('stop') && legs.has('target') && !this._finishedUids.has(uid) &&
+                !this._arming.has(uid) && this.timeStopDue(uid, timeStopBars)) {
+                await this.serializeForUid(uid, () => this.closeAtTimeStop(uid));
+                continue;
+            }
+            // Not while legs are being placed or resized for this uid (the edit would hit an order being replaced),
+            // and never for a finished bracket
+            if (!legs.has('stop') || !legs.has('target') || legs.has('entry') || this._finishedUids.has(uid) ||
+                this._arming.has(uid)) {
+                continue;
+            }
+            let label = this.host.getBracketOrderLabelAsArray(uid + '|entry');
+            let entry = parseFloat(label.entryPrice);
+            let initialStop = parseFloat(label.stopPrice);
+            let stopOrder = legs.get('stop');
+            let currentStop = parseFloat(stopOrder['stop_price']);
+            if (!isFinite(entry) || !isFinite(initialStop) || !isFinite(currentStop) || entry === initialStop) {
+                continue;
+            }
+            let direction = initialStop < entry ? 'buy' : 'sell';
+            let best = exits.favourable(direction, this._bestPrice.get(uid), currentPrice);
+            this._bestPrice.set(uid, best);
+            // The trail counts only zone violations after the fill. A bracket first seen with its legs resting (a
+            // restart) counts from now: an earlier violation is not known to have happened after the fill.
+            if (!this._filledAt.has(uid)) {
+                this._filledAt.set(uid, this.host.clock.now());
+            }
+            let trailStop = null;
+            let trailReason = 'technical trail';
+            if (this.params.trailMode === 'technical') {
+                trailStop = this.technicalTrailStop(direction, this._filledAt.get(uid), currentPrice, tick);
+            } else if (this.params.trailMode === 'structure') {
+                trailStop = this.structureTrailStop(direction, this._filledAt.get(uid), tick);
+                trailReason = 'structure trail';
+            }
+            let next = exits.nextStop({
+                direction: direction, entry: entry, initialStop: initialStop, currentStop: currentStop,
+                price: currentPrice, best: best, trailStop: trailStop, trailReason: trailReason
+            }, this.params, tick);
+            if (next === null) {
+                continue;
+            }
+            this.log(`Bracket UID: ${uid} | Moving stop ${currentStop} -> ${next.stop} (${next.reason})`);
+            try {
+                await this.broker.editStopOrder(stopOrder['order_id'], stopOrder['amount'], next.stop);
+            } catch (error) {
+                this.log(`Bracket UID: ${uid} | Stop edit failed; the old stop stays and the next poll retries`,
+                    error);
+            }
+        }
+    }
+
+    /**
+     * The technical trail's stop for a filled trade (exits.technicalTrailStop), or null. Reads the LTF zone list
+     * only through the host's `getZoneMapFor`, `zones.getZoneProperties` and, when the zone detection keeps them,
+     * `getInvalidatedZones` (a violated zone may already be gone from the map).
+     * @param {'buy'|'sell'} direction
+     * @param {number} sinceTime - the fill time (`_filledAt`)
+     * @param {number} price
+     * @param {number} tick
+     * @returns {number|null}
+     */
+    technicalTrailStop(direction, sinceTime, price, tick) {
+        if (typeof this.host.getZoneMapFor !== 'function' || typeof this.host.getClosedBars !== 'function') {
+            return null;
+        }
+        let map = this.host.getZoneMapFor(this.host.LTF);
+        if (!map) {
+            return null;
+        }
+        let buy = direction === 'buy';
+        let opposing = [];
+        for (const zone of [...map.supply.values(), ...map.demand.values()]) {
+            let props = zones.getZoneProperties(zone, price);
+            if (buy ? props.isSupply : props.isDemand) {
+                opposing.push({endTime: zone[zone.length - 1].time, distal: props.distal});
+            }
+        }
+        if (typeof this.host.getInvalidatedZones === 'function') {
+            // Records of removed zones: {zoneTime, zoneType, distal, ...}. A violated opposing zone is one of them
+            for (const record of (this.host.getInvalidatedZones(this.host.LTF) || [])) {
+                if (record && record.zoneType === (buy ? 'supply' : 'demand') && isFinite(record.distal) &&
+                    isFinite(record.zoneTime)) {
+                    opposing.push({endTime: record.zoneTime, distal: record.distal,
+                        brokenAt: isFinite(record.invalidatedAt) ? record.invalidatedAt : undefined});
+                }
+            }
+        }
+        let candidates = [];
+        for (const zone of (buy ? map.freshdemand : map.freshsupply).values()) {
+            let props = zones.getZoneProperties(zone, price);
+            if (buy ? (props.isDemand && props.distal < price) : (props.isSupply && props.distal > price)) {
+                candidates.push({firstTime: zone[0].time, distal: props.distal});
+            }
+        }
+        let bars = this.host.getClosedBars(this.host.LTF);
+        let atr = candles.getAtr(bars, this.params.atrPeriod, this.params.atrSmoothing);
+        return exits.technicalTrailStop({
+            direction: direction, sinceTime: isFinite(sinceTime) ? sinceTime : 0, opposing: opposing,
+            candidates: candidates, bars: bars
+        }, this.params, tick, atr);
+    }
+
+    /**
+     * The structure trail's stop for a filled trade (exits.structureTrailStop, V08a), or null. Reads only the
+     * host's closed LTF bars (`getClosedBars`), so a bar still forming never counts.
+     * @param {'buy'|'sell'} direction
+     * @param {number} sinceTime - the fill time (`_filledAt`)
+     * @param {number} tick
+     * @returns {number|null}
+     */
+    structureTrailStop(direction, sinceTime, tick) {
+        if (typeof this.host.getClosedBars !== 'function' || !isFinite(sinceTime)) {
+            return null;
+        }
+        let bars = this.host.getClosedBars(this.host.LTF);
+        let atr = candles.getAtr(bars, this.params.atrPeriod, this.params.atrSmoothing);
+        return exits.structureTrailStop({direction: direction, sinceTime: sinceTime, bars: bars}, this.params, tick,
+            atr);
+    }
+
+    /**
+     * Is the bracket's time stop due (exits.timeStopDue on the host's closed LTF bars)? The count starts at the fill
+     * (`_filledAt`). A bracket first seen with its legs resting (a restart) counts from that poll, so after a
+     * restart the time stop comes late, never early. Without closed bars from the host it is never due.
+     * @param uid
+     * @param {number} n - timeStopBars
+     * @returns {boolean}
+     */
+    timeStopDue(uid, n) {
+        if (!this._filledAt.has(uid)) {
+            this._filledAt.set(uid, this.host.clock.now());
+        }
+        if (typeof this.host.getClosedBars !== 'function') {
+            return false;
+        }
+        return exits.timeStopDue(this._filledAt.get(uid), this.host.getClosedBars(this.host.LTF), n);
+    }
+
+    /**
+     * The time stop (V08a): close the active bracket's position with a reduce_only market order labelled
+     * `<uid>|tstop`, the exit the trade log reports as `time_stop`. It can only reduce the position, never open,
+     * add to or reverse it.
+     *
+     * - Nothing is sent when the position is flat or unknown, or not the active bracket's (the reconcile handles it).
+     * - A rejected close changes nothing: the stop and target keep resting and the next poll tries again.
+     * - An accepted close finishes the bracket (no stop moves, no re-arming, its signal never traded again) and
+     *   cancels an entry remainder. When the position then reads flat, the stop and target are cancelled and the
+     *   instrument is freed. Otherwise (a replay fills the close at the next bar's open; live, a partial fill) the
+     *   bracket waits in state 'closing' with its reduce_only stop and target still resting, so what is left stays
+     *   protected; settleTimeStop finishes it.
+     * @param uid
+     * @returns {Promise<boolean>} true when the position is flat and the bracket released
+     */
+    async closeAtTimeStop(uid) {
+        let ab = this.activeBracket;
+        let size = this.readPositionSize();
+        if (this._finishedUids.has(uid) || !ab || ab.uid !== uid || ab.state !== 'armed' || !size) {
+            return false;
+        }
+        let direction = (ab.direction + '').toLowerCase();
+        if ((size > 0) !== (direction.indexOf('buy') !== -1)) {
+            // Open against the bracket: not this bracket's position to close
+            return false;
+        }
+        let types = this.broker.getOrderTypes();
+        let close = {orderType: size > 0 ? types.sellmarket : types.buymarket,
+            price: this.host.getCurrentPrice(this.host.LTF)};
+        this.log(`Bracket UID: ${uid} | Time stop: ${exits.timeStopBars(this.params)} closed bars since the fill.` +
+            ` Closing ${Math.abs(size)} at market (reduce_only).`);
+        let amount = Math.abs(size);
+        try {
+            await this.getOrderPromise(close, uid, 'tstop', amount, true);
+        } catch (error) {
+            this.log(`Bracket UID: ${uid} | Time-stop close rejected; the stop and target stay and the next poll` +
+                ` retries`, error);
+            return false;
+        }
+        this.markBracketFinished(uid);
+        let entryCancelled = await this.closeBracket(false, false, uid + '|entry');
+        await this.refreshPosition();
+        if (entryCancelled && this.readPositionSize() === 0) {
+            let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', false);
+            this._armedAmounts.delete(uid);
+            this.releaseOrHold(uid, cancelled);
+            return cancelled;
+        }
+        ab.state = 'closing';
+        ab.idleSince = this.host.clock.now();
+        this._bracketSeq++;
+        return false;
+    }
+
+    /**
+     * Polling step for a bracket in state 'closing' (a time-stop close was sent). Flat: cancel what is left of the
+     * bracket and free the instrument (held in 'cleanup' when a cancel fails). Still open once
+     * `bracketReleaseGraceMs` has passed since the close (a partial fill, or a close the exchange dropped): close
+     * the rest at market with flattenBracket, which also cancels the legs. Position unknown: wait.
+     * @param ab - the active bracket
+     * @returns {Promise<void>}
+     */
+    async settleTimeStop(ab) {
+        let size = this.readPositionSize();
+        if (size === null) {
+            return;
+        }
+        if (size === 0) {
+            let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', ab.uid + '|entry');
+            this._armedAmounts.delete(ab.uid);
+            this.releaseOrHold(ab.uid, cancelled);
+            return;
+        }
+        if (this.host.clock.now() - ab.idleSince >= this.params.bracketReleaseGraceMs) {
+            this.alert(`UID ${ab.uid} | Time-stop close left position ${size} open. Closing the rest at market.`);
+            await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
+        }
+    }
+
+    /**
+     * LEGACY (backtest comparison only): the stop moves before T23. Steps the stop `trailStepR` risk units past
+     * max(stop, entry), or to the freshest opposite-side zone's distal line, once price reaches that level.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
+    async legacyUpdateTrailStops(bracketOrderMap) {
         this.log(`Updating Trail Stops`);
         let currentPrice = this.host.getCurrentPrice(this.host.LTF);
 

@@ -103,7 +103,7 @@ Core Strategy (Sam Seiden). That attribution is confirmed by secondary sources o
 | Gap | Default | Confidence | Basis |
 |---|---|---|---|
 | Strength "45° / 60°" (scale-dependent) | Leg-out range ≥ 1.5 × ATR(14) scores 2; ≥ 1.0 × ATR scores 1 | medium | Open-source TradingView S/D indicators |
-| Freshness touch | Any wick inside the zone after the leg-out counts as one retracement (consecutive bars inside the zone are one visit) | medium | image28 "touched (pierced)" |
+| Freshness touch | Any wick inside the zone after the leg-out counts as one retracement (consecutive bars inside the zone are one visit) | medium | image29 (retracements drawn at the zone line); wick or body not given |
 | Zone invalidation | A close more than 50% into the zone, or any close beyond distal | low | Practitioner notes |
 | Distal span | Extreme wick of the base plus the first leg-out candle (the "entire structure" variant is a parameter) | medium | image1, patent US8650115B1 |
 | Stop buffer | max(2 ticks, 0.1 × ATR) beyond distal | low | No primary source |

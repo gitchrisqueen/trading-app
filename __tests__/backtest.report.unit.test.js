@@ -20,7 +20,7 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {CSV_HEADER} = require('../src/backtest/barstore');
 const {scenario, scenarioStore, warmupSentinel, TIMEFRAMES, INSTRUMENT} = require('./fixtures/backtest-scenario');
 const TradingLogic = require('../src/tradinglogic');
-const {makeLogic, useFixedClock, LTF, ITF} = require('./fixtures/harness');
+const {makeLogic, useFixedClock, LTF, ITF, ZONE_LINE_EXITS} = require('./fixtures/harness');
 const FakeDataConnector = require('../__mocks__/fakeDataConnector');
 const f = require('./fixtures/candles');
 
@@ -61,7 +61,7 @@ function config(extra = {}) {
         startingEquityBTC: 1,
         // The scenario was built under the pre-T22 context rules (a sell bracket follows the exit)
         contextRules: 'legacy',
-    }, extra));
+    }, ZONE_LINE_EXITS, extra));
 }
 
 // Each run is a trial (docs/eval-trials.md); the ledger goes to a temporary folder, and the run does not build its
@@ -79,11 +79,13 @@ describe('the decision record', () => {
         const decisions = JSON.parse(fs.readFileSync(path.join(runDir, 'decisions.json'), 'utf8'));
         expect(manifest.summary.decisions).toBe(decisions.length);
         // T19: the stop is the demand distal line 99.5 (the lowest wick), so the risk is 1.5 and the reward-to-risk
-        // is 6 / 1.5 = 4
+        // is 6 / 1.5 = 4. T21: the entry (demand) zone is scored: freshness 3 (no visit), time 2 (a 2-candle base),
+        // strength 1 (its 3-candle leg-out spans 2.01, the ATR at the last base bar is 1.376, 1.46 times: at least 1.0
+        // and under 1.5), profit zone 3 (reward 6 over risk 1.5 is 4, to the supply). Total 3 + 1 + 2 + 3 = 9.
         expect(decisions[0]).toMatchObject({
             uid: 'S:99.5|E:101|T:107|1704853980|1704854460', direction: 'buy', zone: 'demand', role: 'LTF',
-            timeframe: 1, curve: 'EQUAL', trend: 'SIDEWAYS', rewardRisk: 4, oddsEnhancerScore: 8,
-            oddsEnhancer: {freshness: 3, strength: 0, time: 2, profitZone: 3},
+            timeframe: 1, curve: 'EQUAL', trend: 'SIDEWAYS', rewardRisk: 4, oddsEnhancerScore: 9,
+            oddsEnhancer: {freshness: 3, strength: 1, time: 2, profitZone: 3},
         });
         expect(decisions.map(d => d.direction)).toEqual(expect.arrayContaining(['buy', 'sell']));
         expect(manifest.decisions).toMatch(/decisions\.json/);
@@ -95,8 +97,8 @@ describe('the decision record', () => {
                 timeframes: [TIMEFRAMES.HTF, TIMEFRAMES.ITF, TIMEFRAMES.LTF], replayFrom: s.replayFrom,
                 store: scenarioStore().store});
             return runBacktest({connector: c, timeframes: TIMEFRAMES,
-                engineFactory: (cn, hooks) => new TradingLogic(cn, false,
-                    {clock: cn.clock, onDecision: withCallback ? hooks.onDecision : undefined})});
+                engineFactory: (cn, hooks) => new TradingLogic(cn, false, {clock: cn.clock, params: ZONE_LINE_EXITS,
+                    onDecision: withCallback ? hooks.onDecision : undefined})});
         };
         const a = await run(true);
         const b = await run(false);
@@ -112,7 +114,8 @@ describe('TradingLogic onDecision', () => {
     afterEach(() => jest.useRealTimers());
 
     function ready() {
-        const {tl} = makeLogic({bars: {[LTF]: f.TRADE, [ITF]: f.TRADE}, price: f.TRADE_PRICE});
+        const {tl} = makeLogic({bars: {[LTF]: f.TRADE, [ITF]: f.TRADE}, price: f.TRADE_PRICE,
+            logic: {params: ZONE_LINE_EXITS}});
         tl.assessTimeFrame(LTF);
         tl.assessTimeFrame(ITF);
         tl.curve = tl.curvePlacements.EQUAL;
@@ -129,10 +132,12 @@ describe('TradingLogic onDecision', () => {
         tl.determineTrades();
         tl.determineTrades();
         expect(seen).toHaveLength(1);
-        // T19: stop 88, the lowest wick of the demand base and its first leg-out candle
+        // T19: stop 88, the lowest wick of the demand base and its first leg-out candle. T21: the entry zone is scored:
+        // freshness 3, time 1 (a 4-candle base), strength 2 (leg-out 91 to 106 is 15, the ATR at bar 10 is
+        // 88 / 11 = 8, 1.875 times), profit zone 3 (reward 28 over risk 4 is 7). Total 3 + 2 + 1 + 3 = 9.
         expect(seen[0]).toMatchObject({uid: 'S:88|E:92|T:120|1700000160|1700000460', direction: 'buy',
-            zone: 'demand', role: 'LTF', curve: 'EQUAL', trend: 'UP', oddsEnhancerScore: 8,
-            oddsEnhancer: {freshness: 3, strength: 0, time: 2, profitZone: 3}});
+            zone: 'demand', role: 'LTF', curve: 'EQUAL', trend: 'UP', oddsEnhancerScore: 9,
+            oddsEnhancer: {freshness: 3, strength: 2, time: 1, profitZone: 3}});
         expect(seen[0].time).toBe(tl.clock.now());
     });
 
@@ -179,21 +184,23 @@ describe('report on a real run', () => {
         // (1/101 - 1/107) = 0.00055520 BTC, fees per USD 0.0000014851 + 0.0000014019, risk per USD 0.00014926.
         // In price the risk is 1.5: the low 100.5 is -0.5 / 1.5 = -1/3 R and the high 107 is 6 / 1.5 = 4 R
         expect(t).toMatchObject({side: 'long', exit_reason: 'target', planned_entry: 101, planned_stop: 99.5,
-            planned_target: 107, zone: 'demand', oe_score: 8, curve: 'EQUAL', trend: 'SIDEWAYS',
+            planned_target: 107, zone: 'demand', oe_score: 9, curve: 'EQUAL', trend: 'SIDEWAYS',
             settlement_currency: 'BTC', open_at_end: false});
         expect(t.mae_r).toBeCloseTo(-1 / 3, 12);
         expect(t.mfe_r).toBeCloseTo(4, 12);
         expect(t.risk_ccy).toBeCloseTo(30 * (1 / 99.5 - 1 / 101), 12);
         expect(t.r_multiple).toBeCloseTo((10 * (1 / 101 - 1 / 107) - 0.00001485148514851485 -
             0.000014018691588785045) / (10 * (1 / 99.5 - 1 / 101)), 8);
-        expect(out.unfilled).toHaveLength(1);                         // the queued sell, still resting at the end
+        // The sell bracket queued after the exit finds price in its supply zone: a missed limit entry under the spec
+        // rules (#179), so nothing rests at the end (before #179 it went out as a stop-market entry and never filled)
+        expect(out.unfilled).toHaveLength(0);
 
         const csv = fs.readFileSync(path.join(runDir, 'tradelog.csv'), 'utf8').trimEnd().split('\n');
         expect(csv).toHaveLength(2);
         const metrics = JSON.parse(fs.readFileSync(path.join(runDir, 'metrics.json'), 'utf8'));
         expect(metrics.sample).toMatchObject({trades: 1, seed: 3, bootstrap_reps: 200});
-        expect(metrics.exclusions.never_filled_brackets).toBe(1);
-        expect(metrics.unfilled_brackets).toHaveLength(1);
+        expect(metrics.exclusions.never_filled_brackets).toBe(0);
+        expect(metrics.unfilled_brackets).toHaveLength(0);
         expect(metrics.caveats.join(' ')).toMatch(/Funding was not modelled/);
         // a replay of 5 minutes is not turned into a monthly rate
         expect(metrics.trades_per_month.value).toBeNull();

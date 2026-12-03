@@ -64,12 +64,12 @@ Draw procedure, same for supply and demand (3-step process, going right to left)
 | md: distal "must be drawn at the bottom of the candle stick" | | md | Demand only. Stated without supply counterpart |
 | Zone is a region between 2 horizontal lines; zone height = risk reference (image17 shows risk as the zone height "1") | | image15, image17 | Zone height vs stop buffer (stop "just beyond distal" is not in any image) |
 
-## 5. Freshness (image28, image29)
+## 5. Freshness (image29; image28 is the Terminology slide and says nothing about freshness)
 
 | Rule | Value | Src | Ambiguity |
 |---|---|---|---|
-| "Fresh" = a Supply or Demand level that has NOT been touched (pierced) since it was formed | | image28 | "Touched" and "pierced" are used as synonyms. Touch = any entry into the zone? Wick or close? Penetration depth not given |
-| Not-fresh example shows price consolidating inside the zone after returning, and a later spike through the zone | | image28 | Same |
+| "Fresh" = a Supply or Demand level that price has not returned to since it formed (image29 labels it "Fresh Level" and asks "Has price returned to the zone?"). The words "touched" and "pierced" are not on any diagram | | image29 | "Touched" and "pierced" are used as synonyms. Touch = any entry into the zone? Wick or close? Penetration depth not given |
+| Not-fresh examples show price returning to the zone once (1st retracement) and again (2nd retracement), circled at the zone line | | image29 | Same |
 | Score Best = 3: fresh level, no return | 3 | image29 | |
 | Score Good = 1.5: price returned once, a "1st Retracement" | 1.5 | image29 | Retracement counted as touching the proximal line? entering the zone? Depth to count |
 | Score Poor = 0: "2nd Retracement" (price returned a second time or more; pictures show 1st and 2nd returns) | 0 | image29 | Poor for 2 or more returns? Multiple candles inside zone on one visit = 1 or many returns |
@@ -244,7 +244,7 @@ WRONG or invented (contradicts the images):
 2. Section 11.4 and 11.5: "min_setup_score = 6.0" appears in no image or md. The material gives no minimum score. Maximum of the four shown enhancers is 10.
 3. Section 11.2 strength: replaces the diagram with quantile or return thresholds. The image has no numbers; the md has 60/45 degrees. Text-only drops the degree values.
 4. Section 5.1: default time frames 4H/1H/15m are not from the material. The md gives four trader types (60/15/5, Daily/60/15, Weekly/Daily/240-60, Monthly/Weekly/Daily).
-5. Section 4.4 "fresh until any subsequent candle overlaps the zone" is only the Best=3 case; image29 gives a 1st retracement score of 1.5 and a 2nd of 0, and image28 says "touched (pierced)". Section 11.1 keeps the 3/1.5/0 scoring, so sections 4.4 and 11.1 are inconsistent with each other.
+5. Section 4.4 "fresh until any subsequent candle overlaps the zone" is only the Best=3 case; image29 gives a 1st retracement score of 1.5 and a 2nd of 0, and the "touched (pierced)" wording is not on image28 (a Terminology slide) or image29. Section 11.1 keeps the 3/1.5/0 scoring, so sections 4.4 and 11.1 are inconsistent with each other.
 6. Section 4.3 turns the md's 3 proximal placements into `proximal_mode body/wick`. Image1 gives exactly one demand rule (highest body in base); the md's three options contradict it. Not flagged.
 7. Section 9.2 omits that Zone Entry has the LOWEST risk and GREATEST reward (image21); it calls limit the "primary automation-friendly" entry with no trade-off data.
 8. Section 4.1 "stop goes just below distal" is not in any image (image20 shows the initial stop under the zone/nearest Demand Zone, no buffer given). Presented as source rule.

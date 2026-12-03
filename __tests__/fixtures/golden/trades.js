@@ -31,6 +31,9 @@ const BRACKET = {direction: 'buy', stop: 88, entry: 92, target: 104};
 // Technical trail (spec section 11.4): a long from the demand of supplyDemand(100), entry 92, stop 88, target 100
 const TRAIL_PARAMS = Object.assign({trail_mode: 'technical', exit_plan: 'opposing_zone'}, NO_BUFFER);
 const TRAIL_LONG = {direction: 'buy', stop: 88, entry: 92, target: 100};
+// The entry fills at row 7 (the leg-out bar trades back to 92; mirrored, to 108): the trail counts only violations
+// after the fill (spec section 11.4: "after entry")
+const FILLED_BAR = 7;
 // Rows 8-12 after the scenario (rows 0-7). A new demand zone must be a Drop-Base-Rally, so each series is a rally,
 // a drop (leg-in), a two-candle base and a rally (leg-out).
 // Violated: row 8 closes at 109, above the supply distal line 103 (a close beyond the zone). The new zone sits wholly
@@ -154,6 +157,96 @@ module.exports = [
         expected: {cancelled: false}
     },
 
+    // A queued limit entry once price has reached the zone (issue #179). Spec section 10: the limit goes "before
+    // price reaches the proximal line"; the zone entry ("anywhere inside the zone") is not implemented. A line
+    // touched exactly counts as reached (section 5). So nothing is sent and the bracket leaves the queue.
+    {
+        rule: 'entry.limit.not_sent_inside_zone.demand', name: 'buy: price inside the zone, nothing is sent',
+        kind: 'place', bracket: BRACKET, price: 90,
+        // Entry 92 (proximal), stop 88: 90 is between them, inside the demand zone
+        expected: {sent: 'none', queued: false}
+    },
+    {
+        rule: 'entry.limit.not_sent_inside_zone.demand', name: 'buy: price exactly on the proximal line',
+        kind: 'place', bracket: BRACKET, price: 92,
+        // 92 is the entry: price has reached the proximal line
+        expected: {sent: 'none', queued: false}
+    },
+    {
+        rule: 'entry.limit.not_sent_inside_zone.demand', name: 'buy: price beyond the stop',
+        kind: 'place', bracket: BRACKET, price: 87,
+        // 87 is below the stop 88: past the zone, the limit entry is missed as well
+        expected: {sent: 'none', queued: false}
+    },
+    {
+        rule: 'entry.limit.not_sent_inside_zone.supply', name: 'sell: price inside the zone, nothing is sent',
+        kind: 'place', bracket: {direction: 'sell', stop: 112, entry: 108, target: 96}, price: 110,
+        // Entry 108 (proximal), stop 112: 110 is between them, inside the supply zone
+        expected: {sent: 'none', queued: false}
+    },
+    {
+        rule: 'entry.limit.not_sent_inside_zone.supply', name: 'sell: price exactly on the proximal line',
+        kind: 'place', bracket: {direction: 'sell', stop: 112, entry: 108, target: 96}, price: 108,
+        expected: {sent: 'none', queued: false}
+    },
+    {
+        rule: 'entry.limit.sent_before_proximal', name: 'buy: price above the proximal line, a limit is sent',
+        kind: 'place', bracket: BRACKET, price: 93,
+        // 93 is 1 above the entry 92, within a third of the 12-point reward: a buy limit at 92 is sent
+        expected: {sent: 'limit', queued: false}
+    },
+
+    // One zone pair (issue #193, spec section 5). The buy from the demand of supplyDemand(S): entry 92, zone 88 to 92,
+    // price 96. Strength 2 and time 2 are fixed, so the score is freshness + 4 + the profit zone given. A bar whose
+    // low reaches 92 or below is a visit to the zone (wick rule). The minimum score is 8.
+    {
+        rule: 'entry.zone_pair.one_bracket', name: 'two decisions with stops a tick apart: one bracket queued',
+        kind: 'zonePair', bars: {LTF: supplyDemand(120)}, price: PRICE, curve: 'low', trend: 'up',
+        params: {stop_buffer_ticks: 0, stop_buffer_atr: 0.5}, enhancers: {strength: 2, time: 2, profitZone: 3},
+        // The buffer is half the ATR. The added bar (a boring bar, range 13, low 95: not in the zone) raises the
+        // ATR, so the stop moves one tick (83.5 to 83) and the 3R target with it: the second decision has a new uid
+        // for the same zone pair. It replaces the first in the queue instead of joining it
+        steps: ['decide', {bars: [[96, 108, 95, 97]]}, 'decide'],
+        expected: {entries: [], queued: 1, replaced: 1, staleDropped: 0}
+    },
+    {
+        rule: 'entry.zone_pair.stale_score_dropped', name: 'a visit before the entry is placed drops a score of 8.5',
+        kind: 'zonePair', bars: {LTF: supplyDemand(104)}, price: PRICE, curve: 'low', trend: 'up', params: NO_BUFFER,
+        enhancers: {strength: 2, time: 2, profitZone: 1.5},
+        // Queued at 3 + 4 + 1.5 = 8.5. The bar's wick reaches 91, inside the zone: one visit, freshness 1.5, score
+        // 7 < 8. Price 96 is outside the zone, so the entry is not missed (#179); it is dropped for its score
+        steps: ['decide', {bars: [[95, 96, 91, 95]]}, 'place'],
+        expected: {entries: [], queued: 0, replaced: 0, staleDropped: 1}
+    },
+    {
+        rule: 'entry.zone_pair.stale_score_dropped', name: 'a score of 10 still holds after the visit and is placed',
+        kind: 'zonePair', bars: {LTF: supplyDemand(104)}, price: PRICE, curve: 'low', trend: 'up', params: NO_BUFFER,
+        enhancers: {strength: 2, time: 2, profitZone: 3},
+        // Queued at 3 + 4 + 3 = 10; after the visit 1.5 + 4 + 3 = 8.5 >= 8: the limit entry is sent
+        steps: ['decide', {bars: [[95, 96, 91, 95]]}, 'place'],
+        expected: {entries: ['first'], queued: 0, replaced: 0, staleDropped: 0}
+    },
+    {
+        rule: 'entry.zone_pair.trade_again_lower_freshness', name: 'traded once, decided again at 8.5: traded again',
+        kind: 'zonePair', bars: {LTF: supplyDemand(104)}, price: PRICE, curve: 'low', trend: 'up', params: NO_BUFFER,
+        enhancers: {strength: 2, time: 2, profitZone: 3},
+        // The first entry (score 10) fills on the visit and the trade ends. The next decision scores the zone with
+        // one visit: 1.5 + 4 + 3 = 8.5 >= 8, so it is traded again. Its prices equal the first's (no buffer), so it
+        // goes out under the repeat label, never the finished one
+        steps: ['decide', 'place', {bars: [[95, 96, 91, 95]]}, 'finish', {bars: [[95, 97, 94, 96]]}, 'decide',
+            'place'],
+        expected: {entries: ['first', 'repeat'], queued: 0, replaced: 0, staleDropped: 0}
+    },
+    {
+        rule: 'entry.zone_pair.trade_again_lower_freshness', name: 'traded once, decided again at 7: not traded',
+        kind: 'zonePair', bars: {LTF: supplyDemand(104)}, price: PRICE, curve: 'low', trend: 'up', params: NO_BUFFER,
+        enhancers: {strength: 2, time: 2, profitZone: 1.5},
+        // First entry at 8.5. After its fill visit the zone scores 1.5: 1.5 + 4 + 1.5 = 7 < 8, no second trade
+        steps: ['decide', 'place', {bars: [[95, 96, 91, 95]]}, 'finish', {bars: [[95, 97, 94, 96]]}, 'decide',
+            'place'],
+        expected: {entries: ['first'], queued: 0, replaced: 0, staleDropped: 0}
+    },
+
     // Reward to risk
     {
         rule: 'rr.raw_ratio_not_floored', name: 'reward to risk is not floored', kind: 'bracket',
@@ -198,7 +291,7 @@ module.exports = [
     {
         rule: 'trail.technical.long_moves_after_supply_violated',
         name: 'a close above the supply moves the stop under the new demand', kind: 'trail',
-        params: TRAIL_PARAMS, bracket: TRAIL_LONG, currentStop: 88, price: 116,
+        params: TRAIL_PARAMS, bracket: TRAIL_LONG, currentStop: 88, price: 116, filledBar: FILLED_BAR,
         bars: {LTF: supplyDemand(100).concat(TRAIL_VIOLATED)},
         // Row 8 closes at 109, above the supply distal line 103: the supply is violated. Row 9 is a drop, rows 10-11
         // a base (bodies 104 to 106, wicks 104 to 107.5) and row 12 a rally: a new demand zone. Its distal is the
@@ -208,6 +301,7 @@ module.exports = [
     {
         rule: 'trail.technical.no_move_without_violation', name: 'no close beyond the supply: the stop stays',
         kind: 'trail', params: TRAIL_PARAMS, bracket: TRAIL_LONG, currentStop: 88, price: 101.5,
+        filledBar: FILLED_BAR,
         bars: {LTF: supplyDemand(100).concat(TRAIL_NOT_VIOLATED)},
         // Row 8 closes at 102.5, inside the supply zone (100 to 103) and not beyond it, and no later close is beyond
         // it (the last close is 101.5), so the supply is never violated. A new demand zone forms at rows 10-11, but the
@@ -217,7 +311,7 @@ module.exports = [
     {
         rule: 'trail.technical.short_mirror',
         name: 'short side: a close below the demand moves the stop above the new supply',
-        kind: 'trail', params: TRAIL_PARAMS, currentStop: 112, price: 84,
+        kind: 'trail', params: TRAIL_PARAMS, currentStop: 112, price: 84, filledBar: FILLED_BAR,
         bracket: {direction: 'sell', stop: 112, entry: 108, target: 100},
         bars: {LTF: mirror(supplyDemand(100).concat(TRAIL_VIOLATED), 200)},
         // Mirror of the long case about 200 (price p becomes 200 - p): the new supply distal is 200 - 104 = 96.
