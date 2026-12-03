@@ -167,13 +167,15 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   one, so orders go to it. Every SimBroker bias applies (`docs/backtest-simbroker.md`, "Known biases").
 - **The engine's own decisions** (zones, curve, trend, odds enhancers) are not written out. Only the order calls
   are (`requests.json`). The trade log and metrics are later tasks.
-- **Speed.** Measured once by hand on 2026-12-03, not reproduced by CI: two weeks of BTC-PERPETUAL (20,160 bars,
-  daily preset) replayed in 485 s, about 42 bars per second. At that rate the full history from 2018-08-14 to the
-  holdout start (about 3.84 million bars) would take about 26 hours, and longer in practice, because the work per
-  bar grows with the bar maps the engine holds (`docs/testing.md`, last row of the spec-rules table). A CPU profile
-  puts about 88% of the time in `TradingLogic.getBarsMapped`, called from `getZoneTouchCount` for every zone on
-  every new bar; `getFirstBar` and `getLastBar` inside it sort the whole bar map each call. Making that faster is
-  an engine change and is not part of this task.
+- **Speed.** Measured once by hand on 2026-12-03 under a CPU profiler, not reproduced by CI: two weeks of
+  BTC-PERPETUAL (20,160 bars, daily preset) replayed in 507 s, about 40 bars per second. At that rate the full
+  history from 2018-08-14 to the holdout start (about 3.84 million bars) would take about 27 hours, and longer in
+  practice, because the work per bar grows with the bar maps the engine holds (`docs/testing.md`, last row of the
+  spec-rules table). In the profile, 92.7% of the time is under `TradingLogic.getZoneTouchCount`, which
+  `discoverZones` calls for every zone on every new bar; most of that is `getBarsMapped` (87.6% including its
+  callees). Self time: `getFirstBar` 30.3%, `getLastBar` 29.6%, `getBarsMapped` 27.6%. All three copy and sort the
+  whole bar map on each call. Making that faster is an engine change and is not part of this task. The run's
+  manifest and profile summary are posted on the pull request that added this file.
 - **Engine defects show up in results.** The smoke run hit a defect where a finished bracket is re-placed and its
   fill is never protected (issue #121), and the zone-type defect pinned for T19. A backtest of today's engine
   measures those defects too.
