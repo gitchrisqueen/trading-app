@@ -13,7 +13,8 @@
  * Writes `<target>/risk/<id>.json` and `<target>/risk/<id>.md`, and prints the readable form. Reads only existing runs:
  * nothing is replayed, no trial is written, and bars and funding are read through the holdout guard (purpose
  * `research`). For a carry run it also writes `<run>/judged-daily.json`, the judged series bound to its run.
- * Exit code 0 whatever the criteria say; 1 on a bad argument or an existing output.
+ * Exit code 0 whatever the criteria say; 1 on a bad argument, an existing output, or a `judged-daily.json` that
+ * differs or cannot be written.
  */
 'use strict';
 

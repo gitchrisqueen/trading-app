@@ -462,6 +462,18 @@ describe('judged-daily.json: the carry judged series, bound to its run (issue #1
         expect(fs.readdirSync(other)).toEqual(['judged-daily.json']);
     });
 
+    test('judged-daily.json is written first: a failing risk/ write leaves it, and a rerun completes', () => {
+        const run = carryRun();
+        fs.writeFileSync(path.join(run, 'risk'), 'in the way');
+        expect(() => cli.main(argv(run), quiet)).toThrow();
+        const file = path.join(run, 'judged-daily.json');
+        const kept = fs.readFileSync(file);
+        fs.rmSync(path.join(run, 'risk'));
+        expect(cli.main(argv(run), quiet)).toBe(0);
+        expect(fs.readFileSync(file).equals(kept)).toBe(true);
+        expect(fs.existsSync(path.join(run, 'risk', 'jd-risk.json'))).toBe(true);
+    });
+
     test('a name that cannot be read as a file is an error, not an overwrite', () => {
         const dir = fresh('dirname');
         fs.mkdirSync(path.join(dir, 'judged-daily.json'), {recursive: true});
