@@ -21,6 +21,7 @@ const S = require('../src/backtest/score');
 const {normaliseConfig, runFromConfig} = require('../scripts/backtest/run');
 const baselinesCommand = require('../scripts/backtest/baselines');
 const command = require('../scripts/eval/score');
+const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 const {scenario, warmupSentinel, TIMEFRAMES, INSTRUMENT} = require('./fixtures/backtest-scenario');
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
@@ -67,7 +68,7 @@ describe('scoring run folders', () => {
             instrument: INSTRUMENT, data: {manifest: manifestPath}, from: new Date(s.replayFrom).toISOString(),
             to: new Date(s.end).toISOString(), timeframes: TIMEFRAMES, broker: COSTS, startingEquityBTC: 1,
             contextRules: 'legacy',
-        }, extra));
+        }, ZONE_LINE_EXITS, extra));
     }
 
     async function makeRun(extra, withBaselines = true) {
