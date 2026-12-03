@@ -15,7 +15,6 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
@@ -249,17 +248,6 @@ function sha256File(file) {
     return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
-function gitState() {
-    const opts = {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']};
-    try {
-        const commit = execFileSync('git', ['rev-parse', 'HEAD'], opts).trim();
-        const dirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], opts).trim() !== '';
-        return {commit, dirty};
-    } catch (e) {
-        return {commit: null, dirty: null};
-    }
-}
-
 /** Data provenance: the manifest's sha256 and the sha256 of every CSV file the run loaded. */
 function dataHashes(manifestPath, loadedFiles) {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -462,9 +450,11 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
     const began = process.hrtime.bigint();
     const handle = trials.startTrial(input, Object.assign({time: now()}, ledgerOptions));
     const trialInfo = {trial_id: handle.trialId, writer: handle.writer, family: trial.family};
+    // The manifest's git field is the state the trial record holds, read before the `started` line was written
+    const git = {commit: handle.record.git.commit, dirty: handle.record.git.dirty};
     const state = {connector: null, replayed: 0};
     try {
-        const result = await replay(config, configHash, id, dir, state, {log, evalDir, trialInfo});
+        const result = await replay(config, configHash, id, dir, state, {log, evalDir, trialInfo, git});
         const {metrics, metricsError, trades} = report ? summariseRun(dir, config) :
             {metrics: null, metricsError: null};
         const summary = result.manifest.summary;
@@ -538,7 +528,7 @@ function checkRun(config, {out = 'runs', runId, evalDir, trial} = {}) {
     return {configHash, runId: id};
 }
 
-async function replay(config, configHash, id, dir, state, {log, evalDir, trialInfo}) {
+async function replay(config, configHash, id, dir, state, {log, evalDir, trialInfo, git}) {
     const replayFrom = Date.parse(config.from);
     const replayTo = Date.parse(config.to);
     const venue = HistoricalDataConnector.VENUES[config.venue];
@@ -630,7 +620,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         config: config,
         config_sha256: configHash,
         data: data,
-        git: gitState(),
+        git: git,
         ledger_sha256: result.ledgerHash,
         requests_sha256: hashJson(result.requests),
         decisions_sha256: hashJson(result.decisions),
