@@ -168,7 +168,7 @@ describe('report on a real run', () => {
         // Entry 101, stop 100, target 107, inverse. The size is 40 USD (sized from the stop by T18: 1% of 1 BTC with
         // the stop slippage and taker fee in the risk, rounded down to the 10 USD step), so planned risk is
         // 40 * (1/100 - 1/101) = 0.00396 BTC. For 10 USD it was 0.00099 BTC. Gross, risk and fees all scale with the
-        // size, so R = net / risk = 5.578 does not change: gross per USD (1/101 - 1/107) = 0.00055524 BTC, fees per
+        // size, so R = net / risk = 5.578 does not change: gross per USD (1/101 - 1/107) = 0.00055520 BTC, fees per
         // USD 0.0000014851 + 0.0000014019
         expect(t).toMatchObject({side: 'long', exit_reason: 'target', planned_entry: 101, planned_stop: 100,
             planned_target: 107, zone: 'demand', oe_score: 8, curve: 'EQUAL', trend: 'SIDEWAYS',
