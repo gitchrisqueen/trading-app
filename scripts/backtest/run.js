@@ -25,14 +25,21 @@ const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const tsmom = require('../../src/strategies/tsmom');
-const {loadFundingSeries} = require('../../src/backtest/fundinghistory');
+const carry = require('../../src/strategies/carry');
+const {loadFundingSeries, loadFundingRows} = require('../../src/backtest/fundinghistory');
 const {writeJsonArray} = require('../../src/backtest/jsonarray');
 const trials = require('../../src/backtest/trials');
+// V01c: a run on an instrument the venue does not list (ETH-PERPETUAL) carries its own spec and deposit
+const {loadInstrumentSpec, validateSpec} = require('../../src/backtest/instruments');
+const holdout = require('../../src/backtest/holdout');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MINUTE_MS = 60000;
 // `zones` is the trading engine (TradingLogic); `tsmom` the time-series momentum benchmark (docs/benchmark-tsmom.md)
-const STRATEGIES = ['zones', 'tsmom'];
+// `carry` the funding-carry benchmark (docs/benchmark-carry.md)
+const STRATEGIES = ['zones', 'tsmom', 'carry'];
+// The benchmarks: one daily decision each, their own parameter block under the strategy's name
+const BENCHMARKS = {tsmom: tsmom, carry: carry};
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
 // Exit keys written into the normalised config and the engine parameters only when set and not the default (V08a)
@@ -85,11 +92,13 @@ function parseTime(value, label) {
  */
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
+    if (raw.instrumentSpec !== undefined || raw.startingEquity !== undefined) return normaliseSpecConfig(raw);
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
         'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
-        'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS);
+        'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory',
+        'carry'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -120,6 +129,10 @@ function normaliseConfig(raw) {
         from: new Date(from).toISOString(),
         to: new Date(to).toISOString(),
     };
+    if (strategy !== 'carry' && raw.carry !== undefined) {
+        throw new Error('Config carry applies to the carry strategy only');
+    }
+    if (strategy === 'carry') return normaliseCarry(raw, common, broker, equity, funding);
     if (strategy === 'tsmom') {
         for (const key of ZONE_ONLY_KEYS) {
             if (raw[key] !== undefined) throw new Error(`Config ${key} applies to the zones strategy only`);
@@ -181,6 +194,55 @@ function normaliseConfig(raw) {
         sizingMode: sizingMode,
         marketSetup: marketSetup,
     }, exitParams, funding);
+}
+
+/**
+ * A config with its own instrument spec (V01c): `instrumentSpec` is the path of a fetched `instrument.json` (or the
+ * spec object itself) and `startingEquity` the deposit in the spec's settlement currency (default 1). The normalised
+ * config is the plain one without `startingEquityBTC`, plus the loaded spec and the deposit, so the spec's contents
+ * are in the config hash. A config without these keys never comes here and normalises exactly as before.
+ */
+function normaliseSpecConfig(raw) {
+    if (raw.instrumentSpec === undefined) {
+        throw new Error('Config startingEquity needs instrumentSpec (a run on a venue instrument uses ' +
+            'startingEquityBTC)');
+    }
+    if (raw.startingEquityBTC !== undefined) {
+        throw new Error('Config with instrumentSpec gives startingEquity, in the settlement currency, not ' +
+            'startingEquityBTC');
+    }
+    const spec = typeof raw.instrumentSpec === 'string' ? loadInstrumentSpec(raw.instrumentSpec) :
+        validateSpec(raw.instrumentSpec, 'Config instrumentSpec');
+    const instrument = raw.instrument || 'BTC-PERPETUAL';
+    if (spec.name !== instrument) throw new Error(`Config instrumentSpec is for ${spec.name}, not ${instrument}`);
+    if (!spec.inverse) throw new Error(`Config instrumentSpec ${spec.name} is linear; only inverse contracts replay`);
+    const amount = raw.startingEquity === undefined ? 1 : raw.startingEquity;
+    if (!(typeof amount === 'number' && Number.isFinite(amount) && amount > 0)) {
+        throw new Error('Config startingEquity must be above 0');
+    }
+    const rest = Object.assign({}, raw);
+    delete rest.instrumentSpec;
+    delete rest.startingEquity;
+    const config = normaliseConfig(rest);
+    if (config.sizingMode === 'legacy' && spec.settlementCurrency !== 'BTC') {
+        throw new Error(`Config sizingMode legacy sizes from the BTC account; ${spec.name} settles in ` +
+            `${spec.settlementCurrency}`);
+    }
+    delete config.startingEquityBTC;
+    return Object.assign(config, {instrumentSpec: Object.assign({}, spec), startingEquity: amount});
+}
+
+/** The carry benchmark's config: its own parameters and the funding file it reads as its signal. */
+function normaliseCarry(raw, common, broker, equity, funding) {
+    for (const key of ZONE_ONLY_KEYS) {
+        if (raw[key] !== undefined) throw new Error(`Config ${key} applies to the zones strategy only`);
+    }
+    if (raw.tsmom !== undefined) throw new Error('Config tsmom applies to the tsmom strategy only');
+    if (raw.fundingHistory === undefined) {
+        throw new Error('Config fundingHistory is required for the carry strategy: funding is its signal');
+    }
+    return Object.assign({strategy: 'carry'}, common, {broker: broker, startingEquityBTC: equity,
+        carry: carry.resolveParams(raw.carry === undefined ? {} : raw.carry)}, funding);
 }
 
 function sha256File(file) {
@@ -257,7 +319,7 @@ function resolveCosts(config) {
     const b = config.broker;
     const pick = (key, fallback) => (b[key] !== undefined ? b[key] : fallback);
     const venue = HistoricalDataConnector.VENUES[config.venue];
-    const spec = venue.instruments.find(i => i.name === config.instrument);
+    const spec = config.instrumentSpec || venue.instruments.find(i => i.name === config.instrument);
     return {
         broker: {
             fillRule: pick('fillRule', 'trade_through'), penetrateTicks: pick('penetrateTicks', 2),
@@ -267,6 +329,8 @@ function resolveCosts(config) {
             makerFee: pick('makerFee', null), takerFee: pick('takerFee', null), fundingRate8h: pick('fundingRate8h', 0),
         },
         startingEquityBTC: config.startingEquityBTC,
+        ...(config.instrumentSpec ? {startingEquity: config.startingEquity,
+            settlementCurrency: config.instrumentSpec.settlementCurrency} : {}),
         instrument_spec: spec ? JSON.parse(JSON.stringify(spec)) : null,
     };
 }
@@ -328,10 +392,12 @@ function trialInput(config, configHash, runId, meta) {
     const manifest = JSON.parse(manifestText.toString('utf8'));
     const files = {};
     for (const name of Object.keys(manifest.files || {})) files[name] = manifest.files[name].sha256;
-    const isTsmom = config.strategy === 'tsmom';
-    // The benchmark has its own parameters (every one written out by normaliseConfig) and one daily decision
-    const params = isTsmom ? Object.assign({strategy: 'tsmom'}, config.tsmom) : createParams(engineParams(config));
-    const timeframes = isTsmom ? {decision: tsmom.TIMEFRAME} : config.timeframes;
+    const bench = BENCHMARKS[config.strategy];
+    const isBench = bench !== undefined;
+    // A benchmark has its own parameters (every one written out by normaliseConfig) and one daily decision
+    const params = isBench ? Object.assign({strategy: config.strategy}, config[config.strategy]) :
+        createParams(engineParams(config));
+    const timeframes = isBench ? {decision: bench.TIMEFRAME} : config.timeframes;
     const costs = resolveCosts(config);
     return {
         family: meta.family, purpose: meta.purpose, runId: runId, config: portableConfig(config, meta.dataRoot),
@@ -339,7 +405,7 @@ function trialInput(config, configHash, runId, meta) {
         paramHash: hashJson({instrument: config.instrument, venue: config.venue, timeframes: timeframes,
             params: params, costs: costs}),
         params: params, instrument: config.instrument, venue: config.venue, from: config.from, to: config.to,
-        timeframes: timeframes, timeframePreset: isTsmom ? 'custom' : timeframePreset(config.timeframes), costs: costs,
+        timeframes: timeframes, timeframePreset: isBench ? 'custom' : timeframePreset(config.timeframes), costs: costs,
         // The funding file changes results too, so its hash is recorded beside the bars' (docs/benchmark-tsmom.md)
         data: Object.assign({manifest_sha256: crypto.createHash('sha256').update(manifestText).digest('hex'),
             files: files}, config.fundingHistory ? {funding_sha256: sha256File(config.fundingHistory)} : {}),
@@ -364,7 +430,7 @@ function summariseRun(dir, config) {
         const {trades} = generateReport(dir);
         const window = {from_ms: Date.parse(config.from), to_ms: Date.parse(config.to)};
         const metrics = trials.summariseReturns(trades, window);
-        return {metrics: metrics, metricsError: null};
+        return {metrics: metrics, metricsError: null, trades: trades};
     } catch (error) {
         return {metrics: null, metricsError: `${error.name || 'Error'}: ${error.message}`};
     }
@@ -399,7 +465,8 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
     const state = {connector: null, replayed: 0};
     try {
         const result = await replay(config, configHash, id, dir, state, {log, evalDir, trialInfo});
-        const {metrics, metricsError} = report ? summariseRun(dir, config) : {metrics: null, metricsError: null};
+        const {metrics, metricsError, trades} = report ? summariseRun(dir, config) :
+            {metrics: null, metricsError: null};
         const summary = result.manifest.summary;
         trials.finishTrial(handle, {
             ledgerSha256: result.manifest.ledger_sha256,
@@ -408,7 +475,7 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
                 order_requests: summary.order_requests},
             metrics: metrics, metricsError: report ? metricsError : 'report skipped (--no-report)',
         }, {time: now()});
-        return result;
+        return Object.assign(result, {trades: trades || null});
     } catch (error) {
         const failure = {
             run_id: id,
@@ -430,26 +497,76 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
     }
 }
 
+/**
+ * Every check of a run that can be made without writing anything (V01c): the run id, the trial (family, writer,
+ * clean tree, the ledger verifies and extends the committed copy), a free run folder, an instrument the venue lists
+ * or a spec, the holdout guard over the whole load range (warm-up included) and the data manifest reaching back to
+ * the warm-up start. The portfolio command runs it for every leg before the first replay, so a bad later leg cannot
+ * leave the earlier ones run and the rest missing. runFromConfig repeats its own checks when it runs.
+ * @returns {{configHash: string, runId: string}}
+ */
+function checkRun(config, {out = 'runs', runId, evalDir, trial} = {}) {
+    const configHash = hashJson(config);
+    const id = checkRunId(runId || defaultRunId(configHash));
+    if (!trial) {
+        throw new trials.TrialError('A backtest needs a trial for the trial ledger (family, purpose)', 'NO_TRIAL');
+    }
+    const venue = HistoricalDataConnector.VENUES[config.venue];
+    if (!config.instrumentSpec && !venue.instruments.some(i => i.name === config.instrument)) {
+        throw new Error(`Instrument ${config.instrument} is not listed for venue ${config.venue}: give ` +
+            'instrumentSpec, the instrument.json the fetcher wrote next to the data (docs/data.md)');
+    }
+    trials.preflight(trialInput(config, configHash, id, trial), {trialsDir: trial.trialsDir, writer: trial.writer,
+        git: trial.git, allowDirty: trial.allowDirty, reference: committedReference(trial)});
+    if (fs.existsSync(path.join(out, id))) {
+        throw new Error(`Run directory ${path.join(out, id)} already exists; pick another --run-id`);
+    }
+    const replayFrom = Date.parse(config.from);
+    const bench = BENCHMARKS[config.strategy];
+    const loadFrom = bench !== undefined ? bench.warmupStart(replayFrom, config[config.strategy], venue) :
+        warmupStart(replayFrom, config.timeframes, venue);
+    holdout.assertRangeAllowed({from: loadFrom, to: Date.parse(config.to), purpose: 'research'}, {evalDir});
+    const manifest = JSON.parse(fs.readFileSync(config.data.manifest, 'utf8'));
+    const starts = Object.values(manifest.files || {}).map(f => f.from_ms).filter(Number.isFinite);
+    const first = Number.isFinite(manifest.first_bar_ms) ? manifest.first_bar_ms :
+        (starts.length ? Math.min(...starts) : Infinity);
+    if (first > loadFrom) {
+        throw new HistoricalDataConnector.WarmupError(`Warm-up data too short: the run needs 1-minute data from ` +
+            `${new Date(loadFrom).toISOString()}, the data manifest starts at ` +
+            `${Number.isFinite(first) ? new Date(first).toISOString() : 'nowhere'}`);
+    }
+    return {configHash, runId: id};
+}
+
 async function replay(config, configHash, id, dir, state, {log, evalDir, trialInfo}) {
     const replayFrom = Date.parse(config.from);
     const replayTo = Date.parse(config.to);
     const venue = HistoricalDataConnector.VENUES[config.venue];
-    const isTsmom = config.strategy === 'tsmom';
-    const loadFrom = isTsmom ? tsmom.warmupStart(replayFrom, config.tsmom, venue) :
+    const bench = BENCHMARKS[config.strategy];
+    const isBench = bench !== undefined;
+    const loadFrom = isBench ? bench.warmupStart(replayFrom, config[config.strategy], venue) :
         warmupStart(replayFrom, config.timeframes, venue);
 
     const started = process.hrtime.bigint();
     const broker = Object.assign({}, config.broker, {depositBTC: config.startingEquityBTC});
+    if (config.instrumentSpec) {
+        Object.assign(broker, {depositBTC: undefined,
+            deposits: {[config.instrumentSpec.settlementCurrency]: config.startingEquity}});
+    }
     let funding = null;
     if (config.fundingHistory) {
         // Funding is accounting, not a signal: the series is read for the replay range only, through the guard
         funding = loadFundingSeries({file: config.fundingHistory, from: replayFrom, to: replayTo, evalDir});
         broker.fundingSeries = funding.series;
     }
+    // The carry benchmark reads funding as its signal: the raw rows from its look-back on, through the same guard
+    const signalRows = config.strategy === 'carry' ? loadFundingRows({file: config.fundingHistory,
+        from: carry.fundingFrom(replayFrom, config.carry), to: replayTo, evalDir}) : null;
     const connector = new HistoricalDataConnector({
         instrument: config.instrument,
+        instrumentSpec: config.instrumentSpec,
         venue: venue,
-        timeframes: isTsmom ? [tsmom.TIMEFRAME] :
+        timeframes: isBench ? [bench.TIMEFRAME] :
             [config.timeframes.HTF, config.timeframes.ITF, config.timeframes.LTF],
         replayFrom: replayFrom,
         data: {manifestPath: config.data.manifest, from: loadFrom, to: replayTo},
@@ -471,12 +588,17 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     }, funding ? {funding: {file: config.fundingHistory, sha256: sha256File(config.fundingHistory),
         rows_used: funding.rows,
         first: funding.first_ms === null ? null : new Date(funding.first_ms).toISOString(),
-        end: funding.last_ms === null ? null : new Date(funding.last_ms).toISOString()}} : {});
+        end: funding.last_ms === null ? null : new Date(funding.last_ms).toISOString(),
+        ...(signalRows ? {signal_rows: signalRows.length, signal_from: new Date(carry.fundingFrom(replayFrom,
+            config.carry)).toISOString()} : {})}} : {});
     const loaded = process.hrtime.bigint();
     log(`Loaded ${connector.store.length} 1-minute bars (warm-up from ${new Date(loadFrom).toISOString()})`);
 
     let lastLog = 0;
-    const strategyOptions = isTsmom ? {
+    const strategyOptions = config.strategy === 'carry' ? {
+        engineFactory: (c, {onDecision}) => new carry.CarryStrategy(c, {params: config.carry, onDecision,
+            fundingRows: signalRows}),
+    } : isBench ? {
         engineFactory: (c, {onDecision}) => new tsmom.TsmomStrategy(c, {params: config.tsmom, onDecision}),
     } : {
         timeframes: config.timeframes,
@@ -527,7 +649,10 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
             replay_seconds: replaySeconds,
             bars_per_second: replaySeconds > 0 ? result.barsReplayed / replaySeconds : null,
         },
-        decisions: isTsmom ? 'decisions.json holds one record per daily decision of the tsmom benchmark (returns, ' +
+        decisions: config.strategy === 'carry' ? 'decisions.json holds one record per daily decision of the carry ' +
+            'benchmark (funding rows and coverage of the look-back, annualised funding, direction, equity, current ' +
+            'and target position, action); requests.json holds every order call it made.' :
+            isBench ? 'decisions.json holds one record per daily decision of the tsmom benchmark (returns, ' +
             'signs, blend, realised volatility, weight, equity, current and target position, action); requests.json ' +
             'holds every order call it made.' :
             'decisions.json holds the facts of each bracket the engine queued (zone, timeframe, odds ' +
@@ -568,4 +693,5 @@ if (require.main === module) {
 }
 
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
-    portableConfig, STRATEGIES};
+    portableConfig, STRATEGIES, trialInput};
+module.exports.checkRun = checkRun;

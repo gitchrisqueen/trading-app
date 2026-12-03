@@ -270,9 +270,24 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Portfolio runner (issue #96). Floors just under measured.
+        "**/src/backtest/portfolio.js": {
+            "statements": 99,
+            "branches": 88,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/report.js": {
             "statements": 99,
             "branches": 89,
+            "functions": 99,
+            "lines": 99
+        },
+        // Funding-carry benchmark (issue #101). Measured 100 / 100 / 100 / 100 (statements / branches / functions /
+        // lines).
+        "**/src/strategies/carry.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
@@ -317,7 +332,8 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Baselines (issue #59). Measured locally (statements / branches / functions / lines): 100 / 97.25 / 100 / 100.
+        // Baselines (issues #59 and #146). Measured locally (statements / branches / functions / lines):
+        // 100 / 97.5 / 100 / 100.
         "**/src/backtest/baselines.js": {
             "statements": 99,
             "branches": 96,
@@ -328,6 +344,20 @@ module.exports = {
         "**/src/backtest/score.js": {
             "statements": 99,
             "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
+        // Overfitting statistics (issue #85). Measured 100 / 99.62 / 100 / 100.
+        "**/src/backtest/overfitting.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
+        // Walk-forward trials in the ledger (issue #85). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/walkforward-trials.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
