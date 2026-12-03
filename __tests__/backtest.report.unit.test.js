@@ -79,11 +79,13 @@ describe('the decision record', () => {
         const decisions = JSON.parse(fs.readFileSync(path.join(runDir, 'decisions.json'), 'utf8'));
         expect(manifest.summary.decisions).toBe(decisions.length);
         // T19: the stop is the demand distal line 99.5 (the lowest wick), so the risk is 1.5 and the reward-to-risk
-        // is 6 / 1.5 = 4
+        // is 6 / 1.5 = 4. T21: the entry (demand) zone is scored: freshness 3 (no visit), time 2 (a 2-candle base),
+        // strength 1 (its 3-candle leg-out spans 2.01, the ATR at the last base bar is 1.376, 1.46 times: at least 1.0
+        // and under 1.5), profit zone 3 (reward 6 over risk 1.5 is 4, to the supply). Total 3 + 1 + 2 + 3 = 9.
         expect(decisions[0]).toMatchObject({
             uid: 'S:99.5|E:101|T:107|1704853980|1704854460', direction: 'buy', zone: 'demand', role: 'LTF',
-            timeframe: 1, curve: 'EQUAL', trend: 'SIDEWAYS', rewardRisk: 4, oddsEnhancerScore: 8,
-            oddsEnhancer: {freshness: 3, strength: 0, time: 2, profitZone: 3},
+            timeframe: 1, curve: 'EQUAL', trend: 'SIDEWAYS', rewardRisk: 4, oddsEnhancerScore: 9,
+            oddsEnhancer: {freshness: 3, strength: 1, time: 2, profitZone: 3},
         });
         expect(decisions.map(d => d.direction)).toEqual(expect.arrayContaining(['buy', 'sell']));
         expect(manifest.decisions).toMatch(/decisions\.json/);
@@ -130,10 +132,12 @@ describe('TradingLogic onDecision', () => {
         tl.determineTrades();
         tl.determineTrades();
         expect(seen).toHaveLength(1);
-        // T19: stop 88, the lowest wick of the demand base and its first leg-out candle
+        // T19: stop 88, the lowest wick of the demand base and its first leg-out candle. T21: the entry zone is scored:
+        // freshness 3, time 1 (a 4-candle base), strength 2 (leg-out 91 to 106 is 15, the ATR at bar 10 is
+        // 88 / 11 = 8, 1.875 times), profit zone 3 (reward 28 over risk 4 is 7). Total 3 + 2 + 1 + 3 = 9.
         expect(seen[0]).toMatchObject({uid: 'S:88|E:92|T:120|1700000160|1700000460', direction: 'buy',
-            zone: 'demand', role: 'LTF', curve: 'EQUAL', trend: 'UP', oddsEnhancerScore: 8,
-            oddsEnhancer: {freshness: 3, strength: 0, time: 2, profitZone: 3}});
+            zone: 'demand', role: 'LTF', curve: 'EQUAL', trend: 'UP', oddsEnhancerScore: 9,
+            oddsEnhancer: {freshness: 3, strength: 2, time: 1, profitZone: 3}});
         expect(seen[0].time).toBe(tl.clock.now());
     });
 
@@ -180,7 +184,7 @@ describe('report on a real run', () => {
         // (1/101 - 1/107) = 0.00055520 BTC, fees per USD 0.0000014851 + 0.0000014019, risk per USD 0.00014926.
         // In price the risk is 1.5: the low 100.5 is -0.5 / 1.5 = -1/3 R and the high 107 is 6 / 1.5 = 4 R
         expect(t).toMatchObject({side: 'long', exit_reason: 'target', planned_entry: 101, planned_stop: 99.5,
-            planned_target: 107, zone: 'demand', oe_score: 8, curve: 'EQUAL', trend: 'SIDEWAYS',
+            planned_target: 107, zone: 'demand', oe_score: 9, curve: 'EQUAL', trend: 'SIDEWAYS',
             settlement_currency: 'BTC', open_at_end: false});
         expect(t.mae_r).toBeCloseTo(-1 / 3, 12);
         expect(t.mfe_r).toBeCloseTo(4, 12);
