@@ -61,6 +61,11 @@ Never resolve the conflict by editing the files: the check test fails on a hand-
 without a conflict, because the merged file is not what the merged inputs give. Ledger files and cards themselves never
 conflict (one file per writer and one card per trial or walk-forward).
 
+### When another PR adds trials
+
+Any PR that adds or changes a file under `eval/trials/` or `eval/cards/` must regenerate the leaderboard in the same
+PR, or the check test fails in CI. Run `npm run eval:leaderboard` and commit `eval/leaderboard/` with the trial files.
+
 ## Inputs: what the generator re-derives and what it trusts
 
 The generator reads three things, all committed: the trial ledger (`eval/trials/`, through the ledger's own
@@ -79,6 +84,7 @@ A **score card** carries into the repo what the leaderboard needs from the run f
 | The doubled-cost run's trades | Re-derived the same way against its own trial. The doubled-cost config is re-checked from the two ledger records (`costsDoubledCheck`) |
 | Out-of-sample periods | Re-derived: they must lie inside the run window and the run and every period must end before the holdout start (from the ledger and `eval/holdout.json`) |
 | Random-entry baseline: 95th percentile, its interval, seed count, master seed, the strategy figures it was made on, the weekly series | Trusted. Bound to the run by run id and trade-ledger hash and recorded with the sha256 of `baselines.json`, but not recomputed (that needs the bars). The score's own baseline floor still checks that it was made on exactly the scored trades, with 1,000 seeds and master seed 1 |
+| Whether the random-entry baseline applies (`random_entry_applies`, with `random_entry_reason_code` and `random_entry_reason` when it does not) | Copied by the card writer from `baselines.json` before it reads `random_entry`. When it is not `true` (a run with no R trades, or an older `baselines.json` without the field), the card carries no random-entry figures and the reason; the generator refuses a card whose figures and flag disagree, passes no baseline to `scoreRun`, so `floor_random_entry_baseline` fails, and the row's note gives the reason |
 | The writer's checks (`run_hashes`, `bars_loaded`, `baselines_match_run`, `trial_ledger_intact`, the `costs2x_` checks, and the rest of `REQUIRED_WRITER_CHECKS`) | Trusted. Each must be present and passed; a missing or failed one fails the entry's inputs |
 
 A walk-forward card holds one fold per test trial of the walk-forward, each with that test run's trades, checked
@@ -160,7 +166,8 @@ by luck. The go/no-go run decides, and live trading stays the owner's decision. 
 
 **Today nothing can be promoted.** Single runs are never out-of-sample by this rule, and a walk-forward card has no
 doubled-cost run and no random-entry baseline for its stitched trades yet, so its `floor_costs_doubled` and
-`floor_random_entry_baseline` fail. The tooling for those is issue #173.
+`floor_random_entry_baseline` fail. The tooling for those is issue #173. Until #173 lands, no entry can be promoted,
+and that is the correct state: a gate that cannot check a floor must not open.
 
 ## How to add a result
 

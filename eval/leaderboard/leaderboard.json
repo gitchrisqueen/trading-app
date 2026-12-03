@@ -772,6 +772,112 @@
         "reason": "no score card is committed for this entry",
         "status": "missing"
       },
+      "family": "v01-breadth",
+      "from": "2024-12-01T00:00:00.000Z",
+      "id": "tr_76001e718f2759a4",
+      "kind": "run",
+      "ledger_trades": 823,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "77d8f022db6beea6867c2b8826b204dbc19be8692afe108521706d00690a27a7",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 3 of 4: BTC-PERPETUAL hourly]",
+      "rank": 8,
+      "repeat_of": null,
+      "run_id": "v01-breadth-2025-03-BTC-PERPETUAL-hourly",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) v01-breadth-2025-01-BTC-PERPETUAL-daily, v01-breadth-2025-02-ETH-PERPETUAL-daily, v01-breadth-2025-03-BTC-PERPETUAL-hourly, v01-breadth-2025-04-ETH-PERPETUAL-hourly (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-12-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
       "family": "zone-baseline",
       "from": "2025-03-01T00:00:00.000Z",
       "id": "tr_77c8cb10e1fd2ad4",
@@ -843,7 +949,7 @@
         "promoted": false
       },
       "purpose": "T21 odds enhancers: scoringRules spec (entry zone, ATR strength, profit zone per trade, minimum 8) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
-      "rank": 8,
+      "rank": 9,
       "repeat_of": null,
       "run_id": "t21-spec-head",
       "score": null,
@@ -872,6 +978,322 @@
         }
       },
       "to": "2025-06-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "v01-breadth",
+      "from": "2024-12-01T00:00:00.000Z",
+      "id": "tr_93fd67ab88983277",
+      "kind": "run",
+      "ledger_trades": 351,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "23bc83cf79d89d76998111c995c7be953685b6fc98354e77e812be66038da3ac",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 1 of 4: BTC-PERPETUAL daily]",
+      "rank": 10,
+      "repeat_of": null,
+      "run_id": "v01-breadth-2025-01-BTC-PERPETUAL-daily",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) v01-breadth-2025-01-BTC-PERPETUAL-daily, v01-breadth-2025-02-ETH-PERPETUAL-daily, v01-breadth-2025-03-BTC-PERPETUAL-hourly, v01-breadth-2025-04-ETH-PERPETUAL-hourly (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-12-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "v01-breadth",
+      "from": "2024-12-01T00:00:00.000Z",
+      "id": "tr_a4c25e76fadb1070",
+      "kind": "run",
+      "ledger_trades": 134,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "cc09c17e1a976c801c4209c9100c3abbdb7073b1f18aa18d07b1aaa5f7b52474",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "value 0.000 does not meet the threshold"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 2 of 4: ETH-PERPETUAL daily]",
+      "rank": 11,
+      "repeat_of": null,
+      "run_id": "v01-breadth-2025-02-ETH-PERPETUAL-daily",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "passes": false,
+          "status": "ok",
+          "value": 0.00010208398608
+        },
+        "pbo": {
+          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) v01-breadth-2025-01-BTC-PERPETUAL-daily, v01-breadth-2025-02-ETH-PERPETUAL-daily, v01-breadth-2025-03-BTC-PERPETUAL-hourly, v01-breadth-2025-04-ETH-PERPETUAL-hourly (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-12-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "v01-breadth",
+      "from": "2024-12-01T00:00:00.000Z",
+      "id": "tr_dc67a95a75cd2eca",
+      "kind": "run",
+      "ledger_trades": 385,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "c5d3c440195fecd3cfe6928a3da3f9d8a447a35963c5152de65aaec88e0e7b70",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 4 of 4: ETH-PERPETUAL hourly]",
+      "rank": 12,
+      "repeat_of": null,
+      "run_id": "v01-breadth-2025-04-ETH-PERPETUAL-hourly",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) v01-breadth-2025-01-BTC-PERPETUAL-daily, v01-breadth-2025-02-ETH-PERPETUAL-daily, v01-breadth-2025-03-BTC-PERPETUAL-hourly, v01-breadth-2025-04-ETH-PERPETUAL-hourly (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-12-01T00:00:00.000Z"
     },
     {
       "card": {
@@ -949,7 +1371,7 @@
         "promoted": false
       },
       "purpose": "pre-specified time-series momentum benchmark, long-only, default costs, funding history, research period 2019-05-01 to the holdout",
-      "rank": 9,
+      "rank": 13,
       "repeat_of": null,
       "run_id": "v05a-lo-945d378",
       "score": null,
@@ -1055,7 +1477,7 @@
         "promoted": false
       },
       "purpose": "T21 odds enhancers: scoringRules legacy (the scoring and minimum 7 before T21) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
-      "rank": 10,
+      "rank": 14,
       "repeat_of": null,
       "run_id": "t21-legacy-head",
       "score": null,
@@ -1161,7 +1583,7 @@
         "promoted": false
       },
       "purpose": "pre-specified funding-carry benchmark, defaults, default costs",
-      "rank": 11,
+      "rank": 15,
       "repeat_of": null,
       "run_id": "v06-carry-61e05b3",
       "score": null,
@@ -1193,6 +1615,78 @@
     }
   ],
   "families": [
+    {
+      "amended": [],
+      "candidate": "tr_a4c25e76fadb1070",
+      "counts": {
+        "abandoned": 0,
+        "amended": 0,
+        "failed": 0,
+        "finished": 4,
+        "new_trials": 4,
+        "param_sets": 4,
+        "repeats": 0,
+        "started": 4,
+        "variants": 4
+      },
+      "family": "v01-breadth",
+      "parameter_sets": [
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 1,
+          "param_hash": "23bc83cf79d89d76998111c995c7be953685b6fc98354e77e812be66038da3ac",
+          "trials": 1
+        },
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 1,
+          "param_hash": "cc09c17e1a976c801c4209c9100c3abbdb7073b1f18aa18d07b1aaa5f7b52474",
+          "trials": 1
+        },
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 1,
+          "param_hash": "77d8f022db6beea6867c2b8826b204dbc19be8692afe108521706d00690a27a7",
+          "trials": 1
+        },
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 1,
+          "param_hash": "c5d3c440195fecd3cfe6928a3da3f9d8a447a35963c5152de65aaec88e0e7b70",
+          "trials": 1
+        }
+      ],
+      "statistics": {
+        "dsr": {
+          "passes": false,
+          "status": "ok",
+          "value": 0.00010208398608
+        },
+        "pbo": {
+          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
+          "passes": false,
+          "reason": "too_few_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) v01-breadth-2025-01-BTC-PERPETUAL-daily, v01-breadth-2025-02-ETH-PERPETUAL-daily, v01-breadth-2025-03-BTC-PERPETUAL-hourly, v01-breadth-2025-04-ETH-PERPETUAL-hourly (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "walk_forwards": 0
+    },
     {
       "amended": [
         {
@@ -1476,6 +1970,11 @@
         "records": 12
       },
       {
+        "file": "v01c-portfolio-runner.jsonl",
+        "head": "b9f78096a174551214b1f850f89971d7690ae180571851b7824c87657d238d70",
+        "records": 8
+      },
+      {
         "file": "v05a-tsmom-benchmark.jsonl",
         "head": "333d424172cfe1da394399a39d13af865649c634937bf9d26955fe46d4ca307d",
         "records": 4
@@ -1579,12 +2078,12 @@
   "statistics": {
     "dispersion": {
       "all_windows": {
-        "trials": 19,
-        "variance": 0.0619953993645
+        "trials": 23,
+        "variance": 0.057069912205
       },
       "one_per_set": {
-        "trials": 10,
-        "variance": 0.0764847349478
+        "trials": 14,
+        "variance": 0.0605452022928
       },
       "used": "one_per_set"
     },
@@ -1599,7 +2098,7 @@
     }
   },
   "summary": {
-    "entries": 11,
+    "entries": 15,
     "promoted": 0,
     "refused_cards": 0,
     "scored": 0
@@ -1608,13 +2107,13 @@
     "abandoned": 0,
     "amended": 5,
     "failed": 0,
-    "finished": 22,
-    "n": 27,
+    "finished": 26,
+    "n": 31,
     "n_definition": "new_trials over every family of the merged ledger: every trial started (finished, failed, abandoned or amended) minus repeats of a finished trial",
-    "param_sets": 9,
+    "param_sets": 13,
     "repeats": 0,
-    "started": 27,
-    "variants": 16,
+    "started": 31,
+    "variants": 20,
     "walk_forwards": 2
   }
 }

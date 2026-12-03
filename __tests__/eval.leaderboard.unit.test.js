@@ -230,6 +230,42 @@ describe('score cards', () => {
             c.baselines.ledger_sha256 = 'f'.repeat(64);
             return asFile(reseal(c));
         }, /baselines were not made from this run/],
+        ['random_entry_applies missing (a card from before issue #175)', (f) => {
+            const c = runCard(f);
+            delete c.baselines.random_entry_applies;
+            return asFile(reseal(c));
+        }, /random_entry_applies is not true or false/],
+        ['random entry said not to apply, yet figures carried', (f) => {
+            const c = runCard(f);
+            Object.assign(c.baselines, {random_entry_applies: false, random_entry_reason_code: 'no_r_trades',
+                random_entry_reason: 'x', weekly_mean_r: null, random_entry_p95_ci95: null, seeds_count: null,
+                master_seed: null});
+            return asFile(reseal(c));
+        }, /does not agree with the random-entry figures/],
+        ['random entry said not to apply, with no reason', (f) => {
+            const c = runCard(f);
+            Object.assign(c.baselines, {random_entry_applies: false, random_entry_reason_code: null,
+                random_entry_reason: null, weekly_mean_r: null, random_entry_p95: null, random_entry_p95_ci95: null,
+                seeds_count: null, master_seed: null});
+            return asFile(reseal(c));
+        }, /does not agree with the random-entry figures/],
+        ['random entry said not to apply, with a code but no reason', (f) => {
+            const c = runCard(f);
+            Object.assign(c.baselines, {random_entry_applies: false, random_entry_reason_code: 'no_r_trades',
+                random_entry_reason: null, weekly_mean_r: null, random_entry_p95: null, random_entry_p95_ci95: null,
+                seeds_count: null, master_seed: null});
+            return asFile(reseal(c));
+        }, /does not agree with the random-entry figures/],
+        ['random entry said to apply, with a reason it does not', (f) => {
+            const c = runCard(f);
+            c.baselines.random_entry_reason = 'x';
+            return asFile(reseal(c));
+        }, /does not agree with the random-entry figures/],
+        ['random entry said to apply, with a reason code', (f) => {
+            const c = runCard(f);
+            c.baselines.random_entry_reason_code = 'no_r_trades';
+            return asFile(reseal(c));
+        }, /does not agree with the random-entry figures/],
         ['a doubled-cost run that is the run itself', (f) => {
             const c = runCard(f);
             c.costs2x = {trial_id: c.trial_id, run_id: c.run_id, trades: c.trades};
@@ -405,6 +441,40 @@ describe('more card cases', () => {
         const e = board(f, [asFile(runCard(f, {baselines}))]).entries.find(x => x.run_id === 'run-a');
         expect(e.card.status).toBe('verified');
         expect(e.statistics.spa).toMatchObject({status: 'cannot_compute', reason: 'random_entry_series_missing'});
+    });
+
+    test('a card from a run with no R trades (baselines.json without a random entry) verifies and fails ' +
+        'the random-entry floor with the reason', () => {
+        const f = sharedLedger();
+        const row = f.rows.get('run-c');
+        const row2 = f.rows.get('run-a2');
+        const baselines = fx.noRBaselinesFor(row, []);
+        expect(baselines.buy_and_hold).toBeUndefined();
+        const sha = fx.sha256(JSON.stringify(baselines));
+        const scoreDoc = fx.scoreDocFor(row, row2, sha);
+        scoreDoc.sample.periods = [{from: row.from, to: row.to}];
+        const card = sc.buildRunCard({scoreDoc, row, trades: [], row2, trades2: f.trades.a2, baselines,
+            baselinesSha256: sha});
+        expect(card.baselines).toMatchObject({random_entry_applies: false, random_entry_reason_code: 'no_trades',
+            random_entry_reason: baselines.random_entry_reason, random_entry_p95: null, random_entry_p95_ci95: null,
+            seeds_count: null, master_seed: null, weekly_mean_r: null, strategy_expectancy_r: null});
+        const b = board(f, [asFile(card)]);
+        expect(b.refused_cards).toEqual([]);
+        const e = b.entries.find(x => x.run_id === 'run-c');
+        expect(e.card.status).toBe('verified');
+        expect(e.score.floors.find(x => x.name === 'random_entry_baseline').pass).toBe(false);
+        expect(e.note).toMatch(/^no trades with an R multiple .*; random-entry baseline does not apply \(no_trades\)/);
+        expect(e.promotion.promoted).toBe(false);
+        expect(e.promotion.failed.map(x => x.condition)).toContain('floor_random_entry_baseline');
+    });
+
+    test('a run card whose random entry does not apply names it in the row note', () => {
+        const f = sharedLedger();
+        const base = fx.noRBaselinesFor(f.rows.get('run-a'), f.trades.a);
+        const e = board(f, [asFile(runCard(f, {baselines: base}))]).entries.find(x => x.run_id === 'run-a');
+        expect(e.card.status).toBe('verified');
+        expect(e.note).toMatch(/^random-entry baseline does not apply \(no_r_trades\): The run took no trade/);
+        expect(e.score.floors.find(x => x.name === 'random_entry_baseline').pass).toBe(false);
     });
 
     test('an unexpected error while verifying is not swallowed as a refusal', () => {

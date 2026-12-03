@@ -74,9 +74,21 @@ function buildRunCard({scoreDoc, row, trades, row2, trades2, baselines, baseline
     if (inputs.baselines_sha256 !== baselinesSha256) {
         throw new CardError('baselines.json changed since score.json was written: score the run again', 'NO_SCORE');
     }
-    const random = baselines.random_entry || {};
+    // random_entry is read only when baselines.json says the baseline applies (docs/backtest-baselines.md, "A run
+    // with no R trades"). A file that does not say so (false, or an older file without the field) gives no figures,
+    // and the card carries the reason, so the random-entry floor fails with it instead of reading an absent baseline.
+    const applies = baselines.random_entry_applies === true && !!baselines.random_entry &&
+        typeof baselines.random_entry === 'object';
+    const random = applies ? baselines.random_entry : {};
     const dist = (random.expectancy_r && random.expectancy_r.distribution) || {};
     const strategy = baselines.strategy || {};
+    const code = baselines.random_entry_reason_code;
+    const notApplied = baselines.random_entry_applies === false ? {
+        code: typeof code === 'string' ? code : 'not_stated',
+        reason: typeof baselines.random_entry_reason === 'string' ? baselines.random_entry_reason :
+            'baselines.json says the random-entry baseline does not apply and gives no reason'} : {
+        code: 'not_stated', reason: 'baselines.json does not say the random-entry baseline applies ' +
+            '(random_entry_applies is not true): make it again with npm run backtest:baselines'};
     return seal({
         card_version: lb.CARD_VERSION, kind: 'run', trial_id: row.trial_id, run_id: row.run_id, family: row.family,
         out_of_sample: (scoreDoc.sample && scoreDoc.sample.periods || []).map(p => ({from: p.from, to: p.to})),
@@ -89,7 +101,10 @@ function buildRunCard({scoreDoc, row, trades, row2, trades2, baselines, baseline
             random_entry_p95_ci95: Array.isArray(dist.p95_ci95) ? dist.p95_ci95 : null,
             strategy_trades: finite(strategy.trades) ? strategy.trades : null,
             strategy_expectancy_r: finite(strategy.expectancy_r) ? strategy.expectancy_r : null,
-            weekly_mean_r: random.weekly_mean_r || null},
+            weekly_mean_r: random.weekly_mean_r || null,
+            random_entry_applies: applies,
+            random_entry_reason_code: applies ? null : notApplied.code,
+            random_entry_reason: applies ? null : notApplied.reason},
         writer_checks: (Array.isArray(scoreDoc.checks) ? scoreDoc.checks : []).map(c => ({name: String(c.name),
             ok: c.ok === true})).sort((a, b) => lb.cmp(a.name, b.name)),
     });

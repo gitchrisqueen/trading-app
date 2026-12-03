@@ -120,8 +120,21 @@ function baselinesFor(row, trades, p95 = 0.05) {
     const mean = withR.reduce((s, t) => s + t.r_multiple, 0) / withR.length;
     return {run_id: row.run_id, config_sha256: row.config_hash, ledger_sha256: row.ledger_sha256,
         strategy: {trades: withR.length, expectancy_r: mean},
+        random_entry_applies: true, random_entry_reason_code: null, random_entry_reason: null,
         random_entry: {seeds_count: 1000, master_seed: 1, expectancy_r: {distribution: {p95, p95_ci95: [0.04, 0.06]}},
             weekly_mean_r: {week_start: row.weekly_r.week_start, values: row.weekly_r.values.map(() => -0.01)}}};
+}
+
+/**
+ * A baselines.json for a run with no R trades, in the form the baselines command writes since issue #146 (PR #175):
+ * random_entry_applies false with the reason, random_entry null, no buy_and_hold.
+ */
+function noRBaselinesFor(row, trades) {
+    return {run_id: row.run_id, config_sha256: row.config_hash, ledger_sha256: row.ledger_sha256,
+        strategy: {trades: trades.length, trades_with_r: 0, open_at_end: 0, exposure: 1},
+        random_entry_applies: false, random_entry_reason_code: trades.length ? 'no_r_trades' : 'no_trades',
+        random_entry_reason: 'The run took no trade, so there is no trade count, stop distance or target to match.',
+        random_entry: null, random_entry_entry_cost_bound: null};
 }
 
 /** A score.json for run-a, as npm run eval:score writes it (only the fields the card writer reads). */
@@ -133,5 +146,5 @@ function scoreDocFor(row, row2, baselinesSha, checks) {
         ok: true, detail: null}))};
 }
 
-module.exports = {buildLedger, rowsByRun, baselinesFor, scoreDocFor, makeTrades, writeTrial, sha256, FROM, TO,
-    BROKER, DOUBLED};
+module.exports = {buildLedger, rowsByRun, baselinesFor, noRBaselinesFor, scoreDocFor, makeTrades, writeTrial, sha256,
+    FROM, TO, BROKER, DOUBLED};

@@ -224,6 +224,15 @@ function bindRunCard(card, file, ctx) {
     const weekly = b.weekly_mean_r;
     need(weekly === null || weekly === undefined || (typeof weekly.week_start === 'string' &&
         Array.isArray(weekly.values) && weekly.values.every(finite)), 'baselines.weekly_mean_r is malformed');
+    // The random-entry figures count only when the card says the baseline applies (baselines.json's
+    // random_entry_applies); a card that says it does not must carry no figures and a reason
+    need(typeof b.random_entry_applies === 'boolean', 'baselines.random_entry_applies is not true or false');
+    const applies = b.random_entry_applies;
+    need(applies ? b.random_entry_reason_code === null && b.random_entry_reason === null :
+        typeof b.random_entry_reason_code === 'string' && typeof b.random_entry_reason === 'string' &&
+        [b.random_entry_p95, b.random_entry_p95_ci95, b.seeds_count, b.master_seed, weekly].every(
+            v => v === null || v === undefined), 'baselines.random_entry_applies does not agree with the ' +
+        'random-entry figures and reason on the card');
 
     need(Array.isArray(card.writer_checks) && card.writer_checks.every(w => w && typeof w.name === 'string' &&
         typeof w.ok === 'boolean'), 'writer_checks is not a list of {name, ok}');
@@ -248,12 +257,13 @@ function bindRunCard(card, file, ctx) {
         {name: `costs2x_${c.name}`})));
 
     const baselines = {
-        random_entry: {expectancy_r: {distribution: {p95: b.random_entry_p95,
-            p95_ci95: b.random_entry_p95_ci95}}, seeds_count: b.seeds_count, master_seed: b.master_seed},
+        random_entry: applies ? {expectancy_r: {distribution: {p95: b.random_entry_p95,
+            p95_ci95: b.random_entry_p95_ci95}}, seeds_count: b.seeds_count, master_seed: b.master_seed} : null,
         strategy: {trades: b.strategy_trades, expectancy_r: b.strategy_expectancy_r},
     };
+    const randomEntry = applies ? null : {reason_code: b.random_entry_reason_code, reason: b.random_entry_reason};
     return {key: card.trial_id, input: {trades: tradeRows, outOfSample: periods, baselines,
-        costs2x: {trades: trades2}, verification: {checks}}, benchmark: weekly || null, periods};
+        costs2x: {trades: trades2}, verification: {checks}}, benchmark: weekly || null, periods, randomEntry};
 }
 
 /** Verify a walk-forward card against the ledger and return what scoreRun needs. Throws CardRefused. */
@@ -313,7 +323,7 @@ function verifyCard(file, text, ctx) {
         else throw new CardRefused(`unknown kind ${JSON.stringify(card.kind)}`);
         const scored = score.scoreRun(bound.input);
         return {ok: true, file, kind: card.kind, key: bound.key, scored, benchmark: bound.benchmark,
-            periods: bound.periods};
+            periods: bound.periods, randomEntry: bound.randomEntry || null};
     } catch (error) {
         if (!(error instanceof CardRefused) && !(error instanceof score.ScoreError)) throw error;
         return {ok: false, file, reason: error.message, names: claimedKey(file)};
@@ -502,8 +512,7 @@ function buildLeaderboard({view, cards, holdoutStartMs, holdoutStart}) {
                         'family\'s best weekly Sharpe ratio only', value: null, passes: false},
                 pbo: statSummary(f.pbo), spa: statSummary(f.spa),
                 applies_to: 'the family\'s plain (not walk-forward) trials'},
-                note: r.n_trades === 0 ? 'no trades with an R multiple (a benchmark): the profit score and the ' +
-                    'statistics cannot cover it until issue #163 gives it a weekly series' : null});
+                note: runNote(r, v)});
         }
     }
     for (const e of entries) e.promotion = promotionDecision(e);
@@ -549,6 +558,20 @@ function buildLeaderboard({view, cards, holdoutStartMs, holdoutStart}) {
         families,
         refused_cards: refused.map(r => ({file: r.file, reason: r.reason})),
     };
+}
+
+/** The note of a single-run row: no R trades, or a card whose random-entry baseline does not apply. */
+function runNote(row, verified) {
+    const notes = [];
+    if (row.n_trades === 0) {
+        notes.push('no trades with an R multiple (a benchmark): the profit score and the statistics cannot cover ' +
+            'it until issue #163 gives it a weekly series');
+    }
+    if (verified && verified.randomEntry) {
+        notes.push(`random-entry baseline does not apply (${verified.randomEntry.reason_code}): ` +
+            `${verified.randomEntry.reason} The random_entry_baseline floor fails`);
+    }
+    return notes.length ? notes.join('; ') : null;
 }
 
 /** Promoted first, then out-of-sample before declared, then score (high first, none last), then id. */

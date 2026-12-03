@@ -67,6 +67,8 @@ describe('run cards', () => {
         expect(card.trades.length).toBe(60);
         expect(card.card_sha256).toBe(lb.cardHash(card));
         expect(card.baselines.random_entry_p95).toBe(0.05);
+        expect(card.baselines).toMatchObject({random_entry_applies: true, random_entry_reason_code: null,
+            random_entry_reason: null});
         expect(card.writer_checks.map(c => c.name)).toEqual(lb.REQUIRED_WRITER_CHECKS.slice().sort());
         const b = lb.buildLeaderboard({view: trials.loadLedgers(f.trialsDir), cards: [{file: sc.cardFileName(card),
             text: JSON.stringify(card)}], holdoutStartMs: Date.parse('2025-12-01'), holdoutStart: 'x'});
@@ -84,6 +86,28 @@ describe('run cards', () => {
         expect(card.writer_checks).toEqual([]);
         expect(card.baselines).toMatchObject({seeds_count: null, master_seed: null, random_entry_p95: null,
             random_entry_p95_ci95: null, strategy_trades: null, strategy_expectancy_r: null, weekly_mean_r: null});
+    });
+
+    test.each([
+        ['an older baselines.json without random_entry_applies', (b) => { delete b.random_entry_applies; },
+            'not_stated', /does not say the random-entry baseline applies/],
+        ['random_entry_applies true but no random entry', (b) => { b.random_entry = null; }, 'not_stated',
+            /does not say the random-entry baseline applies/],
+        ['random_entry_applies false with no code or reason', (b) => {
+            Object.assign(b, {random_entry_applies: false, random_entry_reason_code: undefined,
+                random_entry_reason: 7});
+        }, 'not_stated', /says the random-entry baseline does not apply and gives no reason/],
+    ])('random_entry is not read when baselines.json does not say it applies: %s', (label, change, code, reason) => {
+        const row = f.rows.get('run-a');
+        const row2 = f.rows.get('run-a2');
+        const baselines = fx.baselinesFor(row, f.trades.a);
+        change(baselines);
+        const card = sc.buildRunCard({scoreDoc: fx.scoreDocFor(row, row2, 'h'), row, trades: f.trades.a, row2,
+            trades2: f.trades.a2, baselines, baselinesSha256: 'h'});
+        expect(card.baselines).toMatchObject({random_entry_applies: false, random_entry_reason_code: code,
+            random_entry_p95: null, random_entry_p95_ci95: null, seeds_count: null, master_seed: null,
+            weekly_mean_r: null});
+        expect(card.baselines.random_entry_reason).toMatch(reason);
     });
 
     test.each([
