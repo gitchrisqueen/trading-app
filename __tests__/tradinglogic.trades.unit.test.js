@@ -8,7 +8,7 @@
 // (bodies 91-92). A buy from the demand has stop 91, entry 92 and target 120.
 
 const f = require('./fixtures/candles');
-const {makeLogic, useFixedClock, LTF, ITF} = require('./fixtures/harness');
+const {makeLogic, useFixedClock, LTF, ITF, LEGACY_RULES} = require('./fixtures/harness');
 
 beforeEach(useFixedClock);
 afterEach(() => jest.useRealTimers());
@@ -16,8 +16,8 @@ afterEach(() => jest.useRealTimers());
 const SUPPLY_BASE = f.TRADE.slice(2, 4);
 const DEMAND_BASE = f.TRADE.slice(7, 11);
 
-function tradeLogic(price = f.TRADE_PRICE) {
-    const {tl, connector} = makeLogic({bars: {[LTF]: f.TRADE, [ITF]: f.TRADE}, price: price});
+function tradeLogic(price = f.TRADE_PRICE, logic) {
+    const {tl, connector} = makeLogic({bars: {[LTF]: f.TRADE, [ITF]: f.TRADE}, price: price, logic: logic});
     tl.assessTimeFrame(LTF);
     tl.assessTimeFrame(ITF);
     return {tl, connector};
@@ -219,8 +219,8 @@ describe('determineTrades', () => {
     });
 
     test.each([
-        ['HIGH', 'UP', [['ITF supply', 'sell']]],
-        ['HIGH', 'STRONGUP', [['ITF supply', 'sell']]],
+        ['HIGH', 'UP', [['LTF supply', 'sell']]],
+        ['HIGH', 'STRONGUP', [['LTF supply', 'sell']]],
         ['HIGH', 'SIDEWAYS', [['LTF supply', 'sell']]],
         ['HIGH', 'DOWN', [['LTF supply', 'sell']]],
         ['EQUAL', 'UP', [['LTF demand', 'buy']]],
@@ -228,10 +228,10 @@ describe('determineTrades', () => {
         ['EQUAL', 'STRONGDOWN', [['LTF supply', 'sell']]],
         ['LOW', 'UP', [['LTF demand', 'buy']]],
         ['LOW', 'SIDEWAYS', [['LTF demand', 'buy']]],
-        ['LOW', 'DOWN', [['ITF demand', 'buy']]]
+        ['LOW', 'DOWN', [['LTF demand', 'buy']]]
     ])('curve %s, trend %s queues %j', (curve, trend, expected) => {
-        // The ITF holds the same bars as the LTF here, so ITF and LTF zones give the same uid.
-        const uids = {'LTF supply': SELL_LTF, 'ITF supply': SELL_LTF, 'LTF demand': BUY_LTF, 'ITF demand': BUY_LTF};
+        // Every cell reads the LTF zone (image5; spec section 12 item 13)
+        const uids = {'LTF supply': SELL_LTF, 'LTF demand': BUY_LTF};
         expect(decide(curve, trend, true)).toEqual(expected.map(([zone, dir]) => [uids[zone], dir]));
     });
 
@@ -248,8 +248,21 @@ describe('determineTrades', () => {
         expect(tl.getQueuedOrders().get(BUY_LTF)).toBe(first);
     });
 
-    test('High + Up uses the ITF zone: with no ITF supply nothing is queued', () => {
+    test('High + Up sells the LTF supply, not the ITF supply: with no ITF supply the LTF sell is still queued', () => {
+        // Fixed by T22. Before it, the High + Up cell read the ITF supply (see the legacy test below)
         const {tl} = tradeLogic();
+        tl.zoneMap.set(ITF, tl.getZoneTypes());
+        tl.curve = tl.curvePlacements.HIGH;
+        tl.trend = tl.trends.UP;
+        tl.htfReward = 3;
+        tl.htfRisk = 1;
+        tl.determineTrades();
+        expect(tl.getQueuedOrders().size).toBe(1);
+        expect([...tl.getQueuedOrders().values()][0].direction).toBe('sell');
+    });
+
+    test('legacy rules: High + Up uses the ITF zone, so with no ITF supply nothing is queued', () => {
+        const {tl} = tradeLogic(f.TRADE_PRICE, LEGACY_RULES);
         tl.zoneMap.set(ITF, tl.getZoneTypes());
         tl.curve = tl.curvePlacements.HIGH;
         tl.trend = tl.trends.UP;
@@ -283,17 +296,5 @@ describe('spec rules (not implemented yet)', () => {
     test.failing('the default minimum odds-enhancer score is 8', () => {
         const {tl} = makeLogic();
         expect(tl.minOddsEnhancerScore).toBe(8);
-    });
-
-    // Spec section 8: this spec uses the LTF zone for every matrix cell. Fixed by T22.
-    test.failing('High + Uptrend sells the LTF supply, not the ITF supply', () => {
-        const {tl} = tradeLogic();
-        tl.zoneMap.set(ITF, tl.getZoneTypes());
-        tl.curve = tl.curvePlacements.HIGH;
-        tl.trend = tl.trends.UP;
-        tl.htfReward = 3;
-        tl.htfRisk = 1;
-        tl.determineTrades();
-        expect(tl.getQueuedOrders().size).toBe(1);
     });
 });

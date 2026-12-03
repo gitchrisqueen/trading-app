@@ -9,7 +9,9 @@ copy of it. Two pieces make that work:
   broker (`docs/backtest-simbroker.md`). It owns the simulated clock the engine is built with.
 - `src/backtest/runner.js` (`runBacktest`) moves time forward one 1-minute bar at a time.
 
-Backtest only: nothing here talks to an exchange or places a real order. The trading rules are unchanged.
+Backtest only: nothing here talks to an exchange or places a real order. Since T22 the default trading rules
+are `spec`; `contextRules: "legacy"` reproduces the earlier curve, trend and decision-table rules for a
+comparison (see the `contextRules` row below).
 
 ## Run one
 
@@ -43,6 +45,8 @@ Backtest only: nothing here talks to an exchange or places a real order. The tra
    | `timeframes` | `daily` | `daily` (HTF `1D`, ITF 60, LTF 15), `hourly` (60 / 15 / 5), or `{"HTF", "ITF", "LTF"}` with HTF > ITF > LTF |
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
+   | `sizingMode` | `spec` | `spec` (size from the stop distance, `riskPct` of the realised balance) or `legacy` (the sizing before T18, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
+   | `contextRules` | `spec` | `spec` (curve, trend and decision table as the spec gives them) or `legacy` (the rules before T22, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -74,22 +78,20 @@ of any hash.
 
 ## Event order
 
-The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, runMode: 'backtest'})`
-(`runMode: 'backtest'` is what lets a run pick `params.sizingMode: 'legacy'` through its own `engineFactory`, to
-compare the pre-T18 sizing with the spec sizing; a live engine refuses it, so going back to the pre-T18 sizing in
-a live run means reverting the T18 PR). To run the legacy sizing, pass the factory to `runBacktest`:
+The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true,
+params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'` and `sizingMode: 'legacy'` run; a live engine
+refuses both). Going back to the pre-T18 sizing in a live run means reverting the T18 PR. To compare the two sizings,
+set `"sizingMode": "legacy"` in the run config (the table below), or pass `params` to `runBacktest`:
 
 ```js
-const engineFactory = (connector) => new TradingLogic(connector, false,
-    {clock: connector.clock, runMode: 'backtest', params: {sizingMode: 'legacy'}});
-const result = await runBacktest({connector, timeframes, engineFactory});
+const result = await runBacktest({connector, timeframes, params: {sizingMode: 'legacy'}});
 ```
 
 `__tests__/backtest.runner.unit.test.js` ("A/B: sizingMode legacy runs in a backtest and gives the pre-T18 size of
-10") runs exactly this on the end-to-end scenario. The engine sizes from the connector's
-`getInstrumentSpec`, so the broker's tick size, contract size, taker fee and slippage are the ones in the risk. Its
-timeframe roles are set, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()`
-are delivered and the engine drained. Then, for each 1-minute bar t in `[from, to)`:
+10") runs the legacy sizing on the end-to-end scenario. The engine sizes from the connector's `getInstrumentSpec`, so
+the broker's tick size, contract size, taker fee and slippage are the ones in the risk. Its timeframe roles are set,
+and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered and the
+engine drained. Then, for each 1-minute bar t in `[from, to)`:
 
 | Step | What happens | Clock | Price the engine reads |
 |---|---|---|---|

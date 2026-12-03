@@ -387,6 +387,11 @@ describe('validateSizingConfig and validateSizingMode', () => {
         expect(DEFAULT_PARAMS.sizingMode).toBe('spec');
     });
 
+    test('an unknown run mode is refused', () => {
+        expect(() => sizing.validateSizingConfig(DEFAULT_PARAMS, 'paper'))
+            .toThrow(/runMode must be one of live, backtest/);
+    });
+
     test('validateSizingMode does not look at riskPct', () => {
         expect(() => sizing.validateSizingMode(createParams({riskPct: 5}), 'live')).not.toThrow();
         expect(() => sizing.validateSizingConfig(createParams({riskPct: 5}), 'live')).toThrow(/hard cap/);

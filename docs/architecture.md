@@ -28,13 +28,13 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | Module | What it holds | Inputs | Output |
 |---|---|---|---|
 | `params.js` | Every number or switch the rules use, named, with the value the code used before T17 | overrides | a mutable copy of the defaults |
-| `candles.js` | Bar body and range, boring and exciting bars, base extremes, zone time | a bar or a base | numbers, booleans |
+| `candles.js` | Bar body and range, boring and exciting bars, base extremes, zone time, true range and ATR | a bar, a base or bars | numbers, booleans |
 | `zones.js` | Base discovery, zone type, proximal and distal lines, zone maps, latest and opposing zone | bars, bases, current price | bases, zone maps, zones |
 | `freshness.js` | Touch count, fresh test | a zone, the bars after it | a count, a boolean |
-| `curve.js` | Curve placement, HTF reward and risk | HTF supply and demand zones, price | `{placement, htfReward, htfRisk}` |
-| `trend.js` | Pivot size, pivot highs and lows, trend | ITF bars, pivot size | `{trend, HL, HH, LL, LH}` |
+| `curve.js` | Nearest fresh supply and demand, curve placement, HTF reward and risk; the pre-T22 curve as `placeOnCurveLegacy` | HTF zone maps, HTF bars, price | `{placement, htfReward, htfRisk}` |
+| `trend.js` | Pivots, trend; the pre-T22 trend as `determineTrendLegacy` | ITF bars, parameters | `{trend, HL, HH, LL, LH}` |
 | `oddsenhancers.js` | Legs out, the four scores, their total | touch count, legs, zone length, HTF reward and risk | `{freshness, strength, time, profitZone}` |
-| `matrix.js` | The curve, trend and zone decision table as data | curve key, trend key | list of `{zone, timeframe}` cells |
+| `matrix.js` | The 18-cell decision table of image5 as data (`DECISION_TABLE`); the pre-T22 table as `lookupLegacy` | curve key, trend key | list of `{zone, timeframe}` cells; empty means Wait |
 | `tradeplan.js` | Entry, stop and target; bracket order object; uid and label; reward-to-risk | zones, price, odds enhancers, order types | bracket orders, numbers, strings |
 | `sizing.js` | `positionSize` (size from the stop distance, tick form and inverse form, round down, leverage check), config checks, the instrument-spec view, and the legacy sizing kept for backtests | entry, stop, equity, instrument spec, parameters | `{size, reason, ...}`, numbers |
 | `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
@@ -48,9 +48,11 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 2. **Bases and zones.** `updateBaseMap` reads a window of bars (`StrategyEngine.getBarsMapped`) and
    `zones.discoverBasesFromBars` finds the bases. `discoverZones` sorts them with `zones.classifyZones`, using
    `freshness` for each base, into `tl.zoneMap`.
-3. **Curve and trend.** On the HTF, `curve.placeOnCurve` sets `tl.curve`, `tl.htfReward` and `tl.htfRisk`. On the
-   ITF, `trend.determineTrend` sets `tl.trend`.
-4. **Trade intents.** On the LTF, `determineTrades` asks `matrix.lookup` which zones to trade, builds each trade
+3. **Curve and trend.** On the HTF, `curve.determine` sets `tl.curve`, `tl.htfReward` and `tl.htfRisk`. On the
+   ITF, `trend.determine` sets `tl.trend`. Both follow `params.contextRules` (below). An unknown curve or trend
+   is a named value (`UNKOWN`, the historical spelling), never an error.
+4. **Trade intents.** On the LTF, `determineTrades` asks `matrix.lookupFor` which zones to trade (nothing for an
+   unknown curve or trend), builds each trade
    with `tradeplan` (entry and stop from the zone, target from the opposing zone, scores from `oddsenhancers`),
    filters on reward-to-risk and score, and queues the bracket on the TradeManager.
 5. **Orders out.** The TradeManager places queued brackets when price is ready, sized through the host's
@@ -69,7 +71,8 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 
 `StrategyEngine.evaluate` runs steps 2 to 4 for all three timeframes in one call, with everything it reads passed
 in the snapshot. `__tests__/engine.strategyengine.unit.test.js` checks it against TradingLogic on 480 fixture
-cases (curve, trend, HTF reward and risk, zones per timeframe, the orders queued, and the unknown-trend error).
+cases per rule set, spec and legacy (curve, trend, HTF reward and risk, zones per timeframe, the orders queued,
+and under the legacy rules the unknown-trend error).
 
 ## How the split keeps behaviour the same
 
@@ -108,7 +111,7 @@ split, while `__tests__/engine.strategyengine.unit.test.js` only checks that Str
 | T19 | `zones.js`, `candles.js` | Zone detection per the diagrams, wick distal, zone type fixed at detection |
 | T20 | `freshness.js` | Freshness per spec section 5 |
 | T21 | `oddsenhancers.js` | Scores on the entry zone, ATR strength, profit zone per trade |
-| T22 | `curve.js`, `trend.js`, `matrix.js` | Nearest fresh zones, price outside the range, sideways tolerance, the spec's table |
+| T22 (landed) | `curve.js`, `trend.js`, `matrix.js` | Nearest fresh zones, price outside the range, sideways tolerance, the spec's table; the old rules stay as `contextRules: 'legacy'` |
 | T23 | `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter |
 | T24 | `trademanager.js` (risk limits) | Daily loss limit, max open positions, kill switch, live-trading gate |
 | T25 | `params.js` (`zoneInstrument`, `timeframePresets`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets |
@@ -140,7 +143,7 @@ Every value below is the value the code used before T17, except the sizing rows 
 | `maxOddsEnhancerScore` | 10 | legacy sizing: the risk multiplier divides the score by this |
 | `minRewardRiskRatio` | 3 | trade filter |
 | `minOddsEnhancerScore` | 7 | trade filter |
-| `sizingMode` (T18) | `spec` | sizing: `spec` sizes from the stop distance. `legacy` is the pre-T18 sizing for backtest comparison: refused unless the engine's `runMode` is `backtest` |
+| `sizingMode` (T18) | `spec` | sizing: `spec` sizes from the stop distance. `legacy` is the pre-T18 sizing for backtest comparison: refused unless the engine's `backtest` option is true |
 | `riskPct` (T18) | 0.01 | sizing: share of the realised balance the loss at the stop may use. Above 0.02 it is refused at start-up; a later change above 0.02 is clamped to 0.02 |
 | `includeCostsInRisk` (T18) | true | sizing: the loss at the stop includes the taker fee on the stop fill and the stop slippage |
 | `exitSlippageTicks` (T18) | 2 | sizing: stop slippage in ticks when the instrument spec carries none (the simulated broker's default) |
@@ -216,9 +219,31 @@ value. Risk is not added up across brackets: the engine opens one bracket per in
 from the realised balance while another position is open elsewhere.
 
 `sizingMode: 'legacy'` keeps the pre-T18 calculation in `sizing.legacyBracketSize` (risk capped at one tick, size
-rounded up, a leverage multiplier with an inverted clamp) so a backtest can compare the two. The engine takes a
-`runMode` constructor option, `live` by default; the backtest runner passes `backtest`. `legacy` with any other
-run mode throws at construction and in `init`, and `getBracketTradeSize` returns no size if the mode changes later.
+rounded up, a leverage multiplier with an inverted clamp) so a backtest can compare the two. The engine takes the
+`backtest` constructor option (false by default; the backtest runner sets it). `legacy` in a live engine throws at
+construction and in `init`, and `getBracketTradeSize` returns no size if the mode changes later. Run configs and
+hashes made before T18 will not match new ones, because the normalised run config gained a `sizingMode` key. To
+undo T18, `git revert` its squash commit on `master`; nothing is deployed, so a revert needs no migration.
+
+### Context rules (T22)
+
+These are new in T22. `contextRules` changes when the live engine decides to buy, sell or wait. Every value that no
+diagram gives is a research default: a guess the source does not give, untested (spec sections 7, 12 and 13).
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `contextRules` | `spec` | curve, trend, matrix. `spec`: nearest fresh zones, High or Low outside the range, Unknown without a fresh zone on a side, equal pivots within a tolerance, an unknown curve or trend means Wait, every matrix cell reads the LTF zone. `legacy`: exactly the behaviour before T22, for backtest comparison only. `TradingLogic` and `StrategyEngine` refuse it unless built with `backtest: true` (the backtest runner does that; a config file selects it with `"contextRules": "legacy"`), and `init` checks again, so a live start-up cannot run it |
+| `pivotLen` | 2 | trend (`spec`): bars on each side of a pivot, whatever the timeframe preset (image7 gives 2 pivots; the bar count is a research default). `legacy` keeps the HTF-to-ITF ratio minus one |
+| `equalToleranceAtr` | 0.25 | trend (`spec`): two pivots are equal when they differ by at most this many ATRs (research default) |
+| `atrPeriod`, `atrSmoothing` | 14, `simple` | trend (`spec`): ATR(14) as the simple mean of the last 14 true ranges (the spec does not say which smoothing; research default). Another smoothing is refused with an error until it is added |
+
+`curveDivisions` (3, image14) and `pivotCount` (2, image7) are unchanged. `pivotCount` is used by `legacy` only.
+
+**Rolling back T22.** To compare, run the same backtest config twice, once with `"contextRules": "spec"` and once
+with `"legacy"`. To undo the change, `git revert <sha>` the T22 squash commit on `master` (the repo squash-merges, so
+there is no `-m` flag; find the sha with `git log --oneline -- src/engine/matrix.js`). Run
+configs and hashes made before T22 will not match new ones, because the normalised config gained a
+`contextRules` key. Nothing is deployed, so a revert needs no migration.
 
 `new TradingLogic(connector, debug, {params: {...}})` overrides a default for one engine. Nothing in `src/app.js`
 passes it, so the live engine runs on the defaults above.

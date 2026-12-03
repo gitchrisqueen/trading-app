@@ -19,6 +19,8 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson} = require('../../src/backtest/runner');
+const {CONTEXT_RULES} = require('../../src/engine/params');
+const {SIZING_MODES} = require('../../src/engine/sizing');
 
 const MINUTE_MS = 60000;
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
@@ -60,7 +62,8 @@ function parseTime(value, label) {
  */
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
-    const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC'];
+    const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
+        'contextRules', 'sizingMode'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -76,6 +79,14 @@ function normaliseConfig(raw) {
     }
     const equity = raw.startingEquityBTC === undefined ? 1 : raw.startingEquityBTC;
     if (!(typeof equity === 'number' && equity > 0)) throw new Error('Config startingEquityBTC must be above 0');
+    const contextRules = raw.contextRules === undefined ? 'spec' : raw.contextRules;
+    if (!CONTEXT_RULES.includes(contextRules)) {
+        throw new Error(`Config contextRules must be one of ${CONTEXT_RULES.join(', ')}`);
+    }
+    const sizingMode = raw.sizingMode === undefined ? 'spec' : raw.sizingMode;
+    if (!SIZING_MODES.includes(sizingMode)) {
+        throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
+    }
     return {
         instrument: raw.instrument || 'BTC-PERPETUAL',
         venue: venue,
@@ -85,6 +96,8 @@ function normaliseConfig(raw) {
         timeframes: resolveTimeframes(raw.timeframes || 'daily'),
         broker: broker,
         startingEquityBTC: equity,
+        contextRules: contextRules,
+        sizingMode: sizingMode,
     };
 }
 
@@ -207,6 +220,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     const result = await runBacktest({
         connector: connector,
         timeframes: config.timeframes,
+        params: {contextRules: config.contextRules, sizingMode: config.sizingMode},
         replayTo: replayTo,
         onBar: ({index}) => {
             state.replayed = index;

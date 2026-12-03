@@ -125,11 +125,17 @@ describe('matrix', () => {
         expect(matrix.lookup('toString', 'UP')).toEqual([]);
     });
 
-    test('pins the cells that differ from the spec (ITF zones in High+Up and Low+Down)', () => {
-        expect(matrix.lookup('HIGH', 'UP')).toEqual([{zone: 'supply', timeframe: 'ITF'}]);
-        expect(matrix.lookup('LOW', 'STRONGDOWN')).toEqual([{zone: 'demand', timeframe: 'ITF'}]);
+    test('the spec table reads the LTF zone in every cell, including High+Up and Low+Down', () => {
+        expect(matrix.lookup('HIGH', 'UP')).toEqual([{zone: 'supply', timeframe: 'LTF'}]);
+        expect(matrix.lookup('LOW', 'STRONGDOWN')).toEqual([{zone: 'demand', timeframe: 'LTF'}]);
         expect(matrix.lookup('EQUAL', 'SIDEWAYS')).toEqual([{zone: 'demand', timeframe: 'LTF'},
             {zone: 'supply', timeframe: 'LTF'}]);
+    });
+
+    test('the legacy table pins the two ITF cells the spec table fixed', () => {
+        expect(matrix.lookupLegacy('HIGH', 'UP')).toEqual([{zone: 'supply', timeframe: 'ITF'}]);
+        expect(matrix.lookupLegacy('LOW', 'STRONGDOWN')).toEqual([{zone: 'demand', timeframe: 'ITF'}]);
+        expect(matrix.lookupLegacy('UNKOWN', 'UP')).toEqual([]);
     });
 });
 
@@ -161,13 +167,16 @@ describe('freshness, curve and trend', () => {
         expect([freshness.isFresh(1), freshness.isFresh(2), freshness.isFresh(2, 2)]).toEqual([true, false, true]);
     });
 
-    test('a missing zone gives Equal and keeps the HTF reward and risk', () => {
+    test('a missing zone gives Unknown and keeps the HTF reward and risk (legacy: Equal)', () => {
         expect(curve.placeOnCurve(false, f.DBR_BASE, 100)).toEqual(
+            {placement: 'UNKOWN', htfReward: undefined, htfRisk: undefined});
+        expect(curve.placeOnCurveLegacy(false, f.DBR_BASE, 100)).toEqual(
             {placement: 'EQUAL', htfReward: undefined, htfRisk: undefined});
     });
 
-    test('too few pivots give no trend', () => {
-        expect(trend.determineTrend(f.TREND.tooShort, 2).trend).toBeNull();
+    test('too few pivots: spec names the trend Unknown, legacy gives no trend', () => {
+        expect(trend.determineTrendSpec(f.TREND.tooShort).trend).toBe('UNKOWN');
+        expect(trend.determineTrendLegacy(f.TREND.tooShort, 2).trend).toBeNull();
         expect(trend.getPivotSize(15, 5)).toBe(2);
     });
 });

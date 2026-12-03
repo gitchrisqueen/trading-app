@@ -13,7 +13,7 @@ const oddsEnhancers = require('./engine/oddsenhancers');
 const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
-const {createParams} = require('./engine/params');
+const {createParams, assertContextRules} = require('./engine/params');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
 
@@ -33,10 +33,9 @@ class TradingLogic {
      * @param {number} [options.maxEventQueueLength] - a warning prints when more events than this are waiting
      * @param {number} [options.maxEventDurationMs] - an error line prints at each multiple of this (real time,
      *        default 60000) while one event handler is still running
-     * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js). Each default is
-     *        the value the engine has always used.
-     * @param {string} [options.runMode] - 'live' (default) or 'backtest'. params.sizingMode 'legacy' is refused
-     *        unless this is 'backtest'. The backtest runner sets it.
+     * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js)
+     * @param {boolean} [options.backtest] - true when this engine replays history. Only a backtest may run with
+     *        `contextRules: 'legacy'` or `sizingMode: 'legacy'`; the constructor and `init` refuse them otherwise.
      * @param {Object} [options.instrumentSpec] - the instrument facts for sizing (tick size, contract size,
      *        inverse or linear, minimum size, taker fee), see sizing.normalizeSizingSpec. Defaults to the
      *        connector's optional `getInstrumentSpec(instrument)`. With neither, no trade is sized.
@@ -44,8 +43,9 @@ class TradingLogic {
     constructor(dataConnector, debug = false, options = {}) {
         // One parameters object. The old public fields (minRewardRiskRatio, tickValue, ...) read and write it.
         this.params = createParams(options && options.params);
-        this.runMode = (options && options.runMode) || 'live';
+        this.isBacktest = !!(options && options.backtest === true);
         this.instrumentSpec = (options && options.instrumentSpec) || null;
+        assertContextRules(this.params, this.isBacktest);
         sizing.validateSizingConfig(this.params, this.runMode);
         this._debug = debug;
         this.testRan = false;
@@ -246,6 +246,8 @@ class TradingLogic {
      * @returns {Promise<void>}
      */
     async init() {
+        // The live start-up refuses the pre-T22 rules, also when they were set after construction
+        assertContextRules(this.params, this.isBacktest);
         this.log('Started');
         // Parameters can change after construction: check the sizing configuration again before anything runs
         sizing.validateSizingConfig(this.params, this.runMode);
@@ -961,28 +963,22 @@ class TradingLogic {
     }
 
     determineCurve() {
-
-        let freshSupply = this.getFreshSupplyTimeFrame(this.HTF);
-        if (!freshSupply) {
-            freshSupply = this.getLatestSupplyTimeFrame(this.HTF);
-        }
-
-        let freshDemand = this.getFreshDemandTimeFrame(this.HTF);
-        if (!freshDemand) {
-            freshDemand = this.getLatestDemandTimeFrame(this.HTF);
-        }
-
-        if (freshSupply !== false && freshDemand !== false) {
-            let placed = curve.placeOnCurve(freshSupply, freshDemand, this.getCurrentPrice(this.HTF),
-                this.params.curveDivisions);
+        // 'spec': the nearest fresh supply above and demand below price (src/engine/curve.js). 'legacy': the latest
+        // zones, kept for backtest comparison.
+        let zoneMaps = this.zoneMap.get(this.HTF);
+        let price = zoneMaps ? this.getCurrentPrice(this.HTF) : undefined;
+        // 'spec' reads each fresh zone's leg-out from the HTF bars; none loaded means the engine's zone types stand
+        let htfBars = this.barMap.has(this.HTF) && this.barMap.get(this.HTF).size > 0 ? this.getBars(this.HTF) : [];
+        let placed = curve.determine(zoneMaps, price, this.params, htfBars);
+        if (placed.htfReward !== undefined) {
             this.htfReward = placed.htfReward;
             // Risk - whatever zone is oldest, its |proximal - distal|
             this.htfRisk = placed.htfRisk;
-            this.curve = this.curvePlacements[placed.placement];
         } else {
-            this.log(`Cant determine curve without both supply and demand. Setting to EQUAL`);
-            this.curve = this.curvePlacements.EQUAL;
+            this.log(`Cant determine curve without both supply and demand. Setting to ` +
+                `${this.curvePlacements[placed.placement].text}`);
         }
+        this.curve = this.curvePlacements[placed.placement];
     }
 
     // Note: zone maps are ordered newest last by zones.getLatestZone
@@ -1048,9 +1044,10 @@ class TradingLogic {
             tlUtils.getTimeFrameInMinutes(this.ITF));
         // Find 2 pivot highs and 2 pivot lows
         let allBars = this.getBars(this.ITF);
-        let found = trend.determineTrend(allBars, pivotSize, this.params.pivotCount);
+        let found = trend.determine(allBars, this.params, pivotSize);
 
-        // If we have 2 pivot highs and 2 pivot lows access the trend
+        // If we have 2 pivot highs and 2 pivot lows access the trend ('legacy' keeps the previous trend otherwise;
+        // 'spec' names it Unknown)
         if (found.trend !== null) {
             this.log(`HL = ${found.HL} | HH = ${found.HH} | LL = ${found.LL} | LH = ${found.LH}`);
             this.trend = this.trends[found.trend];
@@ -1077,12 +1074,15 @@ class TradingLogic {
     determineTrades() {
         this.log(`Determining Trades`);
 
-        if (this.curve == this.curvePlacements.UNKOWN) {
-            throw new Error("Curve is not known");
-        }
+        // 'legacy' throws on an unknown curve or trend; 'spec' maps them to Wait (src/engine/matrix.js)
+        if (this.params.contextRules === 'legacy') {
+            if (this.curve == this.curvePlacements.UNKOWN) {
+                throw new Error("Curve is not known");
+            }
 
-        if (this.trend == this.trends.UNKOWN) {
-            throw new Error("Trend is not known");
+            if (this.trend == this.trends.UNKOWN) {
+                throw new Error("Trend is not known");
+            }
         }
 
         let tradeOrders = [], tmpTradeOrder = false;
@@ -1094,8 +1094,8 @@ class TradingLogic {
         };
 
         // Look at curve, then trend, then what type of order based on supply or demand zones (src/engine/matrix.js)
-        let cells = matrix.lookup(this.getPlacementKey(this.curve, this.curvePlacements),
-            this.getPlacementKey(this.trend, this.trends));
+        let cells = matrix.lookupFor(this.getPlacementKey(this.curve, this.curvePlacements),
+            this.getPlacementKey(this.trend, this.trends), this.params.contextRules);
         for (const cell of cells) {
             let zone = latest[cell.zone][cell.timeframe];
             let timeframe = this[cell.timeframe];
@@ -1379,6 +1379,11 @@ class TradingLogic {
      */
     getMaxAccountRiskUSD(percent = this.getRiskShare()) {
         return sizing.getMaxAccountRiskUSD(this.getAccountTotalUSD(), percent);
+    }
+
+    /** 'backtest' when the engine replays history (the `backtest` constructor option), else 'live'. */
+    get runMode() {
+        return this.isBacktest ? 'backtest' : 'live';
     }
 
     getRiskShare() {

@@ -15,11 +15,11 @@ beforeEach(useFixedClock);
 afterEach(() => jest.useRealTimers());
 
 function logic(price = 10000, connector = {}, engine = undefined) {
-    return makeLogic({price: price, connector: connector, engine: engine}).tl;
+    return makeLogic({price: price, connector: connector, logic: engine}).tl;
 }
 
 // The pre-T18 sizing, selectable in a backtest only
-const LEGACY = {params: {sizingMode: 'legacy'}, runMode: 'backtest'};
+const LEGACY = {params: {sizingMode: 'legacy'}, backtest: true};
 
 describe('getAccountTotalUSD', () => {
     test('is BTC total times the current price', () => {
@@ -154,7 +154,7 @@ describe('legacy sizing (backtest only): the pre-T18 behaviour, kept for A/B com
     test('getBracketTradeSize in legacy mode is the old size: capped risk, rounded up, times the multiplier', () => {
         // Buy bracket stop 9900, entry 10000 (risk 100): risk in ticks min(100, 0.5) / 10 = 0.05.
         // $200 / (0.05 x 10) = 400, already a multiple of 10. Multiplier 1
-        const {tl} = makeLogic({price: 10000, engine: LEGACY});
+        const {tl} = makeLogic({price: 10000, logic: LEGACY});
         const bo = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 9900, 10000, 10300, {});
         expect(tl.getBracketTradeSize(bo)).toEqual({size: 400, reason: null});
     });
@@ -309,13 +309,13 @@ describe('getBracketTradeSize (spec mode)', () => {
     test('the constructor option overrides the connector spec', () => {
         // Contract step 100 USD: 9338.68 down to 9300
         const spec = {inverse: true, tickSize: 0.5, contractSize: 100, takerFee: 0.0005, settlementCurrency: 'BTC'};
-        const {tl} = makeLogic({price: 10000, engine: {instrumentSpec: spec}});
+        const {tl} = makeLogic({price: 10000, logic: {instrumentSpec: spec}});
         expect(tl.getBracketTradeSize(bracket(tl)).size).toBe(9300);
     });
 
     test('a spec settled in another coin takes its equity from getAccountTotal, or skips without it', () => {
         const spec = {inverse: true, tickSize: 0.5, contractSize: 10, takerFee: 0.0005, settlementCurrency: 'ETH'};
-        const {tl, connector} = makeLogic({price: 10000, engine: {instrumentSpec: spec}});
+        const {tl, connector} = makeLogic({price: 10000, logic: {instrumentSpec: spec}});
         expect(tl.getBracketTradeSize(bracket(tl)).size).toBe(0);
         connector.getAccountTotal = jest.fn(() => 1);
         expect(tl.getBracketTradeSize(bracket(tl)).size).toBe(9330);
@@ -327,7 +327,7 @@ describe('getBracketTradeSize (spec mode)', () => {
         // 100 points = 200 ticks x 0.5 = $100 per unit. 100 / 100 = 1 unit
         const spec = {inverse: false, tickSize: 0.5, contractSize: 1, takerFee: 0, settlementCurrency: 'USDC',
             quoteSettled: true, slippageTicks: 0};
-        const {tl, connector} = makeLogic({price: 10000, engine: {instrumentSpec: spec}});
+        const {tl, connector} = makeLogic({price: 10000, logic: {instrumentSpec: spec}});
         connector.getAccountTotal = () => 10000;
         expect(tl.getBracketTradeSize(bracket(tl)).size).toBe(1);
     });
@@ -358,18 +358,17 @@ describe('start-up checks', () => {
         expect(() => make({params: {maxLeverage: 0}})).toThrow(/maxLeverage must be a number above 0/);
     });
 
-    test('legacy sizing is refused in a live run, by default and with runMode live', () => {
+    test('legacy sizing is refused in a live run, by default and with backtest false', () => {
         expect(() => make({params: {sizingMode: 'legacy'}})).toThrow(/backtest comparison only/);
-        expect(() => make({params: {sizingMode: 'legacy'}, runMode: 'live'})).toThrow(/backtest comparison only/);
+        expect(() => make({params: {sizingMode: 'legacy'}, backtest: false})).toThrow(/backtest comparison only/);
     });
 
     test('legacy sizing is accepted when the run is a backtest', () => {
-        expect(() => make({params: {sizingMode: 'legacy'}, runMode: 'backtest'})).not.toThrow();
+        expect(() => make({params: {sizingMode: 'legacy'}, backtest: true})).not.toThrow();
     });
 
-    test('an unknown sizingMode or runMode is refused', () => {
+    test('an unknown sizingMode is refused', () => {
         expect(() => make({params: {sizingMode: 'fancy'}})).toThrow(/sizingMode must be one of spec, legacy/);
-        expect(() => make({runMode: 'paper'})).toThrow(/runMode must be one of live, backtest/);
     });
 
     test('init refuses a configuration that changed after construction', async () => {

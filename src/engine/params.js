@@ -20,6 +20,13 @@ const DEFAULT_PARAMS = Object.freeze({
     // A zone stays fresh while price has crossed its edges at most this many times
     freshMaxTouches: 1,
 
+    // --- Context rules (curve, trend and the decision table; task T22) ---
+    // 'spec': nearest fresh zones, price outside the range is High or Low, tolerance for equal pivots, an unknown
+    // curve or trend means Wait, and the table reads the LTF zone in every cell (research default for the zone
+    // timeframe, untested). 'legacy': the behaviour before T22, kept for backtest comparison only. A live
+    // start-up refuses it (assertContextRules).
+    contextRules: 'spec',
+
     // --- Curve (HTF) ---
     // The range between supply and demand proximal lines is split into this many parts
     curveDivisions: 3,
@@ -30,6 +37,15 @@ const DEFAULT_PARAMS = Object.freeze({
     // --- Trend (ITF) ---
     // Pivot highs and pivot lows needed to name a trend
     pivotCount: 2,
+    // Bars on each side of a pivot in 'spec' mode, whatever the timeframe preset (image7; the count is a research
+    // default, untested). 'legacy' mode uses the HTF-to-ITF ratio minus one.
+    pivotLen: 2,
+    // Two pivots are "relatively equal" (image35) when they differ by at most this many ATRs (research default,
+    // untested)
+    equalToleranceAtr: 0.25,
+    // ATR period and smoothing (research default 14, simple average of true range; untested)
+    atrPeriod: 14,
+    atrSmoothing: 'simple',
 
     // --- Odds enhancers ---
     freshnessScoreFresh: 3, // touch count at or below freshnessFreshMaxTouches
@@ -60,7 +76,7 @@ const DEFAULT_PARAMS = Object.freeze({
 
     // --- Sizing (T18) ---
     // 'spec': size from the stop distance, rounded down (src/engine/sizing.js positionSize).
-    // 'legacy': the pre-T18 sizing, for A/B comparison in backtests only; refused unless runMode is 'backtest'.
+    // 'legacy': the pre-T18 sizing, for A/B comparison in backtests only; refused unless the engine's backtest option is true.
     sizingMode: 'spec',
     // Share of the realised balance the loss at the stop may use. Above 0.02 (the hard cap) it is refused at start-up
     riskPct: 0.01,
@@ -119,6 +135,24 @@ const DEFAULT_PARAMS = Object.freeze({
     maxEventDurationMs: 60000
 });
 
+const CONTEXT_RULES = Object.freeze(['spec', 'legacy']);
+
+/**
+ * Refuse a context-rules mode that is unknown, or 'legacy' outside a backtest. Called at construction and at the
+ * live start-up (`init`), so a bot cannot trade live on the pre-T22 rules.
+ * @param {Object} params
+ * @param {boolean} isBacktest
+ * @throws {Error}
+ */
+function assertContextRules(params, isBacktest) {
+    if (!CONTEXT_RULES.includes(params.contextRules)) {
+        throw new Error(`contextRules must be one of ${CONTEXT_RULES.join(', ')}; got ${params.contextRules}`);
+    }
+    if (params.contextRules === 'legacy' && !isBacktest) {
+        throw new Error("contextRules 'legacy' is for backtest comparison only: refused outside a backtest");
+    }
+}
+
 /**
  * A fresh, mutable parameters object: the defaults with the given overrides on top.
  * @param {Object} [overrides]
@@ -128,4 +162,4 @@ function createParams(overrides) {
     return Object.assign({}, DEFAULT_PARAMS, overrides || {});
 }
 
-module.exports = {DEFAULT_PARAMS, createParams};
+module.exports = {DEFAULT_PARAMS, CONTEXT_RULES, createParams, assertContextRules};
