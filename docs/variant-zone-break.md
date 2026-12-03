@@ -137,7 +137,7 @@ identical except for the mode:
   "instrument": "BTC-PERPETUAL",
   "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
   "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
-  "from": "2019-05-01",
+  "from": "2024-12-01",
   "to": "2025-12-01",
   "timeframes": "daily",
   "startingEquityBTC": 1
@@ -151,24 +151,31 @@ The break config is the same with `"family": "v03-zone-break"`, `"purpose": "V03
   `--to 2025-12-01` ([benchmark-tsmom.md](benchmark-tsmom.md), "Running it").
 - **Costs:** the simulated broker's defaults (no `broker` key: taker 0.035%, 2 ticks of slippage), with funding from
   the fetched history.
-- **Primary range: 2019-05-01 to 2025-12-01.** The zone engine loads 93 days of history before `from`; the 1-minute
-  data starts in 2018, so the warm-up fits. The range ends at the holdout boundary.
-- **Cap and fallback.** A one-year zone run (2024-12-01 to 2025-12-01, daily preset, BTC) took 159 s on the host that
-  runs these (measured 2026-12-03, not reproduced by CI). The cost per bar grows with the length of the run, because
-  the engine's bar and base maps grow without bound (issue #134), so a multi-year run can take hours. Each run has a
-  wall-clock cap of 6 hours. A run that passes it is stopped; it stays in the trial ledger as an abandoned trial and is
-  named in the pull request. The pull request then reports the fallback range, **2024-12-01 to 2025-12-01**, for both
-  configurations (the same two configs with only `from` changed), and a follow-up issue for the primary range is
-  filed with "Depends on: #134".
+- **Range: 2024-12-01 to 2025-12-01**, the range of the merged breadth run (PR #157). The zone engine loads 93 days
+  of history before `from`; the 1-minute data starts in 2018, so the warm-up fits. The range ends at the holdout
+  boundary.
+- **Change of range, before any result.** The first commit of this page (1244f0c) named the full research range,
+  2019-05-01 to 2025-12-01, with a 6-hour cap per run and this one-year range as the fallback. Both full-range runs
+  were started on 2026-12-03 and stopped by hand after a few minutes, at 520,000 and 1,080,000 of about 3.4 million
+  bars, before either produced any result: trial `tr_a4f28656f653a916` (reversal, `zone-baseline`) and trial
+  `tr_dbe54542459ee38d` (break and retest, `v03-zone-break`). They stay in the trial ledger as abandoned. The reason
+  is run time alone: the engine's cost per bar grows with the length of the run (issue #134), a full-range zone run
+  was projected at about 5 hours on the host that runs these, and a background command in the tool that drives
+  these runs is stopped after 2 hours (other full-range zone runs on the same host were stopped that way after about
+  2.0 of 3.4 million bars, with no result). A one-year zone run took 159 s there (measured 2026-12-03, not
+  reproduced by CI). The switch was decided on run time, before any result of these configurations existed; nothing
+  else in the configurations changed. The full range is follow-up issue
+  [#187](https://github.com/gitchrisqueen/trading-app/issues/187) (V03b, depends on #134).
 - **What is reported for both, side by side,** from `npm run backtest:report` on each run folder: trade count,
   expectancy in R with its 95% weekly block-bootstrap interval, win rate, profit factor, maximum drawdown, results by
   year, and the smallest edge each count can tell from zero ([backtest-metrics.md](backtest-metrics.md)). Then a plain
   statement of which reading in the table at the top the pair supports, and how weakly.
 
-**What one year, or one market regime, cannot show.** If the fallback range is used, one year of BTC is one regime.
+**What one year, or one market regime, cannot show.** One year of BTC is one regime.
 A break-and-retest rule is a momentum rule; a reversal rule is a mean-reversion rule. A trending year favours the
 first and a range-bound year the second, so one year can make either look right for reasons that have nothing to do
-with zones. The pair over one year describes that year; it is not evidence about the zones in general.
+with zones. A year also holds few trades of either kind, so the intervals are wide and the smallest edge the counts
+can detect is large. The pair over one year describes that year; it is not evidence about the zones in general.
 
 ## Results
 
