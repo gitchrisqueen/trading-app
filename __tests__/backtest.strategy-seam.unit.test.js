@@ -92,7 +92,7 @@ describe('selecting zones is byte-identical to before the seam', () => {
     // `scoringRules` key (new config hash), and every decision record gained `entryMode` (new decisions hash). The
     // ledger and the order calls are exactly the old ones.
     const PINNED = {
-        config: 'da2adaec1baa1c7b56c068a9dd3295af47eafcb1d683894e84de2c5326173236',
+        config: '0603245f992f73686906d94f036adb1481198d543952f116d16a943a3a529ea4',
         ledger: '5053809a5859ae5d09ad8a6c5917b106a0a07b04d50a19ff933908dfa58e8771',
         requests: '2fd8062b531af2db563fbec7d570f78531b145a8c1d89f33c5642c0b51eb0065',
         decisions: '411588d6750a536336dc0c09b04df8379cf3ee0a3a4163f7e1118109ddfb323e',

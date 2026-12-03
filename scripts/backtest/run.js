@@ -19,8 +19,8 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
-const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, SCORING_RULES, createParams, DEFAULT_PARAMS} =
-    require('../../src/engine/params');
+const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, SCORING_RULES, SCORE_MODES, createParams,
+    DEFAULT_PARAMS} = require('../../src/engine/params');
 const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
@@ -34,8 +34,8 @@ const MINUTE_MS = 60000;
 const STRATEGIES = ['zones', 'tsmom'];
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
-const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'sizingMode',
-    'marketSetup'].concat(EXIT_KEYS);
+const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
+    'sizingMode', 'marketSetup'].concat(EXIT_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -85,8 +85,8 @@ function normaliseConfig(raw) {
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'sizingMode', 'marketSetup', 'family',
-        'purpose', 'strategy', 'tsmom', 'fundingHistory'].concat(EXIT_KEYS);
+        'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
+        'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory'].concat(EXIT_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -141,6 +141,10 @@ function normaliseConfig(raw) {
     if (!SCORING_RULES.includes(scoringRules)) {
         throw new Error(`Config scoringRules must be one of ${SCORING_RULES.join(', ')}`);
     }
+    const scoreMode = raw.scoreMode === undefined ? 'threshold' : raw.scoreMode;
+    if (!SCORE_MODES.includes(scoreMode)) {
+        throw new Error(`Config scoreMode must be one of ${SCORE_MODES.join(', ')}`);
+    }
     const sizingMode = raw.sizingMode === undefined ? 'spec' : raw.sizingMode;
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
@@ -166,6 +170,7 @@ function normaliseConfig(raw) {
         zoneDetection: zoneDetection,
         freshnessRules: freshnessRules,
         scoringRules: scoringRules,
+        scoreMode: scoreMode,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
     }, exitParams, funding);
@@ -233,8 +238,8 @@ function createRunDir(out, id) {
  */
 function engineParams(config) {
     return {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
-        freshnessRules: config.freshnessRules, scoringRules: config.scoringRules, sizingMode: config.sizingMode,
-        marketSetup: config.marketSetup, instrument: config.instrument,
+        freshnessRules: config.freshnessRules, scoringRules: config.scoringRules, scoreMode: config.scoreMode,
+        sizingMode: config.sizingMode, marketSetup: config.marketSetup, instrument: config.instrument,
         ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]]))};
 }
 

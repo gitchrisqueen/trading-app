@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
-const {main, parseArgs, normaliseConfig, runFromConfig, parseTime} = require('../scripts/backtest/run');
+const {main, parseArgs, normaliseConfig, runFromConfig, parseTime, engineParams} = require('../scripts/backtest/run');
 const {CSV_HEADER} = require('../src/backtest/barstore');
 const {scenario, warmupSentinel, TIMEFRAMES} = require('./fixtures/backtest-scenario');
 const {ZONE_LINE_EXITS} = require('./fixtures/harness');
@@ -71,7 +71,7 @@ describe('config', () => {
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
             contextRules: 'spec', zoneDetection: 'spec', freshnessRules: 'spec', scoringRules: 'spec',
-            sizingMode: 'spec', marketSetup: 'spec',
+            scoreMode: 'threshold', sizingMode: 'spec', marketSetup: 'spec',
             // T23 entry and exit defaults
             exitRules: 'spec', exitPlan: 'plan1', trailMode: 'off', entryMode: 'limit', stopBufferTicks: 2,
             stopBufferAtr: 0.1,
@@ -139,6 +139,13 @@ describe('config', () => {
         const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
         expect(normaliseConfig(Object.assign({scoringRules: 'legacy'}, base)).scoringRules).toBe('legacy');
         expect(() => normaliseConfig(Object.assign({scoringRules: 'old'}, base))).toThrow(/scoringRules/);
+    });
+
+    test('scoreMode (T21) accepts threshold and seiden, refuses anything else, and is recorded in the config', () => {
+        const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({scoreMode: 'seiden'}, base)).scoreMode).toBe('seiden');
+        expect(() => normaliseConfig(Object.assign({scoreMode: 'other'}, base))).toThrow(/scoreMode/);
+        expect(engineParams(normaliseConfig(Object.assign({scoreMode: 'seiden'}, base))).scoreMode).toBe('seiden');
     });
 
     test('times accept epoch ms', () => {

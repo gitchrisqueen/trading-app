@@ -177,7 +177,7 @@ describe('a run and its trial', () => {
         await run(cfg, {runId: 'sw'});
         const given = runner.runBacktest.mock.calls[0][0].params;
         expect(Object.keys(given).sort()).toEqual(['contextRules', 'entryMode', 'exitPlan', 'exitRules',
-            'freshnessRules', 'instrument', 'marketSetup', 'scoringRules', 'sizingMode', 'stopBufferAtr',
+            'freshnessRules', 'instrument', 'marketSetup', 'scoreMode', 'scoringRules', 'sizingMode', 'stopBufferAtr',
             'stopBufferTicks', 'trailMode', 'zoneDetection']);
         const rec = records()[0];
         for (const key of Object.keys(given)) expect(rec.params[key]).toBe(given[key]);
