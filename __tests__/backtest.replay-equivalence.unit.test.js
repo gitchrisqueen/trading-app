@@ -5,9 +5,10 @@
 /*
  * Replay equivalence (issue #123). A seeded synthetic replay of two days of 1-minute bars (after one day of
  * warm-up) runs through the real TradingLogic and the simulated broker, on the "hourly" preset (HTF 60, ITF 15,
- * LTF 5). The ledger hash and the sequence of order calls are pinned. The expected values were computed on
- * unmodified master (97308fb) before any engine performance work, so a change that is meant to keep every
- * result (bar storage, range reads, freshness counting) must leave them exactly as they are.
+ * LTF 5). The ledger hash and the sequence of order calls are pinned. The expected values are computed on
+ * unmodified master, with no engine performance work, so a change that is meant to keep every result (bar
+ * storage, range reads, freshness counting) must leave them exactly as they are. First pinned on 97308fb;
+ * regenerated on 0eeb248, whose fix for #121 (#128) stops a finished bracket from being placed again.
  *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
@@ -17,15 +18,15 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest, hashJson} = require('../src/backtest/runner');
 const {syntheticReplay} = require('./fixtures/replay-synthetic');
 
-// Computed on unmodified master 97308fb (2026-12-03)
+// Computed on unmodified master 0eeb248 (2026-12-03)
 const EXPECTED = Object.freeze({
     barsReplayed: 2880,
-    ledgerEntries: 261,
-    ledgerHash: 'f7920db5e913f150a11a0b070f0783644018bf8d144a5eb44d4aecc50b2fa6f6',
-    requests: 736,
-    requestsHash: '22bddce9090d4efcbaba8cbfdaa63363f9ecd27e370d0b948bf2caf76addca0a',
-    methods: {placeOrder: 91, cancelByLabel: 531, closeOpenPosition: 110, editStopOrder: 4},
-    fills: {entry: 65, stop: 10, close_position: 55},
+    ledgerEntries: 37,
+    ledgerHash: '9e18ef77628e54ea6052374704c7dd711afc0725dee543918805b3f509fe1ba3',
+    requests: 70,
+    requestsHash: '4b018ce2868f8fe18a81a4c9b4723759015da9a4b44ae2fbe8b2ce05478f52a2',
+    methods: {placeOrder: 33, cancelByLabel: 33, editStopOrder: 4},
+    fills: {entry: 9, stop: 9},
 });
 
 function count(items, key) {
