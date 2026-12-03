@@ -174,26 +174,27 @@ describe('init and the subscribed callbacks', () => {
         const {tl, connector} = initLogic(f.TREND.tooShort);
         await expect(tl.init()).resolves.toBeUndefined();
         expect(connector.callsTo('subscribeBars').map((c) => c.args[1])).toEqual([HTF, ITF, LTF]);
-        expect(errors).toHaveBeenCalledTimes(1);
+        expect(errors).toHaveBeenCalledTimes(2);
         expect(errors.mock.calls[0][0]).toMatch(/ERROR Event startupAssess:1 failed: Error: Trend is not known/);
+        expect(errors.mock.calls[1][0]).toBe('[TradingLogic.js] ERROR Startup finished with failed events: ' +
+            'startupAssess:1. The engine is running; each failure is logged above');
 
-        // A new LTF bar throws in determineTrades: logged, and the next event still runs
+        // A new LTF bar throws in determineTrades: logged, but its open-orders poll still runs
         const polls = connector.callsTo('getOpenOrders').length;
         await expect(connector.emitBar(DATED, LTF,
             {status: 'ok', tick: f.T0 + 13 * f.MINUTE, open: 105, high: 106, low: 104, close: 105.5}))
             .resolves.toBe(false);
-        expect(errors).toHaveBeenCalledTimes(2);
-        expect(errors.mock.calls[1][0]).toMatch(/ERROR Event bar:1 failed: Error: Trend is not known/);
-        // the throw skips that event's open-orders poll
-        expect(connector.callsTo('getOpenOrders').length).toBe(polls);
+        expect(errors).toHaveBeenCalledTimes(3);
+        expect(errors.mock.calls[2][0]).toMatch(/ERROR Event bar:1 failed: Error: Trend is not known/);
+        expect(connector.callsTo('getOpenOrders').length).toBe(polls + 1);
 
-        // An update to the forming LTF bar does not re-assess, so open orders are polled as before
+        // An update to the forming LTF bar does not re-assess, so it succeeds; later events still run
         await expect(connector.emitBar(DATED, LTF,
             {status: 'ok', tick: f.T0 + 13 * f.MINUTE, open: 105, high: 107, low: 104, close: 106}))
             .resolves.toBe(true);
         await expect(connector.emitOrderUpdate(DATED, [])).resolves.toBe(true);
-        expect(connector.callsTo('getOpenOrders').length).toBe(polls + 2);
-        expect(errors).toHaveBeenCalledTimes(2);
+        expect(connector.callsTo('getOpenOrders').length).toBe(polls + 3);
+        expect(errors).toHaveBeenCalledTimes(3);
         errors.mockRestore();
     });
 

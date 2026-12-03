@@ -267,6 +267,84 @@ describe('serial event queue', () => {
         expect(clockedLogic(fakeClock(0)).tl.maxEventQueueLength).toBe(100);
         expect(clockedLogic(fakeClock(0), {logic: {maxEventQueueLength: 0}}).tl.maxEventQueueLength).toBe(100);
     });
+
+    test('the stall limit defaults to 60 s and a non-positive option keeps it', () => {
+        expect(clockedLogic(fakeClock(0)).tl.maxEventDurationMs).toBe(60000);
+        expect(clockedLogic(fakeClock(0), {logic: {maxEventDurationMs: -1}}).tl.maxEventDurationMs).toBe(60000);
+    });
+
+    test('a handler running past maxEventDurationMs prints an error line per interval, and stops after it ends',
+        async () => {
+            jest.useFakeTimers({doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask']});
+            try {
+                const {tl} = clockedLogic(fakeClock(f.NOW), {logic: {maxEventDurationMs: 1000}});
+                const stuck = gate();
+                const result = tl.enqueueEvent('bar:1', () => stuck.promise);
+                tl.enqueueEvent('orderUpdate', () => undefined);
+                jest.advanceTimersByTime(999);
+                expect(errors).not.toHaveBeenCalled();
+                jest.advanceTimersByTime(1501);
+                expect(errors.mock.calls.map((c) => c[0])).toEqual([
+                    '[TradingLogic.js] ERROR Event bar:1 has been running for 1000 ms (limit 1000 ms).' +
+                    ' 1 events are waiting behind it',
+                    '[TradingLogic.js] ERROR Event bar:1 has been running for 2000 ms (limit 1000 ms).' +
+                    ' 1 events are waiting behind it'
+                ]);
+                stuck.release();
+                await expect(result).resolves.toBe(true);
+                await tl.drain();
+                jest.advanceTimersByTime(10000);
+                expect(errors).toHaveBeenCalledTimes(2);
+                expect(jest.getTimerCount()).toBe(0);
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
+    test('an error that cannot be printed is still logged and the queue keeps running', async () => {
+        const {tl} = clockedLogic(fakeClock(f.NOW));
+        await expect(tl.enqueueEvent('weird', () => Promise.reject(Object.create(null)))).resolves.toBe(false);
+        expect(errors.mock.calls[0][0]).toBe(
+            '[TradingLogic.js] ERROR Event weird failed: (the error could not be printed)');
+        await expect(tl.enqueueEvent('next', () => undefined)).resolves.toBe(true);
+    });
+});
+
+describe('bar events keep managing open orders when part of the event fails', () => {
+    function ltfLogic() {
+        const {tl, connector} = clockedLogic(fakeClock(f.NOW));
+        tl.barMap.set(LTF, new Map(f.TRADE.map((b) => [b.time, b])));
+        const handleOpenOrders = jest.spyOn(tl, 'handleOpenOrders').mockResolvedValue(undefined);
+        return {tl, connector, handleOpenOrders};
+    }
+    const newBar = {status: 'ok', tick: f.TRADE[12].time + f.MINUTE, open: 1, high: 2, low: 0, close: 1};
+
+    test('an assessment error on a new LTF bar still polls open orders, and the event reports failure', async () => {
+        const {tl, handleOpenOrders} = ltfLogic();
+        jest.spyOn(tl, 'placeQueuedBracketOrders').mockResolvedValue(undefined);
+        jest.spyOn(tl, 'assessTimeFrame').mockImplementation(() => undefined);
+        jest.spyOn(tl, 'determineByTimeFrame').mockImplementation(() => {
+            throw new Error('Trend is not known');
+        });
+        await expect(tl.enqueueEvent('bar:1', () => tl.handleBarUpdate(LTF, newBar))).resolves.toBe(false);
+        expect(handleOpenOrders).toHaveBeenCalledTimes(1);
+        expect(errors.mock.calls[0][0]).toMatch(/ERROR Event bar:1 failed: Error: Trend is not known/);
+    });
+
+    test('a failed placeQueuedBracketOrders still assesses and polls open orders; its error is the one reported',
+        async () => {
+            const {tl, handleOpenOrders} = ltfLogic();
+            jest.spyOn(tl, 'placeQueuedBracketOrders').mockRejectedValue(new Error('place failed'));
+            const assess = jest.spyOn(tl, 'assessTimeFrame').mockImplementation(() => undefined);
+            jest.spyOn(tl, 'determineByTimeFrame').mockImplementation(() => {
+                throw new Error('Trend is not known');
+            });
+            await expect(tl.enqueueEvent('bar:1', () => tl.handleBarUpdate(LTF, newBar))).resolves.toBe(false);
+            expect(assess).toHaveBeenCalledWith(LTF);
+            expect(handleOpenOrders).toHaveBeenCalledTimes(1);
+            expect(errors).toHaveBeenCalledTimes(1);
+            expect(errors.mock.calls[0][0]).toMatch(/ERROR Event bar:1 failed: Error: place failed/);
+        });
 });
 
 describe('init through the queue', () => {
@@ -320,6 +398,18 @@ describe('init through the queue', () => {
         await started;
         await update;
         expect(trace).toEqual([`order sees ${f.CURVE.length} HTF bars`]);
+    });
+
+    test('a failed start-up reconcile does not stop init and is named in one closing error line', async () => {
+        const {tl, connector} = initLogic();
+        jest.spyOn(tl, 'handleOpenOrders').mockRejectedValueOnce(new Error('exchange timeout'));
+        await expect(tl.init()).resolves.toBeUndefined();
+        expect(errors.mock.calls.map((c) => c[0].split('\n')[0])).toEqual([
+            '[TradingLogic.js] ERROR Event startupReconcile failed: Error: exchange timeout',
+            '[TradingLogic.js] ERROR Startup finished with failed events: startupReconcile.' +
+            ' The engine is running; each failure is logged above'
+        ]);
+        expect(connector.callsTo('subscribeBars').length).toBe(3);
     });
 
     test('a failed bar load still stops init, as before the queue', async () => {

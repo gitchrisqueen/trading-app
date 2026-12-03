@@ -21,6 +21,8 @@ class TradingLogic {
      * @param {{now: function(): number}} [options.clock] - source of "now" in epoch milliseconds. Defaults to the
      *        wall clock. Every time the engine reads goes through it, so a replay controls "now".
      * @param {number} [options.maxEventQueueLength] - a warning prints when more events than this are waiting
+     * @param {number} [options.maxEventDurationMs] - an error line prints at each multiple of this (real time,
+     *        default 60000) while one event handler is still running
      */
     constructor(dataConnector, debug = false, options = {}) {
         this._debug = debug;
@@ -43,6 +45,8 @@ class TradingLogic {
         this._idleWaiters = [];
         this._eventContext = new AsyncLocalStorage();
         this.maxEventQueueLength = (options && options.maxEventQueueLength > 0) ? options.maxEventQueueLength : 100;
+        // An error line prints every maxEventDurationMs (real time) while one handler is still running
+        this.maxEventDurationMs = (options && options.maxEventDurationMs > 0) ? options.maxEventDurationMs : 60000;
         this._eventQueueWarned = false;
 
         this.lastAssessmentTime = this.clock.now();
@@ -261,8 +265,14 @@ class TradingLogic {
             return this.enqueueEvent('orderUpdate', () => this.handleOrderUpdates(orders));
         });
 
+        // Start-up events whose handler failed. They do not stop init (except a bar load), so init names them in one
+        // error line at the end.
+        let failedStartup = [];
+
         // Reconcile once at startup, so a position left without protection is handled before the first bar
-        await this.enqueueEvent('startupReconcile', () => this.handleOpenOrders());
+        if (!(await this.enqueueEvent('startupReconcile', () => this.handleOpenOrders()))) {
+            failedStartup.push('startupReconcile');
+        }
 
         for (const timeframe of [this.HTF, this.ITF, this.LTF]) {
 
@@ -279,11 +289,14 @@ class TradingLogic {
 
             // Assess information for each timeframe and determine its curve, trend or trades. An error here
             // (for example an unknown trend on the LTF) is logged by the queue and no longer stops init.
-            await this.enqueueEvent(`startupAssess:${timeframe}`, () => {
+            let assessed = await this.enqueueEvent(`startupAssess:${timeframe}`, () => {
                 this.assessTimeFrame(timeframe);
                 // Determine important information for the timeframe
                 this.determineByTimeFrame(timeframe);
             });
+            if (!assessed) {
+                failedStartup.push(`startupAssess:${timeframe}`);
+            }
 
             // Subscribe to the api for new bar data for each time frame
             await this._DataConnector.subscribeBars(this.getInstrumentByTimeFrame(timeframe), timeframe, (data) => {
@@ -292,6 +305,11 @@ class TradingLogic {
                 this.log(`subscribeBars() Error:`, error);
             });
 
+        }
+
+        if (failedStartup.length > 0) {
+            this.logError(`Startup finished with failed events: ${failedStartup.join(', ')}.` +
+                ` The engine is running; each failure is logged above`);
         }
     }
 
@@ -305,19 +323,32 @@ class TradingLogic {
         // Add new Bar to Bar Map
         let newBarAdded = this.addSubscribedBarToMap(timeframe, data);
 
+        // An error in placing queued orders or in the assessment (for example "Trend is not known") must not skip
+        // the open-order management below, which looks after an open position. The first error is re-thrown at the
+        // end, so the queue still logs it and the event still reports a failure.
+        let firstError = null;
+
         // Need to place queued orders on every bar movement of LTF
         if (timeframe == this.LTF) {
             //await this.test(); // TODO: Delete or comment out this line
 
             // Place Queue Orders
-            await this.placeQueuedBracketOrders();
+            try {
+                await this.placeQueuedBracketOrders();
+            } catch (error) {
+                firstError = error;
+            }
         }
 
         // Only make new assessments when a new bars is added. Not updated.
         if (newBarAdded) {
-            this.assessTimeFrame(timeframe);
-            // Determine important information for the timeframe
-            this.determineByTimeFrame(timeframe);
+            try {
+                this.assessTimeFrame(timeframe);
+                // Determine important information for the timeframe
+                this.determineByTimeFrame(timeframe);
+            } catch (error) {
+                firstError = firstError || error;
+            }
         }
 
         // Need to update our orders on every bar movement of LTF
@@ -325,6 +356,10 @@ class TradingLogic {
             // Update any trail stops for better profits or lingering trail stops
             // Handle missed or straggling entry orders
             await this.handleOpenOrders();
+        }
+
+        if (firstError) {
+            throw firstError;
         }
     }
 
@@ -373,14 +408,28 @@ class TradingLogic {
             }
             let ok = true;
             this._eventRunningType = event.type;
+            // Stall alarm: a handler that runs longer than maxEventDurationMs blocks every later event, including
+            // order updates. Say so on every interval while it runs. The handler is never cancelled or skipped.
+            // The age counts timer intervals, so it is real elapsed time even when a replay injects its own clock.
+            let intervals = 0;
+            let stallTimer = setInterval(() => {
+                intervals++;
+                this.logError(`Event ${event.type} has been running for ${intervals * this.maxEventDurationMs} ms` +
+                    ` (limit ${this.maxEventDurationMs} ms). ${this._eventQueue.length} events are waiting behind it`);
+            }, this.maxEventDurationMs);
+            if (typeof stallTimer.unref === 'function') {
+                stallTimer.unref();
+            }
             try {
                 await this._eventContext.run(true, () => event.handler());
             } catch (error) {
                 ok = false;
                 this.logError(`Event ${event.type} failed`, error);
+            } finally {
+                clearInterval(stallTimer);
+                this._eventRunningType = null;
+                event.resolve(ok);
             }
-            this._eventRunningType = null;
-            event.resolve(ok);
         }
         this._eventRunning = false;
         let waiters = this._idleWaiters;
@@ -2642,13 +2691,27 @@ class TradingLogic {
     }
 
     /**
-     * Print an error line whether or not debug is on, with the error's stack (or message).
+     * Print an error line whether or not debug is on, with the error's stack (or message) when one is given.
+     * Never throws, so the event queue runner cannot die while logging.
      * @param message
-     * @param error
+     * @param [error]
      */
     logError(message, error) {
-        let detail = (error && (error.stack || error.message)) || String(error);
-        console.error(`[TradingLogic.js] ERROR ${message}: ${detail}`);
+        let line = `[TradingLogic.js] ERROR ${message}`;
+        if (arguments.length > 1) {
+            let detail;
+            try {
+                detail = (error && (error.stack || error.message)) || String(error);
+            } catch (e) {
+                detail = '(the error could not be printed)';
+            }
+            line += `: ${detail}`;
+        }
+        try {
+            console.error(line);
+        } catch (e) {
+            // Nothing else can report it
+        }
     }
 
     /**
