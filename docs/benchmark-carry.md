@@ -182,6 +182,78 @@ Fixed before the first run and committed with this document:
 
 The results are added below after the run, unchanged by what they show.
 
+### Result
+
+Measured on 2026-12-03 with the code at commit 61e05b3 (this pull request), not reproduced by CI. One trial,
+`tr_ff20c349cd2eafea`, in `eval/trials/v06-funding-carry.jsonl` (run id `v06-carry-61e05b3`, 59 s of wall time). No
+run failed and none was repeated, so the family holds one trial. The report was generated again after one label in it
+was corrected ("Days starting" to "Days ending", to match what the code counts); no figure changed.
+
+| | |
+|---|---|
+| Config sha256 | `fa3bcaa21b6bddd76b542df7e230d82fbcd01fb76abed1ba39d801f8d38e87ca` |
+| Ledger sha256 | `66ea0c5b4d194e9fae0fe696f1cab5222f122027cff56f40abe520c7792dd1e9` |
+| Requests sha256 | `d8e33a4462922e9f12342147fd02d8445e029d222e7b389b3473963be70c7a4f` |
+| Decisions sha256 | `8293947caf188fa365cd394a92cdadc36696dcd8c1023a307db5cb2e86b76eac` |
+| Data | manifest sha256 `6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1`, funding file sha256 `9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0` (the same files as the tsmom reference runs); 57,741 funding rows used by the broker, 57,755 loaded for the signal from 2019-04-24 |
+| Decisions | 2,406 daily: 55 trades, 2,345 holds, 6 skips (2019-05-01 to 2019-05-06, the funding window not yet 90% covered, as expected) |
+| Trades (fills) | 55, all market orders; the account was short on 1,398 of 2,407 days and flat on 1,009, never long |
+
+| Figure | In USD (the fair reading) | In BTC (the leaderboard unit) |
+|---|---|---|
+| Equity | 5,262.25 to 42,430.82 USD | 1 to 0.4694 BTC |
+| Total return | +706.32% | -53.06% |
+| Annualised return | 37.25% | -10.84% |
+| Annualised volatility | 43.92% | 45.69% |
+| Sharpe ratio (standard error), 2,407 daily returns, risk-free rate 0 | 0.94 (0.39) | -0.02 (0.39) |
+| Max drawdown | 59.67% | 82.53% |
+| Funding received | 15,031.39 USD | 0.4783 BTC |
+| Fees paid | 467.26 USD | 0.0175 BTC |
+| Days ending short (compounded return in USD, n) | +93.69%, 1,398 | |
+| Days ending flat (compounded return in USD, n) | +316.29%, 1,009 | |
+
+Results by calendar year, with the mean of the daily signal (trailing 7-day funding, annualised) and the number of
+days that ended short. The signal column is computed from `decisions.json` (the mean of `annualised_funding` over the
+year's decisions that have one; the short days count decisions whose `target_position` is below 0).
+
+| Year | Return in USD | Sharpe in USD | Return in BTC | Sharpe in BTC | Mean signal | Days short |
+|---|---|---|---|---|---|---|
+| 2019 (from May) | +144.64% | 2.52 | +78.03% | 1.72 | 15.19% | 125 |
+| 2020 | +69.31% | 1.28 | -58.07% | -1.76 | 8.95% | 226 |
+| 2021 | +49.01% | 1.15 | -7.79% | 0.22 | 16.77% | 268 |
+| 2022 | -48.77% | -0.83 | +45.97% | 1.81 | -2.16% | 36 |
+| 2023 | +100.85% | 2.47 | -21.85% | -0.60 | 6.42% | 253 |
+| 2024 | +11.53% | 0.56 | -48.81% | -1.33 | 10.58% | 271 |
+| 2025 (to 1 December) | +13.84% | 0.67 | +16.80% | 0.66 | 5.73% | 219 |
+
+**What it shows.**
+
+- **The carry itself paid.** On the 1,398 days that ended short, the account's USD value compounded by +93.69%, about
+  18.8% a year (`1.9369^(365/1398) - 1`). Funding received (15,031 USD, about 2.9 times the starting 5,262 USD) was
+  32 times the fees (467 USD). That figure includes the small hedge error of each day and is not a statistical test:
+  the report gives no Sharpe ratio or standard error for the short days on their own, and their days are not
+  contiguous.
+- **Most of the USD result is not carry.** The 1,009 flat days compounded by +316.29% in USD because a flat
+  BTC-margined account is long BTC. 2022 shows the cost of that: the signal averaged -2.16% a year, the rule was
+  short on only 36 days, and the account lost 48.77% in USD with BTC. Over the same period 1 BTC held unhedged went from
+  5,262 to about 90,384 USD (the run's start and end USD equity divided by its BTC equity), about +1,618%, far more
+  than this rule's +706%.
+- **In BTC it loses.** The BTC figures (-53.06%, Sharpe -0.02) are the short-BTC exposure of the hedged days in a
+  period when BTC rose about seventeen-fold, plus the funding. They are the leaderboard's unit, and they say a holder
+  who counts in BTC would have lost half of it; they do not say carry earns nothing.
+- **Against the tsmom benchmark** (same period, data and costs; [benchmark-tsmom.md](benchmark-tsmom.md)): in BTC,
+  tsmom long-short ended at 3.33 BTC with a Sharpe of 0.95 (0.38); this rule ended at 0.47 BTC with -0.02 (0.39). On
+  the leaderboard's unit the carry rule is far behind. No USD view of tsmom is computed, so the fair carry reading has
+  no tsmom figure beside it.
+- **Decay.** The mean signal fell from 15.19% (2019) and 16.77% (2021) to 6.42%, 10.58% and 5.73% in 2023 to 2025.
+  That is lower in the later years but not a steady decline, and seven yearly means cannot establish a trend.
+
+**What cannot be concluded.** One configuration, one instrument, one venue, about six and a half years. A Sharpe
+standard error of 0.39 means the USD Sharpe of 0.94 is about 2.4 standard errors from 0, and most of that return is
+the long BTC exposure of the flat days, not the carry. The carry part has no tested significance here. Nothing was
+tuned, so the result has no selection bias from this trial, but the rule was chosen with knowledge of the literature
+above. The limits below (no margin or liquidation model, trade price not index, the default fees) all apply.
+
 ## Evidence for and against
 
 For:
