@@ -82,6 +82,8 @@ configuration run counts as one trial per variant: one for long-short and one fo
 
 ```json
 {
+  "family": "v05-tsmom",
+  "purpose": "pre-specified time-series momentum benchmark, long-short, default costs",
   "strategy": "tsmom",
   "instrument": "BTC-PERPETUAL",
   "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
@@ -94,9 +96,16 @@ configuration run counts as one trial per variant: one for long-short and one fo
 ```
 
 ```bash
-npm run backtest -- --config tsmom.json --run-id tsmom-ls
-npm run backtest:report -- runs/tsmom-ls
+node --max-old-space-size=12000 scripts/backtest/run.js --config tsmom.json --run-id tsmom-ls
+node --max-old-space-size=12000 scripts/backtest/report.js runs/tsmom-ls
 ```
+
+Every run is a trial in the trial ledger ([eval-trials.md](eval-trials.md)): the record holds the benchmark's full
+parameter object (`params`, with `strategy: "tsmom"`) and its one daily decision timeframe (`timeframes:
+{"decision": "1D"}`, preset `custom`). Long-short and long-only are two parameter sets of the family `v05-tsmom`.
+The trial's `finished` metrics come from the R series of the trade log, which is empty for this strategy; read the
+risk-based metrics in the run's report. The larger heap is needed for a multi-year run
+([backtest.md](backtest.md), "Known limits").
 
 The run loads `historyDays + 1` = 86 days of 1-minute data before `from` (moved back to the 08:00 UTC boundary), so the
 first decision has its full history; a shorter data set is refused with a `WarmupError`. Everything goes through the

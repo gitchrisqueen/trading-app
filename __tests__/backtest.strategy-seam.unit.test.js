@@ -25,6 +25,12 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const HOUR = 3600000;
 
 let dir;
+let trialsDir;
+
+// Every run goes through the trial ledger (docs/eval-trials.md); these tests write it to a temporary folder
+const CLEAN_GIT = {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
+const trial = () => ({family: 'v05-tsmom', purpose: 'unit test', writer: 'w', trialsDir: trialsDir, git: CLEAN_GIT});
+const opts = (runId) => ({trial: trial(), out: path.join(dir, 'runs'), runId: runId});
 
 function writeStore(name, bars) {
     const folder = path.join(dir, name);
@@ -47,6 +53,7 @@ let fundingFile;
 
 beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strategy-seam-'));
+    trialsDir = path.join(dir, 'trials');
     s = scenario();
     zonesManifest = writeStore('zones', [warmupSentinel(s.replayFrom)].concat(s.bars));
     dailyManifest = writeStore('daily', dailyBars(CLOSES));
@@ -91,7 +98,7 @@ describe('selecting zones is byte-identical to before the seam', () => {
         expect(cfg).not.toHaveProperty('strategy');
         expect(sha256(JSON.stringify(cfg))).toBe(PINNED.config);
         cfg.data.manifest = zonesManifest;
-        const {manifest} = await runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: `zones-${!!extra.strategy}`});
+        const {manifest} = await runFromConfig(cfg, opts(`zones-${!!extra.strategy}`));
         expect(manifest.ledger_sha256).toBe(PINNED.ledger);
         expect(manifest.requests_sha256).toBe(PINNED.requests);
         expect(manifest.decisions_sha256).toBe(PINNED.decisions);
@@ -130,8 +137,8 @@ describe('a tsmom run through the command', () => {
     test('loads its own warm-up, writes the run, and the same config gives the same ledger hash', async () => {
         const cfg = normaliseConfig(tsmomConfig());
         const out = path.join(dir, 'runs');
-        const a = await runFromConfig(cfg, {out, runId: 'tsmom-a'});
-        const b = await runFromConfig(cfg, {out, runId: 'tsmom-b'});
+        const a = await runFromConfig(cfg, {trial: trial(), out, runId: 'tsmom-a'});
+        const b = await runFromConfig(cfg, {trial: trial(), out, runId: 'tsmom-b'});
         expect(a.manifest.ledger_sha256).toBe(b.manifest.ledger_sha256);
         expect(a.manifest.data.loaded_from).toBe(new Date(D0).toISOString());
         expect(a.manifest.summary.decisions).toBe(21);
@@ -140,16 +147,24 @@ describe('a tsmom run through the command', () => {
         expect(a.manifest.decisions).toMatch(/daily decision of the tsmom benchmark/);
         const decisions = JSON.parse(fs.readFileSync(path.join(a.dir, 'decisions.json'), 'utf8'));
         expect(decisions[0]).toMatchObject({strategy: 'tsmom', time: D0 + 9 * DAY});
+        // The trial ledger records the benchmark's own parameters and its one daily decision
+        const records = fs.readFileSync(path.join(trialsDir, 'w.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+        const started = records.find(r => r.stage === 'started' && r.run_id === 'tsmom-a');
+        expect(started.params).toEqual(Object.assign({strategy: 'tsmom'}, JSON.parse(JSON.stringify(cfg.tsmom))));
+        expect(started.timeframes).toEqual({decision: '1D'});
+        expect(started.timeframe_preset).toBe('custom');
+        expect(started.family).toBe('v05-tsmom');
+        expect(records.some(r => r.stage === 'finished' && r.trial_id === started.trial_id)).toBe(true);
     });
 
     test('data too short for the lookbacks is refused with a warm-up error', async () => {
         const cfg = normaliseConfig(tsmomConfig({from: new Date(D0 + 5 * DAY).toISOString()}));
-        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs')})).rejects.toMatchObject({name: 'WarmupError'});
+        await expect(runFromConfig(cfg, opts())).rejects.toMatchObject({name: 'WarmupError'});
     });
 
     test('fundingHistory feeds the broker: funding is modelled and charged on the held position', async () => {
         const cfg = normaliseConfig(tsmomConfig({fundingHistory: fundingFile}));
-        const {dir: runDir, manifest} = await runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: 'funded'});
+        const {dir: runDir, manifest} = await runFromConfig(cfg, opts('funded'));
         expect(manifest.summary.account.funding_modelled).toBe(true);
         expect(manifest.data.funding).toMatchObject({file: fundingFile, sha256: sha256(fs.readFileSync(fundingFile)),
             rows_used: 21 * 24, first: new Date(D0 + 8 * DAY).toISOString(),
@@ -163,7 +178,7 @@ describe('a tsmom run through the command', () => {
 
     test('the report gives the risk-based metrics and says the benchmark has no R multiple', async () => {
         const cfg = normaliseConfig(tsmomConfig({fundingHistory: fundingFile}));
-        const {dir: runDir} = await runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: 'reported'});
+        const {dir: runDir} = await runFromConfig(cfg, opts('reported'));
         const out = generateReport(runDir, {seed: 1, bootstrapReps: 200});
         expect(out.metrics.sample.trades).toBe(0);
         expect(out.risk.sample.daily_returns).toBe(21);
@@ -182,7 +197,7 @@ describe('a tsmom run through the command', () => {
     test('the report of a zones run carries the same risk-based section, and its R metrics are unchanged', async () => {
         const cfg = normaliseConfig(zonesConfig());
         cfg.data.manifest = zonesManifest;
-        const {dir: runDir} = await runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: 'zones-report'});
+        const {dir: runDir} = await runFromConfig(cfg, opts('zones-report'));
         const out = generateReport(runDir, {seed: 1, bootstrapReps: 200});
         expect(out.metrics.sample.trades).toBe(1);
         expect(out.risk.sample.daily_returns).toBe(1);
@@ -194,14 +209,14 @@ describe('a tsmom run through the command', () => {
 
     test('a ledger file that is not a JSON array is refused with the file named', async () => {
         const cfg = normaliseConfig(tsmomConfig());
-        const {dir: runDir} = await runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: 'broken-ledger'});
+        const {dir: runDir} = await runFromConfig(cfg, opts('broken-ledger'));
         fs.writeFileSync(path.join(runDir, 'ledger.json'), '{"not": "an array"}\n');
         expect(() => generateReport(runDir)).toThrow(/Cannot read the ledger \(ledger.json\): expected a JSON array/);
     });
 
     test('without the bars the risk section says why it is empty', async () => {
         const cfg = normaliseConfig(tsmomConfig());
-        const {dir: runDir} = await runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: 'no-bars'});
+        const {dir: runDir} = await runFromConfig(cfg, opts('no-bars'));
         const out = generateReport(runDir, {loadHistory: () => {
             throw new Error('gone');
         }});

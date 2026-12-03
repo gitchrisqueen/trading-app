@@ -18,13 +18,14 @@ const crypto = require('crypto');
 const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
-const {runBacktest, resolveTimeframes, warmupStart, hashJson} = require('../../src/backtest/runner');
-const {CONTEXT_RULES, ZONE_DETECTIONS} = require('../../src/engine/params');
+const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
+const {CONTEXT_RULES, ZONE_DETECTIONS, createParams} = require('../../src/engine/params');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const tsmom = require('../../src/strategies/tsmom');
 const {loadFundingSeries} = require('../../src/backtest/fundinghistory');
 const {writeJsonArray} = require('../../src/backtest/jsonarray');
+const trials = require('../../src/backtest/trials');
 
 const MINUTE_MS = 60000;
 // `zones` is the trading engine (TradingLogic); `tsmom` the time-series momentum benchmark (docs/benchmark-tsmom.md)
@@ -34,7 +35,8 @@ const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode
     'takerFee', 'fundingRate8h'];
 
 function usage() {
-    return 'Usage: npm run backtest -- --config <file.json> [--out <dir>] [--run-id <name>] [--quiet]';
+    return 'Usage: npm run backtest -- --config <file.json> [--out <dir>] [--run-id <name>] [--quiet] ' +
+        '[--writer <name>] [--allow-dirty] [--no-report]';
 }
 
 function parseArgs(argv) {
@@ -45,6 +47,9 @@ function parseArgs(argv) {
         else if (a === '--out') args.out = argv[++i];
         else if (a === '--run-id') args.runId = argv[++i];
         else if (a === '--quiet') args.quiet = true;
+        else if (a === '--writer') args.writer = argv[++i];
+        else if (a === '--allow-dirty') args.allowDirty = true;
+        else if (a === '--no-report') args.report = false;
         else if (a === '--help' || a === '-h') args.help = true;
         else throw new Error(`Unknown argument ${a}. ${usage()}`);
     }
@@ -72,8 +77,11 @@ function parseTime(value, label) {
  */
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
+    // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
+    // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup', 'strategy', 'tsmom', 'fundingHistory'];
+        'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup', 'family', 'purpose', 'strategy', 'tsmom',
+        'fundingHistory'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -196,21 +204,129 @@ function createRunDir(out, id) {
 }
 
 /**
- * Run a backtest from a normalised config and write runs/<id>/. The run id and the folder are checked before any
- * data is read. A run that fails after the folder exists leaves `error.json` in it (error, simulated time reached,
- * bars replayed) and re-throws.
+ * The engine parameters the config sets (every `legacy` or `spec` mode switch). The replay passes exactly this to the
+ * engine, and the trial record writes it out over the defaults, so the record cannot miss a switch.
+ */
+function engineParams(config) {
+    return {contextRules: config.contextRules, zoneDetection: config.zoneDetection, sizingMode: config.sizingMode,
+        marketSetup: config.marketSetup, instrument: config.instrument};
+}
+
+/** The SimBroker settings a config resolves to, written out so the trial record does not rely on defaults. */
+function resolveCosts(config) {
+    const b = config.broker;
+    const pick = (key, fallback) => (b[key] !== undefined ? b[key] : fallback);
+    const venue = HistoricalDataConnector.VENUES[config.venue];
+    const spec = venue.instruments.find(i => i.name === config.instrument);
+    return {
+        broker: {
+            fillRule: pick('fillRule', 'trade_through'), penetrateTicks: pick('penetrateTicks', 2),
+            slippageTicks: pick('slippageTicks', 2), sameBarMode: pick('sameBarMode', 'pessimistic'),
+            restingGapFill: pick('restingGapFill', 'limit'),
+            // null: the instrument's own commission applies (instrument_spec)
+            makerFee: pick('makerFee', null), takerFee: pick('takerFee', null), fundingRate8h: pick('fundingRate8h', 0),
+        },
+        startingEquityBTC: config.startingEquityBTC,
+        instrument_spec: spec ? JSON.parse(JSON.stringify(spec)) : null,
+    };
+}
+
+function timeframePreset(timeframes) {
+    for (const name of Object.keys(PRESETS)) {
+        const p = PRESETS[name];
+        if (p.HTF === timeframes.HTF && p.ITF === timeframes.ITF && p.LTF === timeframes.LTF) return name;
+    }
+    return 'custom';
+}
+
+/** What the `started` trial record carries about a run (docs/eval-trials.md). Reads the data manifest only. */
+function trialInput(config, configHash, runId, meta) {
+    const manifestText = fs.readFileSync(config.data.manifest);
+    const manifest = JSON.parse(manifestText.toString('utf8'));
+    const files = {};
+    for (const name of Object.keys(manifest.files || {})) files[name] = manifest.files[name].sha256;
+    const isTsmom = config.strategy === 'tsmom';
+    // The benchmark has its own parameters (every one written out by normaliseConfig) and one daily decision
+    const params = isTsmom ? Object.assign({strategy: 'tsmom'}, config.tsmom) : createParams(engineParams(config));
+    const timeframes = isTsmom ? {decision: tsmom.TIMEFRAME} : config.timeframes;
+    const costs = resolveCosts(config);
+    return {
+        family: meta.family, purpose: meta.purpose, runId: runId, config: config, configHash: configHash,
+        paramHash: hashJson({instrument: config.instrument, venue: config.venue, timeframes: timeframes,
+            params: params, costs: costs}),
+        params: params, instrument: config.instrument, venue: config.venue, from: config.from, to: config.to,
+        timeframes: timeframes, timeframePreset: isTsmom ? 'custom' : timeframePreset(config.timeframes), costs: costs,
+        data: {manifest_sha256: crypto.createHash('sha256').update(manifestText).digest('hex'), files: files},
+    };
+}
+
+/** The committed copy of the ledger to hold the working files to: HEAD's, when the real ledger is in use. */
+function committedReference(trial) {
+    if (trial.reference !== undefined) return trial.reference;
+    if (trial.trialsDir !== undefined || trial.git !== undefined) return null;
+    try {
+        return trials.readRefFiles('HEAD');
+    } catch (error) {
+        return null;
+    }
+}
+
+/** Metrics summary of a finished run for the `finished` record; never throws. */
+function summariseRun(dir, config) {
+    try {
+        const {generateReport} = require('../../src/backtest/report');
+        const {trades} = generateReport(dir);
+        const window = {from_ms: Date.parse(config.from), to_ms: Date.parse(config.to)};
+        const metrics = trials.summariseReturns(trades, window);
+        return {metrics: metrics, metricsError: null};
+    } catch (error) {
+        return {metrics: null, metricsError: `${error.name || 'Error'}: ${error.message}`};
+    }
+}
+
+/**
+ * Run a backtest from a normalised config and write runs/<id>/. The run id is checked first. Then the trial ledger
+ * (docs/eval-trials.md): the trial is checked, the folder created, and a `started` record written, all before any
+ * data is read or any bar replayed. `options.trial` is required: {family, purpose, writer, allowDirty, trialsDir}
+ * (a run without a trial is refused: there is no way to turn the ledger off). A run that fails after the folder
+ * exists leaves `error.json` in it (error, simulated time reached, bars replayed), a `failed` record in the ledger,
+ * and re-throws. A run that ends writes a `finished` record; if that write cannot happen, the trial stays
+ * `started`, which counts as abandoned. `report: false` skips the report, so the trial carries no metrics.
  * @returns {Promise<{dir: string, manifest: Object}>}
  */
-async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalDir} = {}) {
+async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalDir, trial, report = true,
+    now = () => new Date()} = {}) {
     const configHash = hashJson(config);
     const id = checkRunId(runId || defaultRunId(configHash));
+    if (!trial) {
+        throw new trials.TrialError('A backtest needs a trial for the trial ledger (family, purpose): there is no ' +
+            'run without one', 'NO_TRIAL');
+    }
+    const input = trialInput(config, configHash, id, trial);
+    const ledgerOptions = {trialsDir: trial.trialsDir, writer: trial.writer, git: trial.git,
+        allowDirty: trial.allowDirty, reference: committedReference(trial)};
+    trials.preflight(input, ledgerOptions);
     const dir = createRunDir(out, id);
+    const began = process.hrtime.bigint();
+    const handle = trials.startTrial(input, Object.assign({time: now()}, ledgerOptions));
+    const trialInfo = {trial_id: handle.trialId, writer: handle.writer, family: trial.family};
     const state = {connector: null, replayed: 0};
     try {
-        return await replay(config, configHash, id, dir, state, {log, evalDir});
+        const result = await replay(config, configHash, id, dir, state, {log, evalDir, trialInfo});
+        const {metrics, metricsError} = report ? summariseRun(dir, config) : {metrics: null, metricsError: null};
+        const summary = result.manifest.summary;
+        trials.finishTrial(handle, {
+            ledgerSha256: result.manifest.ledger_sha256,
+            wallSeconds: Number(process.hrtime.bigint() - began) / 1e9,
+            summary: {bars_replayed: summary.bars_replayed, fills: summary.fills,
+                order_requests: summary.order_requests},
+            metrics: metrics, metricsError: report ? metricsError : 'report skipped (--no-report)',
+        }, {time: now()});
+        return result;
     } catch (error) {
         const failure = {
             run_id: id,
+            trial: trialInfo,
             error: {name: error.name || 'Error', message: error.message},
             simulated_time: state.connector ? new Date(state.connector.clock.now()).toISOString() : null,
             bars_replayed: state.replayed,
@@ -218,11 +334,17 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
             config_sha256: configHash,
         };
         fs.writeFileSync(path.join(dir, 'error.json'), JSON.stringify(failure, null, 2) + '\n');
+        try {
+            trials.failTrial(handle, {error: error, barsReplayed: state.replayed}, {time: now()});
+        } catch (ledgerError) {
+            // The trial stays `started` and counts as abandoned. Say so, and keep the original error.
+            log(`Could not write the failed record for trial ${handle.trialId}: ${ledgerError.message}`);
+        }
         throw error;
     }
 }
 
-async function replay(config, configHash, id, dir, state, {log, evalDir}) {
+async function replay(config, configHash, id, dir, state, {log, evalDir, trialInfo}) {
     const replayFrom = Date.parse(config.from);
     const replayTo = Date.parse(config.to);
     const venue = HistoricalDataConnector.VENUES[config.venue];
@@ -272,9 +394,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
         engineFactory: (c, {onDecision}) => new tsmom.TsmomStrategy(c, {params: config.tsmom, onDecision}),
     } : {
         timeframes: config.timeframes,
-        params: {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
-            sizingMode: config.sizingMode, marketSetup: config.marketSetup,
-            instrument: config.instrument},
+        params: engineParams(config),
     };
     const result = await runBacktest(Object.assign(strategyOptions, {
         connector: connector,
@@ -289,7 +409,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     }));
     const finished = process.hrtime.bigint();
 
-    // The same bytes as JSON.stringify(ledger) + '\n', written in pieces: a multi-year ledger is too long for one string
+    // The bytes of JSON.stringify(ledger) + '\n', written in pieces: a multi-year ledger is too long for one string
     writeJsonArray(path.join(dir, 'ledger.json'), result.ledger);
     fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
     fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
@@ -297,6 +417,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     const replaySeconds = Number(finished - loaded) / 1e9;
     const manifest = {
         run_id: id,
+        trial: trialInfo,
         created_at: new Date().toISOString(),
         config: config,
         config_sha256: configHash,
@@ -330,18 +451,23 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     return {dir, manifest, result};
 }
 
-async function main(argv) {
+/** `overrides.trial` (tests only) replaces trial settings such as the ledger folder; the command has no flag for it. */
+async function main(argv, overrides = {}) {
     const args = parseArgs(argv);
     if (args.help) {
         console.log(usage());
         return 0;
     }
     if (!args.config) throw new Error(usage());
-    const config = normaliseConfig(JSON.parse(fs.readFileSync(args.config, 'utf8')));
+    const raw = JSON.parse(fs.readFileSync(args.config, 'utf8'));
+    const config = normaliseConfig(raw);
     const log = args.quiet ? () => {} : (m) => console.log(`[backtest] ${m}`);
-    const {dir, manifest} = await runFromConfig(config, {out: args.out, runId: args.runId, log});
+    const trial = Object.assign({family: raw.family, purpose: raw.purpose, writer: args.writer,
+        allowDirty: args.allowDirty}, overrides.trial);
+    const {dir, manifest} = await runFromConfig(config, {out: args.out, runId: args.runId, log, trial,
+        report: args.report !== false});
     console.log(`[backtest] Wrote ${dir}: ${manifest.summary.bars_replayed} bars, ${manifest.summary.fills} fills, ` +
-        `ledger sha256 ${manifest.ledger_sha256}`);
+        `ledger sha256 ${manifest.ledger_sha256}, trial ${manifest.trial.trial_id}`);
     return 0;
 }
 
@@ -355,4 +481,5 @@ if (require.main === module) {
     );
 }
 
-module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, STRATEGIES};
+module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
+    STRATEGIES};
