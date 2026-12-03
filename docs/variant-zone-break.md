@@ -257,6 +257,60 @@ configurations as "Real-data runs" above, with only the range changed back to th
   log lines), its first and last entry, mean R before fees and funding, and how many entries filled as taker
   (issue #179). The two full-range runs are not compared with the one-year runs in one table.
 
+### Results, full range
+
+Run on 2026-12-03 at commit 45d7464 (master 6da8ac0 plus the documentation commit above; no code change),
+BTC-PERPETUAL, `from` 2019-05-01 to `to` 2025-12-01, read from each run's log (`RISK LIMIT` lines), `tradelog.csv`,
+`ledger.json` and `npm run backtest:report` (seed 1, 10,000 draws). Measured on one machine, not reproduced by CI.
+Trials (`eval/trials/v03b-zone-break-full-range.jsonl`): `tr_a19c7420c61d42a2` (reversal, `zone-baseline`) and
+`tr_4e2f135285c616b0` (break and retest, `v03-zone-break`), both finished, with a clean tree. Both replayed all
+3,464,640 bars.
+
+**Run time.** The reversal run was the timing probe: it replayed 2.69 million bars in its first 300 s (about 9,000
+bars a second), which projected about 7 minutes for the whole range. It took 470 s; the break run took 1,564 s on the
+same machine, with other runs sharing it. Before PR #177 a full run was projected at about 5 hours.
+
+**Both runs were halted by the drawdown limit in 2019, so neither covers the range.** After its halt a run places no
+entry for the rest of the 6.6 years: every trade of both runs exited in 2019, and the results by year are 2019
+only (2020 to 2025: no trades). Under [the go/no-go pre-registration](go-no-go/preregistration.md) (section 1, item 2)
+a halt in a test window fails a candidate; both configurations would fail on that ground alone.
+
+| | Reversal (`zone-baseline`) | Break and retest (`v03-zone-break`) |
+|---|---|---|
+| Halt | drawdown 15.23% (limit 15%), equity 0.8716 BTC against a high-water mark of 1.0281, after the exit at 2019-07-22 17:04 UTC | drawdown 15.15%, equity 0.8530 BTC against 1.0054, after the exit at 2019-08-10 13:17 UTC |
+| Pauses before the halt | 1 daily-loss (3.01%), 2 loss-streak (5 losses) | 1 daily-loss (3.02%), 5 loss-streak |
+| First and last entry | 2019-06-04 13:05 to 2019-07-22 16:31 UTC | 2019-05-03 13:47 to 2019-08-10 13:05 UTC |
+| Trades, wins | 23, 3 | 45, 8 |
+| Exits by reason | 20 stop, 3 target | 37 stop, 8 target |
+| Gross R, then fees, funding and net R (signed totals) | -11.27, -2.39, +0.01, -13.65 | -14.34, -7.51, -0.12, -21.97 |
+| Mean R before fees and funding; fees, mean R | -0.49; 0.10 | -0.32; 0.17 |
+| Entries filled as taker | 0 of 23 | 0 of 45 |
+| Expectancy, net R per trade (95% weekly block bootstrap) | -0.593 (-0.954 to -0.039), 7 weekly blocks | -0.488 (-0.934 to -0.070), 15 weekly blocks |
+| Win rate (95% Wilson) | 13.0% (4.5% to 32.1%) | 17.8% (9.3% to 31.3%) |
+| Profit factor | 0.39 | 0.51 |
+| Max drawdown, cumulative R | 16.91 | 21.97 |
+| Results by year (exit year) | 2019: 23 trades, -13.65 R; 2020 to 2025: none | 2019: 45 trades, -21.97 R; 2020 to 2025: none |
+| Smallest edge the count can tell from zero (95%, 80% power) | 0.849 R | 0.686 R |
+
+Both counts are under the 100-trade floor, and both intervals rest on fewer than 30 weekly blocks, so the report marks
+them too rough to say whether they exclude zero. No entry filled as taker: since PR #184 a queued limit entry is no
+longer sent as a stop-market order once price is inside its zone (issue #179), so the fees here are maker fees on
+entry and taker fees on stops.
+
+**Reading.** Only this far:
+
+- Both rule sets lost before costs as well as after: -0.49 R and -0.32 R a trade gross. Costs did not turn a winner
+  into a loser in either run.
+- Of the four rows in the table at the top, the pair is closest to "loses, loses": the zones carried no usable
+  information either way round, in the months each run traded. That is weak evidence: one stretch of mid-2019 (about
+  7 weeks of trading for the reversal run and 14 for the break run, different periods), 23 and 45 trades, and both
+  measured means inside the smallest edge their counts can detect.
+- The full range does not answer the question it was meant to: with the risk limits on, as they always are, neither
+  rule set reached 2020. Six of the 6.6 years were not traded. A result over those years needs a run that is not
+  halted, which the config cannot ask for.
+- The one-year runs above (2024-12 to 2025-11, on an engine without #184 and #207) were also both halted. They and
+  these runs cover different periods on different engines and are not one comparison.
+
 ## Rolling back
 
 `git revert` the pull request: it adds the module, the switch, the window check and tests; with the switch absent the
