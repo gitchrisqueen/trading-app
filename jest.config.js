@@ -220,7 +220,8 @@ module.exports = {
             "lines": 99
         },
         // Trade log, metrics and report (issue #58). Measured (statements / branches / functions / lines):
-        // tradelog 99.54 / 96.69 / 96.77 / 100, metrics 100 / 97.41 / 100 / 100, report 100 / 89.55 / 100 / 100.
+        // tradelog 99.54 / 96.69 / 96.77 / 100, metrics 100 / 97.41 / 100 / 100, report 100 / 89.55 / 100 / 100
+        // locally (report branches are 90.29 in CI).
         "**/src/backtest/tradelog.js": {
             "statements": 99,
             "branches": 96,
