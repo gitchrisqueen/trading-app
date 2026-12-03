@@ -163,8 +163,9 @@ describe('candles and zones', () => {
 });
 
 describe('freshness, curve and trend', () => {
-    test('isFresh allows up to maxTouches', () => {
-        expect([freshness.isFresh(1), freshness.isFresh(2), freshness.isFresh(2, 2)]).toEqual([true, false, true]);
+    test('legacyIsFresh allows up to maxTouches', () => {
+        expect([freshness.legacyIsFresh(1), freshness.legacyIsFresh(2), freshness.legacyIsFresh(2, 2)])
+            .toEqual([true, false, true]);
     });
 
     test('a missing zone gives Unknown and keeps the HTF reward and risk (legacy: Equal)', () => {

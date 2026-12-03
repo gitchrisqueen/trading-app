@@ -120,12 +120,14 @@ The zone is the region between the two lines. The zone height is the risk refere
 - A **fresh** zone has not been touched (pierced) since it formed (image28).
 - Score: Best = 3 for a fresh zone. Good = 1.5 after a 1st retracement. Poor = 0 after a 2nd retracement or more (image29).
 
-Default touch rule (research default, medium confidence):
+Default touch rule (research default, medium confidence; how the engine applies it is task T20):
 
-- Any wick inside the zone after the leg-out counts as one retracement.
-- Consecutive bars inside the zone are one visit.
+- Counting starts after the leg-out ends, not after the base.
+- A retracement (one visit) is a run of consecutive bars that overlap the zone between its proximal and distal lines, by wick or by body (`freshness_touch`, default wick). A line touched exactly counts. Several consecutive bars inside the zone are one visit. Price must leave the zone completely before a new visit can start. A gap over the zone is not a visit.
+- A visit in progress at the newest bar counts as a visit.
+- The visit that fills a limit entry is the retracement being traded: the bracket keeps the freshness score it was queued with. After the fill the zone has one visit, so a signal evaluated afterwards scores 1.5.
 
-A zone is "fresh" for curve purposes only when it has zero retracements. The source does not say whether a 1.5-score zone is fresh. See section 12.
+A zone is "fresh" for curve purposes only when it has zero retracements (`fresh_max_visits = 0`). The source does not say whether a 1.5-score zone is fresh. See section 12. Trade selection does not require a fresh entry zone: the freshness enhancer scores it.
 
 Source claim, untested: the fresher the level, the higher the probability that price turns (image29).
 
@@ -155,7 +157,7 @@ Edge cases (spec defaults, see section 12). None of these is in a diagram. They 
 - Price above the supply proximal line counts as High. Price below the demand proximal line counts as Low (reasoned from image14).
 - A price exactly on a third boundary counts as Equilibrium.
 - A price exactly on the supply proximal line counts as High, and exactly on the demand proximal line as Low.
-- A price inside a fresh supply zone counts as High, and inside a fresh demand zone as Low (it is at or beyond that zone's proximal line).
+- A price inside a supply zone counts as High, and inside a demand zone as Low only while the zone is fresh. Since T20 a bar inside a zone is a visit, so a zone price is inside is not fresh and drops out of the curve. Price above a supply proximal line, or below a demand proximal line, is reached by a gap over a fresh zone.
 - If no fresh supply or no fresh demand exists, the curve is unknown and the action is Wait. The engine does not fall back to a zone that is not fresh.
 - If the two proximal lines do not leave a positive range (the zones overlap or sit the wrong way round), the curve is unknown.
 - "Nearest" is the zone whose proximal line is closest to price. A zone above price (or holding it) is preferred for supply, and a zone below price (or holding it) for demand. Only when there is none does the curve use a zone that price has already moved past (it stayed fresh because price gapped over it). A tie goes to the newer zone.
@@ -405,7 +407,9 @@ Confidence is taken from the alignment plan, section 5, where the plan lists the
 | `allowContinuation` | false | true, false | low | research default (RBR/DBD are in no image) |
 | `distal_span` | base plus first leg-out candle | base_plus_first_legout, entire_structure | medium | image1, research default |
 | `proximal_mode` | base_body | base_body | stated | image1 |
-| `freshness_touch` | wick | wick, close | medium | image28, research default |
+| `freshness_touch` | wick | wick, body | medium | image28, research default (engine parameter `freshnessTouch`) |
+| `fresh_max_visits` | 0 | integer, 0 or more | low | research default (engine parameter `freshMaxVisits`) |
+| `freshness_rules` | spec | spec, legacy | decision | `legacy` is the engine's count before T20. It is for backtest comparison only, and a live start-up refuses it (engine parameter `freshnessRules`) |
 | `invalidate_depth` | 0.50 of zone height (close), or any close beyond distal | 0 to 1 | low | research default |
 | `strength_best_atr` | 1.5 | number, above `strength_good_atr` | medium | research default (image24 has no numbers; md gives degrees) |
 | `strength_good_atr` | 1.0 | number, above 0 | medium | research default |

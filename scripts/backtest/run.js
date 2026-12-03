@@ -19,7 +19,7 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson} = require('../../src/backtest/runner');
-const {CONTEXT_RULES, ZONE_DETECTIONS} = require('../../src/engine/params');
+const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES} =require('../../src/engine/params');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 
 const MINUTE_MS = 60000;
@@ -63,7 +63,7 @@ function parseTime(value, label) {
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'sizingMode'];
+        'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -87,6 +87,10 @@ function normaliseConfig(raw) {
     if (!ZONE_DETECTIONS.includes(zoneDetection)) {
         throw new Error(`Config zoneDetection must be one of ${ZONE_DETECTIONS.join(', ')}`);
     }
+    const freshnessRules = raw.freshnessRules === undefined ? 'spec' : raw.freshnessRules;
+    if (!FRESHNESS_RULES.includes(freshnessRules)) {
+        throw new Error(`Config freshnessRules must be one of ${FRESHNESS_RULES.join(', ')}`);
+    }
     const sizingMode = raw.sizingMode === undefined ? 'spec' : raw.sizingMode;
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
@@ -102,6 +106,7 @@ function normaliseConfig(raw) {
         startingEquityBTC: equity,
         contextRules: contextRules,
         zoneDetection: zoneDetection,
+        freshnessRules: freshnessRules,
         sizingMode: sizingMode,
     };
 }
@@ -226,7 +231,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
         connector: connector,
         timeframes: config.timeframes,
         params: {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
-            sizingMode: config.sizingMode},
+            freshnessRules: config.freshnessRules, sizingMode: config.sizingMode},
         replayTo: replayTo,
         onBar: ({index}) => {
             state.replayed = index;

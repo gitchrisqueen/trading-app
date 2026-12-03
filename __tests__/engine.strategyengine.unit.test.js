@@ -213,6 +213,49 @@ describe('StrategyEngine context rules', () => {
     });
 });
 
+describe('StrategyEngine freshness rules (T20)', () => {
+    const snapshot = (extra) => Object.assign({
+        timeframes: {HTF: HTF, ITF: ITF, LTF: LTF},
+        bars: {HTF: f.CURVE, ITF: f.TRADE, LTF: f.DBR_WICK_RETEST},
+        prices: {HTF: 104, ITF: 104, LTF: 110},
+        now: f.NOW,
+        orderTypes: ORDER_TYPES,
+        params: {minOddsEnhancerScore: 0}
+    }, extra);
+
+    test('legacy is refused outside a backtest, in the constructor and in a per-call override', () => {
+        expect(() => new StrategyEngine({freshnessRules: 'legacy'})).toThrow(/backtest comparison only/);
+        expect(() => new StrategyEngine({freshnessRules: 'other'}, {backtest: true})).toThrow(/freshnessRules/);
+        expect(() => new StrategyEngine().evaluate({params: {freshnessRules: 'legacy'}})).toThrow(/backtest/);
+        expect(new StrategyEngine({freshnessRules: 'legacy'}, {backtest: true}).params.freshnessRules)
+            .toBe('legacy');
+    });
+
+    test('passing the visit counters back gives the answer a fresh count gives', () => {
+        const engine = new StrategyEngine();
+        const first = engine.evaluate(snapshot());
+        const again = engine.evaluate(snapshot({freshnessStates: first.freshnessStates}));
+        expect(zoneKeys(again.zones.LTF)).toEqual(zoneKeys(first.zones.LTF));
+        expect(zoneKeys(first.zones.LTF).demand.length).toBeGreaterThan(0);
+        // The wick-only retest makes the demand zone not fresh
+        expect(zoneKeys(first.zones.LTF).freshdemand).toEqual([]);
+        expect(again.intents.map((i) => i.score)).toEqual(first.intents.map((i) => i.score));
+        expect(first.freshnessStates.LTF.size).toBeGreaterThan(0);
+    });
+
+    test('legacy freshness gives the engine and TradingLogic the same zones', () => {
+        const logic = {backtest: true, params: {freshnessRules: 'legacy'}};
+        const {tl} = makeLogic({bars: {[HTF]: f.CURVE, [ITF]: f.TRADE, [LTF]: f.DBR_WICK_RETEST}, price: 110,
+            logic: logic});
+        tl.assessTimeFrame(LTF);
+        const engine = new StrategyEngine(logic.params, {backtest: true});
+        const r = engine.evaluate(snapshot());
+        expect(zoneKeys(r.zones.LTF)).toEqual(zoneKeys(tl.zoneMap.get(LTF)));
+        // The legacy count ignores the wick, so the zone stays fresh
+        expect(zoneKeys(r.zones.LTF).freshdemand.length).toBe(1);
+    });
+});
+
 describe('StrategyEngine.getBarsMapped', () => {
     test('clamps to the first and last bar and to now', () => {
         const map = f.toBarMap(f.DBR);

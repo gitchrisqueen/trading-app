@@ -30,7 +30,7 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `params.js` | Every number or switch the rules use, named, with the value the code used before T17 | overrides | a mutable copy of the defaults |
 | `candles.js` | Bar body and range, boring and exciting bars, base extremes, zone time, true range and ATR | a bar, a base or bars | numbers, booleans |
 | `zones.js` | Zone detection (spec and legacy), zone type, proximal and distal lines, invalidation, the bar-eviction rule, zone maps, latest and opposing zone | bars, zones, current price, parameters | zones, zone maps, invalidated zones |
-| `freshness.js` | Touch count, fresh test | a zone, the bars after it | a count, a boolean |
+| `freshness.js` | Visit count (spec) with an incremental per-zone counter, fresh test, freshness score; the pre-T20 count as `legacyGetZoneTouchCount` | a zone, the bars, a counter kept per zone | `{count, fresh, score}` |
 | `curve.js` | Nearest fresh supply and demand, curve placement, HTF reward and risk; the pre-T22 curve as `placeOnCurveLegacy` | HTF zone maps, HTF bars, price | `{placement, htfReward, htfRisk}` |
 | `trend.js` | Pivots, trend; the pre-T22 trend as `determineTrendLegacy` | ITF bars, parameters | `{trend, HL, HH, LL, LH}` |
 | `oddsenhancers.js` | Legs out, the four scores, their total | touch count, legs, zone length, HTF reward and risk | `{freshness, strength, time, profitZone}` |
@@ -112,7 +112,7 @@ split, while `__tests__/engine.strategyengine.unit.test.js` only checks that Str
 |---|---|---|
 | T18 | `sizing.js`, `tradeplan.js` (`getBORRratio`) | Size from stop distance, round down, no leverage multiplier, raw R:R |
 | T19 | `zones.js`, `candles.js` | Zone detection per the diagrams, wick distal, zone type fixed at detection |
-| T20 | `freshness.js` | Freshness per spec section 5 |
+| T20 (landed) | `freshness.js` | Freshness per spec section 5: visits, incremental counter; the old count stays as `freshnessRules: 'legacy'` |
 | T21 | `oddsenhancers.js` | Scores on the entry zone, ATR strength, profit zone per trade |
 | T22 (landed) | `curve.js`, `trend.js`, `matrix.js` | Nearest fresh zones, price outside the range, sideways tolerance, the spec's table; the old rules stay as `contextRules: 'legacy'` |
 | T23 | `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter |
@@ -139,7 +139,8 @@ in `src/engine/params.js`).
 | `proximalMode` | `base_body` | zones (T19): the highest base body (demand) or lowest base body (supply), image1. The only value |
 | `invalidateDepth` | 0.5 | zones (T19): a close more than this share of the zone height into the zone removes it, as does any close beyond the distal line. Research default, untested (spec section 5.1) |
 | `invalidatedZoneHistory` | 50 | zones (T19): removed zones kept per timeframe for the log. Not a strategy value |
-| `freshMaxTouches` | 1 | freshness: a zone is fresh at or below this touch count |
+| `freshnessRules`, `freshnessTouch`, `freshMaxVisits` | `spec`, `wick`, 0 | freshness (T20), see the Freshness section below |
+| `freshMaxTouches` | 1 | freshness, `legacy` rules only: a zone is fresh at or below this touch count |
 | `curveDivisions` | 3 | curve: the supply-to-demand range is split into thirds |
 | `initialHtfReward`, `initialHtfRisk` | 1, 11 | curve: reward and risk before the first curve |
 | `pivotCount` | 2 | trend: pivot highs and lows needed |
@@ -273,6 +274,84 @@ guard refused a bracket). `tl.getInvalidatedZones(timeframe)` lists the last 50 
 for a long stretch is not by itself a fault: when the HTF holds no fresh supply above price or no fresh demand
 below it, the curve is Unknown and the decision table says Wait (the two-week replay on the T19 pull request,
 2025-09-01 to 2025-09-15, placed no order for this reason).
+
+### Freshness (T20)
+
+`freshnessRules` changes how the live engine judges whether a zone has been used up. The bot is not deployed.
+Sources: image28 ("fresh" = not touched or pierced since it formed) and image29 (score 3 / 1.5 / 0 for no return, a 1st
+retracement, a 2nd or later one). Everything else below is a research default, untested.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `freshnessRules` | `spec` | `spec`: count visits to the zone (`src/engine/freshness.js`). `legacy`: exactly the count before T20 (crossings of the zone's wick range; a wick that pokes in and leaves is missed, and a zone with one crossing, its own leg-out, was still fresh), for backtest comparison only. `TradingLogic` and `StrategyEngine` refuse it unless built with `backtest: true`, and `init` checks again (a config file selects it with `"freshnessRules": "legacy"`) |
+| `freshnessTouch` | `wick` | a bar overlaps the zone by its whole high-to-low range (`wick`, research default: the source says "touched (pierced)" and no more) or only by its open-to-close body (`body`) |
+| `freshMaxVisits` | 0 | a zone is fresh while its visits are at most this many. 0 follows spec section 12 item 9 (a zone scored 1.5 is not fresh; research default) |
+
+The rules, as `freshness.js` implements them:
+
+- **Where counting starts.** After the leg-out ends (`legOutEndTime` on a spec zone), not after the base. A plain base
+  (found by the legacy zone detection) has no leg-out time: counting starts after its last base bar and skips the
+  exciting bars that follow at once.
+- **What a visit is.** A run of consecutive bars that overlap the zone between its proximal and distal lines (a plain
+  base: between its lowest and highest candle body, where the legacy detection draws its lines). A line touched exactly
+  counts. A bar that spans the zone counts. Price must leave the zone completely (a bar with no overlap) before a new
+  visit can start. A gap over the zone is not a visit.
+- **Score.** 0 visits 3, 1 visit 1.5, 2 or more 0.
+- **One definition of fresh.** `isFreshVisits(visits, freshMaxVisits)`. `classifyZones` fills `freshsupply` and
+  `freshdemand` from it, and the curve reads those maps, so the curve and the score cannot disagree. Trade selection
+  does not need a fresh entry zone: it takes the latest zone of the cell and the freshness enhancer scores it (a
+  1.5 or 0 zone can still trade if the minimum score allows it). Open spec question: spec section 9 says the profit
+  zone reads the opposing fresh zone, but the engine picks the opposing zone without a freshness test. That belongs to
+  T21 (profit zone per trade) and is not changed here.
+- **A visit in progress counts.** The bar in progress at the newest bar is examined each time it changes, so a zone
+  that price is inside is not fresh. The one place this reaches the curve is price inside an HTF zone: spec section 6
+  used to say a price inside a fresh zone is High or Low, which cannot happen now (inside means visited). Price above
+  a supply proximal line or below a demand proximal line is still reachable by a gap over the zone.
+- **The visit that fills an entry is the retracement being traded.** A bracket takes its odds-enhancer scores when it
+  is queued, and the queue is never re-scored, so the bracket keeps the freshness it was queued with (3 for an
+  untouched zone) when its own limit order is touched. After that visit the zone has 1 visit: it is no longer fresh
+  and a new signal on it scores 1.5. A zone first evaluated when price is already inside it scores 1.5, the
+  conservative reading.
+- **Incremental count.** `TradingLogic.freshnessTrackers` keeps one counter per timeframe and zone key: the visit
+  count, whether a visit is open and the last bar examined (with the state before it, so the bar in progress can be
+  examined again). A new bar advances the counter; old bars are not scanned again. The counter is rebuilt when the
+  zone's lines, its leg-out end or `freshnessTouch` change. `StrategyEngine.evaluate` does the same through
+  `snapshot.freshnessStates` (returned in its result). Bars are sorted once per assessment, not once per zone.
+  A test checks incremental counting against a full recount on 300 random series.
+- **Do the old bars still have to be kept for freshness?** No: with a counter, freshness reads only the bars after the
+  last one it examined. The engine still keeps every bar from the first leg-in bar of its oldest zone
+  (`zones.getOldestRetainedTime`), and that is not for freshness: `getLegsOut` (the strength enhancer) and the curve's
+  `legOutDirection` read a zone's leg-out from the bar map, and the zone scan restarts from the newest zone's leg-in.
+  So issue #134 is not closed by this change. It can be closed by engineering alone, with no zone-expiry rule: store
+  what those readers need on the zone when it is detected (its leg-out bars or their summary), and keep only the
+  window the zone scan and the trend need. That belongs to the bar-storage work.
+
+**Real-data replay, `legacy` against `spec` freshness.** Measured on 2026-12-03, not reproduced by CI. BTC-PERPETUAL
+1-minute Deribit candles, daily preset (1D / 60 / 15), replay 2025-03-01 to 2025-06-01 (132,480 bars, all before the
+holdout), everything else at its default (spec zone detection, spec context rules, spec sizing, no funding). One run
+each, with the T20 branch's code; the engine was wrapped to count zones at each assessment.
+
+| | `legacy` | `spec` |
+|---|---|---|
+| Distinct zones seen: HTF / ITF / LTF | 15 / 315 / 1131 | 15 / 315 / 1131 (detection is the same) |
+| Mean zones held per assessment: HTF / ITF / LTF | 4.19 / 15.96 / 24.65 | 4.19 / 15.96 / 24.65 |
+| Mean zones judged fresh per assessment: HTF / ITF / LTF | 2.60 / 13.87 / 18.58 | 1.37 / 5.24 / 11.49 |
+| Curve Unknown (HTF assessments, one per daily bar) | 63 of 93 (68%) | 77 of 93 (83%) |
+| Brackets queued (`decisions.json`) | 395 | 191 |
+| `placeOrder` requests | 350 | 161 |
+| Fills (ledger) | 214 | 100 |
+| Realised P&L, fees (BTC) | 0.196, 0.171 | 0.114, 0.084 |
+
+Under the spec rules the engine queued about half the brackets and the curve was Unknown on 83% of days, so the
+trade count is lower but not near zero: 100 fills in three months. The legacy count flatters freshness (a zone whose
+only visits are wick touches stays fresh and scores 3), which is where the extra brackets came from. These counts
+say how often the rules fire; they are not evidence of an edge (no baseline, no out-of-sample split, no funding, one
+window). The two runs differ only in `freshnessRules`.
+
+**Rolling back T20.** `freshnessRules: 'legacy'` is for backtest comparison only and does not roll back a live engine.
+To undo the change, `git revert <sha>` the T20 squash commit on `master` (find the sha with
+`git log --oneline -- src/engine/freshness.js`). Run configs and hashes made before T20 will not match new ones,
+because the normalised config gained a `freshnessRules` key. Nothing is deployed, so a revert needs no migration.
 
 `new TradingLogic(connector, debug, {params: {...}})` overrides a default for one engine. Nothing in `src/app.js`
 passes it, so the live engine runs on the defaults above.
