@@ -339,7 +339,7 @@ retracement, a 2nd or later one). Everything else below is a research default, u
 | Parameter | Value | Used by |
 |---|---|---|
 | `freshnessRules` | `spec` | `spec`: count visits to the zone (`src/engine/freshness.js`). `legacy`: exactly the count before T20 (crossings of the zone's wick range; a wick that pokes in and leaves is missed, and a zone with one crossing, its own leg-out, was still fresh), for backtest comparison only. `TradingLogic` and `StrategyEngine` refuse it unless built with `backtest: true`, and `init` checks again (a config file selects it with `"freshnessRules": "legacy"`) |
-| `freshnessTouch` | `wick` | a bar overlaps the zone by its whole high-to-low range (`wick`, research default: the source says "touched (pierced)" and no more) or only by its open-to-close body (`body`) |
+| `freshnessTouch` | `wick` | a bar overlaps the zone by its whole high-to-low range (`wick`, research default, untested: image29 draws retracements at the zone line and gives no wick or body rule) or only by its open-to-close body (`body`) |
 | `freshMaxVisits` | 0 | a zone is fresh while its visits are at most this many. 0 follows spec section 12 item 9 (a zone scored 1.5 is not fresh; research default) |
 
 The rules, as `freshness.js` implements them:
@@ -421,7 +421,7 @@ window). The two runs differ only in `freshnessRules`.
 
 **Rolling back T20.** `freshnessRules: 'legacy'` is for backtest comparison only and does not roll back a live engine.
 To undo the change, `git revert <sha>` the T20 squash commit on `master` (find the sha with
-`git log --oneline --grep 'T20'`). Run configs and hashes made before T20 will not match new ones,
+`git log --oneline --grep '(#141)'`). Run configs and hashes made before T20 will not match new ones,
 because the normalised config gained a `freshnessRules` key. Nothing is deployed, so a revert needs no migration.
 
 `new TradingLogic(connector, debug, {params: {...}})` overrides a default for one engine. Nothing in `src/app.js`

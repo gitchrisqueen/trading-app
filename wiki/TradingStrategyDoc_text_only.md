@@ -117,7 +117,7 @@ The zone is the region between the two lines. The zone height is the risk refere
 
 ---
 
-## 5. Freshness (images 28, 29)
+## 5. Freshness (image29)
 
 - A **fresh** zone is one price has not returned to since it formed (image29, "Fresh Level"). The words "touched" and "pierced" are not on any diagram: what counts as a return is the research default below.
 - Score: Best = 3 for a fresh zone. Good = 1.5 after a 1st retracement. Poor = 0 after a 2nd retracement (image29). "A 2nd retracement or more" is an extension: the image shows only the 1st and 2nd (research default).
@@ -362,7 +362,7 @@ Each item below is not precise enough to code. The default is a spec choice. It 
 | 6 | Which candle is "current price" | Last closed LTF bar close |
 | 7 | Distal span: whole structure or base plus first leg-out candle | Base extreme wick plus the first leg-out candle. The whole-structure reading (image1 wording) is the option `distal_span = "entire_structure"`: the last leg-in candle through the first leg-out candle (image11) |
 | 8 | Freshness: wick or close, depth, what is one retracement | Any wick inside the zone. Consecutive bars are one visit |
-| 9 | Is a 1.5-score zone "fresh" for the curve | No. Fresh means zero retracements |
+| 9 | Is a 1.5-score zone "fresh" for the curve | No. Fresh means zero retracements (research default) |
 | 10 | When a zone stops being valid | See section 5.1 |
 | 11 | Curve with no fresh zone on one side, price outside the range, price on a boundary | Section 6 |
 | 12 | Pivot length, "equal" tolerance, mixed trend cases | Section 7 |
