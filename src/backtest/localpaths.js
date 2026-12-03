@@ -15,6 +15,13 @@
  *   - a `~/` or `~user/` path,
  *   - a Windows drive path (`C:\x`, `c:/x`) or a UNC path (`\\host\share`),
  *   - a `file://` URL.
+ *
+ * Two cases that the start rule alone gets wrong are handled on top of it:
+ *   - A folder name can hold a space (`/Users/Jane Doe/work/x.csv`). A space belongs to the path when the next word
+ *     holds a `/` or `\` and does not itself start a new path, so the rest of the path is not left behind.
+ *   - A home directory glued to the letters before it (`opened/home/jane/x`) is not a relative path. It is found when
+ *     the letters before `/home/<name>`, `/Users/<name>` or `/root/<name>` are one plain word with no `/` or `:` (so
+ *     `https://host/home/page` and `docs/api/home/x` are left alone).
  */
 'use strict';
 
@@ -30,8 +37,13 @@ const PATH_START = [
     String.raw`file:\/\/\/?[\w.~-]`,
 ].join('|');
 const BOUNDARY = String.raw`(^|[\s'"(=,:;|>)\]}&*!#\[{<` + '`' + String.raw`])`;
-const REST = String.raw`[^\s'"` + '`' + String.raw`<>|,;)\]]*`;
+const STOP = String.raw`\s'"` + '`' + String.raw`<>|,;)\]`;
+// A space is part of the path when the next word holds a separator and does not itself start a path
+const REST = String.raw`(?:[^${STOP}]|[ ](?![\\/~]|[A-Za-z]:[\\/])(?=[^${STOP}]*[\\/]))*`;
 const SOURCE = `${BOUNDARY}(${PATH_START})${REST}`;
+// The word before the root starts at a boundary other than `:` (a port such as `host:8080/home/x` is a URL)
+const GLUED_LEAD = String.raw`(^|[\s'"(=,;|>)\]}&*!#\[{<` + '`' + String.raw`])`;
+const GLUED = `${GLUED_LEAD}([\\w.-]+)(\\/(?:home|Users|root)\\/${NAME}+${REST})`;
 
 const HOME_ROOTS = new RegExp(String.raw`^(?:\/(?:home|Users|root)${ROOT_END}|~)`);
 
@@ -55,7 +67,10 @@ function localPathKind(text) {
         return null;
     }
     const m = new RegExp(SOURCE).exec(text);
-    return m ? kindOf(m[2]) : null;
+    if (m) {
+        return kindOf(m[2]);
+    }
+    return new RegExp(GLUED).test(text) ? 'home-directory' : null;
 }
 
 /**
@@ -107,7 +122,8 @@ function redactLocalPaths(text, repoRoot) {
         const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         out = out.replace(new RegExp(`${escaped}(?:[\\\\/]|(?![\\w.-]))`, 'g'), '');
     }
-    return out.replace(new RegExp(SOURCE, 'g'), (all, lead) => `${lead}<local-path>`);
+    out = out.replace(new RegExp(SOURCE, 'g'), (all, lead) => `${lead}<local-path>`);
+    return out.replace(new RegExp(GLUED, 'g'), (all, lead, word) => `${lead}${word}<local-path>`);
 }
 
 module.exports = {localPathKind, findLocalPaths, redactLocalPaths};

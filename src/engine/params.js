@@ -32,6 +32,9 @@ const DEFAULT_PARAMS = Object.freeze({
     invalidateDepth: 0.5,
     // Invalidated zones kept per timeframe for logging (not traded)
     invalidatedZoneHistory: 50,
+    // Variant V03 (src/engine/zonebreak.js, docs/variant-zone-break.md): `zoneTradeMode: 'break_retest'` trades the
+    // retest of a fresh zone that broke instead of the reversal at it. Deliberately not a default here: absent means
+    // 'reversal', so every parameter set and parameter hash without it is unchanged.
 
     // --- Freshness (T20, spec section 5) ---
     // 'spec' (default): count visits to the zone after its leg-out (src/engine/freshness.js). 'legacy': the count
