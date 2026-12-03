@@ -135,7 +135,7 @@ Each G2 candidate has fixed parameters and no grid. Listed in tie-break order:
 | 5 | Zone-break continuation | #98 | added by the freeze PR | Only if merged at the freeze commit |
 | 6 | Funding-decile filter | #99 | added by the freeze PR | Only if merged at the freeze commit |
 | 7 | Exit engineering: structure trail and time stop | #103 (#161) | added by the freeze PR | Only if merged at the freeze commit |
-| 8 | Portfolio runner: BTC-PERPETUAL and ETH-PERPETUAL | #96 (#157) | added by the freeze PR | Only if merged at the freeze commit |
+| 8 | Portfolio runner: BTC-PERPETUAL and ETH-PERPETUAL | #96 (#157, merged after this document was drafted) | added by the freeze PR | Yes if still merged at the freeze commit, under the exclusion rule below |
 
 **Rule:** a conditional candidate is included if its PR is merged at the freeze commit; otherwise it is excluded, and
 the report names it as **not tested**. Nothing else is a G2 candidate, even if merged: partial targets (#148),
