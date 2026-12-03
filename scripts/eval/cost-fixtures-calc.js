@@ -903,7 +903,7 @@ function barsTable(sc) {
 
 function ordersTable(sc) {
     const rows = sc.orders.map(o => `| ${o.afterBar} | \`${o.orderType}\` | ${o.amount} | ` +
-        `${o.orderType.endsWith('_market') ? '-' : o.price} | \`${o.label.replace('|', '\\|')}\` | ` +
+        `${o.orderType.endsWith('_market') ? '-' : o.price} | \`${o.label.replace(/\|/g, '\\|')}\` | ` +
         `${o.reduceOnly ? 'yes' : 'no'} |`);
     const head = ['| After bar | Type | USD | Price | Label | Reduce-only |', '|---|---|---|---|---|---|'];
     return [...head, ...rows].join('\n');
@@ -979,4 +979,4 @@ if (require.main === module) {
     main();
 }
 
-module.exports = {SCENARIOS, compute, build};
+module.exports = {SCENARIOS, compute, build, ordersTable};

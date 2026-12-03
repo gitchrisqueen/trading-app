@@ -84,6 +84,7 @@
     "deribit-v2-ws-gitchrisqueen": "^1.0.29",
     "events": "^3.3.0",
     "express": "^4.22.3",
+    "express-rate-limit": "^8.7.5",
     "isomorphic-ws": "^5.0.0",
     "marked": "^14.0.0",
     "morgan": "^1.12.1",

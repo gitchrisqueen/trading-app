@@ -64,6 +64,13 @@ module.exports = {
     // threshold: Jest drops files matched below from it, and the remaining files have few tests.
     // Add a global floor as tests land.
     coverageThreshold: {
+        // Chart rate-limit store: measured 100 / 100 / 100 / 100.
+        "**/src/rate-limit-store.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Characterisation suite (issue #52, docs/testing.md) plus the T10 event-queue tests (issue #55).
         // T17 moved the rule and order code into src/engine/ and added delegate tests.
         // Measured 95.27 / 91.3 / 95.83 / 95.17.
