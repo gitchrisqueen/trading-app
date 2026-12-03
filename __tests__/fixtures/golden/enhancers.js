@@ -89,7 +89,14 @@ const demand = [
     // S = 99.9: reward 7.9, 7.9 / 4 = 1.975: below 2, so 0
     profitCase('enhancer.profit.just_below_good', 99.9, 0),
     // S = 99: reward 7, 7 / 4 = 1.75: below 2, so 0
-    profitCase('enhancer.profit.poor', 99, 0)
+    profitCase('enhancer.profit.poor', 99, 0),
+    // The spec does not say what a trade with no opposing FRESH zone in its direction scores (open spec question,
+    // conservative reading: 0). S = 104 would give 3, but a wick bar (row 8, high 104.5 reaches the supply proximal
+    // 104, so it is a visit) makes the supply not fresh. The buy still targets that supply, so the order exists
+    Object.assign(profitCase('enhancer.profit.no_fresh_opposing', 104, 0), {
+        name: 'a supply the price has revisited is not fresh: no reward counted, so 0',
+        bars: {LTF: supplyDemand(104).concat([[96, 104.5, 95, 96]])}
+    })
 ];
 
 // Supply (sell) side. The rulebook says "mirrored" for the profit zone (image17) and freshness (image29); the

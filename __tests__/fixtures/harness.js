@@ -24,6 +24,9 @@ const LEGACY_RULES = Object.freeze({backtest: true, params: Object.freeze({conte
 // The pre-T19 zone detection (backtest comparison only, so the engine is built as a backtest)
 const LEGACY_ZONES = Object.freeze({backtest: true, params: Object.freeze({zoneDetection: 'legacy'})});
 
+// The pre-T21 odds-enhancer scoring (backtest comparison only, so the engine is built as a backtest)
+const LEGACY_SCORING = Object.freeze({backtest: true, params: Object.freeze({scoringRules: 'legacy'})});
+
 /**
  * Build a TradingLogic on the fake connector.
  * @param {Object} [options]
@@ -50,4 +53,5 @@ function makeLogic(options = {}) {
     return {tl, connector};
 }
 
-module.exports = {HTF, ITF, LTF, INSTRUMENT, LEGACY_RULES, LEGACY_ZONES, useFixedClock, makeLogic};
+module.exports = {HTF, ITF, LTF, INSTRUMENT, LEGACY_RULES, LEGACY_ZONES, LEGACY_SCORING, useFixedClock,
+    makeLogic};

@@ -19,7 +19,8 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
-const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, createParams} = require('../../src/engine/params');
+const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, SCORING_RULES, createParams} =
+    require('../../src/engine/params');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const trials = require('../../src/backtest/trials');
@@ -71,7 +72,8 @@ function normaliseConfig(raw) {
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode', 'marketSetup', 'family', 'purpose'];
+        'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'sizingMode', 'marketSetup', 'family',
+        'purpose'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -99,6 +101,10 @@ function normaliseConfig(raw) {
     if (!FRESHNESS_RULES.includes(freshnessRules)) {
         throw new Error(`Config freshnessRules must be one of ${FRESHNESS_RULES.join(', ')}`);
     }
+    const scoringRules = raw.scoringRules === undefined ? 'spec' : raw.scoringRules;
+    if (!SCORING_RULES.includes(scoringRules)) {
+        throw new Error(`Config scoringRules must be one of ${SCORING_RULES.join(', ')}`);
+    }
     const sizingMode = raw.sizingMode === undefined ? 'spec' : raw.sizingMode;
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
@@ -119,6 +125,7 @@ function normaliseConfig(raw) {
         contextRules: contextRules,
         zoneDetection: zoneDetection,
         freshnessRules: freshnessRules,
+        scoringRules: scoringRules,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
     };
@@ -186,7 +193,7 @@ function createRunDir(out, id) {
  */
 function engineParams(config) {
     return {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
-        freshnessRules: config.freshnessRules, sizingMode: config.sizingMode,
+        freshnessRules: config.freshnessRules, scoringRules: config.scoringRules, sizingMode: config.sizingMode,
         marketSetup: config.marketSetup, instrument: config.instrument};
 }
 

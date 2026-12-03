@@ -17,6 +17,11 @@
  * `freshnessRules: 'legacy'` (they are exactly the values of 5bfeecc, so the legacy count is unchanged); the values
  * under the new default, `spec`, were computed on the T20 branch and are pinned beside them.
  *
+ * T21 (odds enhancers, #66) changed the default again. Both sets above stay pinned, now under
+ * `scoringRules: 'legacy'` (the scoring and the minimum score before T21): that they still match is the proof
+ * that the legacy scoring is exactly the old one. The values under the new default, `scoringRules: 'spec'` with
+ * `freshnessRules: 'spec'`, were computed on the T21 branch and are pinned third.
+ *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
  */
@@ -25,7 +30,7 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest, hashJson} = require('../src/backtest/runner');
 const {syntheticReplay} = require('./fixtures/replay-synthetic');
 
-// Computed on unmodified master 5bfeecc (2026-12-03). Run under freshnessRules 'legacy'.
+// Computed on unmodified master 5bfeecc (2026-12-03). Run under freshnessRules 'legacy', scoringRules 'legacy'.
 const LEGACY = Object.freeze({
     barsReplayed: 5760,
     ledgerEntries: 27,
@@ -36,8 +41,8 @@ const LEGACY = Object.freeze({
     fills: {entry: 7, stop: 6},
 });
 
-// Computed on the T20 branch (2026-12-03). Run under the default freshnessRules 'spec': fewer brackets, because a
-// zone a wick has touched is no longer fresh.
+// Computed on the T20 branch (2026-12-03). Run under freshnessRules 'spec', scoringRules 'legacy': fewer brackets,
+// because a zone a wick has touched is no longer fresh.
 const SPEC = Object.freeze({
     barsReplayed: 5760,
     ledgerEntries: 23,
@@ -48,6 +53,18 @@ const SPEC = Object.freeze({
     fills: {entry: 6, stop: 5},
 });
 
+// Computed on the T21 branch (2026-12-03). Run under the defaults, freshnessRules 'spec' and scoringRules 'spec': fewer
+// brackets again, because the minimum score is 8 and the entry zone is the one scored.
+const SPEC_SCORING = Object.freeze({
+    barsReplayed: 5760,
+    ledgerEntries: 19,
+    ledgerHash: 'dbc40543bd1bd87c45068a83ff8cef4127a625254a9daeba2182cdd58ecebeab',
+    requests: 31,
+    requestsHash: 'c8947dadfe29566321c38b3bfeccd44fbdf89147347d1620770dde7cb5807424',
+    methods: {placeOrder: 17, cancelByLabel: 14},
+    fills: {entry: 5, stop: 4},
+});
+
 function count(items, key) {
     const out = {};
     for (const item of items) {
@@ -56,7 +73,11 @@ function count(items, key) {
     return out;
 }
 
-describe.each([['legacy', LEGACY], ['spec', SPEC]])('replay equivalence, freshnessRules %s', (rules, EXPECTED) => {
+describe.each([
+    ['freshnessRules legacy, scoringRules legacy', {freshnessRules: 'legacy', scoringRules: 'legacy'}, LEGACY],
+    ['freshnessRules spec, scoringRules legacy', {freshnessRules: 'spec', scoringRules: 'legacy'}, SPEC],
+    ['freshnessRules spec, scoringRules spec', {freshnessRules: 'spec', scoringRules: 'spec'}, SPEC_SCORING],
+])('replay equivalence, %s', (label, rules, EXPECTED) => {
     let result;
 
     beforeAll(async () => {
@@ -68,7 +89,7 @@ describe.each([['legacy', LEGACY], ['spec', SPEC]])('replay equivalence, freshne
         const spies = ['log', 'error', 'warn'].map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
         try {
             result = await runBacktest({connector: connector, timeframes: s.timeframes,
-                params: {freshnessRules: rules}});
+                params: rules});
         } finally {
             spies.forEach((spy) => spy.mockRestore());
         }

@@ -26,6 +26,8 @@ const DEFAULT_TIMEFRAMES = {HTF: 15, ITF: 5, LTF: 1};
 // Spec parameters (wiki/TradingStrategyDoc_text_only.md section 13) the engine can be told today.
 const SETTERS = {
     min_score: (tl, v) => { tl.minOddsEnhancerScore = v; },
+    // Minimum-score mode (T21): 'threshold' or 'seiden'
+    score_mode: (tl, v) => { tl.params.scoreMode = v; },
     min_reward_risk: (tl, v) => { tl.minRewardRiskRatio = v; },
     tick_size: (tl, v) => { tl.minTickSize = v; },
     size_step: (tl, v) => { tl.contractMultiple = v; },
@@ -46,8 +48,7 @@ const ENGINE_FIXED = {
     stop_buffer_ticks: 0,          // the stop sits on the zone line with no buffer
     stop_buffer_atr: 0,
     exit_plan: 'opposing_zone',    // the target is the opposing zone's proximal line
-    entry_mode: 'limit',
-    score_mode: 'threshold'
+    entry_mode: 'limit'
 };
 
 const CURVE_ENGINE = {high: 'HIGH', equilibrium: 'EQUAL', low: 'LOW', unknown: 'UNKOWN'};
@@ -202,8 +203,10 @@ const KINDS = {
     },
 
     // Zone-level enhancers for the base fx.base
+    // The zone is the one the engine detected, which carries the strength and time measured when it was found (T21)
     enhancer({tl, tf}, fx) {
-        return tl.getOddEnhancers(zoneBars(fx, tf), tf.LTF);
+        tl.assessTimeFrame(tf.LTF);
+        return tl.getOddEnhancers(engineZone(tl, fx, tf), tf.LTF);
     },
 
     // Enhancers carried by the trade the engine builds from the entry zone fx.base

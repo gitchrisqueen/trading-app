@@ -69,8 +69,8 @@ describe('config', () => {
             instrument: 'BTC-PERPETUAL', venue: 'deribit', data: {manifest: 'm.json'},
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
-            contextRules: 'spec', zoneDetection: 'spec', freshnessRules: 'spec', sizingMode: 'spec',
-            marketSetup: 'spec',
+            contextRules: 'spec', zoneDetection: 'spec', freshnessRules: 'spec', scoringRules: 'spec',
+            sizingMode: 'spec', marketSetup: 'spec',
         });
     });
 
@@ -118,6 +118,12 @@ describe('config', () => {
         const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
         expect(normaliseConfig(Object.assign({freshnessRules: 'legacy'}, base)).freshnessRules).toBe('legacy');
         expect(() => normaliseConfig(Object.assign({freshnessRules: 'old'}, base))).toThrow(/freshnessRules/);
+    });
+
+    test('scoringRules (T21) accepts spec and legacy, refuses anything else, and is recorded in the config', () => {
+        const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({scoringRules: 'legacy'}, base)).scoringRules).toBe('legacy');
+        expect(() => normaliseConfig(Object.assign({scoringRules: 'old'}, base))).toThrow(/scoringRules/);
     });
 
     test('times accept epoch ms', () => {
