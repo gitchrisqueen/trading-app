@@ -89,7 +89,8 @@ values are three looks, and each run is a counted trial.
 This section was written and committed before any real-data run of this variant.
 
 - **Code.** Master with PR #184 (issue #179: a queued limit entry is not sent once price is inside its zone) and
-  PR #161 (V08a, off here), plus this change. The numbers are after the #179 fix.
+  PR #161 (V08a, off here), plus this change. The numbers are after the #179 fix. (Master then gained #193; see
+  "Re-run on master 24e1f15".)
 - **Legs.** BTC-PERPETUAL and ETH-PERPETUAL, daily preset (HTF `1D`, ITF 60, LTF 15), every rule switch at its spec
   value (no rule key is set, so every value is the default `normaliseConfig` writes out).
 - **Configurations.** Four, identical except for `minRiskCostMultiple`: off (family `zone-baseline`, portfolio
@@ -124,7 +125,23 @@ This section was written and committed before any real-data run of this variant.
 - A failed or repeated run stays in the ledger and is named in the pull request. Nothing is tuned or re-run with
   other settings.
 
-## Results
+## Re-run on master 24e1f15 (fixed before the re-run)
+
+This section was written and committed before the re-run. While the runs below were being reviewed, master gained
+PR #207 (24e1f15, issue #193: one bracket per zone pair; a queued or resting bracket keeps its score only while it
+holds), an engine behaviour change. Trials run before it are not comparable with later ones. So the four
+configurations are run again, unchanged, on this branch merged with 24e1f15:
+
+- The same four committed configs, the same range, costs, legs and families. The only difference is the portfolio id,
+  given with `--run-id` because a run id is never reused: `v13-off-2025-m193`, `v13-n5-2025-m193`,
+  `v13-n10-2025-m193`, `v13-n20-2025-m193`.
+- Eight more trials. The first eight stay in the ledger, finished, and are reported below as made before #193.
+- The values of N are not changed after seeing the first results. Each value has now been run on two engine versions:
+  six looks at N, all counted.
+- The same reporting as above. The re-run's tables replace the first run's as the variant's result; the first run's
+  stay, labelled, in their own section.
+
+## Results before #193 (not comparable with later runs)
 
 Four portfolio runs, as fixed above, on commit cc22b97 (the pre-registration commit, clean tree), made on
 2026-12-03. They wrote eight trials, all finished, none failed or repeated: `eval/trials/v13-cost-aware-min-risk.jsonl`
