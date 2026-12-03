@@ -39,7 +39,8 @@ const DEFAULT_PARAMS = Object.freeze({
     // only: TradingLogic.init refuses it outside a backtest.
     freshnessRules: 'spec',
     // What makes a bar part of a visit: 'wick' (the whole bar, high to low, overlaps the zone; research default,
-    // image28 says only "touched (pierced)") or 'body' (only the open-to-close body overlaps it)
+    // image29 draws the retracements at the proximal line and gives no wick or body rule) or 'body' (only the
+    // open-to-close body overlaps it)
     freshnessTouch: 'wick',
     // A zone is fresh for the curve while its visits are at most this many. 0: only a zone price has not come back
     // to is fresh (spec section 12 item 9, research default); a zone scored 1.5 is not fresh. Spec rules only
@@ -75,6 +76,7 @@ const DEFAULT_PARAMS = Object.freeze({
     atrSmoothing: 'simple',
 
     // --- Odds enhancers ---
+    // Legacy freshness rules only (the odds enhancers score the legacy touch count)
     freshnessScoreFresh: 3, // touch count at or below freshnessFreshMaxTouches
     freshnessFreshMaxTouches: 1,
     freshnessScoreRetested: 1.5, // touch count equal to freshnessRetestedTouches

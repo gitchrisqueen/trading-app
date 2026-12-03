@@ -227,14 +227,14 @@
     "id": "freshness.zero_retracements",
     "section": "5",
     "statement": "A zone price has not come back to is fresh and scores 3 (Best).",
-    "source": "image28, image29",
+    "source": "image29",
     "implemented": true
   },
   {
     "id": "freshness.first_retracement.wick_touch",
     "section": "5",
     "statement": "A single wick into the zone is one retracement: not fresh, score 1.5.",
-    "source": "image28, image29, research default",
+    "source": "image29, research default",
     "implemented": true
   },
   {
@@ -973,14 +973,14 @@
     "id": "freshness.supply.zero_retracements",
     "section": "5",
     "statement": "Supply side: a zone price has not come back to is fresh and scores 3 (Best).",
-    "source": "image28, image29",
+    "source": "image29",
     "implemented": true
   },
   {
     "id": "freshness.supply.first_retracement.wick_touch",
     "section": "5",
     "statement": "Supply side: a single wick into the zone is one retracement: not fresh, score 1.5.",
-    "source": "image28, image29, research default",
+    "source": "image29, research default",
     "implemented": true
   },
   {

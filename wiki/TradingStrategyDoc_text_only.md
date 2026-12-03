@@ -119,8 +119,8 @@ The zone is the region between the two lines. The zone height is the risk refere
 
 ## 5. Freshness (images 28, 29)
 
-- A **fresh** zone has not been touched (pierced) since it formed (image28).
-- Score: Best = 3 for a fresh zone. Good = 1.5 after a 1st retracement. Poor = 0 after a 2nd retracement or more (image29).
+- A **fresh** zone is one price has not returned to since it formed (image29, "Fresh Level"). The words "touched" and "pierced" are not on any diagram: what counts as a return is the research default below.
+- Score: Best = 3 for a fresh zone. Good = 1.5 after a 1st retracement. Poor = 0 after a 2nd retracement (image29). "A 2nd retracement or more" is an extension: the image shows only the 1st and 2nd (research default).
 
 Default touch rule (research default, medium confidence; how the engine applies it is task T20):
 
@@ -409,7 +409,7 @@ Confidence is taken from the alignment plan, section 5, where the plan lists the
 | `allowContinuation` | false | true, false | low | research default (RBR/DBD are in no image) |
 | `distal_span` | base plus first leg-out candle | base_plus_first_legout, entire_structure | medium | image1, research default |
 | `proximal_mode` | base_body | base_body | stated | image1 |
-| `freshness_touch` | wick | wick, body | medium | image28, research default (engine parameter `freshnessTouch`) |
+| `freshness_touch` | wick | wick, body | medium | image29 (retracements drawn at the zone line), research default (engine parameter `freshnessTouch`) |
 | `fresh_max_visits` | 0 | integer, 0 or more | low | research default (engine parameter `freshMaxVisits`) |
 | `freshness_rules` | spec | spec, legacy | decision | `legacy` is the engine's count before T20. It is for backtest comparison only, and a live start-up refuses it (engine parameter `freshnessRules`) |
 | `invalidate_depth` | 0.50 of zone height (close), or any close beyond distal | 0 to 1 | low | research default |

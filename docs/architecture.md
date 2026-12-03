@@ -69,7 +69,8 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
    times. Once a bracket finishes (a leg filled, the entry was cancelled or missed, or it was flattened), the
    TradeManager remembers its uid and never queues or places that uid again in the same process; the first refused
    repeat prints one `console.warn` line. The set holds the `finishedUidsLimit` most recent uids. The zone and
-   freshness tasks T19 and T20 will define when a zone may be traded again and replace this rule. Independently,
+   a later task (not T19 or T20, which did not define it) will define when a zone may be traded again and replace
+   this rule. Independently,
    every entry fill ends with reduce_only legs placed for the filled amount or the position closed at market: a
    fill for a finished uid, for a bracket being cleaned up or flattened, or for an untracked uid that no bracket
    can own is closed at once, and a fill whose arming throws is closed by `flattenIfNotArmed`.
@@ -332,7 +333,7 @@ below it, the curve is Unknown and the decision table says Wait (the two-week re
 ### Freshness (T20)
 
 `freshnessRules` changes how the live engine judges whether a zone has been used up. The bot is not deployed.
-Sources: image28 ("fresh" = not touched or pierced since it formed) and image29 (score 3 / 1.5 / 0 for no return, a 1st
+Source: image29 only ("Fresh Level" is a level price has not returned to; score 3 / 1.5 / 0 for no return, a 1st
 retracement, a 2nd or later one). Everything else below is a research default, untested.
 
 | Parameter | Value | Used by |
@@ -383,9 +384,23 @@ The rules, as `freshness.js` implements them:
 **Real-data replay, `legacy` against `spec` freshness.** Measured on 2026-12-03, not reproduced by CI. BTC-PERPETUAL
 1-minute Deribit candles, daily preset (1D / 60 / 15), replay 2025-03-01 to 2025-06-01 (132,480 bars, all before the
 holdout), everything else at its default (spec zone detection, spec context rules, spec sizing, no funding). One run
-each, with the T20 branch's code before it was merged with the bar-series change (#136); the engine was wrapped to
-count zones at each assessment. After that merge the synthetic replay under `legacy` freshness is byte-identical
-to master's pinned ledger and request hashes (`backtest.replay-equivalence.unit.test.js`).
+each. To reproduce the brackets, `placeOrder` and fills rows: fetch the data (the warm-up starts 93 days before
+`from`), then run the same config twice, changing only `freshnessRules`:
+
+```bash
+npm run fetch:deribit -- --resolution 1 --from 2024-11-25 --to 2025-06-01 --out data/deribit/BTC-PERPETUAL/1
+# config: {"instrument": "BTC-PERPETUAL", "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+#          "from": "2025-03-01", "to": "2025-06-01", "timeframes": "daily", "startingEquityBTC": 1,
+#          "freshnessRules": "spec"}          (and "legacy")
+npm run backtest -- --config <config file> --run-id <id>
+```
+
+The brackets row is `decisions.json`, `placeOrder` is `requests.json` and fills is `ledger.json` in the run folder.
+The three zone rows and the Curve Unknown row came from a throwaway wrapper that counted zones and curve results at each
+assessment; it is not in the repo, so those rows are not reproducible from the repo. The runs used the T20 branch before it
+was merged with the bar-series change (#136); they were not repeated after that merge.
+After that merge the synthetic replay under `legacy` freshness is byte-identical to master's pinned ledger and request
+hashes (`backtest.replay-equivalence.unit.test.js`).
 
 | | `legacy` | `spec` |
 |---|---|---|
@@ -406,7 +421,7 @@ window). The two runs differ only in `freshnessRules`.
 
 **Rolling back T20.** `freshnessRules: 'legacy'` is for backtest comparison only and does not roll back a live engine.
 To undo the change, `git revert <sha>` the T20 squash commit on `master` (find the sha with
-`git log --oneline -- src/engine/freshness.js`). Run configs and hashes made before T20 will not match new ones,
+`git log --oneline --grep 'T20'`). Run configs and hashes made before T20 will not match new ones,
 because the normalised config gained a `freshnessRules` key. Nothing is deployed, so a revert needs no migration.
 
 `new TradingLogic(connector, debug, {params: {...}})` overrides a default for one engine. Nothing in `src/app.js`

@@ -222,3 +222,42 @@ describe('incremental counting', () => {
         }
     });
 });
+
+describe('bars given as a function (a bar series answers with a search)', () => {
+    const series = HEAD.concat([ABOVE(6), BODY_IN(7), ABOVE(8)]);
+    const from = (time) => series.filter((b) => b.time >= time);
+
+    test('countVisits, visitsOf and assess read the bars from the function', () => {
+        expect(freshness.countVisits(ZONE, from, P)).toBe(1);
+        const trackers = new Map();
+        expect(freshness.visitsOf(ZONE, from, P, trackers)).toBe(1);
+        expect(trackers.get(ZONE[0].time).lastTime).toBe(8 * MINUTE);
+        expect(freshness.assess(ZONE, from, P, trackers)).toEqual({count: 1, fresh: false, score: 1.5});
+    });
+
+    test('the function is asked for the bars from the last one examined on', () => {
+        const asked = [];
+        const spy = (time) => {
+            asked.push(time);
+            return from(time);
+        };
+        const trackers = new Map();
+        freshness.assess(ZONE, spy, P, trackers);
+        freshness.assess(ZONE, spy, P, trackers);
+        expect(asked).toEqual([5 * MINUTE, 8 * MINUTE]);
+    });
+
+    test('legacy rules read the bars from the zone end through the function too', () => {
+        const legacy = createParams({freshnessRules: 'legacy'});
+        const got = freshness.assess(BASE, from, legacy);
+        expect(got.score).toBeNull();
+        expect(got.count).toBe(freshness.assess(BASE, series, legacy).count);
+    });
+
+    test('a plain base skips only the exciting bars that follow it at once', () => {
+        const plain = BASE.slice();
+        // bar 4 exciting (skipped), bar 5 boring above the zone, bar 6 exciting but reaching into the zone: a visit
+        const bars = HEAD.slice(0, 5).concat([bar(5, 105, 106, 104, 105), bar(6, 105, 106, 90, 91)]);
+        expect(freshness.countVisits(plain, bars, P)).toBe(1);
+    });
+});
