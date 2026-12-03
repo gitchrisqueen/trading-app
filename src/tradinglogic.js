@@ -1897,6 +1897,23 @@ class TradingLogic {
         return this.tradeManager.technicalTrailStop(direction, sinceTime, price, tick);
     }
 
+    // Variant V08a (docs/exit-engineering.md): the structure trail and the time stop
+    structureTrailStop(direction, sinceTime, tick) {
+        return this.tradeManager.structureTrailStop(direction, sinceTime, tick);
+    }
+
+    timeStopDue(uid, n) {
+        return this.tradeManager.timeStopDue(uid, n);
+    }
+
+    closeAtTimeStop(uid) {
+        return this.tradeManager.closeAtTimeStop(uid);
+    }
+
+    settleTimeStop(ab) {
+        return this.tradeManager.settleTimeStop(ab);
+    }
+
     specHandleMissedEntries(bracketOrderMap) {
         return this.tradeManager.specHandleMissedEntries(bracketOrderMap);
     }
