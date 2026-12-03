@@ -97,8 +97,8 @@ function render(result, out) {
     const t = result.trials;
     const th = result.thresholds;
     out(`trials: N = ${t.n} (started ${t.started}, finished ${t.finished}, failed ${t.failed}, abandoned ` +
-        `${t.abandoned}, amended ${t.amended}, repeats ${t.repeats}); finished with a weekly Sharpe ratio ${t.with_sharpe}; ` +
-        `walk-forwards ${t.walk_forwards}`);
+        `${t.abandoned}, amended ${t.amended}, repeats ${t.repeats}); finished with a weekly Sharpe ratio ` +
+        `${t.with_sharpe}; walk-forwards ${t.walk_forwards}`);
     const v = result.dispersion;
     out(`dispersion V: ${v.used === 'one_per_set' ? 'one trial per parameter set' : 'every window'} (the larger): ` +
         `every window ${fix(v.all_windows.variance, 6)} over ${v.all_windows.trials}, one per parameter set ` +
