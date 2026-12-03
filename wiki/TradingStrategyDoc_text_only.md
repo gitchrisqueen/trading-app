@@ -346,6 +346,10 @@ Stop distance sets the size. Do not cap risk at the tick size, and do not add a 
 
 Default `risk_pct` is 1% (research default, low confidence). The plan tests 0.5% to 1%. The cap is 2% (md).
 
+### 11.6 Risk management (not in the source)
+
+The md's "Risk Management" heading is empty. The engine's own limits (a daily loss limit, a drawdown stop, maximum open positions and total open risk, a loss-streak pause, engine-health limits), the kill switch and the live-trading gate are implementation choices, not strategy rules from the source. They are described in [docs/risk-limits.md](../docs/risk-limits.md). Their defaults are research defaults, untested.
+
 ---
 
 ## 12. Not specified by the source
