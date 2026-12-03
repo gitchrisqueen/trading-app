@@ -335,6 +335,9 @@ equity and in the holds alike (`strategy.open_at_end` counts such trades, and a 
   history (above). Making the random-entry scan read the history is not done here.
 - **The holds are on daily points.** Their drawdown is of the daily equity, so an intraday fall that recovers within a day
   is not seen, for the strategy and the holds alike. The R path's buy-and-hold rows use 1-minute closes instead.
+- **Every hold is long.** The constant longs and holding the coin are the yardstick for a rule that can be long. A
+  short or hedged rule (the funding-carry benchmark holds a short against its BTC collateral) is not a long, so the
+  holds are context for it, not its opposite number, and its USD figures are best read beside holding the coin.
 - **No random-entry baseline for a strategy without R.** A trend rule is compared with holding, not with random entries.
   A random-entry null for a stopless strategy (random entry and exit times with the same holding periods) is not built.
 - **The risk fraction is not in the manifest.** The default is the engine's `riskPct` at the commit running the command;
