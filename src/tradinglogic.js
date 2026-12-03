@@ -1330,6 +1330,19 @@ class TradingLogic {
                 }
             }
         }
+        // A removed zone whose invalidation rested on a bar that then changed is valid again, outside the map; a
+        // later scan can give it back, and then its freshness counts from its leg-out and its confirmation from its
+        // base. Only a bar still in progress can do this: it does not happen in a replay
+        let registry = this.zoneRegistries.get(timeframe);
+        if (registry) {
+            for (const key of registry.pending) {
+                let entry = registry.get(key);
+                if (entry.invalidation === null) {
+                    from = Math.min(from, freshness.countingStart(entry.zone).after,
+                        entry.zone[entry.zone.length - 1].time);
+                }
+            }
+        }
         if (timeframe == this.ITF) {
             // Until the trend has been named once, it reads every bar
             from = Math.min(from, this.trendRetainFrom === undefined ? -Infinity : this.trendRetainFrom);

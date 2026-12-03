@@ -312,6 +312,9 @@ describe('freshness.oldestTimeNeeded', () => {
         const trackers = new Map();
         freshness.visitsOf(zone, [f.bar(6, 100, 101, 99, 100), f.bar(7, 100, 101, 99, 100)], P, trackers);
         expect(freshness.oldestTimeNeeded(zone, P, trackers)).toBe(f.bar(7).time);
+        // The signature is reused for the same zone and settings, and built again when one of them changes
+        expect(freshness.oldestTimeNeeded(zone, Object.assign({}, P, {freshnessTouch: 'body'}), trackers))
+            .toBe(f.bar(5).time);
         // A counter built for other lines is replaced, so counting starts again
         const moved = Object.assign([...zone], {zoneType: 'demand', proximal: 93, distal: 88,
             legOutEndTime: f.bar(5).time});
@@ -421,6 +424,20 @@ describe('the engine\'s retention rule', () => {
         expect(tl.getRetainedFromTime(ITF)).toBe(-Infinity);
         tl.determineTrend();
         expect(tl.trendRetainFrom).toBe(f.DBR[0].time);
+    });
+
+    test('a removed zone that is valid again keeps the bars from its base on', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
+        tl.assessTimeFrame(LTF);
+        const registry = tl.zoneRegistries.get(LTF);
+        const key = registry.keys[0];
+        const zone = registry.get(key).zone;
+        registry.settle(key, {time: f.DBR[5].time, close: 1, reason: 'x'}, f.DBR);
+        expect(registry.pending.has(key)).toBe(true);
+        // The invalidating bar changed: no hit any more, so the zone is valid again but not in the map
+        registry.recheckPending(f.DBR, P);
+        expect(registry.get(key).invalidation).toBeNull();
+        expect(tl.getRetainedFromTime(LTF)).toBeLessThanOrEqual(zone[zone.length - 1].time);
     });
 
     test('an open position keeps the LTF bars since its fill', () => {

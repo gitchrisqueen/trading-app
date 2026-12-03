@@ -181,6 +181,19 @@ class BarSeries extends Map {
     }
 
     /**
+     * `Array.from(range(from, to, now).values())` without building the Map (issue #134). Regular series only.
+     * @returns {Array<Object>}
+     */
+    rangeValues(from, to, now) {
+        const [start, end] = this._span(from, to, now);
+        const out = [];
+        for (let i = start; i < end; i++) {
+            out.push(super.get(this._keys[i]));
+        }
+        return out;
+    }
+
+    /**
      * The last `count` bars at or before `to`, oldest first (a binary search; regular series only).
      * @param {number} to
      * @param {number} count

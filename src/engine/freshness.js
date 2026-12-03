@@ -138,8 +138,30 @@ function overlapsZone(bar, bounds, touch) {
     return low <= bounds.high && high >= bounds.low;
 }
 
+// The last signature built for each spec zone, with the values it was built from (issue #134: building the string for
+// every zone on every bar was a tenth of a long replay). Reused only while those values are the same.
+const SIGNATURES = new WeakMap();
+
 /** What makes a tracker's earlier answer invalid: the zone, the start of counting or a setting changed. @private */
 function trackerSignature(zone, p) {
+    let spec = Number.isFinite(zone.proximal) && Number.isFinite(zone.distal) && Number.isFinite(zone.legOutEndTime);
+    if (spec) {
+        let memo = SIGNATURES.get(zone);
+        if (memo && memo.proximal === zone.proximal && memo.distal === zone.distal &&
+            memo.legOutEndTime === zone.legOutEndTime && memo.touch === p.freshnessTouch &&
+            memo.fraction === p.excitingBodyFraction) {
+            return memo.signature;
+        }
+        let signature = buildSignature(zone, p);
+        SIGNATURES.set(zone, {proximal: zone.proximal, distal: zone.distal, legOutEndTime: zone.legOutEndTime,
+            touch: p.freshnessTouch, fraction: p.excitingBodyFraction, signature: signature});
+        return signature;
+    }
+    return buildSignature(zone, p);
+}
+
+/** @private */
+function buildSignature(zone, p) {
     let bounds = zoneBounds(zone);
     let start = countingStart(zone);
     return [start.after, start.skipLegOut, bounds.low, bounds.high, p.freshnessTouch, p.excitingBodyFraction].join('|');

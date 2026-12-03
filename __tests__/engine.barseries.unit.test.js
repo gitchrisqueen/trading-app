@@ -92,6 +92,8 @@ describe('range reads match the old code', () => {
             [t(10), t(20), t(5)], [t(10), t(20), t(-10)]];
         for (const [from, to, now] of cases) {
             expect(entries(getRange(p.series, from, to, now))).toEqual(entries(sortedRange(p.plain, from, to, now)));
+            // rangeValues (#134) is the same bars without the Map
+            expect(p.series.rangeValues(from, to, now)).toEqual(Array.from(p.series.range(from, to, now).values()));
         }
     });
 
