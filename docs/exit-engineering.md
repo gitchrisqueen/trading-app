@@ -473,61 +473,71 @@ count can prove is large. The runs answer "did the partial target change the tra
 
 ### Results (V08b, one year, 2024-12-01 to 2025-12-01)
 
-Run on 2026-12-03 at commit b48190c, one trial each in `eval/trials/v08b-partial-targets.jsonl`, reports from the run
-command (seed 1, 10,000 bootstrap draws), risk events from each run's log. Measured on one machine, not reproduced by
-CI. No run failed or was repeated.
+Run on 2026-12-03 at branch commit bac4d4a, which contains `master` 24e1f15 (PR #207, issue #193) and PR #184 (issue
+#179). One trial each in `eval/trials/v08b-partial-targets.jsonl`, reports from the run command (seed 1, 10,000
+bootstrap draws), risk events from each run's log. Measured on one machine, not reproduced by CI. The run manifests say
+`git.dirty: true` only because the run appends to the tracked ledger file.
 
-**Both configurations lost money and were halted on the same day, by the drawdown limit, after the same trade.** The
-risk limits run inside every backtest (task T24). Both runs' last entry was at 2025-03-21 07:16 UTC and the halt
-followed that trade's exit at 07:39 UTC (the log line carries no time; the halt is the next event after that exit), so
-here the two runs cover the same period, about thirteen weeks.
+**Both configurations lost money and were halted by the drawdown limit, at different dates.** The risk limits run
+inside every backtest (task T24). Each halt followed the run's last exit (the log line carries no time; the halt is the
+next event after that exit). The baseline stopped trading on 2025-03-22, the partial-target run on 2025-04-16, so the
+variant covers about seventeen weeks against the baseline's thirteen.
 
 | | Partial target off (baseline) | Partial target on |
 |---|---|---|
-| Trial | `tr_d61f6e526babe1ca` | `tr_1049ccf71dbdf1bc` |
+| Trial | `tr_be13efe4bebb9d0b` | `tr_2c66c17e7d3a6c64` |
+| Run id | `v08b-1y-baseline-m24e1f15` | `v08b-1y-partial-m24e1f15` |
 | Family | `zone-baseline` | `v08-exit-engineering` |
-| Ledger sha256 | `905c1f3a…` | `b31478b7…` |
-| Halt | drawdown 15.40% (limit 15%), equity 1.0399 BTC against a high-water mark of 1.2291 | drawdown 15.02%, equity 0.8599 BTC against 1.0119 |
-| Pauses before the halt | 4 loss-streak (5 losses in a row, 24 h), no daily-loss | 3 loss-streak, no daily-loss |
-| First and last entry | 2024-12-20 17:56 to 2025-03-21 07:16 UTC | the same |
-| Trades (wins) | 91 (24) | 99 (45) |
-| Weekly blocks | 11 | 11 |
-| Exits by reason | stop 60, target 24, breakeven_stop 7 | stop 54, breakeven_stop 31, target 14 |
-| Trades that took the partial | none | 45: 31 then left on the breakeven stop, 14 then reached the target |
-| Mean R before fees and funding | +0.14 | -0.11 |
-| Fees, mean R per trade | 0.20 | 0.20 |
-| Funding, mean R per trade | +0.003 | +0.002 |
-| Expectancy, net, R | -0.06 | -0.31 |
-| 95% block-bootstrap interval | -0.31 to 0.32 (too few weeks to rely on) | -0.51 to -0.07 (too few weeks to rely on) |
-| Entries filled as taker | 0 of 91 | 0 of 99 |
-| Mean winner / mean loser, R | 2.94 / -1.14 | 0.84 / -1.26 |
-| Holding minutes: mean, median, longest | 116, 40, 1,019 | 78, 24, 1,019 |
-| Smallest edge the count can tell from zero | 0.54 R | 0.33 R |
+| Ledger sha256 | `6d7f48c4…` | `2d868e19…` |
+| Halt | drawdown 15.33% (limit 15%), equity 1.0204 BTC against a high-water mark of 1.2052, after the exit at 2025-03-22 13:28 UTC | drawdown 15.29%, equity 0.8821 BTC against 1.0413, after the exit at 2025-04-16 10:32 UTC |
+| Pauses before the halt | 5 loss-streak (5 losses in a row, 24 h), no daily-loss | 3 loss-streak, no daily-loss; a fourth loss-streak pause was logged with the halting trade, after the halt |
+| First and last entry | 2024-12-20 17:56 to 2025-03-22 11:52 UTC | 2024-12-20 17:56 to 2025-04-16 10:16 UTC |
+| Trades (wins) | 67 (18) | 115 (54) |
+| Weekly blocks | 10 | 14 |
+| Exits by reason | stop 47, target 18, breakeven_stop 2 | stop 59, breakeven_stop 37, target 19 |
+| Trades that took the partial | none | 56: 37 then left on the breakeven stop, 19 then reached the target |
+| Mean R before fees and funding | +0.11 | -0.02 |
+| Fees, mean R per trade | 0.23 | 0.22 |
+| Funding, mean R per trade | +0.001 | +0.000 |
+| Expectancy, net, R | -0.12 | -0.24 |
+| 95% block-bootstrap interval | -0.43 to 0.30 (too few weeks to rely on) | -0.45 to -0.01 (too few weeks to rely on) |
+| Entries filled as taker | 0 of 67 | 0 of 115 |
+| Mean winner / mean loser, R | 2.92 / -1.23 | 0.87 / -1.23 |
+| Holding minutes: mean, median, longest | 82, 38, 786 | 73, 29, 1,019 |
+| Smallest edge the count can tell from zero | 0.65 R | 0.32 R |
 
 "Before fees and funding" is net R plus the fees and minus the funding of each trade; slippage is in the fill prices
 and stays in. No entry filled as taker in either run: since PR #184 (issue #179) a limit entry is no longer sent once
-price is inside its zone, so the stop-market entries that paid the taker fee in the V08a runs are gone.
+price is inside its zone, so the stop-market entries that paid the taker fee in the V08a runs are gone. Fees are still
+about 0.22 R a trade.
 
 **What this shows.**
 
 - **Under the go/no-go rules both configurations fail**: each was halted by the drawdown limit
   ([go-no-go/preregistration.md](go-no-go/preregistration.md), section 1). The partial target is not a go/no-go
   candidate in any case.
-- **The partial target did what it is built to do, and it cost more than it saved here.** It raised the share of
-  trades that ended above zero from 26% to 45% (24 of 91 against 45 of 99) and cut the mean winner from 2.94 R to 0.84 R. In this
-  period price often reached +1R and came back (31 trades took the partial and then left at the entry), but enough
-  trades also ran to 3R that halving them cost more: mean R before costs fell from +0.14 to -0.11, and net from
-  -0.06 to -0.31.
-- **That difference is not shown to be real.** Both intervals rest on 11 weekly blocks, too few to rely on; the gap in
-  net R (0.24 R) is smaller than the smallest edge the baseline's count alone can tell from zero (0.54 R), and a
-  difference between two samples needs more. A descriptive look at the 82 entries both runs traded (not
-  pre-registered; the runs' pauses differ, so 9 baseline and 17 variant trades have no partner): mean net R -0.11 off
-  and -0.23 on, a per-trade difference of -0.12 R with a standard deviation of 1.15 R, a standard error of about
-  0.13 R. Of those 82, 15 stop-outs became breakeven exits and 9 target exits became a partial plus a breakeven exit.
-- **The baseline made money before costs and lost it to fees**: +0.14 R a trade before costs, 0.20 R a trade in fees.
-  This is one period of thirteen weeks before a halt, not evidence of an edge.
+- **The variant halted later; that is not the same as being better per trade.** It traded about three and a half weeks longer and
+  took 115 trades against 67. Its mean net R per trade was lower (-0.24 against -0.12) and its mean R before costs was
+  below zero (-0.02 against +0.11).
+- **On the same entries the partial target cost R in this period, by less than the sample can resolve.** All 67
+  baseline trades were also taken by the variant (its other 48 came after the baseline's halt). A descriptive look at
+  those 67, not pre-registered: mean net R -0.12 off and -0.28 on, a per-trade difference of -0.16 R with a standard
+  deviation of 1.12 R, a standard error of about 0.14 R, so the difference is not distinguishable from zero. Of the 67,
+  11 stop-outs became a partial plus a breakeven exit (better), 7 target exits became a partial plus a breakeven exit
+  and 11 stayed target exits but with half the position taken at 1R (both worse).
+- **What the partial changes.** The share of trades above zero rose from 27% to 47% and the mean winner fell from
+  2.92 R to 0.87 R. In this period enough trades ran to 3R that taking half off at 1R gave back more than the breakeven
+  exits saved.
+- **Neither made money net of costs.** The baseline made +0.11 R a trade before costs and paid 0.23 R in fees. This is
+  one stretch of weeks before a halt, not evidence of an edge.
 
 **What it cannot show.** Whether the partial target helps in another period or market regime (see "What one year
-cannot show" above); anything after the halts on 2025-03-21; anything about other values of `atR`, `fraction` or
-`breakeven`, none of which was tried. The V08a one-year runs above were made before PR #184 and are not comparable
-with these. The full range is issue #209.
+cannot show" above); anything after the halts; anything about other values of `atR`, `fraction` or `breakeven`, none
+of which was tried. The V08a one-year results above were made before PRs #184 and #207 and are not comparable with
+these. The full range is issue #209.
+
+**Trials run before #193 (not comparable, not reported above).** The same two configurations were first run at commit
+b48190c, on `master` 426a942, before PR #207 changed which entries the engine takes: `tr_d61f6e526babe1ca` (baseline,
+run id `v08b-1y-baseline`) and `tr_1049ccf71dbdf1bc` (partial target, `v08b-1y-partial`). Both finished; they stay in
+the ledger. Both halted on 2025-03-21 after the same trade; the variant's mean net R was -0.31 against the baseline's
+-0.06, the same direction as above. They are named here so the ledger's four V08b trials are all accounted for.
