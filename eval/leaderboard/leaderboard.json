@@ -1084,6 +1084,112 @@
         }
       },
       "to": "2025-06-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "v06-funding-carry",
+      "from": "2019-05-01T00:00:00.000Z",
+      "id": "tr_ff20c349cd2eafea",
+      "kind": "run",
+      "ledger_trades": 0,
+      "note": "no trades with an R multiple (a benchmark): the profit score and the statistics cannot cover it until issue #163 gives it a weekly series",
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "fd22e497340dcf22fc9dcef9cc7d569ad48af53e57bd6671e4ca9c08d6278103",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (no_r_trades)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (no_r_trades)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "pre-specified funding-carry benchmark, defaults, default costs",
+      "rank": 11,
+      "repeat_of": null,
+      "run_id": "v06-carry-61e05b3",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-12-01T00:00:00.000Z"
     }
   ],
   "families": [
@@ -1139,6 +1245,56 @@
           "finished": 1,
           "param_hash": "559dd3591175d1589a9b5187553cc81b43ce1ce00942e20912e95d32ddceccab",
           "trials": 2
+        }
+      ],
+      "statistics": {
+        "dsr": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
+          "passes": false,
+          "reason": "no_r_trades",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "walk_forwards": 0
+    },
+    {
+      "amended": [],
+      "candidate": null,
+      "counts": {
+        "abandoned": 0,
+        "amended": 0,
+        "failed": 0,
+        "finished": 1,
+        "new_trials": 1,
+        "param_sets": 1,
+        "repeats": 0,
+        "started": 1,
+        "variants": 1
+      },
+      "family": "v06-funding-carry",
+      "parameter_sets": [
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 1,
+          "param_hash": "fd22e497340dcf22fc9dcef9cc7d569ad48af53e57bd6671e4ca9c08d6278103",
+          "trials": 1
         }
       ],
       "statistics": {
@@ -1323,6 +1479,11 @@
         "file": "v05a-tsmom-benchmark.jsonl",
         "head": "333d424172cfe1da394399a39d13af865649c634937bf9d26955fe46d4ca307d",
         "records": 4
+      },
+      {
+        "file": "v06-funding-carry.jsonl",
+        "head": "63f190b017f128c4dc6b813edaf1357dae5783346e68f804b3755ce11091e44c",
+        "records": 2
       }
     ]
   },
@@ -1438,7 +1599,7 @@
     }
   },
   "summary": {
-    "entries": 10,
+    "entries": 11,
     "promoted": 0,
     "refused_cards": 0,
     "scored": 0
@@ -1447,13 +1608,13 @@
     "abandoned": 0,
     "amended": 5,
     "failed": 0,
-    "finished": 21,
-    "n": 26,
+    "finished": 22,
+    "n": 27,
     "n_definition": "new_trials over every family of the merged ledger: every trial started (finished, failed, abandoned or amended) minus repeats of a finished trial",
-    "param_sets": 8,
+    "param_sets": 9,
     "repeats": 0,
-    "started": 26,
-    "variants": 15,
+    "started": 27,
+    "variants": 16,
     "walk_forwards": 2
   }
 }
