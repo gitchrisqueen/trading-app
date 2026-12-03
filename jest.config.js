@@ -34,6 +34,7 @@ module.exports = {
         "**/src/strategies/*.js",
         "!**/node_modules/**",
         "!**/lib/**",
+        "!**/.stryker-tmp/**",
         "!**/vendor/**",
         "!**/src/*old*",
         "!**/src/*copy*",
@@ -426,6 +427,10 @@ module.exports = {
     //testPathIgnorePatterns: [
     //   "/node_modules/",
     //],
+
+    // The mutation tool's sandbox copy of the repo (npm run eval:mutation) must never be picked up as tests
+    testPathIgnorePatterns: ["/node_modules/", "<rootDir>/.stryker-tmp/"],
+    modulePathIgnorePatterns: ["<rootDir>/.stryker-tmp/"],
 
     // The regexp pattern or array of patterns that Jest uses to detect test files
     // testRegex: [],
