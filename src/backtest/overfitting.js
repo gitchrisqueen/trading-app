@@ -650,10 +650,10 @@ function superiorPredictiveAbility({differentials, random}, options = {}) {
 const R = 'weekly_r';
 const hasSeries = (row) => row.weekly_r && Array.isArray(row.weekly_r.values) && row.weekly_r.values.length > 0;
 const sameWeeks = (a, b) => a.week_start === b.week_start && a.values.length === b.values.length;
-const isFinished = (row) => row.status === 'finished' && !row.repeat_of;
+const isFinished = (row) => [row.status === 'finished', !row.repeat_of].every(Boolean);
 
 function weeklySeries(row) {
-    const r = hasSeries(row) && row.n_trades !== 0;
+    const r = [hasSeries(row), row.n_trades !== 0].every(Boolean);
     if (row.weekly_equity_return) {
         if (r) throw new StatsError('MIXED_WEEKLY_BASES', `Mixed weekly return bases in run ${row.run_id}`);
         if (!validWeeklyEquity(row.weekly_equity_return)) {
@@ -676,7 +676,7 @@ function dispersionPool(rows, walkForwards, basis) {
     const inWalkForward = new Set();
     for (const w of walkForwards) for (const r of w.rows) inWalkForward.add(r.trial_id);
     const sharpesOf = (list) => list.filter(isFinished).map(weeklySeries)
-        .filter(series => series && series.basis === basis)
+        .filter(series => Object(series).basis === basis)
         .map(series => weeklyMoments(series.values).sharpe).filter(x => x !== null);
     const all = sharpesOf(rows);
     const onePerSet = sharpesOf(rows.filter(r => !inWalkForward.has(r.trial_id))
@@ -721,7 +721,7 @@ function ledgerStatistics(rows, counts, options = {}) {
     const dispersion = Object.fromEntries(Object.entries(pools).map(([basis, pool]) => [basis, {used: pool.used,
         trials: pool.trials, variance: pool.variance, all_windows: pool.all_windows, one_per_set: pool.one_per_set}]));
     const series = withSharpe.map(x => x.series);
-    const aligned = series.every(s => s.basis === series[0].basis && sameWeeks(s, series[0]));
+    const aligned = series.every(s => [s.basis === series[0].basis, sameWeeks(s, series[0])].every(Boolean));
     const eff = series.length && aligned && n > 0 ? effectiveTrials(series.map(s => s.values), n) :
         {value: null, mean_correlation: null, pairs: 0, reason: 'the series differ in weekly coverage or return basis'};
     const families = {};
@@ -755,7 +755,7 @@ function walkForwardStatistics(rows, counts, id, options = {}) {
 
 function familyStatistics(rows, {n, pools, benchmarkFor, seed, options, counts, walkForwards}) {
     const basis = commonBasis(rows.filter(isFinished).map(weeklySeries).filter(Boolean), `family ${rows[0].family}`);
-    const inputs = {n, basis, trialSharpes: pools[basis || R].sharpes, benchmarkFor, seed, options};
+    const inputs = {n, basis, trialSharpes: pools[[basis, R].find(Boolean)].sharpes, benchmarkFor, seed, options};
     const inWalkForward = new Set();
     for (const w of walkForwards) for (const r of w.rows) inWalkForward.add(r.trial_id);
     const plain = rows.filter(r => !inWalkForward.has(r.trial_id));
@@ -775,7 +775,7 @@ function plainStatistics(rows, {n, basis, trialSharpes, benchmarkFor, seed, opti
     const usable = finished.map(row => ({row, series: weeklySeries(row)})).filter(x => x.series);
     const scored = usable.map(x => ({...x, m: weeklyMoments(x.series.values)})).filter(x => x.m.sharpe !== null);
     if (!finished.length) return namedForAll('no_finished_trials', 'the family has no finished trial');
-    if (!usable.length && finished.every(r => r.n_trades === 0)) {
+    if ([!usable.length, finished.every(r => r.n_trades === 0)].every(Boolean)) {
         return namedForAll('no_r_trades', 'no finished trial has an R multiple or a weekly equity return series');
     }
     if (!scored.length) return namedForAll('no_weekly_series', 'no finished trial has a weekly series that varies');
@@ -868,7 +868,7 @@ function walkForwardsStatistics(walkForwards, {n, basis, trialSharpes, benchmark
             out.series = {week_start: series.week_start, weeks: series.weeks, test_trials: series.test_trials,
                 flat_folds: series.flat_folds};
             const m = weeklyMoments(series.values);
-            out.candidate = {basis: basis || R, weekly_sharpe: m.sharpe, weeks: m.weeks};
+            out.candidate = {basis: [basis, R].find(Boolean), weekly_sharpe: m.sharpe, weeks: m.weeks};
             out.dsr = deflatedSharpe({weekly: series.values, trials, trialSharpes}, {minWeeks: options.minWeeks});
             out.spa = walkForwardSpa(walkForwards, stitched, series, {equity, benchmarkFor, seed, options});
         }

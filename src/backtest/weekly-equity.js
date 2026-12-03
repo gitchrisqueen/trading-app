@@ -15,7 +15,7 @@ function weeklyEquity(input) {
     const {from_ms: from, to_ms: to} = input.window;
     const start = weekStartMs(from);
     const points = equityPoints({...input, dayOffsetMs: 0})
-        .filter(p => p.time === from || p.time === to || (p.time - start) % WEEK_MS === 0);
+        .filter(p => [p.time === from, p.time === to, (p.time - start) % WEEK_MS === 0].some(Boolean));
     const values = [];
     for (let i = 1; i < points.length; i++) {
         const prev = points[i - 1].equity;
@@ -50,11 +50,18 @@ function compoundJudgedDaily(doc, row) {
 }
 
 function validWeeklyEquity(series) {
-    return series && series.basis === BTC_EQUITY &&
-        (series.source === undefined || series.source === 'judged_carry') &&
-        typeof series.week_start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(series.week_start) &&
-        new Date(series.week_start).getUTCDay() === 1 &&
-        Array.isArray(series.values) && series.values.length > 0 && series.values.every(Number.isFinite);
+    const s = Object(series);
+    const values = [].concat(s.values);
+    return [
+        series !== null && series !== undefined,
+        s.basis === BTC_EQUITY,
+        [undefined, 'judged_carry'].includes(s.source),
+        /^\d{4}-\d{2}-\d{2}$/.test(s.week_start),
+        new Date(s.week_start).getUTCDay() === 1,
+        Array.isArray(s.values),
+        values.length > 0,
+        values.every(Number.isFinite),
+    ].every(Boolean);
 }
 
 module.exports = {BTC_EQUITY, weeklyEquity, compoundJudgedDaily, validWeeklyEquity};
