@@ -8,9 +8,17 @@
 // stop-market entry that price moved away from rested for 7.5 months of a backtest. #184 stopped the spec rules from
 // sending a stop-market entry, and the legacy missed-entry rule cancels in either direction.
 //
-// The invariant these tests pin: under both exit rule sets, every entry the engine sends ends in a fill or a cancel,
-// so the instrument is free again. No rule is added here; a change to an entry type, the missed-entry rule or the
-// order types must keep it, or update the guard test on purpose.
+// The invariant these tests pin: under both exit rule sets, an entry the engine sends ends in a fill or a cancel once
+// price moves past the fill depth of the broker (it is crossed) or past the missed-entry line, so the instrument is
+// free again. It is bounded by price movement, not by time: there is no time-based expiry, and a spec limit entry
+// rests for as long as price stays between the entry and the missedEntryFraction line. The 7-day bound in the replays
+// is an empirical check on seeds 4, 5 and 7, not a rule. No rule is added here; a change to an entry type, the
+// missed-entry rule or the order types must keep the invariant, or update the guard test on purpose.
+//
+// Not covered here: a cancel that races a fill, a cancel that times out, a partial fill followed by a missed-entry
+// move (engine.exits.unit.test.js has a partial fill with a failed missed-entry cancel), a bracket cancelled by a zone
+// invalidation while its entry rests, and live queue position (the `touch` fill rule is optimistic: a touch at the
+// limit price may not fill on an exchange). A cancel that fails or is rejected once is covered in section 1.
 //
 // Buy bracket: stop 9900, entry 10000, target 10300 (risk 100, reward 300). Sell bracket: stop 10100, entry 10000,
 // target 9700. The spec missed-entry line is 1/3 of the reward toward the target (10100 / 9900); the legacy line is
@@ -58,7 +66,12 @@ function exchange() {
             }
             return Promise.resolve();
         }),
+        failCancels: 0,
         cancelByLabel: jest.fn((label) => {
+            if (x.failCancels > 0) {
+                x.failCancels--;
+                return Promise.resolve(false);
+            }
             x.live.delete(label);
             return Promise.resolve(true);
         }),
@@ -182,6 +195,22 @@ describe.each(['buy', 'sell'])('spec exit rules, %s bracket', (side) => {
         expect(tl.canOpenNewBracket()).toBe(true);
     });
 
+    test('a cancel that fails once is retried on the next poll, and the instrument is free after it succeeds',
+        async () => {
+            const x = exchange();
+            const tl = engine(x, 'spec');
+            await queueAt(tl, x, side, at(side, 20));
+            x.failCancels = 1;
+            await poll(tl, x, at(side, 150));
+            expect(x.cancelByLabel).toHaveBeenCalledTimes(1);
+            expect(entryResting(x, side)).toBe(true);
+            expect(tl.canOpenNewBracket()).toBe(false);
+            await poll(tl, x, at(side, 150), 3);
+            expect(x.cancelByLabel.mock.calls.map((c) => c[0])).toEqual([entryLabel(side), entryLabel(side)]);
+            expect(entryResting(x, side)).toBe(false);
+            expect(tl.canOpenNewBracket()).toBe(true);
+        });
+
     test('a resting limit that price leaves toward the stop is never cancelled by the engine: the exchange fills ' +
         'it, and the instrument is free once the bracket ends', async () => {
         const x = exchange();
@@ -231,6 +260,19 @@ describe.each(['buy', 'sell'])('legacy exit rules, %s bracket (backtest comparis
         expect(x.cancelByLabel.mock.calls.map((c) => c[0])).toEqual([entryLabel(side)]);
         expect(entryResting(x, side)).toBe(false);
         await poll(tl, x, at(side, -(LINE + 0.5)), 2);
+        expect(tl.canOpenNewBracket()).toBe(true);
+    });
+
+    test('a stop-market entry whose cancel fails once is cancelled on a later poll', async () => {
+        const x = exchange();
+        const tl = engine(x, 'legacy');
+        await queueAt(tl, x, side, at(side, -50));
+        x.failCancels = 1;
+        await poll(tl, x, at(side, -(LINE + 50)));
+        expect(entryResting(x, side)).toBe(true);
+        expect(tl.canOpenNewBracket()).toBe(false);
+        await poll(tl, x, at(side, -(LINE + 50)), 3);
+        expect(entryResting(x, side)).toBe(false);
         expect(tl.canOpenNewBracket()).toBe(true);
     });
 
@@ -459,8 +501,8 @@ describe('simulated broker: a resting spec limit entry', () => {
 
 describe('seeded replays: every entry order ends in a fill or a cancel', () => {
     // Bound on how long an entry may rest, in minutes: 7 days. The replays are 12 days long; the stall of issue #192
-    // rested for the rest of a 12-month run. The longest rest measured on these seeds on 2026-12-03 (not reproduced
-    // by CI) is 5148 minutes (3.6 days) under the legacy rules and 17 minutes under the spec rules.
+    // rested for 7.5 months. The longest rest measured on seeds 4, 5 and 7 on 2026-12-03 (not reproduced by CI) is
+    // 5148 minutes (3.6 days) under the legacy rules and 13 minutes under the spec rules.
     const MAX_REST_MIN = 7 * 24 * 60;
     const WIDE_LIMITS = {maxDailyLossPct: 0.2, maxDrawdownPct: 0.5, lossStreakLimit: 100};
 
