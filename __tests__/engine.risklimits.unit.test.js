@@ -1638,7 +1638,7 @@ describe('clock jumps inside a running process (#168)', () => {
         expect(r.getState().dayStart).toBe(day + 3 * DAY);
     });
 
-    test('slow drift between the clocks does not add up: 59 min a check, 10 checks, no halt', () => {
+    test('drift is measured between checks only: 59 min a check, 10 checks, no halt', () => {
         const {r, clock, mono} = jumpLimits();
         r.observeEquity(100);
         for (let i = 0; i < 10; i++) {

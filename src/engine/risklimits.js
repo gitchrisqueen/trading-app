@@ -543,18 +543,22 @@ class RiskLimits {
         } catch (e) {
             mono = NaN;
         }
-        const drift = (wall - this._clockAnchor.wall) - (mono - this._clockAnchor.mono);
-        if (isNum(wall) && isNum(mono)) {
-            this._clockAnchor = {wall: wall, mono: mono};
+        const wallMoved = wall - this._clockAnchor.wall;
+        const monoMoved = mono - this._clockAnchor.mono;
+        const drift = wallMoved - monoMoved;
+        const threshold = `${this.maxClockJumpMs} ms either way`;
+        if (!isNum(drift)) {
+            // A reading that is not a finite number: the anchor stays, and the clocks cannot be trusted (fail closed)
+            this.halt('clock-skew', 'not a number', threshold, 'a clock reading is not a finite number');
+            return true;
         }
-        if (isNum(drift) && Math.abs(drift) <= this.maxClockJumpMs) {
+        this._clockAnchor = {wall: wall, mono: mono};
+        if (Math.abs(drift) <= this.maxClockJumpMs) {
             return false;
         }
-        const reason = !isNum(drift) ? 'a clock reading is not a finite number' :
-            `the wall clock moved ${drift > 0 ? 'forward' : 'back'} ${Math.abs(drift)} ms against the monotonic` +
-            ' clock since the last check (a clock jump, or a suspended host)';
-        this.halt('clock-skew', isNum(drift) ? `${drift} ms` : 'not a number', `${this.maxClockJumpMs} ms either way`,
-            reason);
+        const direction = drift > 0 ? 'forward' : 'back';
+        this.halt('clock-skew', `${drift} ms`, threshold, `the wall clock moved ${direction} ${Math.abs(drift)} ms` +
+            ' against the monotonic clock since the last check (a clock jump, or a suspended host)');
         return true;
     }
 

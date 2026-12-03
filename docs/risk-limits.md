@@ -81,7 +81,8 @@ managed, so a halt never leaves a position unprotected. With `flattenOnHalt: tru
 cancelled and closed at market once per halt; it is off by default because closing into a fast market can be the
 worse choice: the stop is already resting, and a market close in a gap or a thin book can fill further away than the
 stop would have. A halt trips on: the drawdown stop, the handler-error limit, a stuck handler, the failed-close
-limit, the kill switch, and a risk state file that cannot be read or written.
+limit, the kill switch, a risk state file that cannot be read or written, and a clock skew (`clock-skew`, see the
+limits table).
 
 **Protective orders are never blocked.** Stops, targets and market closes go out whatever the limits say. The only
 order the limits stop is one that can open a position (an entry, not `reduce_only`).
@@ -229,13 +230,18 @@ number also halts. The halt is the same one as above: it is saved, survives a re
   the daily or loss-streak pause. Back, a jump could make the engine read a pause against an earlier trading day.
 - **A suspended host.** On Linux the monotonic clock does not advance while the machine sleeps, so a suspend of more
   than 1 h halts too. That is deliberate: the bot saw nothing during the sleep, and the operator should look before
-  entries resume. A shorter suspend does not halt.
+  entries resume. A shorter suspend does not halt. This was reasoned for Linux hosts only. A process that is frozen
+  rather than suspended (a paused container, a stopped process) keeps both clocks moving, so it does not halt.
 - **Only between checks.** Each check compares with the one before and then moves its reference to now. Slow drift
   between the two clocks (time-sync slewing) therefore never adds up to a halt, and after a `clock-skew` halt the
-  next check starts clean. There is no clear inside a running process: the operator stops the bot, runs
+  next check starts clean. The same holds for several separate steps that are each under the limit: they are not
+  added up. There is no clear inside a running process: the operator stops the bot, runs
   `clear-halt.js`, and the new process starts with fresh readings of both clocks.
 - **The halt in force is kept.** If another limit has already halted the engine, a clock jump neither replaces that
   halt nor alerts again.
+- **Clearing it resets the day.** Clearing a `clock-skew` halt resets the trading day, its start equity and the daily
+  pause, as described under "Clearing a halt". After a suspend, that also lifts a daily-loss pause that was in force
+  before it: check the account and the day's loss before you clear.
 - **Fails closed.** There is no setting that turns the check off. `maxClockJumpMs` must be a number of ms above 0
   and at most one day, and a `monotonicClock` must return a finite number; anything else stops the start with an
   error. A backtest passes its simulated clock as the monotonic clock as well, since its bars jump hours at a time.
@@ -278,7 +284,7 @@ settings name it.
   percentage. A deposit raises the mark; a withdrawal looks like a loss and can trip the drawdown halt.
 - **Clock changes.** The trading day only moves forward, so a clock set back cannot reset the day's loss or lift the
   daily pause. While the process runs, a jump of the wall clock of more than `maxClockJumpMs` (1 h) either way halts
-  the engine before the jump can start a trading day or end a pause (see "Clock jumps while running" below). What is
+  the engine before the jump can start a trading day or end a pause (see "Clock jumps while running" above). What is
   still not caught: a jump that happened while the process was stopped (the monotonic clock starts again with each
   process), and a jump of up to 1 h, which can end a daily or loss-streak pause up to 1 h early. A saved trading day
   more than a day ahead of the clock still halts (`clock-skew`) after a restart. Retry backoff is never blocked by a
