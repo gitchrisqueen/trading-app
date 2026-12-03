@@ -881,8 +881,7 @@
     "section": "1",
     "statement": "Reward to risk is reward divided by risk, not rounded down.",
     "source": "md",
-    "implemented": false,
-    "task": "T18"
+    "implemented": true
   },
   {
     "id": "rr.exact_ratio",
@@ -943,64 +942,56 @@
     "section": "11.5",
     "statement": "Tick form: units = floor(account x risk_pct / (risk ticks x tick value)).",
     "source": "md",
-    "implemented": false,
-    "task": "T18"
+    "implemented": true
   },
   {
     "id": "sizing.tick.round_down",
     "section": "11.5",
     "statement": "Tick form: size rounds down to the size step, never up.",
     "source": "md",
-    "implemented": false,
-    "task": "T18"
+    "implemented": true
   },
   {
     "id": "sizing.tick.skip_below_one_lot",
     "section": "11.5",
     "statement": "Tick form: a size under one lot is skipped (0).",
     "source": "md",
-    "implemented": false,
-    "task": "T18"
+    "implemented": true
   },
   {
     "id": "sizing.stop_distance_sets_size",
     "section": "11.5",
     "statement": "A tighter stop gives a larger size: the stop distance sets the size.",
     "source": "md",
-    "implemented": false,
-    "task": "T18"
+    "implemented": true
   },
   {
     "id": "sizing.risk_capped_at_2_percent",
     "section": "11.5, 13",
     "statement": "Risk per trade is capped at 2% of the account.",
     "source": "md",
-    "implemented": false,
-    "task": "T18"
+    "implemented": true
   },
   {
     "id": "sizing.inverse.units",
     "section": "11.5",
     "statement": "Inverse form: USD amount = risk_BTC / |1/entry - 1/stop|.",
     "source": "md",
-    "implemented": false,
-    "task": "T18"
+    "implemented": true
   },
   {
     "id": "sizing.inverse.round_down",
     "section": "11.5",
     "statement": "Inverse form: the USD amount rounds down to the contract step.",
     "source": "md",
-    "implemented": false,
-    "task": "T18"
+    "implemented": true
   },
   {
     "id": "sizing.inverse.skip_below_one_lot",
     "section": "11.5",
     "statement": "Inverse form: an amount under one contract is skipped (0).",
     "source": "md",
-    "implemented": false,
-    "task": "T18"
+    "implemented": true
   },
   {
     "id": "freshness.supply.zero_retracements",

@@ -74,9 +74,12 @@ of any hash.
 
 ## Event order
 
-The engine is built with `new TradingLogic(connector, false, {clock: connector.clock})`, its timeframe roles are
-set, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered
-and the engine drained. Then, for each 1-minute bar t in `[from, to)`:
+The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, runMode: 'backtest'})`
+(`runMode: 'backtest'` is what lets a run pick `params.sizingMode: 'legacy'` through its own `engineFactory`, to
+compare the pre-T18 sizing with the spec sizing; a live engine refuses it). It sizes from the connector's
+`getInstrumentSpec`, so the broker's tick size, contract size, taker fee and slippage are the ones in the risk. Its
+timeframe roles are set, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()`
+are delivered and the engine drained. Then, for each 1-minute bar t in `[from, to)`:
 
 | Step | What happens | Clock | Price the engine reads |
 |---|---|---|---|

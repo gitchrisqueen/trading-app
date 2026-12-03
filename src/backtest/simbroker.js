@@ -330,6 +330,22 @@ class SimBroker extends iDataConnector {
         return this.getPositionFor(this._positionInstrument);
     }
 
+    /**
+     * The instrument facts the engine sizes from (optional connector method, read by TradingLogic.getSizingSpec):
+     * the spec, the taker fee that applies to this instrument and the stop slippage this broker simulates.
+     */
+    getInstrumentSpec(instrument) {
+        const cfg = this._instrument(instrument);
+        const override = this._feeOverride.taker[cfg.name];
+        return {
+            name: cfg.name, inverse: cfg.inverse, tickSize: cfg.tickSize, contractSize: cfg.contractSize,
+            settlementCurrency: cfg.settlementCurrency,
+            takerFee: override !== undefined ? override :
+                (cfg.takerFee !== undefined ? cfg.takerFee : DEFAULT_TAKER_FEE),
+            slippageTicks: this.slippageTicks
+        };
+    }
+
     getPositionFor(instrument) {
         const cfg = this._instrument(instrument);
         const p = this._position(instrument);

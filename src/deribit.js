@@ -47,6 +47,8 @@ class Deribit extends iDataConnector {
         };
 
         this.instruments = new Map();
+        // instrument name -> the facts the engine sizes from, read from the exchange's instrument list
+        this.instrumentSpecs = new Map();
         this.currentPriceMap = new Map();
 
         // The position is unknown (size null) until the exchange reports it
@@ -326,6 +328,16 @@ class Deribit extends iDataConnector {
     }
 
     /**
+     * Optional method: the instrument facts the engine sizes from (tick size, contract size in USD, inverse or
+     * linear, minimum size, taker fee, settlement currency), from the exchange's own instrument list.
+     * @param {string} instrument
+     * @returns {Object|undefined} undefined until the list is loaded or when the exchange gave an incomplete entry
+     */
+    getInstrumentSpec(instrument) {
+        return this.instrumentSpecs.get(instrument);
+    }
+
+    /**
      * Stores the given price for the instrument to the currentPriceMap
      * @param instrument
      * @param price
@@ -515,12 +527,17 @@ class Deribit extends iDataConnector {
      */
     async retrieveAPIInstruments() {
         this.instruments = new Map();
+        this.instrumentSpecs = new Map();
         await this._deribitApi.get_instruments('BTC', 'future', false)
             .then(async (data) => {
                 //dbthis.log(`Data from _deribitApi.get_instruments(): ${JSON.stringify(data)}`);
                 if (data['result']) {
                     for (let i = 0; i < data['result'].length; ++i) {
                         let instrumentName = data['result'][i]['instrument_name'];
+                        let spec = Deribit.specFromInstrument(data['result'][i]);
+                        if (spec) {
+                            this.instrumentSpecs.set(instrumentName, spec);
+                        }
                         //dbthis.log(`Instrument Name : ${instrumentName}`);
                         let bookSummaryArray = await this._deribitApi.get_book_summary_by_instrument(instrumentName)
                             .then((bookSummaryData) => {
@@ -674,6 +691,28 @@ class Deribit extends iDataConnector {
         if (this._debug) {
             await utils.log(`[Deribit.js]`, message, variable, '#008000');
         }
+    }
+
+    /**
+     * The sizing facts of one entry of the exchange's instrument list (`get_instruments`), or null when a field
+     * the engine needs is missing or not a positive number. Fields: tick_size, contract_size (USD for an inverse
+     * contract), taker_commission (a fraction), settlement_currency, instrument_type ('linear' or 'reversed').
+     * @param {Object} entry
+     * @returns {Object|null}
+     */
+    static specFromInstrument(entry) {
+        const positive = (x) => typeof x === 'number' && Number.isFinite(x) && x > 0;
+        if (!entry || !positive(entry.tick_size) || !positive(entry.contract_size) ||
+            !(typeof entry.taker_commission === 'number' && entry.taker_commission >= 0) ||
+            typeof entry.settlement_currency !== 'string' || !entry.settlement_currency) {
+            return null;
+        }
+        return {
+            name: entry.instrument_name, inverse: entry.instrument_type !== 'linear', tickSize: entry.tick_size,
+            contractSize: entry.contract_size, settlementCurrency: entry.settlement_currency.toUpperCase(),
+            takerFee: entry.taker_commission,
+            minSize: positive(entry.min_trade_amount) ? entry.min_trade_amount : entry.contract_size
+        };
     }
 }
 

@@ -77,7 +77,7 @@ function hashJson(value) {
 function defaultEngineFactory(connector) {
     // Required here, not at the top, so a test can run the loop without loading the engine.
     const TradingLogic = require('../tradinglogic');
-    return new TradingLogic(connector, false, {clock: connector.clock});
+    return new TradingLogic(connector, false, {clock: connector.clock, runMode: 'backtest'});
 }
 
 async function settle(connector, engine) {

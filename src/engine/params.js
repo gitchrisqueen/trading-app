@@ -58,14 +58,26 @@ const DEFAULT_PARAMS = Object.freeze({
     minRewardRiskRatio: 3,
     minOddsEnhancerScore: 7,
 
-    // --- Sizing ---
+    // --- Sizing (T18) ---
+    // 'spec': size from the stop distance, rounded down (src/engine/sizing.js positionSize).
+    // 'legacy': the pre-T18 sizing, for A/B comparison in backtests only; refused unless runMode is 'backtest'.
+    sizingMode: 'spec',
+    // Share of the realised balance the loss at the stop may use. Above 0.02 (the hard cap) it is refused at start-up
+    riskPct: 0.01,
+    // Add the taker fee on the stop fill and the stop slippage to the risk
+    includeCostsInRisk: true,
+    // Stop slippage in ticks for the risk, used when the instrument spec carries none (the simulated broker's default)
+    exitSlippageTicks: 2,
+    // Notional over equity never above this; a larger size is cut to it
+    maxLeverage: 3,
+    // Legacy sizing and the tick-form helpers (getRiskInTicks, getTradeSize). Spec sizing reads the instrument spec.
     tickValue: 10, // USD
     minTickSize: 0.5, // USD
     contractMultiple: 10,
     minRiskMultiplier: 1,
     minLeverage: 0,
-    maxLeverage: 100,
-    maxAccountRiskPercent: 0.02,
+    legacyMaxLeverage: 100, // the old maxLeverage, used only by the legacy size multiplier
+    maxAccountRiskPercent: 0.02, // legacy only
     leverageCapFraction: 0.75, // share of the exchange leverage the bot uses
     fallbackLeverage: 1, // when the position reports no leverage
     leverageFloor: 1,

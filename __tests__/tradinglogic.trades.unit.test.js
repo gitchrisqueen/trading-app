@@ -165,12 +165,18 @@ describe('getBORRratio', () => {
         expect(tl.getBORRratio(tl.getTradeOrder(DEMAND_BASE, LTF).bracketOrder)).toBe(28);
     });
 
-    test('KNOWN DEFECT (T18): the ratio is floored (2.5 becomes 2)', () => {
-        // KNOWN DEFECT (plan section 4, R:R): fixed by T18.
-        // getBORRratio floors the ratio
+    test('the ratio is not floored (T18): reward 25 over risk 10 is 2.5', () => {
+        // The old code floored it to 2. Pinned as fixed.
         const {tl} = makeLogic();
         const bo = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 90, 100, 125, {});
-        expect(tl.getBORRratio(bo)).toBe(2);
+        expect(tl.getBORRratio(bo)).toBe(2.5);
+    });
+
+    test('a 2.9 ratio no longer reads as 2, and stays below the 3.0 minimum', () => {
+        const {tl} = makeLogic();
+        const bo = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 90, 100, 129, {});
+        expect(tl.getBORRratio(bo)).toBeCloseTo(2.9, 12);
+        expect(tl.getBORRratio(bo) >= tl.minRewardRiskRatio).toBe(false);
     });
 
     test('risk and reward are absolute distances from the entry', () => {
@@ -289,12 +295,5 @@ describe('spec rules (not implemented yet)', () => {
         tl.htfRisk = 1;
         tl.determineTrades();
         expect(tl.getQueuedOrders().size).toBe(1);
-    });
-
-    // Spec section 1 and 11.2: R:R is reward / risk, not floored. Fixed by T18.
-    test.failing('getBORRratio returns the raw ratio (2.5)', () => {
-        const {tl} = makeLogic();
-        const bo = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 90, 100, 125, {});
-        expect(tl.getBORRratio(bo)).toBe(2.5);
     });
 });
