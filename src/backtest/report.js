@@ -19,7 +19,7 @@ const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
 const {buildTradeLog, toCsv} = require('./tradelog');
 const {computeMetrics} = require('./metrics');
-const {computeRiskMetrics} = require('./riskmetrics');
+const {computeRiskMetrics, usdView} = require('./riskmetrics');
 const {hashJsonArray, readJsonArray} = require('./jsonarray');
 
 const MINUTE_MS = 60000;
@@ -167,6 +167,35 @@ function riskRows(r) {
 
 const YEAR_DAYS_TEXT = '365 days a year';
 
+/** The carry benchmark's USD section (docs/benchmark-carry.md, "Which currency"). */
+function usdLines(u) {
+    const head = ['## Risk-based metrics in USD (carry benchmark)', '',
+        'The same account valued in USD: BTC equity times the last 1-minute trade close at each daily point. The ' +
+        'carry short hedges the BTC collateral, so this is its fair reading; while flat the account is long BTC ' +
+        '(docs/benchmark-carry.md, "Which currency").', ''];
+    if (u.value === null) {
+        return head.concat([`Not computed: ${u.reason}.`, '']);
+    }
+    const undefOr = (m, text) => (m.value === null ? `n/a (${m.reason})` : text);
+    return head.concat(['| Figure | Value | n | Note |', '|---|---|---|---|',
+        row('Equity', `${fmt(u.sample.start_equity, 2)} to ${fmt(u.sample.end_equity, 2)} USD`,
+            u.sample.daily_returns, 'n = daily returns'),
+        row('Total return', pct(u.total_return.value, 2), u.total_return.n, 'in USD'),
+        row('Annualised return', undefOr(u.annualised_return, pct(u.annualised_return.value, 2)),
+            u.annualised_return.n, `compounded, ${YEAR_DAYS_TEXT}`),
+        row('Annualised volatility', undefOr(u.annualised_volatility, pct(u.annualised_volatility.value, 2)),
+            u.annualised_volatility.n, 'daily returns x sqrt(365)'),
+        row('Sharpe ratio', undefOr(u.sharpe, `${fmt(u.sharpe.value, 2)} (standard error ` +
+            `${fmt(u.sharpe.standard_error, 2)})`), u.sharpe.n, 'risk-free rate 0'),
+        row('Max drawdown', pct(u.max_drawdown.value, 2), u.max_drawdown.n, 'daily points'),
+        row('Funding (received)', `${fmt(u.funding_usd.value, 2)} USD`, u.funding_usd.n, u.funding_usd.note),
+        row('Fees', `${fmt(u.fees_usd.value, 2)} USD`, u.fees_usd.n, u.fees_usd.note),
+        ...u.by_state.map(x => row(`Days ending ${x.state}`, pct(x.return, 2), x.n, 'compounded USD return')),
+        '', '| Year | Daily returns (n) | Return in USD | Annualised volatility | Sharpe | |',
+        '|---|---|---|---|---|---|',
+        ...riskYearRows(u), '']);
+}
+
 function riskYearRows(r) {
     return r.by_year.map(y => `| ${y.year} | ${y.n} | ${pct(y.return, 2)} | ${pct(y.annualised_volatility, 2)} | ` +
         `${fmt(y.sharpe, 2)} | ${y.n < 30 ? 'small sample' : ''} |`);
@@ -200,7 +229,7 @@ function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies, 
         `| Data manifest sha256 | ${manifest.data.manifest_sha256} |`,
         c.timeframes ?
             `| Timeframes (HTF / ITF / LTF) | ${c.timeframes.HTF} / ${c.timeframes.ITF} / ${c.timeframes.LTF} |` :
-            `| Strategy | ${c.strategy}: one decision per daily close (docs/benchmark-tsmom.md) |`,
+            `| Strategy | ${c.strategy}: one decision per daily close (docs/benchmark-${c.strategy}.md) |`,
         `| Bars replayed | ${manifest.summary.bars_replayed} |`,
         `| Cost settings | ${JSON.stringify(c.broker)} (unlisted keys use the SimBroker defaults, ` +
         `docs/backtest-simbroker.md) |`,
@@ -237,6 +266,9 @@ function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies, 
         if (risk.value !== null) {
             lines.push('| Year | Daily returns (n) | Return | Annualised volatility | Sharpe | |',
                 '|---|---|---|---|---|---|', ...riskYearRows(risk), '');
+        }
+        if (risk.usd_view) {
+            lines.push(...usdLines(risk.usd_view));
         }
     }
     if (unfilled.length) {
@@ -337,12 +369,20 @@ function generateReport(runDir, options = {}) {
         const offsetMs = ((venue.barOffsetsMinutes && venue.barOffsetsMinutes[1440]) || 0) * MINUTE_MS;
         risk = Object.assign({currency: spec.settlementCurrency},
             computeRiskMetrics({ledger, bars, spec, window, dayOffsetMs: offsetMs}));
+        if (config.strategy === 'carry') {
+            risk.usd_view = usdView({ledger, bars, spec, window, dayOffsetMs: offsetMs});
+        }
     } else {
         risk = {value: null, reason: 'the 1-minute bars are not available to mark the position each day'};
     }
     if (config.strategy === 'tsmom') {
         caveats.push('This run is the tsmom benchmark (docs/benchmark-tsmom.md). It places no stop, so it has no R ' +
             'multiple: every trade is excluded from the R metrics. Compare it on the risk-based metrics.');
+    }
+    if (config.strategy === 'carry') {
+        caveats.push('This run is the funding-carry benchmark (docs/benchmark-carry.md). It places no stop, so it ' +
+            'has no R multiple: every trade is excluded from the R metrics. Its short hedges the BTC collateral, so ' +
+            'the BTC figures above hold a short-BTC exposure while it is short: read it in USD (the USD section).');
     }
     if (funding === false) {
         caveats.push('Funding was not modelled: funding is 0 in every trade. Deribit funding is usually positive, ' +
