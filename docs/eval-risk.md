@@ -162,13 +162,13 @@ line. A missing, unreadable or foreign log fails C2 for a strategy that runs the
 
 ### The doubled-cost file
 
-Proposed on issue #173 for P1 to write (location relative to the walk-forward folder; `<costs2x id>` is the `--id` of
-section 9, for example `gng-g1-zones-spec-costs2x-a1`):
+Issue #173 writes this format. The `<costs2x id>` comes from `--id` in section 9, for example
+`gng-g1-zones-spec-costs2x-a1`.
 
 ```
 walkforward/<walk-forward id>/costs2x/<costs2x id>/
   costs2x.json              written last, only when every fold is done
-  progress.json             optional, as the walk-forward writes it
+  progress.json             tracks completed and failed runs
   runs/<run id>/            one run folder per fold that traded, e.g. f01-test-c03-costs2x
 ```
 

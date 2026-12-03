@@ -24,6 +24,7 @@ const score = require('./score');
 const stats = require('./overfitting');
 const wft = require('./walkforward-trials');
 const trials = require('./trials');
+const costs2x = require('./costs2x');
 
 const LEADERBOARD_VERSION = 1;
 const CARD_VERSION = 1;
@@ -53,6 +54,20 @@ const REQUIRED_WRITER_CHECKS = Object.freeze([
     'bars_loaded', 'baselines_present', 'baselines_match_run', 'costs2x_run_hashes', 'costs2x_trial_ledger_intact',
     'costs2x_trial_finished', 'costs2x_holdout_untouched', 'costs2x_out_of_sample_inside_run', 'costs2x_bars_loaded',
     'costs_doubled_config', 'trial_family_recorded', 'default_thresholds', 'all_trades_have_r',
+]);
+
+/**
+ * The checks the writer of a walk-forward card's stitched evidence (the doubled-cost run and the stitched random
+ * entry) must have made: the names `npm run eval:stitched-score` writes into score.json. The leaderboard re-derives
+ * what the ledger allows (the trade hashes, the doubled configs, the windows, the baselines' folds) and trusts the
+ * rest, as for a run card.
+ */
+const WF_REQUIRED_WRITER_CHECKS = Object.freeze([
+    'test_run_hashes', 'test_trial_ledger_intact', 'test_trial_finished', 'test_holdout_untouched',
+    'test_out_of_sample_inside_run', 'test_bars_loaded', 'costs2x_run_hashes', 'costs2x_trial_ledger_intact',
+    'costs2x_trial_finished', 'costs2x_holdout_untouched', 'costs2x_out_of_sample_inside_run', 'costs2x_bars_loaded',
+    'costs2x_walkforward_config', 'stitched_baselines_computed', 'halt_log_read', 'default_thresholds',
+    'all_trades_have_r',
 ]);
 
 /** What promotion means and does not mean. It is printed in both files. */
@@ -281,6 +296,112 @@ function bindRunCard(card, file, ctx) {
         costs2x: {trades: trades2}, verification: {checks}}, benchmark: weekly || null, periods, randomEntry};
 }
 
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * The doubled-cost trades of a walk-forward card (docs/eval-leaderboard.md, "Walk-forward cards"). One doubled trial
+ * per fold that traded, each a finished trial of the walk-forward's doubled-cost family, recorded for that
+ * walk-forward, fold and selected candidate, over the test window, with the trades matching its R hash. Whether the
+ * trial is the test trial at doubled fees and slippage with unchanged funding, data and code is re-derived from the
+ * two ledger configs and returned as a check. Throws CardRefused on any mismatch of the card with the ledger.
+ */
+function bindWalkForwardCosts2x(c2, wf, tests, ctx) {
+    need(isObject(c2) && c2.family === costs2x.costs2xFamily(wf.family) && Array.isArray(c2.folds),
+        'costs2x does not name the walk-forward\'s doubled-cost family and a list of folds');
+    need(c2.folds.length === tests.length, `costs2x has ${c2.folds.length} fold(s); the ledger has ${tests.length} ` +
+        'test trial(s)');
+    const seen = new Set();
+    const trades = [];
+    const problems = [];
+    for (const f of c2.folds) {
+        const test = tests.find(r => isObject(f) && r.walk_forward.fold === f.fold);
+        need(test && !seen.has(f.fold), `costs2x fold ${isObject(f) ? f.fold : f} is not a fold of walk-forward ` +
+            `${wf.id} that traded, listed once`);
+        seen.add(f.fold);
+        const row2 = ctx.rowsById.get(f.trial_id);
+        need(row2 && row2.status === 'finished' && row2.run_id === f.run_id && row2.family === c2.family,
+            `the doubled-cost trial of fold ${f.fold} is not a finished trial of ${c2.family} with that run id`);
+        const p = costs2x.parseCosts2xPurpose(row2.purpose);
+        need(p && p.id === wf.id && p.config12 === wf.config12 && p.fold === f.fold && p.folds === wf.folds &&
+            p.candidate === test.walk_forward.candidate, `the doubled-cost trial of fold ${f.fold} was not ` +
+            'recorded for this walk-forward, fold and selected candidate');
+        need(row2.from === test.from && row2.to === test.to, `the doubled-cost trial of fold ${f.fold} does not ` +
+            'cover the fold\'s test window');
+        const rows = cardTrades(f.trades, `costs2x.folds[${f.fold}].trades`);
+        bindTrades(rows, row2, `the doubled-cost trades of fold ${f.fold}`);
+        trades.push(...rows);
+        const a = ctx.trialsById.get(test.trial_id).started;
+        const b = ctx.trialsById.get(f.trial_id).started;
+        const config = costs2x.doubledCostsCheck(a.config, b.config);
+        if (!config.ok) problems.push(`fold ${f.fold}: ${config.detail}`);
+        else if (!costs2x.sameJson(a.data, b.data)) problems.push(`fold ${f.fold}: the data hashes differ`);
+        else if (a.git.commit !== b.git.commit) problems.push(`fold ${f.fold}: another code commit`);
+    }
+    return {trades, check: check('costs2x_config_rederived', problems.length === 0, `${problems.join('; ')} ` +
+        '(re-derived from the ledger)')};
+}
+
+/**
+ * The stitched random-entry baseline of a walk-forward card. It must name every test trial that traded, with the
+ * ledger's run id and trade-ledger hash, and for each the count of scored trades it matched, which must be the count
+ * the card's own trades give: the baseline is tied to the sample that is scored. Returns what scoreRun needs.
+ */
+function bindStitchedBaselines(b, tests, scoredByFold) {
+    need(isObject(b) && HEX64_RE.test(String(b.sha256)) && Array.isArray(b.folds),
+        'baselines is not a stitched random-entry record with a sha256 and a list of folds');
+    need(b.folds.length === tests.length, `baselines has ${b.folds.length} fold(s); the ledger has ${tests.length} ` +
+        'test trial(s)');
+    const seen = new Set();
+    for (const f of b.folds) {
+        const test = tests.find(r => isObject(f) && r.walk_forward.fold === f.fold);
+        need(test && !seen.has(f.fold) && f.trial_id === test.trial_id && f.run_id === test.run_id &&
+            HEX64_RE.test(String(test.ledger_sha256)) && f.ledger_sha256 === test.ledger_sha256,
+        `baselines fold ${isObject(f) ? f.fold : f} was not made from its test trial (trial id, run id or ` +
+            'trade-ledger hash differ)');
+        seen.add(f.fold);
+        need(f.trades === scoredByFold.get(f.fold), `baselines fold ${f.fold} matched ${f.trades} trade(s); the ` +
+            `card's trades for that fold give ${scoredByFold.get(f.fold)}`);
+    }
+    const numbers = [b.seeds_count, b.master_seed, b.strategy_trades, b.strategy_expectancy_r, b.random_entry_p95,
+        b.entry_cost_bound_p95];
+    const cis = [b.random_entry_p95_ci95, b.entry_cost_bound_p95_ci95];
+    need(numbers.every(v => v === null || finite(v)) && cis.every(v => v === null || (Array.isArray(v) &&
+        v.every(finite))), 'baselines holds a figure that is not a number or null');
+    const model = (p95, ci95) => ({expectancy_r: {distribution: {p95, p95_ci95: ci95}}, seeds_count: b.seeds_count,
+        master_seed: b.master_seed});
+    return {
+        random_entry: model(b.random_entry_p95, b.random_entry_p95_ci95),
+        entry_cost_bound: model(b.entry_cost_bound_p95, b.entry_cost_bound_p95_ci95),
+        strategy: {trades: b.strategy_trades, expectancy_r: b.strategy_expectancy_r},
+    };
+}
+
+/** The writer's checks for a walk-forward card's stitched evidence, as leaderboard checks. */
+function writerCheckList(card) {
+    // No list at all is not a refusal: every required check is then missing, and each fails
+    const written = card.writer_checks === undefined ? [] : card.writer_checks;
+    need(Array.isArray(written) && written.every(w => w && typeof w.name === 'string' && typeof w.ok === 'boolean'),
+        'writer_checks is not a list of {name, ok}');
+    const byName = new Map(written.map(w => [w.name, w.ok]));
+    const out = WF_REQUIRED_WRITER_CHECKS.map(name => check(`writer_${name}`, byName.get(name) === true,
+        byName.has(name) ? `the writer's check ${name} failed` :
+            `the writer's check ${name} is missing from the card`));
+    for (const w of written) {
+        if (!WF_REQUIRED_WRITER_CHECKS.includes(w.name)) {
+            out.push(check(`writer_${w.name}`, w.ok, `the writer's check ${w.name} failed`));
+        }
+    }
+    return out;
+}
+
+/** The halts in test windows a card states (from the log its writer read). Any one fails the drawdown floor. */
+function bindHalts(h) {
+    need(isObject(h) && HEX64_RE.test(String(h.log_sha256)) && Array.isArray(h.test_halts) &&
+        h.test_halts.every(x => isObject(x) && Number.isInteger(x.fold) && typeof x.limit === 'string' &&
+            x.limit !== 'stuck-handler'), 'halts is not {log_sha256, test_halts: [{fold, limit}]}');
+    return h.test_halts;
+}
+
 /** Verify a walk-forward card against the ledger and return what scoreRun needs. Throws CardRefused. */
 function bindWalkForwardCard(card, file, ctx) {
     const key = walkForwardCardId(card.family, card.walk_forward_id, card.config12);
@@ -299,6 +420,7 @@ function bindWalkForwardCard(card, file, ctx) {
         `${Array.isArray(card.folds) ? card.folds.length : 0} fold(s); the ledger has ${tests.length} test trial(s)`);
     const trades = [];
     const seen = new Set();
+    const scoredByFold = new Map();
     for (const f of card.folds) {
         const row = tests.find(r => r && f && r.trial_id === f.trial_id);
         need(row && row.walk_forward.fold === f.fold && row.run_id === f.run_id && !seen.has(f.trial_id),
@@ -307,12 +429,29 @@ function bindWalkForwardCard(card, file, ctx) {
         const rows = cardTrades(f.trades, `folds[${f.fold}].trades`);
         bindTrades(rows, row, `the trades of fold ${f.fold}`);
         trades.push(...rows);
+        const window = windows.windows.find(w => w.fold === f.fold);
+        scoredByFold.set(f.fold, score.splitOutOfSample(rows, [window]).used.filter(t => finite(t.r_multiple)).length);
     }
     const periods = windows.windows.map(w => ({from_ms: w.from_ms, to_ms: w.to_ms}));
     const late = periods.filter(p => p.to_ms > ctx.holdoutStartMs).length;
     const checks = [check('holdout_untouched', late === 0, `${late} test window(s) reach into the holdout ` +
         '(re-derived from the ledger and eval/holdout.json)')];
-    return {key, input: {trades, outOfSample: periods, verification: {checks}}, benchmark: null, periods};
+    const input = {trades, outOfSample: periods, verification: {checks}};
+    if (card.costs2x !== undefined) {
+        const bound = bindWalkForwardCosts2x(card.costs2x, wf, tests, ctx);
+        input.costs2x = {trades: bound.trades};
+        checks.push(bound.check);
+    }
+    if (card.baselines !== undefined) {
+        input.baselines = bindStitchedBaselines(card.baselines, tests, scoredByFold);
+    }
+    if (card.halts !== undefined) {
+        input.halts = bindHalts(card.halts);
+    }
+    if (card.costs2x !== undefined || card.baselines !== undefined || card.halts !== undefined) {
+        checks.push(...writerCheckList(card));
+    }
+    return {key, input, benchmark: null, periods};
 }
 
 /**
@@ -462,7 +601,7 @@ function scoreSummary(scored) {
         trades: scored.sample.out_of_sample, min_detectable_edge_r: scored.min_detectable_edge_r,
         status: scored.status, eligible: scored.eligible,
         floors: scored.floors.map(f => ({name: f.name, pass: f.pass, value: f.value, threshold: f.threshold,
-            comparison: f.comparison})),
+            threshold_entry_cost_bound: f.threshold_entry_cost_bound, comparison: f.comparison})),
         checks_failed: scored.checks.filter(c => !c.ok).map(c => c.name),
         sample: {trades_in_log: scored.sample.trades_in_log, out_of_sample: scored.sample.out_of_sample,
             in_sample: scored.sample.in_sample, straddling: scored.sample.straddling, no_time: scored.sample.no_time,
@@ -779,5 +918,6 @@ module.exports = {
     buildLeaderboard, renderMarkdown, promotionDecision, promotionTable, verifyCard, compareEntries, escapeMd,
     stableStringify, canonical, sortKeys, cardHash, cmp, walkForwardCardId, CardRefused,
     LEADERBOARD_VERSION, CARD_VERSION, CARD_NAME_RE, SCORE_FLOORS, SCORE_MIN_EXCLUSIVE, REQUIRED_WRITER_CHECKS,
+    WF_REQUIRED_WRITER_CHECKS,
     PROMOTION_MEANING, OOS_STITCHED, OOS_DECLARED,
 };
