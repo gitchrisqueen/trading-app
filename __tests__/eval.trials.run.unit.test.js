@@ -174,7 +174,8 @@ describe('a run and its trial', () => {
         const cfg = config({contextRules: 'legacy', zoneDetection: 'legacy', sizingMode: 'legacy'});
         await run(cfg, {runId: 'sw'});
         const given = runner.runBacktest.mock.calls[0][0].params;
-        expect(Object.keys(given).sort()).toEqual(['contextRules', 'sizingMode', 'zoneDetection']);
+        expect(Object.keys(given).sort()).toEqual(['contextRules', 'instrument', 'marketSetup', 'sizingMode',
+            'zoneDetection']);
         const rec = records()[0];
         for (const key of Object.keys(given)) expect(rec.params[key]).toBe(given[key]);
         expect(rec.params).toMatchObject({contextRules: 'legacy', zoneDetection: 'legacy', sizingMode: 'legacy'});

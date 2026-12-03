@@ -18,7 +18,7 @@ Callers are named by file and method, so the table survives line moves.
 | Method | Args | Returns | Called from |
 |---|---|---|---|
 | `init` | none | `Promise<void>` | tradinglogic.js `init` |
-| `getInstruments` | none | `Map<string, {volume, open_interest}>` (sync) | tradinglogic.js `getMostLiquidInstrument` |
+| `getInstruments` | none | `Map<string, {volume, open_interest}>` (sync) | tradinglogic.js `init` (the instrument must be listed); `getMostLiquidInstrument` (legacy market setup only) |
 | `getOrderTypes` | none | `{buylimit, selllimit, buystopmarket, sellstopmarket}` strings (sync) | tradinglogic.js `getBracketOrderBlank`; trademanager.js `placeQueuedBracketOrders`, `getProtectiveLegs` |
 | `setupPositionSubscriptions` | `instrument: string` | `Promise<void>` | tradinglogic.js `init` |
 | `subscribeOrderUpdates` | `instrument: string, onCallback(orders: Array)` | `Promise<void>` | tradinglogic.js `init` |

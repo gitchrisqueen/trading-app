@@ -69,7 +69,7 @@ Every line is one JSON object ending with `prev`, the sha256 of the previous lin
 | `git` | `commit`, `dirty`, `allow_dirty`, and when dirty the number of changes, up to 50 paths and `dirty_sha256` (a hash of the diff and the untracked files). `eval/trials/` is excluded, so writing the ledger never makes the tree dirty |
 | `config`, `config_hash` | The normalised run config exactly as hashed by the run command |
 | `params`, `param_hash` | The full engine parameters (every default written out, including each `legacy` or `spec` switch) and a hash of the parameters, costs, instrument, venue and timeframes. It ignores the date range and the data, so one parameter set tried over two periods keeps one hash |
-| `instrument`, `venue`, `from`, `to`, `timeframes`, `timeframe_preset` | What was replayed. The preset is `daily`, `hourly` or `custom` |
+| `instrument`, `venue`, `from`, `to`, `timeframes`, `timeframe_preset` | What was replayed. The preset is `daily`, `hourly`, `weekly`, `monthly` or `custom` (the timeframes themselves are always written out) |
 | `costs` | The resolved broker settings (fill rule, penetration and slippage ticks, same-bar mode, gap fill, fees, funding, starting equity) and the instrument spec, so a default that changes later cannot change what an old record means |
 | `data` | The data manifest's sha256 and the sha256 of each CSV file it lists |
 | `family`, `purpose` | See above |

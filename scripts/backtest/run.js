@@ -20,6 +20,7 @@ const {execFileSync} = require('child_process');
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
 const {CONTEXT_RULES, ZONE_DETECTIONS, createParams} = require('../../src/engine/params');
+const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const trials = require('../../src/backtest/trials');
 
@@ -70,7 +71,7 @@ function normaliseConfig(raw) {
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'sizingMode', 'family', 'purpose'];
+        'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup', 'family', 'purpose'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -98,18 +99,23 @@ function normaliseConfig(raw) {
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
     }
+    const marketSetup = raw.marketSetup === undefined ? 'spec' : raw.marketSetup;
+    if (!MARKET_SETUPS.includes(marketSetup)) {
+        throw new Error(`Config marketSetup must be one of ${MARKET_SETUPS.join(', ')}`);
+    }
     return {
         instrument: raw.instrument || 'BTC-PERPETUAL',
         venue: venue,
         data: {manifest: raw.data.manifest},
         from: new Date(from).toISOString(),
         to: new Date(to).toISOString(),
-        timeframes: resolveTimeframes(raw.timeframes || 'daily'),
+        timeframes: resolveTimeframes(raw.timeframes || 'daily', marketSetup),
         broker: broker,
         startingEquityBTC: equity,
         contextRules: contextRules,
         zoneDetection: zoneDetection,
         sizingMode: sizingMode,
+        marketSetup: marketSetup,
     };
 }
 
@@ -174,7 +180,8 @@ function createRunDir(out, id) {
  * engine, and the trial record writes it out over the defaults, so the record cannot miss a switch.
  */
 function engineParams(config) {
-    return {contextRules: config.contextRules, zoneDetection: config.zoneDetection, sizingMode: config.sizingMode};
+    return {contextRules: config.contextRules, zoneDetection: config.zoneDetection, sizingMode: config.sizingMode,
+        marketSetup: config.marketSetup, instrument: config.instrument};
 }
 
 /** The SimBroker settings a config resolves to, written out so the trial record does not rely on defaults. */
