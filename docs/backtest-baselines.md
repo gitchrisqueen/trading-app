@@ -8,6 +8,16 @@ good too. So every strategy run is compared with two baselines
   strategy passes this baseline only if its expectancy beats the 95th percentile of the random runs.
 - **Buy-and-hold** asks: *would simply holding have done better?*
 
+Which of them a run gets depends on whether it has trades with an R multiple:
+
+| The run | Random entry | Holding | Section |
+|---|---|---|---|
+| Has trades with an R multiple (a zones run) | Yes | Buy-and-hold on return and drawdown | [Random entry](#the-random-entry-null-model), [Buy-and-hold](#buy-and-hold) |
+| Has none: a trend benchmark (no stop, so no R), or a run that took no trade | **Does not apply** | Holding on the risk-based metrics | [A run with no R trades](#a-run-with-no-r-trades) |
+
+Any run of any strategy gets a comparison from the same command. Read `random_entry_applies` in `baselines.json` before
+reading `random_entry`: it is `false` for the second row, and `random_entry` is then `null`.
+
 Backtest analysis only: nothing here places an order or talks to an exchange. The engine, the fill rules, the trade
 log and the metrics are unchanged; the baselines read a finished run folder (`docs/backtest.md`) and reuse
 `src/backtest/tradelog.js` and `src/backtest/metrics.js` (`docs/backtest-metrics.md`).
@@ -36,7 +46,20 @@ config and compares that with the run's record. A mismatch is an error, and so i
 (the file cannot be verified). A run from before the decision record, which has neither the file nor its hash, is still
 read. The bars are then loaded through the holdout guard (`docs/eval-holdout.md`, purpose `research`), which also checks
 each CSV file against the data manifest. The manifest itself is trusted: anyone who can edit the folder can edit it too
-(`docs/backtest-metrics.md`).
+(`docs/backtest-metrics.md`). When the run took its funding from a history file (`fundingHistory`), the hold-only path
+also hashes that file and compares it with the sha256 the run recorded (`data.funding.sha256`), and reads it through the
+holdout guard for the replay range only.
+
+**Large ledgers.** The ledger is read and hashed one element at a time (`readLedger`, over `src/backtest/jsonarray.js`,
+the reader the run command and the report use), and never as one string: a multi-year run that holds a position books a
+funding row on every 1-minute bar, about 2.9 million rows and several hundred megabytes for the trend benchmark over
+2019 to 2025, which is longer than the longest string Node can build. The hash is that of `JSON.stringify(ledger)`, the
+one the run wrote, so a run that fits in one string verifies exactly as before. One array of rows is still built: the
+funding rows, nearly all of such a ledger, are cut to the six fields the trade log and the risk metrics read (`type`,
+`time`, `amount`, `equity`, `currency`, `instrument`), and every other row is kept whole. That array needs heap in
+proportion to the row count; give Node the same `--max-old-space-size=12000` the run command takes. The memory and time
+of a full multi-year ledger were not measured for this change (the test suite proves the reader on a ledger made of
+60,000 funding rows and on read sizes down to one byte, and that the whole-file read is never used).
 
 ## The random-entry null model
 
@@ -218,18 +241,85 @@ inverse long with a fall to 8,000 and a rise to 12,500, are in the test file.
 - `actual_account`: the run's own account, from the deposit to the account total at the end, open trades marked, in coin
   and in USD at the first open and the last close.
 
+## A run with no R trades
+
+A trend position has no stop, so it has no planned risk and no R multiple (`docs/benchmark-tsmom.md`). The command used to
+refuse such a run. It now writes the comparison that does not need R. A run that took no trade at all gets the same.
+
+**What "does not apply" means.** The random-entry baseline copies three things from the strategy's trades: how many there
+are, their stop distances and their targets in R. With no R trade there is nothing to copy and nothing to compare, so no
+random run is made, and there is no random-entry verdict, not even a failed one. The file says so
+(`random_entry_applies: false`, `random_entry_reason_code`: `no_r_trades` or `no_trades`, `random_entry_reason`: the
+sentence), `random_entry` and `random_entry_entry_cost_bound` are `null`, the report section has a "Random entry" heading
+with "Does not apply" and the reason, the first warning repeats it, and the console prints it first. Do not read the
+absence as a pass.
+
+**What is compared instead.** The risk-based metrics (`docs/backtest-metrics.md`, "Risk-based metrics") of the strategy
+and of the holds, over the run's own daily points: `from`, each daily boundary inside the window (Deribit's 08:00 UTC,
+the venue's `barOffsetsMinutes`), and `to`, each marked at the last 1-minute bar that closed at or before it. The figures
+are daily returns, annualised return, annualised volatility, the Sharpe ratio with its standard error (risk-free rate 0),
+the maximum drawdown and the annualised return over the maximum drawdown, each from `seriesMetrics` in
+`src/backtest/riskmetrics.js`; the strategy's row is `computeRiskMetrics`, the same object `npm run backtest:report`
+writes as `risk_based`. No formula is written a second time here.
+
+| Row | What it is | Leverage | Funding |
+|---|---|---|---|
+| `strategy` | The run's own account, from its ledger | Its own | Its own (in the ledger) |
+| `hold_coin` | Own the starting equity in coin throughout. **USD view only**: in coin its return and volatility are 0 by definition, so it has no coin row | 1x the equity in coin, no contract | None: it is not a contract |
+| `constant_long_1x` | A constant coin-margined long of fixed USD size: 1x the starting equity at the first open, rounded down to the contract size, collateral the starting coin. Bought at the first open plus `slippageTicks` at the taker fee, never sold (the run's own open position is not sold at the end either, so no exit fee on either) | 1x at the start; it drifts with the price, as an inverse contract's does | The run's: history entry in force, else the constant `fundingRate8h` |
+| `constant_long_matched` | The same long sized to the strategy's average gross leverage over its daily points (`average_gross_leverage`), so both carry the same exposure on average | The strategy's | The run's, as above |
+
+These are the holds the trend benchmark was compared with in its pull request (holding the coin, a constant long at 1x,
+and a constant long at the benchmark's own average leverage), now computed by the command. The `perpetual_long` row of the
+R path is not used here: it closes at the last close with a taker fee, which the strategy's own open position does not
+pay, so on this path every row ends unsold. When the strategy's average leverage is zero (it never held a position at a
+daily point) or under one contract at the starting equity, there is no matched row and `holds.constant_long_matched.not_shown`
+says why.
+
+**Funding.** Funding is charged on every bar after the first, on the position held at the bar's open valued at the open
+(`-rate x (notional / open) x (1 minute / 8 hours)`), the broker's rule. The rate is the last history entry at or before
+the bar, else the constant `fundingRate8h`; an entry applies until the next one. The history file is the run's own
+(`fundingHistory`), checked against the sha256 in the manifest. An hour missing from the file is a gap: the previous
+rate carries across it, as the simulated broker does, and the file's `risk_based.funding` block counts the gaps and the
+longest one (`gaps`, `largest_gap_hours`) and a warning names them. A file that starts after the window opens or ends before
+it closes is warned about too (the constant rate applies before the first entry, the last rate after the last), and a file
+with no entry inside the window is called out. With no history and no constant rate the holds pay no funding, and the
+warning says the run did not model it.
+
+**Two currencies, never side by side.** `risk_based.views.settlement` is in the settlement currency (BTC for
+BTC-PERPETUAL: equity in coin). `risk_based.views.usd` values the same accounts at the daily close in USD (the point
+before the first bar has closed uses the first open). A BTC-margined account is also long its BTC collateral, so in USD
+every row carries that exposure, and its volatility and drawdown sit near those of holding the coin; in coin they do not.
+The two views answer different questions (a trend rule is judged in coin, a person holding coin may judge in USD), and
+the report prints them as two tables, each headed with its currency and the sentence that the two are not comparable. Do
+not read a coin figure against a USD figure.
+
+**Reading the Sharpe ratios.** The standard error assumes independent daily returns, which they are not, and a few years of
+daily returns give a standard error near 0.4. A gap of less than about two standard errors between two rows cannot be told
+from noise. With fewer than 30 daily returns the warnings say so.
+
+**Mixed runs.** A run with some trades that have R and some that do not (an entry the engine placed with no matching
+bracket, for instance) is a zones run: the trades with R get the random-entry baseline and buy-and-hold exactly as before,
+and a warning says how many trades have no R and are left out of them. Their effect on the account is in the risk-based
+metrics of `npm run backtest:report`.
+
+**Open positions.** A position still open at the end is marked at the last close with no exit fee, in the strategy's
+equity and in the holds alike (`strategy.open_at_end` counts such trades, and a warning names them).
+
 ## Output: `baselines.json`
 
 | Key | Contents |
 |---|---|
 | `version`, `run_id`, `config_sha256`, `ledger_sha256` | Which run, verified |
 | `window`, `settings` | Replay window and bar count; the fill and cost settings the scan used |
-| `strategy` | Trades, longs, shorts, expectancy, profit factor, maximum drawdown in R, exposure, fees in R per trade, exit mix |
+| `random_entry_applies`, `random_entry_reason_code`, `random_entry_reason` | `true`, `null`, `null` for a run with R trades. `false`, `no_r_trades` or `no_trades`, and the sentence that says why, for a run with none. Added by issue #146 |
+| `strategy` | Trades, longs, shorts, expectancy, profit factor, maximum drawdown in R, exposure, fees in R per trade, exit mix. For a run with no R trades only `trades`, `trades_with_r` (0), `open_at_end` and `exposure` |
 | `random_entry` | The primary model: `trades_per_seed`, `resampling_pool_size`, `max_hold_minutes`, `master_seed`, `seeds_count`, `seeds`, and `expectancy_r`, `profit_factor`, `max_drawdown_r` each as `{strategy, orientation, runs_with_value, runs_without_value, distribution, placement}`; `passes_p95`, `passes_p95_upper_ci`; `diagnostics` (mean exposure, mean fees in R per trade, exit mix, draws per trade); `warnings`; `weekly_mean_r` (`{week_start, values}`: the mean over the seeds of net R per exit week, bucketed as the trial ledger buckets the strategy's `weekly_r`, trades open at the end left out; the benchmark of the SPA test, [eval-stats.md](eval-stats.md)) |
 | `random_entry_entry_cost_bound` | The same, for the cost-bound entry, with the same seeds (the list is not repeated) |
-| `buy_and_hold` | `hold_coin` and `perpetual_long`, each with USD and coin figures |
-| `strategy_beside` | `fixed_fraction` and `actual_account` |
-| `warnings` | Everything a reader should see first: the metrics' small-sample warnings, moved stops, trades open at the end, legacy sizing, funding not modelled |
+| `buy_and_hold` | `hold_coin` and `perpetual_long`, each with USD and coin figures. Only for a run with R trades |
+| `strategy_beside` | `fixed_fraction` and `actual_account`. Only for a run with R trades |
+| `risk_based` | Only for a run with no R trades (`random_entry`, `random_entry_entry_cost_bound` are then `null`): `definition`, `settlement_currency`, `daily_points` (`n`, `first`, `last`, `day_offset_minutes`), `funding` (`source`: `history`, `constant_rate` or `none`; `constant_rate_8h`, `file_sha256`, `rows_used`, `first`, `end`, `gaps`, `largest_gap_hours`), `holds` (`hold_coin`, `constant_long_1x`, `constant_long_matched`: definition, leverage, `notional_usd`, `entry_price`, `fees_coin`, `funding_coin`, or `not_shown`), and `views.settlement` and `views.usd`, each `{currency, rows}` with one `seriesMetrics` object per row (`strategy`, `constant_long_1x`, `constant_long_matched`, plus `hold_coin` in USD only; a `null` row is one that is not shown) |
+| `warnings` | Everything a reader should see first: why random entry does not apply, the metrics' small-sample warnings, moved stops, trades with no R, trades open at the end, legacy sizing, funding not modelled, funding history not used by the baselines (R path), gaps in the funding history (hold-only path) |
 
 ## Limits
 
@@ -239,8 +329,14 @@ inverse long with a fall to 8,000 and a rise to 12,500, are in the test file.
 - **No upper bound on `--seeds`.** A very large value runs for a long time and holds every seed's figures in memory.
 - **Inverse contracts and pessimistic same-bar fills only.** A linear contract (task V01b) or `sameBarMode: ohlc_path` is
   refused.
-- **Funding is a constant rate.** The run config carries only `fundingRate8h`, not a series, so that is all the baselines
-  can apply; with the default it is 0 and the report says funding was not modelled.
+- **Funding on the random-entry path is a constant rate.** The random trades and `buy_and_hold` apply `fundingRate8h`
+  only, not a history file; with the default it is 0 and the report says funding was not modelled. A run with
+  `fundingHistory` and R trades gets a warning that its baselines do not use the history. The hold-only path does use the
+  history (above). Making the random-entry scan read the history is not done here.
+- **The holds are on daily points.** Their drawdown is of the daily equity, so an intraday fall that recovers within a day
+  is not seen, for the strategy and the holds alike. The R path's buy-and-hold rows use 1-minute closes instead.
+- **No random-entry baseline for a strategy without R.** A trend rule is compared with holding, not with random entries.
+  A random-entry null for a stopless strategy (random entry and exit times with the same holding periods) is not built.
 - **The risk fraction is not in the manifest.** The default is the engine's `riskPct` at the commit running the command;
   pass `--risk-fraction` when the run used another value.
 - **No sizing, no margin, no liquidation.** The random trades are per unit of size; like the broker, nothing is rejected
