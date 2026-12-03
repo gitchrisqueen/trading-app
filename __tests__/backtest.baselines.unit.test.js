@@ -19,6 +19,7 @@ const {normaliseConfig, runFromConfig} = require('../scripts/backtest/run');
 const {main, parseArgs} = require('../scripts/backtest/baselines');
 const B = require('../src/backtest/baselines');
 const {scenario, warmupSentinel, TIMEFRAMES, INSTRUMENT} = require('./fixtures/backtest-scenario');
+const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 
 const MINUTE = 60000;
 const T0 = Date.UTC(2024, 0, 10);
@@ -926,9 +927,10 @@ describe('a run folder', () => {
             instrument: INSTRUMENT, data: {manifest: manifestPath}, from: new Date(s.replayFrom).toISOString(),
             to: new Date(s.end).toISOString(), timeframes: TIMEFRAMES,
             broker: {fillRule: 'trade_through', slippageTicks: 2}, startingEquityBTC: 1,
-            // The scenario was built under the pre-T22 context rules (a sell bracket follows the exit)
+            // The scenario was built under the pre-T22 context rules (a sell bracket follows the exit), with its
+            // brackets on the zone lines (T23 ZONE_LINE_EXITS)
             contextRules: 'legacy',
-        }, extra));
+        }, ZONE_LINE_EXITS, extra));
     }
 
     async function makeRun(extra) {
