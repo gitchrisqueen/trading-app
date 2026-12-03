@@ -78,9 +78,11 @@ describe('the decision record', () => {
         const {dir: runDir, manifest} = await makeRun();
         const decisions = JSON.parse(fs.readFileSync(path.join(runDir, 'decisions.json'), 'utf8'));
         expect(manifest.summary.decisions).toBe(decisions.length);
+        // T19: the stop is the demand distal line 99.5 (the lowest wick), so the risk is 1.5 and the reward-to-risk
+        // is 6 / 1.5 = 4
         expect(decisions[0]).toMatchObject({
-            uid: 'S:100|E:101|T:107|1704853980|1704854460', direction: 'buy', zone: 'demand', role: 'LTF',
-            timeframe: 1, curve: 'EQUAL', trend: 'SIDEWAYS', rewardRisk: 6, oddsEnhancerScore: 8,
+            uid: 'S:99.5|E:101|T:107|1704853980|1704854460', direction: 'buy', zone: 'demand', role: 'LTF',
+            timeframe: 1, curve: 'EQUAL', trend: 'SIDEWAYS', rewardRisk: 4, oddsEnhancerScore: 8,
             oddsEnhancer: {freshness: 3, strength: 0, time: 2, profitZone: 3},
         });
         expect(decisions.map(d => d.direction)).toEqual(expect.arrayContaining(['buy', 'sell']));
@@ -127,7 +129,8 @@ describe('TradingLogic onDecision', () => {
         tl.determineTrades();
         tl.determineTrades();
         expect(seen).toHaveLength(1);
-        expect(seen[0]).toMatchObject({uid: 'S:91|E:92|T:120|1700000160|1700000460', direction: 'buy',
+        // T19: stop 88, the lowest wick of the demand base and its first leg-out candle
+        expect(seen[0]).toMatchObject({uid: 'S:88|E:92|T:120|1700000160|1700000460', direction: 'buy',
             zone: 'demand', role: 'LTF', curve: 'EQUAL', trend: 'UP', oddsEnhancerScore: 8,
             oddsEnhancer: {freshness: 3, strength: 0, time: 2, profitZone: 3}});
         expect(seen[0].time).toBe(tl.clock.now());
@@ -170,17 +173,19 @@ describe('report on a real run', () => {
         const out = generateReport(runDir, {seed: 3, bootstrapReps: 200});
         expect(out.trades).toHaveLength(1);
         const t = out.trades[0];
-        // Entry 101, stop 100, target 107, inverse. The size is 40 USD (sized from the stop by T18: 1% of 1 BTC with
-        // the stop slippage and taker fee in the risk, rounded down to the 10 USD step), so planned risk is
-        // 40 * (1/100 - 1/101) = 0.00396 BTC. For 10 USD it was 0.00099 BTC. Gross, risk and fees all scale with the
-        // size, so R = net / risk = 5.578 does not change: gross per USD (1/101 - 1/107) = 0.00055520 BTC, fees per
-        // USD 0.0000014851 + 0.0000014019
-        expect(t).toMatchObject({side: 'long', exit_reason: 'target', planned_entry: 101, planned_stop: 100,
+        // Entry 101, stop 99.5 (T19: the demand base's lowest wick), target 107, inverse. The size is 30 USD (sized
+        // from the stop by T18, see backtest.runner.unit.test.js), so planned risk is 30 * (1/99.5 - 1/101) =
+        // 0.0044778 BTC. Gross, risk and fees all scale with the size, so R = net / risk = 3.700: gross per USD
+        // (1/101 - 1/107) = 0.00055520 BTC, fees per USD 0.0000014851 + 0.0000014019, risk per USD 0.00014926.
+        // In price the risk is 1.5: the low 100.5 is -0.5 / 1.5 = -1/3 R and the high 107 is 6 / 1.5 = 4 R
+        expect(t).toMatchObject({side: 'long', exit_reason: 'target', planned_entry: 101, planned_stop: 99.5,
             planned_target: 107, zone: 'demand', oe_score: 8, curve: 'EQUAL', trend: 'SIDEWAYS',
-            settlement_currency: 'BTC', open_at_end: false, mae_r: -0.5, mfe_r: 6});
-        expect(t.risk_ccy).toBeCloseTo(40 * (1 / 100 - 1 / 101), 12);
+            settlement_currency: 'BTC', open_at_end: false});
+        expect(t.mae_r).toBeCloseTo(-1 / 3, 12);
+        expect(t.mfe_r).toBeCloseTo(4, 12);
+        expect(t.risk_ccy).toBeCloseTo(30 * (1 / 99.5 - 1 / 101), 12);
         expect(t.r_multiple).toBeCloseTo((10 * (1 / 101 - 1 / 107) - 0.00001485148514851485 -
-            0.000014018691588785045) / (10 * (1 / 100 - 1 / 101)), 8);
+            0.000014018691588785045) / (10 * (1 / 99.5 - 1 / 101)), 8);
         expect(out.unfilled).toHaveLength(1);                         // the queued sell, still resting at the end
 
         const csv = fs.readFileSync(path.join(runDir, 'tradelog.csv'), 'utf8').trimEnd().split('\n');
@@ -200,7 +205,7 @@ describe('report on a real run', () => {
             'Entries that never filled', 'Seed', 'Exits: target 1']) {
             expect(report.toLowerCase()).toContain(text.toLowerCase());
         }
-        expect(out.summary).toMatch(/1 trades?, expectancy 5\.578 R \(n = 1;/);
+        expect(out.summary).toMatch(/1 trades?, expectancy 3\.700 R \(n = 1;/); // T19: risk 1.5, see above
     });
 
     test('the same run and seed give byte-identical files', async () => {

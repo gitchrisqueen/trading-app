@@ -29,8 +29,12 @@ function keyOf(table, value) {
 }
 
 /** Run TradingLogic like init does; returns what it decided, or the error the LTF decision threw. */
-function runLogic(bars, price, minScore, rules) {
-    const {tl} = makeLogic({bars: bars, price: price, logic: rules === 'legacy' ? LEGACY_RULES : undefined});
+function runLogic(bars, price, minScore, rules, detection = 'spec') {
+    // Rule sets per run: contextRules (T22) and zoneDetection (T19). Either 'legacy' needs a backtest engine.
+    const legacy = rules === 'legacy' || detection === 'legacy';
+    const params = Object.assign(rules === 'legacy' ? {contextRules: 'legacy'} : {},
+        detection === 'legacy' ? {zoneDetection: 'legacy'} : {});
+    const {tl} = makeLogic({bars: bars, price: price, logic: legacy ? {backtest: true, params: params} : undefined});
     if (minScore !== undefined) {
         tl.minOddsEnhancerScore = minScore;
     }
@@ -55,10 +59,10 @@ function runLogic(bars, price, minScore, rules) {
     };
 }
 
-function runEngine(bars, price, minScore, rules) {
+function runEngine(bars, price, minScore, rules, detection = 'spec') {
     const params = Object.assign(minScore !== undefined ? {minOddsEnhancerScore: minScore} : {},
-        rules === 'legacy' ? {contextRules: 'legacy'} : {});
-    const engine = new StrategyEngine(params, {backtest: rules === 'legacy'});
+        rules === 'legacy' ? {contextRules: 'legacy'} : {}, detection === 'legacy' ? {zoneDetection: 'legacy'} : {});
+    const engine = new StrategyEngine(params, {backtest: rules === 'legacy' || detection === 'legacy'});
     const snapshot = {
         timeframes: {HTF: HTF, ITF: ITF, LTF: LTF},
         bars: {HTF: bars[HTF], ITF: bars[ITF], LTF: bars[LTF]},
@@ -95,7 +99,10 @@ for (const h of Object.keys(HTF_SERIES)) {
         for (const l of Object.keys(LTF_SERIES)) {
             for (const price of PRICES) {
                 for (const minScore of [undefined, 0]) {
-                    cases.push([h, i, l, price, minScore]);
+                    // T19: both zone detections, the spec one (default) and the legacy one kept for backtests
+                    for (const detection of ['spec', 'legacy']) {
+                        cases.push([h, i, l, price, minScore, detection]);
+                    }
                 }
             }
         }
@@ -103,10 +110,11 @@ for (const h of Object.keys(HTF_SERIES)) {
 }
 
 describe.each(['spec', 'legacy'])('StrategyEngine.evaluate matches TradingLogic (%s rules)', (rules) => {
-    test.each(cases)('HTF %s, ITF %s, LTF %s, price %p, min score %p', (h, i, l, price, minScore) => {
+    test.each(cases)('HTF %s, ITF %s, LTF %s, price %p, min score %p, %s zone detection',
+        (h, i, l, price, minScore, detection) => {
         const bars = {[HTF]: HTF_SERIES[h], [ITF]: ITF_SERIES[i], [LTF]: LTF_SERIES[l]};
-        const logic = runLogic(bars, price, minScore, rules);
-        const engine = runEngine(bars, price, minScore, rules);
+        const logic = runLogic(bars, price, minScore, rules, detection);
+        const engine = runEngine(bars, price, minScore, rules, detection);
         if (logic.error) {
             // TradingLogic throws from the LTF decision after the HTF and ITF are set; the engine throws too
             expect(engine).toEqual({error: logic.error});
@@ -116,16 +124,19 @@ describe.each(['spec', 'legacy'])('StrategyEngine.evaluate matches TradingLogic 
     });
 
     test('the cases include queued orders, rejected orders and an unknown trend', () => {
-        const results = cases.map(([h, i, l, price, minScore]) =>
-            runLogic({[HTF]: HTF_SERIES[h], [ITF]: ITF_SERIES[i], [LTF]: LTF_SERIES[l]}, price, minScore, rules));
-        expect(results.some((r) => r.queued.length > 0)).toBe(true);
-        expect(results.some((r) => !r.error && r.queued.length === 0)).toBe(true);
-        // 'legacy' throws on an unknown trend; 'spec' carries on with Wait and never throws
-        if (rules === 'legacy') {
-            expect(results.some((r) => r.error === 'Trend is not known')).toBe(true);
-        } else {
-            expect(results.some((r) => r.error)).toBe(false);
-            expect(results.some((r) => r.trend === 'UNKOWN')).toBe(true);
+        for (const detection of ['spec', 'legacy']) {
+            const results = cases.filter((c) => c[5] === detection).map(([h, i, l, price, minScore]) =>
+                runLogic({[HTF]: HTF_SERIES[h], [ITF]: ITF_SERIES[i], [LTF]: LTF_SERIES[l]}, price, minScore, rules,
+                    detection));
+            expect(results.some((r) => r.queued.length > 0)).toBe(true);
+            expect(results.some((r) => !r.error && r.queued.length === 0)).toBe(true);
+            // 'legacy' throws on an unknown trend; 'spec' carries on with Wait and never throws
+            if (rules === 'legacy') {
+                expect(results.some((r) => r.error === 'Trend is not known')).toBe(true);
+            } else {
+                expect(results.some((r) => r.error)).toBe(false);
+                expect(results.some((r) => r.trend === 'UNKOWN')).toBe(true);
+            }
         }
     });
 
@@ -141,6 +152,19 @@ describe.each(['spec', 'legacy'])('StrategyEngine.evaluate matches TradingLogic 
         const bases = engine.updateBases(StrategyEngine.toBarMap(later), previous, f.NOW, engine.params);
         expect([...bases.keys()]).toEqual([...tl.baseMap.get(LTF).keys()]);
         expect([...bases.values()]).toEqual([...tl.baseMap.get(LTF).values()]);
+    });
+
+    test('legacy detection: previous bases are merged, and an empty previous map starts at the first bar', () => {
+        const legacy = {zoneDetection: 'legacy'};
+        const later = f.DBR.concat(f.RBD.map((b, k) => f.bar(f.DBR.length + k, b.open, b.high, b.low, b.close)));
+        const {tl} = makeLogic({bars: {[LTF]: later}, price: 105, logic: {backtest: true, params: legacy}});
+        tl.updateBaseMap(LTF);
+        const engine = new StrategyEngine(legacy, {backtest: true});
+        const first = engine.updateBases(f.toBarMap(f.DBR), undefined, f.NOW, engine.params);
+        const merged = engine.updateBases(f.toBarMap(later), first, f.NOW, engine.params);
+        expect([...merged.entries()]).toEqual([...tl.baseMap.get(LTF).entries()]);
+        expect([...engine.updateBases(f.toBarMap(later), new Map(), f.NOW, engine.params).entries()])
+            .toEqual([...tl.baseMap.get(LTF).entries()]);
     });
 
     test('an empty previous base map starts at the first bar, as updateBaseMap does', () => {

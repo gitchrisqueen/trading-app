@@ -19,7 +19,7 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
-const {CONTEXT_RULES, createParams} = require('../../src/engine/params');
+const {CONTEXT_RULES, ZONE_DETECTIONS, createParams} = require('../../src/engine/params');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const trials = require('../../src/backtest/trials');
 
@@ -70,7 +70,7 @@ function normaliseConfig(raw) {
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'sizingMode', 'family', 'purpose'];
+        'contextRules', 'zoneDetection', 'sizingMode', 'family', 'purpose'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -90,6 +90,10 @@ function normaliseConfig(raw) {
     if (!CONTEXT_RULES.includes(contextRules)) {
         throw new Error(`Config contextRules must be one of ${CONTEXT_RULES.join(', ')}`);
     }
+    const zoneDetection = raw.zoneDetection === undefined ? 'spec' : raw.zoneDetection;
+    if (!ZONE_DETECTIONS.includes(zoneDetection)) {
+        throw new Error(`Config zoneDetection must be one of ${ZONE_DETECTIONS.join(', ')}`);
+    }
     const sizingMode = raw.sizingMode === undefined ? 'spec' : raw.sizingMode;
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
@@ -104,6 +108,7 @@ function normaliseConfig(raw) {
         broker: broker,
         startingEquityBTC: equity,
         contextRules: contextRules,
+        zoneDetection: zoneDetection,
         sizingMode: sizingMode,
     };
 }
@@ -164,9 +169,12 @@ function createRunDir(out, id) {
     return dir;
 }
 
-/** The engine parameters a run uses, fully resolved: the defaults with the config's mode switches on top. */
+/**
+ * The engine parameters the config sets (every `legacy` or `spec` mode switch). The replay passes exactly this to the
+ * engine, and the trial record writes it out over the defaults, so the record cannot miss a switch.
+ */
 function engineParams(config) {
-    return {contextRules: config.contextRules, sizingMode: config.sizingMode};
+    return {contextRules: config.contextRules, zoneDetection: config.zoneDetection, sizingMode: config.sizingMode};
 }
 
 /** The SimBroker settings a config resolves to, written out so the trial record does not rely on defaults. */
@@ -334,7 +342,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     const result = await runBacktest({
         connector: connector,
         timeframes: config.timeframes,
-        params: {contextRules: config.contextRules, sizingMode: config.sizingMode},
+        params: engineParams(config),
         replayTo: replayTo,
         onBar: ({index}) => {
             state.replayed = index;

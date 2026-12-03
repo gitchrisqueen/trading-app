@@ -166,6 +166,30 @@ module.exports = [
         expected: {zones: [demandZone]}
     },
     {
+        rule: 'zone.base.single_candle', name: 'one boring candle between a drop and a rally is a base',
+        kind: 'zones',
+        bars: {LTF: [
+            [110, 111, 100, 101], // 0 leg-in: body 9 > 0.5 x 11, exciting, falling
+            [101, 102, 91, 92],   // 1 leg-in: body 9 > 0.5 x 11, exciting, falling
+            [92, 94, 89, 91],     // 2 base: body 1 <= 0.5 x 5, boring
+            [91, 102, 90, 101]    // 3 leg-out: body 10 > 0.5 x 12, exciting, rising
+        ]},
+        price: 105,
+        // Spec section 4 and section 12 item 4: the base is boring candles with no minimum beyond one
+        // (research default; image31 draws bases of 2 to 9). One DBR, base row 2, demand
+        expected: {zones: [{type: 'demand', firstBar: 2, lastBar: 2}]}
+    },
+    {
+        rule: 'zone.legout.no_strength_floor', name: 'a small exciting leg-out still makes a zone', kind: 'zones',
+        bars: {LTF: DBR.slice(0, 4).concat([
+            [92, 92.6, 91.6, 92.6] // 4 leg-out: body 0.6 > 0.5 x 1 (range 92.6 - 91.6 = 1), exciting, rising
+        ])},
+        price: 95,
+        // Spec section 12 item 5: "explosive" has no threshold; the strength enhancer scores the leg-out. A
+        // leg-out of one barely exciting candle still makes the zone: DBR, base rows 2 to 3, demand
+        expected: {zones: [demandZone]}
+    },
+    {
         rule: 'zone.invalidation.wick_beyond_distal_is_valid',
         name: 'a wick beyond the distal line does not drop the zone',
         kind: 'zones',

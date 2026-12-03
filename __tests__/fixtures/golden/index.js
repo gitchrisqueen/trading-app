@@ -15,5 +15,6 @@ module.exports = [].concat(
     require('./matrix'),
     require('./enhancers'),
     require('./trades'),
-    require('./sizing')
+    require('./sizing'),
+    require('./atr')
 );

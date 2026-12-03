@@ -87,6 +87,9 @@ jest/
 # Temporary files or directories
 temp/
 
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
 # Downloaded historical market data (see docs/data.md)
 /data/
 

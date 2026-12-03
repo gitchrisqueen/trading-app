@@ -170,6 +170,16 @@ describe('a run and its trial', () => {
         expect(Object.keys(rec.data.files)).toEqual(['scenario.csv']);
     });
 
+    test('the engine gets exactly the parameters the record holds, every mode switch included', async () => {
+        const cfg = config({contextRules: 'legacy', zoneDetection: 'legacy', sizingMode: 'legacy'});
+        await run(cfg, {runId: 'sw'});
+        const given = runner.runBacktest.mock.calls[0][0].params;
+        expect(Object.keys(given).sort()).toEqual(['contextRules', 'sizingMode', 'zoneDetection']);
+        const rec = records()[0];
+        for (const key of Object.keys(given)) expect(rec.params[key]).toBe(given[key]);
+        expect(rec.params).toMatchObject({contextRules: 'legacy', zoneDetection: 'legacy', sizingMode: 'legacy'});
+    });
+
     test('the timeframe preset is named when the timeframes are a preset', async () => {
         await run(config({timeframes: 'daily'}), {runId: 'p'}).catch(() => {});
         expect(records()[0].timeframe_preset).toBe('daily');

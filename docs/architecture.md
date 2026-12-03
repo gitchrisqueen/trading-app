@@ -29,13 +29,13 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 |---|---|---|---|
 | `params.js` | Every number or switch the rules use, named, with the value the code used before T17 | overrides | a mutable copy of the defaults |
 | `candles.js` | Bar body and range, boring and exciting bars, base extremes, zone time, true range and ATR | a bar, a base or bars | numbers, booleans |
-| `zones.js` | Base discovery, zone type, proximal and distal lines, zone maps, latest and opposing zone | bars, bases, current price | bases, zone maps, zones |
+| `zones.js` | Zone detection (spec and legacy), zone type, proximal and distal lines, invalidation, the bar-eviction rule, zone maps, latest and opposing zone | bars, zones, current price, parameters | zones, zone maps, invalidated zones |
 | `freshness.js` | Touch count, fresh test | a zone, the bars after it | a count, a boolean |
 | `curve.js` | Nearest fresh supply and demand, curve placement, HTF reward and risk; the pre-T22 curve as `placeOnCurveLegacy` | HTF zone maps, HTF bars, price | `{placement, htfReward, htfRisk}` |
 | `trend.js` | Pivots, trend; the pre-T22 trend as `determineTrendLegacy` | ITF bars, parameters | `{trend, HL, HH, LL, LH}` |
 | `oddsenhancers.js` | Legs out, the four scores, their total | touch count, legs, zone length, HTF reward and risk | `{freshness, strength, time, profitZone}` |
 | `matrix.js` | The 18-cell decision table of image5 as data (`DECISION_TABLE`); the pre-T22 table as `lookupLegacy` | curve key, trend key | list of `{zone, timeframe}` cells; empty means Wait |
-| `tradeplan.js` | Entry, stop and target; bracket order object; uid and label; reward-to-risk | zones, price, odds enhancers, order types | bracket orders, numbers, strings |
+| `tradeplan.js` | Entry, stop and target; bracket order object (refused when the stop or target is on the wrong side of the entry); uid and label; reward-to-risk | zones, price, odds enhancers, order types | bracket orders, numbers, strings |
 | `sizing.js` | `positionSize` (size from the stop distance, tick form and inverse form, round down, leverage check), config checks, the instrument-spec view, and the legacy sizing kept for backtests | entry, stop, equity, instrument spec, parameters | `{size, reason, ...}`, numbers |
 | `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
 | `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, trail stops, broken-bracket clean-up | a Broker and its host (TradingLogic) | orders on the broker |
@@ -45,9 +45,12 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 1. **Bars in.** The data connector fills `tl.barMap` (per timeframe) through `getAPIBars` and the bar
    subscriptions. Each event runs through the serial event queue and the injected clock added by T10; both are
    unchanged.
-2. **Bases and zones.** `updateBaseMap` reads a window of bars (`StrategyEngine.getBarsMapped`) and
-   `zones.discoverBasesFromBars` finds the bases. `discoverZones` sorts them with `zones.classifyZones`, using
-   `freshness` for each base, into `tl.zoneMap`.
+2. **Bases and zones.** `updateBaseMap` reads a window of bars (`StrategyEngine.getBarsMapped`). Under
+   `zoneDetection: 'spec'` (the default since T19) `zones.updateZoneMap` finds each leg-in, base and leg-out,
+   fixes the zone's type and lines on it, and removes the zones a close has invalidated (they go to
+   `tl.getInvalidatedZones(timeframe)`, for the log only). Under `'legacy'` `zones.legacyDiscoverBasesFromBars`
+   finds every run of boring bars, as before T19. `discoverZones` sorts the zones with `zones.classifyZones`, using
+   `freshness` for each, into `tl.zoneMap`.
 3. **Curve and trend.** On the HTF, `curve.determine` sets `tl.curve`, `tl.htfReward` and `tl.htfRisk`. On the
    ITF, `trend.determine` sets `tl.trend`. Both follow `params.contextRules` (below). An unknown curve or trend
    is a named value (`UNKOWN`, the historical spelling), never an error.
@@ -121,13 +124,21 @@ Each task changes the defaults it owns in `params.js`. A changed default is a be
 
 ## Parameters
 
-Every value below is the value the code used before T17, except the sizing rows marked T18. Names are the keys of
-`tl.params` (and of `createParams()` in `src/engine/params.js`).
+Every value below is the value the code used before T17, except the sizing rows marked T18 and the
+zone-detection rows added by T19 (issue #64). Names are the keys of `tl.params` (and of `createParams()`
+in `src/engine/params.js`).
 
 | Parameter | Value | Used by |
 |---|---|---|
 | `excitingBodyFraction` | 0.5 | candles: a bar is exciting when its body is more than this share of its range |
-| `baseMinSize` | 2 | zones: fewest boring bars in a base |
+| `baseMinSize` | 2 | zones, legacy detection only: fewest boring bars in a base |
+| `zoneDetection` | `spec` | zones (T19): `spec` (spec sections 4, 4.3, 5.1) or `legacy` (the pre-T19 detection, kept for backtest A/B comparison; the constructor and `init` refuse it unless the engine was built with `{backtest: true}`, as the backtest runner does). The wrong-side bracket guard in `tradeplan.js` applies under both |
+| `allowContinuation` | false | zones (T19): also detect Rally-Base-Rally and Drop-Base-Drop. Research default, untested: no image shows them |
+| `minLegInCandles`, `minLegOutCandles` | 1, 1 | zones (T19): fewest exciting candles in each leg. Research default, untested (spec section 12 item 2) |
+| `distalSpan` | `base_plus_first_legout` | zones (T19): the candles the distal wick is taken from; `entire_structure` adds the last leg-in candle (image1, image11). The default is a research default, untested |
+| `proximalMode` | `base_body` | zones (T19): the highest base body (demand) or lowest base body (supply), image1. The only value |
+| `invalidateDepth` | 0.5 | zones (T19): a close more than this share of the zone height into the zone removes it, as does any close beyond the distal line. Research default, untested (spec section 5.1) |
+| `invalidatedZoneHistory` | 50 | zones (T19): removed zones kept per timeframe for the log. Not a strategy value |
 | `freshMaxTouches` | 1 | freshness: a zone is fresh at or below this touch count |
 | `curveDivisions` | 3 | curve: the supply-to-demand range is split into thirds |
 | `initialHtfReward`, `initialHtfRisk` | 1, 11 | curve: reward and risk before the first curve |
@@ -246,6 +257,22 @@ with `"legacy"`. To undo the change, `git revert <sha>` the T22 squash commit on
 there is no `-m` flag; find the sha with `git log --oneline -- src/engine/matrix.js`). Run
 configs and hashes made before T22 will not match new ones, because the normalised config gained a
 `contextRules` key. Nothing is deployed, so a revert needs no migration.
+
+**Rolling back T19.** `zoneDetection: 'legacy'` is for backtest comparison only: the constructors and `init`
+refuse it unless the engine was built with `{backtest: true}`, so it does not roll back a live engine. To undo the
+change, `git revert <sha>` the T19 squash commit on `master` (the repo squash-merges, so there is no `-m` flag;
+find the sha with `git log --oneline -- src/engine/zones.js`). The revert also removes the wrong-side bracket guard
+in `tradeplan.js`, which applies under both detections. Run configs and hashes made before T19 will not match new
+ones, because the normalised config gained a `zoneDetection` key. Nothing is deployed, so a revert needs no
+migration.
+
+**What to watch under the spec detection (T19).** Two log lines show what the zone rules did: `Zone invalidated on
+timeframe <tf>: ...` (debug log; a zone removed by a close beyond its distal line or past `invalidateDepth`) and
+`[TradingLogic.js] ERROR buy bracket refused: ...` or `sell bracket refused: ...` (always printed; the wrong-side
+guard refused a bracket). `tl.getInvalidatedZones(timeframe)` lists the last 50 removals per timeframe. Zero orders
+for a long stretch is not by itself a fault: when the HTF holds no fresh supply above price or no fresh demand
+below it, the curve is Unknown and the decision table says Wait (the two-week replay on the T19 pull request,
+2025-09-01 to 2025-09-15, placed no order for this reason).
 
 `new TradingLogic(connector, debug, {params: {...}})` overrides a default for one engine. Nothing in `src/app.js`
 passes it, so the live engine runs on the defaults above.

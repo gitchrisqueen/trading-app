@@ -2,7 +2,7 @@
  * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
  */
 
-// Candle helpers: bar body and range, boring and exciting bars, and the base extremes.
+// Candle helpers: bar body and range, boring and exciting bars, the base extremes, and the Average True Range.
 // Pure functions: the input is a bar `{time, open, high, low, close}` or a base (an array of bars).
 // Moved from `src/charthelper.js` (task T17) with the same results; `ChartHelper` now calls these.
 
