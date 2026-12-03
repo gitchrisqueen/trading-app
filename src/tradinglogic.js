@@ -15,6 +15,7 @@ const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
 const {createParams} = require('./engine/params');
 const TradeManager = require('./engine/trademanager');
+const StrategyEngine = require('./engine/strategyengine');
 
 /** The default clock: the wall clock. A backtest passes its own `{now()}` to replay history. */
 const WALL_CLOCK = Object.freeze({now: () => Date.now()});
@@ -804,13 +805,7 @@ class TradingLogic {
 
     getBarsMapped(timeframe, from = 0, to = this.clock.now()) {
         let now = this.clock.now();
-        from = Math.min(Math.max(from, this.getFirstBar(timeframe).time), now);
-        to = Math.min(Math.min(to, this.getLastBar(timeframe).time), now);
-
-        let bars = this.barMap.get(timeframe);
-        //this.log(`barMap(${timeframe}) has (${bars.size}) bars.`);
-
-        return new Map([...bars.entries()].sort().filter(([, v]) => (from <= v.time && v.time <= to)));
+        return StrategyEngine.getBarsMapped(this.barMap.get(timeframe), from, to, now);
     }
 
     async getAPIBars(timeframe, from = false, to = false) {
