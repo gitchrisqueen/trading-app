@@ -14,6 +14,7 @@ const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
 const {createParams} = require('./engine/params');
+const TradeManager = require('./engine/trademanager');
 
 /** The default clock: the wall clock. A backtest passes its own `{now()}` to replay history. */
 const WALL_CLOCK = Object.freeze({now: () => Date.now()});
@@ -135,23 +136,11 @@ class TradingLogic {
         // TODO: Keep stats and pick the lowest minOddsEnhancerScore with the highest win % (Max OEScore is 10)
 
         this.bracketOrder = this.getBracketOrderBlank();
-        this.orders = new Map();
-        this.ordersQueue = new Map();
 
-        // Bracket safety (one bracket per instrument):
-        // activeBracket is the bracket this process placed and still owns, or null.
-        // _bracketSeq changes whenever activeBracket is reserved or its entry placement completes,
-        // so a poll that started before the change never clears the lock.
-        // _arming holds the per-uid promise chain that places or resizes the protective legs.
-        this.activeBracket = null;
-        this._bracketSeq = 0;
-        this._arming = new Map();
-        this._armedAmounts = new Map();
-        // bracketReleaseGraceMs and finishedUidsLimit are accessors on this.params.
-        // Uids of brackets this process has finished. A late or replayed update for one of them is ignored.
-        this._finishedUids = new Set();
-        // False while the last open-orders fetch failed: the book is unknown, so no new bracket may open
-        this._ordersKnown = true;
+        // The order side: queue, bracket state machine, reconcile, trail stops (src/engine/trademanager.js).
+        // Its state (orders, ordersQueue, activeBracket, _bracketSeq, _arming, _armedAmounts, _finishedUids,
+        // _ordersKnown) is readable and writable here under the same names; see TradeManager.STATE_FIELDS below.
+        this.tradeManager = new TradeManager(dataConnector, this);
     }
 
     /**
@@ -665,16 +654,8 @@ class TradingLogic {
      * Call getOpenOrdersAsBracketOrdersMap() to map open orders placed on the market and mapped as brackets (Set, Entry, Target)
      * @returns {Promise<void>}
      */
-    async trackAllOpenOrders() {
-        let orders = await this.getOpenOrdersAsBracketOrdersMap();
-        this._ordersKnown = orders !== null;
-        this.orders = orders !== null ? orders : (this.orders || new Map());
-        this.log(`Total Open Bracket Orders: ${this.orders.size}`);
-        let totalOrders = 0;
-        for (const uid of this.orders.keys()) {
-            totalOrders += this.orders.get(uid).size;
-        }
-        this.log(`Total Open Orders: ${totalOrders}`);
+    trackAllOpenOrders() {
+        return this.tradeManager.trackAllOpenOrders();
     }
 
     /**
@@ -1181,140 +1162,24 @@ class TradingLogic {
     }
 
     queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli) {
-
-        //TODO: Make these go into and pull from a database
-
-        let uid = this.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
-
-        // see if order already queued
-        if (!this.ordersQueue.has(uid)) {
-            this.ordersQueue.set(uid, bracketOrder);
-        } else {
-            //this.log(`Bracket Order (${uid}) Already Queue'd`);
-        }
+        return this.tradeManager.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
     }
 
-    getQueuedOrders(){
-        return this.ordersQueue;
+    getQueuedOrders() {
+        return this.tradeManager.getQueuedOrders();
     }
 
-    async placeQueuedBracketOrders() {
-        //TODO: Make these pull from a database
-
-        this.log(`Queued Bracket Orders: ${this.ordersQueue.size}`);
-
-        for (let [uid, bracketOrder] of this.ordersQueue) {
-            // One bracket per instrument: wait until the current bracket is finished and the position is flat
-            if (!this.canOpenNewBracket()) {
-                this.log(`Bracket already active or position open. Queued orders wait.`);
-                break;
-            }
-            let currentPrice = this.getCurrentPrice(this.LTF);
-            let reward = this.getBOReward(bracketOrder);
-            let priceDelta = Math.abs(bracketOrder.entry.price - currentPrice);
-            let orderReady = false;
-
-            //TODO: Determine if the potential profit is not wiped out by the fees and if so remove the queued order
-
-            // If price is between stop and entry than change entry to "stop_market type" and place order
-            if (tlUtils.btw(currentPrice, bracketOrder.stop.price, bracketOrder.entry.price, false)) {
-                this.log(`Order ${bracketOrder.entry.orderType}| UID: ${uid} | Entry Changed to Stop Market Entry | Current Price: ${currentPrice}`);
-                if (bracketOrder.entry.orderType.includes("buy")) {
-                    bracketOrder.entry.orderType = this._DataConnector.getOrderTypes().buystopmarket;
-                } else {
-                    bracketOrder.entry.orderType = this._DataConnector.getOrderTypes().sellstopmarket;
-                }
-                orderReady = true;
-
-                // If price is between entry and less than 50% toward target place order
-            } else if (priceDelta <= (reward * (1 / 3))) {
-                this.log(`Order ${bracketOrder.entry.orderType}| UID: ${uid} | Entry Changed to Limit Entry | Current Price: ${currentPrice}`);
-                // Change to proper order type in case it was changed before
-                if (bracketOrder.entry.orderType.includes("buy")) {
-                    bracketOrder.entry.orderType = this._DataConnector.getOrderTypes().buylimit;
-                } else {
-                    bracketOrder.entry.orderType = this._DataConnector.getOrderTypes().selllimit;
-                }
-                orderReady = true;
-            }
-            if (orderReady) {
-                let placed = await this.placeBracketOrder(uid, bracketOrder);
-                if (placed) {
-                    this.log(`Order UID: ${uid} | Removed from Queue`);
-                    this.ordersQueue.delete(uid);
-                }
-            } else {
-                this.log(`Order UID: ${uid} | Not ready to be placed`);
-            }
-        }
+    placeQueuedBracketOrders() {
+        return this.tradeManager.placeQueuedBracketOrders();
     }
 
 
-    async placeBracketOrder(uid, bracketOrder) {
-        let risk = this.getBORisk(bracketOrder);
-        let rewardRisk = this.getBORRratio(bracketOrder);
-        let oeScore = this.getBracketOrderOddsEnhancerScore(bracketOrder);
-
-        // TODO: Determine if using a variable leveraged multiplier makes since of if causing more loss than gain.
-        bracketOrder.tradeSize = this.getTradeSize(this.getRiskInTicks(risk)) * this.getRiskMultiplier(oeScore, this.minLeverage, this.maxLeverage);//Using leveraged multiplier
-        //bracketOrder.tradeSize = this.getTradeSize(this.getRiskInTicks(risk)); // Not using leveraged multiplier
-
-        if (bracketOrder.tradeSize == 0 || !isFinite(bracketOrder.tradeSize)) {
-            this.log(`Will not place order with 0 or infinity +/- value. | Determined Trade Size: ${bracketOrder.tradeSize}`);
-            return false;
-        }
-
-        if (!this.canOpenNewBracket()) {
-            this.log(`Order UID: ${uid} | Not placed. Another bracket is active or a position is open.`);
-            return false;
-        }
-
-        this.log(`Placing Order. R:R (${rewardRisk})| OE: ${oeScore} | UID: ${uid} | Order Size: ${bracketOrder.tradeSize}`);
-
-        // Reserve the instrument for this bracket before the entry goes out
-        this._bracketSeq++;
-        this.activeBracket = {
-            uid: uid,
-            direction: bracketOrder.direction,
-            tradeSize: bracketOrder.tradeSize,
-            state: 'placing',
-            idleSince: null
-        };
-
-        // Only the entry is placed now. The stop and target are placed (reduce_only) after the entry fills.
-        try {
-            await this.getOrderPromise(bracketOrder.entry, uid, 'entry', bracketOrder.tradeSize);
-        } catch (e) {
-            this.log(`Order UID: ${uid} | Entry failed to place. | Error: `, e);
-            // The exchange may have accepted the entry despite the error. Cancel it so nothing is left behind.
-            await this.closeBracket(false, false, uid + '|entry');
-            if (!this._arming.has(uid) && !(this._armedAmounts.get(uid) > 0)) {
-                this.releaseBracket(uid);
-            }
-            return false;
-        }
-
-        if (this.activeBracket && this.activeBracket.uid === uid && this.activeBracket.state === 'placing') {
-            this.activeBracket.state = 'working';
-        }
-        this._bracketSeq++;
-        this.log(`Bracket Entry Placed. R:R (${rewardRisk})| OE: ${oeScore} | UID: ${uid}` +
-            ` | Order Size: ${bracketOrder.tradeSize}`);
-        return true;
+    placeBracketOrder(uid, bracketOrder) {
+        return this.tradeManager.placeBracketOrder(uid, bracketOrder);
     }
 
     getOrderPromise(order, uid, index, orderSizeUSD, reduceOnly = false) {
-        return new Promise(async (resolve, reject) => {
-            await this._DataConnector.placeOrder(this.getInstrumentByTimeFrame(this.LTF), order.orderType, orderSizeUSD,
-                order.price, uid + '|' + index, reduceOnly)
-                .then((result) => {
-                    resolve(`Order ${uid}|${index} | Promised Resolved | ${result}`);
-                })
-                .catch((error) => {
-                    this.log(error.message);
-                    reject('Order ' + uid + '|' + index + ' | Promised Rejected');
-                });
-        });
+        return this.tradeManager.getOrderPromise(order, uid, index, orderSizeUSD, reduceOnly);
     }
 
     /**
@@ -1322,8 +1187,7 @@ class TradingLogic {
      * @returns {number}
      */
     getPositionSize() {
-        let size = this.readPositionSize();
-        return size === null ? 0 : Math.abs(size);
+        return this.tradeManager.getPositionSize();
     }
 
     /**
@@ -1332,25 +1196,15 @@ class TradingLogic {
      * @returns {number|null}
      */
     readPositionSize() {
-        let position = this._DataConnector.getPosition();
-        if (!position || position['size'] === undefined || position['size'] === null || position['size'] === '') {
-            return null;
-        }
-        let size = parseFloat(position['size'] + '');
-        return isFinite(size) ? size : null;
+        return this.tradeManager.readPositionSize();
     }
 
     /**
      * Ask the connector for a fresh position, when it can (used after a market close)
      * @returns {Promise<void>}
      */
-    async refreshPosition() {
-        if (typeof this._DataConnector.getInitialPosition === 'function') {
-            await Promise.resolve(this._DataConnector.getInitialPosition(this.getInstrumentByTimeFrame(this.LTF)))
-                .catch((error) => {
-                    this.log(`Could not refresh position`, error);
-                });
-        }
+    refreshPosition() {
+        return this.tradeManager.refreshPosition();
     }
 
     /**
@@ -1358,13 +1212,7 @@ class TradingLogic {
      * @param message
      */
     alert(message) {
-        let instrument = '';
-        try {
-            instrument = this.getInstrumentByTimeFrame(this.LTF);
-        } catch (e) {
-            instrument = 'unknown';
-        }
-        console.error(`[TradingLogic.js] BRACKET ALERT | ${instrument} | ${message}`);
+        return this.tradeManager.alert(message);
     }
 
     /**
@@ -1373,23 +1221,11 @@ class TradingLogic {
      * @returns {boolean}
      */
     canOpenNewBracket() {
-        if (this.activeBracket) {
-            return false;
-        }
-        if (!this._ordersKnown || (this.orders && this.orders.size > 0)) {
-            return false;
-        }
-        // An unknown position counts as open
-        return this.readPositionSize() === 0;
+        return this.tradeManager.canOpenNewBracket();
     }
 
     releaseBracket(uid) {
-        if (this.activeBracket && this.activeBracket.uid === uid) {
-            this.log(`Bracket UID: ${uid} | Released`);
-            this.activeBracket = null;
-            this._bracketSeq++;
-        }
-        this._armedAmounts.delete(uid);
+        return this.tradeManager.releaseBracket(uid);
     }
 
     /**
@@ -1397,11 +1233,7 @@ class TradingLogic {
      * @param uid
      */
     markBracketFinished(uid) {
-        this._finishedUids.delete(uid);
-        this._finishedUids.add(uid);
-        while (this._finishedUids.size > this.finishedUidsLimit) {
-            this._finishedUids.delete(this._finishedUids.values().next().value);
-        }
+        return this.tradeManager.markBracketFinished(uid);
     }
 
     /**
@@ -1411,20 +1243,8 @@ class TradingLogic {
      * @param fn
      * @returns {Promise<*>}
      */
-    async serializeForUid(uid, fn) {
-        let previous = this._arming.get(uid) || Promise.resolve(true);
-        let next = previous
-            .then(() => fn())
-            .catch((error) => {
-                this.log(`Bracket UID: ${uid} | Error handling bracket update`, error);
-                return false;
-            });
-        this._arming.set(uid, next);
-        let result = await next;
-        if (this._arming.get(uid) === next) {
-            this._arming.delete(uid);
-        }
-        return result;
+    serializeForUid(uid, fn) {
+        return this.tradeManager.serializeForUid(uid, fn);
     }
 
     /**
@@ -1434,32 +1254,7 @@ class TradingLogic {
      * @returns {{stop: {price: number, orderType: string}, target: {price: number, orderType: string}}|false}
      */
     getProtectiveLegs(uid, entryDirection) {
-        let labelInfo;
-        try {
-            labelInfo = this.getBracketOrderLabelAsArray(uid + '|entry');
-        } catch (e) {
-            return false;
-        }
-        let stopPrice = parseFloat(labelInfo.stopPrice);
-        let targetPrice = parseFloat(labelInfo.targetPrice);
-        if (!isFinite(stopPrice) || !isFinite(targetPrice)) {
-            return false;
-        }
-        let orderTypes = this._DataConnector.getOrderTypes();
-        let direction = (entryDirection + '').toLowerCase();
-        if (direction.indexOf('buy') !== -1) {
-            return {
-                stop: {price: stopPrice, orderType: orderTypes.sellstopmarket},
-                target: {price: targetPrice, orderType: orderTypes.selllimit}
-            };
-        }
-        if (direction.indexOf('sell') !== -1) {
-            return {
-                stop: {price: stopPrice, orderType: orderTypes.buystopmarket},
-                target: {price: targetPrice, orderType: orderTypes.buylimit}
-            };
-        }
-        return false;
+        return this.tradeManager.getProtectiveLegs(uid, entryDirection);
     }
 
     /**
@@ -1470,89 +1265,12 @@ class TradingLogic {
      * @param filledAmount - cumulative filled amount of the entry
      * @returns {Promise<boolean>}
      */
-    async armProtectiveLegs(uid, entryDirection, filledAmount) {
-        return await this.serializeForUid(uid, () => this._armProtectiveLegs(uid, entryDirection, filledAmount));
+    armProtectiveLegs(uid, entryDirection, filledAmount) {
+        return this.tradeManager.armProtectiveLegs(uid, entryDirection, filledAmount);
     }
 
-    async _armProtectiveLegs(uid, entryDirection, filledAmount) {
-        if (this._finishedUids.has(uid)) {
-            // A late or replayed update for a bracket that is already finished (OCO, flatten, release)
-            this.log(`Bracket UID: ${uid} | Update for a finished bracket ignored`);
-            return true;
-        }
-        if (this.activeBracket && this.activeBracket.uid !== uid) {
-            // Never arm legs for another bracket's uid: they would act on the active bracket's position
-            this.alert(`Fill update for UID ${uid} ignored: bracket ${this.activeBracket.uid} is active`);
-            return false;
-        }
-        if (this.activeBracket && ['unprotected', 'cleanup'].includes(this.activeBracket.state)) {
-            // The bracket is being flattened or cleaned up; the poll retries
-            return false;
-        }
-        let armed = this._armedAmounts.get(uid) || 0;
-        if (!(filledAmount > armed)) {
-            return true;
-        }
-
-        if (!this.activeBracket) {
-            // A fill for a bracket we do not track (restart). Adopt it only when the position is open
-            // in the entry's direction; otherwise the orphan-position poll handles the position.
-            let size = this.readPositionSize();
-            let direction = (entryDirection + '').toLowerCase();
-            let matches = size !== null && ((size > 0 && direction.indexOf('buy') !== -1) ||
-                (size < 0 && direction.indexOf('sell') !== -1));
-            if (!matches) {
-                this.log(`Bracket UID: ${uid} | Fill for an untracked bracket not adopted (position: ${size})`);
-                return false;
-            }
-            this.activeBracket = {
-                uid: uid, direction: entryDirection, tradeSize: filledAmount, state: 'working', idleSince: null
-            };
-            this._bracketSeq++;
-        }
-        let direction = entryDirection || this.activeBracket.direction;
-        let legs = this.getProtectiveLegs(uid, direction);
-        if (!legs) {
-            this.alert(`UID ${uid} | Cannot build protective legs (direction: ${direction}, filled: ${filledAmount}).` +
-                ` Closing position.`);
-            await this.flattenBracket(uid);
-            return false;
-        }
-
-        if (armed > 0) {
-            // Resize: cancel the legs sized to the earlier fill, then place legs for the full filled amount
-            this.log(`Bracket UID: ${uid} | Resizing protective legs from ${armed} to ${filledAmount}`);
-            let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', false);
-            if (!cancelled) {
-                // The old legs may still rest: placing new ones would stack them. Close the position instead.
-                this.alert(`UID ${uid} | Could not cancel the old legs to resize from ${armed} to ${filledAmount}.` +
-                    ` Closing position.`);
-                await this.flattenBracket(uid);
-                return false;
-            }
-        } else {
-            this.log(`Bracket UID: ${uid} | Entry filled ${filledAmount}. Placing reduce_only stop and target.`);
-        }
-
-        let results = await Promise.allSettled([
-            this.getOrderPromise(legs.stop, uid, 'stop', filledAmount, true),
-            this.getOrderPromise(legs.target, uid, 'target', filledAmount, true)
-        ]);
-
-        if (results.some((r) => r.status === 'rejected')) {
-            this.alert(`UID ${uid} | Protective leg failed to place (filled: ${filledAmount}).` +
-                ` Cancelling bracket and closing position.`);
-            await this.flattenBracket(uid);
-            return false;
-        }
-
-        this._armedAmounts.set(uid, filledAmount);
-        this._bracketSeq++;
-        if (this.activeBracket && this.activeBracket.uid === uid) {
-            this.activeBracket.state = 'armed';
-            this.activeBracket.idleSince = null;
-        }
-        return true;
+    _armProtectiveLegs(uid, entryDirection, filledAmount) {
+        return this.tradeManager._armProtectiveLegs(uid, entryDirection, filledAmount);
     }
 
     /**
@@ -1564,32 +1282,8 @@ class TradingLogic {
      * @param uid
      * @returns {Promise<boolean>} true when the position is flat and the bracket released
      */
-    async flattenBracket(uid) {
-        this.markBracketFinished(uid);
-        let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry');
-        let closed = false;
-        try {
-            closed = await this._DataConnector.closeOpenPosition(this.getInstrumentByTimeFrame(this.LTF));
-        } catch (error) {
-            this.log(`Bracket UID: ${uid} | Close position threw`, error);
-            closed = false;
-        }
-        await this.refreshPosition();
-        let size = this.readPositionSize();
-        if (cancelled && closed !== false && size === 0) {
-            this._armedAmounts.delete(uid);
-            this.releaseBracket(uid);
-            return true;
-        }
-        this.alert(`UID ${uid} | POSITION UNPROTECTED: market close ${closed === false ? 'failed' : 'sent'},` +
-            ` position size ${size}, order cancels ${cancelled ? 'ok' : 'failed'}. Retrying on the next poll.`);
-        if (!this.activeBracket || this.activeBracket.uid === uid) {
-            this.activeBracket = Object.assign({}, this.activeBracket || {uid: uid, direction: '', tradeSize: 0}, {
-                state: 'unprotected', idleSince: null
-            });
-            this._bracketSeq++;
-        }
-        return false;
+    flattenBracket(uid) {
+        return this.tradeManager.flattenBracket(uid);
     }
 
     /**
@@ -1599,27 +1293,8 @@ class TradingLogic {
      * @param ab - the active bracket
      * @returns {Promise<void>}
      */
-    async retryUnprotected(ab) {
-        let size = this.readPositionSize();
-        if (size === null) {
-            await this.refreshPosition();
-            size = this.readPositionSize();
-        }
-        if (size === null) {
-            this.alert(`UID ${ab.uid} | ${ab.state}: position unknown. Holding the instrument.`);
-            return;
-        }
-        if (size !== 0) {
-            await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
-            return;
-        }
-        let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', ab.uid + '|entry');
-        if (!cancelled) {
-            this.alert(`UID ${ab.uid} | ${ab.state}: order cancels failed again. Holding the instrument.`);
-            return;
-        }
-        this._armedAmounts.delete(ab.uid);
-        this.releaseBracket(ab.uid);
+    retryUnprotected(ab) {
+        return this.tradeManager.retryUnprotected(ab);
     }
 
     /**
@@ -1629,17 +1304,7 @@ class TradingLogic {
      * @param cancelled - result of the closeBracket call
      */
     releaseOrHold(uid, cancelled) {
-        if (cancelled) {
-            this.releaseBracket(uid);
-            return;
-        }
-        this.alert(`UID ${uid} | Bracket finished but its order cancels failed. Holding the instrument and retrying.`);
-        if (!this.activeBracket || this.activeBracket.uid === uid) {
-            this.activeBracket = Object.assign({}, this.activeBracket || {uid: uid, direction: '', tradeSize: 0}, {
-                state: 'cleanup', idleSince: null
-            });
-            this._bracketSeq++;
-        }
+        return this.tradeManager.releaseOrHold(uid, cancelled);
     }
 
     /**
@@ -1647,13 +1312,8 @@ class TradingLogic {
      * @param uid
      * @returns {Promise<void>}
      */
-    async flattenIfNotArmed(uid) {
-        let ab = this.activeBracket;
-        if (ab && ab.uid === uid && !['armed', 'unprotected', 'cleanup'].includes(ab.state) &&
-            !(this._armedAmounts.get(uid) > 0)) {
-            this.alert(`UID ${uid} | Legs were not armed for an open position. Closing position.`);
-            await this.serializeForUid(uid, () => this.flattenBracket(uid));
-        }
+    flattenIfNotArmed(uid) {
+        return this.tradeManager.flattenIfNotArmed(uid);
     }
 
     /**
@@ -1663,53 +1323,8 @@ class TradingLogic {
      * @param bracketOrderMap
      * @returns {Promise<void>}
      */
-    async reconcileOrphanPosition(bracketOrderMap) {
-        if (this.activeBracket || this._arming.size > 0) {
-            return;
-        }
-        let size = this.readPositionSize();
-        if (size === null || size === 0) {
-            return;
-        }
-        let positionDirection = size > 0 ? 'buy' : 'sell';
-        let uids = [...bracketOrderMap.keys()];
-        let entryUids = uids.filter((uid) => bracketOrderMap.get(uid).has('entry') &&
-            (bracketOrderMap.get(uid).get('entry').direction + '').toLowerCase() === positionDirection);
-        let armedUids = uids.filter((uid) => bracketOrderMap.get(uid).has('stop') &&
-            bracketOrderMap.get(uid).has('target'));
-
-        if (uids.length === 1 && armedUids.length === 1) {
-            // Legs are resting for the position: adopt the bracket as armed
-            let uid = armedUids[0];
-            this.alert(`Position ${size} adopted by bracket ${uid} (stop and target resting)`);
-            this.activeBracket = {
-                uid: uid, direction: positionDirection, tradeSize: Math.abs(size), state: 'armed', idleSince: null
-            };
-            this._armedAmounts.set(uid, Math.abs(size));
-            this._bracketSeq++;
-            return;
-        }
-        if (uids.length === 1 && entryUids.length === 1 && !this._finishedUids.has(entryUids[0])) {
-            // Its entry fill update was missed: adopt the bracket and protect the position from its label
-            let uid = entryUids[0];
-            this.alert(`Position ${size} adopted by bracket ${uid} (open entry, no legs). Arming legs.`);
-            this.activeBracket = {
-                uid: uid, direction: positionDirection, tradeSize: Math.abs(size), state: 'working', idleSince: null
-            };
-            this._bracketSeq++;
-            await this.armProtectiveLegs(uid, positionDirection, Math.abs(size));
-            await this.flattenIfNotArmed(uid);
-            return;
-        }
-
-        // No single bracket owns it: close it at market
-        let uid = uids.length === 1 ? uids[0] : 'orphan-' + this.clock.now();
-        this.alert(`Position ${size} with no owning bracket (open bracket uids: ${uids.length}). Closing at market.`);
-        this.activeBracket = {
-            uid: uid, direction: positionDirection, tradeSize: Math.abs(size), state: 'unprotected', idleSince: null
-        };
-        this._bracketSeq++;
-        await this.serializeForUid(uid, () => this.flattenBracket(uid));
+    reconcileOrphanPosition(bracketOrderMap) {
+        return this.tradeManager.reconcileOrphanPosition(bracketOrderMap);
     }
 
     /**
@@ -1718,51 +1333,8 @@ class TradingLogic {
      * @param order
      * @returns {Promise<void>}
      */
-    async handleBracketOrderUpdate(order) {
-        if (!order || typeof order['label'] !== 'string') {
-            return;
-        }
-        let labelArray = order['label'].split('|');
-        let orderType = labelArray.pop();
-        let uid = labelArray.join('|');
-        if (!['entry', 'stop', 'target'].includes(orderType)) {
-            return;
-        }
-        let orderState = order['order_state'] + '';
-        let filledAmount = parseFloat(order['filled_amount'] + '');
-        filledAmount = isFinite(filledAmount) ? filledAmount : 0;
-
-        if (this._finishedUids.has(uid)) {
-            this.log(`Bracket UID: ${uid} | ${orderType} ${orderState} update for a finished bracket ignored`);
-            return;
-        }
-
-        if (orderType === 'entry') {
-            if (filledAmount > 0) {
-                await this.armProtectiveLegs(uid, order['direction'], filledAmount);
-            } else if (['cancelled', 'rejected'].includes(orderState)) {
-                // Entry gone without a fill: no protective legs exist, so the instrument is free again
-                await this.serializeForUid(uid, async () => {
-                    if (this.activeBracket && this.activeBracket.uid === uid && !(this._armedAmounts.get(uid) > 0) &&
-                        this.activeBracket.state !== 'unprotected') {
-                        this.log(`Bracket UID: ${uid} | Entry ${orderState} without fill`);
-                        this.markBracketFinished(uid);
-                        this.releaseBracket(uid);
-                    }
-                });
-            }
-        } else if (orderState === 'filled') {
-            // OCO: one protective leg filled. Cancel the other leg and any unfilled entry remainder.
-            // Runs after any resize in progress; the filled leg's label is cancelled too, in case a resize
-            // re-placed it.
-            await this.serializeForUid(uid, async () => {
-                let otherLeg = (orderType === 'stop') ? 'target' : 'stop';
-                this.log(`Bracket UID: ${uid} | ${orderType} filled. Cancelling ${otherLeg} and entry remainder.`);
-                this.markBracketFinished(uid);
-                let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry');
-                this.releaseOrHold(uid, cancelled);
-            });
-        }
+    handleBracketOrderUpdate(order) {
+        return this.tradeManager.handleBracketOrderUpdate(order);
     }
 
     /**
@@ -1770,92 +1342,8 @@ class TradingLogic {
      * @param bracketOrderMap
      * @returns {Promise<void>}
      */
-    async reconcileActiveBracket(bracketOrderMap, seqAtFetch = this._bracketSeq) {
-        let ab = this.activeBracket;
-        if (!ab) {
-            await this.reconcileOrphanPosition(bracketOrderMap);
-            return;
-        }
-        if (ab.state === 'placing' || this._arming.has(ab.uid)) {
-            return;
-        }
-        if (ab.state === 'unprotected' || ab.state === 'cleanup') {
-            await this.retryUnprotected(ab);
-            return;
-        }
-        if (seqAtFetch !== this._bracketSeq) {
-            // The bracket changed after the open orders were fetched. The snapshot is stale; wait for the next poll.
-            return;
-        }
-        if (this.readPositionSize() === null) {
-            // Position unknown: never cancel legs or free the instrument on a guess
-            return;
-        }
-        let open = bracketOrderMap.get(ab.uid);
-        let hasEntry = !!(open && open.has('entry'));
-        let hasLegs = !!(open && (open.has('stop') || open.has('target')));
-        let positionSize = this.getPositionSize();
-        let armed = this._armedAmounts.get(ab.uid) || 0;
-
-        if (hasEntry || (hasLegs && positionSize !== 0)) {
-            ab.idleSince = null;
-            // A fill update can be missed while the entry still rests (a websocket gap). If the position in the
-            // bracket's direction is larger than the protected amount, arm or resize the legs to the position now.
-            let signed = this.readPositionSize();
-            let direction = (ab.direction + '').toLowerCase();
-            let sameDirection = (signed > 0 && direction.indexOf('buy') !== -1) ||
-                (signed < 0 && direction.indexOf('sell') !== -1);
-            if (sameDirection && positionSize > armed) {
-                this.alert(`UID ${ab.uid} | Position ${positionSize} exceeds protected amount ${armed}` +
-                    ` with no fill update. Arming legs from the position.`);
-                if (this._finishedUids.has(ab.uid)) {
-                    await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
-                    return;
-                }
-                await this.armProtectiveLegs(ab.uid, ab.direction, positionSize);
-                await this.flattenIfNotArmed(ab.uid);
-            }
-            return;
-        }
-
-        if (!hasLegs && positionSize !== 0 && ab.direction) {
-            // Entry filled but its update was missed, or the legs disappeared: protect the position now
-            this.log(`Bracket UID: ${ab.uid} | Entry gone and position open without legs. Arming from position size.`);
-            if (armed > 0) {
-                let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false);
-                if (!cancelled) {
-                    // Old legs may still rest: do not stack new ones on top
-                    this.alert(`UID ${ab.uid} | Could not cancel missing legs before re-arming. Closing position.`);
-                    await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
-                    return;
-                }
-                this._armedAmounts.delete(ab.uid);
-            }
-            if (this._finishedUids.has(ab.uid)) {
-                await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
-                return;
-            }
-            await this.armProtectiveLegs(ab.uid, ab.direction, positionSize);
-            await this.flattenIfNotArmed(ab.uid);
-            return;
-        }
-
-        if (positionSize === 0) {
-            // Flat and no entry: the bracket is finished (entry missed or cancelled, or a leg closed the trade).
-            // Wait for the grace period so a late fill or position update can still arrive.
-            if (!ab.idleSince) {
-                ab.idleSince = this.clock.now();
-            }
-            let graceOver = this.clock.now() - ab.idleSince >= this.bracketReleaseGraceMs;
-            if (graceOver && this.activeBracket === ab) {
-                let cancelled = true;
-                if (hasLegs) {
-                    cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false);
-                }
-                this.markBracketFinished(ab.uid);
-                this.releaseOrHold(ab.uid, cancelled);
-            }
-        }
+    reconcileActiveBracket(bracketOrderMap, seqAtFetch = this._bracketSeq) {
+        return this.tradeManager.reconcileActiveBracket(bracketOrderMap, seqAtFetch);
     }
 
     getMaxAccountRiskUSD(percent = this.params.maxAccountRiskPercent) {
@@ -1876,266 +1364,32 @@ class TradingLogic {
         return tradePlan.getBracketOrderLabelAsArray(orderLabel);
     }
 
-    async getOpenOrdersAsBracketOrdersMap() {
-        // Rebuild bracket orders
-        return await this._DataConnector.getOpenOrders(this.getInstrumentByTimeFrame(this.LTF))
-            .then(openData => {
-                if (!openData || !Array.isArray(openData['result'])) {
-                    // A failed fetch is not an empty book
-                    return null;
-                }
-                let bracketOrderMap = new Map();
-                let openOrders = openData['result'];
-                for (let order of openOrders) {
-                    let orderLabel = order['label'];
-                    let orderLabelArray = orderLabel.split('|');
-                    let orderType = orderLabelArray.pop();
-                    let uid = orderLabelArray.join('|');
-                    if (!bracketOrderMap.has(uid)) {
-                        bracketOrderMap.set(uid, new Map());
-                    }
-                    let orderDetails = {
-                        'price': order['price'],
-                        'direction': order['direction'],
-                        'stop_price': order['stop_price'],
-                        'order_id': order['order_id'],
-                        'amount': order['amount'],
-                        'label': orderLabel
-                    };
-                    bracketOrderMap.get(uid).set(orderType, orderDetails);
-                }
-
-                return bracketOrderMap;
-            })
-            .catch((error) => {
-                this.log(`Error Getting Open Orders As BracketOrderMap:`, error);
-                return null;
-            });
-
+    getOpenOrdersAsBracketOrdersMap() {
+        return this.tradeManager.getOpenOrdersAsBracketOrdersMap();
     }
 
-    async handleOpenOrders() {
-        let bracketSeq = this._bracketSeq;
-        let orders = await this.getOpenOrdersAsBracketOrdersMap();
-        if (orders === null) {
-            // The open-orders fetch failed. Do not treat it as an empty book: skip this poll entirely.
-            this._ordersKnown = false;
-            this.log(`Open orders unknown (fetch failed). Skipping this poll.`);
-            return;
-        }
-        this._ordersKnown = true;
-        this.orders = orders;
-        if (this.readPositionSize() === null) {
-            await this.refreshPosition();
-        }
-
-        await this.reconcileActiveBracket(this.orders, bracketSeq)
-            .catch((error) => {
-                this.log(`Error Reconciling Active Bracket While Handling Open Orders`, error);
-            });
-
-        if (this.orders.size == 0 && (this.activeBracket || this._arming.size > 0)) {
-            // A bracket is being placed, armed or released. Do not close its position here.
-            this.log(`No Open Orders. Bracket in progress.`);
-        } else if (this.orders.size == 0) {
-            // A position with no orders and no bracket is closed by reconcileOrphanPosition above,
-            // whatever its profit or loss: it is never left open waiting for a positive profit.
-            this.log(`No Open Orders. Position size: ${this.readPositionSize()}`);
-        } else {
-            this.log(`Handling Open Bracket Orders = ${this.orders.size}`);
-            await this.removeBrokenBracketOrders(this.orders)
-                .catch((error) => {
-                    this.log(`Error Removing Broken Bracket Orders While Handling Open Orders`, error);
-                });
-
-            await this.handleMissedEntries(this.orders)
-                .catch((error) => {
-                    this.log(`Error Handling Missed Entries While Handling Open Orders`, error);
-                });
-            await this.updateTrailStops(this.orders)
-                .catch((error) => {
-                    this.log(`Error Updating Trail Stops While Handling Open Orders`, error);
-                });
-            this.log(`Finished Handling Open Bracket Orders`);
-        }
-
+    handleOpenOrders() {
+        return this.tradeManager.handleOpenOrders();
     }
 
-    async handleMissedEntries(bracketOrderMap) {
-        this.log(`Handling Missed Entries`);
-        let currentPrice = this.getCurrentPrice(this.LTF);
-        for (const uid of bracketOrderMap.keys()) {
-            let currentBracketOrder = bracketOrderMap.get(uid);
-            let stopLabel = (currentBracketOrder.has('stop')) ? uid + '|stop' : false;
-            let targetLabel = currentBracketOrder.has('target') ? uid + '|target' : false;
-            let entryLabel = currentBracketOrder.has('entry') ? uid + '|entry' : false;
-
-            // Dealing with any bracket whose entry is still open. Stop and target exist only for the filled part.
-            if (currentBracketOrder.has('entry')) {
-                let labelInfo = this.getBracketOrderLabelAsArray(uid + '|entry');
-                let entryPrice = parseFloat(labelInfo.entryPrice);
-                //let stopPrice = currentBracketOrder.get('stop')['stop_price'];
-                let targetPrice = parseFloat(labelInfo.targetPrice);
-                if (!isFinite(entryPrice) || !isFinite(targetPrice)) {
-                    continue;
-                }
-
-                //let risk = Math.abs(entryPrice - stopPrice);
-                let reward = Math.abs(entryPrice - targetPrice);
-                //let rr = Math.floor(reward / risk);
-                let priceDelta = Math.abs(entryPrice - currentPrice);
-
-                // Remove bracket order where the reward to risk has now fallen do to moving the trail stops
-                // OR
-                // Remove bracket orders where the price is closer to the target than the entry
-                //if (rr < this.minRewardRiskRatio || priceDelta > (reward / 2)) {
-                if (priceDelta > (reward * (2 / 3))) { // Price is 75% the way to the reward
-                    this.log(`Price has moved (2/3 toward) too close to the target without hitting the entry. Cancelling the bracket orders.`);
-                    // Should be able to cancel the entry and all other get canceled on update from the system
-                    //await this._DataConnector.cancelByLabel(entryLabel);
-                    // Cancel only the entry. Stop and target exist only for a partial fill and must keep protecting it.
-                    await this.closeBracket(false, false, entryLabel);
-                }
-            }
-        }
-        this.log(`Finished Handling Missed Entries`);
+    handleMissedEntries(bracketOrderMap) {
+        return this.tradeManager.handleMissedEntries(bracketOrderMap);
     }
 
-    async removeBrokenBracketOrders(bracketOrderMap) {
-        this.log(`Removing Broken Bracket Orders`);
-        // Broken Criteria:
-        // -- A Stop with out a target
-        // -- A Target without a stop
-        // An entry on its own is not broken: stop and target are placed only after the entry fills.
-        // An entry with exactly one leg is caught by the stop/target rule above.
-
-        for (const uid of bracketOrderMap.keys()) {
-            if (this._arming.has(uid)) {
-                // Legs are being placed or resized right now
-                continue;
-            }
-            let currentBracketOrder = bracketOrderMap.get(uid);
-            if (tlUtils.myXOR(currentBracketOrder.has('stop'), currentBracketOrder.has('target'))) {
-                // Remove lingering trail stops that have no targets and no entries
-                this.log(`Found Broken Bracket Order: Removing it Now!`);
-                let stopLabel = (currentBracketOrder.has('stop')) ? uid + '|stop' : false;
-                let targetLabel = currentBracketOrder.has('target') ? uid + '|target' : false;
-                let entryLabel = currentBracketOrder.has('entry') ? uid + '|entry' : false;
-                await this.closeBracket(stopLabel, targetLabel, entryLabel);
-            }
-        }
-        this.log(`Finished Removing Broken Bracket Orders`);
+    removeBrokenBracketOrders(bracketOrderMap) {
+        return this.tradeManager.removeBrokenBracketOrders(bracketOrderMap);
     }
 
-    async closeBracket(stop = false, target = false, entry = false) {
-        let promises = [];
-        let bracketOrdersClosing = [];
-        if (stop) {
-            promises.push(this.getClosePromise(stop));
-            bracketOrdersClosing.push(stop);
-        }
-        if (target) {
-            promises.push(this.getClosePromise(target));
-            bracketOrdersClosing.push(target);
-        }
-        if (entry) {
-            promises.push(this.getClosePromise(entry));
-            bracketOrdersClosing.push(entry);
-        }
-
-        let allClosed = true;
-        await Promise.allSettled(promises)
-            .then((results) => {
-                results.forEach((result) => this.log(result.status));
-                allClosed = results.every((result) => result.status === 'fulfilled');
-            })
-            .then(() => {
-                this.log(`Brackets Orders Closed: ${JSON.stringify(bracketOrdersClosing)}`);
-            })
-            .catch(async (e) => {
-                allClosed = false;
-                this.log(`Error Closing Bracket Order. | Error: ${e.message}`)
-            });
-        return allClosed;
+    closeBracket(stop = false, target = false, entry = false) {
+        return this.tradeManager.closeBracket(stop, target, entry);
     }
 
     getClosePromise(label) {
-        return new Promise(async (resolve, reject) => {
-            await this._DataConnector.cancelByLabel(label)
-                .then((result) => {
-                    if (result === false) {
-                        // The connector reports a failed cancel as false instead of rejecting
-                        reject(new Error(`Couldn't close ${label}`));
-                        return;
-                    }
-                    resolve(`Closing Order ${label} | Result: ${JSON.stringify(result)}`);
-                })
-                .catch((error) => {
-                    reject(new Error(`Couldn't close ${label} | Error: ${error.message}`));
-                });
-        });
+        return this.tradeManager.getClosePromise(label);
     }
 
-    async updateTrailStops(bracketOrderMap) {
-        this.log(`Updating Trail Stops`);
-        let currentPrice = this.getCurrentPrice(this.LTF);
-
-        // Get all Stop Market Orders where the entry is filled
-        for (const uid of bracketOrderMap.keys()) {
-            let currentBracketOrder = bracketOrderMap.get(uid);
-
-            // If we have a stop and target but no entry then we want to update trail stops accordingly
-            if (currentBracketOrder.has('stop') && currentBracketOrder.has('target') && !currentBracketOrder.has('entry')) {
-
-                // Get the risk delta from the order label
-                let entryOrderLabelArray = this.getBracketOrderLabelAsArray(uid + '|entry');
-                let riskDelta = Math.abs(entryOrderLabelArray.entryPrice - entryOrderLabelArray.stopPrice);
-                let entryPrice = entryOrderLabelArray.entryPrice;
-
-
-                let stopOrder = currentBracketOrder.get('stop');
-                let direction = stopOrder['direction'];
-                let stopPrice = stopOrder['stop_price'];
-                let orderId = stopOrder['order_id'];
-                let tradeSize = stopOrder['amount'];
-                let zoneProperties;
-
-                if (direction.indexOf('sell') !== -1) {
-                    // If sell stop market move the stop price up to the next 1:1 reward point or fresh demand distal line. Whichever is higher
-                    let nextStop = Math.max(stopPrice, entryPrice) + riskDelta;
-
-                    // get freshest demand and move stop price to the distal line (has to be greater than the time entry for the stop
-                    let freshDemand = this.getFreshDemandTimeFrame(this.LTF);
-                    if (freshDemand) {
-                        zoneProperties = zones.getZoneProperties(freshDemand, this.getCurrentPrice(this.LTF));
-                        nextStop = Math.max(nextStop, zoneProperties['distal']);
-                    }
-
-                    if (currentPrice >= nextStop) {
-                        this.log(`^^^ Updating Sell Stop Market Order to ${nextStop} ^^^`);
-                        await this._DataConnector.editStopOrder(orderId, tradeSize, nextStop);
-                    }
-
-
-                } else {
-                    // If buy stop market move the stop price down to the next 1:1 reward point or fresh demand distal line. Whichever is lower
-                    let nextStop = Math.min(stopPrice, entryPrice) - riskDelta;
-
-                    //get freshest supply and move stop price to the distal line (has to be greater than the time entry for the stop
-                    let freshSupply = this.getFreshSupplyTimeFrame(this.LTF);
-                    if (freshSupply) {
-                        zoneProperties = zones.getZoneProperties(freshSupply, this.getCurrentPrice(this.LTF));
-                        nextStop = Math.min(nextStop, zoneProperties['distal']);
-                    }
-
-                    if (currentPrice <= nextStop) {
-                        this.log(`VVV Updating Buy Stop Market Order to ${nextStop} VVV`);
-                        await this._DataConnector.editStopOrder(orderId, tradeSize, nextStop);
-                    }
-                }
-            }
-        }
-        this.log(`Finished Updating Trail Stops`);
+    updateTrailStops(bracketOrderMap) {
+        return this.tradeManager.updateTrailStops(bracketOrderMap);
     }
 
     getBORisk(bo) {
@@ -2330,5 +1584,20 @@ for (const name of PARAM_FIELDS) {
     });
 }
 TradingLogic.PARAM_FIELDS = PARAM_FIELDS;
+
+// Order-side state now lives on the TradeManager. TradingLogic exposes it under the old names, reading and writing
+// the TradeManager's fields, so there is one copy of each.
+for (const name of TradeManager.STATE_FIELDS) {
+    Object.defineProperty(TradingLogic.prototype, name, {
+        get() {
+            return this.tradeManager[name];
+        },
+        set(value) {
+            this.tradeManager[name] = value;
+        },
+        enumerable: true,
+        configurable: true
+    });
+}
 
 module.exports = TradingLogic;
