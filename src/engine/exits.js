@@ -432,6 +432,26 @@ function isMissedEntry(direction, entry, target, price, p) {
     return towardTarget > reward * p.missedEntryFraction + EPS;
 }
 
+// A buy limit is passed when price falls to it, a sell limit when price rises to it
+const LIMIT_SIDE = Object.freeze({buy: 1, sell: -1});
+
+/**
+ * Has a queued limit entry been missed before it was sent (issue #179, spec section 10)? The limit goes "before price
+ * reaches the proximal line", so once price is at the entry or past it toward the stop (inside the zone, on the stop
+ * or beyond it) a limit entry is missed. Exactly on the entry counts as reached (a line touched exactly is a visit,
+ * spec section 5). The entry is the proximal line when `entryOffsetTicks` is 0. A price that is not a positive finite
+ * number is unknown, and so is a direction other than 'buy' or 'sell': nothing is decided, false.
+ * @param {'buy'|'sell'} direction
+ * @param {number} entry
+ * @param {number} price
+ * @returns {boolean}
+ */
+function isLimitEntryMissed(direction, entry, price) {
+    // How far price is past the entry toward the stop: 0 or more is missed. An unknown direction gives NaN: false
+    const pastEntry = (entry - price) * LIMIT_SIDE[direction];
+    return price > 0 && price < Infinity && pastEntry >= 0;
+}
+
 /**
  * The confirmation entry (spec section 10, item 22): an LTF bar closes back across the proximal line after price
  * entered the zone (that bar reached the proximal line, or the bar before it closed inside the zone). Only bars after
@@ -565,6 +585,7 @@ module.exports = {
     timeStopBars,
     timeStopDue,
     isMissedEntry,
+    isLimitEntryMissed,
     confirmationEntry,
     createConfirmationTracker,
     advanceConfirmationTracker,

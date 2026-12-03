@@ -141,7 +141,8 @@ describe('a run and its trial', () => {
         const recs = records();
         expect(recs.map(r => r.stage)).toEqual(['started', 'finished']);
         expect(recs[1]).toMatchObject({trial_id: recs[0].trial_id, ledger_sha256: manifest.ledger_sha256,
-            summary: {bars_replayed: 5, fills: 2, order_requests: 4}});
+            // 3 order requests: since #179 the sell queued in its supply zone is a missed limit entry, not a 4th
+            summary: {bars_replayed: 5, fills: 2, order_requests: 3}});
         expect(recs[1].wall_seconds).toBeGreaterThanOrEqual(0);
         expect(recs[1].metrics).toMatchObject({n_trades: expect.any(Number),
             r_sha256: expect.stringMatching(/^[0-9a-f]{64}$/)});

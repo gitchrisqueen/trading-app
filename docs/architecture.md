@@ -667,6 +667,14 @@ undo the change, `git revert <sha>` the T23 squash commit on `master` (find it w
 `git log --oneline -- src/engine/exits.js`). Run configs and hashes made before T23 will not match new ones,
 because the normalised config gained the exit keys. Nothing is deployed, so a revert needs no migration.
 
+**Rolling back #179** (a queued limit entry is not sent once price is at its entry or inside its zone). Revert the
+#179 squash commit on `master`, not the T23 one: `git revert <sha>`, finding the commit with
+`git log --oneline -S isLimitEntryMissed -- src/engine/trademanager.js`. `exitRules: 'legacy'` brings back the old
+stop-market entry, but it is backtest-only and also restores the pre-T23 exits, so it cannot undo this rule in a live
+engine. With the debug log on, the line `Limit entry missed: price ... is at or past the entry ...` from
+`placeQueuedBracketOrders` shows the rule firing. The replay-equivalence pins under the default `exitRules: 'spec'`
+move back with the revert. Run configs and hashes are unchanged by #179 (it adds no config key).
+
 ### Exit engineering variant V08a (structure trail and time stop)
 
 Two research exits, both off by default, documented in [exit-engineering.md](exit-engineering.md). Neither is a
