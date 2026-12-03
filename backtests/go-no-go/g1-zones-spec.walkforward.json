@@ -1,0 +1,150 @@
+{
+  "family": "gng-g1-zones-spec",
+  "purpose": "G1: documented strategy, rule switches spec, 18-set grid (go-no-go pre-registration)",
+  "base": {
+    "instrument": "BTC-PERPETUAL",
+    "venue": "deribit",
+    "data": {
+      "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"
+    },
+    "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+    "timeframes": "daily",
+    "marketSetup": "spec",
+    "contextRules": "spec",
+    "zoneDetection": "spec",
+    "freshnessRules": "spec",
+    "scoringRules": "spec",
+    "sizingMode": "spec",
+    "exitRules": "spec",
+    "trailMode": "off",
+    "stopBufferTicks": 2,
+    "broker": {
+      "fillRule": "trade_through",
+      "slippageTicks": 2,
+      "sameBarMode": "pessimistic",
+      "restingGapFill": "limit",
+      "makerFee": 0.00015,
+      "takerFee": 0.00035
+    },
+    "startingEquityBTC": 1
+  },
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "mode": "rolling",
+  "trainMonths": 12,
+  "testMonths": 3,
+  "selection": "profit_score",
+  "minTrainTrades": 30,
+  "minTrainExpectancyR": 0,
+  "maxCandidates": 18,
+  "candidates": [
+    {
+      "scoreMode": "threshold",
+      "entryMode": "limit",
+      "exitPlan": "plan1",
+      "stopBufferAtr": 0.1
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "limit",
+      "exitPlan": "plan1",
+      "stopBufferAtr": 0.25
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "limit",
+      "exitPlan": "plan2",
+      "stopBufferAtr": 0.1
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "limit",
+      "exitPlan": "plan2",
+      "stopBufferAtr": 0.25
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "limit",
+      "exitPlan": "zone_target",
+      "stopBufferAtr": 0.1
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "limit",
+      "exitPlan": "zone_target",
+      "stopBufferAtr": 0.25
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "confirmation",
+      "exitPlan": "plan1",
+      "stopBufferAtr": 0.1
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "confirmation",
+      "exitPlan": "plan1",
+      "stopBufferAtr": 0.25
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "confirmation",
+      "exitPlan": "plan2",
+      "stopBufferAtr": 0.1
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "confirmation",
+      "exitPlan": "plan2",
+      "stopBufferAtr": 0.25
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "confirmation",
+      "exitPlan": "zone_target",
+      "stopBufferAtr": 0.1
+    },
+    {
+      "scoreMode": "threshold",
+      "entryMode": "confirmation",
+      "exitPlan": "zone_target",
+      "stopBufferAtr": 0.25
+    },
+    {
+      "scoreMode": "seiden",
+      "entryMode": "limit",
+      "exitPlan": "plan1",
+      "stopBufferAtr": 0.1
+    },
+    {
+      "scoreMode": "seiden",
+      "entryMode": "limit",
+      "exitPlan": "plan1",
+      "stopBufferAtr": 0.25
+    },
+    {
+      "scoreMode": "seiden",
+      "entryMode": "limit",
+      "exitPlan": "plan2",
+      "stopBufferAtr": 0.1
+    },
+    {
+      "scoreMode": "seiden",
+      "entryMode": "limit",
+      "exitPlan": "plan2",
+      "stopBufferAtr": 0.25
+    },
+    {
+      "scoreMode": "seiden",
+      "entryMode": "limit",
+      "exitPlan": "zone_target",
+      "stopBufferAtr": 0.1
+    },
+    {
+      "scoreMode": "seiden",
+      "entryMode": "limit",
+      "exitPlan": "zone_target",
+      "stopBufferAtr": 0.25
+    }
+  ]
+}
