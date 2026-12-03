@@ -174,6 +174,9 @@ const DEFAULT_PARAMS = Object.freeze({
     breakevenAtR: null,
     takeProfitAtR: null,
     // 'off' or 'technical' (image20). Off by default (spec section 11.4)
+    // 'structure' (variant V08a, docs/exit-engineering.md) trails the newest confirmed LTF swing pivot. The V08a time
+    // stop, `timeStopBars`, is deliberately not a key here: missing means 0 (off), so recorded parameters stay as
+    // they were for runs without it
     trailMode: 'off',
     // 'limit' (a resting limit at the proximal line) or 'confirmation' (a market order on the close of the first LTF
     // bar that closes back across the proximal line). Limit is a research default, untested
