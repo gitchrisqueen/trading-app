@@ -17,6 +17,7 @@ const tlUtils = require('../utils');
 const zones = require('./zones');
 const candles = require('./candles');
 const exits = require('./exits');
+const zoneBreak = require('./zonebreak');
 const tradePlan = require('./tradeplan');
 const freshness = require('./freshness');
 const oddsEnhancers = require('./oddsenhancers');
@@ -41,6 +42,7 @@ const oddsEnhancers = require('./oddsenhancers');
  * @property {function(string, *=): void} log
  * @property {function(): number} [getTickSize]             tick size of the order instrument (spec exit rules)
  * @property {function(*): Array<Object>} [getClosedBars]   closed bars of a timeframe, oldest first (trail)
+ * @property {function(*, number): Array<Object>} [getBars] bars of a timeframe from a time to now (variant V03)
  * @property {function(*): Object} [getZoneMapFor]          zone maps of a timeframe (trail)
  * @property {function(*): Array<Object>} [getInvalidatedZones] zones removed by invalidation, when the zone
  *                                                          detection keeps them (trail)
@@ -100,6 +102,9 @@ class TradeManager {
         // Risk limits (T24): true once the open position was closed for the current halt (flattenOnHalt)
         this._haltFlattened = false;
         this._riskRefusalLogged = null;
+        // Variant V03 (zoneTradeMode 'break_retest'): the setup of each queued break bracket, by uid, until its retest
+        // window ends (expireBreakRetests). Always empty under the reversal rules.
+        this.breakRetests = new Map();
         // Zone pairs (issue #193, spec rules only): what each bracket's score was built on, by uid, from the decision
         // that queued it until it leaves the queue or the exchange: {enhancers, timeframe, zoneKey, visits}. A
         // bracket queued without it (a direct call) is not re-scored.
@@ -495,6 +500,60 @@ class TradeManager {
                     `Repeat signal refused (a finished order label is never sent again).`));
         }
         return true;
+    }
+
+    /**
+     * Variant V03: remember a queued break bracket's setup (zonebreak.buildBreakOrder) so its retest window can end it.
+     * @param uid
+     * @param {Object} setup
+     */
+    trackBreakRetest(uid, setup) {
+        this.breakRetests.set(uid, setup);
+    }
+
+    /**
+     * Variant V03 (docs/variant-zone-break.md): end each tracked break setup whose retest window is over
+     * (zonebreak.retestStatus on the closed LTF bars after its break bar). A bracket still in the queue leaves it; an
+     * entry resting unfilled on the book is cancelled. Only the entry is cancelled: legs that exist protect a partial
+     * fill and stay, as with a missed entry, and a filled bracket is managed like any other. Runs on each LTF update
+     * before the queue is placed. With the book unknown (a failed fetch) nothing is cancelled and the next update
+     * tries again. Does nothing when no setup is tracked (always under the reversal rules).
+     * @returns {Promise<void>}
+     */
+    async expireBreakRetests() {
+        if (this.breakRetests.size === 0) {
+            return;
+        }
+        let now = this.host.clock.now();
+        let length = tlUtils.getTimeFrameInMinutes(this.host.LTF) * 60 * 1000;
+        let book;
+        for (const [uid, setup] of this.breakRetests) {
+            let closed = this.host.getBars(this.host.LTF, setup.breakTime + 1)
+                .filter((bar) => bar.time + length <= now).sort((a, b) => a.time - b.time);
+            let reason = zoneBreak.retestStatus(setup, closed);
+            if (reason === null) {
+                continue;
+            }
+            if (this.ordersQueue.delete(uid)) {
+                this.log(`Bracket UID: ${uid} | Break setup ended (${reason}). Removed from the queue.`);
+                this.breakRetests.delete(uid);
+                continue;
+            }
+            book = book === undefined ? await this.getOpenOrdersAsBracketOrdersMap() : book;
+            if (book === null) {
+                return;
+            }
+            if (book.has(uid) && book.get(uid).has('entry')) {
+                if (this.host.riskLimits && !this.host.riskLimits.closeRetryAllowed()) {
+                    // Risk limits (T24): a failed cancel is retried after a backoff, not on every update
+                    continue;
+                }
+                this.log(`Bracket UID: ${uid} | Break setup ended (${reason}) before the entry filled. ` +
+                    `Cancelling the entry.`);
+                await this.closeBracket(false, false, uid + '|entry');
+            }
+            this.breakRetests.delete(uid);
+        }
     }
 
     async placeQueuedBracketOrders() {
