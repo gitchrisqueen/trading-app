@@ -245,7 +245,7 @@ contracts, other settlement currencies and per-currency accounts are in "Instrum
 
 Every property of an instrument comes from that instrument's own spec. A full spec with a missing or invalid
 field is refused, and no BTC-PERPETUAL default is applied to it. The one exception is the legacy config
-described below, which keeps its old BTC-settled meaning.
+described below, which is limited to the two inverse perpetuals.
 
 **Specs.** `src/backtest/instruments.js` reads the `instrument.json` that the data fetcher writes
 (`docs/data.md`) and returns a frozen spec:
@@ -266,7 +266,7 @@ and `contract_size` (finite numbers above 0), the three currencies, and both com
 up to, not including, 1). A file that cannot be read, is not JSON or is not an object is refused with the file
 named. The settlement currency must match the contract type: base currency for inverse, quote currency for
 linear. Dated futures, options and spot are not simulated. A legacy `{name, tickSize, contractSize}` config
-still means an inverse BTC-settled contract whatever its name (Known biases, item 9).
+is accepted only for BTC-PERPETUAL and ETH-PERPETUAL (below).
 
 **One position per instrument, one account per settlement currency.** An inverse contract settles in its
 base currency (ETH-PERPETUAL: ETH). A linear USDC contract settles in USDC. Each currency has its own
@@ -337,7 +337,7 @@ those pages were read through a search summary and not from the page text itself
 | `slippageTicks` | 2 | Top of the plan's 1 to 2 tick range. Ticks, not price: the same on every instrument |
 | `sameBarMode` | `pessimistic` | Stop before target; entry and stop both fill |
 | `restingGapFill` | `limit` | A resting order never fills better than its price |
-| `makerFee` / `takerFee` | the spec's commissions; 0.00015 / 0.00035 for a legacy config | Deribit instrument commissions, 2026-12-02. An explicit option overrides only the named instrument: an object keyed by instrument name, or a bare number with a single instrument |
+| `makerFee` / `takerFee` | the spec's commissions; 0.00015 / 0.00035 for a legacy config | Deribit instrument commissions, 2026-12-02. An explicit option overrides only the named instrument: an object keyed by instrument name, or a bare number with a single instrument. The `broker.makerFee` and `broker.takerFee` properties read back only a bare-number option or the legacy default, and are `undefined` for a spec-only broker |
 | `fundingSeries` / `fundingRate8h` | none / 0 | Supply the historical series for a real run. With more than one instrument both are objects keyed by instrument name |
 | `barMs` | 60000 | 1-minute bars |
 | `depositBTC` | 1 when a BTC-settled instrument exists, else none | Starting equity |
@@ -367,10 +367,12 @@ These make backtest results differ from live trading. None of them is corrected 
    ETH-PERPETUAL 0.10 USD (0.005% at 2,000) and SOL_USDC-PERPETUAL 0.002 USDC (about 0.001% at 150). Fills on
    fine-tick linear contracts are therefore close to frictionless under the defaults, which is optimistic;
    raise `slippageTicks` for them, and do not compare results across instruments at one setting.
-9. **A legacy config is always an inverse BTC-settled contract.** `{name, tickSize, contractSize}` keeps its
-   pre-V01b meaning whatever the name (a legacy `ETH-PERPETUAL` config settles in BTC). It exists for
-   BTC-PERPETUAL and the pinned tests; use `loadInstrumentSpec` for every other instrument. A legacy config
-   that carries any spec key (`quoteCurrency`, `makerFee`, ...) is refused.
+9. **Legacy configs.** `{name, tickSize, contractSize}` (no `inverse`, no `settlementCurrency`) is accepted
+   only for `BTC-PERPETUAL` and `ETH-PERPETUAL`, Deribit's two inverse perpetuals, and means an inverse
+   contract settled in the currency in the name, with the default fees (Deribit's commissions for both, read
+   on 2026-12-02). Any other name is refused and must use `loadInstrumentSpec`. A legacy config that carries
+   any spec key (`quoteCurrency`, `makerFee`, ...) is refused. The loader and full specs have no such
+   defaults.
 
 ## Sources (Deribit)
 

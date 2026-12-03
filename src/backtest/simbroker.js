@@ -18,7 +18,8 @@
  * Instruments: pass specs from src/backtest/instruments.js (`loadInstrumentSpec`). Inverse contracts (position
  * in USD) and linear contracts (position in base units) are both supported; each settlement currency has its
  * own account and nothing is netted across currencies. A legacy `{name, tickSize, contractSize}` config is
- * still accepted and means an inverse contract settled in BTC.
+ * still accepted for BTC-PERPETUAL and ETH-PERPETUAL only: Deribit's inverse perpetuals settle in their own
+ * base currency (BTC and ETH). Any other name is refused: use a spec.
  */
 
 const iDataConnector = require('../interfaces/iDataConnector');
@@ -34,8 +35,9 @@ const DEFAULT_INSTRUMENT = Object.freeze({
     leverage: 50,       // reported in getPosition().leverage
 });
 
-// A legacy `{name, tickSize, contractSize}` config means an inverse BTC-settled contract whatever its name.
-// It exists for BTC-PERPETUAL and the pinned tests; any other instrument should use a full spec.
+// A legacy `{name, tickSize, contractSize}` config is an inverse perpetual settled in the currency its name
+// carries. Only Deribit's two inverse perpetuals qualify; every other instrument must use a full spec.
+const LEGACY_NAME = /^(BTC|ETH)-PERPETUAL$/;
 const LEGACY_FORBIDDEN_KEYS = ['kind', 'baseCurrency', 'quoteCurrency', 'makerFee', 'takerFee'];
 
 const DEFAULT_MAKER_FEE = 0.00015;
@@ -43,7 +45,8 @@ const DEFAULT_TAKER_FEE = 0.00035;
 
 /**
  * Normalise one entry of `options.instruments`. A legacy config (neither `inverse` nor `settlementCurrency`)
- * is an inverse BTC-settled contract with the broker's fee options. Anything else is a full spec and goes
+ * is an inverse perpetual settled in its base currency (BTC-PERPETUAL: BTC, ETH-PERPETUAL: ETH), with the
+ * default fees or the broker's fee options. Anything else is a full spec and goes
  * through the strict validation of instruments.js, so a half-filled spec fails instead of defaulting.
  */
 function normaliseInstrument(cfg) {
@@ -59,8 +62,14 @@ function normaliseInstrument(cfg) {
             !(Number.isFinite(merged.contractSize) && merged.contractSize > 0)) {
             throw new Error('SimBroker: instrument config needs name, tickSize > 0 and contractSize > 0');
         }
+        const legacy = LEGACY_NAME.exec(merged.name);
+        if (!legacy) {
+            throw new Error(`SimBroker: ${merged.name} needs a full spec (loadInstrumentSpec); the legacy ` +
+                '{name, tickSize, contractSize} config is only for BTC-PERPETUAL and ETH-PERPETUAL');
+        }
         return Object.freeze(Object.assign(merged, {
-            kind: 'future', inverse: true, baseCurrency: 'BTC', quoteCurrency: 'USD', settlementCurrency: 'BTC'
+            kind: 'future', inverse: true, baseCurrency: legacy[1], quoteCurrency: 'USD',
+            settlementCurrency: legacy[1], legacy: true
         }));
     }
     const spec = validateSpec(cfg, 'SimBroker instruments');
@@ -154,8 +163,8 @@ class SimBroker extends iDataConnector {
         if (!RESTING_GAP_FILLS.includes(this.restingGapFill)) {
             throw new Error(`SimBroker: unknown restingGapFill ${this.restingGapFill}`);
         }
-        // An explicit fee option overrides every instrument; otherwise a spec's own commission is used and the
-        // defaults apply only to legacy configs that carry none.
+        // An explicit fee option overrides only the instrument it names; otherwise a spec's own commission is
+        // used and the defaults apply only to legacy configs, which carry none.
         this._feeOverride = {
             maker: this._keyedOption(options.makerFee, 'makerFee'),
             taker: this._keyedOption(options.takerFee, 'takerFee'),
@@ -167,17 +176,21 @@ class SimBroker extends iDataConnector {
                 }
             }
         }
-        // Legacy single-instrument view only: the rate a legacy BTC config is charged. A spec's own commission is
-        // in `getInstruments()` order via the spec; the fee actually charged is decided by `_fee`.
-        this.makerFee = typeof options.makerFee === 'number' ? options.makerFee : DEFAULT_MAKER_FEE;
-        this.takerFee = typeof options.takerFee === 'number' ? options.takerFee : DEFAULT_TAKER_FEE;
+        // Legacy read-out of the rate a legacy config is charged: a bare-number option, else the default when
+        // some instrument is a legacy config, else undefined (specs carry their own commissions). The fee
+        // actually charged is decided per instrument by `_fee`.
+        const anyLegacy = Array.from(this._instruments.values()).some(c => c.legacy);
+        this.makerFee = typeof options.makerFee === 'number' ? options.makerFee :
+            (anyLegacy ? DEFAULT_MAKER_FEE : undefined);
+        this.takerFee = typeof options.takerFee === 'number' ? options.takerFee :
+            (anyLegacy ? DEFAULT_TAKER_FEE : undefined);
         this._setupFunding(options);
         this.barMs = options.barMs !== undefined ? options.barMs : 60000;
         this.maxDeliveries = options.maxDeliveries !== undefined ? options.maxDeliveries : 10000;
 
         this._orders = new Map();          // order_id -> order (open and closed)
         this._orderSeq = 0;
-        this._positions = new Map();       // instrument -> {size (signed USD), avgPrice}
+        this._positions = new Map();       // instrument -> {size (signed: USD inverse, base units linear), avgPrice}
         this._marks = new Map();           // instrument -> last bar close
         this._lastBar = new Map();         // instrument -> last processed bar
         this._entryFills = new Map();      // instrument -> Map(uid -> {pos}) for non reduce-only fills this bar
@@ -851,7 +864,10 @@ class SimBroker extends iDataConnector {
         return fill;
     }
 
-    /** Amount (USD) this reduce-only order may trade without increasing or flipping the position. */
+    /**
+     * Amount (USD for inverse, base units for linear) this reduce-only order may trade without increasing or
+     * flipping the position.
+     */
     _reducible(o) {
         const size = this._position(o.instrument_name).size;
         if (o.direction === 'sell') {

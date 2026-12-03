@@ -368,9 +368,28 @@ describe('several instruments in one run', () => {
             .toThrow(/tickSize > 0 and contractSize > 0/);
         expect(() => new SimBroker({instruments: [{name: 7, tickSize: 1, contractSize: 1}]}))
             .toThrow(/needs name/);
-        // A legacy config stays an inverse BTC-settled contract: that is its documented meaning
-        const b = new SimBroker({instruments: [legacy]});
-        expect(b.getPositionFor('SOL_USDC-PERPETUAL')).toMatchObject({settlement_currency: 'BTC', inverse: true});
+    });
+
+    test('a legacy config is accepted only for the two inverse perpetuals, settled in their own currency', () => {
+        const legacy = {name: 'SOL_USDC-PERPETUAL', tickSize: 0.001, contractSize: 0.001};
+        expect(() => new SimBroker({instruments: [legacy]}))
+            .toThrow(/SOL_USDC-PERPETUAL needs a full spec \(loadInstrumentSpec\)/);
+        expect(() => new SimBroker({instruments: [{name: 'DOGE-PERPETUAL', tickSize: 1, contractSize: 1}]}))
+            .toThrow(/needs a full spec/);
+        const eth = new SimBroker({instruments: [{name: 'ETH-PERPETUAL', tickSize: 0.05, contractSize: 1}]});
+        expect(eth.getPositionFor('ETH-PERPETUAL')).toMatchObject({settlement_currency: 'ETH', inverse: true});
+        expect(Object.keys(eth.getAccount().accounts)).toEqual(['ETH']);
+        const btc = new SimBroker({instruments: [{name: 'BTC-PERPETUAL', tickSize: 0.5, contractSize: 10}]});
+        expect(btc.getPositionFor('BTC-PERPETUAL')).toMatchObject({settlement_currency: 'BTC', inverse: true});
+    });
+
+    test('makerFee and takerFee read-outs: a spec-only broker has none, a legacy one has the defaults', () => {
+        const specs = new SimBroker({instruments: [ETH, SOL], deposits: {ETH: 1, USDC: 1}});
+        expect(specs.makerFee).toBeUndefined();
+        expect(specs.takerFee).toBeUndefined();
+        expect(new SimBroker({instruments: [SOL], deposits: {USDC: 1}, makerFee: 0.0002}).makerFee).toBe(0.0002);
+        expect(new SimBroker().makerFee).toBe(0.00015);
+        expect(new SimBroker().takerFee).toBe(0.00035);
     });
 
     test('a valid large amount and price on a fine grid are not rejected for float error', async () => {
