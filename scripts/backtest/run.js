@@ -25,6 +25,7 @@ const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const tsmom = require('../../src/strategies/tsmom');
+const fundingFilter = require('../../src/engine/fundingfilter');
 const carry = require('../../src/strategies/carry');
 const {loadFundingSeries, loadFundingRows} = require('../../src/backtest/fundinghistory');
 const {writeJsonArray} = require('../../src/backtest/jsonarray');
@@ -42,8 +43,10 @@ const STRATEGIES = ['zones', 'tsmom', 'carry'];
 const BENCHMARKS = {tsmom: tsmom, carry: carry};
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
+// Entry filters (variants, each off by default and absent from the normalised config when off)
+const GATE_KEYS = ['fundingFilter'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
-    'sizingMode', 'marketSetup'].concat(EXIT_KEYS);
+    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, GATE_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -96,7 +99,7 @@ function normaliseConfig(raw) {
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
         'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
         'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory',
-        'carry'].concat(EXIT_KEYS);
+        'carry'].concat(EXIT_KEYS, GATE_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -187,7 +190,25 @@ function normaliseConfig(raw) {
         scoreMode: scoreMode,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
-    }, exitParams, funding);
+    }, exitParams, funding,
+    normaliseFundingFilter(raw));
+}
+
+/**
+ * The funding-decile filter (docs/variant-funding-decile.md): `{fundingFilter: 'on'}` when on, else nothing, so an
+ * absent or 'off' filter hashes as before. It reads `fundingHistory`, so it is refused without one.
+ */
+function normaliseFundingFilter(raw) {
+    try {
+        fundingFilter.assertMode(raw);
+    } catch (e) {
+        throw new Error(`Config ${e.message}`);
+    }
+    if (!fundingFilter.isOn(raw)) return {};
+    if (raw.fundingHistory === undefined) {
+        throw new Error("Config fundingFilter 'on' needs fundingHistory: the filter reads the funding file");
+    }
+    return {fundingFilter: 'on'};
 }
 
 /**
@@ -303,7 +324,8 @@ function engineParams(config) {
     return {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
         freshnessRules: config.freshnessRules, scoringRules: config.scoringRules, scoreMode: config.scoreMode,
         sizingMode: config.sizingMode, marketSetup: config.marketSetup, instrument: config.instrument,
-        ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]]))};
+        ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]])),
+        ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {})};
 }
 
 /** The SimBroker settings a config resolves to, written out so the trial record does not rely on defaults. */
@@ -554,6 +576,9 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     // The carry benchmark reads funding as its signal: the raw rows from its look-back on, through the same guard
     const signalRows = config.strategy === 'carry' ? loadFundingRows({file: config.fundingHistory,
         from: carry.fundingFrom(replayFrom, config.carry), to: replayTo, evalDir}) : null;
+    // The funding-decile filter (V04) reads the raw rows from its window back, through the same guard
+    const filterRows = config.fundingFilter ? loadFundingRows({file: config.fundingHistory,
+        from: fundingFilter.fundingFrom(replayFrom), to: replayTo, evalDir}) : null;
     const connector = new HistoricalDataConnector({
         instrument: config.instrument,
         instrumentSpec: config.instrumentSpec,
@@ -582,7 +607,9 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         first: funding.first_ms === null ? null : new Date(funding.first_ms).toISOString(),
         end: funding.last_ms === null ? null : new Date(funding.last_ms).toISOString(),
         ...(signalRows ? {signal_rows: signalRows.length, signal_from: new Date(carry.fundingFrom(replayFrom,
-            config.carry)).toISOString()} : {})}} : {});
+            config.carry)).toISOString()} : {}),
+        ...(filterRows ? {filter_rows: filterRows.length, filter_from: new Date(fundingFilter.fundingFrom(replayFrom))
+            .toISOString()} : {})}} : {});
     const loaded = process.hrtime.bigint();
     log(`Loaded ${connector.store.length} 1-minute bars (warm-up from ${new Date(loadFrom).toISOString()})`);
 
@@ -595,6 +622,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     } : {
         timeframes: config.timeframes,
         params: engineParams(config),
+        ...(filterRows ? {fundingRows: filterRows} : {}),
     };
     const result = await runBacktest(Object.assign(strategyOptions, {
         connector: connector,

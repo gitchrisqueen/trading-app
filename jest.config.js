@@ -159,6 +159,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // fundingfilter (V04, issue #99): measured 100 / 100 / 100 / 100
+        "**/src/engine/fundingfilter.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // barseries (issue #123): measured 100 / 100 / 100 / 100
         "**/src/engine/barseries.js": {
             "statements": 99,

@@ -21,6 +21,7 @@ const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./params');
 const exits = require('./exits');
+const fundingFilter = require('./fundingfilter');
 const candles = require('./candles');
 const tlUtils = require('../utils');
 const barseries = require('./barseries');
@@ -184,6 +185,7 @@ class StrategyEngine {
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
         assertScoringRules(this.params, this.isBacktest);
+        fundingFilter.assertMode(this.params);
     }
 
     /**
@@ -207,6 +209,8 @@ class StrategyEngine {
      * @param {Object} [snapshot.params] - parameter overrides for this call only
      * @param {number} [snapshot.tickSize] - tick size of the order instrument for the stop buffer and plan targets
      *        (T23; default: `params.minTickSize`)
+     * @param {Array<{time_ms: number, interest_1h: number}>} [snapshot.fundingRows] - hourly funding history for the
+     *        funding-decile filter (variant V04); required when `fundingFilter` is 'on'
      * @returns {{baseMaps: Object, freshnessStates: Object, zones: Object, curve: string, trend: string,
      *          htfReward: number, htfRisk: number, intents: Array<Object>}}
      * @throws {Error} Under `contextRules: 'legacy'` only: "Trend is not known" when the ITF has too few pivots and
@@ -220,6 +224,7 @@ class StrategyEngine {
         exits.assertExitRules(p, this.isBacktest);
         assertFreshnessRules(p, this.isBacktest);
         assertScoringRules(p, this.isBacktest);
+        fundingFilter.assertFundingFilter(p, snapshot.fundingRows);
         let now = snapshot.now;
         let result = {
             baseMaps: {},
@@ -359,7 +364,12 @@ class StrategyEngine {
                 // The confirmation order is part of the spec exit rules (T23); the legacy exit rules have none
                 reason = 'Confirmation entry needs exitRules spec';
             }
-            intents.push({
+            // Entry filters (variants, off by default) see only a bracket that passed every rule, as in TradingLogic
+            let filter = reason === null ? this.entryFilter(bo, snapshot, p) : null;
+            if (filter !== null && filter.blocked !== null) {
+                reason = filter.blocked;
+            }
+            let intent = {
                 uid: tradePlan.getBOUID(bo, tradeOrder.targetZoneTimeStampMilli, tradeOrder.entryZoneTimeStampMilli),
                 timeframe: cell.timeframe,
                 zone: cell.zone,
@@ -374,9 +384,22 @@ class StrategyEngine {
                 // setup is not accepted.
                 entryMode: reason === null ? decision.entryMode : null,
                 reason: reason
-            });
+            };
+            intents.push(filter === null ? intent : Object.assign(intent, {fundingFilter: filter.fundingFilter}));
         }
         return intents;
+    }
+
+    /**
+     * The entry filters for a bracket that passed every rule (TradingLogic.entryFilter): null when none is on, else
+     * `{blocked, ...facts}`. Today the one filter is the funding-decile filter, on `snapshot.fundingRows`.
+     * @private
+     */
+    entryFilter(bo, snapshot, p) {
+        if (!fundingFilter.isOn(p)) {
+            return null;
+        }
+        return fundingFilter.check(bo.direction, snapshot.fundingRows, snapshot.now);
     }
 
     /**
