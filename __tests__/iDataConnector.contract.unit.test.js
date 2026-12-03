@@ -8,6 +8,8 @@ const Connection = require('deribit-v2-ws-gitchrisqueen');
 const iDataConnector = require('../src/interfaces/iDataConnector');
 const Deribit = require('../src/deribit');
 const FakeDataConnector = require('../__mocks__/fakeDataConnector');
+const HistoricalDataConnector = require('../src/backtest/historicalconnector');
+const {scenarioStore} = require('./fixtures/backtest-scenario');
 
 const METHODS = iDataConnector.METHOD_NAMES;
 
@@ -28,6 +30,10 @@ describe('iDataConnector', () => {
 const connectors = {
     Deribit: () => new Deribit(new Connection(), false),
     FakeDataConnector: () => new FakeDataConnector(),
+    HistoricalDataConnector: () => {
+        const {store, replayFrom} = scenarioStore();
+        return new HistoricalDataConnector({instrument: 'BTC-PERPETUAL', timeframes: [15, 5, 1], replayFrom, store});
+    },
 };
 
 describe.each(Object.keys(connectors))('%s satisfies iDataConnector', (connectorName) => {

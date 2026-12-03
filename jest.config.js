@@ -111,6 +111,19 @@ module.exports = {
             "functions": 99,
             "lines": 98
         },
+        // Historical connector and run loop (issue #57)
+        "**/src/backtest/historicalconnector.js": {
+            "statements": 99,
+            "branches": 88,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/runner.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
     },
 
     // A path to a custom dependency extractor

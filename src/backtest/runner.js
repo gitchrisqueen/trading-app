@@ -1,0 +1,155 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/**
+ * The backtest run loop: replays stored 1-minute bars through the real TradingLogic on a
+ * HistoricalDataConnector. See docs/backtest.md for the event order and the lookahead guarantees.
+ *
+ * Per 1-minute bar t, in this order:
+ *   (a) the broker processes bar t, filling orders that were resting before t;
+ *   (b) order updates (fills included) are delivered to the engine, then `await engine.drain()`;
+ *   (c) the price becomes bar t's close and the clock moves to the end of bar t;
+ *   (d) bar callbacks fire for every timeframe whose bar closed at t, highest timeframe first,
+ *       then `await engine.drain()`;
+ *   (e) updates for orders the engine placed in (d) are delivered, then `await engine.drain()`.
+ * Orders placed during bar t are eligible from bar t+1 (SimBroker enforces it).
+ */
+
+const crypto = require('crypto');
+const HistoricalDataConnector = require('./historicalconnector');
+
+const MINUTE_MS = 60000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
+/**
+ * How far back the engine's init() reads each timeframe role, in days. Taken from
+ * TradingLogic.getAPIBars (src/tradinglogic.js): HTF 3 x 31 days, ITF 31 days, LTF 3 days.
+ * The connector checks the real requests (WarmupError), so a change in the engine fails loudly; this
+ * table only decides how much data the runner loads before the first replayed bar.
+ */
+const ENGINE_WARMUP_DAYS = Object.freeze({HTF: 93, ITF: 31, LTF: 3});
+
+/** Timeframe presets: engine timeframe values per role. */
+const PRESETS = Object.freeze({
+    daily: Object.freeze({HTF: '1D', ITF: 60, LTF: 15}),
+    hourly: Object.freeze({HTF: 60, ITF: 15, LTF: 5}),
+});
+
+/**
+ * Resolve a timeframe preset name or a {HTF, ITF, LTF} object.
+ * @returns {{HTF: (number|string), ITF: (number|string), LTF: (number|string)}}
+ */
+function resolveTimeframes(timeframes = 'daily') {
+    const tf = typeof timeframes === 'string' ? PRESETS[timeframes] : timeframes;
+    if (!tf || tf.HTF === undefined || tf.ITF === undefined || tf.LTF === undefined) {
+        throw new Error(`Unknown timeframe preset ${JSON.stringify(timeframes)}: use ` +
+            `${Object.keys(PRESETS).join(', ')} or {HTF, ITF, LTF}`);
+    }
+    const minutes = ['HTF', 'ITF', 'LTF'].map(r => HistoricalDataConnector.timeframeMinutes(tf[r]));
+    if (!(minutes[0] > minutes[1] && minutes[1] > minutes[2])) {
+        throw new Error('Timeframes must satisfy HTF > ITF > LTF');
+    }
+    return {HTF: tf.HTF, ITF: tf.ITF, LTF: tf.LTF};
+}
+
+/**
+ * The first epoch ms the data must cover so the engine's init() finds every bar it asks for: for each role,
+ * the replay start minus the role's window, moved back to the start of that timeframe's bucket.
+ */
+function warmupStart(replayFrom, timeframes, venue = HistoricalDataConnector.VENUES.deribit) {
+    let start = replayFrom;
+    for (const role of ['HTF', 'ITF', 'LTF']) {
+        const minutes = HistoricalDataConnector.timeframeMinutes(timeframes[role]);
+        const tfMs = minutes * MINUTE_MS;
+        const offsetMs = ((venue.barOffsetsMinutes && venue.barOffsetsMinutes[minutes]) || 0) * MINUTE_MS;
+        const from = replayFrom - ENGINE_WARMUP_DAYS[role] * DAY_MS;
+        start = Math.min(start, Math.floor((from - offsetMs) / tfMs) * tfMs + offsetMs);
+    }
+    return start;
+}
+
+/** sha256 of a value's JSON text. */
+function hashJson(value) {
+    return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function defaultEngineFactory(connector) {
+    // Required here, not at the top, so a test can run the loop without loading the engine.
+    const TradingLogic = require('../tradinglogic');
+    return new TradingLogic(connector, false, {clock: connector.clock});
+}
+
+async function settle(connector, engine) {
+    await engine.drain();
+    if (connector.fatalError) {
+        throw connector.fatalError;
+    }
+}
+
+/**
+ * Run one backtest.
+ * @param {Object} options
+ * @param {HistoricalDataConnector} options.connector
+ * @param {{HTF, ITF, LTF}} options.timeframes   Engine timeframe values per role
+ * @param {number} [options.replayTo]            Exclusive end of the replay, epoch ms (default: end of data)
+ * @param {function(HistoricalDataConnector): Object} [options.engineFactory]  Builds the engine. Default: the real
+ *        TradingLogic, constructed with the connector and its clock.
+ * @param {function(Object): void} [options.onBar]  Called after each replayed bar (progress reporting)
+ * @returns {Promise<{engine: Object, barsReplayed: number, ledger: Array, ledgerHash: string,
+ *          requests: Array, account: Object}>}
+ */
+async function runBacktest({connector, timeframes, replayTo = Infinity, engineFactory = defaultEngineFactory,
+                               onBar} = {}) {
+    const engine = engineFactory(connector);
+    // The engine's timeframe roles. TradingLogic has no constructor option for them; app.js sets them through
+    // setIncomeLevel(), whose presets do not include these values, so they are set as properties.
+    engine.HTF = timeframes.HTF;
+    engine.ITF = timeframes.ITF;
+    engine.LTF = timeframes.LTF;
+
+    await engine.init();
+    await settle(connector, engine);
+    // Updates for orders placed during init (a restart reconcile) arrive before the first replayed bar
+    await connector.deliverOrderUpdates();
+    await settle(connector, engine);
+
+    const store = connector.store;
+    let barsReplayed = 0;
+    for (let i = connector.replayStartIndex; i < store.length && store.time[i] < replayTo; i++) {
+        const bar = connector.barAt(i);
+
+        // A gap in the data: bars that closed during it fire at the start of the next bar.
+        const gapClosed = connector.skipTo(bar.time);
+        if (gapClosed.length) {
+            await connector.fireClosedBars(gapClosed);
+            await settle(connector, engine);
+        }
+
+        connector.processBar(bar);                     // (a)
+        await connector.deliverOrderUpdates();         // (b)
+        await settle(connector, engine);
+        const closed = connector.closeBar(bar);        // (c)
+        await connector.fireClosedBars(closed);        // (d)
+        await settle(connector, engine);
+        await connector.deliverOrderUpdates();         // (e)
+        await settle(connector, engine);
+
+        barsReplayed++;
+        if (onBar) {
+            onBar({index: barsReplayed, time: bar.time});
+        }
+    }
+
+    const ledger = connector.broker.getLedger();
+    return {
+        engine: engine,
+        barsReplayed: barsReplayed,
+        ledger: ledger,
+        ledgerHash: hashJson(ledger),
+        requests: connector.requests.slice(),
+        account: connector.broker.getAccount(),
+    };
+}
+
+module.exports = {runBacktest, resolveTimeframes, warmupStart, hashJson, ENGINE_WARMUP_DAYS, PRESETS};

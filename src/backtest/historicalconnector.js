@@ -1,0 +1,424 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/**
+ * HistoricalDataConnector: looks like the exchange to TradingLogic, but is fed from stored 1-minute
+ * history. See docs/backtest.md.
+ *
+ * - Market data comes from the bar store (src/backtest/barstore.js) through the lookahead-safe
+ *   aggregator (src/backtest/aggregator.js). Higher bars use the venue's bucket offsets.
+ * - Every data load goes through the holdout guard (src/backtest/holdout.js).
+ * - Orders, positions and the account are delegated to the simulated broker (src/backtest/simbroker.js).
+ * - The connector owns the simulated clock. The engine is constructed with `connector.clock`.
+ *
+ * The run loop that moves time lives in src/backtest/runner.js. It calls `processBar`,
+ * `deliverOrderUpdates`, `closeBar` and `fireClosedBars` in that order for every 1-minute bar.
+ *
+ * Deterministic: no wall-clock reads and no randomness.
+ */
+
+const iDataConnector = require('../interfaces/iDataConnector');
+const SimBroker = require('./simbroker');
+const {Aggregator} = require('./aggregator');
+const {loadBars} = require('./barstore');
+const holdout = require('./holdout');
+
+const MINUTE_MS = 60000;
+
+/**
+ * Venue settings the replay must match. `barOffsetsMinutes` shifts the bucket start of a timeframe
+ * (minutes) so a higher bar covers the same span as the venue's own candle. Deribit's daily candle
+ * opens at 08:00 UTC (docs/backtest-data.md, "Live boundary check"), so 1440 has an offset of 480.
+ */
+const VENUES = Object.freeze({
+    deribit: Object.freeze({
+        name: 'deribit',
+        barOffsetsMinutes: Object.freeze({1440: 480}),
+        instruments: Object.freeze([
+            Object.freeze({name: 'BTC-PERPETUAL', tickSize: 0.5, contractSize: 10, leverage: 50}),
+        ]),
+    }),
+});
+
+/** The data does not reach back far enough for what the engine asked for. */
+class WarmupError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'WarmupError';
+    }
+}
+
+/**
+ * Minutes in an engine timeframe value: a number of minutes (15, 60) or a string such as '15', '1H', '1D'.
+ * Months and weeks are refused: their length is not fixed.
+ * @param {number|string} timeframe
+ * @returns {number}
+ */
+function timeframeMinutes(timeframe) {
+    const text = String(timeframe).trim().toUpperCase();
+    const m = /^(\d+)([HD]?)$/.exec(text);
+    if (!m || Number(m[1]) <= 0) {
+        throw new RangeError(`Unsupported timeframe ${timeframe}: use minutes, or a number followed by H or D`);
+    }
+    const n = Number(m[1]);
+    return m[2] === 'D' ? n * 1440 : (m[2] === 'H' ? n * 60 : n);
+}
+
+/**
+ * Load 1-minute bars through the holdout guard. The guard runs before any file is opened.
+ * @param {Object} options
+ * @param {string} options.manifestPath
+ * @param {number} options.from  inclusive, epoch ms
+ * @param {number} options.to    exclusive, epoch ms
+ * @param {{purpose?: string, approvalId?: string, now?: *}} [options.holdout]  default purpose 'research'
+ * @param {string} [options.evalDir]  holdout config folder (tests only)
+ */
+function loadHistory({manifestPath, from, to, holdout: guard = {}, evalDir}) {
+    const purpose = guard.purpose || 'research';
+    holdout.assertRangeAllowed(
+        {from, to, purpose, approvalId: guard.approvalId},
+        {evalDir, now: guard.now}
+    );
+    return loadBars({manifestPath, from, to});
+}
+
+class HistoricalDataConnector extends iDataConnector {
+
+    /**
+     * @param {Object} options
+     * @param {string} options.instrument     The one instrument replayed and traded
+     * @param {Array<number|string>} options.timeframes  Engine timeframe values (for example ['1D', 60, 15])
+     * @param {number} options.replayFrom     Epoch ms of the first replayed 1-minute bar. Bars before it are
+     *        warm-up: they build the higher bars the engine loads in init(), and are never replayed.
+     * @param {Object} [options.venue]        Venue settings (default VENUES.deribit)
+     * @param {Object} [options.store]        Columns as returned by loadBars. Guarded as a research read.
+     * @param {{manifestPath: string, from: number, to: number}} [options.data]  Load from disk instead
+     * @param {Object} [options.holdout]      Passed to the guard with options.data (purpose, approvalId, now)
+     * @param {string} [options.evalDir]      Holdout config folder (tests only)
+     * @param {Object} [options.broker]       SimBroker options (fill rules, fees, funding, depositBTC)
+     * @param {boolean} [options.trace]       Record every bar and price the engine is given, in `trace`
+     */
+    constructor(options = {}) {
+        super();
+        const venue = options.venue || VENUES.deribit;
+        const instrumentCfg = (venue.instruments || []).find(i => i.name === options.instrument);
+        if (!instrumentCfg) {
+            throw new Error(`HistoricalDataConnector: instrument ${options.instrument} is not listed for ` +
+                `venue ${venue.name}`);
+        }
+        if (!Array.isArray(options.timeframes) || options.timeframes.length === 0) {
+            throw new Error('HistoricalDataConnector: timeframes must be a non-empty array');
+        }
+        if (!Number.isFinite(options.replayFrom) || options.replayFrom % MINUTE_MS !== 0) {
+            throw new Error('HistoricalDataConnector: replayFrom must be epoch ms on a whole minute');
+        }
+        this.venue = venue;
+        this.instrument = options.instrument;
+        this.replayFrom = options.replayFrom;
+
+        // Engine timeframe value -> minutes
+        this._tfMinutes = new Map();
+        for (const tf of options.timeframes) {
+            this._tfMinutes.set(tf, timeframeMinutes(tf));
+        }
+        const minutes = [...new Set(this._tfMinutes.values())];
+        const offsets = {};
+        for (const m of minutes) {
+            const offset = venue.barOffsetsMinutes && venue.barOffsetsMinutes[m];
+            if (offset !== undefined) {
+                offsets[m] = offset;
+            }
+        }
+        this._aggregator = new Aggregator({timeframes: minutes, offsets: offsets});
+
+        let store;
+        if (options.data) {
+            store = loadHistory({
+                manifestPath: options.data.manifestPath, from: options.data.from, to: options.data.to,
+                holdout: options.holdout, evalDir: options.evalDir,
+            });
+        } else if (options.store) {
+            store = options.store;
+            if (options.holdout && options.holdout.purpose && options.holdout.purpose !== 'research') {
+                throw new Error('HistoricalDataConnector: a go/no-go read must load through options.data');
+            }
+            if (store.length > 0) {
+                holdout.assertRangeAllowed(
+                    {from: store.time[0], to: store.time[store.length - 1] + MINUTE_MS, purpose: 'research'},
+                    {evalDir: options.evalDir}
+                );
+            }
+        } else {
+            throw new Error('HistoricalDataConnector: pass options.store or options.data');
+        }
+        this.store = store;
+        this.dataStart = store.length > 0 ? store.time[0] : Infinity;
+
+        this.broker = new SimBroker(Object.assign({}, options.broker || {}, {instruments: [instrumentCfg]}));
+
+        this._now = this.replayFrom;
+        this._price = 0;
+        this.clock = Object.freeze({now: () => this._now});
+        this._barCallbacks = new Map();   // minutes -> [{timeframe, callback}]
+        this.requests = [];               // every order call the engine made, with the simulated time
+        this.trace = options.trace ? [] : null;
+        this.fatalError = null;           // first lookahead or warm-up error; the runner stops on it
+        this._closePending = false;       // a market close was sent and has not reached a bar yet
+
+        // Warm-up: build the higher bars from every stored bar before replayFrom. The engine reads them in init().
+        let i = 0;
+        for (; i < store.length && store.time[i] < this.replayFrom; i++) {
+            this._push(i);
+            this._price = store.close[i];
+        }
+        this._replayIndex = i;
+        this._aggregator.advance(this.replayFrom);
+    }
+
+    // ---------------------------------------------------------------- replay driver (called by the runner)
+
+    /** Index of the first replayed bar in the store. */
+    get replayStartIndex() {
+        return this._replayIndex;
+    }
+
+    /** 1-minute bar i of the store, as a plain object. */
+    barAt(i) {
+        const s = this.store;
+        return {time: s.time[i], open: s.open[i], high: s.high[i], low: s.low[i], close: s.close[i],
+            volume: s.volume[i]};
+    }
+
+    /**
+     * Move the clock to `time` when the data has a gap before the next bar, and return the higher bars that
+     * closed during the gap. The price stays at the last close.
+     */
+    skipTo(time) {
+        if (time <= this._now) {
+            return [];
+        }
+        this._now = time;
+        return this._aggregator.advance(time);
+    }
+
+    /** Step (a): the broker fills orders that were resting before this bar. */
+    processBar(bar) {
+        // The close sent before this bar fills (or is cancelled) at its open, so a new close may be sent again
+        this._closePending = false;
+        return this.broker.process(bar, this.instrument);
+    }
+
+    /** Step (b): deliver queued order updates (fills included) to the engine. */
+    deliverOrderUpdates() {
+        return this.broker.flushUpdates();
+    }
+
+    /** Step (c): the price becomes the bar's close and the clock moves to the bar's end. Returns closed bars. */
+    closeBar(bar) {
+        const closed = this._aggregator.push(bar);
+        this._now = bar.time + MINUTE_MS;
+        this._price = bar.close;
+        if (this.trace) {
+            this.trace.push({type: 'price', now: this._now, price: this._price});
+        }
+        return closed;
+    }
+
+    /**
+     * Step (d): fire the bar callbacks for the closed bars, highest timeframe first, awaiting each one.
+     * @param {Array<{tf: number, bar: Object}>} closed  as returned by closeBar or skipTo
+     */
+    async fireClosedBars(closed) {
+        const ordered = closed.slice().sort((a, b) => b.tf - a.tf);
+        for (const {tf, bar} of ordered) {
+            if (bar.time + tf * MINUTE_MS > this._now) {
+                throw new Error(`HistoricalDataConnector: bar ${bar.time} (${tf}m) is not closed at ${this._now}`);
+            }
+            for (const {timeframe, callback} of this._barCallbacks.get(tf) || []) {
+                const update = {tick: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close,
+                    volume: bar.volume};
+                if (this.trace) {
+                    this.trace.push({type: 'bar', now: this._now, timeframe: timeframe, source: 'subscribeBars',
+                        bar: {time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close}});
+                }
+                await callback(update);
+            }
+        }
+    }
+
+    _push(i) {
+        return this._aggregator.push(this.barAt(i));
+    }
+
+    _record(method, args) {
+        this.requests.push({time: this._now, method: method, args: args});
+    }
+
+    _fail(error) {
+        if (!this.fatalError) {
+            this.fatalError = error;
+        }
+        throw error;
+    }
+
+    _checkInstrument(instrument) {
+        if (instrument !== this.instrument) {
+            throw new Error(`HistoricalDataConnector: instrument ${instrument} is not replayed ` +
+                `(only ${this.instrument})`);
+        }
+    }
+
+    // ---------------------------------------------------------------- interface: session and market data
+
+    async init() {
+    }
+
+    isLoggedIn() {
+        return true;
+    }
+
+    getInstruments() {
+        return new Map([[this.instrument, {volume: 0, open_interest: 0}]]);
+    }
+
+    getOrderTypes() {
+        return this.broker.getOrderTypes();
+    }
+
+    async setupPositionSubscriptions(instrument) {
+        this._checkInstrument(instrument);
+        await this.broker.setupPositionSubscriptions(instrument);
+    }
+
+    async subscribeOrderUpdates(instrument, onCallback) {
+        this._checkInstrument(instrument);
+        await this.broker.subscribeOrderUpdates(instrument, onCallback);
+    }
+
+    /** A bad subscription is kept in `fatalError`: the engine catches and only logs this rejection. */
+    async subscribeBars(instrument, timeframe, onCallback) {
+        try {
+            this._checkInstrument(instrument);
+            if (!this._tfMinutes.has(timeframe)) {
+                throw new Error(`HistoricalDataConnector: timeframe ${timeframe} is not configured`);
+            }
+        } catch (error) {
+            return this._fail(error);
+        }
+        const minutes = this._tfMinutes.get(timeframe);
+        if (!this._barCallbacks.has(minutes)) {
+            this._barCallbacks.set(minutes, []);
+        }
+        this._barCallbacks.get(minutes).push({timeframe: timeframe, callback: onCallback});
+    }
+
+    /**
+     * Closed bars of `resolution` with `start <= time <= stop`, oldest first. Only bars closed at the simulated
+     * time are returned. A `stop` after the simulated time throws the aggregator's LookaheadError, and a `start`
+     * before the first stored bar throws WarmupError. Both are kept in `fatalError` too, so the runner stops even
+     * when the caller catches them.
+     */
+    async getBars(instrument, start, stop, resolution) {
+        try {
+            this._checkInstrument(instrument);
+            if (!this._tfMinutes.has(resolution)) {
+                throw new Error(`HistoricalDataConnector: timeframe ${resolution} is not configured`);
+            }
+            if (start < this.dataStart) {
+                throw new WarmupError(`Warm-up data too short for timeframe ${resolution}: the engine asked for ` +
+                    `bars from ${new Date(start).toISOString()}, the data starts at ` +
+                    `${Number.isFinite(this.dataStart) ? new Date(this.dataStart).toISOString() : 'nowhere'}`);
+            }
+        } catch (error) {
+            return this._fail(error);
+        }
+        const now = this._now;
+        // `stop` is inclusive. stop + 1 is past `now` only when stop >= now; a bar starting at `now` cannot be
+        // closed, so to = stop keeps the read inside `now` then. A stop after `now` goes through and throws.
+        const to = stop < now ? stop + 1 : stop;
+        let bars;
+        try {
+            bars = this._aggregator.getBars(this._tfMinutes.get(resolution), start, to, now);
+        } catch (error) {
+            return this._fail(error);
+        }
+        const out = bars.map(b => ({time: b.time, open: b.open, high: b.high, low: b.low, close: b.close,
+            volume: b.volume}));
+        if (this.trace) {
+            for (const b of out) {
+                this.trace.push({type: 'bar', now: now, timeframe: resolution, bar: b, source: 'getBars'});
+            }
+        }
+        return out;
+    }
+
+    /** Close of the last completed 1-minute bar; 0 before any bar. */
+    getCurrentPriceStored(instrument) {
+        return instrument === this.instrument ? this._price : 0;
+    }
+
+    // ---------------------------------------------------------------- interface: account and orders
+
+    /** Equity plus unrealised P&L at the connector's price (never a later close), in BTC. */
+    getAccountTotalBTC() {
+        return this.broker.getEquityBTC() + this._unrealized();
+    }
+
+    getPosition() {
+        const p = this.broker.getPosition();
+        return Object.assign({}, p, {floating_profit_loss: this._unrealized()});
+    }
+
+    _unrealized() {
+        const p = this.broker.getPositionFor(this.instrument);
+        if (p.size === 0 || !this._price) {
+            return 0;
+        }
+        return p.size * (1 / p.average_price - 1 / this._price);
+    }
+
+    async getOpenOrders(instrument) {
+        return this.broker.getOpenOrders(instrument);
+    }
+
+    async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false) {
+        this._record('placeOrder', [instrument, orderType, orderSizeUSD, price, label, reduceOnly]);
+        return this.broker.placeOrder(instrument, orderType, orderSizeUSD, price, label, reduceOnly);
+    }
+
+    async cancelByLabel(label) {
+        this._record('cancelByLabel', [label]);
+        return this.broker.cancelByLabel(label);
+    }
+
+    async editStopOrder(orderId, orderSizeUSD, stopPrice) {
+        this._record('editStopOrder', [orderId, orderSizeUSD, stopPrice]);
+        return this.broker.editStopOrder(orderId, orderSizeUSD, stopPrice);
+    }
+
+    /**
+     * Close the position at market. Live, the close fills within milliseconds. In the replay it fills at the next
+     * bar's open, so until then the engine still reads the position as open and may ask again on every order
+     * update. A second close before the next bar is accepted without a new order: live it would find the
+     * position already closed. Without this, each close's own update triggers another close within one bar.
+     */
+    async closeOpenPosition(instrument) {
+        this._checkInstrument(instrument);
+        const repeat = this._closePending;
+        this._record('closeOpenPosition', repeat ? [instrument, 'already pending'] : [instrument]);
+        if (repeat) {
+            return true;
+        }
+        const result = await this.broker.closeOpenPosition(instrument);
+        this._closePending = this.broker.getPositionFor(instrument).size !== 0;
+        return result;
+    }
+}
+
+HistoricalDataConnector.VENUES = VENUES;
+HistoricalDataConnector.WarmupError = WarmupError;
+HistoricalDataConnector.timeframeMinutes = timeframeMinutes;
+HistoricalDataConnector.loadHistory = loadHistory;
+
+module.exports = HistoricalDataConnector;
