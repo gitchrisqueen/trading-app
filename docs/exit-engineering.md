@@ -225,28 +225,34 @@ period and data.
 ## Results (one year, 2024-12-01 to 2025-12-01)
 
 Run on 2026-12-03 at commit 6e24b49, one trial each in `eval/trials/v08a-structure-trail-time-stop.jsonl`, reports
-from `npm run backtest:report` (seed 1, 10,000 bootstrap draws). Measured on one machine, not reproduced by CI. The
-run manifests say `git.dirty: true` only because the run appends to the tracked ledger file; the trial records
-themselves show a clean tree at 6e24b49.
+from `npm run backtest:report` (seed 1, 10,000 bootstrap draws), risk events from each run's log. Measured on one
+machine, not reproduced by CI. The run manifests say `git.dirty: true` only because the run appends to the tracked
+ledger file; the trial records themselves show a clean tree at 6e24b49.
+
+**Every configuration lost money and was halted.** The engine's risk limits (task T24, [risk-limits.md](risk-limits.md))
+run inside every backtest and the run config cannot switch them off. Each run stopped trading at the 15% drawdown
+halt, long before the end of the year, so a "one-year" figure here is the figure up to the halt, and the runs that
+halt at different dates cover different periods.
 
 | | Both off (baseline) | Structure trail | Time stop (96) | Both on |
 |---|---|---|---|---|
 | Trial | `tr_0de27b061c779981` | `tr_63785e625793c509` | `tr_53cbd44384f194be` | `tr_72f4e8cb45d5a088` |
 | Family | `zone-baseline` | `v08-exit-engineering` | `v08-exit-engineering` | `v08-exit-engineering` |
-| Ledger sha256 | `54e92c38…` | `4af066a5…` | `54e92c38…` (same as baseline) | `4af066a5…` (same as structure) |
-| Trades | 35 | 121 | 35 | 121 |
-| Trading stopped by the drawdown halt (T24) | 2025-01-21 (15.1%) | 2025-03-17 (15.5%) | as baseline | as structure |
+| Ledger sha256 | `54e92c38…` | `4af066a5…` | `54e92c38…`, byte-identical to the baseline | `4af066a5…`, byte-identical to the structure trail |
+| Halt | drawdown 15.51% (limit 15%), equity 0.8472 BTC against a high-water mark of 1.0027, with the last trade's exit, 2025-01-21 11:10 UTC | drawdown 15.12%, equity 0.8732 BTC against 1.0288, with the last trade's exit, 2025-03-17 07:03 UTC | as baseline | as structure trail |
+| Pauses before the halt | 3 loss-streak (5 losses in a row, 24 h), 2 daily-loss (3%) | 7 loss-streak, 5 daily-loss | as baseline | as structure trail |
+| First and last entry | 2024-12-22 20:04 to 2025-01-21 11:05 UTC | 2024-12-22 20:04 to 2025-03-17 05:37 UTC | as baseline | as structure trail |
+| Trades (wins) | 35 (4) | 121 (31) | 35 (4) | 121 (31) |
 | Weekly blocks | 5 | 11 | 5 | 11 |
-| Exits by reason | stop 30, target 4, breakeven_stop 1 | stop 75, target 24, trail_stop 20, breakeven_stop 2 | as baseline | as structure |
-| Expectancy, net, R | -0.93 | -0.30 | -0.93 | -0.30 |
-| 95% block-bootstrap interval | -1.57 to -0.66 (too few weeks to rely on) | -0.89 to 0.04 (too few weeks to rely on) | as baseline | as structure |
+| Exits by reason | stop 30, target 4, breakeven_stop 1 | stop 75, target 24, trail_stop 20, breakeven_stop 2 | as baseline | as structure trail |
 | Mean R before fees and funding | -0.53 | -0.01 | -0.53 | -0.01 |
 | Fees, mean R per trade | 0.41 | 0.29 | 0.41 | 0.29 |
 | Funding, mean R per trade | +0.005 | +0.002 | +0.005 | +0.002 |
+| Expectancy, net, R | -0.93 | -0.30 | -0.93 | -0.30 |
+| 95% block-bootstrap interval | -1.57 to -0.66 (too few weeks to rely on) | -0.89 to 0.04 (too few weeks to rely on) | as baseline | as structure trail |
 | Entries filled as taker | 24 of 35 | 62 of 121 | 24 of 35 | 62 of 121 |
-| Win rate | 11.4% | 25.6% | 11.4% | 25.6% |
-| Mean winner / mean loser, R | 2.77 / -1.41 | 2.35 / -1.21 | as baseline | as structure |
-| Holding minutes: mean, median, longest | 90, 27, 1,225 | 65, 24, 643 | as baseline | as structure |
+| Mean winner / mean loser, R | 2.77 / -1.41 | 2.35 / -1.21 | as baseline | as structure trail |
+| Holding minutes: mean, median, longest | 90, 27, 1,225 | 65, 24, 643 | as baseline | as structure trail |
 | Smallest edge the count can tell from zero | 0.68 R | 0.66 R | 0.68 R | 0.66 R |
 
 "Before fees and funding" is net R plus the fees and minus the funding of each trade; slippage is in the fill prices
@@ -255,22 +261,35 @@ blocks as too rough to say whether it excludes zero.
 
 **What this shows.**
 
-- **The time stop did nothing in this year.** No trade lasted 96 LTF bars (1,440 minutes): the longest lasted 1,225
-  minutes. The time-stop run is byte-identical to the baseline (ledger, order calls and decisions), and "both on" is
-  byte-identical to the structure trail alone. This sample says nothing about whether a time stop helps.
-- **The structure trail changed the trades.** 20 of its 121 trades exited on a trailed stop, its win rate was higher
-  and its mean loser smaller. It also traded for longer before the drawdown halt: about three months against one. So
-  the two runs cover different stretches of the year, and the difference in expectancy cannot be put down to the
-  trail alone.
-- **No configuration made money.** Both lose net of costs. Before fees and funding the baseline still loses 0.53 R a
-  trade and the structure trail is near zero (-0.01 R). Fees take 0.29 to 0.41 R a trade, and more than half the
-  entries filled as taker (issue #179).
+- **Under the go/no-go rules every configuration fails.** A halt in a test window fails a candidate
+  ([go-no-go/preregistration.md](go-no-go/preregistration.md), section 1, "Risk limits in force during every
+  backtest", item 2: criteria A4 and C2 count as failed, "halted by drawdown"). This one-year run is not a
+  walk-forward test window, but the same halt would end each configuration's window.
+- **The time stop changed nothing before the halt.** No trade lasted 96 LTF bars (1,440 minutes); the longest
+  lasted 1,225 minutes. The time-stop run is byte-identical to the baseline, and "both on" to the structure trail
+  alone. This does not test a time stop over a year: it says that in the month the baseline traded, no trade
+  stayed open long enough for it to act.
+- **The structure trail changed the trades, over a longer period.** 20 of its 121 trades exited on a trailed stop,
+  31 of 121 won against 4 of 35, and its mean loser was smaller. But it halted on 2025-03-17, eight weeks after the
+  baseline, so it covers about twelve weeks against the baseline's four. "The variant halted later" and "the variant
+  was better per trade" are different claims. The second is not shown: the two samples come from different periods,
+  both intervals rest on too few weeks, and the difference in net R (0.63 R) is smaller than the smallest edge either count alone can tell
+  from zero (about 0.7 R), and a difference between two samples needs more.
+- **Neither made money before costs.** Before fees and funding the baseline lost 0.53 R a trade and the structure
+  trail 0.01 R. Fees took 0.29 to 0.41 R a trade, and 24 of 35 and 62 of 121 entries filled as taker (issue #179).
 
-**What it cannot show.** Every interval rests on 5 or 11 weekly blocks, far below the 30 the report needs to call
-it reliable, and the smallest edge these counts can tell from zero is about 0.7 R. Three variant runs against one
-baseline are three looks at the same data. Each run stopped trading at the engine's 15% drawdown halt, so most of the
-year is not in any sample. One year and one regime cannot show that a variant is better in general (see "What one
-year cannot show" above). The full range is issue #188.
+**What it cannot show.** Whether either exit is better per trade on the same entries; anything about the 2025 months
+after the halts; anything about other years or market regimes (see "What one year cannot show" above). Three
+variant runs against one baseline are three looks at the same data. The merged breadth run (PR #157) was made before
+PRs #149 and #145, so its trade count is not comparable with this baseline. The full range is issue #188.
+
+**Observed in the baseline trade log** (for other issues; no code is changed here):
+
+- The same planned entry is traded again after stop-outs, up to four times: 93831 and 97903 four times each, 98537.5
+  three times.
+- The tightest stops are a very small share of price, and their fees are large in R: a stop 0.042% of price from the
+  entry (98139.5 to 98180.5) paid fees of 1.68 R, and one 0.05% from it (94500 to 94547.5) paid 1.39 R. Issues #179
+  and #180 cover these.
 
 **Abandoned trials.** The four full-range trials `tr_2c48d6cf8f3069bb`, `tr_b35dcac26243a428`, `tr_ea764d7bf2b65dc2`
 and `tr_f352ac78d2edf096` were stopped by the tool's 2-hour limit with no result (above, "Change of range").
