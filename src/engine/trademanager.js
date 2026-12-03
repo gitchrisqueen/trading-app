@@ -1174,6 +1174,10 @@ class TradeManager {
             await this.retryUnprotected(ab);
             return;
         }
+        if (ab.state === 'closing') {
+            await this.settleTimeStop(ab);
+            return;
+        }
         if (seqAtFetch !== this._bracketSeq) {
             // The bracket changed after the open orders were fetched. The snapshot is stale; wait for the next poll.
             return;
@@ -1530,17 +1534,27 @@ class TradeManager {
     /**
      * Spec stop moves (T23, spec sections 11.2 to 11.4) for each bracket whose entry is filled (stop and target
      * resting, no entry left): breakeven at the plan's level and, with `trailMode: 'technical'`, the technical
-     * trail. A stop only moves toward profit, never to or past the current price, and never closer to it than
-     * `minStopDistanceTicks` (exits.nextStop). R is the label's risk (the stop the trade was planned with).
+     * trail, or with `trailMode: 'structure'` the structure trail (V08a). A stop only moves toward profit, never to
+     * or past the current price, and never closer to it than `minStopDistanceTicks` (exits.nextStop). R is the
+     * label's risk (the stop the trade was planned with).
      * An edit that fails leaves the old stop resting, which still protects the position; the next poll retries.
+     * With `timeStopBars` above 0 (V08a), a bracket whose stop and target rest (an entry remainder may still rest)
+     * is first checked for its time stop (closeAtTimeStop); a due time stop replaces the stop move.
      * @param bracketOrderMap
      * @returns {Promise<void>}
      */
     async specUpdateStops(bracketOrderMap) {
         let currentPrice = this.host.getCurrentPrice(this.host.LTF);
         let tick = this.tickSize();
+        let timeStopBars = exits.timeStopBars(this.params);
         for (const uid of bracketOrderMap.keys()) {
             let legs = bracketOrderMap.get(uid);
+            // The time stop (V08a) comes first: a due time stop closes the trade, and no stop is moved for it
+            if (timeStopBars > 0 && legs.has('stop') && legs.has('target') && !this._finishedUids.has(uid) &&
+                !this._arming.has(uid) && this.timeStopDue(uid, timeStopBars)) {
+                await this.serializeForUid(uid, () => this.closeAtTimeStop(uid));
+                continue;
+            }
             // Not while legs are being placed or resized for this uid (the edit would hit an order being replaced),
             // and never for a finished bracket
             if (!legs.has('stop') || !legs.has('target') || legs.has('entry') || this._finishedUids.has(uid) ||
@@ -1564,12 +1578,16 @@ class TradeManager {
                 this._filledAt.set(uid, this.host.clock.now());
             }
             let trailStop = null;
+            let trailReason = 'technical trail';
             if (this.params.trailMode === 'technical') {
                 trailStop = this.technicalTrailStop(direction, this._filledAt.get(uid), currentPrice, tick);
+            } else if (this.params.trailMode === 'structure') {
+                trailStop = this.structureTrailStop(direction, this._filledAt.get(uid), tick);
+                trailReason = 'structure trail';
             }
             let next = exits.nextStop({
                 direction: direction, entry: entry, initialStop: initialStop, currentStop: currentStop,
-                price: currentPrice, best: best, trailStop: trailStop
+                price: currentPrice, best: best, trailStop: trailStop, trailReason: trailReason
             }, this.params, tick);
             if (next === null) {
                 continue;
@@ -1633,6 +1651,121 @@ class TradeManager {
             direction: direction, sinceTime: isFinite(sinceTime) ? sinceTime : 0, opposing: opposing,
             candidates: candidates, bars: bars
         }, this.params, tick, atr);
+    }
+
+    /**
+     * The structure trail's stop for a filled trade (exits.structureTrailStop, V08a), or null. Reads only the
+     * host's closed LTF bars (`getClosedBars`), so a bar still forming never counts.
+     * @param {'buy'|'sell'} direction
+     * @param {number} sinceTime - the fill time (`_filledAt`)
+     * @param {number} tick
+     * @returns {number|null}
+     */
+    structureTrailStop(direction, sinceTime, tick) {
+        if (typeof this.host.getClosedBars !== 'function' || !isFinite(sinceTime)) {
+            return null;
+        }
+        let bars = this.host.getClosedBars(this.host.LTF);
+        let atr = candles.getAtr(bars, this.params.atrPeriod, this.params.atrSmoothing);
+        return exits.structureTrailStop({direction: direction, sinceTime: sinceTime, bars: bars}, this.params, tick,
+            atr);
+    }
+
+    /**
+     * Is the bracket's time stop due (exits.timeStopDue on the host's closed LTF bars)? The count starts at the fill
+     * (`_filledAt`). A bracket first seen with its legs resting (a restart) counts from that poll, so after a
+     * restart the time stop comes late, never early. Without closed bars from the host it is never due.
+     * @param uid
+     * @param {number} n - timeStopBars
+     * @returns {boolean}
+     */
+    timeStopDue(uid, n) {
+        if (!this._filledAt.has(uid)) {
+            this._filledAt.set(uid, this.host.clock.now());
+        }
+        if (typeof this.host.getClosedBars !== 'function') {
+            return false;
+        }
+        return exits.timeStopDue(this._filledAt.get(uid), this.host.getClosedBars(this.host.LTF), n);
+    }
+
+    /**
+     * The time stop (V08a): close the active bracket's position with a reduce_only market order labelled
+     * `<uid>|tstop`, the exit the trade log reports as `time_stop`. It can only reduce the position, never open,
+     * add to or reverse it.
+     *
+     * - Nothing is sent when the position is flat or unknown, or not the active bracket's (the reconcile handles it).
+     * - A rejected close changes nothing: the stop and target keep resting and the next poll tries again.
+     * - An accepted close finishes the bracket (no stop moves, no re-arming, its signal never traded again) and
+     *   cancels an entry remainder. When the position then reads flat, the stop and target are cancelled and the
+     *   instrument is freed. Otherwise (a replay fills the close at the next bar's open; live, a partial fill) the
+     *   bracket waits in state 'closing' with its reduce_only stop and target still resting, so what is left stays
+     *   protected; settleTimeStop finishes it.
+     * @param uid
+     * @returns {Promise<boolean>} true when the position is flat and the bracket released
+     */
+    async closeAtTimeStop(uid) {
+        let ab = this.activeBracket;
+        let size = this.readPositionSize();
+        if (this._finishedUids.has(uid) || !ab || ab.uid !== uid || ab.state !== 'armed' || !size) {
+            return false;
+        }
+        let direction = (ab.direction + '').toLowerCase();
+        if ((size > 0) !== (direction.indexOf('buy') !== -1)) {
+            // Open against the bracket: not this bracket's position to close
+            return false;
+        }
+        let types = this.broker.getOrderTypes();
+        let close = {orderType: size > 0 ? types.sellmarket : types.buymarket,
+            price: this.host.getCurrentPrice(this.host.LTF)};
+        this.log(`Bracket UID: ${uid} | Time stop: ${exits.timeStopBars(this.params)} closed bars since the fill.` +
+            ` Closing ${Math.abs(size)} at market (reduce_only).`);
+        let amount = Math.abs(size);
+        try {
+            await this.getOrderPromise(close, uid, 'tstop', amount, true);
+        } catch (error) {
+            this.log(`Bracket UID: ${uid} | Time-stop close rejected; the stop and target stay and the next poll` +
+                ` retries`, error);
+            return false;
+        }
+        this.markBracketFinished(uid);
+        let entryCancelled = await this.closeBracket(false, false, uid + '|entry');
+        await this.refreshPosition();
+        if (entryCancelled && this.readPositionSize() === 0) {
+            let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', false);
+            this._armedAmounts.delete(uid);
+            this.releaseOrHold(uid, cancelled);
+            return cancelled;
+        }
+        ab.state = 'closing';
+        ab.idleSince = this.host.clock.now();
+        this._bracketSeq++;
+        return false;
+    }
+
+    /**
+     * Polling step for a bracket in state 'closing' (a time-stop close was sent). Flat: cancel what is left of the
+     * bracket and free the instrument (held in 'cleanup' when a cancel fails). Still open once
+     * `bracketReleaseGraceMs` has passed since the close (a partial fill, or a close the exchange dropped): close
+     * the rest at market with flattenBracket, which also cancels the legs. Position unknown: wait.
+     * @param ab - the active bracket
+     * @returns {Promise<void>}
+     */
+    async settleTimeStop(ab) {
+        let size = this.readPositionSize();
+        if (size === null) {
+            return;
+        }
+        if (size === 0) {
+            let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', ab.uid + '|entry');
+            this._armedAmounts.delete(ab.uid);
+            this.releaseOrHold(ab.uid, cancelled);
+            return;
+        }
+        if (this.host.clock.now() - ab.idleSince >= this.params.bracketReleaseGraceMs) {
+            this.alert(`UID ${ab.uid} | Time-stop close left position ${size} open. Closing the rest at market.`);
+            await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
+        }
     }
 
     /**
