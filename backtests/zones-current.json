@@ -1,0 +1,10 @@
+{
+  "family": "zones-current",
+  "purpose": "T16 first baseline: the engine at master defaults (every rule switch on spec), whole research period",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "from": "2018-12-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1
+}

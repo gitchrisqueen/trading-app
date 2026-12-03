@@ -36,7 +36,8 @@ defaults to `none`. Credentials and host settings are read from environment vari
 ## Running tests
 
 ```bash
-npm test                  # Jest, run in band, with coverage
+npm test                  # Jest in parallel workers, with coverage
+npm run test:serial       # the old mode: in band with --detectOpenHandles, for hunting a leaked handle
 npm run testunitdebug     # unit tests only (*.unit.test.js)
 npm run testintdebug      # integration tests only (*.int.test.js)
 ```
