@@ -80,7 +80,8 @@ A **score card** carries into the repo what the leaderboard needs from the run f
 |---|---|
 | The card as a whole | `card_sha256` must match its content (catches a careless edit; anyone can recompute it, so it is not a signature) |
 | Trial id, run id, family | Re-derived: the trial must be a finished, non-walk-forward trial of the ledger with that run id and family. A card is named after its trial id |
-| Trades (entry time, exit time, R multiple) | Re-derived: their count and the sha256 of their R series (sorted as the ledger sorts them) must equal the ledger's `n_trades` and `r_sha256` for that trial. The score, the bootstrap, the drawdown, the year shares and the trade count are then recomputed from them with `scoreRun` |
+| R multiples of the trades, and their count | Re-derived: the count and the sha256 of the R series in exit-time order must equal the ledger's `n_trades` and `r_sha256` for that trial. The score, the bootstrap, the drawdown, the year shares and the trade count are then recomputed from the card with `scoreRun` |
+| Entry and exit times of the trades | Trusted. The ledger hash covers only the R values in exit-time order: entry times are not bound at all, and exit times are bound only by their order. Which weekly block each R falls in (the bootstrap behind the score, the weekly-block floor) and which trades fall inside the out-of-sample periods therefore rest on the card writer |
 | The doubled-cost run's trades | Re-derived the same way against its own trial. The doubled-cost config is re-checked from the two ledger records (`costsDoubledCheck`) |
 | Out-of-sample periods | Re-derived: they must lie inside the run window and the run and every period must end before the holdout start (from the ledger and `eval/holdout.json`) |
 | Random-entry baseline: 95th percentile, its interval, seed count, master seed, the strategy figures it was made on, the weekly series | Trusted. Bound to the run by run id and trade-ledger hash and recorded with the sha256 of `baselines.json`, but not recomputed (that needs the bars). The score's own baseline floor still checks that it was made on exactly the scored trades, with 1,000 seeds and master seed 1 |
@@ -190,8 +191,10 @@ A card is optional: a trial with no card is still on the leaderboard, as not sco
 - Whether a strategy is profitable. Only the go/no-go run on the locked holdout says that.
 - Anything about trials that never reached the committed ledger, or about a run made outside it and never amended.
 - Whether a card's trusted parts are honest: the random-entry figures and the writer's checks come from run folders
-  that are not committed. The trades are checked against the ledger; a run folder is not.
+  that are not committed. The trades' R values are checked against the ledger; a run folder is not.
 - Whether trades without an R multiple were left out of a card: the ledger's R hash covers only the trades with one.
+- Whether a card's trade times are the run's: the ledger's R hash binds the R values and their exit-time order, not the
+  times, so the weekly blocks and the out-of-sample split rest on the card writer.
 - Whether a single run's declared out-of-sample periods were really unseen, which is why such a run is never promoted.
 - Whether a flat last fold of a walk-forward was really flat or a run stopped early (the ledger cannot tell them apart),
   which is why a flat last fold blocks promotion.

@@ -499,6 +499,9 @@ describe('rendering every kind of row', () => {
         expect(md).toContain('| | none | | | | | | | | | | | | |');
         expect(md).toContain('| | none | | | | | | | | | | | |');
         expect(md).toContain('## Amended trials (counted in N, no metrics)\n\nNone.');
+        expect(md).toContain('- Whether a card\'s trade times are the run\'s: the ledger\'s R hash binds the R ' +
+            'values and their exit-time order, not the times, so the weekly blocks and the out-of-sample split rest ' +
+            'on the card writer.');
     });
 
     test('a promoted row, a repeat, a run with no metrics and an undefined score each render', () => {

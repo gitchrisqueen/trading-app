@@ -98,5 +98,6 @@ None.
 
 - Whether a strategy is profitable. Only the go/no-go run on the locked holdout says that.
 - Anything about trials that never reached the committed ledger.
-- Whether a card's writer checks were honest: run folders are not committed, so those checks are trusted (the trades are re-checked against the ledger; the random-entry 95th percentile is not recomputed).
+- Whether a card's writer checks were honest: run folders are not committed, so those checks are trusted (the trades' R values are re-checked against the ledger; the random-entry 95th percentile is not recomputed).
+- Whether a card's trade times are the run's: the ledger's R hash binds the R values and their exit-time order, not the times, so the weekly blocks and the out-of-sample split rest on the card writer.
 - Whether a single run's declared out-of-sample periods were really unseen.
