@@ -78,9 +78,16 @@ this on its own if Jest is green, so choose before merging:
      `gh release create v0.1.1 --verify-tag --notes baseline`. A baseline has no image. The next release
      counts from the tag (a `feat` after it gives `v0.2.0`). The baseline Release shows as GitHub's
      "Latest" until the first real release.
-- Not ready: merge as above, or merge and disable the workflow at once (the first scheduled run can come
-  up to 60 minutes after the merge). Before re-enabling it, choose again between accepting `v1.0.0` and a
-  baseline tag; with no baseline tag the next run cuts `v1.0.0`.
+- Not ready: either (a) do not merge yet, or (b) merge and disable the Release workflow (Actions, Release,
+  Disable workflow, or `gh workflow disable release.yml`) in the same sitting, before minute 17, with no
+  baseline tag pushed. If you want a baseline, follow steps 1 to 5 above instead. Before re-enabling a
+  disabled workflow, choose again between accepting `v1.0.0` and a baseline tag; with no baseline tag the
+  next run cuts `v1.0.0`.
+
+Timing: do not start the baseline steps between minute 10 and minute 17 of an hour, so the merge and the
+count in step 3 finish before the next run. Before merging, check that no commit in the PR carries a
+`BREAKING CHANGE:` line: `git log origin/master..HEAD --format=%B | grep -E '^BREAKING[ -]CHANGE'` must
+print nothing (run it on the PR branch).
 
 Running the workflow by hand with no baseline tag also publishes `v1.0.0`. With a baseline tag and only
 non-releasable commits after it, expect a skipped `release` job and a green run.
