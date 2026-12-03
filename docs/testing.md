@@ -194,9 +194,10 @@ cancel, a size one contract short) must each make the comparison fail.
    after a deliberate upgrade of `deribit-v2-ws-gitchrisqueen`, update `SHAPE` in that test), a mutant test (the
    comparison no longer catches a regression: the normal form lost a field) or a direct-broker test.
 2. Re-run the one scenario with the engine's console output on:
-   `PARITY_DEBUG=1 npx jest __tests__/backtest.order-parity.unit.test.js --coverage=false -t '<scenario name>'`. The
+   `PARITY_DEBUG=1 npx jest __tests__/backtest.order-parity.unit.test.js --coverage=false -t 'order parity, <start of the scenario name>'`
+   (`-t` is a regular expression, so stop before any parenthesis in the name). The
    whole file runs in under a minute on an idle machine (about 30 seconds measured once on 2026-12-03, not reproduced by CI).
-3. The failure message of the first test names the first differing action by index, with the simulated and the live
+3. The failure message of the test `the live path sends the same order actions` names the first differing action by index, with the simulated and the live
    form and both counts. Read it against the table above.
 4. Decide where the difference lives: the adapter (`src/deribit.js`), the broker (`src/backtest/simbroker.js`) or the
    engine's call to either. A new difference that cannot change a trading result is normalised in `normalizeSim` or
@@ -204,7 +205,7 @@ cancel, a size one contract short) must each make the comparison fail.
 
 **Adding a scenario.** Add an entry to `SCENARIOS` in the test file: engine `params`, the `replay` options for
 `syntheticReplay` (seed, days), and optionally `prepare(replay)` to seed the exchange before the first bar. The
-per-scenario tests run for it without more code. A scenario that places no orders fails the first test, so pick a seed
+per-scenario tests run for it without more code. A scenario that places no orders fails the test `the run places orders and reaches fills`, so pick a seed
 that trades: `PARITY_DEBUG=1 npx jest __tests__/backtest.order-parity.unit.test.js --coverage=false -t 'reaches fills'`
 prints the counts of each action kind and the number of fills per scenario. When a new difference between the paths shows up, normalise it in `normalizeSim` or `normalizeWire` and add
 a row to the table above with the reason it cannot change a trading result, or pin it as a `KNOWN DEFECT` with an issue.

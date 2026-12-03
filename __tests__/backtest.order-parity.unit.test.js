@@ -73,15 +73,16 @@ describe.each(SCENARIOS)('order parity, $name', (scenario) => {
     }, 240000);
 
     test('the run places orders and reaches fills (a parity test over no orders proves nothing)', () => {
+        if (process.env.PARITY_DEBUG) {
+            // Counts per scenario, printed before the checks so a scenario that trades nothing still shows them
+            // (docs/testing.md, "Adding a scenario")
+            process.stdout.write(`[parity] ${scenario.name}: ${summarizeActions(run.simulated.actions)}; ` +
+                `fills ${fills(run.simulated).length}\n`);
+        }
         expect(run.simulated.barsReplayed).toBe(run.live.barsReplayed);
         expect(run.simulated.barsReplayed).toBeGreaterThan(0);
         expect(count(run.simulated.actions, (a) => a.action).place).toBeGreaterThan(0);
         expect(fills(run.simulated).length).toBeGreaterThan(0);
-        if (process.env.PARITY_DEBUG) {
-            // Counts per scenario, to choose a seed or params that trade (docs/testing.md, "Adding a scenario")
-            process.stdout.write(`[parity] ${scenario.name}: ${summarizeActions(run.simulated.actions)}; ` +
-                `fills ${fills(run.simulated).length}\n`);
-        }
     });
 
     test('the live path sends the same order actions as the simulated path', () => {
