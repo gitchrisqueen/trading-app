@@ -25,5 +25,10 @@ module.exports = {
     deribit_api_key: process.env.DERIBIT_API_KEY,
     deribit_api_secret: process.env.DERIBIT_API_SECRET,
     port: process.env.PORT,
-    host: process.env.HOST
+    host: process.env.HOST,
+    // Risk limits (T24, docs/risk-limits.md): the risk state file (absolute, outside the repository; required for a
+    // live run) and an optional kill-switch file. The live gate reads ALLOW_LIVE_TRADING and LIVE_TRADING_HOST
+    // itself (src/engine/livegate.js); nothing here sets them.
+    risk_state_file: process.env.RISK_STATE_FILE,
+    kill_switch_file: process.env.TRADING_KILL_SWITCH_FILE
 };

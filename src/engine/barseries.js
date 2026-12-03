@@ -181,6 +181,22 @@ class BarSeries extends Map {
     }
 
     /**
+     * The last `count` bars at or before `to`, oldest first (a binary search; regular series only).
+     * @param {number} to
+     * @param {number} count
+     * @returns {Array<Object>}
+     */
+    tail(to, count) {
+        const keys = this._keys;
+        const end = upperBound(keys, to);
+        const out = [];
+        for (let i = Math.max(0, end - count); i < end; i++) {
+            out.push(super.get(keys[i]));
+        }
+        return out;
+    }
+
+    /**
      * Touch count of `zone` over `range(zone's last bar time, to, now)`, extended from the last call when the
      * bars it already counted are unchanged.
      * @param {Array<Object>} zone

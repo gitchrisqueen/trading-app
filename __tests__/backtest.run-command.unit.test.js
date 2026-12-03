@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
-const {main, parseArgs, normaliseConfig, runFromConfig, parseTime} = require('../scripts/backtest/run');
+const {main, parseArgs, normaliseConfig, runFromConfig, parseTime, engineParams} = require('../scripts/backtest/run');
 const {CSV_HEADER} = require('../src/backtest/barstore');
 const {scenario, warmupSentinel, TIMEFRAMES} = require('./fixtures/backtest-scenario');
 const {ZONE_LINE_EXITS} = require('./fixtures/harness');
@@ -70,8 +70,8 @@ describe('config', () => {
             instrument: 'BTC-PERPETUAL', venue: 'deribit', data: {manifest: 'm.json'},
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
-            contextRules: 'spec', zoneDetection: 'spec', freshnessRules: 'spec', sizingMode: 'spec',
-            marketSetup: 'spec',
+            contextRules: 'spec', zoneDetection: 'spec', freshnessRules: 'spec', scoringRules: 'spec',
+            scoreMode: 'threshold', sizingMode: 'spec', marketSetup: 'spec',
             // T23 entry and exit defaults
             exitRules: 'spec', exitPlan: 'plan1', trailMode: 'off', entryMode: 'limit', stopBufferTicks: 2,
             stopBufferAtr: 0.1,
@@ -135,6 +135,19 @@ describe('config', () => {
         expect(() => normaliseConfig(Object.assign({freshnessRules: 'old'}, base))).toThrow(/freshnessRules/);
     });
 
+    test('scoringRules (T21) accepts spec and legacy, refuses anything else, and is recorded in the config', () => {
+        const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({scoringRules: 'legacy'}, base)).scoringRules).toBe('legacy');
+        expect(() => normaliseConfig(Object.assign({scoringRules: 'old'}, base))).toThrow(/scoringRules/);
+    });
+
+    test('scoreMode (T21) accepts threshold and seiden, refuses anything else, and is recorded in the config', () => {
+        const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({scoreMode: 'seiden'}, base)).scoreMode).toBe('seiden');
+        expect(() => normaliseConfig(Object.assign({scoreMode: 'other'}, base))).toThrow(/scoreMode/);
+        expect(engineParams(normaliseConfig(Object.assign({scoreMode: 'seiden'}, base))).scoreMode).toBe('seiden');
+    });
+
     test('times accept epoch ms', () => {
         expect(parseTime(Date.UTC(2024, 0, 1), 'from')).toBe(Date.UTC(2024, 0, 1));
     });
@@ -162,8 +175,9 @@ describe('a run', () => {
         expect(manifest.git).toHaveProperty('commit');
         expect(manifest.summary.bars_replayed).toBe(5);
         expect(manifest.summary.fills).toBe(2);
-        // The buy bracket's entry and two legs, then the queued sell bracket's entry after the exit
-        expect(manifest.summary.order_requests).toBe(4);
+        // The buy bracket's entry and two legs. The sell bracket queued after the exit finds price in its supply zone:
+        // a missed limit entry (#179), so it sends nothing (before #179 its stop-market entry was the fourth request)
+        expect(manifest.summary.order_requests).toBe(3);
         expect(manifest.summary.closes_already_pending).toBe(0);
         const onDisk = JSON.parse(fs.readFileSync(path.join(runDir, 'manifest.json'), 'utf8'));
         expect(onDisk.ledger_sha256).toBe(manifest.ledger_sha256);
