@@ -115,10 +115,10 @@ describe(`Get Functions Test`, () => {
             test('expects to be a number', () => {
                 expect(dbit.getPortfolioTotalPLBTC()).not.toBeNaN();
             });
-            test('expects to equal portfolio.total_pl + portfolio.equity', () => {
-                //TODO: This is not a good test find something better
-                let total = dbit.portfolio.total_pl + dbit.portfolio.equity;
-                expect(dbit.getPortfolioTotalPLBTC()).toBe(total);
+            test('expects to be portfolio.total_pl alone, with equity left out', () => {
+                const local = new Deribit(mc, debug);
+                local.portfolio = Object.assign({}, local.portfolio, {equity: 1.05, total_pl: 0.05});
+                expect(local.getPortfolioTotalPLBTC()).toBe(0.05);
             });
         });
     });
@@ -131,7 +131,8 @@ describe(`Get Functions Test`, () => {
         test('returns equity without double-counting total_pl on a private/get_account_summary response', () => {
             // Recorded-shape private/get_account_summary payload:
             // equity (1.05) already includes open position P&L (balance 1.0 + 0.05).
-            dbit.portfolio = Object.assign({}, dbit.portfolio, {
+            const local = new Deribit(mc, debug);
+            local.portfolio = Object.assign({}, local.portfolio, {
                 currency: 'BTC',
                 balance: 1.0,
                 equity: 1.05,
@@ -143,10 +144,10 @@ describe(`Get Functions Test`, () => {
                 session_rpl: 0,
                 options_value: 0,
             });
-            expect(dbit.getAccountTotalBTC()).toBeCloseTo(1.05, 10);
+            expect(local.getAccountTotalBTC()).toBeCloseTo(1.05, 10);
 
             // Losing open position: equity (0.92) already reflects -0.08 open P&L.
-            dbit.portfolio = Object.assign({}, dbit.portfolio, {
+            local.portfolio = Object.assign({}, local.portfolio, {
                 balance: 1.0,
                 equity: 0.92,
                 total_pl: -0.08,
@@ -154,9 +155,10 @@ describe(`Get Functions Test`, () => {
                 futures_session_upl: -0.08,
                 session_upl: -0.08,
             });
-            expect(dbit.getAccountTotalBTC()).toBeCloseTo(0.92, 10);
+            expect(local.getAccountTotalBTC()).toBeCloseTo(0.92, 10);
             const sizing = require('../src/engine/sizing');
-            expect(sizing.realisedBalance(dbit.getAccountTotalBTC(), {size: 100, floating_profit_loss: -0.08, settlement_currency: 'BTC'}, 'BTC')).toBeCloseTo(1.0, 10);
+            const position = {size: 100, floating_profit_loss: -0.08, settlement_currency: 'BTC'};
+            expect(sizing.realisedBalance(local.getAccountTotalBTC(), position, 'BTC')).toBeCloseTo(1.0, 10);
         });
     });
     describe(`getPosition()`, () => {
