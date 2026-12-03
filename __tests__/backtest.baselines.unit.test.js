@@ -931,8 +931,14 @@ describe('a run folder', () => {
         }, extra));
     }
 
+    // Each run is a trial (docs/eval-trials.md): the ledger goes to a temporary folder, and the run does not build its
+    // own report, because these tests build the report themselves.
     async function makeRun(extra) {
-        return (await runFromConfig(config(extra), {out: path.join(dir, 'runs'), runId: `r${++counter}`})).dir;
+        const trial = {family: 'baselines-test', purpose: 'unit test', writer: 'w', trialsDir: path.join(dir, 'trials'),
+            git: {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null}};
+        const run = await runFromConfig(config(extra), {out: path.join(dir, 'runs'), runId: `r${++counter}`,
+            trial: trial, report: false});
+        return run.dir;
     }
 
     const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));

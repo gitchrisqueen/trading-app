@@ -254,6 +254,14 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Trial ledger (issue #82). Measured 94.73-94.94 / 85.36-86.44 / 98.59-100 / 98.19 (a local run and the CI
+        // run differ slightly).
+        "**/src/backtest/trials.js": {
+            "statements": 94,
+            "branches": 85,
+            "functions": 98,
+            "lines": 98
+        },
         // Baselines (issue #59). Measured locally (statements / branches / functions / lines): 100 / 97.25 / 100 / 100.
         "**/src/backtest/baselines.js": {
             "statements": 99,

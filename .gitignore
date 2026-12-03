@@ -10,6 +10,8 @@ pids
 *.pid
 *.seed
 *.pid.lock
+# Trial ledger write lock (docs/eval-trials.md), left behind only by a crash
+eval/trials/*.lock
 
 # Grunt intermediate storage (http://gruntjs.com/creating-plugins#storing-task-files)
 .grunt
