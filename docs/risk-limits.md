@@ -122,24 +122,36 @@ Writes go to `<file>.tmp` and are renamed into place, mode 0600; keep the direct
 that exists but cannot be read or parsed halts the engine and is left untouched for the operator to inspect. A write
 that fails halts the engine in memory and says so on every failure: that halt is not on disk, so fix the file before
 restarting. Before each write the engine re-reads the file, and a halt found there is adopted, never overwritten.
-One engine per file: the engine takes `<file>.lock` (holding its process id) and a second engine on the same file,
+One engine per file: the engine takes `<file>.lock` (its process id and a token) and a second engine on the same file,
 in this process or another, refuses to start while the first runs. `src/app.js` removes the lock on a normal exit,
 SIGINT and SIGTERM. A lock left by a process that no longer runs is taken over, and so is one holding this process's
 own id that this process does not hold (a container restarted with the same process id). A lock whose id now belongs
 to an unrelated running process refuses the start; remove that lock file by hand only after checking no engine runs.
 Backtests and tests keep the state in memory.
 
-How the lock is taken (#167). The process id is written to a private temporary file, which is then hard-linked to
-`<file>.lock`. A link fails when the target exists, on any POSIX file system (a Docker named volume, a bind-mounted
-host directory, the overlay writable layer), so exactly one process creates the lock and it is never seen empty. A
-file system without hard links refuses the start with the link error. A lock that is empty or not a number (left by
-a version before #167, which wrote it in two steps) is read again three times, 10 ms apart, before it is judged. A
-stale lock is removed only by the process that creates `<file>.lock.takeover` (the same way), and only while the lock
-still holds what it judged stale; it then creates a new lock like any other process. So two processes that see the
-same stale lock cannot both take it, and a lock created meanwhile is never removed. A `.takeover` file lives for
-microseconds. If a process dies inside that window, the file stays and every start that finds a stale lock refuses
-and names it: check that no engine runs, then remove it by hand. A crash between writing the temporary file and
-removing it can leave a `<file>.lock.<id>.<time>.<random>.tmp` file; it is never read and can be deleted.
+How the lock is taken (#167). The lock holds `<pid>:<pid>.<time>.<random>`: the process id and a token unique to
+that start. It is written to a private temporary file, which is then hard-linked to `<file>.lock`. The code relies
+on the link failing with EEXIST when the target exists, so exactly one process creates the lock and it is never seen
+empty; it checks nothing else about the file system. A file system that refuses hard links (some network and FUSE
+mounts return EPERM or ENOTSUP) refuses the start with the link error. NFS is not supported: a retransmitted link
+can report EEXIST after it succeeded. A lock that is empty or not a number (left by a version before #167, which
+wrote it in two steps) is read again three times, 10 ms apart, before it is judged. A stale lock is removed only by
+the process that creates `<file>.lock.takeover` (the same way), and only while the lock still holds exactly what it
+judged stale; it then creates a new lock like any other process. A lock created meanwhile by a new process with the
+stale lock's process id (a container restarted as pid 1) carries a different token, so it is left alone. So two
+processes that see the same stale lock cannot both take it, and a lock created meanwhile is never removed. A clean
+stop removes the lock only while it still holds that engine's token. A `.takeover` file lives for microseconds. If a
+process dies inside that window, or the file cannot be removed (this is logged), the file stays and every start that
+finds a stale lock refuses and names it: check that no engine runs, then remove it by hand. A crash between writing
+the temporary file and removing it can leave a `<file>.lock.<id>.<time>.<random>.tmp` file; it is never read and can
+be deleted.
+
+What the lock does not protect. Two process-id namespaces sharing one state file, for example two containers that
+both run as pid 1 and mount the same volume: each reads the other's process id as its own, or as a process it cannot
+see, so both can start. Run one container per state file. Mixed versions: an engine from before #167 writes the lock
+in two steps, overwrites a lock it judges stale in place and removes the lock on stop without checking whose it is,
+so it bypasses the takeover; and this version takes over an older engine's lock that stays empty for more than about
+30 ms. Stop every older engine before starting this version on the same file.
 
 **Keep it on persistent storage.** Deleting the file, pointing `RISK_STATE_FILE` somewhere new, or keeping it on a
 container's writable layer (lost when the container is recreated) starts the engine with no halt, no high-water mark,
