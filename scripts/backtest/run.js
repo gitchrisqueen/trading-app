@@ -430,9 +430,12 @@ function committedReference(trial) {
 function summariseRun(dir, config) {
     try {
         const {generateReport} = require('../../src/backtest/report');
-        const {trades} = generateReport(dir);
+        const {trades, daily, risk} = generateReport(dir);
         const window = {from_ms: Date.parse(config.from), to_ms: Date.parse(config.to)};
         const metrics = trials.summariseReturns(trades, window);
+        // The weekly return on equity (issue #163, docs/eval-trials.md): for every run with daily equity points
+        metrics.weekly_return = daily ? trials.summariseEquityReturns(daily.returns, window, daily.currency) : null;
+        if (!daily) metrics.weekly_return_error = risk.reason;
         return {metrics: metrics, metricsError: null, trades: trades};
     } catch (error) {
         return {metrics: null, metricsError: `${error.name || 'Error'}: ${error.message}`};
@@ -704,3 +707,4 @@ if (require.main === module) {
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
     portableConfig, STRATEGIES, trialInput};
 module.exports.checkRun = checkRun;
+module.exports.summariseRun = summariseRun;
