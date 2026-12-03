@@ -21,11 +21,20 @@
 
 const fs = require('fs');
 const path = require('path');
+const {performance} = require('perf_hooks');
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const STATE_VERSION = 1;
+
+/**
+ * The default monotonic clock, in ms: performance.now(). Setting or stepping the host's wall clock does not move it,
+ * so the clock-jump check (#168) compares the wall clock with it.
+ */
+const MONOTONIC_CLOCK = Object.freeze({now: () => performance.now()});
+/** The default for `maxClockJumpMs`: one hour. */
+const DEFAULT_MAX_CLOCK_JUMP_MS = HOUR_MS;
 
 /** Lock files this process holds (fileStore with `lock`). */
 const HELD_LOCKS = new Set();
@@ -373,15 +382,34 @@ class RiskLimits {
      * @param {Object} [o.store] - {load(), save(state)}; default memoryStore()
      * @param {function(): (string|null)} [o.killSwitch] - default: never set
      * @param {function(Object): void} [o.onAlert] - called with every alert; errors in it are ignored
+     * @param {{now: function(): number}} [o.monotonicClock] - a clock in ms that changes to the host's wall clock do
+     *     not move; default performance.now(). A backtest passes its simulated clock, which then never disagrees
+     * @param {number} [o.maxClockJumpMs] - the most, in ms, that `clock` and `monotonicClock` may move apart between
+     *     two checks before the engine halts with `clock-skew`; above 0 and at most one day; default one hour
      */
-    constructor({clock, params, store = memoryStore(), killSwitch = () => null, onAlert = null} = {}) {
+    constructor({clock, params, store = memoryStore(), killSwitch = () => null, onAlert = null,
+        monotonicClock = MONOTONIC_CLOCK, maxClockJumpMs = DEFAULT_MAX_CLOCK_JUMP_MS} = {}) {
         if (!clock || typeof clock.now !== 'function') {
             throw new TypeError('RiskLimits: clock must have a now() method');
         }
         if (onAlert !== null && typeof onAlert !== 'function') {
             throw new TypeError('RiskLimits: onAlert must be a function');
         }
+        // The clock-jump check fails closed: no way to turn it off, and a bad setting stops the start
+        const mono = monotonicClock && typeof monotonicClock.now === 'function' ? monotonicClock.now() : undefined;
+        if (!isNum(mono)) {
+            throw new TypeError('RiskLimits: monotonicClock must have a now() method that returns a finite number' +
+                ' of ms');
+        }
+        if (!(isNum(maxClockJumpMs) && maxClockJumpMs > 0 && maxClockJumpMs <= DAY_MS)) {
+            throw new TypeError(`RiskLimits: maxClockJumpMs must be a number of ms above 0 and at most ${DAY_MS}` +
+                ` (one day); got ${String(maxClockJumpMs)}`);
+        }
         this.clock = clock;
+        this.monotonicClock = monotonicClock;
+        this.maxClockJumpMs = maxClockJumpMs;
+        // Both clocks at the last check; moved to every check (see _checkClock)
+        this._clockAnchor = {wall: clock.now(), mono: mono};
         this.params = params;
         this.store = store;
         this.killSwitch = killSwitch;
@@ -498,6 +526,42 @@ class RiskLimits {
         return true;
     }
 
+    /**
+     * The clock-jump check (#168), run before the trading day or a pause is read. Compares how far the wall clock
+     * and the monotonic clock moved since the last check. When they differ by more than `maxClockJumpMs`, either
+     * way, the wall clock jumped (or the host was suspended), so the trading day and the pauses cannot be trusted:
+     * halt with `clock-skew`. A reading that is not a finite number also halts. The anchor moves to every check, so
+     * slow drift between the two clocks never adds up, and a halt does not trip again on the next check. A halt
+     * already in force is kept and not alerted again (`halt`). Returns true when the clocks disagree.
+     * @returns {boolean}
+     */
+    _checkClock() {
+        const wall = this.clock.now();
+        let mono;
+        try {
+            mono = this.monotonicClock.now();
+        } catch (e) {
+            mono = NaN;
+        }
+        const wallMoved = wall - this._clockAnchor.wall;
+        const monoMoved = mono - this._clockAnchor.mono;
+        const drift = wallMoved - monoMoved;
+        const threshold = `${this.maxClockJumpMs} ms either way`;
+        if (!isNum(drift)) {
+            // A reading that is not a finite number: the anchor stays, and the clocks cannot be trusted (fail closed)
+            this.halt('clock-skew', 'not a number', threshold, 'a clock reading is not a finite number');
+            return true;
+        }
+        this._clockAnchor = {wall: wall, mono: mono};
+        if (Math.abs(drift) <= this.maxClockJumpMs) {
+            return false;
+        }
+        const direction = drift > 0 ? 'forward' : 'back';
+        this.halt('clock-skew', `${drift} ms`, threshold, `the wall clock moved ${direction} ${Math.abs(drift)} ms` +
+            ' against the monotonic clock since the last check (a clock jump, or a suspended host)');
+        return true;
+    }
+
     /** Check the kill switch; set means halt. Returns true when it is set. */
     checkKillSwitch() {
         let tripped = this.killSwitch();
@@ -524,6 +588,10 @@ class RiskLimits {
         const p = this.params;
         const s = this.state;
         let changed = false;
+        if (this._checkClock()) {
+            // The wall clock cannot be trusted: do not roll the trading day on it
+            return;
+        }
         const day = tradingDayStart(now, p.dayStartHourUtc);
         if (s.dayStart !== null && s.dayStart - day > DAY_MS) {
             // The saved trading day is more than a day ahead of the clock: the clock jumped forward once (and the
@@ -652,6 +720,7 @@ class RiskLimits {
      */
     activeTrip() {
         this.checkKillSwitch();
+        this._checkClock();
         const s = this.state;
         if (s.halt) {
             return `halted (${s.halt.limit}${s.halt.reason ? `: ${s.halt.reason}` : ''})`;
@@ -747,5 +816,6 @@ function clearHalt(state, {by, now, resetHighWater = false}) {
 
 module.exports = {
     RiskLimits, RISK_PARAM_RULES, assertRiskParams, tradingDayStart, freshState, validateState, memoryStore,
-    fileStore, assertStatePath, killSwitchCheck, clearHalt, releaseOnExit, REPO_ROOT, DAY_MS
+    fileStore, assertStatePath, killSwitchCheck, clearHalt, releaseOnExit, REPO_ROOT, DAY_MS, MONOTONIC_CLOCK,
+    DEFAULT_MAX_CLOCK_JUMP_MS
 };

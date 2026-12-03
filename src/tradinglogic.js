@@ -129,8 +129,12 @@ class TradingLogic {
         let riskStore = (options && options.riskStore) ||
             (options && options.riskStateFile ? riskLimits.fileStore(options.riskStateFile, {lock: true}) :
                 riskLimits.memoryStore());
+        // The clock-jump check (#168) compares `clock` with a monotonic clock: performance.now() by default. A
+        // backtest's simulated clock is its own monotonic clock (bars jump hours at a time); anything else may pass
+        // options.monotonicClock
         this.riskLimits = new riskLimits.RiskLimits({
             clock: clock, params: this.params, store: riskStore, onAlert: (options && options.onAlert) || null,
+            monotonicClock: (options && options.monotonicClock) || (this.isBacktest ? clock : undefined),
             killSwitch: (options && options.killSwitch) || riskLimits.killSwitchCheck({
                 env: (options && options.env) || process.env, file: (options && options.killSwitchFile) || null
             })
