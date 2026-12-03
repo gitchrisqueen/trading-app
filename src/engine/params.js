@@ -230,7 +230,24 @@ const DEFAULT_PARAMS = Object.freeze({
 
     // --- Event queue ---
     maxEventQueueLength: 100,
-    maxEventDurationMs: 60000
+    maxEventDurationMs: 60000,
+
+    // --- Risk limits (T24; src/engine/risklimits.js, docs/risk-limits.md). Research defaults, untested ---
+    maxDailyLossPct: 0.03, // realised + unrealised loss since the day's start, share of start-of-day equity: pause
+    dayStartHourUtc: 8, // the trading day starts at this hour UTC (Deribit's daily candle opens at 08:00 UTC)
+    maxDrawdownPct: 0.15, // equity this share below its high-water mark: halt
+    maxOpenPositions: 1, // positions and active brackets
+    maxOpenRiskPct: 0.02, // sum of the open trades' loss at the stop, share of equity
+    lossStreakLimit: 5, // losing trades in a row that pause entries
+    lossStreakPauseMs: 24 * 60 * 60 * 1000,
+    maxHandlerErrors: 5, // failed event handlers within handlerErrorWindowMs: halt
+    handlerErrorWindowMs: 10 * 60 * 1000,
+    maxHandlerStuckMs: 3 * 60 * 1000, // one event handler running this long (real time): halt
+    maxFailedCloses: 5, // close or cancel attempts failing in a row: halt
+    closeRetryBaseMs: 1000, // backoff after a failed close or cancel, doubling per failure
+    closeRetryMaxMs: 60000,
+    maxEquityAgeMs: 60000, // an exchange equity older than this is unknown: entries are refused
+    flattenOnHalt: false // also close open positions at market on a halt
 });
 
 const CONTEXT_RULES = Object.freeze(['spec', 'legacy']);

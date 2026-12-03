@@ -41,7 +41,9 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `sizing.js` | `positionSize` (size from the stop distance, tick form and inverse form, round down, leverage check), config checks, the instrument-spec view, and the legacy sizing kept for backtests | entry, stop, equity, instrument spec, parameters | `{size, reason, ...}`, numbers |
 | `exits.js` | Entries and exits (T23): stop buffer, limit and confirmation entries, the exit plans and their targets, the reward-to-risk filter per plan, the stop moves (breakeven, technical trail), the missed-entry rule, the parameter checks | a bracket, prices, bars, zone lines, parameters | prices, `{stop, reason}` or null, booleans |
 | `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
-| `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, stop moves (spec and legacy), broken-bracket clean-up | a Broker and its host (TradingLogic) | orders on the broker |
+| `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, stop moves (spec and legacy), broken-bracket clean-up, and the risk-limit choke point (`entryRiskRefusal`, `enforceRiskLimits`, T24) | a Broker and its host (TradingLogic) | orders on the broker |
+| `risklimits.js` | Risk limits (T24): daily loss, drawdown, open positions and open risk, loss streak, engine health, kill switch, the risk state file; see [risk-limits.md](risk-limits.md) | equity, trade results, handler and close outcomes, the clock, parameters | `null` or why an entry is refused; pause or halt |
+| `livegate.js` | The live-trading gate (T24): test network free, any other host only with both settings | the API host, the environment | allowed or refused, with a message |
 
 ## Data that flows between modules
 
@@ -121,7 +123,7 @@ split, while `__tests__/engine.strategyengine.unit.test.js` only checks that Str
 | T21 (landed) | `oddsenhancers.js` | Scores on the entry zone, ATR strength, profit zone per trade, minimum-score modes; the old scoring stays as `scoringRules: 'legacy'` |
 | T22 (landed) | `curve.js`, `trend.js`, `matrix.js` | Nearest fresh zones, price outside the range, sideways tolerance, the spec's table; the old rules stay as `contextRules: 'legacy'` |
 | T23 (landed) | `exits.js`, `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter; the old rules stay as `exitRules: 'legacy'` |
-| T24 | `trademanager.js` (risk limits) | Daily loss limit, max open positions, kill switch, live-trading gate |
+| T24 (landed) | `risklimits.js`, `livegate.js`, `trademanager.js` (the choke point) | Daily loss limit, drawdown stop, max open positions and open risk, loss-streak pause, engine-health limits, kill switch, live-trading gate ([risk-limits.md](risk-limits.md)) |
 | T25 (landed) | `market.js`, `params.js` (`instrument`, `timeframePreset`, `marketSetup`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets; the old map and the Daily / 180 / 60 set stay as `marketSetup: 'legacy'` |
 
 Each task changes the defaults it owns in `params.js`. A changed default is a behaviour change and follows
@@ -193,6 +195,7 @@ in `src/engine/params.js`).
 | `timeframePreset` | `daily` | `daily`, `hourly`, `weekly`, `monthly`, or a custom `{HTF, ITF, LTF}` (`setIncomeLevel` sets it) |
 | `weeklyLtfMinutes` | 240 | the `weekly` preset's LTF: 240 or 60 |
 | `maxEventQueueLength`, `maxEventDurationMs` | 100, 60000 | event queue warnings (the constructor options still win) |
+| Risk limits (T24) | see [risk-limits.md](risk-limits.md) | `maxDailyLossPct` 0.03, `dayStartHourUtc` 8, `maxDrawdownPct` 0.15, `maxOpenPositions` 1, `maxOpenRiskPct` 0.02, `lossStreakLimit` 5, `lossStreakPauseMs` 24 h, `maxHandlerErrors` 5 in `handlerErrorWindowMs` 10 min, `maxHandlerStuckMs` 3 min, `maxFailedCloses` 5, `closeRetryBaseMs` 1 s, `closeRetryMaxMs` 60 s, `maxEquityAgeMs` 60 s, `flattenOnHalt` false. Research defaults, untested. Checked before every entry in one choke point in the TradeManager |
 
 ### Market setup (T25)
 

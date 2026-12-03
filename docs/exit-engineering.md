@@ -160,6 +160,22 @@ node --max-old-space-size=12000 scripts/backtest/run.js --config v08a-baseline.j
 node --max-old-space-size=12000 scripts/backtest/report.js runs/v08a-baseline
 ```
 
+**Run-time cap and fallback.** Added on 2026-12-03, still before any run. A zone run's cost per bar grows with the
+length of the run (issue #134): measured on 2026-12-03 on one machine, not reproduced by CI, one year of the zone rules
+on BTC-PERPETUAL with the daily preset (2024-12-01 to 2025-12-01) took 159 s, and the primary range is 6.6 years.
+So:
+
+- Each of the four runs on the primary range has a wall-clock cap of 6 hours. A run that passes it is stopped. It
+  stays in the ledger as an abandoned trial (a `started` record with no `finished`), and the PR names it.
+- If any primary run is stopped at the cap, the PR reports the **fallback range 2024-12-01 to 2025-12-01** for all four
+  configurations instead: four more trials, the same families and keys, only `from` and `to` changed. A follow-up
+  issue for the primary range is filed with "Depends on: #134".
+- **What one year cannot show.** One year is one stretch of market conditions. A trail and a time stop act
+  differently in a trend than in a range, and in calm markets than in volatile ones, so an effect seen in one year may
+  not hold in another. One year also gives fewer trades, so the interval is wider and the smallest edge the count can
+  prove is larger: a variant can look better or worse by chance. The fallback answers "did the exit change trades in
+  this year", not "is the exit better".
+
 **What is reported**, side by side for the four runs: the trade count; exits by reason; expectancy in R with its 95%
 weekly block-bootstrap interval; mean winner and mean loser in R; time in trade (mean and median holding minutes);
 and the smallest edge the count can tell from zero (the report's `min_detectable_edge_r`). Three variant runs
