@@ -44,6 +44,7 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, stop moves (spec and legacy), broken-bracket clean-up, and the risk-limit choke point (`entryRiskRefusal`, `enforceRiskLimits`, T24) | a Broker and its host (TradingLogic) | orders on the broker |
 | `risklimits.js` | Risk limits (T24): daily loss, drawdown, open positions and open risk, loss streak, engine health, kill switch, the risk state file; see [risk-limits.md](risk-limits.md) | equity, trade results, handler and close outcomes, the clock, parameters | `null` or why an entry is refused; pause or halt |
 | `livegate.js` | The live-trading gate (T24): test network free, any other host only with both settings | the API host, the environment | allowed or refused, with a message |
+| `fundingfilter.js` | Variant V04, off by default: the 8-hour funding measure, its decile in the trailing year, and the veto that keeps a new long out of the queue when it is in the top decile ([variant-funding-decile.md](variant-funding-decile.md)). Called from `TradingLogic.entryFilter` and `StrategyEngine.entryFilter`; refuses to start with the filter on and no funding rows (none live) | `fundingFilter`, the bracket's side, the funding rows (`fundingRows`), the current time | null when off, else `{blocked, fundingFilter}` |
 
 ## Data that flows between modules
 
@@ -125,6 +126,7 @@ split, while `__tests__/engine.strategyengine.unit.test.js` only checks that Str
 | T23 (landed) | `exits.js`, `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter; the old rules stay as `exitRules: 'legacy'` |
 | T24 (landed) | `risklimits.js`, `livegate.js`, `trademanager.js` (the choke point) | Daily loss limit, drawdown stop, max open positions and open risk, loss-streak pause, engine-health limits, kill switch, live-trading gate ([risk-limits.md](risk-limits.md)) |
 | T25 (landed) | `market.js`, `params.js` (`instrument`, `timeframePreset`, `marketSetup`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets; the old map and the Daily / 180 / 60 set stay as `marketSetup: 'legacy'` |
+| V04 (landed) | `fundingfilter.js`, the `entryFilter` of `tradinglogic.js` and `strategyengine.js`, `fundingRows` through `runner.js` | The funding-decile filter, `fundingFilter: 'on'`; absent or `off` is the engine before it. Rolled back by reverting its PR |
 
 Each task changes the defaults it owns in `params.js`. A changed default is a behaviour change and follows
 [testing.md](testing.md): the matching known-defect and spec tests move in the same PR.

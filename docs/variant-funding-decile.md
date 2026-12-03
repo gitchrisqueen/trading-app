@@ -1,0 +1,150 @@
+# Funding-decile filter on zone trades (variant V04, `fundingFilter`)
+
+The question this variant asks ([plan](plans/strategy-alignment-plan.md), section 8, V04, "One-sided, weak
+evidence"): when perpetual funding is extreme, one side of the market is crowded and paying to stay in. Does a zone
+trade that joins the crowd do worse? The filter vetoes such entries, and the same run with and without it shows
+whether the vetoed trades were the worse ones.
+
+It is a variant, not a rule of the written strategy: the spec has no funding rule, and `eval/rules.json` does not
+list it. **Off by default.** A config or a parameters object without `fundingFilter`, or with `"off"`, behaves exactly
+as before the filter existed: the same normalised config, config hash and parameter hash (pinned in
+`__tests__/backtest.fundingfilter-config.unit.test.js`), and the same ledger, requests and decisions (the pinned
+replay tests are unchanged).
+
+The expected honest result is "no detectable effect": the evidence is weak and the zone strategy trades rarely. The
+filter is built so that this answer can be trusted: no lookahead, both decision paths identical, and two runs that
+differ only in this one setting.
+
+## The rule
+
+At each LTF decision, for every bracket that passed every rule of the strategy (the decision table, the
+reward-to-risk minimum and the odds-enhancer minimum), just before it would be added to the queue:
+
+1. **Knowledge time.** A row of `funding.csv` gives `interest_1h`, the funding of the hour that ENDS at `time_ms`
+   ([backtest.md](backtest.md), "Funding history"). It is known only from `time_ms` on. At decision time `now` the
+   filter reads only rows with `time_ms <= now`.
+2. **Measure.** The decision hour H is `now` rounded down to the whole hour. The measure at an hour is the sum of
+   `interest_1h` over the 8 rows that end at that hour and the 7 before it: the realised funding of the last 8 hours,
+   as a fraction of the position. It is defined only when all 8 rows are there. With no measure at H (a missing row
+   in those 8 hours), nothing is blocked.
+3. **Reference.** Every measure of an hour in (H - 365 days, H], the current one included. With fewer than 7,884
+   of them (90% of the 8,760 hours in the window), nothing is blocked.
+4. **Top decile.** The current measure is in the top decile when at least 9 in 10 of the reference measures are
+   strictly below it (integer arithmetic). **Ties:** a value tied with others counts only the values strictly below
+   it, so a tie never pushes a value into the top decile: a stretch of identical values is not "extreme".
+5. **Veto.** A `buy` (a new long) whose decision hour is in the top decile is not queued. A `sell` is never blocked.
+6. **When it acts.** Only when a bracket would be queued. It does not remove a bracket already waiting in the queue,
+   does not cancel a resting order and does not close an open position. It can only stop a bracket from being
+   queued: it never places, widens or keeps one.
+7. **Record.** In a backtest, a blocked bracket gets one record in `decisions.json` the first time it is blocked:
+   `uid: null` (so the trade log never joins it to an order), `blockedUid` (the bracket's uid), `blocked: "Funding in
+   its top decile"`, the usual facts (zone, timeframe, curve, trend, reward-to-risk, odds enhancers) and
+   `fundingFilter` (`hour`, `measure`, `below`, `n`, `topDecile`, `reason`). With the filter on, every queued
+   bracket's record also carries `blocked: null` and `fundingFilter`. In `StrategyEngine.evaluate` a blocked intent
+   has `accepted: false`, `reason: "Funding in its top decile"` and `fundingFilter`.
+
+Both decision paths apply it the same way: `TradingLogic.determineTrades` (live and backtest) through
+`TradingLogic.entryFilter`, and `StrategyEngine.decideTrades` through `StrategyEngine.entryFilter`. Both call the one
+pure module `src/engine/fundingfilter.js`. `entryFilter` is one function that returns null when no filter is on, or
+`{blocked, ...facts}`; it has the same shape as the slow-trend gate's hook in the open V02 pull request, so the two
+merge into one function.
+
+**Funding source.** The funding rows are data, not a parameter: the backtest command loads them with
+`loadFundingRows` (`src/backtest/fundinghistory.js`, through the holdout guard) from the window's start
+(`from` minus 365 days and 8 hours) to `to`, and hands them to the engine through `runBacktest({fundingRows})` and
+the `TradingLogic` option `fundingRows`. The parameters stay plain values, so the trial ledger records them as before.
+**Live there is no funding source:** with `fundingFilter: "on"` and no `fundingRows`, the `TradingLogic` constructor,
+`init` and `StrategyEngine.evaluate` refuse to start, rather than let every trade pass.
+
+## Parameters
+
+No source was read for any of these numbers; the plan gives none. Each is a research default, fixed before the first
+run and not tuned. There is one parameter set; nothing is swept.
+
+| Parameter | Value | Source |
+|---|---|---|
+| `fundingFilter` | absent or `"off"` (default), `"on"` | The switch. Not added to `DEFAULT_PARAMS`, so the parameter hash of every run without it is unchanged. Needs `fundingHistory`; refused with `tsmom` and `carry` |
+| Measure | the sum of `interest_1h` over the last 8 whole hours (`MEASURE_HOURS`) | Research default. 8 hours is the unit Deribit quotes funding in (`interest_8h`); summing the hourly rows keeps the knowledge time of each hour exact, where `interest_8h` is only "close to" that sum ([backtest.md](backtest.md)) |
+| Reference window | trailing 365 days (`WINDOW_DAYS`) | Research default. A trailing window follows changes in the funding level over the years; an expanding one would rank 2024 funding against 2019's. One year holds every season once |
+| Minimum history | 7,884 measures (90% of the window, `MIN_MEASURES`); before that nothing is blocked | Research default. A decile of a short history is noise; with less than the window the filter passes every bracket and the record says `too little funding history` |
+| Top decile | at least 9 in 10 of the window strictly below the current measure | Research default, the plan's word "decile" |
+| Side | only new longs are vetoed; no mirror for shorts in the bottom decile | Research default. The plan calls the evidence one-sided. The median 8-hour funding on the fetched BTC file is positive ([backtest.md](backtest.md), "Funding history"), so a bottom decile can sit near zero rather than mark a crowded short. A mirror would be a second hypothesis and a second trial |
+| Ties | ranked by the values strictly below | Research default, see the rule |
+| Queue time only | no cancel of queued, resting or open brackets | Research default; the task asks for a filter that can only block |
+
+## What it tests, and what it cannot
+
+- **Tests:** whether zone longs taken when funding is in its top decile do worse than the rest. If they do, the
+  filtered run's expectancy rises.
+- **Cannot:** separate "no effect" from "too few trades to tell". A top-decile veto touches about a tenth of the hours
+  and only the longs among them, so the removed sample will be small: a handful to a few dozen trades. Its
+  mean R has a wide interval; it can show a large difference at most, never a small one.
+- One bracket is open at a time, so a blocked trade can free the slot for a different one: the filtered run is not
+  the baseline minus some trades. The comparison counts trades that appear in only one run.
+- **Known finding, issue #179.** More than half of zone entries fill as taker (the engine re-sends an entry inside the
+  zone as a stop-market order), and stops can be very tight, so fees are a large share of R. This filter does not
+  change that. The results give the mean R before costs and the fees in R next to the net figure, and the number of
+  entries that filled as taker.
+
+## Real-data runs (fixed before the first run)
+
+Fixed on 2026-12-03, before any run of this variant. Exactly two configurations, run once each, at the same time:
+
+1. **Filter off**, family `zone-baseline`: the same config the V02 and V08a pull requests (#159, #161) pre-registered
+   as their zone baseline on this data, so the three baselines are comparable: every rule switch at its spec value,
+   the `daily` preset, the engine defaults, no `broker` key, funding from the fetched history.
+2. **Filter on**, family `v04-funding-decile`: the same config plus `"fundingFilter": "on"`.
+
+```json
+{
+  "family": "zone-baseline",
+  "purpose": "V04 pair, filter off: every rule switch at its spec value, BTC-PERPETUAL, daily preset, default costs",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1
+}
+```
+
+The filter-on config is the same with `"family": "v04-funding-decile"`, `"purpose": "V04 pair, filter on: ..."` and
+`"fundingFilter": "on"`. `family` and `purpose` are not in the config hash.
+
+- **Instrument and data:** BTC-PERPETUAL, the 1-minute candles and the funding history fetched with
+  `--to 2025-12-01` (the holdout boundary).
+- **Costs:** the simulated broker's defaults (no `broker` key), with funding charged from the fetched history.
+- **Primary range: 2019-05-01 to 2025-12-01.** The funding history starts with the row of 2019-04-30 11:00 UTC, so
+  the window first holds 7,884 measures at the decision hour **2020-03-24 05:00 UTC** (computed with this module on
+  the fetched file, reading row times only). Before that the filter blocks nothing, so the first ten and a half
+  months of both runs are the same trades.
+- **Cap and fallback.** A one-year zone run (2024-12-01 to 2025-12-01, daily preset, BTC) took 159 s on the host that
+  runs these (measured 2026-12-03, not reproduced by CI). The cost per bar grows with the length of the run (issue
+  #134), so a multi-year run can take hours. Each run has a wall-clock cap of 6 hours. A run that passes it is
+  stopped; it stays in the trial ledger as an abandoned trial and is named in the pull request. The pull request then
+  reports the fallback range, **2024-12-01 to 2025-12-01**, for both configurations (the same two configs with only
+  `from` changed), and a follow-up issue for the primary range is filed with "Depends on: #134". In the fallback range
+  the filter acts from the first decision (the funding history covers the year before it).
+- **What is reported for both, side by side,** from `npm run backtest:report` on each run folder
+  (`metrics.json`, `tradelog.csv`) and from `decisions.json`: trade count; expectancy in R with its 95% weekly
+  block-bootstrap interval; mean R before costs (`gross_pnl_ccy / risk_ccy`) and fees in R; the smallest edge the
+  count can tell from zero ([backtest-metrics.md](backtest-metrics.md)); entries filled as taker. Then: how many
+  brackets the filter blocked (records with `uid: null` in the filter-on run); how many baseline trades it removed
+  (baseline trades whose `uid` is a `blockedUid` in the filter-on run) and their mean R against the mean R of the
+  baseline trades it kept; and how many trades appear only in the filter-on run, with their mean R.
+
+**What one year, or one market regime, cannot show.** Funding extremes come in episodes (a leveraged rally, a squeeze),
+a few a year. One year holds only a few such episodes, so the removed trades come from one or two market episodes and
+say little about the next. And one regime cannot tell "crowded longs do worse" from "this year's rallies ended
+badly": a result over the fallback range is a description of that year, not evidence for or against the variant.
+
+## Results
+
+Not run yet.
+
+## Rolling back
+
+`git revert` the pull request: it adds the module, the switch and tests; with the switch absent the engine and every
+hash are master's. The trial records stay in `eval/trials/` ([eval-trials.md](eval-trials.md)); a revert does not
+lower the trial count.
