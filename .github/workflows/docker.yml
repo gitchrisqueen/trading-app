@@ -1,9 +1,12 @@
-# Docker image.
-# Pull requests: build the image only when a file the image build depends on changes. The Jest
-# workflow already runs `npm ci` and `npm run build` for every other change.
-# Publish: only after the Jest workflow (tradingapp_workflow.yml) succeeded for the same commit.
-#   - master: runs when the Jest workflow completes for a push to master.
-#   - `v*` tag: runs on the tag push and requires a successful Jest run on master for the tagged commit.
+# Docker image check for pull requests.
+# Builds the image only when a file the image build depends on changes. The Jest workflow already
+# runs `npm ci` and `npm run build` for every other change.
+#
+# This workflow never publishes. The image is published by release.yml, once per release, as
+# vX.Y.Z and latest. A human-pushed v* tag does not publish an image: release.yml is the only
+# publisher, so one version can never be pushed twice, and nothing is pushed from a commit that
+# has not passed Jest. To push the image for a tag that exists but has none, run release.yml by hand
+# with `republish_tag` (see docs/releasing.md).
 
 name: Docker Image
 
@@ -18,24 +21,13 @@ on:
       # so src/** and tests stay out; Jest already compiles those with `npm run build`.
       - '*.js'
       - .github/workflows/docker.yml
-  push:
-    # Publish `v1.2.3` tags as releases. Path filters do not apply to tags.
-    tags:
-      - v*
-  workflow_run:
-    # Runs with repository secrets from the default branch's copy of this file. The `if` on the
-    # publish job limits it to the Jest workflow's push-to-master runs from this repository.
-    workflows: ["TradingApp Workflow CI"]
-    types: [completed]
 
 permissions:
   contents: read
 
 concurrency:
-  # workflow_run fires for every Jest completion, so key those runs by run id: a skipped run for one
-  # PR must never cancel a pending master publish. Publishing is serialized in the job-level group.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.workflow_run.id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 env:
   # Docker image name.
@@ -44,8 +36,7 @@ env:
 jobs:
   builddocker:
     name: Build the Docker Image
-    # Pull requests only: build and smoke test, no registry login, no secrets.
-    if: github.event_name == 'pull_request'
+    # Build and smoke test only: no registry login, no secrets.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -57,96 +48,3 @@ jobs:
       - name: Smoke test the image
         # `npm start` must find the compiled lib/app.js baked into the image.
         run: docker run --rm --entrypoint sh "$IMAGE_NAME" -c 'test -f lib/app.js'
-
-  pushdocker:
-    name: Push Docker Image
-    # Never a pull request, never a failed or non-master Jest run, never a fork.
-    if: >-
-      (github.event_name == 'workflow_run'
-        && github.event.workflow_run.conclusion == 'success'
-        && github.event.workflow_run.event == 'push'
-        && github.event.workflow_run.head_branch == 'master'
-        && github.event.workflow_run.head_repository.full_name == github.repository)
-      || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    concurrency:
-      # One queue for master publishes, one per tag, so a master publish never replaces a pending tag publish.
-      group: docker-publish-${{ github.event_name == 'push' && github.ref || 'master' }}
-      cancel-in-progress: false
-    env:
-      # The exact commit the Jest workflow tested (master), or the tagged commit.
-      SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-      GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      EVENT_NAME: ${{ github.event_name }}
-    steps:
-      - name: Confirm the tested commit may be published
-        id: gate
-        run: |
-          if [ "$EVENT_NAME" = "workflow_run" ]; then
-            # Do not let a slower, older run overwrite `latest` after a newer tested master commit.
-            # The newest successful Jest push run on master is the one that publishes. A docs-only
-            # commit has no Jest run, so it never displaces a tested commit.
-            NEWEST=$(gh api "repos/$REPO/actions/workflows/tradingapp_workflow.yml/runs?branch=master&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
-            if [ -z "$NEWEST" ]; then
-              echo "::error::Could not read the newest successful Jest run on master."
-              exit 1
-            fi
-            if [ "$NEWEST" != "$SOURCE_SHA" ]; then
-              echo "::notice::$SOURCE_SHA is older than the newest tested master commit ($NEWEST); that run publishes instead."
-              echo "publish=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          else
-            # A tag push does not trigger the Jest workflow, so look up its run for the tagged commit.
-            PASSED=$(gh api "repos/$REPO/actions/workflows/tradingapp_workflow.yml/runs?head_sha=$SOURCE_SHA&event=push&branch=master&status=success" --jq '.total_count // 0')
-            case "$PASSED" in
-              ''|*[!0-9]*|0)
-                echo "::error::No successful Jest run on master for $SOURCE_SHA. If Jest is still running, re-run this job once it is green. A docs-only commit has no Jest run: tag an earlier tested commit."
-                exit 1
-                ;;
-            esac
-          fi
-          echo "publish=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
-        if: steps.gate.outputs.publish == 'true'
-        with:
-          ref: ${{ env.SOURCE_SHA }}
-          persist-credentials: false
-      - name: Build Docker image
-        if: steps.gate.outputs.publish == 'true'
-        # The revision label records which commit an image holds: `docker inspect` shows it.
-        run: docker build . --file Dockerfile --tag "$IMAGE_NAME" --label "org.opencontainers.image.revision=$SOURCE_SHA"
-      - name: Smoke test the image
-        if: steps.gate.outputs.publish == 'true'
-        run: docker run --rm --entrypoint sh "$IMAGE_NAME" -c 'test -f lib/app.js'
-      - name: Log into Docker registry
-        if: steps.gate.outputs.publish == 'true'
-        env:
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: echo "$DOCKERHUB_TOKEN" | docker login -u frostbyte07 --password-stdin
-      - name: Push Docker image
-        if: steps.gate.outputs.publish == 'true'
-        env:
-          REF: ${{ github.ref }}
-        run: |
-          IMAGE_ID=$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
-
-          if [ "$EVENT_NAME" = "workflow_run" ]; then
-            # Master: Docker `latest` tag convention.
-            VERSION=latest
-          else
-            # Tag `v1.2.3` publishes as `1.2.3`.
-            VERSION="${REF#refs/tags/v}"
-          fi
-
-          echo IMAGE_ID="$IMAGE_ID"
-          echo VERSION="$VERSION"
-          echo SOURCE_SHA="$SOURCE_SHA"
-
-          docker tag "$IMAGE_NAME" "$IMAGE_ID:$VERSION"
-          docker push "$IMAGE_ID:$VERSION"
