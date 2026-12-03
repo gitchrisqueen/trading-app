@@ -207,6 +207,51 @@ testing, and the gap. Read it this way:
 - `folds.json` has every candidate's training figures. If the selected candidate beat the others by little, the choice
   was close to arbitrary and its test result is close to a draw from the candidates.
 
+## The doubled-cost run
+
+The profit score's doubled-cost floor needs the same walk-forward at doubled costs (`docs/eval-profit.md`). For a
+walk-forward that is not a second walk-forward: selection must not be redone at doubled costs, because a candidate
+chosen at the harsher costs would be a second selection from the same data. So the doubled-cost command
+`scripts/backtest/walkforward-costs2x.js` re-runs only the parameter set each fold's test run used, on that fold's test
+window, with the maker fee, the taker fee and the slippage ticks doubled (the fees written out first, so the doubled
+config states the numbers it ran with) and funding left alone: funding comes from the funding history series, which the
+run config cannot scale. There is no training run. A flat fold has no test run and so no doubled-cost run. Each doubled
+run is one run of the run command's own code, a ledger trial of the family `<walk-forward family>-costs2x` with a purpose
+that names the walk-forward, the fold and the candidate (it is not a walk-forward purpose, so it is never a window of one).
+
+```bash
+node scripts/backtest/walkforward-costs2x.js walkforward/<id> --id <name> --writer <name> [--out walkforward-costs2x]
+```
+
+It reads the ledger and the test runs' `manifest.json`, writes `<out>/<id>/runs/<test run id>-costs2x/`, `progress.json`
+and, when every fold is done, `costs2x.json`. A run that fails stops it with no `costs2x.json`.
+
+### The doubled-cost output file
+
+`<out>/<id>/costs2x.json` is what the scoring command (`docs/eval-leaderboard.md`, "The stitched score") and the risk-based
+bar read. One entry in `folds` per fold, in order. The format was posted on issue #173 for the risk-based bar (#194):
+
+```json
+{
+  "version": 1, "kind": "walk_forward_costs2x", "id": "<--id>", "writer": "<--writer>",
+  "family": "<walk-forward family>-costs2x",
+  "walk_forward": {"id": "<walk-forward id>", "family": "<family>", "config12": "<12 hex>", "folds": 22},
+  "costs": {"multiplier": 2, "maker_fee": 0.0003, "taker_fee": 0.0007, "slippage_ticks": 4,
+            "funding": "not doubled: from the funding history series (or the constant rate the base run used)"},
+  "folds": [
+    {"fold": 1, "test_from": "<ISO>", "test_to": "<ISO>", "flat": false, "candidate": "c03",
+     "test": {"run_id": "f01-test-c03", "trial_id": "tr_..."},
+     "costs2x": {"run_id": "f01-test-c03-costs2x", "trial_id": "tr_...", "ledger_sha256": "<64 hex>",
+                 "run_dir": "runs/f01-test-c03-costs2x"}},
+    {"fold": 2, "test_from": "<ISO>", "test_to": "<ISO>", "flat": true, "candidate": null, "test": null, "costs2x": null}
+  ]
+}
+```
+
+`ledger_sha256` is the doubled run's broker ledger hash from its finished record (a reader checks it against the ledger
+row of `trial_id`); `run_dir` is relative to the folder the file is in. A flat fold adds a zero return for each daily
+point of `test_from` to `test_to` in the risk-based series.
+
 ## What walk-forward does not protect against
 
 - **Too few trades per fold.** A daily-preset test window of three months may hold only a handful of trades. The

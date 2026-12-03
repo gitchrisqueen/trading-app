@@ -368,6 +368,20 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // The doubled-cost re-run's config, checks and output file, and the stitched walk-forward score (issue #173).
+        // Measured with the eval.stitchedscore, eval.leaderboard, eval.scorecard and eval.score test files: 100 each.
+        "**/src/backtest/costs2x.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/stitchedscore.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
         // Walk-forward trials in the ledger (issue #85). Measured 100 / 100 / 100 / 100.
         "**/src/backtest/walkforward-trials.js": {
             "statements": 99,

@@ -93,6 +93,83 @@ A walk-forward card holds one fold per test trial of the walk-forward, each with
 against the test trial's R hash. Its out-of-sample periods are the test windows the ledger implies
 (`testWindows` in `src/backtest/walkforward-trials.js`), never a value from the card.
 
+### Walk-forward cards: the doubled-cost run and the stitched random entry
+
+A walk-forward card may also carry the evidence for two floors (issue #173, pre-registration section 4A, criteria A6
+and A7). Each part is optional. A card with neither still verifies, and its `floor_costs_doubled` and
+`floor_random_entry_baseline` fail closed ("no 2x-cost run supplied", "no baselines supplied"). A part that is present
+must match the ledger, or the whole card is **refused**:
+
+| Part of a walk-forward card | Re-derived or trusted |
+|---|---|
+| `costs2x`: one doubled-cost trial per fold that traded, with its trades | Re-derived. The card must name the walk-forward's doubled-cost family (`<family>-costs2x`), list exactly the folds that traded, and name for each a finished trial of that family whose purpose (`costs2x of walk-forward <id> config <12 hex>: fold k/F, candidate cNN`) names this walk-forward, this fold and the candidate the fold's test run used, over the fold's test window. The trades must match the trial's count and R hash, as every card's trades do. A fold that is missing, listed twice, or named by another fold's trial refuses the card |
+| The doubled-cost config | Re-derived from the two ledger configs, as the check `costs2x_config_rederived`: the doubled trial must equal its test trial in every setting but the maker fee, the taker fee and the slippage ticks, which must be exactly doubled (`makerFee` x 2, `takerFee` x 2, `slippageTicks` x 2), with the funding rate unchanged, the same data hashes (`data`) and the same code commit. A failure fails the entry's inputs, not the card |
+| `baselines`: the stitched random entry | Bound to the ledger, not recomputed. It must name every fold that traded with that test trial's id, run id and trade-ledger hash, and for each the count of scored trades it matched, which must equal the count the card's own trades give for that fold, so the baseline is tied to the sample that is scored. Its figures (the 95th percentile of each entry model, the seed count, the master seed, the strategy figures) are trusted, with the sha256 of `stitched-baselines.json`. The score's own baseline floor checks that they were made on exactly the scored trades with 1,000 seeds and master seed 1, and that the strategy's mean R is above the 95th percentile of **both** models |
+| `halts`: the risk-limit halts in test windows, and the sha256 of the log they were read from | Trusted (the log is not committed). Any halt in a test window fails `floor_max_drawdown` with the limit and fold (pre-registration section 1). A `stuck-handler` halt cannot be on a card: the scoring command refuses it |
+| `writer_checks`: the checks `npm run eval:stitched-score` made (`WF_REQUIRED_WRITER_CHECKS`) | Trusted. Each must be present and passed when the card carries any of the three parts above; a missing or failed one fails the entry's inputs |
+
+**The two floors, for a walk-forward.** `floor_costs_doubled` (A6) is the profit score of the stitched doubled-cost
+trades, at or above 0, on the same out-of-sample split as the main score. `floor_random_entry_baseline` (A7) needs the
+strategy's mean R above the 95th percentile of the random entry for **both** entry models, each stitched by seed (see
+"The stitched score" below). A single run's card carries one model only and never reaches promotion, so for a single run
+the floor checks the primary model alone, as before.
+
+### The stitched score
+
+Two commands make the evidence on the machine that has the runs. Every id, writer and log path is the one section 9 of
+the [pre-registration](go-no-go/preregistration.md) fixes. The commands have no option for the seed count, the master
+seed, a threshold or a cost multiplier.
+
+```bash
+# 1. The doubled-cost re-run: the selected parameter set of each fold, on that fold's test window, at doubled fees and
+#    slippage. At most one run per fold, no training run, no new selection; a flat fold stays flat.
+timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/backtest/walkforward-costs2x.js \
+  walkforward/gng-<name>-a1 --out walkforward-costs2x --id gng-<name>-costs2x-a1 --writer gng-<name>-costs2x \
+  > gng-logs/<name>-costs2x-a1.log 2>&1
+
+# 2. A1 to A7 on the stitched out-of-sample trades, with the stitched random entry
+timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/eval/stitched-score.js \
+  walkforward/gng-<name>-a1 --costs2x walkforward-costs2x/gng-<name>-costs2x-a1 \
+  --log gng-logs/<name>-a1.log --out stitched-score --id gng-<name>-score-a1 --writer gng-<name>-score \
+  > gng-logs/<name>-score-a1.log 2>&1
+
+# 3. The card, then the leaderboard
+npm run eval:card -- --walkforward walkforward/gng-<name>-a1 --score stitched-score/gng-<name>-score-a1 \
+  --costs2x walkforward-costs2x/gng-<name>-costs2x-a1
+npm run eval:leaderboard
+```
+
+(`npm run backtest:walkforward-costs2x` and `npm run eval:stitched-score` run the two scripts; give Node the heap flag
+directly for a multi-year run, as for the other commands.)
+
+| Command | Reads | Writes |
+|---|---|---|
+| `walkforward-costs2x.js <walk-forward folder> --id --writer [--out] [--config <12 hex>] [--quiet] [--allow-dirty]` | The trial ledger (the walk-forward must be complete in it) and, for each fold that traded, the test run's `manifest.json` in the walk-forward folder, which must be the ledger's record of the trial (run id, config and config hash) | `<out>/<id>/runs/<test run id>-costs2x/` (one run of the run command's own code per traded fold: a ledger trial of the family `<family>-costs2x`), `<out>/<id>/progress.json`, and, when every fold is done, `<out>/<id>/costs2x.json`. A run that fails stops the command with no `costs2x.json`. Every check that can be made before a trial is written is made for every fold first |
+| `stitched-score.js <walk-forward folder> --costs2x <folder> --log <file> --id --writer [--out] [--config <12 hex>]` | The trial ledger, the test runs and the doubled-cost runs (run folders, verified as `npm run eval:score` verifies a run), `costs2x.json`, the walk-forward command's log (only its fold lines and `RISK LIMIT` lines), and the 1-minute bars of each test window through the holdout guard (purpose `research`) | `<out>/<id>/score.json` (the verdict; `criteria` lists A1 to A7; `inputs` names the files it was made from by sha256) and `<out>/<id>/stitched-baselines.json`. It writes no trial; `--writer` is recorded in both files. Exit 0: A1 to A7 all pass; 1: verified but one failed; 2: an input did not verify (the files are written, marked as an input error) or the walk-forward cannot be scored at all (an incomplete walk-forward, a `costs2x.json` that does not match it, a `stuck-handler` halt in the log: nothing is written) |
+
+**What A1 to A7 are, on the stitched out-of-sample trades** (the trades of every test run that entered and exited inside
+its test window; a trade still open at the end of its window is marked to market there and is not scored, as for every
+walk-forward score):
+
+| # | In `criteria` | What it computes |
+|---|---|---|
+| A1 | `profit_score` | The lower bound of the 95% weekly block bootstrap of mean R (10,000 draws, seed 1, capped at the mean), above 0 |
+| A2, A3 | `min_trades`, `min_weekly_blocks` | At least 100 trades and 30 weekly blocks |
+| A4 | `max_drawdown` | At most 20% at 1% fixed-fraction risk, not ruined, **and no risk-limit halt in any test window** (read from `--log`) |
+| A5 | `year_concentration` | The best calendar year carries at most half of the total R, with total R above 0 |
+| A6 | `costs_doubled` | The same score on the doubled-cost trades, at or above 0 |
+| A7 | `random_entry_baseline` | Mean R above the 95th percentile of the stitched random entry, for the primary market entry and for the entry-cost bound |
+
+**The stitched random entry.** For each test run the command builds the random-entry profile of the scored trades of
+that window (trade count, side mix, stop distances and targets in price-R, the longest completed holding time as the
+time limit) and draws 1,000 seeds from master seed 1 (`deriveSeeds` of `src/backtest/baselines.js`, the same seeds in
+every run). Seed s of the stitched baseline is the total R over the total trades of seed s in every test run: a pooled
+mean, not a mean of run means. The 95th percentile is taken over the stitched seeds. A random trade still open at the end
+of the window is not counted, as the scored sample does not count the strategy's. Both models use the base run's costs
+(not the doubled costs): `random_entry` is the market entry of `docs/backtest-baselines.md` and `entry_cost_bound` the
+maker-open entry that bounds the entry-cost gap. A test run with no scored trade adds nothing; a flat fold has no run.
+The formulas are those of `baselines.js`; `src/backtest/stitchedscore.js` only stitches them.
+
 A card that does not verify is **refused**: it is listed under "Refused score cards" with the reason, the entry it
 names says its card was refused, and it is never scored, never promoted and never dropped. A card file whose name is
 not `tr_<16 hex>.json` or `wf_<16 hex>.json`, or that is not a plain file, is refused the same way, and is never
@@ -166,10 +243,10 @@ manual override and no provisional promotion.
 evidence of profit. Every figure on the leaderboard is from the research period, and the best of many tries looks good
 by luck. The go/no-go run decides, and live trading stays the owner's decision. Both files print this.
 
-**Today nothing can be promoted.** Single runs are never out-of-sample by this rule, and a walk-forward card has no
-doubled-cost run and no random-entry baseline for its stitched trades yet, so its `floor_costs_doubled` and
-`floor_random_entry_baseline` fail. The tooling for those is issue #173. Until #173 lands, no entry can be promoted,
-and that is the correct state: a gate that cannot check a floor must not open.
+**What can be promoted.** Single runs are never out-of-sample by this rule. A walk-forward is promoted only with a card
+that carries the doubled-cost run and the stitched random entry (see "The stitched score"): without them its
+`floor_costs_doubled` and `floor_random_entry_baseline` fail, because a gate that cannot check a floor must not open.
+The committed leaderboard holds no walk-forward card yet, so no entry is promoted today.
 
 ## How to add a result
 
@@ -178,7 +255,9 @@ and that is the correct state: a gate that cannot check a floor must not open.
    (the doubled-cost run folder must sit beside the run folder, in the same `runs/` folder), then
    `npm run eval:score -- runs/<run id> --oos FROM..TO --costs2x runs/<2x run id>`.
 3. Write the card: `npm run eval:card -- runs/<run id>`, or `npm run eval:card -- --walkforward walkforward/<id>` (add
-   `--config <12 hex>` when two walk-forwards share an id). The command refuses a run whose bars cannot be read, a name
+   `--config <12 hex>` when two walk-forwards share an id). For a walk-forward that can be promoted, first make the
+   doubled-cost run and the stitched score ("The stitched score"), then add `--score <score folder> --costs2x <costs2x
+   folder>` (the two go together). The command refuses a run whose bars cannot be read, a name
    that leaves its folder, a card holding a local path, and replacing an existing card with other content unless you
    pass `--replace` (the change then shows in the PR).
 4. `npm run eval:leaderboard`.
@@ -191,8 +270,8 @@ A card is optional: a trial with no card is still on the leaderboard, as not sco
 
 - Whether a strategy is profitable. Only the go/no-go run on the locked holdout says that.
 - Anything about trials that never reached the committed ledger, or about a run made outside it and never amended.
-- Whether a card's trusted parts are honest: the random-entry figures and the writer's checks come from run folders
-  that are not committed. The trades' R values are checked against the ledger; a run folder is not.
+- Whether a card's trusted parts are honest: the random-entry figures, the halts and the writer's checks come from run
+  folders and a log that are not committed. The trades' R values are checked against the ledger; a run folder is not.
 - Whether trades without an R multiple were left out of a card: the ledger's R hash covers only the trades with one.
 - Whether a card's trade times are the run's: the ledger's R hash binds the R values and their exit-time order, not the
   times, so the weekly blocks and the out-of-sample split rest on the card writer.
@@ -222,5 +301,9 @@ strategy was taken.
 | Every finished plain trial is a row, repeats included; the scored card is the one for that trial | Choosing one trial per parameter set would let a writer choose which run to show | Group rows by `param_hash` |
 | DSR for a plain row only when it is the family's candidate | `ledgerStatistics` computes the DSR for the family's best weekly Sharpe ratio, the one a selection would pick | Call `deflatedSharpe` per row |
 | Cards bind to the ledger through the R hash; the random-entry figures and the writer's checks are trusted | Run folders and bars are not in the repo; recomputing the baseline needs the bars | Commit the baseline inputs or run baselines in CI |
+| A walk-forward's doubled-cost runs are their own family (`<family>-costs2x`), with a purpose that is not a walk-forward purpose | Plain trials of the walk-forward's own family would become columns of its PBO and SPA statistics and change them; the pre-registration does the same for the benchmark twins |
+| A walk-forward's doubled-cost run doubles fees and slippage and not funding | The pre-registration: funding comes from a history series that the run config cannot scale. `score.js` still doubles a constant funding rate for a single run's doubled-cost run |
+| A walk-forward's random-entry profile is that of the scored trades of each test window, and open random trades are not counted | The baseline then matches the scored sample in trade count and side mix, and the strategy figure on the card is the scored one; a trade still open at the end of a window is not scored for the strategy, so it is not counted for the random runs either |
+| A halt in a test window fails the drawdown floor; a `stuck-handler` halt stops the scoring | Pre-registration section 1: a halt means trades after it are missing, and a `stuck-handler` halt is an infrastructure stop handled by the re-run rule |
 | Numbers in the JSON are rounded to 12 significant digits | A last-bit difference in a math library between machines must not make the check fail | Remove the rounding in `canonical` |
 | Ties ranked by entry id, a hash | A chosen name cannot buy a place in a tie. The family name still scopes PBO and SPA (see "What the leaderboard cannot tell you"; issue #191) | Change `compareEntries` |

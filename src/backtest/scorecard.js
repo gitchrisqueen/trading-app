@@ -22,6 +22,8 @@ const trials = require('./trials');
 const score = require('./score');
 const wft = require('./walkforward-trials');
 const lb = require('./leaderboard');
+const costs2x = require('./costs2x');
+const stitched = require('./stitchedscore');
 
 class CardError extends Error {
     constructor(message, code) {
@@ -112,14 +114,18 @@ function buildRunCard({scoreDoc, row, trades, row2, trades2, baselines, baseline
     });
 }
 
-/** A walk-forward card from its test trials' trade logs, in fold order. Pure. */
-function buildWalkForwardCard({wf, folds}) {
-    return seal({
+/**
+ * A walk-forward card from its test trials' trade logs, in fold order. Pure. `evidence` (optional) is the stitched
+ * evidence of `stitchedEvidence`: the doubled-cost trades, the stitched random-entry figures, the halts and the
+ * writer's checks.
+ */
+function buildWalkForwardCard({wf, folds, evidence}) {
+    return seal(Object.assign({
         card_version: lb.CARD_VERSION, kind: 'walk_forward', family: wf.family, walk_forward_id: wf.id,
         config12: wf.config12,
         folds: folds.slice().sort((a, b) => a.fold - b.fold).map(f => ({fold: f.fold, trial_id: f.row.trial_id,
             run_id: f.row.run_id, trades: toCardTrades(f.trades)})),
-    });
+    }, evidence || {}));
 }
 
 function readJsonFile(file, label) {
@@ -180,10 +186,80 @@ function readRunCard(runDir, options = {}) {
         trades2: tradesOf(dir2, loadTrades, 'the doubled-cost run'), baselines: b.doc, baselinesSha256: sha});
 }
 
+const sha256Of = (text) => crypto.createHash('sha256').update(text).digest('hex');
+
+/** The distribution block of a stitched random-entry model: its 95th percentile and that percentile's interval. */
+const modelP95 = (model) => {
+    const d = (model && model.expectancy_r && model.expectancy_r.distribution) || {};
+    return {p95: finite(d.p95) ? d.p95 : null, ci95: Array.isArray(d.p95_ci95) ? d.p95_ci95 : null};
+};
+
+/**
+ * The stitched evidence of a walk-forward from the two folders the commands leave (docs/eval-leaderboard.md): the
+ * scoring command's folder (score.json and stitched-baselines.json) and the doubled-cost command's folder
+ * (costs2x.json and runs/). score.json must name this walk-forward and the exact bytes of the other two files it was
+ * made from. Reads trade logs of the doubled-cost runs only; the leaderboard binds all of it to the ledger.
+ */
+function stitchedEvidence({wf, rows, scoreDir, costs2xDir, loadTrades}) {
+    if (!scoreDir || !costs2xDir) {
+        throw new CardError('--score and --costs2x go together: the card carries both or neither', 'NO_SCORE');
+    }
+    const scoreDoc = readJsonFile(path.join(scoreDir, stitched.SCORE_FILE), 'score.json (run npm run ' +
+        'eval:stitched-score first)').doc;
+    const base = readJsonFile(path.join(scoreDir, stitched.BASELINES_FILE), 'stitched-baselines.json');
+    const c2File = readJsonFile(path.join(costs2xDir, costs2x.FILE_NAME), 'costs2x.json');
+    const doc = scoreDoc || {};
+    const inputs = doc.inputs || {};
+    if (doc.kind !== 'walk_forward_stitched' || inputs.walk_forward_id !== wf.id ||
+        inputs.walk_forward_family !== wf.family || inputs.walk_forward_config12 !== wf.config12) {
+        throw new CardError('score.json was not made from this walk-forward (run npm run eval:stitched-score on ' +
+            'it first)', 'NO_SCORE');
+    }
+    if (inputs.baselines_sha256 !== sha256Of(base.text)) {
+        throw new CardError('stitched-baselines.json changed since score.json was written: score again',
+            'NO_SCORE');
+    }
+    if (inputs.costs2x_sha256 !== sha256Of(c2File.text)) {
+        throw new CardError('costs2x.json changed since score.json was written: score again', 'NO_SCORE');
+    }
+    const c2 = costs2x.parseFile(c2File.text);
+    const doubledRuns = path.join(path.resolve(costs2xDir), 'runs');
+    const doubled = c2.folds.filter(f => !f.flat).map((f) => {
+        const row = rows.find(r => r.trial_id === f.costs2x.trial_id && r.status === 'finished');
+        if (!row) {
+            throw new CardError(`the doubled-cost trial ${f.costs2x.trial_id} of fold ${f.fold} is not a finished ` +
+                'trial of the ledger', 'NO_TRIAL');
+        }
+        return {fold: f.fold, trial_id: row.trial_id, run_id: row.run_id, trades: toCardTrades(tradesOf(
+            childFolder(doubledRuns, row.run_id, 'a doubled-cost run id'), loadTrades,
+            `doubled-cost run ${row.run_id}`))};
+    });
+    const b = base.doc;
+    const primary = modelP95(b.random_entry);
+    const bound = modelP95(b.entry_cost_bound);
+    const strategy = b.strategy || {};
+    return {
+        costs2x: {id: c2.id, family: c2.family, folds: doubled},
+        baselines: {id: b.id, sha256: sha256Of(base.text), seeds_count: finite(b.seeds_count) ? b.seeds_count : null,
+            master_seed: finite(b.master_seed) ? b.master_seed : null,
+            strategy_trades: finite(strategy.trades) ? strategy.trades : null,
+            strategy_expectancy_r: finite(strategy.expectancy_r) ? strategy.expectancy_r : null,
+            random_entry_p95: primary.p95, random_entry_p95_ci95: primary.ci95, entry_cost_bound_p95: bound.p95,
+            entry_cost_bound_p95_ci95: bound.ci95,
+            folds: (Array.isArray(b.folds) ? b.folds : []).map(f => ({fold: f.fold, trial_id: f.trial_id,
+                run_id: f.run_id, ledger_sha256: f.ledger_sha256, trades: f.trades}))},
+        halts: {log_sha256: inputs.log_sha256, test_halts: Array.isArray(inputs.test_halts) ?
+            inputs.test_halts.map(h => ({fold: h.fold, limit: h.limit})) : []},
+        writer_checks: (Array.isArray(doc.checks) ? doc.checks : []).map(c => ({name: String(c.name),
+            ok: c.ok === true})).sort((x, y) => lb.cmp(x.name, y.name)),
+    };
+}
+
 /**
  * Read a walk-forward output folder (walkforward/<id>/) and build its card from its test runs.
  * @param {string} wfDir
- * @param {Object} [options] {trialsDir, config12, loadTrades}
+ * @param {Object} [options] {trialsDir, config12, loadTrades, scoreDir, costs2xDir}: the last two add the stitched
+ *        evidence (see `stitchedEvidence`); without them the card carries the test trades only
  */
 function readWalkForwardCard(wfDir, options = {}) {
     const loadTrades = options.loadTrades || defaultLoadTrades;
@@ -191,7 +267,8 @@ function readWalkForwardCard(wfDir, options = {}) {
     if (!safeName(id)) {
         throw new CardError(`walk-forward id ${JSON.stringify(id)} is not a folder name`, 'BAD_NAME');
     }
-    const found = wft.groupWalkForwards(ledgerRows(options.trialsDir))
+    const rows = ledgerRows(options.trialsDir);
+    const found = wft.groupWalkForwards(rows)
         .filter(w => w.id === id && (!options.config12 || w.config12 === options.config12));
     if (found.length !== 1) {
         throw new CardError(found.length ? `${found.length} walk-forwards in the ledger have the id ${id}: pass ` +
@@ -204,7 +281,9 @@ function readWalkForwardCard(wfDir, options = {}) {
     const runs = path.join(path.resolve(wfDir), 'runs');
     const folds = wf.rows.filter(r => r.walk_forward.role === 'test').map(row => ({fold: row.walk_forward.fold, row,
         trades: tradesOf(childFolder(runs, row.run_id, 'a test run id'), loadTrades, `test run ${row.run_id}`)}));
-    return buildWalkForwardCard({wf, folds});
+    const evidence = options.scoreDir || options.costs2xDir ? stitchedEvidence({wf, rows,
+        scoreDir: options.scoreDir, costs2xDir: options.costs2xDir, loadTrades}) : undefined;
+    return buildWalkForwardCard({wf, folds, evidence});
 }
 
 /** The file name a card is stored under. */
