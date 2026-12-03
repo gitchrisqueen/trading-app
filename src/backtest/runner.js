@@ -18,6 +18,7 @@
 
 const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
+const {hashJsonArray} = require('./jsonarray');
 const market = require('../engine/market');
 
 const MINUTE_MS = 60000;
@@ -67,6 +68,10 @@ function warmupStart(replayFrom, timeframes, venue = HistoricalDataConnector.VEN
 
 /** sha256 of a value's JSON text. */
 function hashJson(value) {
+    // An array is hashed element by element (the same bytes): a multi-year ledger is too long for one string
+    if (Array.isArray(value)) {
+        return hashJsonArray(value);
+    }
     return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
@@ -89,7 +94,7 @@ async function settle(connector, engine) {
  * Run one backtest.
  * @param {Object} options
  * @param {HistoricalDataConnector} options.connector
- * @param {{HTF, ITF, LTF}} options.timeframes   Engine timeframe values per role
+ * @param {{HTF, ITF, LTF}} [options.timeframes] Engine timeframe values per role (omit for a strategy without them)
  * @param {number} [options.replayTo]            Exclusive end of the replay, epoch ms (default: end of data)
  * @param {function(HistoricalDataConnector, {onDecision: function(Object): void}): Object} [options.engineFactory]
  *        Builds the engine. Default: the real TradingLogic, constructed with the connector and its clock, as a
@@ -113,8 +118,9 @@ async function runBacktest({connector, timeframes, replayTo = Infinity, engineFa
     const engineParams = Object.assign({instrument: connector.instrument, timeframePreset: timeframes}, params);
     const engine = engineFactory ? engineFactory(connector, {onDecision: onDecision}) :
         defaultEngineFactory(connector, engineParams, onDecision);
-    // A custom engine gets no parameters from here, so it gets the roles as properties
-    if (engineFactory) {
+    // A custom engine gets no parameters from here, so it gets the roles as properties. A strategy with no timeframe
+    // roles (the tsmom benchmark, src/strategies/tsmom.js) is run without `timeframes`.
+    if (engineFactory && timeframes) {
         engine.HTF = timeframes.HTF;
         engine.ITF = timeframes.ITF;
         engine.LTF = timeframes.LTF;

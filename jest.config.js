@@ -31,6 +31,7 @@ module.exports = {
         "**/src/backtest/holdout.js",
         "**/src/backtest/simbroker.js",
         "**/src/engine/*.js",
+        "**/src/strategies/*.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/vendor/**",
@@ -271,6 +272,32 @@ module.exports = {
         "**/src/backtest/report.js": {
             "statements": 99,
             "branches": 89,
+            "functions": 99,
+            "lines": 99
+        },
+        // Time-series momentum benchmark, risk-based metrics and funding history (issue #100). Floors just under
+        // measured (statements / branches / functions / lines).
+        "**/src/strategies/tsmom.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 94,
+            "lines": 99
+        },
+        "**/src/backtest/riskmetrics.js": {
+            "statements": 99,
+            "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/jsonarray.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/fundinghistory.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
