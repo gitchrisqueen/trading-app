@@ -75,23 +75,38 @@ const DEFAULT_PARAMS = Object.freeze({
     atrPeriod: 14,
     atrSmoothing: 'simple',
 
-    // --- Odds enhancers ---
-    // Legacy freshness rules only (the odds enhancers score the legacy touch count)
+    // --- Odds enhancers (T21, spec section 9) ---
+    // 'spec' (default): the four enhancers score the ENTRY zone (strength and time are measured once, when the zone
+    // is detected), strength is the leg-out range in ATRs, the profit zone is the reward of this trade in units of its
+    // risk, and the minimum score is `minOddsEnhancerScore`. 'legacy': exactly the scoring before T21 (the opposing
+    // zone is scored, strength is an angle, the profit zone is the one HTF number, the minimum is
+    // `legacyMinOddsEnhancerScore`), kept for backtest comparison only: the constructor and `init` refuse it outside a
+    // backtest.
+    scoringRules: 'spec',
+    // Freshness scores (image29). Under the legacy freshness rules the touch count is scored with the counts below
     freshnessScoreFresh: 3, // touch count at or below freshnessFreshMaxTouches
     freshnessFreshMaxTouches: 1,
     freshnessScoreRetested: 1.5, // touch count equal to freshnessRetestedTouches
     freshnessRetestedTouches: 2,
     freshnessScoreStale: 0,
-    strengthAngleStrong: 60, // degrees
+    // Strength, spec scoring: leg-out range over ATR(atrPeriod) read at the last base bar. Image24 has no numbers, so
+    // both thresholds are research defaults (spec section 13: strength_best_atr, strength_good_atr), untested
+    strengthBestAtr: 1.5, // at or above: strengthScoreStrong
+    strengthGoodAtr: 1.0, // at or above: strengthScoreMedium
     strengthScoreStrong: 2,
-    strengthAngleMedium: 45, // degrees
     strengthScoreMedium: 1,
     strengthScoreWeak: 0,
+    // Strength, legacy scoring only: an angle in degrees (the md gives 60 and 45; the engine could not compute it)
+    strengthAngleStrong: 60,
+    strengthAngleMedium: 45,
+    // Time in base (md, image31): base candles at or below timeMaxBarsBest score timeScoreBest, and so on
     timeMaxBarsBest: 3,
     timeScoreBest: 2,
     timeMaxBarsGood: 6,
     timeScoreGood: 1,
     timeScoreSlow: 0,
+    // Profit zone (image17): reward over risk at or above profitZoneRatioBest scores 3, at or above
+    // profitZoneRatioGood scores 1.5 (exactly 2 is Good, spec section 12 item 16), else 0
     profitZoneRatioBest: 3,
     profitZoneScoreBest: 3,
     profitZoneRatioGood: 2,
@@ -101,7 +116,18 @@ const DEFAULT_PARAMS = Object.freeze({
 
     // --- Trade filter ---
     minRewardRiskRatio: 3,
-    minOddsEnhancerScore: 7,
+    // Minimum odds-enhancer score (spec `min_score`). The md gives no number: 8 is a research default, untested.
+    // Spec scoring only; legacy scoring uses legacyMinOddsEnhancerScore.
+    minOddsEnhancerScore: 8,
+    // 'threshold' (default): a score of minOddsEnhancerScore or more takes a limit entry. 'seiden': a score of
+    // seidenLimitMinScore or more takes a limit entry, one of seidenConfirmMinScore or more (and under the limit
+    // score) takes a confirmation entry, anything lower is skipped. The seiden numbers come from a six-factor sheet,
+    // not from the four-factor maximum of 10: research defaults, untested.
+    scoreMode: 'threshold',
+    seidenLimitMinScore: 9,
+    seidenConfirmMinScore: 8,
+    // The fixed minimum before T21 (no stated basis). Legacy scoring only.
+    legacyMinOddsEnhancerScore: 7,
 
     // --- Sizing (T18) ---
     // 'spec': size from the stop distance, rounded down (src/engine/sizing.js positionSize).
@@ -278,5 +304,38 @@ function assertFreshnessRules(params, isBacktest) {
     }
 }
 
-module.exports = {DEFAULT_PARAMS, CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, FRESHNESS_TOUCHES, createParams,
-    assertContextRules, assertZoneDetection, assertFreshnessRules};
+/** Scoring rules (`scoringRules`, task T21). 'legacy' is the pre-T21 scoring, kept for backtests only. */
+const SCORING_RULES = Object.freeze(['spec', 'legacy']);
+/** How the minimum score decides the entry (`scoreMode`, task T21). */
+const SCORE_MODES = Object.freeze(['threshold', 'seiden']);
+
+/**
+ * Throws unless the scoring setting may run here: a known `scoringRules` and `scoreMode`, a minimum score of 0 to 10,
+ * thresholds in order, and 'spec' always; 'legacy' only in a backtest (the same rule as `assertFreshnessRules`).
+ * @param {Object} params
+ * @param {boolean} isBacktest
+ */
+function assertScoringRules(params, isBacktest) {
+    // Each check is [holds, message]; the first that does not hold is thrown
+    const checks = [
+        [SCORING_RULES.includes(params.scoringRules),
+            `scoringRules must be one of ${SCORING_RULES.join(', ')}; got ${params.scoringRules}`],
+        [SCORE_MODES.includes(params.scoreMode),
+            `scoreMode must be one of ${SCORE_MODES.join(', ')}; got ${params.scoreMode}`],
+        [params.minOddsEnhancerScore >= 0 && params.minOddsEnhancerScore <= params.maxOddsEnhancerScore,
+            `minOddsEnhancerScore must be between 0 and ${params.maxOddsEnhancerScore}`],
+        [params.strengthGoodAtr > 0 && params.strengthBestAtr > params.strengthGoodAtr,
+            'strengthBestAtr must be above strengthGoodAtr, which must be above 0'],
+        [params.seidenLimitMinScore > params.seidenConfirmMinScore,
+            'seidenLimitMinScore must be above seidenConfirmMinScore'],
+        [params.scoringRules !== 'legacy' || isBacktest,
+            "scoringRules 'legacy' is for backtest comparison only: refused outside a backtest"]
+    ];
+    const failed = checks.find(([holds]) => !holds);
+    if (failed) {
+        throw new Error(failed[1]);
+    }
+}
+
+module.exports = {DEFAULT_PARAMS, CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, FRESHNESS_TOUCHES, SCORING_RULES,
+    SCORE_MODES, createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules};

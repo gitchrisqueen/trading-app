@@ -65,9 +65,9 @@ describe('parameters', () => {
 
 describe('run config (default-off rule)', () => {
     const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
-    // Recorded on master at db4bb88 with this config, before V08a: the same formula as trialInput's paramHash
-    const MASTER_CONFIG_HASH = '484ce6d29de6586f3144df30f11bf725b09d73054de74b3aa9839af91cecad96';
-    const MASTER_PARAM_HASH = '23bc83cf79d89d76998111c995c7be953685b6fc98354e77e812be66038da3ac';
+    // Recorded on master at 4d9643b with this config, without V08a: the same formula as trialInput's paramHash
+    const MASTER_CONFIG_HASH = '4474fec3ea9d9d74aa456a3942e32994e1c4ed79e80551551ce5ebcc2be1abe2';
+    const MASTER_PARAM_HASH = 'c7d2e77126dbfab2e7565ae6de6462f0d0ff410fb79d30e1c8fdd63db7926801';
     const paramHash = (c) => hashJson({instrument: c.instrument, venue: c.venue, timeframes: c.timeframes,
         params: createParams(engineParams(c)), costs: resolveCosts(c)});
 
