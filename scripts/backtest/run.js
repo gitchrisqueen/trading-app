@@ -75,7 +75,8 @@ function normaliseConfig(raw) {
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode', 'marketSetup', 'family', 'purpose'].concat(EXIT_KEYS);
+        'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode', 'marketSetup', 'family', 'purpose']
+        .concat(EXIT_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
