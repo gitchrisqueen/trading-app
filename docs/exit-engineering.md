@@ -401,8 +401,9 @@ exit is one row with two (or more) exit fills:
 
 ### Limits
 
-- **Live fills.** In the replay the partial leg fills as a resting maker limit under the broker's fill rule, in full.
-  Live, a limit can fill in part or not at all; the flow above handles both, but no live run has been made.
+- **Live fills.** In the replay the partial leg fills as a resting maker limit under the broker's fill rule, in full,
+  with no queue: this favours the variant (live, a limit at a level price only touches may not fill). Live, a limit
+  can fill in part or not at all; the flow above handles both, but no live run has been made.
 - **Stop trigger price.** As for V08a: live stops trigger on the mark price, the replay on 1-minute trade prices. The
   breakeven stop sits close to price after a partial, so this matters for it.
 - **Memory only.** Which brackets have taken their partial is kept in memory. After a restart the stop is cut to the
@@ -435,7 +436,9 @@ Fixed on 2026-12-03, before the first real-data run with this code. Nothing here
 | `v08b-1y-baseline` | `zone-baseline` | none (partial target off) |
 | `v08b-1y-partial` | `v08-exit-engineering` | `"partialTarget": {"atR": 1, "fraction": 0.5, "breakeven": true}` |
 
-The common config (`purpose` differs per run):
+The two configs, exactly as run. `family` and `purpose` go into the trial record but not into the normalised config or
+its hash (`scripts/backtest/run.js`, `normaliseConfig`), so the two configs differ in their hash only by
+`partialTarget`. `v08b-1y-baseline.json`:
 
 ```json
 {
@@ -450,6 +453,36 @@ The common config (`purpose` differs per run):
   "startingEquityBTC": 1
 }
 ```
+
+`v08b-1y-partial.json`:
+
+```json
+{
+  "family": "v08-exit-engineering",
+  "purpose": "V08b partial target on: research default atR 1, fraction 0.5, breakeven true",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2024-12-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1,
+  "partialTarget": {"atR": 1, "fraction": 0.5, "breakeven": true}
+}
+```
+
+To reproduce: fetch the history once as [data.md](data.md) describes (`npm run fetch:deribit`, BTC-PERPETUAL, 1-minute
+bars and funding, ending at `--to 2025-12-01`), check out the commit named in the results below, keep the two files
+outside the repo (or commit them; the run command refuses a dirty tree), and run:
+
+```bash
+node --max-old-space-size=12000 scripts/backtest/run.js --config v08b-1y-baseline.json --run-id v08b-1y-baseline-m24e1f15
+node --max-old-space-size=12000 scripts/backtest/run.js --config v08b-1y-partial.json --run-id v08b-1y-partial-m24e1f15
+```
+
+Each run writes `runs/<run id>/` (git-ignored: `ledger.json`, `tradelog.csv`, `report.md`, `metrics.json`) and appends
+its trial to `eval/trials/<branch>.jsonl`. The `ledger_sha256` in the trial's `finished` record identifies the
+ledger: a rerun on the same commit and data gives the same hash.
 
 **Rerun on the new master (added 2026-12-03 after 20:12 UTC, before any run on it).** After the two trials below were
 run, `master` moved to 24e1f15 (PR #207, issue #193: one bracket per zone pair; a queued or resting bracket keeps its
@@ -474,9 +507,18 @@ count can prove is large. The runs answer "did the partial target change the tra
 ### Results (V08b, one year, 2024-12-01 to 2025-12-01)
 
 Run on 2026-12-03 at branch commit bac4d4a, which contains `master` 24e1f15 (PR #207, issue #193) and PR #184 (issue
-#179). One trial each in `eval/trials/v08b-partial-targets.jsonl`, reports from the run command (seed 1, 10,000
-bootstrap draws), risk events from each run's log. Measured on one machine, not reproduced by CI. The run manifests say
-`git.dirty: true` only because the run appends to the tracked ledger file.
+#179). The pre-registration above was committed first, at b48190c, and the rerun note at bac4d4a itself, both before
+the runs they describe. The trial records show a clean tree (`git.dirty: false`) at bac4d4a. After bac4d4a this branch
+changed no engine code (only docs, tests, coverage floors, the leaderboard and merges of `master` commits that touch
+no engine file), so the merged code runs these configs the same way; bac4d4a stays reachable from the pull request.
+
+Where each figure comes from. One trial each in `eval/trials/v08b-partial-targets.jsonl`; its `finished` record holds
+the trade count, mean R and the full `ledger_sha256` (baseline
+`6d7f48c400287ce88260ce39a0a5477152424893d4011ca7bb294d195d317254`, partial target
+`2d868e19ae958ed5b8be8a3c63070706efddcb201c5a9e94d7da3ad16612ae09`). Every other figure in the table is read from that
+run's `runs/<run id>/report.md`, `metrics.json` and `tradelog.csv` (seed 1, 10,000 bootstrap draws) and the halts and
+pauses from the run's console log; those files are not committed (`runs/` is git-ignored) and are rebuilt by the
+commands above. Measured on one machine, not reproduced by CI.
 
 **Both configurations lost money and were halted by the drawdown limit, at different dates.** The risk limits run
 inside every backtest (task T24). Each halt followed the run's last exit (the log line carries no time; the halt is the
@@ -488,7 +530,7 @@ variant covers about seventeen weeks against the baseline's thirteen.
 | Trial | `tr_be13efe4bebb9d0b` | `tr_2c66c17e7d3a6c64` |
 | Run id | `v08b-1y-baseline-m24e1f15` | `v08b-1y-partial-m24e1f15` |
 | Family | `zone-baseline` | `v08-exit-engineering` |
-| Ledger sha256 | `6d7f48c4…` | `2d868e19…` |
+| Ledger sha256 (full value above) | `6d7f48c4…` | `2d868e19…` |
 | Halt | drawdown 15.33% (limit 15%), equity 1.0204 BTC against a high-water mark of 1.2052, after the exit at 2025-03-22 13:28 UTC | drawdown 15.29%, equity 0.8821 BTC against 1.0413, after the exit at 2025-04-16 10:32 UTC |
 | Pauses before the halt | 5 loss-streak (5 losses in a row, 24 h), no daily-loss | 3 loss-streak, no daily-loss; a fourth loss-streak pause was logged with the halting trade, after the halt |
 | First and last entry | 2024-12-20 17:56 to 2025-03-22 11:52 UTC | 2024-12-20 17:56 to 2025-04-16 10:16 UTC |
@@ -504,30 +546,31 @@ variant covers about seventeen weeks against the baseline's thirteen.
 | Entries filled as taker | 0 of 67 | 0 of 115 |
 | Mean winner / mean loser, R | 2.92 / -1.23 | 0.87 / -1.23 |
 | Holding minutes: mean, median, longest | 82, 38, 786 | 73, 29, 1,019 |
-| Smallest edge the count can tell from zero | 0.65 R | 0.32 R |
+| Smallest edge the count can tell from zero (95%, 80% power; the report's `min_detectable_edge_r`) | 0.65 R | 0.32 R |
 
 "Before fees and funding" is net R plus the fees and minus the funding of each trade; slippage is in the fill prices
 and stays in. No entry filled as taker in either run: since PR #184 (issue #179) a limit entry is no longer sent once
 price is inside its zone, so the stop-market entries that paid the taker fee in the V08a runs are gone. Fees are still
-about 0.22 R a trade.
+about 0.22 R a trade. "Too few weeks to rely on" is the report's own label for a weekly block bootstrap on fewer than
+30 blocks: the variant's interval ends just below zero, but on 14 blocks it is not evidence of a negative edge.
 
 **What this shows.**
 
 - **Under the go/no-go rules both configurations fail**: each was halted by the drawdown limit
   ([go-no-go/preregistration.md](go-no-go/preregistration.md), section 1). The partial target is not a go/no-go
   candidate in any case.
-- **The variant halted later; that is not the same as being better per trade.** It traded about three and a half weeks longer and
-  took 115 trades against 67. Its mean net R per trade was lower (-0.24 against -0.12) and its mean R before costs was
+- **The variant halted later; that is not the same as being better per trade.** It traded about three and a half
+  weeks longer and took 115 trades against 67. Its mean net R per trade was lower (-0.24 against -0.12) and its mean R before costs was
   below zero (-0.02 against +0.11).
 - **On the same entries the partial target cost R in this period, by less than the sample can resolve.** All 67
   baseline trades were also taken by the variant (its other 48 came after the baseline's halt). A descriptive look at
-  those 67, not pre-registered: mean net R -0.12 off and -0.28 on, a per-trade difference of -0.16 R with a standard
+  those 67, not pre-registered, matched on uid and entry time in the two trade logs: mean net R -0.12 off and -0.28 on, a per-trade difference of -0.16 R with a standard
   deviation of 1.12 R, a standard error of about 0.14 R, so the difference is not distinguishable from zero. Of the 67,
   11 stop-outs became a partial plus a breakeven exit (better), 7 target exits became a partial plus a breakeven exit
   and 11 stayed target exits but with half the position taken at 1R (both worse).
 - **What the partial changes.** The share of trades above zero rose from 27% to 47% and the mean winner fell from
-  2.92 R to 0.87 R. In this period enough trades ran to 3R that taking half off at 1R gave back more than the breakeven
-  exits saved.
+  2.92 R to 0.87 R. In this sample enough trades ran to 3R that taking half off at 1R gave back more than the breakeven
+  exits saved, by a margin the sample cannot tell from zero.
 - **Neither made money net of costs.** The baseline made +0.11 R a trade before costs and paid 0.23 R in fees. This is
   one stretch of weeks before a halt, not evidence of an edge.
 
