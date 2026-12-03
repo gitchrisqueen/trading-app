@@ -125,7 +125,7 @@ The filter-on config is the same with `"family": "v04-funding-decile"`, `"purpos
   (daily preset, BTC) took 159 s there (measured 2026-12-03, not reproduced by CI). Both configurations of this
   variant had been started once on the full range at 09:32 UTC under the first registration; they were stopped
   before finishing, when the range changed, and stay in the trial ledger as two abandoned trials. The full range
-  moves to a follow-up issue that depends on #134.
+  moves to the follow-up issue #189, which depends on #134.
 - **Which funding the deciles use.** For a decision at time t the window is the year of measures before t, so at the
   first decision (2024-12-01) it reaches back 365 days, to 2023-12-02 (2024 has a 29 February). That is past data,
   before the replay and before the holdout; the run loads the funding rows from 2023-12-01 16:00 UTC (`from` minus
@@ -184,7 +184,7 @@ case where the rule fires less. And only a long decided in such an hour is vetoe
 touched a trade, so it cannot have helped or hurt. It cannot say whether vetoing crowded longs works: zero removed
 trades is no evidence either way. Both runs lost about 0.93 R a trade, with fees about 0.41 R of it and 24 of 35
 entries filled as taker (issue #179); the variant does not change that. A test with any power needs the full range
-(the follow-up issue, which depends on #134) and probably more instruments.
+(issue #189, which depends on #134) and probably more instruments.
 
 `decisions.json` records queue events, not trades. The filter-off run has 7,899: 34 of them for the 19 vetoed
 brackets (a bracket is recorded again each time it re-enters the queue) and 7,865 for the rest. The filter-on run has
