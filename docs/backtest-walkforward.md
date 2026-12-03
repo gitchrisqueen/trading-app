@@ -1,0 +1,197 @@
+# Walk-forward testing
+
+Several strategy parameters are research guesses (minimum score, strength thresholds, pivot length, exit plan). A
+parameter set chosen because it did best on some history says nothing about the future on that same history. Walk-forward
+testing fixes the order of events: choose parameters on a **training window**, apply them unchanged to the next,
+unseen **test window**, roll forward, and judge the strategy only on the stitched test windows. This is the validation
+step of [the strategy alignment plan](plans/strategy-alignment-plan.md) (sections 6 and 8): anchored folds of 12 months
+of training and 3 months of testing, with the last 12 months of data locked away for the one go/no-go run
+([eval-holdout.md](eval-holdout.md)).
+
+Backtest only: nothing here places an order or talks to an exchange. The engine, the simulated broker, the metric
+definitions and the strategy are unchanged. The method is in `src/backtest/walkforward.js`; the command that connects it
+to the backtest is `scripts/backtest/walkforward.js`.
+
+```bash
+npm run backtest:walkforward -- my-walkforward.json --folds-only     # print the fold table, run nothing
+npm run backtest:walkforward -- my-walkforward.json                  # run; writes walkforward/<id>/
+npm run backtest:walkforward -- my-walkforward.json --id wf-try-2 --out walkforward --writer my-writer --quiet
+```
+
+The command prints the fold table first. `--folds-only` stops there: no data is read and no trial is written, so the
+folds can be reviewed before anything runs. `--allow-dirty` and `--writer` are passed to the trial ledger as for
+`npm run backtest` ([eval-trials.md](eval-trials.md)).
+
+## The config
+
+```json
+{
+  "family": "v02-slow-trend",
+  "purpose": "walk-forward of the slow-trend gate, exit plan grid",
+  "base": {
+    "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+    "timeframes": "daily",
+    "broker": {"fillRule": "trade_through", "slippageTicks": 2, "makerFee": 0.00015, "takerFee": 0.00035}
+  },
+  "from": "2019-01-01",
+  "mode": "anchored", "trainMonths": 12, "testMonths": 3,
+  "grid": {"exitPlan": ["plan1", "plan2"], "stopBufferTicks": [1, 2, 3]}
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `family` | required | The trial-ledger family of every run ([eval-trials.md](eval-trials.md), "Families") |
+| `purpose` | empty | Free text, at most 200 characters, added to the purpose of every run |
+| `base` | required | A backtest run config ([backtest.md](backtest.md)) without `from`, `to`, `family` or `purpose`: the data, the timeframes, the broker, the rule switches. Everything every candidate shares |
+| `from` | required | The first day of a month (`YYYY-MM-01`). The first fold's training window starts at that month's first daily bar |
+| `to` | the holdout start | The research end, a UTC date. The last fold ends at or before it. Never later than the holdout start: a later value is refused (below) |
+| `mode` | `anchored` | `anchored` (the training window starts at `from` and grows) or `rolling` (it keeps `trainMonths` and slides) |
+| `trainMonths`, `testMonths` | 12, 3 | Whole calendar months. The step between folds is `testMonths` |
+| `candidates` or `grid` | one required | A list of override objects, or a grid whose keys each list values (the cartesian product, keys sorted, values in the order written). An override may set any run-config key except `from`, `to`, `family`, `purpose`, `data`, `instrument` and `venue` |
+| `maxCandidates` | 32 | May be lowered, never raised. A list or a grid above the limit is refused before anything runs |
+| `selection` | `expectancy_r` | The selection rule (below). Only one exists today |
+| `minTrainTrades`, `minTrainExpectancyR` | 30, 0 | The floors a candidate must meet on the training window to be selectable |
+
+Unknown keys are refused. The normalised config is hashed (sha256 of its JSON) and the hash is in `report.md`,
+`metrics.json` and the purpose of every run.
+
+## The fold table rule
+
+- Edges are the first of a calendar month at the venue's daily-bar boundary, in UTC. On Deribit a daily bar opens at
+  08:00 UTC (`VENUES.deribit.barOffsetsMinutes`), so every edge is `YYYY-MM-01T08:00Z` and a daily bar is never cut
+  between training and testing. Months have their real lengths (a fold of 3 test months is 90 to 92 days).
+- Fold *k* (from 0): the test window is months `[from + trainMonths + k * testMonths, + testMonths)`. The training window
+  ends where the test window starts and begins at `from` (anchored) or `trainMonths` earlier (rolling). Training and
+  test never overlap and have no gap. Consecutive test windows touch and never overlap.
+- A fold exists only if its test window ends at or before the research end. The research end is never later than the
+  holdout start, so **no fold, in training or in testing, reads a bar at or after the holdout boundary**. Because the
+  edges sit at 08:00, a test window that should end on `2025-06-01` needs `to` of `2025-06-02` or later: its end is
+  `2025-06-01T08:00Z`.
+- A research end inside the holdout is refused. The config check calls the holdout guard
+  (`assertRangeAllowed`, purpose `research`) on the whole research range, so the refusal is the guard's own
+  `HoldoutError` (`HOLDOUT_LOCKED`); the code does not clamp the range or retry a shorter one. Every window run then
+  loads its own data through the same guard (`docs/backtest.md`, "Holdout"). There is no go/no-go purpose and no
+  approval id anywhere in this code, so nothing here can read the holdout.
+- A config with no fold (a research period shorter than `trainMonths + testMonths`) is refused.
+
+## The selection rule
+
+For each fold, every candidate is run on the training window. The candidate to apply is chosen from those training
+results only, by `selectCandidate` (one function, so the profit score (`docs/eval-profit.md`, `src/backtest/score.js`) can replace
+it; neither had merged when this was written):
+
+1. A candidate is **selectable** only if its training window has at least `minTrainTrades` trades with an R multiple and
+   an exit time, and a mean R above `minTrainExpectancyR`. A candidate that fails a floor is never selected, however
+   good its other figures look.
+2. The highest mean R in training wins.
+3. A tie goes to the candidate with more training trades, then to the one listed first. The result does not depend on
+   anything but the training figures and the config order.
+4. If nothing is selectable, the fold records **no trade**: no test run is made, and the test window is scored as flat
+   (zero trades), not skipped. The stitched metrics' window still spans that fold, and `report.md` says how many folds
+   were flat.
+
+The selected candidate's overrides are then used, unchanged, for one run on the test window. Nothing from the test run
+goes back into selection.
+
+## What counts as a trial
+
+Every window run is one call of the backtest command's own code (`runFromConfig`), so it is a trial in the ledger
+([eval-trials.md](eval-trials.md)) and is written before any bar is read, with the walk-forward's family:
+
+- each candidate on each training window: `folds x candidates` trials;
+- the selected candidate on each test window: one trial per fold that traded.
+
+A fold that is flat adds no test trial. The purpose of every run reads
+`walk-forward <id> config <hash12>: <F> folds x <C> candidates; fold <k>/<F> <train|test>, candidate <cNN>`, so the
+later statistics can count the trials of one walk-forward, and tell training runs from test runs, from the ledger alone.
+`metrics.json` repeats the count (`counts`, `trial_count_note`). The runs are serial: the ledger takes a per-writer
+lock for each run, so parallel candidates would only queue. Commit `eval/trials/<writer>.jsonl` with the PR that reports
+a walk-forward result.
+
+Before any trial is written, the command checks that every candidate gives a valid run config for every window and
+that the data starts early enough for the first window's warm-up, so a bad config does not leave `failed` trials behind.
+
+## The warm-up and state decision
+
+Each window is a fresh run of the engine through the backtest command (`docs/backtest.md`, "Warm-up"). Three rules
+follow, and a test window sees only what was known at its start:
+
+- **Warm-up comes from before the window.** The run loads 1-minute bars from `warmupStart` (93 days before the window for
+  the daily preset, moved back to the start of the timeframe bar) up to the window's end and no further. For a test
+  window the warm-up bars are training-period bars. That is allowed: they were all known at the test window's start.
+- **Nothing after the window's end is loaded**, for training or for testing. A training run cannot see test data, and a
+  test run cannot see the bars after its own end. This is stronger than only forbidding lookahead inside the replay.
+- **No state is carried between windows.** The engine, its zone history (zones, touch counts, visits), its queued
+  brackets, its open positions and the account all start fresh in every window; the account starts at
+  `startingEquityBTC`. The test run does not continue from the end of the training run: that run used the other
+  candidates' parameters as well as the chosen one, and a continuing engine would have to be replayed through the
+  training window with the *selected* parameters, which the harness knows only after the fact. Zones older than the
+  warm-up window are therefore not visible at the start of a window, in training and in testing alike, which is how a
+  restarted engine would begin.
+- **Positions never cross a fold boundary in the result.** A trade still open when a window ends is marked to market at
+  the last replayed close with a pretend taker exit fee, flagged `open_at_end`, and counted with exit reason
+  `end_of_run`, as the trade log already does ([backtest-metrics.md](backtest-metrics.md)). The report counts them.
+
+The cost of the fresh start is that the first days of every window trade on a history of at most the warm-up length. That
+is the same for every candidate, and for training and testing.
+
+Each window's trade log is checked against its window: a trade that enters before the window, or at or after its end, or
+exits after it, stops the run (`OUTSIDE_WINDOW`).
+
+## Stitching and the output
+
+`walkforward/<id>/` (git-ignored; the id is `wf-<first 12 hex of the config hash>` unless `--id` is given, and an
+existing folder is refused):
+
+| File | Contents |
+|---|---|
+| `config.json` | The normalised config that was hashed |
+| `folds.json` | Per fold: the windows, every candidate's training trades and mean R (and why one was not selectable), the selected candidate and its overrides, the training and test figures, run ids and trial ids |
+| `trades.csv` | The stitched out-of-sample trade log: the test windows' trades in fold order, with the trade log's columns, then `fold`, `candidate_id` (the parameter set that made the trade) and `run_trade_id` (its id inside its run). `trade_id` is renumbered over the whole log |
+| `equity.csv` | The cumulative R of the stitched trades by exit time. It adds R multiples; it is not a compounded balance, because each window starts from a fresh account |
+| `metrics.json` | The stitched metrics (`out_of_sample`, from `computeMetrics`, unchanged), the trial counts, the training-versus-test figures and the warnings |
+| `report.md` | The same, readable: the config hash, the "Read this first" warnings, the stitched figures with their sample sizes, one row per fold, and the decay |
+| `runs/<run id>/` | The run folder of every window (`docs/backtest.md`, "Output") |
+
+The standard metrics are computed on the stitched log with the replay window set to the span of the test windows, so
+exposure and trades per month include flat folds.
+
+## Reading training versus test
+
+`report.md` gives, for the folds that traded, the trade-weighted mean R of the selected candidate in training and in
+testing, and the gap. Read it this way:
+
+- The training figure is the **best of C candidates** on data the selection could look at, so it is optimistic by
+  construction, even with no skill at all. Some gap is expected.
+- A test figure near the training figure, with enough trades behind both, is what a robust parameter would show.
+- A test figure far below it (the gap close to the training figure itself) means the selection mostly found noise.
+- A gap that is large in one fold and small in the others is a regime effect or luck: look at the per-fold table before
+  the pooled number, and at the trade count of each side. A fold with fewer than 10 test trades is called thin in the
+  report; its test figure says little.
+- Test figures above training ones, on a handful of trades, are luck. Do not tune on that.
+- `folds.json` has every candidate's training figures. If the selected candidate beat the others by little, the choice
+  was close to arbitrary and its test result is close to a draw from the candidates.
+
+## What walk-forward does not protect against
+
+- **Too few trades per fold.** A daily-preset test window of three months may hold only a handful of trades. The
+  per-fold figures are then noise and the stitched figure carries the evidence; the plan's floor is 100 out-of-sample
+  trades (section 6) and `report.md` warns below it. Selection on a few training trades is also noise: raise
+  `minTrainTrades`.
+- **Regimes absent from the research period.** Walk-forward tests the rule of choosing parameters on the past against the
+  next three months of the same history. It cannot test a regime the history does not hold.
+- **Repeated redesign of the grid after seeing out-of-sample results.** Every look at a stitched result and every change
+  of grid, folds or selection that follows is a new try at the same data. The ledger records each run and cannot prevent
+  the redesign; the deflated Sharpe ratio and the probability of backtest overfitting, which count those tries, are the
+  later correction ([eval-trials.md](eval-trials.md)). Keep one family per hypothesis, and do not widen the grid because
+  the result disappointed.
+- **Training windows that overlap in anchored mode.** Fold 2's training window contains fold 1's, so the selections are
+  not independent samples, and the test windows are the only independent part.
+- **The test windows are not fully independent of each other either**: they are adjacent, so a slow trend that spans two
+  of them counts in both.
+- **The holdout.** Walk-forward uses only research data. It does not replace the single go/no-go run on the holdout.
+- **The simulator's own limits**: no queue model, trade-price stops, no funding unless configured, and the engine's open
+  defects ([backtest.md](backtest.md), "Known limits"). They apply to every window.
+- **Selection on mean R only.** The default rule ignores variance and drawdown beyond the trade-count floor, so a candidate
+  with a high mean from a few large wins can win.
