@@ -23,6 +23,7 @@ const SimBroker = require('./simbroker');
 const {Aggregator} = require('./aggregator');
 const {loadBars} = require('./barstore');
 const holdout = require('./holdout');
+const {validateSpec} = require('./instruments');
 
 const MINUTE_MS = 60000;
 
@@ -40,6 +41,22 @@ const VENUES = Object.freeze({
         ]),
     }),
 });
+
+/**
+ * A full instrument spec given in place of the venue list (V01c): validated, named like the replayed instrument,
+ * and inverse, because `_unrealized` and the account total use the inverse formula.
+ */
+function checkedSpec(spec, instrument) {
+    const out = validateSpec(spec, 'HistoricalDataConnector instrumentSpec');
+    if (out.name !== instrument) {
+        throw new Error(`HistoricalDataConnector: instrumentSpec is for ${out.name}, the run replays ${instrument}`);
+    }
+    if (!out.inverse) {
+        throw new Error(`HistoricalDataConnector: ${out.name} is a linear contract; the connector marks inverse ` +
+            'contracts only');
+    }
+    return out;
+}
 
 /** The data does not reach back far enough for what the engine asked for. */
 class WarmupError extends Error {
@@ -96,13 +113,17 @@ class HistoricalDataConnector extends iDataConnector {
      * @param {{manifestPath: string, from: number, to: number}} [options.data]  Load from disk instead
      * @param {Object} [options.holdout]      Passed to the guard with options.data (purpose, approvalId, now)
      * @param {string} [options.evalDir]      Holdout config folder (tests only)
+     * @param {Object} [options.instrumentSpec]  Full instrument spec (instruments.js) for an instrument the venue
+     *        does not list, such as ETH-PERPETUAL from its fetched instrument.json. Inverse contracts only: the
+     *        connector marks the open position with the inverse formula
      * @param {Object} [options.broker]       SimBroker options (fill rules, fees, funding, depositBTC)
      * @param {boolean} [options.trace]       Record every bar and price the engine is given, in `trace`
      */
     constructor(options = {}) {
         super();
         const venue = options.venue || VENUES.deribit;
-        const instrumentCfg = (venue.instruments || []).find(i => i.name === options.instrument);
+        const instrumentCfg = options.instrumentSpec ? checkedSpec(options.instrumentSpec, options.instrument) :
+            (venue.instruments || []).find(i => i.name === options.instrument);
         if (!instrumentCfg) {
             throw new Error(`HistoricalDataConnector: instrument ${options.instrument} is not listed for ` +
                 `venue ${venue.name}`);
