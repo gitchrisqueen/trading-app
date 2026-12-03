@@ -1200,7 +1200,10 @@ class TradeManager {
         let tick = this.tickSize();
         for (const uid of bracketOrderMap.keys()) {
             let legs = bracketOrderMap.get(uid);
-            if (!legs.has('stop') || !legs.has('target') || legs.has('entry') || this._finishedUids.has(uid)) {
+            // Not while legs are being placed or resized for this uid (the edit would hit an order being replaced),
+            // and never for a finished bracket
+            if (!legs.has('stop') || !legs.has('target') || legs.has('entry') || this._finishedUids.has(uid) ||
+                this._arming.has(uid)) {
                 continue;
             }
             let label = this.host.getBracketOrderLabelAsArray(uid + '|entry');

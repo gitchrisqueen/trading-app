@@ -19,7 +19,7 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson} = require('../../src/backtest/runner');
-const {CONTEXT_RULES, DEFAULT_PARAMS} = require('../../src/engine/params');
+const {CONTEXT_RULES, ZONE_DETECTIONS, DEFAULT_PARAMS} = require('../../src/engine/params');
 const exits = require('../../src/engine/exits');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 
@@ -66,7 +66,7 @@ function parseTime(value, label) {
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'sizingMode'].concat(EXIT_KEYS);
+        'contextRules', 'zoneDetection', 'sizingMode'].concat(EXIT_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -85,6 +85,10 @@ function normaliseConfig(raw) {
     const contextRules = raw.contextRules === undefined ? 'spec' : raw.contextRules;
     if (!CONTEXT_RULES.includes(contextRules)) {
         throw new Error(`Config contextRules must be one of ${CONTEXT_RULES.join(', ')}`);
+    }
+    const zoneDetection = raw.zoneDetection === undefined ? 'spec' : raw.zoneDetection;
+    if (!ZONE_DETECTIONS.includes(zoneDetection)) {
+        throw new Error(`Config zoneDetection must be one of ${ZONE_DETECTIONS.join(', ')}`);
     }
     const sizingMode = raw.sizingMode === undefined ? 'spec' : raw.sizingMode;
     if (!SIZING_MODES.includes(sizingMode)) {
@@ -109,6 +113,7 @@ function normaliseConfig(raw) {
         broker: broker,
         startingEquityBTC: equity,
         contextRules: contextRules,
+        zoneDetection: zoneDetection,
         sizingMode: sizingMode,
     }, exitParams);
 }
@@ -232,8 +237,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     const result = await runBacktest({
         connector: connector,
         timeframes: config.timeframes,
-        params: Object.assign({contextRules: config.contextRules, sizingMode: config.sizingMode},
-            ...EXIT_KEYS.map((key) => ({[key]: config[key]}))),
+        params: Object.assign({contextRules: config.contextRules, zoneDetection: config.zoneDetection,
+            sizingMode: config.sizingMode}, ...EXIT_KEYS.map((key) => ({[key]: config[key]}))),
         replayTo: replayTo,
         onBar: ({index}) => {
             state.replayed = index;

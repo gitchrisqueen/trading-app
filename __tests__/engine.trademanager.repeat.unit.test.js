@@ -474,7 +474,8 @@ describe('backtest replay with a repeat signal', () => {
 
         const result = await runBacktest({connector: c, timeframes: TIMEFRAMES, params: ZONE_LINE_EXITS});
 
-        const uid = `S:100|E:101|T:107|${(replayFrom - 13 * 60000) / 1000}|${(replayFrom - 5 * 60000) / 1000}`;
+        // Stop 99.5: the demand distal line is the lowest wick of the base (T19), not the body (100)
+        const uid = `S:99.5|E:101|T:107|${(replayFrom - 13 * 60000) / 1000}|${(replayFrom - 5 * 60000) / 1000}`;
         const entries = result.requests.filter((r) => r.method === 'placeOrder' && r.args[4] === uid + '|entry');
         expect(entries).toHaveLength(1);
         expect(result.requests.filter((r) => r.method === 'closeOpenPosition')).toEqual([]);

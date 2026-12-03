@@ -18,7 +18,7 @@ const trend = require('./trend');
 const oddsEnhancers = require('./oddsenhancers');
 const matrix = require('./matrix');
 const tradePlan = require('./tradeplan');
-const {createParams, assertContextRules} = require('./params');
+const {createParams, assertContextRules, assertZoneDetection} = require('./params');
 const exits = require('./exits');
 const candles = require('./candles');
 const tlUtils = require('../utils');
@@ -85,6 +85,7 @@ class StrategyEngine {
         this.params = createParams(params);
         this.isBacktest = !!(options && options.backtest === true);
         assertContextRules(this.params, this.isBacktest);
+        assertZoneDetection(this.params, this.isBacktest);
         exits.assertExitRules(this.params, this.isBacktest);
     }
 
@@ -104,6 +105,8 @@ class StrategyEngine {
      * @param {string} [snapshot.trend] - previous trend key, kept when too few pivots are found under
      *        `contextRules: 'legacy'` (default unknown). Under 'spec' too few pivots name the trend Unknown.
      * @param {Object} [snapshot.params] - parameter overrides for this call only
+     * @param {number} [snapshot.tickSize] - tick size of the order instrument for the stop buffer and plan targets
+     *        (T23; default: `params.minTickSize`)
      * @returns {{baseMaps: Object, zones: Object, curve: string, trend: string, htfReward: number,
      *          htfRisk: number, intents: Array<Object>}}
      * @throws {Error} Under `contextRules: 'legacy'` only: "Trend is not known" when the ITF has too few pivots and
@@ -113,6 +116,7 @@ class StrategyEngine {
     evaluate(snapshot) {
         let p = snapshot.params ? Object.assign({}, this.params, snapshot.params) : this.params;
         assertContextRules(p, this.isBacktest);
+        assertZoneDetection(p, this.isBacktest);
         exits.assertExitRules(p, this.isBacktest);
         let now = snapshot.now;
         let result = {
@@ -159,14 +163,22 @@ class StrategyEngine {
      * @private
      */
     updateBases(barMap, previous, now, p) {
+        if (p.zoneDetection !== zones.DETECTION.LEGACY) {
+            // Spec detection (T19), as TradingLogic.updateSpecZoneMap. Invalidated zones are dropped here; the
+            // engine keeps no history of them.
+            let prev = previous || new Map();
+            let scanStart = zones.getScanStartTime(prev);
+            let bars = getBarsMapped(barMap, scanStart === undefined ? 0 : scanStart, now, now);
+            return zones.updateZoneMap(prev, bars, scanStart, p).zones;
+        }
         if (previous) {
             // An empty previous map has no newest base: start at the first bar, as updateBaseMap's default does
             let newest = zones.getNewestBaseTime(previous);
             let bars = getBarsMapped(barMap, newest === undefined ? 0 : newest, now, now);
-            let found = zones.discoverBasesFromBars(bars, p.baseMinSize, p.excitingBodyFraction);
+            let found = zones.legacyDiscoverBasesFromBars(bars, p.baseMinSize, p.excitingBodyFraction);
             return new Map([...previous, ...found]);
         }
-        return zones.discoverBasesFromBars(getBarsMapped(barMap, 0, now, now), p.baseMinSize,
+        return zones.legacyDiscoverBasesFromBars(getBarsMapped(barMap, 0, now, now), p.baseMinSize,
             p.excitingBodyFraction);
     }
 

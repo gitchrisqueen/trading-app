@@ -12,6 +12,8 @@
 
 const TradingLogic = require('../../../src/tradinglogic');
 const ChartHelper = require('../../../src/charthelper');
+const zonesModule = require('../../../src/engine/zones');
+const candlesModule = require('../../../src/engine/candles');
 const FakeDataConnector = require('../../../__mocks__/fakeDataConnector');
 const {T0, MINUTE, series} = require('./bars');
 const {toBarMap} = require('../candles');
@@ -27,6 +29,12 @@ const SETTERS = {
     min_reward_risk: (tl, v) => { tl.minRewardRiskRatio = v; },
     tick_size: (tl, v) => { tl.minTickSize = v; },
     size_step: (tl, v) => { tl.contractMultiple = v; },
+    // Zone detection (T19)
+    allowContinuation: (tl, v) => { tl.params.allowContinuation = v; },
+    distal_span: (tl, v) => { tl.params.distalSpan = v; },
+    // Set after construction, as a backtest could: the live start-up refuses 'legacy' (T19)
+    zone_detection: (tl, v) => { tl.params.zoneDetection = v; },
+    atr_period: (tl, v) => { tl.params.atrPeriod = v; },
     risk_pct: (tl, v) => { tl.params.riskPct = v; },
     // T23: entries and exits. The spec's `opposing_zone` plan is the engine's `zone_target`
     exit_plan: (tl, v) => { tl.params.exitPlan = v === 'opposing_zone' ? 'zone_target' : v; },
@@ -41,7 +49,6 @@ const SETTERS = {
 // Spec parameters the engine cannot be told, with the one value its fixed behaviour matches today.
 // A fixture that sets one of these to another value cannot pass, so it is reported as unsupported.
 const ENGINE_FIXED = {
-    allowContinuation: true,       // every run of boring bars is a zone, whatever its legs
     score_mode: 'threshold'
 };
 
@@ -107,6 +114,18 @@ function zoneBars(fx, tf) {
     return series(tf.LTF, fx.bars.LTF).slice(first, last + 1);
 }
 
+/**
+ * The entry zone for fx.base as the engine holds it after assessTimeFrame(LTF): the zone the engine detected with
+ * that first base bar (it carries its fixed type and lines, T19), or the plain base bars when the engine holds no
+ * such zone (the legacy reading).
+ */
+function engineZone(tl, fx, tf) {
+    const bars = zoneBars(fx, tf);
+    const map = tl.baseMap.get(tf.LTF);
+    const zone = map && map.get(bars[0].time);
+    return zone && zone.length === bars.length ? zone : bars;
+}
+
 const barIndex = (time, tfMinutes) => (time - T0) / (tfMinutes * MINUTE);
 
 function bracketMap(b, currentStop, withEntry) {
@@ -153,11 +172,23 @@ const KINDS = {
         return {zones: zones.sort((a, b) => a.firstBar - b.firstBar)};
     },
 
-    // The lines the engine draws for the base fx.base = [first, last]
-    lines({tf}, fx) {
-        const props = ch.getZoneProperties(zoneBars(fx, tf), fx.price);
+    // The lines the engine draws for the zone whose base is fx.base = [first, last]. The zone comes from the
+    // engine's own detection (zones.findSpecZones), which fixes its type and lines.
+    lines({tl, tf}, fx) {
+        const found = zonesModule.findSpecZones(series(tf.LTF, fx.bars.LTF), tl.params);
+        const zone = found.get(zoneBars(fx, tf)[0].time);
+        if (!zone || zone.length !== fx.base[1] - fx.base[0] + 1) {
+            return {type: 'none'};
+        }
+        const props = ch.getZoneProperties(zone, fx.price);
         return {type: props.isSupply ? 'supply' : (props.isDemand ? 'demand' : 'none'),
             proximal: props.proximal, distal: props.distal};
+    },
+
+    // Average True Range of the LTF bars, ending at the last bar
+    atr({tl, tf}, fx) {
+        return {atr: candlesModule.getAtr(series(tf.LTF, fx.bars.LTF), tl.params.atrPeriod,
+            tl.params.atrSmoothing)};
     },
 
     legOut({tl, tf}, fx) {
@@ -178,7 +209,7 @@ const KINDS = {
     // Enhancers carried by the trade the engine builds from the entry zone fx.base
     tradeEnhancer({tl, tf}, fx) {
         tl.assessTimeFrame(tf.LTF);
-        const order = tl.getTradeOrder(zoneBars(fx, tf), tf.LTF);
+        const order = tl.getTradeOrder(engineZone(tl, fx, tf), tf.LTF);
         return order ? Object.assign({}, order.bracketOrder.oddsEnhancer) : {};
     },
 
@@ -223,7 +254,7 @@ const KINDS = {
     // The bracket the engine builds from the entry zone fx.base
     trade({tl, tf}, fx) {
         tl.assessTimeFrame(tf.LTF);
-        const order = tl.getTradeOrder(zoneBars(fx, tf), tf.LTF);
+        const order = tl.getTradeOrder(engineZone(tl, fx, tf), tf.LTF);
         if (!order) {
             return {order: false};
         }

@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const {main, parseArgs, normaliseConfig, runFromConfig, parseTime} = require('../scripts/backtest/run');
 const {CSV_HEADER} = require('../src/backtest/barstore');
 const {scenario, warmupSentinel, TIMEFRAMES} = require('./fixtures/backtest-scenario');
+const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
@@ -52,17 +53,17 @@ function config(extra = {}) {
         startingEquityBTC: 1,
         // The scenario was built under the pre-T22 context rules (a sell bracket follows the exit)
         contextRules: 'legacy',
-    }, extra);
+    }, ZONE_LINE_EXITS, extra);
 }
 
 describe('config', () => {
-    test('defaults: Deribit, BTC-PERPETUAL, the Daily / 60 / 15 preset, 1 BTC, the spec context rules', () => {
+    test('defaults: Deribit, BTC-PERPETUAL, Daily / 60 / 15, 1 BTC, the spec context rules and zone detection', () => {
         const c = normaliseConfig({data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'});
         expect(c).toEqual({
             instrument: 'BTC-PERPETUAL', venue: 'deribit', data: {manifest: 'm.json'},
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
-            contextRules: 'spec', sizingMode: 'spec',
+            contextRules: 'spec', zoneDetection: 'spec', sizingMode: 'spec',
             // T23 entry and exit defaults
             exitRules: 'spec', exitPlan: 'plan1', trailMode: 'off', entryMode: 'limit', stopBufferTicks: 2,
             stopBufferAtr: 0.1,
@@ -101,9 +102,15 @@ describe('config', () => {
         [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', broker: {foo: 1}}, /broker setting/],
         [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', startingEquityBTC: 0}, /above 0/],
         [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', extra: 1}, /Unknown config key/],
+        [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', zoneDetection: 'old'}, /zoneDetection/],
         [null, /JSON object/],
     ])('refuses %j', (raw, message) => {
         expect(() => normaliseConfig(raw)).toThrow(message);
+    });
+
+    test('zoneDetection (T19) accepts legacy and is recorded in the config', () => {
+        const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({zoneDetection: 'legacy'}, base)).zoneDetection).toBe('legacy');
     });
 
     test('times accept epoch ms', () => {

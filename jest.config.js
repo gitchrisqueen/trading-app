@@ -144,6 +144,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // exits (T23): measured 100 / 95.75 / 100 / 100
+        "**/src/engine/exits.js": {
+            "statements": 99,
+            "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
         // strategyengine: measured 94.89 / 83.33 / 100 / 94.79
         "**/src/engine/strategyengine.js": {
             "statements": 94,

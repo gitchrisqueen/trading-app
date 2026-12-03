@@ -146,17 +146,18 @@ describe('determineCurve nearest fresh zones and prices outside the range', () =
     });
 
     test('price above the supply proximal is High (fixed by T22)', () => {
-        // The engine still types zones by price (T19): at 125 the supply base reads as demand. The curve reads
-        // each zone's leg-out instead, so the zone is still supply.
+        // Since T19 the zone type is fixed at detection, so at 125 the supply is still mapped as supply
+        // (before T19 it read as demand and only the curve's own leg-out reading kept it supply)
         const tl = curveAt(f.CURVE_PRICES.aboveSupply);
         expect(tl.getCurve()).toBe('High');
-        expect(tl.zoneMap.get(HTF).supply.size).toBe(0);
+        expect(tl.zoneMap.get(HTF).supply.size).toBe(1);
     });
 
     test('price below the demand proximal is Low (fixed by T22)', () => {
+        // T19: the demand stays mapped as demand at 85
         const tl = curveAt(f.CURVE_PRICES.belowDemand);
         expect(tl.getCurve()).toBe('Low');
-        expect(tl.zoneMap.get(HTF).demand.size).toBe(0);
+        expect(tl.zoneMap.get(HTF).demand.size).toBe(1);
     });
 
     test('price outside the zone lines, zones given with their types, is High or Low', () => {
@@ -216,16 +217,19 @@ describe('determineCurve with the legacy rules (backtest comparison only)', () =
         expect(tl.getHTFReward()).toBe(29);
     });
 
-    test('price above the supply proximal is Equal: the supply base reads as demand', () => {
+    test('price above the supply proximal is Equal; the supply keeps its type', () => {
+        // Since T19 the zone type is fixed when the zone is found, so the supply stays supply at 125
+        // (before T19 it read as demand). The legacy curve rules still place price outside the range at Equal.
         const tl = curveAt(f.CURVE_PRICES.aboveSupply, LEGACY_RULES);
         expect(tl.getCurve()).toBe('Equal');
-        expect(tl.zoneMap.get(HTF).supply.size).toBe(0);
+        expect(tl.zoneMap.get(HTF).supply.size).toBe(1);
     });
 
-    test('price below the demand proximal is Equal', () => {
+    test('price below the demand proximal is Equal; the demand keeps its type', () => {
+        // Mirror of the case above (T19: the demand stays demand at 85)
         const tl = curveAt(f.CURVE_PRICES.belowDemand, LEGACY_RULES);
         expect(tl.getCurve()).toBe('Equal');
-        expect(tl.zoneMap.get(HTF).demand.size).toBe(0);
+        expect(tl.zoneMap.get(HTF).demand.size).toBe(1);
     });
 
     test('price outside the zone lines is Equal (zones given with their types)', () => {

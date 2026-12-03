@@ -2,21 +2,40 @@
  * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
  */
 
-// Bases and zones: base discovery, zone type, proximal and distal lines, and zone selection.
-// Pure functions with explicit inputs (bars, zones, the current price). Moved from `src/charthelper.js` and
-// `src/tradinglogic.js` (task T17) with the same results, known defects included (see docs/testing.md).
+// Bases and zones: base discovery, zone type, proximal and distal lines, invalidation and zone selection.
+// Pure functions with explicit inputs (bars, zones, the current price, the parameters).
+//
+// Two detections live here, chosen by the parameter `zoneDetection` (task T19):
+// - `spec` (the default): spec sections 4 and 5.1 (wiki/TradingStrategyDoc_text_only.md). A zone is a leg-in of
+//   exciting candles, a base of boring candles and a leg-out of exciting candles. Its type, proximal line and
+//   distal line are fixed when it is found and carried on the zone (see `findSpecZones`).
+// - `legacy`: the detection the engine used before T19 (any run of `baseMinSize` boring bars, type from the
+//   price, both lines on the bodies). Kept for backtest comparison only: TradingLogic.init refuses it outside a
+//   backtest. Its functions are the `legacy*` ones below.
+//
+// A zone is an array of its base bars (as before T19, so freshness, the curve and the odds enhancers read it
+// unchanged). A spec zone also carries its fixed properties on the array: `zoneType`, `pattern`, `proximal`,
+// `distal`, `legInStartTime`, `firstLegOutTime` and `legOutEndTime`.
 
 const candles = require('./candles');
 const {DEFAULT_PARAMS} = require('./params');
 
+const ZONE_TYPE = Object.freeze({DEMAND: 'demand', SUPPLY: 'supply'});
+const DETECTION = Object.freeze({SPEC: 'spec', LEGACY: 'legacy'});
+const DISTAL_SPAN = Object.freeze({BASE_PLUS_FIRST_LEGOUT: 'base_plus_first_legout',
+    ENTIRE_STRUCTURE: 'entire_structure'});
+// Image1 gives one proximal rule (the highest body in the base, demand; the lowest body, supply). The md's
+// "3 areas" give no rule for choosing, so no other mode exists.
+const PROXIMAL_MODE = Object.freeze({BASE_BODY: 'base_body'});
+
 /**
- * Proximal and distal lines of a zone, and its type relative to the current price.
- * The line nearer the price is proximal. Both lines use the bodies (KNOWN DEFECT, fixed by T19).
+ * LEGACY detection (backtest comparison only). Proximal and distal lines of a base, and its type relative to the
+ * current price: the line nearer the price is proximal and both lines use the bodies, so a broken zone flips type.
  * @param {Array<Object>} zone
  * @param {number} currentPrice
  * @returns {{proximal: number, distal: number, isSupply: boolean, isDemand: boolean}}
  */
-function getZoneProperties(zone, currentPrice) {
+function legacyGetZoneProperties(zone, currentPrice) {
     let min = candles.getMinBaseBody(zone);
     let max = candles.getMaxBaseBody(zone);
     let d1 = Math.abs(currentPrice - min);
@@ -26,6 +45,35 @@ function getZoneProperties(zone, currentPrice) {
     prop['isSupply'] = prop.proximal > currentPrice;
     prop['isDemand'] = prop.proximal < currentPrice;
     return prop;
+}
+
+/**
+ * True when the zone carries the properties fixed by the spec detection.
+ * @param {Array<Object>} zone
+ * @returns {boolean}
+ */
+function isSpecZone(zone) {
+    return zone.zoneType === ZONE_TYPE.DEMAND || zone.zoneType === ZONE_TYPE.SUPPLY;
+}
+
+/**
+ * Proximal and distal lines of a zone and its type. A spec zone returns the lines and the type fixed when it was
+ * found, whatever the price (spec section 4: the type does not change if price later breaks the zone). A plain
+ * base (legacy detection) is read with `legacyGetZoneProperties`.
+ * @param {Array<Object>} zone
+ * @param {number} currentPrice - used by the legacy reading only
+ * @returns {{proximal: number, distal: number, isSupply: boolean, isDemand: boolean}}
+ */
+function getZoneProperties(zone, currentPrice) {
+    if (isSpecZone(zone)) {
+        return {
+            proximal: zone.proximal,
+            distal: zone.distal,
+            isSupply: zone.zoneType === ZONE_TYPE.SUPPLY,
+            isDemand: zone.zoneType === ZONE_TYPE.DEMAND
+        };
+    }
+    return legacyGetZoneProperties(zone, currentPrice);
 }
 
 /**
@@ -49,13 +97,14 @@ function isDemand(base, currentPrice) {
 }
 
 /**
- * Runs of at least `baseMinSize` boring bars, keyed by the time of their first bar.
+ * LEGACY detection (backtest comparison only). Runs of at least `baseMinSize` boring bars, keyed by the time of
+ * their first bar. Legs are not checked.
  * @param {Map<*, Object>|Array<Object>} bars - iterated with `.values()`, in time order
  * @param {number} [baseMinSize]
  * @param {number} [excitingBodyFraction]
  * @returns {Map<number, Array<Object>>}
  */
-function discoverBasesFromBars(bars, baseMinSize = DEFAULT_PARAMS.baseMinSize,
+function legacyDiscoverBasesFromBars(bars, baseMinSize = DEFAULT_PARAMS.baseMinSize,
                                excitingBodyFraction = DEFAULT_PARAMS.excitingBodyFraction) {
     let bases = new Map();
     let base = [];
@@ -75,6 +124,234 @@ function discoverBasesFromBars(bars, baseMinSize = DEFAULT_PARAMS.baseMinSize,
         bases.set(candles.getZoneTimeStampMilli(base), base);
     }
     return bases;
+}
+
+/**
+ * Check the spec detection parameters. Throws on a value the spec does not define.
+ * @param {Object} p - parameters
+ */
+function checkSpecParams(p) {
+    if (!Object.values(DISTAL_SPAN).includes(p.distalSpan)) {
+        throw new Error(`Unknown distalSpan ${JSON.stringify(p.distalSpan)}: use ` +
+            Object.values(DISTAL_SPAN).join(' or '));
+    }
+    if (!Object.values(PROXIMAL_MODE).includes(p.proximalMode)) {
+        throw new Error(`Unknown proximalMode ${JSON.stringify(p.proximalMode)}: image1 defines only ` +
+            PROXIMAL_MODE.BASE_BODY);
+    }
+    for (const name of ['minLegInCandles', 'minLegOutCandles']) {
+        if (!(Number.isInteger(p[name]) && p[name] >= 1)) {
+            throw new Error(`${name} must be an integer of 1 or more`);
+        }
+    }
+    if (!(p.invalidateDepth >= 0 && p.invalidateDepth <= 1)) {
+        throw new Error('invalidateDepth must be between 0 and 1');
+    }
+}
+
+/**
+ * +1 for a candle that closes above its open (a rally candle), -1 for one that closes below it (a drop candle).
+ * An exciting candle always has a body, so it is never 0.
+ * @param {Object} bar
+ * @returns {number}
+ */
+function barDirection(bar) {
+    return Math.sign(bar.close - bar.open);
+}
+
+/**
+ * The spec zone whose base is the boring run list[first..last], or null when it is not one.
+ * @private
+ */
+function specZoneAt(list, exciting, first, last, p) {
+    let legIn = 0;
+    for (let k = first - 1; k >= 0 && exciting[k]; k--) {
+        legIn++;
+    }
+    let legOut = 0;
+    for (let k = last + 1; k < list.length && exciting[k]; k++) {
+        legOut++;
+    }
+    // Spec section 4 (image2): a leg-in before the base and a leg-out after it, each of exciting candles
+    if (legIn < p.minLegInCandles || legOut < p.minLegOutCandles) {
+        return null;
+    }
+    // Image26: the leg-in ends at its LAST exciting candle. Image4: the leg-out begins at its FIRST one.
+    let lastLegIn = list[first - 1];
+    let firstLegOut = list[last + 1];
+    let legInDirection = barDirection(lastLegIn);
+    let legOutDirection = barDirection(firstLegOut);
+    // Image2: a rally out gives demand, a drop out gives supply. Fixed here, never re-typed.
+    let zoneType = legOutDirection > 0 ? ZONE_TYPE.DEMAND : ZONE_TYPE.SUPPLY;
+    // Image32, image13: DBR and RBD only. RBR and DBD (same direction in and out) need allowContinuation.
+    if (legInDirection === legOutDirection && !p.allowContinuation) {
+        return null;
+    }
+    let base = list.slice(first, last + 1);
+    // Distal span (spec 4.3, section 12 item 7): the base plus the first leg-out candle by default; with
+    // entire_structure, everything between the two vertical lines of image4 and image26 (image11), that is the
+    // last leg-in candle through the first leg-out candle
+    let span = p.distalSpan === DISTAL_SPAN.ENTIRE_STRUCTURE ?
+        list.slice(first - 1, last + 2) : list.slice(first, last + 2);
+    let zone = base;
+    zone.zoneType = zoneType;
+    zone.pattern = (legInDirection > 0 ? 'R' : 'D') + 'B' + (legOutDirection > 0 ? 'R' : 'D');
+    if (zoneType === ZONE_TYPE.DEMAND) {
+        // Image1: proximal at the highest candle body in the base, distal at the lowest wick
+        zone.proximal = candles.getMaxBaseBody(base);
+        zone.distal = candles.getMinBaseLow(span);
+    } else {
+        // Mirror of image1 (image32, image19 by example)
+        zone.proximal = candles.getMinBaseBody(base);
+        zone.distal = candles.getMaxBaseHigh(span);
+    }
+    zone.legInStartTime = list[first - legIn].time;
+    zone.firstLegOutTime = firstLegOut.time;
+    zone.legOutEndTime = list[last + legOut].time;
+    return zone;
+}
+
+/**
+ * Spec detection (sections 4 and 4.3): every leg-in, base, leg-out structure in the bars, keyed by the time of
+ * its first base bar. A base is one or more boring candles (no cap, section 12 item 4); a zero-range candle is
+ * boring (item 1). The leg-in is the run of exciting candles that ends at the base, the leg-out the run that
+ * starts right after it and ends at the first boring candle (item 3). No strength floor applies to the leg-out
+ * (item 5: the strength enhancer scores it).
+ * @param {Map<*, Object>|Array<Object>} bars - iterated with `.values()`, in time order
+ * @param {Object} [p] - parameters (src/engine/params.js)
+ * @returns {Map<number, Array<Object>>} zones: base bars carrying zoneType, proximal, distal and leg times
+ */
+function findSpecZones(bars, p = DEFAULT_PARAMS) {
+    checkSpecParams(p);
+    let list = Array.from(bars.values());
+    let exciting = list.map((bar) => candles.isExcitingBar(bar, p.excitingBodyFraction));
+    let found = new Map();
+    let i = 0;
+    while (i < list.length) {
+        if (exciting[i]) {
+            i++;
+            continue;
+        }
+        let j = i;
+        while (j + 1 < list.length && !exciting[j + 1]) {
+            j++;
+        }
+        let zone = specZoneAt(list, exciting, i, j, p);
+        if (zone) {
+            found.set(candles.getZoneTimeStampMilli(zone), zone);
+        }
+        i = j + 1;
+    }
+    return found;
+}
+
+/**
+ * Invalidation (spec section 5.1, research default, low confidence): the first bar after the first leg-out
+ * candle that closes beyond the distal line, or more than `invalidateDepth` of the zone height into the zone
+ * from the proximal line. A close exactly at that depth keeps the zone ("more than").
+ * @param {Array<Object>} zone - a spec zone
+ * @param {Map<*, Object>|Array<Object>} bars - iterated with `.values()`, in time order
+ * @param {Object} [p] - parameters
+ * @returns {{time: number, close: number, reason: string}|null} the invalidating bar, or null
+ */
+function zoneInvalidation(zone, bars, p = DEFAULT_PARAMS) {
+    let demand = zone.zoneType === ZONE_TYPE.DEMAND;
+    let height = Math.abs(zone.proximal - zone.distal);
+    for (const bar of bars.values()) {
+        if (bar.time <= zone.firstLegOutTime) {
+            continue;
+        }
+        // Positive depth is into the zone, measured from the proximal line toward the distal line
+        let depth = demand ? zone.proximal - bar.close : bar.close - zone.proximal;
+        let beyondDistal = demand ? bar.close < zone.distal : bar.close > zone.distal;
+        if (beyondDistal) {
+            return {time: bar.time, close: bar.close, reason: 'close beyond distal'};
+        }
+        if (height > 0 && depth / height > p.invalidateDepth) {
+            return {time: bar.time, close: bar.close, reason: 'close deeper than invalidateDepth'};
+        }
+    }
+    return null;
+}
+
+/**
+ * Split a zone map into the zones still valid and the ones a bar has invalidated. Plain bases (legacy
+ * detection) are never invalidated. An invalidated zone is removed, never re-typed.
+ * @param {Map<number, Array<Object>>} zoneMap
+ * @param {Map<*, Object>|Array<Object>} bars - in time order
+ * @param {Object} [p] - parameters
+ * @returns {{zones: Map<number, Array<Object>>, invalidated: Array<{key: number, zone: Array<Object>, time: number,
+ *          close: number, reason: string}>}}
+ */
+function pruneInvalidatedZones(zoneMap, bars, p = DEFAULT_PARAMS) {
+    let kept = new Map();
+    let invalidated = [];
+    for (const [key, zone] of zoneMap) {
+        let hit = isSpecZone(zone) ? zoneInvalidation(zone, bars, p) : null;
+        if (hit) {
+            invalidated.push(Object.assign({key: key, zone: zone}, hit));
+        } else {
+            kept.set(key, zone);
+        }
+    }
+    return {zones: kept, invalidated: invalidated};
+}
+
+/**
+ * Where the next spec scan starts: the first leg-in bar of the newest zone, so that zone is found again with its
+ * leg-out as it now stands, and a zone whose leg-in is that zone's leg-out is found too. Undefined for an empty
+ * map (scan every bar).
+ * @param {Map<number, Array<Object>>} zoneMap
+ * @returns {number|undefined}
+ */
+function getScanStartTime(zoneMap) {
+    let newest = getNewestBaseTime(zoneMap);
+    if (newest === undefined) {
+        return undefined;
+    }
+    let zone = zoneMap.get(newest);
+    return isSpecZone(zone) ? zone.legInStartTime : newest;
+}
+
+/**
+ * Bar-eviction rule: bars from this time on are still needed by a known zone (its first leg-in bar for a spec
+ * zone, its first base bar for a legacy base). Bars before it, including the bars of removed (invalidated)
+ * zones, may be evicted. Infinity for an empty map.
+ * @param {Map<number, Array<Object>>} zoneMap
+ * @returns {number}
+ */
+function getOldestRetainedTime(zoneMap) {
+    let oldest = Infinity;
+    for (const [key, zone] of zoneMap) {
+        oldest = Math.min(oldest, isSpecZone(zone) ? zone.legInStartTime : key);
+    }
+    return oldest;
+}
+
+/**
+ * One spec update of a timeframe's zones: keep the previous zones whose base starts before `scanStart`, find the
+ * zones in `bars` (the bars from `scanStart` on), then drop the zones those bars invalidate. A zone already
+ * removed (its key in `removedKeys`) is not found again, so it is reported as invalidated once.
+ * @param {Map<number, Array<Object>>} previous
+ * @param {Map<*, Object>|Array<Object>} bars - the bars from scanStart on, in time order
+ * @param {number|undefined} scanStart - `getScanStartTime(previous)`
+ * @param {Object} [p] - parameters
+ * @param {Set<number>} [removedKeys] - keys of zones removed by earlier updates
+ * @returns {{zones: Map<number, Array<Object>>, invalidated: Array<Object>}}
+ */
+function updateZoneMap(previous, bars, scanStart, p = DEFAULT_PARAMS, removedKeys = new Set()) {
+    let merged = new Map();
+    for (const [key, zone] of previous) {
+        if (scanStart !== undefined && key < scanStart) {
+            merged.set(key, zone);
+        }
+    }
+    for (const [key, zone] of findSpecZones(bars, p)) {
+        if (!removedKeys.has(key)) {
+            merged.set(key, zone);
+        }
+    }
+    return pruneInvalidatedZones(merged, bars, p);
 }
 
 /**
@@ -100,8 +377,8 @@ function getZoneTypes() {
 }
 
 /**
- * Sort bases into the zone maps by their type at the current price. The type follows the price, so a broken
- * zone flips type (KNOWN DEFECT, fixed by T19).
+ * Sort zones into the zone maps by type. A spec zone goes by its fixed type. A plain base (legacy detection) goes
+ * by its type at the current price, so under `legacy` a broken zone still flips type, as before T19.
  * @param {Array<Array<Object>>} bases
  * @param {number} currentPrice
  * @param {function(Array<Object>): boolean} isFresh - freshness of one base
@@ -161,10 +438,23 @@ function getOpposingZoneFrom(zoneTypeMap, zoneFirstTime) {
 }
 
 module.exports = {
+    ZONE_TYPE,
+    DETECTION,
+    DISTAL_SPAN,
+    PROXIMAL_MODE,
     getZoneProperties,
+    legacyGetZoneProperties,
+    isSpecZone,
     isSupply,
     isDemand,
-    discoverBasesFromBars,
+    discoverBasesFromBars: legacyDiscoverBasesFromBars,
+    legacyDiscoverBasesFromBars,
+    findSpecZones,
+    zoneInvalidation,
+    pruneInvalidatedZones,
+    getScanStartTime,
+    getOldestRetainedTime,
+    updateZoneMap,
     getNewestBaseTime,
     getZoneTypes,
     classifyZones,
