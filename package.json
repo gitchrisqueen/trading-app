@@ -28,6 +28,8 @@
     "eval:amend": "node scripts/eval/amend.js",
     "eval:score": "node scripts/eval/score.js",
     "eval:stats": "node scripts/eval/stats.js",
+    "eval:card": "node scripts/eval/card.js",
+    "eval:leaderboard": "node scripts/eval/leaderboard.js",
     "eval:code": "node scripts/eval/code-eval.js",
     "eval:costs": "jest --runInBand --coverage=false __tests__/eval.costs.unit.test.js",
     "eval:costs:check": "node scripts/eval/cost-fixtures-calc.js --check",

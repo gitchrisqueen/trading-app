@@ -337,6 +337,20 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Leaderboard and score cards (issue #86). Measured locally with the three leaderboard test files:
+        // leaderboard 100 / 100 / 100 / 100, scorecard 100 / 100 / 100 / 100.
+        "**/src/backtest/leaderboard.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/scorecard.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
         // Walk-forward trials in the ledger (issue #85). Measured 100 / 100 / 100 / 100.
         "**/src/backtest/walkforward-trials.js": {
             "statements": 99,
