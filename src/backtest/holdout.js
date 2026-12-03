@@ -322,6 +322,52 @@ function decideRead(request, config, priorText, context = {}) {
   return { purpose, overlaps, repeat: record.repeat, readCount, record };
 }
 
+// ------------------------------------------------------------------ the open read (go/no-go)
+
+/*
+ * The one go/no-go read covers several loads (the bars and funding of each finalist, the baselines). Each loader
+ * calls the guard with purpose `research`, which refuses the holdout. So that the read is logged once and every
+ * loader inside it still goes through the guard, withGonogoRead() opens a grant for the exact range of its one
+ * logged call: a `research` request on the same eval folder that lies wholly inside that range is allowed while
+ * the work runs, and nothing else is. The grant is in memory, ends when the work ends (or throws), and cannot be
+ * opened while another is open.
+ */
+let activeGrant = null;
+
+function grantCovers(request, evalDir) {
+  if (path.resolve(evalDir) !== activeGrant.evalDir) return false;
+  const range = parseRange(request);
+  return (
+    Number.isFinite(range.fromMs) &&
+    Number.isFinite(range.toMs) &&
+    range.fromMs >= activeGrant.fromMs &&
+    range.toMs <= activeGrant.toMs
+  );
+}
+
+/**
+ * Make the one go/no-go guard call for `request` (purpose is forced to `gonogo`), then run `work(result)` with a
+ * grant for the logged range. The guard call is made first: a refusal (`APPROVAL_REUSED`, `NO_APPROVAL`,
+ * `LOG_BROKEN`, ...) throws before `work` starts, so no data is read. Returns what `work` returns.
+ */
+async function withGonogoRead(request, options, work) {
+  if (activeGrant !== null) {
+    throw new HoldoutError('A go/no-go read is already open; there is one read per approval id', 'READ_OPEN');
+  }
+  const evalDir = (options && options.evalDir) || DEFAULT_EVAL_DIR;
+  const range = parseRange(request);
+  if (!Number.isFinite(range.fromMs) || !Number.isFinite(range.toMs)) {
+    throw new HoldoutError('A go/no-go read must name its whole range: from and to are both required', 'BAD_RANGE');
+  }
+  const result = module.exports.assertRangeAllowed(Object.assign({}, request, { purpose: 'gonogo' }), options);
+  activeGrant = { evalDir: path.resolve(evalDir), fromMs: range.fromMs, toMs: range.toMs };
+  try {
+    return await work(result);
+  } finally {
+    activeGrant = null;
+  }
+}
+
 // ------------------------------------------------------------------ public guard
 
 /**
@@ -343,6 +389,9 @@ function assertRangeAllowed(request = {}, options = {}) {
   const config = loadConfig(evalDir);
   const purpose = normalizePurpose(request.purpose);
   if (purpose === 'research') {
+    if (activeGrant !== null && grantCovers(request, evalDir)) {
+      return { allowed: true, purpose, repeat: false, readCount: 0, record: null, granted: true };
+    }
     const decision = decideRead(request, config, null);
     return { allowed: true, purpose, repeat: decision.repeat, readCount: 0, record: null };
   }
@@ -363,6 +412,7 @@ function assertRangeAllowed(request = {}, options = {}) {
 module.exports = {
   HoldoutError,
   assertRangeAllowed,
+  withGonogoRead,
   clampToResearch,
   verifyLog,
   checkLog,

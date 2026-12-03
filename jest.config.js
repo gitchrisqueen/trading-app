@@ -420,6 +420,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // The go/no-go holdout command (issue #196). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/gonogo.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/riskbar-read.js": {
             "statements": 99,
             "branches": 99,
