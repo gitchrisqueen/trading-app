@@ -95,7 +95,7 @@ from after the moment it is acting. The aggregator throws when asked for a futur
 test guards the whole harness from outside. It does not care how a leak would happen, only that it shows.
 
 ```bash
-npm run eval:lookahead                  # the whole test, about 21 seconds without coverage (measured on 2026-12-03, shared host)
+npm run eval:lookahead                  # the whole test, about 20 to 30 seconds without coverage (measured on 2026-12-03, shared host)
 npx jest eval.lookahead --coverage=false -t 'lookahead: carry'   # one strategy
 npx jest eval.lookahead --coverage=false -t 'the test can fail'  # only the negative controls
 ```
