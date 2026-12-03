@@ -683,8 +683,7 @@ describe('bracket life cycle with the real TradingLogic', () => {
         tl.LTF = LTF;
         tl.insturmentTimeframeMap = new Map([[LTF, I]]);
         tl.bracketReleaseGraceMs = 0;
-        jest.spyOn(tl, 'getTradeSize').mockReturnValue(30);
-        jest.spyOn(tl, 'getRiskMultiplier').mockReturnValue(1);
+        jest.spyOn(tl, 'getBracketTradeSize').mockReturnValue({size: 30, reason: null});
         return tl;
     }
 
@@ -741,5 +740,30 @@ describe('bracket life cycle with the real TradingLogic', () => {
         expect(await openOrders(b)).toHaveLength(0);
         expect(b.getPosition().size).toBe(0);
         expect(tl.activeBracket).toBeNull();
+    });
+});
+
+describe('getInstrumentSpec (what the engine sizes from)', () => {
+    test('a legacy BTC-PERPETUAL config: inverse, default taker fee, default slippage', () => {
+        expect(broker().getInstrumentSpec(I)).toEqual({
+            name: I, inverse: true, tickSize: 0.5, contractSize: 10, settlementCurrency: 'BTC', takerFee: 0.00035,
+            slippageTicks: 2
+        });
+    });
+
+    test('a full spec carries its own commission and the broker slippage setting', () => {
+        const b = new SimBroker({instruments: [ETH_SPEC], slippageTicks: 5});
+        expect(b.getInstrumentSpec('ETH-PERPETUAL')).toEqual({
+            name: 'ETH-PERPETUAL', inverse: true, tickSize: 0.05, contractSize: 1, settlementCurrency: 'ETH',
+            takerFee: 0.00035, slippageTicks: 5
+        });
+    });
+
+    test('a taker fee option for the instrument overrides the spec', () => {
+        expect(broker({takerFee: 0.001}).getInstrumentSpec(I).takerFee).toBe(0.001);
+    });
+
+    test('an unknown instrument is an error', () => {
+        expect(() => broker().getInstrumentSpec('XRP-PERPETUAL')).toThrow();
     });
 });

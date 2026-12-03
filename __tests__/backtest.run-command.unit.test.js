@@ -62,8 +62,14 @@ describe('config', () => {
             instrument: 'BTC-PERPETUAL', venue: 'deribit', data: {manifest: 'm.json'},
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
-            contextRules: 'spec', zoneDetection: 'spec',
+            contextRules: 'spec', zoneDetection: 'spec', sizingMode: 'spec',
         });
+    });
+
+    test('sizingMode accepts spec and legacy and refuses anything else', () => {
+        const base = {data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({sizingMode: 'legacy'}, base)).sizingMode).toBe('legacy');
+        expect(() => normaliseConfig(Object.assign({sizingMode: 'old'}, base))).toThrow(/sizingMode/);
     });
 
     test('contextRules accepts spec and legacy and refuses anything else', () => {

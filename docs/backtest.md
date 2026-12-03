@@ -45,6 +45,7 @@ comparison (see the `contextRules` row below).
    | `timeframes` | `daily` | `daily` (HTF `1D`, ITF 60, LTF 15), `hourly` (60 / 15 / 5), or `{"HTF", "ITF", "LTF"}` with HTF > ITF > LTF |
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
+   | `sizingMode` | `spec` | `spec` (size from the stop distance, `riskPct` of the realised balance) or `legacy` (the sizing before T18, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `contextRules` | `spec` | `spec` (curve, trend and decision table as the spec gives them) or `legacy` (the rules before T22, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
    | `zoneDetection` | `spec` | `spec` (zone detection per the diagrams) or `legacy` (the detection before T19, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
 
@@ -80,10 +81,19 @@ of any hash.
 ## Event order
 
 The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true,
-params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'` and `zoneDetection: 'legacy'` run; a live
-engine refuses them), its timeframe roles are set, and `init()` runs at the simulated time `from`. Updates for any
-order placed during `init()` are delivered
-and the engine drained. Then, for each 1-minute bar t in `[from, to)`:
+params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'`, `zoneDetection: 'legacy'` and `sizingMode: 'legacy'`
+run; a live engine refuses them). Going back to the pre-T18 sizing in a live run means reverting the T18 PR. To compare the two sizings,
+set `"sizingMode": "legacy"` in the run config (the table below), or pass `params` to `runBacktest`:
+
+```js
+const result = await runBacktest({connector, timeframes, params: {sizingMode: 'legacy'}});
+```
+
+`__tests__/backtest.runner.unit.test.js` ("A/B: sizingMode legacy runs in a backtest and gives the pre-T18 size of
+10") runs the legacy sizing on the end-to-end scenario. The engine sizes from the connector's `getInstrumentSpec`, so
+the broker's tick size, contract size, taker fee and slippage are the ones in the risk. Its timeframe roles are set,
+and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered and the
+engine drained. Then, for each 1-minute bar t in `[from, to)`:
 
 | Step | What happens | Clock | Price the engine reads |
 |---|---|---|---|

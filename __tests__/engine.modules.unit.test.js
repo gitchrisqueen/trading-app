@@ -26,7 +26,8 @@ describe('params', () => {
     test('the defaults are the values the engine used before the split', () => {
         expect(DEFAULT_PARAMS).toMatchObject({
             minRewardRiskRatio: 3, minOddsEnhancerScore: 7, tickValue: 10, minTickSize: 0.5,
-            contractMultiple: 10, minRiskMultiplier: 1, minLeverage: 0, maxLeverage: 100,
+            contractMultiple: 10, minRiskMultiplier: 1, minLeverage: 0, legacyMaxLeverage: 100,
+            sizingMode: 'spec', riskPct: 0.01, includeCostsInRisk: true, exitSlippageTicks: 2, maxLeverage: 3,
             maxAccountRiskPercent: 0.02, leverageCapFraction: 0.75, maxOddsEnhancerScore: 10,
             initialHtfReward: 1, initialHtfRisk: 11, curveDivisions: 3, pivotCount: 2, freshMaxTouches: 1,
             baseMinSize: 2, excitingBodyFraction: 0.5, bracketReleaseGraceMs: 15000, finishedUidsLimit: 200,
@@ -193,7 +194,7 @@ describe('odds enhancers, trade plan and sizing', () => {
         const blank = tradePlan.getBracketOrderBlank({buylimit: 'bl', selllimit: 'sl', buystopmarket: 'bs',
             sellstopmarket: 'ss'}, 10);
         const bo = tradePlan.createCompleteBracketOrder(blank.BUY, 90, 100, 125, {}, 'pending');
-        expect([tradePlan.getBORisk(bo), tradePlan.getBOReward(bo), tradePlan.getBORRratio(bo)]).toEqual([10, 25, 2]);
+        expect([tradePlan.getBORisk(bo), tradePlan.getBOReward(bo), tradePlan.getBORRratio(bo)]).toEqual([10, 25, 2.5]);
         expect(tradePlan.getBOUID(bo, 2000, 1000)).toBe('S:90|E:100|T:125|2|1');
         expect(tradePlan.getBracketOrderLabelAsArray('S:90|E:100|T:125|2|1|stop')).toMatchObject(
             {stopPrice: '90', entryPrice: '100', targetPrice: '125', targetZoneTimeStampMilli: 2000,

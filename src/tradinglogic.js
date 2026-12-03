@@ -38,15 +38,20 @@ class TradingLogic {
      *        default 60000) while one event handler is still running
      * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js)
      * @param {boolean} [options.backtest] - true when this engine replays history. Only a backtest may run with
-     *        `contextRules: 'legacy'` or `zoneDetection: 'legacy'`; the constructor and `init` refuse them
-     *        otherwise.
+     *        `contextRules: 'legacy'`, `zoneDetection: 'legacy'` or `sizingMode: 'legacy'`; the constructor
+     *        and `init` refuse them otherwise.
+     * @param {Object} [options.instrumentSpec] - the instrument facts for sizing (tick size, contract size,
+     *        inverse or linear, minimum size, taker fee), see sizing.normalizeSizingSpec. Defaults to the
+     *        connector's optional `getInstrumentSpec(instrument)`. With neither, no trade is sized.
      */
     constructor(dataConnector, debug = false, options = {}) {
         // One parameters object. The old public fields (minRewardRiskRatio, tickValue, ...) read and write it.
         this.params = createParams(options && options.params);
         this.isBacktest = !!(options && options.backtest === true);
+        this.instrumentSpec = (options && options.instrumentSpec) || null;
         assertContextRules(this.params, this.isBacktest);
         assertZoneDetection(this.params, this.isBacktest);
+        sizing.validateSizingConfig(this.params, this.runMode);
         this._debug = debug;
         this.testRan = false;
 
@@ -267,6 +272,8 @@ class TradingLogic {
         assertContextRules(this.params, this.isBacktest);
         this.log('Started');
         this.assertZoneDetectionAllowed();
+        // Parameters can change after construction: check the sizing configuration again before anything runs
+        sizing.validateSizingConfig(this.params, this.runMode);
         await this._DataConnector.init();
 
         // Determine the Dated Contract that is most liquid (highest volume [more important] and open interest)
@@ -1227,10 +1234,12 @@ class TradingLogic {
                     this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
 
                 } else {
-                    this.log(`Didnt place order. R:R (${rr})| oeScore: ${oeScoreTotal}| OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | Score was too low`);
+                    this.log(`Didnt place order. R:R (${Number(rr).toFixed(2)})| oeScore: ${oeScoreTotal}` +
+                        ` | OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | Score was too low`);
                 }
             } else {
-                this.log(`Didnt place order. R:R (${rr})| oeScore: ${oeScoreTotal}| OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | RR was too low`);
+                this.log(`Didnt place order. R:R (${Number(rr).toFixed(2)})| oeScore: ${oeScoreTotal}` +
+                        ` | OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | RR was too low`);
             }
         }
 
@@ -1498,8 +1507,22 @@ class TradingLogic {
         return this.tradeManager.reconcileActiveBracket(bracketOrderMap, seqAtFetch);
     }
 
-    getMaxAccountRiskUSD(percent = this.params.maxAccountRiskPercent) {
+    /**
+     * Risk budget in USD: the account total times a share. The default share is `riskPct` (capped at 2%), or
+     * `maxAccountRiskPercent` in legacy mode.
+     */
+    getMaxAccountRiskUSD(percent = this.getRiskShare()) {
         return sizing.getMaxAccountRiskUSD(this.getAccountTotalUSD(), percent);
+    }
+
+    /** 'backtest' when the engine replays history (the `backtest` constructor option), else 'live'. */
+    get runMode() {
+        return this.isBacktest ? 'backtest' : 'live';
+    }
+
+    getRiskShare() {
+        return this.params.sizingMode === 'legacy' ? this.params.maxAccountRiskPercent :
+            Math.min(this.params.riskPct, sizing.MAX_RISK_PCT);
     }
 
     getAccountTotalUSD() {
@@ -1576,13 +1599,127 @@ class TradingLogic {
             this.bracketOrder.BUY.status.pending);
     }
 
+    /**
+     * Risk in ticks. Spec mode: the stop distance over the tick size, not capped. Legacy mode: the old capped value.
+     * (Tick-valued helper over the `minTickSize` and `tickValue` parameters; sizing a bracket uses the instrument
+     * spec through `getBracketTradeSize`.)
+     */
     getRiskInTicks(risk) {
-        return sizing.getRiskInTicks(risk, this.minTickSize, this.tickValue);
+        if (this.params.sizingMode === 'legacy') {
+            return sizing.getRiskInTicks(risk, this.minTickSize, this.tickValue);
+        }
+        return sizing.getTickRisk(risk, this.minTickSize);
     }
 
+    /**
+     * Tick-form size: risk budget / (risk ticks x tick value), rounded down to `contractMultiple` in spec mode,
+     * rounded up in legacy mode.
+     */
     getTradeSize(riskInTicks) {
-        // Maximum Account Risk (in dollars) / (Trade Risk (in ticks) x Tick Value) = Trade Size
-        return sizing.getTradeSize(riskInTicks, this.getMaxAccountRiskUSD(), this.tickValue, this.contractMultiple);
+        if (this.params.sizingMode === 'legacy') {
+            // Maximum Account Risk (in dollars) / (Trade Risk (in ticks) x Tick Value) = Trade Size
+            return sizing.getTradeSize(riskInTicks, this.getMaxAccountRiskUSD(), this.tickValue,
+                this.contractMultiple);
+        }
+        return sizing.getTickSize(riskInTicks, this.getMaxAccountRiskUSD(), this.tickValue, this.contractMultiple);
+    }
+
+    /**
+     * The instrument spec for sizing: the constructor option, else the connector's `getInstrumentSpec`.
+     * @param {string} [instrument] - default: the instrument orders go to
+     * @returns {Object|null} normalized (sizing.normalizeSizingSpec), or null when there is none
+     */
+    getSizingSpec(instrument = this.getInstrumentByTimeFrame(this.LTF)) {
+        let raw = this.instrumentSpec;
+        if (!raw && typeof this._DataConnector.getInstrumentSpec === 'function') {
+            raw = this._DataConnector.getInstrumentSpec(instrument);
+        }
+        return raw ? sizing.normalizeSizingSpec(raw) : null;
+    }
+
+    /**
+     * Balance the risk is taken from: the connector's account total in the spec's settlement currency, without the
+     * unrealised P&L of the open position. NaN when it is unknown (not logged in, or no total for that currency).
+     * @returns {{equity: number, equityUsd: number}}
+     */
+    getSizingEquity(spec, price) {
+        let total = NaN;
+        if (this._DataConnector.isLoggedIn()) {
+            if (spec.settlementCurrency === 'BTC') {
+                total = this._DataConnector.getAccountTotalBTC();
+            } else if (typeof this._DataConnector.getAccountTotal === 'function') {
+                total = this._DataConnector.getAccountTotal(spec.settlementCurrency);
+            }
+        }
+        const equity = sizing.realisedBalance(total, this._DataConnector.getPosition(), spec.settlementCurrency);
+        return {equity: equity, equityUsd: spec.quoteSettled ? equity : equity * price};
+    }
+
+    /**
+     * The size of a bracket order. Spec mode: from the stop distance and the risk budget (sizing.positionSize),
+     * round down, below the minimum size no trade. Legacy mode: the pre-T18 size (backtest only).
+     * @param {Object} bracketOrder
+     * @returns {{size: number, reason: (string|null)}} size 0 means do not place; reason says why
+     */
+    getBracketTradeSize(bracketOrder) {
+        const result = this.sizeBracket(bracketOrder);
+        if (!(result.size > 0)) {
+            this.warnNoTrade(result.reason);
+        }
+        return result;
+    }
+
+    /**
+     * Print why no trade was sized, even with debug off, once per distinct reason (numbers ignored; at most 50
+     * reasons per engine), so a bot that stops trading says so.
+     * @param {string} reason
+     */
+    warnNoTrade(reason) {
+        const key = String(reason).replace(/[-+]?\d[\d.,eE+-]*/g, '#');
+        this._noTradeWarned = this._noTradeWarned || new Set();
+        if (this._noTradeWarned.has(key) || this._noTradeWarned.size >= 50) {
+            return;
+        }
+        this._noTradeWarned.add(key);
+        console.warn(`[TradingLogic.js] WARN no trade sized: ${reason}`);
+    }
+
+    sizeBracket(bracketOrder) {
+        const p = this.params;
+        try {
+            sizing.validateSizingMode(p, this.runMode);
+        } catch (e) {
+            return {size: 0, reason: e.message};
+        }
+        const risk = this.getBORisk(bracketOrder);
+        if (p.sizingMode === 'legacy') {
+            const size = sizing.legacyBracketSize({
+                risk: risk, maxAccountRiskUSD: this.getMaxAccountRiskUSD(),
+                oeScore: this.getBracketOrderOddsEnhancerScore(bracketOrder),
+                position: this._DataConnector.getPosition(), params: p
+            });
+            this.log(`Legacy sizing | Size: ${size}`);
+            return {size: size, reason: null};
+        }
+        let spec;
+        try {
+            spec = this.getSizingSpec();
+        } catch (e) {
+            return {size: 0, reason: e.message};
+        }
+        if (!spec) {
+            return {size: 0, reason: 'no instrument spec for sizing'};
+        }
+        const price = this.getCurrentPrice(this.LTF);
+        const {equity, equityUsd} = this.getSizingEquity(spec, price);
+        const r = sizing.positionSize({
+            spec: spec, entry: bracketOrder.entry.price, stop: bracketOrder.stop.price, equity: equity,
+            equityUsd: equityUsd, params: p
+        });
+        this.log(`Sizing | Size: ${r.size} | Risk: ${r.riskAmount} | Loss at stop: ${r.lossAtStop}` +
+            ` | Notional USD: ${r.notionalUsd} | Leverage: ${r.leverage} | Capped: ${r.capped}` +
+            (r.reason ? ` | Skipped: ${r.reason}` : ''));
+        return {size: r.size, reason: r.reason};
     }
 
     async handleOrderUpdates(orders) {
@@ -1720,8 +1857,8 @@ class TradingLogic {
 // `this.params`, so `tl.minTickSize = x` and `tl.params.minTickSize = x` are the same change.
 const PARAM_FIELDS = [
     'minRewardRiskRatio', 'minRiskMultiplier', 'tickValue', 'minTickSize', 'contractMultiple', 'minOddsEnhancerScore',
-    'minLeverage', 'maxLeverage', 'maxAPIBarInterval', 'bracketReleaseGraceMs', 'finishedUidsLimit',
-    'maxEventQueueLength', 'maxEventDurationMs'
+    'minLeverage', 'maxLeverage', 'riskPct', 'sizingMode', 'maxAPIBarInterval', 'bracketReleaseGraceMs',
+    'finishedUidsLimit', 'maxEventQueueLength', 'maxEventDurationMs'
 ];
 for (const name of PARAM_FIELDS) {
     Object.defineProperty(TradingLogic.prototype, name, {

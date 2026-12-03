@@ -311,3 +311,45 @@ describe(`Action Function Test`, () => {
 
 
 
+
+describe('instrument specs for sizing (T18)', () => {
+    // Fields as Deribit public/get_instruments lists them for BTC-PERPETUAL
+    const ENTRY = {
+        instrument_name: 'BTC-PERPETUAL', instrument_type: 'reversed', tick_size: 0.5, contract_size: 10,
+        taker_commission: 0.0005, settlement_currency: 'btc', min_trade_amount: 10
+    };
+
+    test('specFromInstrument maps an inverse contract', () => {
+        expect(Deribit.specFromInstrument(ENTRY)).toEqual({
+            name: 'BTC-PERPETUAL', inverse: true, tickSize: 0.5, contractSize: 10, settlementCurrency: 'BTC',
+            takerFee: 0.0005, minSize: 10
+        });
+    });
+
+    test('a linear contract is not inverse, and a missing minimum falls back to the contract size', () => {
+        const spec = Deribit.specFromInstrument(Object.assign({}, ENTRY, {
+            instrument_type: 'linear', min_trade_amount: undefined, contract_size: 1}));
+        expect(spec).toMatchObject({inverse: false, minSize: 1});
+    });
+
+    test.each([
+        ['no entry', undefined],
+        ['no tick size', Object.assign({}, ENTRY, {tick_size: undefined})],
+        ['zero contract size', Object.assign({}, ENTRY, {contract_size: 0})],
+        ['negative fee', Object.assign({}, ENTRY, {taker_commission: -1})],
+        ['no settlement currency', Object.assign({}, ENTRY, {settlement_currency: ''})]
+    ])('%s gives no spec, so no trade is sized from it', (name, entry) => {
+        expect(Deribit.specFromInstrument(entry)).toBeNull();
+    });
+
+    test('retrieveAPIInstruments keeps the spec of each instrument and getInstrumentSpec returns it', async () => {
+        const api = new Connection();
+        api.get_instruments = jest.fn(() => Promise.resolve({result: [ENTRY, {instrument_name: 'BAD'}]}));
+        api.get_book_summary_by_instrument = jest.fn(() => Promise.resolve({result: [{volume: 1}]}));
+        const d = new Deribit(api, false);
+        expect(d.getInstrumentSpec('BTC-PERPETUAL')).toBeUndefined();
+        await d.retrieveAPIInstruments();
+        expect(d.getInstrumentSpec('BTC-PERPETUAL')).toMatchObject({inverse: true, tickSize: 0.5});
+        expect(d.getInstrumentSpec('BAD')).toBeUndefined();
+    });
+});

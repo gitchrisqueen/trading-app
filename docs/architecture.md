@@ -36,7 +36,7 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `oddsenhancers.js` | Legs out, the four scores, their total | touch count, legs, zone length, HTF reward and risk | `{freshness, strength, time, profitZone}` |
 | `matrix.js` | The 18-cell decision table of image5 as data (`DECISION_TABLE`); the pre-T22 table as `lookupLegacy` | curve key, trend key | list of `{zone, timeframe}` cells; empty means Wait |
 | `tradeplan.js` | Entry, stop and target; bracket order object (refused when the stop or target is on the wrong side of the entry); uid and label; reward-to-risk | zones, price, odds enhancers, order types | bracket orders, numbers, strings |
-| `sizing.js` | Risk in ticks, trade size, account risk, leverage, risk multiplier | risk, account total, position, parameters | numbers |
+| `sizing.js` | `positionSize` (size from the stop distance, tick form and inverse form, round down, leverage check), config checks, the instrument-spec view, and the legacy sizing kept for backtests | entry, stop, equity, instrument spec, parameters | `{size, reason, ...}`, numbers |
 | `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
 | `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, trail stops, broken-bracket clean-up | a Broker and its host (TradingLogic) | orders on the broker |
 
@@ -59,7 +59,8 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
    with `tradeplan` (entry and stop from the zone, target from the opposing zone, scores from `oddsenhancers`),
    filters on reward-to-risk and score, and queues the bracket on the TradeManager.
 5. **Orders out.** The TradeManager places queued brackets when price is ready, sized through the host's
-   `getTradeSize`, `getRiskInTicks` and `getRiskMultiplier` (which call `sizing`). It places the entry first and
+   `getBracketTradeSize` (which calls `sizing.positionSize`; size 0 means the trade is skipped and the reason is
+   logged). It places the entry first and
    the reduce_only stop and target after the fill, keeps one bracket per instrument, and reconciles on every poll.
    It reaches the exchange only through its Broker.
 6. **One trade per zone pair (interim rule, issue #121).** A bracket uid names its stop, entry, target and zone
@@ -123,8 +124,9 @@ Each task changes the defaults it owns in `params.js`. A changed default is a be
 
 ## Parameters
 
-Every value below is the value the code used before T17, except the zone-detection rows added by T19 (issue
-#64). Names are the keys of `tl.params` (and of `createParams()` in `src/engine/params.js`).
+Every value below is the value the code used before T17, except the sizing rows marked T18 and the
+zone-detection rows added by T19 (issue #64). Names are the keys of `tl.params` (and of `createParams()`
+in `src/engine/params.js`).
 
 | Parameter | Value | Used by |
 |---|---|---|
@@ -149,19 +151,24 @@ Every value below is the value the code used before T17, except the zone-detecti
 | `timeMaxBarsGood`, `timeScoreGood`, `timeScoreSlow` | 6, 1, 0 | odds enhancers: time score |
 | `profitZoneRatioBest`, `profitZoneScoreBest` | 3, 3 | odds enhancers: profit-zone score |
 | `profitZoneRatioGood`, `profitZoneScoreGood`, `profitZoneScoreNone` | 2, 1.5, 0 | odds enhancers: profit-zone score |
-| `maxOddsEnhancerScore` | 10 | sizing: the risk multiplier divides the score by this |
+| `maxOddsEnhancerScore` | 10 | legacy sizing: the risk multiplier divides the score by this |
 | `minRewardRiskRatio` | 3 | trade filter |
 | `minOddsEnhancerScore` | 7 | trade filter |
-| `tickValue` | 10 | sizing (USD) |
+| `sizingMode` (T18) | `spec` | sizing: `spec` sizes from the stop distance. `legacy` is the pre-T18 sizing for backtest comparison: refused unless the engine's `backtest` option is true |
+| `riskPct` (T18) | 0.01 | sizing: share of the realised balance the loss at the stop may use. Above 0.02 it is refused at start-up; a later change above 0.02 is clamped to 0.02 |
+| `includeCostsInRisk` (T18) | true | sizing: the loss at the stop includes the taker fee on the stop fill and the stop slippage |
+| `exitSlippageTicks` (T18) | 2 | sizing: stop slippage in ticks when the instrument spec carries none (the simulated broker's default) |
+| `maxLeverage` (T18) | 3 | sizing: notional over equity never above this. A larger size is cut to it. It was 100 and fed the legacy multiplier, now `legacyMaxLeverage` |
+| `tickValue` | 10 | the tick-form helpers `getRiskInTicks` and `getTradeSize`, and legacy sizing (USD) |
 | `minTickSize` | 0.5 | sizing (USD) |
 | `contractMultiple` | 10 | sizing, blank bracket trade size |
-| `minRiskMultiplier` | 1 | sizing |
-| `minLeverage`, `maxLeverage` | 0, 100 | sizing: passed by `placeBracketOrder` |
-| `maxAccountRiskPercent` | 0.02 | sizing: default of `getMaxAccountRiskUSD` |
-| `leverageCapFraction` | 0.75 | sizing: share of the exchange leverage used |
-| `fallbackLeverage`, `leverageFloor` | 1, 1 | sizing: leverage when none is reported; lower clamp |
-| `leverageDefaultMin`, `leverageDefaultMax` | 1, 100 | sizing: defaults of `getLeverage()` |
-| `riskMultiplierDefaultOeScore` | 5 | sizing: default score of `getRiskMultiplier()` |
+| `minRiskMultiplier` | 1 | legacy sizing |
+| `minLeverage`, `legacyMaxLeverage` | 0, 100 | legacy sizing: passed by `placeBracketOrder` |
+| `maxAccountRiskPercent` | 0.02 | legacy sizing: default of `getMaxAccountRiskUSD` |
+| `leverageCapFraction` | 0.75 | legacy sizing: share of the exchange leverage used |
+| `fallbackLeverage`, `leverageFloor` | 1, 1 | legacy sizing: leverage when none is reported; lower clamp |
+| `leverageDefaultMin`, `leverageDefaultMax` | 1, 100 | legacy sizing: defaults of `getLeverage()` |
+| `riskMultiplierDefaultOeScore` | 5 | legacy sizing: default score of `getRiskMultiplier()` |
 | `queuedEntryReadyFraction` | 1/3 | trade manager: a queued limit entry goes out within this share of the reward |
 | `missedEntryCancelFraction` | 2/3 | trade manager: an open entry is cancelled past this share of the reward |
 | `trailStepR` | 1 | trade manager: trail stop step in multiples of the bracket's risk |
@@ -173,6 +180,63 @@ Every value below is the value the code used before T17, except the zone-detecti
 | `zoneInstrument` | `BTC-PERPETUAL` | instruments: HTF and ITF bars, and the fallback instrument |
 | `timeframePresets` | intraday 30/5/1, hourly 60/15/5, daily `1D`/180/60 | `setIncomeLevel` |
 | `maxEventQueueLength`, `maxEventDurationMs` | 100, 60000 | event queue warnings (the constructor options still win) |
+
+### Sizing (T18)
+
+`TradingLogic.getBracketTradeSize(bracketOrder)` returns `{size, reason}`; the TradeManager places nothing when
+the size is 0 and logs the reason. In `spec` mode it calls `sizing.positionSize`:
+
+- **Tick form** (linear contracts): `size = floor(equity USD x riskPct / (stop ticks x tick value))`.
+- **Inverse form** (`BTC-PERPETUAL`, `ETH-PERPETUAL`: size in USD, P&L in the coin):
+  `size USD = equity coin x riskPct / |1/entry - 1/stop|`.
+- With `includeCostsInRisk` the stop fills `exitSlippageTicks` (or the spec's `slippageTicks`) beyond the stop, and
+  the taker fee on that fill is added to the loss. The risk budget is spent on that total.
+- The size rounds **down** to the instrument's size step. Below the minimum size (the spec's `minSize`, else one
+  step) or when the stop is under one tick from the entry, the trade is skipped. Nothing rounds up to one lot.
+- A separate check cuts the size so notional over equity is at most `maxLeverage`. It never raises a size.
+- Equity is the realised balance in the instrument's settlement currency: the connector's total
+  (`getAccountTotalBTC`, or the optional `getAccountTotal(currency)`) less the open position's
+  `floating_profit_loss`. The connector has no account timestamp, so "stale" means not logged in or no current
+  price. Equity that is zero, negative, unknown or not a number gives no trade.
+- The instrument facts (tick size, contract size, inverse or linear, minimum size, taker fee, settlement
+  currency) come from the constructor option `instrumentSpec`, else the connector's optional
+  `getInstrumentSpec(instrument)` (`Deribit` reads them from its instrument list, `SimBroker` from its spec).
+  With neither, no trade is sized.
+
+When no trade is sized the engine says why even with debug off: `console.warn` prints
+`[TradingLogic.js] WARN no trade sized: <reason>` once per distinct reason (numbers ignored, at most 50 reasons per
+engine). With debug on the log also has `Sizing | Size: ... | Skipped: <reason>` for every bracket and
+`Will not place order with 0 or infinity +/- value. ... | Reason: <reason>` from the TradeManager. The reasons, and
+what to check for each:
+
+| Reason starts with | Check |
+|---|---|
+| `no instrument spec for sizing` | The connector has no `getInstrumentSpec`, or it returned nothing. `Deribit` fills its specs in `retrieveAPIInstruments`, so they are empty before the first load and after a failed load: with debug on, look for `Could not get Instruments Error` in the log |
+| `instrument spec must be an object`, `instrument spec <field> must be ...` (for example `tickValue`, `takerFee must be in [0, 1)`, `slippageTicks must be 0 or more`) | The spec is missing or has a bad field; the message names it |
+| `equity is zero, unknown or stale` | Not logged in, no current price, a zero or negative balance, or a position the exchange has not reported yet (size and floating P&L null) |
+| `entry ... and stop ... must be prices above 0`, `the stop fill (...) is not above 0` | Bad bracket prices, or a stop so close to 0 that the slippage reaches it |
+| `stop is ... ticks from the entry: less than one tick` | The stop sits less than one tick from the entry |
+| `size ... is below the minimum size ...` | The risk budget buys less than one contract; `after the Nx leverage cap` means the cap did it |
+| `riskPct ... must be above 0`, `maxLeverage ... must be above 0` | A parameter changed after start-up |
+| `the loss at the stop is not a finite number` | Numeric overflow |
+| `sizingMode must be one of spec, legacy` | `params.sizingMode` was changed to an unknown value after start-up |
+| `sizingMode "legacy" is for backtest comparison only` | `params.sizingMode` was changed to `legacy` on a live engine |
+
+Limits of the risk bound. `riskPct` bounds the loss at the stop price plus the assumed slippage and the taker fee on
+the stop fill. It does not cover the entry fee (a limit entry pays the maker fee; a market entry pays a taker fee,
+for example 0.0005 of notional: 56,480 USD x 0.0005 / 60000 = 0.00047 BTC, 4.7% of the 0.01 BTC budget in the
+600-point example of the sizing tests), a stop that fills through a gap by more than the assumed slippage, or a
+mark-price trigger. The live slippage is `exitSlippageTicks` (2), the simulator's default, not a measured live
+value. Risk is not added up across brackets: the engine opens one bracket per instrument, and a new bracket is sized
+from the realised balance while another position is open elsewhere. Because the balance leaves out unrealised P&L,
+an open losing position leaves it above current equity.
+
+`sizingMode: 'legacy'` keeps the pre-T18 calculation in `sizing.legacyBracketSize` (risk capped at one tick, size
+rounded up, a leverage multiplier with an inverted clamp) so a backtest can compare the two. The engine takes the
+`backtest` constructor option (false by default; the backtest runner sets it). `legacy` in a live engine throws at
+construction and in `init`, and `getBracketTradeSize` returns no size if the mode changes later. Run configs and
+hashes made before T18 will not match new ones, because the normalised run config gained a `sizingMode` key. To
+undo T18, `git revert` its squash commit on `master`; nothing is deployed, so a revert needs no migration.
 
 ### Context rules (T22)
 

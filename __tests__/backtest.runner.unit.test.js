@@ -457,12 +457,17 @@ describe('the real TradingLogic', () => {
         // wick of the base (bodies 100 to 101, wicks half a point beyond): T19 moved it from the body (100)
         const uid = `S:99.5|E:101|T:107|${(replayFrom - 13 * MINUTE) / 1000}|${(replayFrom - 5 * MINUTE) / 1000}`;
         const req = result.requests.map(r => [r.time - replayFrom, r.method, ...r.args]);
+        // Size (T18), by hand: equity 1 BTC, riskPct 1%, so risk 0.01 BTC. Entry 101, stop 99.5 (T19): 1.5 points.
+        // Costs: stop slippage 2 ticks x 0.5 = 1.0, so the stop fills at 98.5; taker fee 0.00035 (the legacy config
+        // rate). Loss per USD = (1/98.5 - 1/101) + 0.00035 / 98.5 = 0.00025129 + 0.00000355 = 0.00025485 BTC.
+        // 0.01 / 0.00025485 = 39.24 USD, below the 3x cap (307.5 USD), rounded down to the 10 USD step: 30
+        const SIZE = 30;
         expect(req.slice(0, 6)).toEqual([
             // Queued at init, placed after the first replayed bar closes at 102.5 (within a third of the reward)
-            [MINUTE, 'placeOrder', INSTRUMENT, 'buy_limit', 10, 101, uid + '|entry', false],
+            [MINUTE, 'placeOrder', INSTRUMENT, 'buy_limit', SIZE, 101, uid + '|entry', false],
             // The entry filled on bar 3 (low 100.5 trades through 101); legs placed on delivery of the fill
-            [3 * MINUTE, 'placeOrder', INSTRUMENT, 'sell_stop_market', 10, 99.5, uid + '|stop', true],
-            [3 * MINUTE, 'placeOrder', INSTRUMENT, 'sell_limit', 10, 107, uid + '|target', true],
+            [3 * MINUTE, 'placeOrder', INSTRUMENT, 'sell_stop_market', SIZE, 99.5, uid + '|stop', true],
+            [3 * MINUTE, 'placeOrder', INSTRUMENT, 'sell_limit', SIZE, 107, uid + '|target', true],
             // The target filled on bar 4 (high 108); the engine cancels the rest of the bracket
             [4 * MINUTE, 'cancelByLabel', uid + '|stop'],
             [4 * MINUTE, 'cancelByLabel', uid + '|target'],
@@ -471,16 +476,45 @@ describe('the real TradingLogic', () => {
         const fills = result.ledger.filter(e => e.type === 'fill')
             .map(e => [e.time - replayFrom, e.label, e.direction, e.price, e.amount, e.liquidity, e.position]);
         expect(fills).toEqual([
-            [3 * MINUTE, uid + '|entry', 'buy', 101, 10, 'maker', 10],
-            [4 * MINUTE, uid + '|target', 'sell', 107, 10, 'maker', 0],
+            [3 * MINUTE, uid + '|entry', 'buy', 101, SIZE, 'maker', SIZE],
+            [4 * MINUTE, uid + '|target', 'sell', 107, SIZE, 'maker', 0],
         ]);
-        // Inverse P&L: 10 USD x (1/101 - 1/107) BTC; fees at the maker rate on each fill
+        // Inverse P&L: SIZE USD x (1/101 - 1/107) BTC; fees at the maker rate on each fill
         const target = result.ledger.find(e => e.type === 'fill' && e.label === uid + '|target');
-        expect(target.realized_pnl).toBeCloseTo(10 * (1 / 101 - 1 / 107), 15);
-        const fees = 0.00015 * 10 / 101 + 0.00015 * 10 / 107;
-        expect(result.account.equity_btc).toBeCloseTo(1 + 10 * (1 / 101 - 1 / 107) - fees, 15);
+        expect(target.realized_pnl).toBeCloseTo(SIZE * (1 / 101 - 1 / 107), 15);
+        const fees = 0.00015 * SIZE / 101 + 0.00015 * SIZE / 107;
+        expect(result.account.equity_btc).toBeCloseTo(1 + SIZE * (1 / 101 - 1 / 107) - fees, 15);
         expect(result.barsReplayed).toBe(5);
         expect(c.fatalError).toBeNull();
+        // The default engine factory marks the run as a backtest
+        expect(result.engine.runMode).toBe('backtest');
+    });
+
+    test('A/B: sizingMode legacy runs in a backtest and gives the pre-T18 size of 10', async () => {
+        const {store, replayFrom} = scenarioStore();
+        const engineFactory = (cn) => new TradingLogic(cn, false,
+            {clock: cn.clock, backtest: true, params: {sizingMode: 'legacy'}});
+        const {result} = await runScenario(store, replayFrom, {engineFactory});
+        // Legacy, by hand: risk 1 point is capped at the 0.5 tick, 0.5 / 10 = 0.05 ticks. 2% of 1 BTC x 102.5 =
+        // $2.05. floor(2.05 / (0.05 x 10)) = floor(4.1) = 4, rounded UP to the multiple of 10 = 10. Multiplier 1
+        const entry = result.requests.find(r => r.method === 'placeOrder');
+        expect(entry.args.slice(1, 3)).toEqual(['buy_limit', 10]);
+    });
+
+    test('a live engine refuses sizingMode legacy on the same connector', () => {
+        const {store, replayFrom} = scenarioStore();
+        expect(() => new TradingLogic(connectorFor(store, replayFrom), false, {params: {sizingMode: 'legacy'}}))
+            .toThrow(/backtest comparison only/);
+    });
+
+    test('the connector gives the engine its instrument spec and its currency totals', () => {
+        const {store, replayFrom} = scenarioStore();
+        const c = connectorFor(store, replayFrom);
+        expect(c.getInstrumentSpec(INSTRUMENT)).toMatchObject({
+            inverse: true, tickSize: 0.5, contractSize: 10, settlementCurrency: 'BTC', takerFee: 0.00035,
+            slippageTicks: 2
+        });
+        expect(c.getAccountTotal('BTC')).toBe(c.getAccountTotalBTC());
     });
 
     test('no bar or price from after the simulated time ever reaches the engine', async () => {

@@ -35,6 +35,7 @@ const SETTERS = {
     // Set after construction, as a backtest could: the live start-up refuses 'legacy' (T19)
     zone_detection: (tl, v) => { tl.params.zoneDetection = v; },
     atr_period: (tl, v) => { tl.params.atrPeriod = v; },
+    risk_pct: (tl, v) => { tl.params.riskPct = v; },
     // Applied together with tick_size after the loop: tick_value = tick_size x multiplier
     multiplier: () => {}
 };
@@ -46,8 +47,7 @@ const ENGINE_FIXED = {
     stop_buffer_atr: 0,
     exit_plan: 'opposing_zone',    // the target is the opposing zone's proximal line
     entry_mode: 'limit',
-    score_mode: 'threshold',
-    risk_pct: 0.02                 // getMaxAccountRiskUSD() defaults to 2%
+    score_mode: 'threshold'
 };
 
 const CURVE_ENGINE = {high: 'HIGH', equilibrium: 'EQUAL', low: 'LOW', unknown: 'UNKOWN'};
@@ -286,14 +286,22 @@ const KINDS = {
         return {cancelled: connector.callsTo('cancelByLabel').length > 0};
     },
 
-    // Position size in contracts or USD (fx.form 'tick' or 'inverse')
+    // Position size in contracts or USD (fx.form 'tick' or 'inverse'), as the engine sizes a bracket (T18).
+    // The fixtures test the risk rule alone: costs are off and the leverage check is out of the way (it has its
+    // own tests), so the size is exactly floor(risk amount / loss at the stop).
     size({tl}, fx) {
-        if (fx.form === 'tick') {
-            const ticks = tl.getRiskInTicks(Math.abs(fx.entry - fx.stop));
-            return {size: tl.getTradeSize(ticks)};
-        }
-        // The engine has no inverse-contract sizing function yet (task T18)
-        return {};
+        const p = fx.params;
+        tl.instrumentSpec = fx.form === 'tick' ?
+            {inverse: false, tickSize: p.tick_size, tickValue: p.tick_size * p.multiplier, sizeStep: p.size_step,
+                minSize: p.size_step, takerFee: 0, settlementCurrency: 'BTC'} :
+            {inverse: true, tickSize: 0.5, contractSize: p.size_step, takerFee: 0, settlementCurrency: 'BTC'};
+        tl.params.includeCostsInRisk = false;
+        tl.params.maxLeverage = 1000;
+        const blank = tl.getBracketOrderBlank();
+        const long = fx.stop < fx.entry;
+        const target = fx.entry + (fx.entry - fx.stop) * 3;
+        const bo = tl.createCompleteBracketOrder(long ? blank.BUY : blank.SELL, fx.stop, fx.entry, target, {});
+        return {size: tl.getBracketTradeSize(bo).size};
     },
 
     // The engine has no confirmation entry yet (task T23)

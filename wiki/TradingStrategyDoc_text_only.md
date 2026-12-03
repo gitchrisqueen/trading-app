@@ -431,6 +431,8 @@ Confidence is taken from the alignment plan, section 5, where the plan lists the
 | `trail_mode` | off | off, technical | low | image20 |
 | `missed_entry_fraction` | 0.333 (1/3 of the way to target) | 0 to 1 | low | research default (current code uses 2/3) |
 | `risk_pct` | 0.01 | 0 to 0.02 | low | md caps it at 2%. The default is a research default |
+| `max_leverage` | 3 | number above 0 | low | implementation guard, not in the source: notional over equity never above this; a larger size is cut to it (engine parameter `maxLeverage`) |
+| `include_costs_in_risk` | on | on, off | low | implementation choice, not in the source: the loss at the stop includes the taker fee on the stop fill and the stop slippage (engine parameter `includeCostsInRisk`) |
 
 All tunables are tuned on training folds only. Record how many parameter sets were tried.
 

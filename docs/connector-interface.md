@@ -57,7 +57,16 @@ Since T10 (issue #55) the callbacks the logic passes to `subscribeOrderUpdates` 
 
 These exist on `Deribit` but neither `TradingLogic` nor `TradeManager` calls them, so they are not part of the contract: `disconnect`, `getPortfolioEquityBTC`, `getPortfolioTotalPLBTC`, `getOpenStopOrders`, `setCurrentPriceStored`, `getCurrentPriceLive`, `subscribePositionChanges`, `subscribePortfolioUpdates`, `subscribeTicker`, `retrieveAccountSummary`, `retrieveAPIInstruments`, `log`. The TD Ameritrade connector was removed in #79 (issue #48), so `Deribit` is the only live implementation.
 
-## Optional method
+## Optional methods
+
+`getInstrumentSpec(instrument)` (T18) returns the instrument facts the engine sizes from: `{inverse, tickSize,
+contractSize, settlementCurrency, takerFee, minSize?, slippageTicks?}`. `TradingLogic.getBracketTradeSize` calls it
+when the engine has no `instrumentSpec` option; with neither, no trade is sized. `Deribit`, `SimBroker`,
+`HistoricalDataConnector` and the fake have it.
+
+`getAccountTotal(currency)` (T18) returns the account total in one settlement currency. It is called only for an
+instrument that does not settle in BTC (`getAccountTotalBTC` covers BTC). `SimBroker` and `HistoricalDataConnector`
+have it; `Deribit` does not, so an ETH-settled instrument is not sized there.
 
 `getInitialPosition(instrument)` is called only when the connector has it (trademanager.js `refreshPosition`), to re-read the position after a market close or while it is unknown. A connector without it keeps the position its subscriptions report.
 

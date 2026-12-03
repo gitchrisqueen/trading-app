@@ -73,8 +73,8 @@ describe('the decision record', () => {
         const {dir: runDir, manifest} = await makeRun();
         const decisions = JSON.parse(fs.readFileSync(path.join(runDir, 'decisions.json'), 'utf8'));
         expect(manifest.summary.decisions).toBe(decisions.length);
-        // T19: the stop is the demand distal line 99.5 (the lowest wick), so the risk is 1.5 and the (floored, T18)
-        // reward-to-risk is floor(6 / 1.5) = 4
+        // T19: the stop is the demand distal line 99.5 (the lowest wick), so the risk is 1.5 and the reward-to-risk
+        // is 6 / 1.5 = 4
         expect(decisions[0]).toMatchObject({
             uid: 'S:99.5|E:101|T:107|1704853980|1704854460', direction: 'buy', zone: 'demand', role: 'LTF',
             timeframe: 1, curve: 'EQUAL', trend: 'SIDEWAYS', rewardRisk: 4, oddsEnhancerScore: 8,
@@ -168,15 +168,17 @@ describe('report on a real run', () => {
         const out = generateReport(runDir, {seed: 3, bootstrapReps: 200});
         expect(out.trades).toHaveLength(1);
         const t = out.trades[0];
-        // Entry 101, stop 99.5 (T19: the demand base's lowest wick), target 107, 10 USD, inverse: planned risk
-        // 10 * (1/99.5 - 1/101) = 0.0014926 BTC; gross 10 * (1/101 - 1/107) = 0.005552 BTC; fees 0.000014851 +
-        // 0.000014019; R = net / risk = 3.700. In price, risk is 1.5: the low 100.5 is -0.5 / 1.5 = -1/3 R and the
-        // high 107 is 6 / 1.5 = 4 R
+        // Entry 101, stop 99.5 (T19: the demand base's lowest wick), target 107, inverse. The size is 30 USD (sized
+        // from the stop by T18, see backtest.runner.unit.test.js), so planned risk is 30 * (1/99.5 - 1/101) =
+        // 0.0044778 BTC. Gross, risk and fees all scale with the size, so R = net / risk = 3.700: gross per USD
+        // (1/101 - 1/107) = 0.00055520 BTC, fees per USD 0.0000014851 + 0.0000014019, risk per USD 0.00014926.
+        // In price the risk is 1.5: the low 100.5 is -0.5 / 1.5 = -1/3 R and the high 107 is 6 / 1.5 = 4 R
         expect(t).toMatchObject({side: 'long', exit_reason: 'target', planned_entry: 101, planned_stop: 99.5,
             planned_target: 107, zone: 'demand', oe_score: 8, curve: 'EQUAL', trend: 'SIDEWAYS',
-            settlement_currency: 'BTC', open_at_end: false, mfe_r: 4});
+            settlement_currency: 'BTC', open_at_end: false});
         expect(t.mae_r).toBeCloseTo(-1 / 3, 12);
-        expect(t.risk_ccy).toBeCloseTo(10 * (1 / 99.5 - 1 / 101), 12);
+        expect(t.mfe_r).toBeCloseTo(4, 12);
+        expect(t.risk_ccy).toBeCloseTo(30 * (1 / 99.5 - 1 / 101), 12);
         expect(t.r_multiple).toBeCloseTo((10 * (1 / 101 - 1 / 107) - 0.00001485148514851485 -
             0.000014018691588785045) / (10 * (1 / 99.5 - 1 / 101)), 8);
         expect(out.unfilled).toHaveLength(1);                         // the queued sell, still resting at the end

@@ -75,18 +75,18 @@ Every non-zero line of the summary other than "expected failing" and "passing" n
 
 ## Current counts
 
-Measured on 2026-12-03 from `npm run eval:code` on the T19 branch (issue #64) after T22 landed, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Before T19 the counts were 151 rules, 153 fixtures, 85 passing and 66 expected failing; T19 implemented 20 rules, retagged 2 to T23 and added 5 rules with one fixture each.
+Measured on 2026-12-03 from `npm run eval:code` on the T19 branch (issue #64) after T22 and T18 landed, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Before T19 the counts were 151 rules, 153 fixtures, 94 passing and 57 expected failing; T19 implemented 20 rules, retagged 2 to T23 and added 5 rules with one fixture each.
 
 | | Count |
 |---|---|
 | Rules in the registry | 156 |
 | Fixtures | 158 |
-| Passing (implemented) | 110 |
-| Expected failing | 46 |
+| Passing (implemented) | 119 |
+| Expected failing | 37 |
 | Unexpected pass or fail | 0 |
 | Decision-matrix cells covered | 18 of 18, all pass (T22 fixed the two that read the ITF zone: High / Supply / Uptrend and Low / Demand / Downtrend) |
 
-Expected failures by the plan task that fixes them: T18 sizing and raw reward-to-risk (9), T20 freshness (6: demand and supply), T21 odds enhancers and minimum score (14), T23 exit plans, trail, entry modes, missed entries and the stop buffer (17). T19 has none left: its two stop-buffer rules (`trade.stop.buffer_beyond_distal.*`) moved to T23, which owns the stop buffer. Four T22 curve fixtures changed their input bars with T19 (`curve.js`): under the spec zone detection a close beyond a zone's distal line removes the zone (spec 5.1) and a single boring candle is a base, so the two "price outside the range" fixtures close inside the zone at most half deep, the "no fresh demand" retest bar is exciting, and the two "nearest fresh" fixtures run on `zone_detection: 'legacy'`, because a newer demand below an older one can only form after a close that removes the older one. No expected result changed.
+Expected failures by the plan task that fixes them: T20 freshness (6: demand and supply), T21 odds enhancers and minimum score (14), T23 exit plans, trail, entry modes, missed entries and the stop buffer (17). T18 (9 rules) and T19 have none left: its two stop-buffer rules (`trade.stop.buffer_beyond_distal.*`) moved to T23, which owns the stop buffer. Four T22 curve fixtures changed their input bars with T19 (`curve.js`): under the spec zone detection a close beyond a zone's distal line removes the zone (spec 5.1) and a single boring candle is a base, so the two "price outside the range" fixtures close inside the zone at most half deep, the "no fresh demand" retest bar is exciting, and the two "nearest fresh" fixtures run on `zone_detection: 'legacy'`, because a newer demand below an older one can only form after a close that removes the older one. No expected result changed.
 
 ## Not covered
 

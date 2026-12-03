@@ -26,9 +26,7 @@ const zones = require('./zones');
  * @property {function(*): number} getCurrentPrice
  * @property {function(*): (Array|false)} getFreshDemandTimeFrame
  * @property {function(*): (Array|false)} getFreshSupplyTimeFrame
- * @property {function(number): number} getRiskInTicks
- * @property {function(number): number} getTradeSize
- * @property {function(number, number, number): number} getRiskMultiplier
+ * @property {function(Object): {size: number, reason: (string|null)}} getBracketTradeSize
  * @property {function(Object): number} getBORisk
  * @property {function(Object): number} getBOReward
  * @property {function(Object): number} getBORRratio
@@ -202,19 +200,16 @@ class TradeManager {
         if (this.refuseRepeat(uid)) {
             return false;
         }
-        let risk = this.host.getBORisk(bracketOrder);
         let rewardRisk = this.host.getBORRratio(bracketOrder);
         let oeScore = this.host.getBracketOrderOddsEnhancerScore(bracketOrder);
 
-        // TODO: Determine if using a variable leveraged multiplier makes since of if causing more loss than gain.
-        // Using leveraged multiplier
-        bracketOrder.tradeSize = this.host.getTradeSize(this.host.getRiskInTicks(risk)) *
-            this.host.getRiskMultiplier(oeScore, this.params.minLeverage, this.params.maxLeverage);
-        // Not using leveraged multiplier: this.host.getTradeSize(this.host.getRiskInTicks(risk))
+        // The size comes from the stop distance and the risk budget (T18); a size of 0 skips the trade
+        let sized = this.host.getBracketTradeSize(bracketOrder);
+        bracketOrder.tradeSize = sized.size;
 
         if (bracketOrder.tradeSize == 0 || !isFinite(bracketOrder.tradeSize)) {
             this.log(`Will not place order with 0 or infinity +/- value.` +
-                ` | Determined Trade Size: ${bracketOrder.tradeSize}`);
+                ` | Determined Trade Size: ${bracketOrder.tradeSize} | Reason: ${sized.reason}`);
             return false;
         }
 
@@ -223,7 +218,7 @@ class TradeManager {
             return false;
         }
 
-        this.log(`Placing Order. R:R (${rewardRisk})| OE: ${oeScore} | UID: ${uid}` +
+        this.log(`Placing Order. R:R (${Number(rewardRisk).toFixed(2)})| OE: ${oeScore} | UID: ${uid}` +
             ` | Order Size: ${bracketOrder.tradeSize}`);
 
         // Reserve the instrument for this bracket before the entry goes out
@@ -253,7 +248,7 @@ class TradeManager {
             this.activeBracket.state = 'working';
         }
         this._bracketSeq++;
-        this.log(`Bracket Entry Placed. R:R (${rewardRisk})| OE: ${oeScore} | UID: ${uid}` +
+        this.log(`Bracket Entry Placed. R:R (${Number(rewardRisk).toFixed(2)})| OE: ${oeScore} | UID: ${uid}` +
             ` | Order Size: ${bracketOrder.tradeSize}`);
         return true;
     }
