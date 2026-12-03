@@ -42,7 +42,7 @@ const MODELS = Object.freeze([
     {key: 'entry_cost_bound', entryFill: 'maker_open'},
 ]);
 const NAME_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
-const FOLD_LINE_RE = /^\[walkforward\] fold (\d+)\/\d+ (train|test|no)\b/;
+const FOLD_LINE_RE = /^\[walkforward\] fold (\d+)\/(\d+) (train|test|no)\b/;
 const HALT_LINE_RE = /RISK LIMIT \| ([^|]+?) \| .*\| action: halt\b/;
 
 /** The checks a stitched score.json must hold for a card to count them (the leaderboard names them too). */
@@ -144,13 +144,45 @@ function parseHalts(text) {
     for (const line of String(text).split(/\r?\n/)) {
         const fold = FOLD_LINE_RE.exec(line);
         if (fold) {
-            at = {fold: Number(fold[1]), role: fold[2] === 'no' ? 'flat' : fold[2]};
+            at = {fold: Number(fold[1]), role: fold[3] === 'no' ? 'flat' : fold[3]};
             continue;
         }
         const halt = HALT_LINE_RE.exec(line);
         if (halt) halts.push({fold: at.fold, role: at.role, limit: halt[1].trim()});
     }
     return halts;
+}
+
+/**
+ * The log must be this walk-forward's own, from a run without `--quiet`: it names every fold of the walk-forward
+ * (the same fold count F in every line), each with its training line, and a test line for a fold that traded or the
+ * flat line for one that did not. An empty log, a `--quiet` log, a truncated one or another walk-forward's would
+ * otherwise read as "no halt" and pass A4.
+ * @param {string} text
+ * @param {{folds: number}} wf
+ * @param {Array<{fold: number, trial: ?Object}>} windows  `testWindows` of the walk-forward
+ */
+function checkLog(text, wf, windows) {
+    const seen = new Set();
+    for (const line of String(text).split(/\r?\n/)) {
+        const m = FOLD_LINE_RE.exec(line);
+        if (m) {
+            if (Number(m[2]) !== wf.folds) {
+                throw new StitchedScoreError(`The log names ${m[2]} folds; walk-forward ${wf.id} has ` +
+                    `${wf.folds}: it is not this walk-forward's log`, 'BAD_LOG');
+            }
+            seen.add(`${m[1]}:${m[3]}`);
+        }
+    }
+    for (const w of windows) {
+        const need = [`${w.fold}:train`, w.trial ? `${w.fold}:test` : `${w.fold}:no`];
+        const missing = need.filter(k => !seen.has(k));
+        if (missing.length) {
+            throw new StitchedScoreError(`The log has no ${missing.map(k => k.split(':')[1]).join(' or ')} line for ` +
+                `fold ${w.fold}: it is empty, truncated, from a --quiet run or another walk-forward's, so its ` +
+                '`RISK LIMIT` lines cannot be trusted to show every halt', 'BAD_LOG');
+        }
+    }
 }
 
 /**
@@ -293,6 +325,7 @@ function scoreWalkForwardFolders(wfDir, costs2xDir, options) {
         throw new StitchedScoreError(`the test windows of walk-forward ${id} cannot be read (${tw.reason})`,
             'NO_WINDOWS');
     }
+    checkLog(options.logText, wf, tw.windows);
     const halts = testHalts(options.logText);
     const c2Text = readFileText(path.join(costs2xDir, costs2x.FILE_NAME), 'costs2x.json (run the doubled-cost ' +
         'command first)');
@@ -381,7 +414,7 @@ function criteria(result) {
 }
 
 module.exports = {
-    scoreWalkForwardFolders, stitchedRandomEntry, stitchSeeds, randomEntryOfRun, parseHalts, testHalts,
+    scoreWalkForwardFolders, stitchedRandomEntry, stitchSeeds, randomEntryOfRun, parseHalts, testHalts, checkLog,
     criteria, bindCosts2xFile, mergeChecks, folderOf, StitchedScoreError, SCORE_FILE, BASELINES_FILE,
     BASELINES_VERSION, SEEDS,
     MASTER_SEED, MODELS,

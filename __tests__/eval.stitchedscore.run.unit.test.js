@@ -33,6 +33,7 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const GIT = {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
 const COSTS = {fillRule: 'trade_through', slippageTicks: 2, makerFee: 0.0001, takerFee: 0.0003, fundingRate8h: 0};
 const MINUTE = 60000;
+const LOG = '[walkforward] fold 1/1 train c01\n[walkforward] fold 1/1 test with c01\n';
 
 describe('a walk-forward through the doubled-cost command, the stitched score and the card', () => {
     let dir;
@@ -251,12 +252,34 @@ describe('a walk-forward through the doubled-cost command, the stitched score an
         const file = readJson(path.join(dbl(), 'costs2x.json'));
         change(file);
         fs.writeFileSync(path.join(copy, 'costs2x.json'), JSON.stringify(file));
-        expect(() => st.scoreWalkForwardFolders(wfDir, copy, {logText: '', id: 'x', writer: 'w', trialsDir,
+        expect(() => st.scoreWalkForwardFolders(wfDir, copy, {logText: LOG, id: 'x', writer: 'w', trialsDir,
             reference: null})).toThrow(message);
     });
 
+    test.each([
+        ['an empty log', '', /no train or test line for fold 1/],
+        ['a log of a --quiet run (no walk-forward lines)', '[TradingLogic.js] other\n', /no train or test line/],
+        ['a log with no test line for a fold that traded', '[walkforward] fold 1/1 train c01\n',
+            /no test line for fold 1/],
+        ['a log of a walk-forward with another fold count', '[walkforward] fold 1/22 train c01\n',
+            /names 22 folds; walk-forward wf-int has 1/],
+    ])('the scoring refuses %s: it cannot show every halt, so A4 would pass on nothing', (label, logText, message) => {
+        expect(() => st.scoreWalkForwardFolders(wfDir, dbl(), {logText, id: 'x', writer: 'w', trialsDir,
+            reference: null})).toThrow(message);
+    });
+
+    test('a log must have the flat line for a flat fold', () => {
+        const wf = {id: 'w', folds: 2};
+        const windows = [{fold: 1, trial: {}}, {fold: 2, trial: null}];
+        const ok = '[walkforward] fold 1/2 train c01\n[walkforward] fold 1/2 test with c01\n' +
+            '[walkforward] fold 2/2 train c01\n[walkforward] fold 2/2 no selectable candidate: flat\n';
+        expect(() => st.checkLog(ok, wf, windows)).not.toThrow();
+        expect(() => st.checkLog(ok.replace('no selectable', 'test with'), wf, windows))
+            .toThrow(/no test line|no no line/);
+    });
+
     test('refusals before any file is read: ids, an unknown or incomplete walk-forward, a missing file', () => {
-        const base = {logText: '', id: 'x', writer: 'w', trialsDir, reference: null};
+        const base = {logText: LOG, id: 'x', writer: 'w', trialsDir, reference: null};
         expect(() => st.scoreWalkForwardFolders(path.join(dir, 'nope', 'wf-zz'), dbl(), base))
             .toThrow(/walk-forward wf-zz is not in the ledger/);
         expect(() => st.scoreWalkForwardFolders(path.join(dir, '.hidden'), dbl(), base))

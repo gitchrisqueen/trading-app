@@ -174,6 +174,23 @@ describe('the command', () => {
         expect(fs.existsSync(s.out)).toBe(false);
     });
 
+    test('a walk-forward whose doubled-cost runs are finished in the ledger is not run again', async () => {
+        const s = setup({costs2x: true});
+        await expect(run(argv(s), s)).rejects.toThrow(/already has 2 finished doubled-cost trial\(s\) in the ledger/);
+        expect(calls).toEqual([]);
+        expect(fs.existsSync(s.out)).toBe(false);
+    });
+
+    test('a failed or abandoned doubled-cost trial does not block the re-run the pre-registration allows', async () => {
+        const s = setup();
+        fx.writeTrial(s.f.trialsDir, {i: 40, family: 'wf-test-costs2x', key: 'c01', runId: 'f01-test-c01-costs2x',
+            from: '2021-01-01T08:00:00.000Z', to: '2021-04-01T08:00:00.000Z', broker: fx.WF_DOUBLED, trades: null,
+            purpose: costs2x.costs2xPurpose({id: 'wf1', config12: 'abcdef012345', folds: 2, fold: 1,
+                candidate: 'c01'})});
+        expect(await run(argv(s), s)).toBe(0);
+        expect(calls).toHaveLength(2);
+    });
+
     test('an existing output folder is refused, never overwritten', async () => {
         const s = setup();
         fs.mkdirSync(path.join(s.out, 'costs-a1'), {recursive: true});

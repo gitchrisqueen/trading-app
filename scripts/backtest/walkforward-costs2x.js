@@ -67,7 +67,8 @@ function findWalkForward(trialsDir, folder, config12) {
     if (!NAME_RE.test(id)) throw new Error(`Walk-forward id ${JSON.stringify(id)} is not a folder name`);
     const view = trials.loadLedgers(trialsDir);
     if (!view.ok) throw new Error(`The trial ledger does not verify: ${view.error}`);
-    const found = wft.groupWalkForwards(trials.summaryTable(trials.buildTrials(view)))
+    const rows = trials.summaryTable(trials.buildTrials(view));
+    const found = wft.groupWalkForwards(rows)
         .filter(w => w.id === id && (!config12 || w.config12 === config12));
     if (found.length !== 1) {
         throw new Error(found.length ? `${found.length} walk-forwards in the ledger have the id ${id}: pass ` +
@@ -79,7 +80,7 @@ function findWalkForward(trialsDir, folder, config12) {
     }
     const tw = wft.testWindows(wf);
     if (tw.status !== 'ok') throw new Error(`The test windows of walk-forward ${id} cannot be read (${tw.reason})`);
-    return {wf, windows: tw.windows};
+    return {wf, windows: tw.windows, rows};
 }
 
 /** The test run of a fold as the ledger and its folder record it: its config is the selected parameter set's. */
@@ -116,8 +117,18 @@ async function main(argv, overrides = {}) {
         throw new Error(`--config takes the first 12 hex digits of the config hash. ${usage()}`);
     }
     const trialSettings = Object.assign({writer: args.writer, allowDirty: args.allowDirty}, overrides.trial);
-    const {wf, windows} = findWalkForward(trialSettings.trialsDir, args.walkForward, args.config12);
+    const {wf, windows, rows} = findWalkForward(trialSettings.trialsDir, args.walkForward, args.config12);
     const family = costs2x.costs2xFamily(wf.family);
+    // At most one finished doubled-cost run per fold: a second finished run would be a second look at the same fold.
+    // A failed or abandoned one does not count, so the re-run the pre-registration allows (`-a2`) is not blocked.
+    const done = rows.filter((r) => {
+        const p = r.family === family && r.status === 'finished' ? costs2x.parseCosts2xPurpose(r.purpose) : null;
+        return p !== null && p.id === wf.id && p.config12 === wf.config12;
+    });
+    if (done.length) {
+        throw new Error(`Walk-forward ${wf.id} already has ${done.length} finished doubled-cost trial(s) in the ` +
+            `ledger (${done.map(r => r.run_id).join(', ')}): at most one run per fold, so it is not run again`);
+    }
     const dir = path.join(args.out, args.id);
     const runsDir = path.join(dir, 'runs');
 
