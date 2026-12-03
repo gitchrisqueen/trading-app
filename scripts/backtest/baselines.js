@@ -9,6 +9,10 @@
  *
  *   npm run backtest:baselines -- <run folder> [--seeds 1000] [--seed 1] [--risk-fraction 0.01]
  *
+ * A run with R trades gets the random-entry baseline and buy-and-hold. A run with none (a trend benchmark, which has
+ * no stop and so no R) gets holding on the risk-based metrics, and the output says that random entry does not apply.
+ * The ledger is read in pieces, so a multi-year run is read too.
+ *
  * Refuses a run folder whose manifest hashes do not verify. Backtest analysis only: no order is placed and nothing
  * talks to an exchange.
  */

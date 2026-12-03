@@ -20,6 +20,26 @@ One call of the run command is one trial, whatever happens to it: a run that fin
 
 A change to anything that can change a result is a new trial: a rule or sizing mode switch (`contextRules`, `sizingMode`), a broker or cost setting, the timeframes, the instrument, the date range, or the code. Tuning by hand and then running only the best one is the failure the ledger exists to make visible; run every variant you try through the command.
 
+## Portfolio runs
+
+`npm run backtest:portfolio` ([backtest-portfolio.md](backtest-portfolio.md)) runs several legs, each one instrument on
+one timeframe set. The rule for the ledger:
+
+- **Every leg is its own trial**, with its own `started` record holding its own instrument, timeframes, costs,
+  instrument spec and data hashes. The portfolio itself is not a trial, and its pooled result is not recorded as one:
+  it is derived from the legs' trials. So a portfolio of N legs adds N trials to the count. A leg's purpose ends with
+  `[portfolio <id>, leg <i> of <N>: <instrument> <preset>]`. All legs share the config's `family`.
+- **Every leg is checked before the first replay**: config, instrument, a free run folder, the holdout range including
+  the warm-up, data that reaches the warm-up start, a clean tree and a ledger that verifies. One failing check refuses
+  the whole portfolio and writes nothing. A bad leg 3 cannot leave legs 1 and 2 run and the rest missing.
+- **The legs run one after another, in config order**, through the same code as a single run, so each `started` record
+  is written before that leg's data is read. A leg that fails while it runs gets its `failed` record, and the other legs
+  still run. The command then exits 1, and no pooled figure is computed.
+- **Fixed order and run ids** (`<id>-<leg number>-<instrument>-<preset>`): the same portfolio config gives the same set
+  of trials. Running it again is a repeat of each leg, counted as such.
+- The pooled trade count is not a count of independent trials or of independent trades: correlated legs (BTC and ETH,
+  or one instrument on two timeframe sets) overstate it. See "Pooling" in [backtest-portfolio.md](backtest-portfolio.md).
+
 ## Families
 
 `family` is required in the config. It names the strategy variant a trial belongs to, so that statistics can compare like with like (a probability of backtest overfitting is computed over the parameter sets of one family). Rules:
