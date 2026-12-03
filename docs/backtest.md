@@ -272,32 +272,36 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   for byte. `npm run bench:replay` replays a seeded synthetic data set (the one the replay-equivalence test pins)
   and prints bars per second, to compare later changes on one machine. Until #134 the speed still fell as a run
   went on, because each bar map kept every bar from its oldest zone onward.
-- **Bounded bar maps (#134).** Measured on 2026-12-03 on one machine with about 10 other processes' load (1-minute
-  load average 9 to 11), not reproduced by CI. Master 61bd80f against this change at b307e55, daily preset, every
-  rule at its default, `npm run backtest` with `scripts/backtest/growth-probe.js` preloaded. The probe prints, every
+- **Bounded bar maps (#134).** Measured on 2026-12-03 on one shared 8-core machine, not reproduced by CI. Master
+  426a942 against this change at d1f1d9d (master 426a942 merged in), daily preset, every rule at its default,
+  `npm run backtest` with `scripts/backtest/growth-probe.js` preloaded. The probe prints, every
   `GROWTH_PROBE_EVERY` replayed bars (default 10,080, one week of 1-minute bars), that interval's bars per second,
-  the heap, the bars held and the zones held per timeframe. The table below used 43,200 (30 days), run from the repo
-  root on each checkout:
+  the heap, the bars held and the zones held per timeframe. The table below used `GROWTH_PROBE_EVERY=43200`
+  (30 days of 1-minute bars), run from the repo root on each checkout:
   `GROWTH_PROBE_EVERY=43200 NODE_OPTIONS="--require ./scripts/backtest/growth-probe.js" npm run backtest -- --config <config> --quiet`,
   with a config of `"timeframes": "daily"`, `"from": "2024-11-01"`, `"to": "2025-11-01"` and the defaults (on
-  master, pass the probe's path from this branch). One year, 2024-11-01 to 2025-11-01 (525,600 bars):
+  master, pass the probe's path from this branch). One year, 2024-11-01 to 2025-11-01 (525,600 bars). The 1-minute
+  load average was 4.8 at the start and 6.3 at the end of the master run, and 6.3 and 5.7 for this change:
 
   | 30 days ending | Master bars/s | Master bars held HTF / ITF / LTF | This change bars/s | This change bars held | Zones HTF / ITF / LTF (both) |
   |---|---|---|---|---|---|
-  | 2024-11-30 | 37,333 | 119 / 1,234 / 2,506 | 45,464 | 92 / 744 / 288 | 7 / 34 / 37 |
-  | 2025-01-29 | 12,584 | 179 / 2,674 / 8,266 | 38,128 | 92 / 744 / 288 | 9 / 36 / 49 |
-  | 2025-03-30 | 2,314 | 239 / 4,114 / 14,026 | 29,221 | 92 / 744 / 288 | 12 / 45 / 62 |
-  | 2025-06-28 | 1,120 | 329 / 6,274 / 22,666 | 28,300 | 92 / 744 / 288 | 10 / 43 / 47 |
-  | 2025-10-26 | 2,760 | 449 / 9,154 / 34,186 | 12,345 | 92 / 744 / 288 | 10 / 39 / 48 |
+  | 2024-11-30 | 38,332 | 119 / 1,234 / 2,506 | 44,600 | 92 / 744 / 288 | 7 / 34 / 37 |
+  | 2025-01-29 | 11,748 | 179 / 2,674 / 8,266 | 29,334 | 92 / 744 / 288 | 9 / 36 / 49 |
+  | 2025-03-30 | 1,827 | 239 / 4,114 / 14,026 | 17,816 | 92 / 744 / 288 | 12 / 45 / 62 |
+  | 2025-06-28 | 970 | 329 / 6,274 / 22,666 | 22,475 | 92 / 744 / 288 | 10 / 43 / 47 |
+  | 2025-10-26 | 2,353 | 449 / 9,154 / 34,186 | 29,626 | 92 / 744 / 288 | 10 / 39 / 48 |
 
-  The whole year took 174.7 s on master (3,008 bars per second) and 20.5 s with this change (25,676), with the same
-  ledger, order calls and decisions (ledger sha256 `ffafbe32...`, requests sha256 `c59d31f0...`, the run manifests'
-  hashes). Peak RSS was 240 MB and 260 MB: memory was never the limit. The bars held stay at the size `init` loaded (the
-  daily preset's 93-day, 31-day and 3-day windows gave 92, 744 and 288 closed bars). The six-week replay of the
-  issue (2025-08-03 08:00 UTC to 2025-09-15) gives the same ledger on both (sha256 `61a5deab...`); on master
-  61bd80f it no longer slows much over six weeks, because far fewer zones stay valid than when the issue was
-  written (25 LTF zones after six weeks, against 428 then). The full history before the holdout, 2019-01-01 to
-  2025-12-01 (3,637,440 bars), replays in 426 s at 504a65e (the engine changes since are 20ec019, which splits the retention rule into one helper per reader, and b307e55, which merges master's V08a exits and keeps the bars they read) (8,537 bars per second; peak RSS 944 MB). What still grows is
+  The whole year took 191.9 s on master (2,739 bars per second) and 21.8 s with this change (24,129), the run
+  manifests' replay timing, with the same ledger, order calls and decisions (the run manifests' hashes: ledger
+  sha256 `5dac700a...`, requests `80cdcc31...`, decisions `c0eafb04...`). Peak RSS was 243 MB and 251 MB: memory was never the limit. The bars held stay at the
+  size `init` loaded (the daily preset's 93-day, 31-day and 3-day windows gave 92 or 93, 744 and 288 closed bars,
+  by window). The six-week replay of the issue (2025-08-03 08:00 UTC to 2025-09-15) gives the same ledger on both
+  (sha256 `1359bccf...`); on master it no longer slows much over six weeks, because far fewer zones stay valid
+  than when the issue was written (25 LTF zones after six weeks, against 428 then). The full history before the
+  holdout, 2019-01-01 to 2025-12-01 (3,637,440 bars), replays in 426 s at 504a65e (8,537 bars per second; peak RSS
+  944 MB). The engine changes since then are 20ec019 (one helper per reader in the retention rule), b307e55 (merges
+  master's V08a exits and keeps the bars they read) and d1f1d9d (merges #179's limit-entry rule); that run was not
+  repeated on them. What still grows is
   the number of valid zones (LTF 116 after six months, 333 after six and a half years), because zones never expire,
   and the work per bar over them (classifying each zone, checking each for invalidation, the zone registry): the
   monthly speed fell from about 24,000 to about 6,300 bars per second over that run. A multi-year replay is
