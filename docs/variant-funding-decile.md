@@ -127,9 +127,10 @@ The filter-on config is the same with `"family": "v04-funding-decile"`, `"purpos
   before finishing, when the range changed, and stay in the trial ledger as two abandoned trials. The full range
   moves to a follow-up issue that depends on #134.
 - **Which funding the deciles use.** For a decision at time t the window is the year of measures before t, so at the
-  first decision (2024-12-01) it reaches back to 2023-12-01. That is past data, before the replay and before the
-  holdout; the run loads the funding rows from 2023-11-30 16:00 UTC (`from` minus 365 days and 8 hours) through the
-  holdout guard. The funding history starts in 2019, so the window is full from the first decision and the filter
+  first decision (2024-12-01) it reaches back 365 days, to 2023-12-02 (2024 has a 29 February). That is past data,
+  before the replay and before the holdout; the run loads the funding rows from 2023-12-01 16:00 UTC (`from` minus
+  365 days and 8 hours) through the holdout guard. (The first text of this item said 2023-12-01 and 2023-11-30
+  16:00, a day off; corrected after the run from the run manifest's `filter_from`. No setting changed.) The funding history starts in 2019, so the window is full from the first decision and the filter
   can act on every decision of the year.
 - **How few vetoes one year can give.** Roughly a tenth of the hours are in the top decile of their own trailing year
   (more when funding has risen through the year, fewer when it has fallen), and only the longs decided in those hours
@@ -153,7 +154,44 @@ year, not evidence for or against the variant in general.
 
 ## Results
 
-Not run yet.
+Run on 2026-12-03 at commit 7d7fbc7, both configurations once, one at a time slot each, with `npm run backtest`
+then `npm run backtest:report`. Trials `tr_10a38e26fa3250ec` (filter off, `zone-baseline`) and
+`tr_ffecc13af09bf947` (filter on, `v04-funding-decile`) in `eval/trials/v04-funding-decile.jsonl`, both `finished`.
+Measured once on one machine; not reproduced by CI.
+
+| | Filter off | Filter on |
+|---|---|---|
+| Trades (with an R multiple) | 35 | 35 |
+| Expectancy, mean R | -0.933 | -0.933 |
+| 95% block-bootstrap interval of mean R | -1.567 to -0.661 (5 weekly blocks: the report marks it not reliable) | the same |
+| Mean R before costs (gross P&L over planned risk) | -0.527 | -0.527 |
+| Fees, mean R per trade (total) | 0.410 (14.36 R) | the same |
+| Smallest edge the count can tell from zero (95%, 80% power) | 0.682 R | the same |
+| Entries filled as taker | 24 of 35 | 24 of 35 |
+| Ledger sha256 | `54e92c38...5219d` | the same |
+| Order calls | 233 | 233, the same calls |
+
+**What the filter did.** It vetoed 19 buy brackets, on two days: 14 on 2025-01-02 and 5 on 2025-09-25. In the
+filter-off run all 19 were queued and none was ever placed: no order call names any of them. So the filter removed
+no trade, added none, and the two runs have the same ledger and the same order calls. The removed sample is empty:
+there is no mean R of removed trades to compare.
+
+**Why so few.** Only 49 of the 2,272 decision hours (2.2%) had their 8-hour funding in the top decile of the trailing
+year, far below the tenth estimated above: funding over this year was mostly below the year before it, which is the
+case where the rule fires less. And only a long decided in such an hour is vetoed.
+
+**What this can and cannot show.** It shows that, in this year on BTC with the daily preset, the rule as fixed never
+touched a trade, so it cannot have helped or hurt. It cannot say whether vetoing crowded longs works: zero removed
+trades is no evidence either way. Both runs lost about 0.93 R a trade, with fees about 0.41 R of it and 24 of 35
+entries filled as taker (issue #179); the variant does not change that. A test with any power needs the full range
+(the follow-up issue, which depends on #134) and probably more instruments.
+
+`decisions.json` records queue events, not trades. The filter-off run has 7,899: 34 of them for the 19 vetoed
+brackets (a bracket is recorded again each time it re-enters the queue) and 7,865 for the rest. The filter-on run has
+7,886: the 19 vetoes (`uid: null`) and 7,867 queued, so the queue held slightly different brackets once the vetoed
+ones were absent. None of these differences reached an order: the order calls and the ledger are identical. The run manifests say "tracked files modified" because the run itself appends to the
+tracked ledger file before it writes the manifest; the trial records, which leave `eval/trials/` out of the check,
+say `dirty: false`.
 
 ## Rolling back
 
