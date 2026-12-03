@@ -357,7 +357,7 @@ function readHalts(logFile, target) {
  * @param {Object} run       one run of the series (its config, manifest and costs; a walk-forward's test runs share
  *                           them)
  * @param {Object} series    the strategy's series {from_ms, to_ms, returns}
- * @param {Object} options   {loadHistory, bars}: `bars` when the run's own bars already cover the span
+ * @param {Object} options   {loadHistory, bars, evalDir}: `bars` when the run's own bars already cover the span
  */
 function perpetualLong(run, series, options) {
     const config = run.config;
@@ -368,7 +368,7 @@ function perpetualLong(run, series, options) {
         throw new RiskBarError('the span holds no bars to price the perpetual_long series', 'NO_BARS');
     }
     const settings = costSettings(config);
-    const funding = loadHoldFunding(config, run.manifest, window);
+    const funding = loadHoldFunding(config, run.manifest, window, options.evalDir);
     const times = [series.from_ms].concat(series.returns.map(x => x.time));
     const long = constantLong({bars, settings, equity: config.startingEquityBTC, leverage: 1, times, funding});
     return {

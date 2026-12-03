@@ -693,5 +693,5 @@ if (require.main === module) {
 }
 
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
-    portableConfig, STRATEGIES, trialInput};
+    portableConfig, STRATEGIES, trialInput, replay, createRunDir};
 module.exports.checkRun = checkRun;
