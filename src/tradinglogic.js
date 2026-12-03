@@ -173,8 +173,9 @@ class TradingLogic {
         this.scanCuts = new Map();
         // Confirmation trackers per timeframe and zone (exits.createConfirmationTracker)
         this.confirmationTrackers = new Map();
-        // Oldest ITF bar time the spec trend can read on its next call (trend.specRetainFromIndex)
-        this.trendRetainFrom = undefined;
+        // Oldest ITF bar time the spec trend can read on its next call (trend.specRetainFromIndex); until the trend has
+        // been named once, every bar
+        this.trendRetainFrom = -Infinity;
         // TEST ONLY. True keeps every bar (no eviction), the reference a test compares the bounded maps with. Not a
         // parameter: no configuration can set it
         this.retainAllBars = false;
@@ -1367,7 +1368,7 @@ class TradingLogic {
     retainedForTrend(timeframe) {
         let from = Infinity;
         if (timeframe == this.ITF) {
-            from = this.trendRetainFrom === undefined ? -Infinity : this.trendRetainFrom;
+            from = this.trendRetainFrom;
         }
         return from;
     }
