@@ -1,0 +1,14 @@
+{
+  "family": "zones-legacy",
+  "purpose": "T16 first baseline: the engine as it behaved before the rule fixes (every rule switch on legacy), whole research period",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "from": "2018-12-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "marketSetup": "legacy",
+  "contextRules": "legacy",
+  "zoneDetection": "legacy",
+  "sizingMode": "legacy",
+  "startingEquityBTC": 1
+}
