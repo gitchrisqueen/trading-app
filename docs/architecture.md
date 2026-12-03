@@ -729,6 +729,7 @@ spec rules (zone detection, freshness, scoring, context and exit rules all `spec
 | Confirmation entry (`confirmationEntry`) | every closed bar after the zone's leg-out | a tracker per zone, carried forward on each update while entries may be confirmed | every bar but the newest closed one can only end the search |
 | Technical trail | closed LTF bars after each opposing zone | the bars since the position's fill are kept | a zone still held has no close beyond its distal line in the bars evicted, or the update would have removed it |
 | Structure trail and time stop (V08a) | closed LTF bars from `pivotLen` bars before the fill | the same bars are kept while the position is open | they read nothing older |
+| Zone break (V03, `zoneTradeMode: 'break_retest'`) | the LTF zones the last update removed, and each broken zone's visits counted from scratch on the bars before the break (`zoneBreak.freshBeforeBreak`) | the bounded zone update records what it removed, as the full update does; the LTF keeps each held zone's bars from the start of counting (`retainedForBreaks`) | it reads the bars it read before. Under this variant the LTF map is bounded by its oldest zone, as before #134 |
 | Zone selection (`getLatestZone`, `getOpposingZoneFrom`, `getNewestBaseTime`) | a sort of the zone map on each call | one pass in the same order | the order of the old sort is decided by the key's string followed by a comma |
 
 `getRetainedFromTime` takes the oldest bar any of them needs; after a new bar, `trimBarMap` evicts the bars before it,
@@ -736,7 +737,8 @@ but never below the size `init` loaded. Bound per timeframe: the loaded size (on
 windows of 93, 31 and 3 days, a replay loads 92 HTF, 744 ITF and 288 LTF bars), or the bars since the oldest time a reader needs, if
 more: the scan cut less `atrPeriod` + 1 bars, the trend's third newest pivots, an open position's fill less `pivotLen`
 bars. None of these depends on how
-long the run is. Until a timeframe's first zone is found, every bar is kept (the first scan reads them all).
+long the run is, except under the zone-break variant V03, where the LTF also keeps every held zone's bars from the
+start of counting. Until a timeframe's first zone is found, every bar is kept (the first scan reads them all).
 
 Under a legacy rule set (backtest comparison only) the old rule stands: every bar from the oldest zone on, read as
 before. The assumption all incremental state here shares with the T20 counter: only the newest bar of a timeframe
@@ -745,7 +747,7 @@ window `init` loads, as before #134: the registry, the trackers and the scan cut
 the window is not known again, so a restarted engine is not the same as one that ran on.
 
 **Proof.** `__tests__/backtest.replay-equivalence.unit.test.js` passes with its pinned values unchanged.
-`__tests__/engine.boundedbars.unit.test.js` replays 20 synthetic days under four rule sets twice, evicting and keeping
+`__tests__/engine.boundedbars.unit.test.js` replays 20 synthetic days under five rule sets (V03 among them) twice, evicting and keeping
 every bar (`retainAllBars`, a property for tests that no configuration can set), and requires the same ledger, order
 calls and decisions. The six-week real-data check and the measurements are in `docs/backtest.md`, "Known limits".
 

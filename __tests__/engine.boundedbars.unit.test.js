@@ -354,12 +354,14 @@ async function replay({days, seed, params = {}, keepEveryBar = false}) {
 }
 
 describe.each([
-    ['the default rules', 4, {}],
-    ['scoreMode seiden (confirmation entries)', 7, {scoreMode: 'seiden'}],
+    ['the default rules', 4, {}, true],
+    ['scoreMode seiden (confirmation entries)', 7, {scoreMode: 'seiden'}, true],
     ['entryMode confirmation, plan 2 and the technical trail', 4,
-        {entryMode: 'confirmation', exitPlan: 'plan2', trailMode: 'technical'}],
-    ['the structure trail and a time stop (V08a)', 4, {trailMode: 'structure', timeStopBars: 24}],
-])('a 20-day replay under %s, evicting and keeping every bar', (label, seed, params) => {
+        {entryMode: 'confirmation', exitPlan: 'plan2', trailMode: 'technical'}, true],
+    ['the structure trail and a time stop (V08a)', 4, {trailMode: 'structure', timeStopBars: 24}, true],
+    // V03 counts a broken zone's visits from scratch, so its LTF keeps each zone's bars from the start of counting
+    ['the zone-break variant (V03, break_retest)', 4, {zoneTradeMode: 'break_retest'}, false],
+])('a 20-day replay under %s, evicting and keeping every bar', (label, seed, params, ltfBounded) => {
     let bounded;
     let reference;
 
@@ -389,7 +391,9 @@ describe.each([
             const held = e.getSortedBarTimes(tf);
             const needed = held.filter((t) => t >= e.getRetainedFromTime(tf)).length;
             expect(held.length).toBeLessThanOrEqual(Math.max(floor, needed) + 1);
-            expect(bounded.maxHeld[role]).toBeLessThan(reference.engine.barMap.get(tf).size / 3);
+            if (role !== 'LTF' || ltfBounded) {
+                expect(bounded.maxHeld[role]).toBeLessThan(reference.engine.barMap.get(tf).size / 3);
+            }
         }
     });
 });
@@ -427,6 +431,31 @@ describe('the engine\'s retention rule', () => {
         const from = tl.getRetainedFromTime(LTF);
         expect(Number.isFinite(from)).toBe(true);
         expect(from).toBeLessThanOrEqual(f.DBR[f.DBR.length - 1].time);
+    });
+
+    test('under the zone-break variant (V03) the LTF keeps each zone\'s bars from the start of counting', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105,
+            logic: {backtest: true, params: {zoneTradeMode: 'break_retest'}}});
+        tl.assessTimeFrame(LTF);
+        const held = Array.from(tl.baseMap.get(LTF).values());
+        expect(held.length).toBeGreaterThan(0);
+        // freshBeforeBreak counts a broken zone's visits from scratch, from the start of counting on
+        const needed = Math.min(...held.map((zone) => freshness.countingStart(zone).after));
+        expect(tl.retainedForBreaks(LTF, tl.baseMap.get(LTF))).toBe(needed);
+        expect(tl.getRetainedFromTime(LTF)).toBeLessThanOrEqual(needed);
+        // The other timeframes, the reversal rules and a timeframe with no zone map need nothing for it
+        expect(tl.retainedForBreaks(ITF, tl.baseMap.get(LTF))).toBe(Infinity);
+        expect(tl.retainedForBreaks(LTF, undefined)).toBe(Infinity);
+        const reversal = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
+        reversal.tl.assessTimeFrame(LTF);
+        expect(reversal.tl.retainedForBreaks(LTF, reversal.tl.baseMap.get(LTF))).toBe(Infinity);
+    });
+
+    test('the bounded zone update records the zones it removed, which the zone-break variant reads', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
+        expect(tl.usesBoundedBars()).toBe(true);
+        tl.assessTimeFrame(LTF);
+        expect(Array.isArray(tl.lastInvalidated.get(LTF))).toBe(true);
     });
 
     test('the ITF keeps every bar until the trend has been named once', () => {

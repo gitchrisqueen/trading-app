@@ -987,6 +987,7 @@ class TradingLogic {
             removedKeys.add(removed.key);
             this.recordInvalidatedZone(timeframe, removed);
         }
+        this.lastInvalidated.set(timeframe, updated.invalidated);
         let nextScanStart = zones.getScanStartTime(updated.zones);
         // The next cut: the next scan start, or with no zone left a structure boundary in the bars just scanned
         let nextCut = nextScanStart !== undefined ? nextScanStart :
@@ -1328,7 +1329,25 @@ class TradingLogic {
         let atrFrom = times[Math.max(0, times.length - (atrBars + 1))];
         return Math.min(scanFrom, atrFrom, this.retainedForZones(timeframe, baseMap),
             this.retainedForRegistry(timeframe), this.retainedForTrend(timeframe),
-            this.retainedForFills(timeframe, times));
+            this.retainedForFills(timeframe, times), this.retainedForBreaks(timeframe, baseMap));
+    }
+
+    /**
+     * Retention for variant V03 (`zoneTradeMode: 'break_retest'`): when a zone breaks, its visits are counted from
+     * scratch on the bars before the break (zoneBreak.freshBeforeBreak, read by determineBreakTrades), which reads the
+     * bars from the start of counting (`freshness.countingStart`). So the LTF keeps each held zone's bars from there:
+     * under this variant the LTF map is bounded by its oldest zone, as before #134. Nothing under the reversal rules.
+     * @private
+     */
+    retainedForBreaks(timeframe, baseMap) {
+        let from = Infinity;
+        if (!zoneBreak.isOn(this.params) || timeframe != this.LTF || !baseMap) {
+            return from;
+        }
+        for (const zone of baseMap.values()) {
+            from = Math.min(from, freshness.countingStart(zone).after);
+        }
+        return from;
     }
 
     /**
