@@ -50,17 +50,26 @@ function config(extra = {}) {
         timeframes: TIMEFRAMES,
         broker: {fillRule: 'trade_through', slippageTicks: 2},
         startingEquityBTC: 1,
+        // The scenario was built under the pre-T22 context rules (a sell bracket follows the exit)
+        contextRules: 'legacy',
     }, extra);
 }
 
 describe('config', () => {
-    test('defaults: Deribit, BTC-PERPETUAL, the Daily / 60 / 15 preset, 1 BTC', () => {
+    test('defaults: Deribit, BTC-PERPETUAL, the Daily / 60 / 15 preset, 1 BTC, the spec context rules', () => {
         const c = normaliseConfig({data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'});
         expect(c).toEqual({
             instrument: 'BTC-PERPETUAL', venue: 'deribit', data: {manifest: 'm.json'},
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
+            contextRules: 'spec',
         });
+    });
+
+    test('contextRules accepts spec and legacy and refuses anything else', () => {
+        const base = {data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({contextRules: 'legacy'}, base)).contextRules).toBe('legacy');
+        expect(() => normaliseConfig(Object.assign({contextRules: 'old'}, base))).toThrow(/contextRules/);
     });
 
     test.each([

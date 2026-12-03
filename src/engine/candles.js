@@ -122,7 +122,48 @@ function getZoneTimeStampMinutes(zone) {
     return parseInt(getZoneTimeStampSeconds(zone) / 60);
 }
 
+/**
+ * True range of a bar: the largest of its range and its distance from the previous close.
+ * @param {Object} bar
+ * @param {number} [previousClose] - close of the bar before; omitted for the first bar, whose true range is its range
+ * @returns {number}
+ */
+function getTrueRange(bar, previousClose) {
+    let range = bar.high - bar.low;
+    if (previousClose === undefined || previousClose === null) {
+        return range;
+    }
+    return Math.max(range, Math.abs(bar.high - previousClose), Math.abs(bar.low - previousClose));
+}
+
+/**
+ * Average True Range over the last `period` bars. The smoothing method is an explicit parameter because the spec
+ * says ATR(14) and does not say which average (research default: simple). Only 'simple' is supported: the plain
+ * mean of the true ranges of the last `period` bars. With fewer than `period` bars it averages the bars it has;
+ * with no bars it is 0.
+ * @param {Array<Object>} bars - oldest first
+ * @param {number} [period]
+ * @param {string} [method] - 'simple'
+ * @returns {number}
+ */
+function getAtr(bars, period = DEFAULT_PARAMS.atrPeriod, method = DEFAULT_PARAMS.atrSmoothing) {
+    if (method !== 'simple') {
+        throw new RangeError(`getAtr: unknown smoothing method ${method}; only 'simple' is supported`);
+    }
+    if (!Array.isArray(bars) || bars.length === 0 || !(period >= 1)) {
+        return 0;
+    }
+    let first = Math.max(0, bars.length - period);
+    let total = 0;
+    for (let i = first; i < bars.length; i++) {
+        total += getTrueRange(bars[i], i > 0 ? bars[i - 1].close : undefined);
+    }
+    return total / (bars.length - first);
+}
+
 module.exports = {
+    getTrueRange,
+    getAtr,
     getMinBaseLow,
     getMinBaseBody,
     getMaxBaseHigh,

@@ -59,6 +59,8 @@ function config(extra = {}) {
         timeframes: TIMEFRAMES,
         broker: {fillRule: 'trade_through', slippageTicks: 2},
         startingEquityBTC: 1,
+        // The scenario was built under the pre-T22 context rules (a sell bracket follows the exit)
+        contextRules: 'legacy',
     }, extra));
 }
 

@@ -9,7 +9,9 @@ copy of it. Two pieces make that work:
   broker (`docs/backtest-simbroker.md`). It owns the simulated clock the engine is built with.
 - `src/backtest/runner.js` (`runBacktest`) moves time forward one 1-minute bar at a time.
 
-Backtest only: nothing here talks to an exchange or places a real order. The trading rules are unchanged.
+Backtest only: nothing here talks to an exchange or places a real order. Since T22 the default trading rules
+are `spec`; `contextRules: "legacy"` reproduces the earlier curve, trend and decision-table rules for a
+comparison (see the `contextRules` row below).
 
 ## Run one
 
@@ -43,6 +45,7 @@ Backtest only: nothing here talks to an exchange or places a real order. The tra
    | `timeframes` | `daily` | `daily` (HTF `1D`, ITF 60, LTF 15), `hourly` (60 / 15 / 5), or `{"HTF", "ITF", "LTF"}` with HTF > ITF > LTF |
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
+   | `contextRules` | `spec` | `spec` (curve, trend and decision table as the spec gives them) or `legacy` (the rules before T22, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -75,8 +78,9 @@ of any hash.
 
 ## Event order
 
-The engine is built with `new TradingLogic(connector, false, {clock: connector.clock})`, its timeframe roles are
-set, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered
+The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true,
+params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'` run; a live engine refuses it), its
+timeframe roles are set, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered
 and the engine drained. Then, for each 1-minute bar t in `[from, to)`:
 
 | Step | What happens | Clock | Price the engine reads |
