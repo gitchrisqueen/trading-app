@@ -37,9 +37,12 @@ function parseArgs(argv) {
     return args;
 }
 
+// Amended trials (runs made outside the ledger) are in `started` and in `new`; the count is shown when there is one
 function line(label, c) {
+    const amended = c.amended ? `, amended ${c.amended}` : '';
     return `${label} started ${c.started} (new ${c.new_trials}, repeats ${c.repeats}), finished ${c.finished}, ` +
-        `failed ${c.failed}, abandoned ${c.abandoned}; parameter sets ${c.param_sets}, variants ${c.variants}`;
+        `failed ${c.failed}, abandoned ${c.abandoned}${amended}; parameter sets ${c.param_sets}, ` +
+        `variants ${c.variants}`;
 }
 
 /**
@@ -78,6 +81,16 @@ function run(argv, out = console.log, options = {}) {
     out(`chains verify:       ${ok ? 'yes' : `NO (${problems.join('; ')})`}`);
     if (args.against) out(`compared against:    ${args.against}`);
     if (view.ok) {
+        // A record with a local path cannot be committed to a public repo (docs/eval-trials.md, "Local paths")
+        const withPaths = trials.findLocalPathRecords(view);
+        if (withPaths.length) {
+            ok = false;
+            out(`local paths:         ${withPaths.length} record(s) hold a local absolute path and cannot be ` +
+                'committed (docs/eval-trials.md, "Local paths")');
+            for (const r of withPaths) {
+                out(`  PROBLEM ${r.writer}.jsonl line ${r.seq}: ${r.fields.slice(0, 3).map(f => f.field).join(', ')}`);
+            }
+        }
         const counts = trials.countTrials(list);
         out(line('trials:             ', counts.overall));
         for (const family of Object.keys(counts.families)) {
@@ -88,8 +101,10 @@ function run(argv, out = console.log, options = {}) {
             for (const family of Object.keys(sets)) {
                 out(`parameter sets of ${family}:`);
                 for (const s of sets[family]) {
+                    const amended = s.amended ? `, amended ${s.amended}` : '';
                     out(`  ${s.param_hash.slice(0, 12)}  trials ${s.trials} (finished ${s.finished}, ` +
-                        `failed ${s.failed}, abandoned ${s.abandoned})  ${JSON.stringify(s.distinguishing)}`);
+                        `failed ${s.failed}, abandoned ${s.abandoned}${amended})  ` +
+                        `${JSON.stringify(s.distinguishing)}`);
                 }
             }
         }

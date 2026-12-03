@@ -73,7 +73,9 @@ and timeframes (see the `marketSetup` row below).
    Every run is a trial in the trial ledger (`docs/eval-trials.md`): the command refuses to start without a `family`
    in the config, on a ledger that does not verify, or on a dirty working tree (`--allow-dirty` overrides that and is
    recorded), and it writes the trial's `started` record before any data is read. `--writer <name>` names the ledger
-   file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps.
+   file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps. A record never holds a
+   local absolute path: the config's data paths are stored relative, and the command refuses a label that holds one
+   (`docs/eval-trials.md`, "Local paths").
 
 ## Output (`runs/<run id>/`, git-ignored)
 

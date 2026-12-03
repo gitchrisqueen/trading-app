@@ -288,13 +288,20 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Trial ledger (issue #82). Measured 94.73-94.94 / 85.36-86.44 / 98.59-100 / 98.19 (a local run and the CI
-        // run differ slightly).
+        // Trial ledger (issue #82, amend records and local paths #147). Measured locally with the three trial test
+        // files and the path tests: 96.34 / 90.03 / 100 / 98.86 (a local run and the CI run differ slightly).
         "**/src/backtest/trials.js": {
-            "statements": 94,
-            "branches": 85,
-            "functions": 98,
+            "statements": 95,
+            "branches": 88,
+            "functions": 99,
             "lines": 98
+        },
+        // Local path finder for the trial ledger (issue #147). Measured locally: 100 / 100 / 100 / 100.
+        "**/src/backtest/localpaths.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
         },
         // Baselines (issue #59). Measured locally (statements / branches / functions / lines): 100 / 97.25 / 100 / 100.
         "**/src/backtest/baselines.js": {

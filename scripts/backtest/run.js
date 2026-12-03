@@ -29,6 +29,7 @@ const {loadFundingSeries} = require('../../src/backtest/fundinghistory');
 const {writeJsonArray} = require('../../src/backtest/jsonarray');
 const trials = require('../../src/backtest/trials');
 
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MINUTE_MS = 60000;
 // `zones` is the trading engine (TradingLogic); `tsmom` the time-series momentum benchmark (docs/benchmark-tsmom.md)
 const STRATEGIES = ['zones', 'tsmom'];
@@ -260,6 +261,49 @@ function timeframePreset(timeframes) {
     return 'custom';
 }
 
+const posixRelative = (from, to) => path.relative(from, to).split(path.sep).join('/');
+const isInside = (root, file) => {
+    const rel = path.relative(root, file);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+/** The deepest folder that holds every file in `files` (all absolute); null when there are none. */
+function commonFolder(files) {
+    if (files.length === 0) return null;
+    const parts = files.map(f => path.dirname(f).split(path.sep));
+    let n = parts[0].length;
+    for (const p of parts) {
+        let i = 0;
+        while (i < n && i < p.length && p[i] === parts[0][i]) i++;
+        n = i;
+    }
+    return parts[0].slice(0, n).join(path.sep) || path.sep;
+}
+
+/**
+ * The config as the trial record stores it: the two path settings (`data.manifest`, `fundingHistory`) made relative,
+ * so a record never carries the folder layout of the machine that wrote it. A relative path is kept as it is. An
+ * absolute path inside the repo becomes relative to the repo. Any other absolute path becomes relative to the data
+ * root: `dataRoot` when given, else the deepest folder that holds every such file (so a manifest and its funding
+ * file keep their places next to each other). A path that is outside the data root stays absolute, and the ledger
+ * then refuses the record. The hash is of the config as it was run, so for a run given absolute paths it is not the
+ * hash of this copy; the manifest and funding hashes in the record are what identify the data.
+ */
+function portableConfig(config, dataRoot) {
+    const files = [config.data.manifest, config.fundingHistory].filter(p => typeof p === 'string');
+    const outside = files.filter(p => path.isAbsolute(p) && !isInside(REPO_ROOT, p));
+    const root = dataRoot ? path.resolve(dataRoot) : commonFolder(outside);
+    const portable = (p) => {
+        if (typeof p !== 'string' || !path.isAbsolute(p)) return p;
+        if (isInside(REPO_ROOT, p)) return posixRelative(REPO_ROOT, p);
+        return root && isInside(root, p) ? posixRelative(root, p) : p;
+    };
+    const data = Object.assign({}, config.data, {manifest: portable(config.data.manifest)});
+    const out = Object.assign({}, config, {data: data});
+    if (config.fundingHistory !== undefined) out.fundingHistory = portable(config.fundingHistory);
+    return out;
+}
+
 /** What the `started` trial record carries about a run (docs/eval-trials.md). Reads the data manifest only. */
 function trialInput(config, configHash, runId, meta) {
     const manifestText = fs.readFileSync(config.data.manifest);
@@ -272,7 +316,8 @@ function trialInput(config, configHash, runId, meta) {
     const timeframes = isTsmom ? {decision: tsmom.TIMEFRAME} : config.timeframes;
     const costs = resolveCosts(config);
     return {
-        family: meta.family, purpose: meta.purpose, runId: runId, config: config, configHash: configHash,
+        family: meta.family, purpose: meta.purpose, runId: runId, config: portableConfig(config, meta.dataRoot),
+        configHash: configHash,
         paramHash: hashJson({instrument: config.instrument, venue: config.venue, timeframes: timeframes,
             params: params, costs: costs}),
         params: params, instrument: config.instrument, venue: config.venue, from: config.from, to: config.to,
@@ -505,4 +550,4 @@ if (require.main === module) {
 }
 
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
-    STRATEGIES};
+    portableConfig, STRATEGIES};

@@ -29,6 +29,7 @@ const path = require('path');
 const crypto = require('crypto');
 const {execFileSync} = require('child_process');
 const {GENESIS_PREV} = require('./holdout');
+const {findLocalPaths, redactLocalPaths} = require('./localpaths');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const TRIALS_REL = 'eval/trials';
@@ -38,6 +39,21 @@ const IGNORED_FILES = ['.gitkeep', 'README.md'];
 const LOCK_EXT = '.lock';
 const VERSION = 1;
 const STAGES = ['started', 'finished', 'failed'];
+// An `amend` record (version 2) adds a run that happened outside the ledger. Version 1 lines are unchanged.
+const AMEND_VERSION = 2;
+const AMEND_STAGE = 'amend';
+const AMEND_KEYS = ['v', 'seq', 'writer', 'trial_id', 'stage', 'time', 'family', 'config_hash', 'commit', 'param_hash',
+    'ledger_sha256', 'run_id', 'run_label', 'unknown', 'reason', 'added_by', 'source', 'entry_sha256', 'prev'];
+// The facts an amend record may mark unknown (each needs a reason), with the shape of a known value
+const AMEND_UNKNOWABLE = {config_hash: /^[0-9a-f]{64}$/, commit: /^[0-9a-f]{40}$/, param_hash: /^[0-9a-f]{64}$/};
+const AMEND_INPUT_KEYS = ['family', 'config_hash', 'config_hash_unknown', 'commit', 'commit_unknown', 'param_hash',
+    'param_hash_unknown', 'ledger_sha256', 'run_id', 'run_label', 'reason', 'added_by', 'source'];
+const MAX_REASON = 500;
+const MAX_ADDED_BY = 100;
+const MAX_SOURCE = 300;
+const MAX_LABEL = 100;
+const MAX_UNKNOWN_WHY = 300;
+const RUN_ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 
 const WRITER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const FAMILY_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -248,15 +264,73 @@ function validateStarted(rec) {
     return null;
 }
 
+/** The hash that ties an amend record to what it says (so a changed field is seen), and stops a double entry. */
+function amendEntryHash(rec) {
+    const unknown = Object.keys(rec.unknown || {}).sort().map(k => [k, rec.unknown[k]]);
+    return sha256(JSON.stringify([rec.family, rec.config_hash, rec.commit, rec.param_hash, rec.ledger_sha256,
+        rec.run_id, rec.run_label, unknown, rec.reason, rec.added_by, rec.source]));
+}
+
+const isText = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
+
+/**
+ * An amend record names a run that happened outside the ledger. It holds only the fields in AMEND_KEYS: there is no
+ * field that names another trial, so it cannot replace, end or contradict one, and its id is derived from its own
+ * writer and line like every other id. A null config hash, commit or parameter hash must say why in `unknown`.
+ */
+function validateAmend(rec) {
+    for (const key of Object.keys(rec)) {
+        if (!AMEND_KEYS.includes(key)) return `an amend record may not carry the field ${key}`;
+    }
+    for (const key of AMEND_KEYS) {
+        if (!(key in rec)) return `an amend record needs the field ${key}`;
+    }
+    if (typeof rec.family !== 'string' || !FAMILY_RE.test(rec.family)) return 'family is missing or malformed';
+    for (const key of Object.keys(AMEND_UNKNOWABLE)) {
+        if (rec[key] !== null && !(typeof rec[key] === 'string' && AMEND_UNKNOWABLE[key].test(rec[key]))) {
+            return `${key} is malformed`;
+        }
+    }
+    if (rec.ledger_sha256 !== null && !(typeof rec.ledger_sha256 === 'string' && HEX64.test(rec.ledger_sha256))) {
+        return 'ledger_sha256 is malformed';
+    }
+    if (rec.run_id !== null && !(typeof rec.run_id === 'string' && RUN_ID_RE.test(rec.run_id))) {
+        return 'run_id is malformed';
+    }
+    if (rec.run_label !== null && !isText(rec.run_label, MAX_LABEL)) return 'run_label is malformed';
+    if (!isObject(rec.unknown)) return 'unknown is malformed';
+    for (const key of Object.keys(rec.unknown)) {
+        if (!(key in AMEND_UNKNOWABLE)) return `unknown names a field that cannot be unknown: ${key}`;
+    }
+    for (const key of Object.keys(AMEND_UNKNOWABLE)) {
+        if (rec[key] === null && !isText(rec.unknown[key], MAX_UNKNOWN_WHY)) return `${key} is null without a reason`;
+        if (rec[key] !== null && rec.unknown[key] !== undefined) return `${key} is known but also marked unknown`;
+    }
+    if (!isText(rec.reason, MAX_REASON)) return 'reason is missing or too long';
+    if (!isText(rec.added_by, MAX_ADDED_BY)) return 'added_by is missing or too long';
+    if (!isText(rec.source, MAX_SOURCE)) return 'source is missing or too long';
+    if (rec.entry_sha256 !== amendEntryHash(rec)) return 'entry_sha256 does not match the record';
+    if (amendIdFor(rec) !== rec.trial_id) return 'trial_id does not match its inputs';
+    return null;
+}
+
+/** An amend record has no run of its own, so its id uses its writer, line, time and whatever hashes it knows. */
+function amendIdFor(rec) {
+    return trialIdFor({writer: rec.writer, seq: rec.seq, configHash: rec.config_hash || 'unknown',
+        commit: rec.commit || 'unknown', time: rec.time});
+}
+
 function validateRecord(rec, index, writer) {
     if (!isObject(rec)) return 'not an object';
-    if (rec.v !== VERSION) return 'unknown record version';
+    if (rec.v !== VERSION && rec.v !== AMEND_VERSION) return 'unknown record version';
     if (rec.seq !== index + 1) return 'out of sequence';
     if (rec.writer !== writer) return 'writer does not match the file name';
-    if (!STAGES.includes(rec.stage)) return 'unknown stage';
+    if (rec.v === AMEND_VERSION && rec.stage !== AMEND_STAGE) return 'unknown record version';
+    if (rec.v === VERSION && !STAGES.includes(rec.stage)) return 'unknown stage';
     if (typeof rec.trial_id !== 'string' || !ID_RE.test(rec.trial_id)) return 'trial_id is malformed';
     if (typeof rec.time !== 'string' || !ISO_RE.test(rec.time)) return 'time is not an ISO time';
     if (typeof rec.prev !== 'string' || !HEX64.test(rec.prev)) return 'prev is malformed';
+    if (rec.stage === AMEND_STAGE) return validateAmend(rec);
     if (typeof rec.config_hash !== 'string' || !HEX64.test(rec.config_hash)) return 'config_hash is malformed';
     if (rec.stage === 'started') return validateStarted(rec);
     if (typeof rec.run_id !== 'string') return 'run_id missing';
@@ -304,6 +378,8 @@ function checkChainText(text, writer) {
         if (rec.stage === 'started') {
             // The id is tied to the writer and the line number (validateStarted), so it cannot repeat
             open.set(rec.trial_id, rec.config_hash);
+        } else if (rec.stage === AMEND_STAGE) {
+            // An amend record stands alone: it opens nothing and ends nothing
         } else {
             if (!open.has(rec.trial_id)) {
                 return fail(i, prev, `line ${i + 1} ends trial ${rec.trial_id}, which is not open`, records);
@@ -320,6 +396,28 @@ function checkChainText(text, writer) {
 }
 
 // ------------------------------------------------------------------ loading and merging
+
+/**
+ * An amend record is for a run the ledger does not hold. One that names a run id the ledger already holds claims
+ * the same run twice (it would shadow or contradict that trial), so the view does not verify. Run folders are never
+ * reused, so a real run id is unique. Returns a list of messages.
+ */
+function checkAmendsAgainstRuns(byFile) {
+    const held = new Map();
+    for (const f of byFile) {
+        for (const rec of f.records) if (rec.stage === 'started') held.set(rec.run_id, rec.trial_id);
+    }
+    const problems = [];
+    for (const f of byFile) {
+        for (const rec of f.records) {
+            if (rec.stage === AMEND_STAGE && rec.run_id !== null && held.has(rec.run_id)) {
+                problems.push(`${f.writer}${FILE_EXT}: line ${rec.seq}: amend record names run ${rec.run_id}, which ` +
+                    `the ledger already holds as trial ${held.get(rec.run_id)}`);
+            }
+        }
+    }
+    return problems;
+}
 
 /**
  * Read and verify every ledger file in `trialsDir`. Each file is its own chain; the merged view orders all
@@ -351,6 +449,7 @@ function loadLedgers(trialsDir) {
         }
         byFile.push({writer, records: check.records});
     }
+    errors.push(...checkAmendsAgainstRuns(byFile));
     const records = [];
     for (const f of byFile) records.push(...f.records);
     records.sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || compareText(a.writer, b.writer) || a.seq - b.seq);
@@ -397,9 +496,16 @@ function buildTrials(view) {
     for (const file of view.byFile) {
         const open = new Map();
         for (const rec of file.records) {
-            if (rec.stage === 'started') {
+            if (rec.stage === AMEND_STAGE) {
+                // A run that happened outside the ledger. `started` holds the amend record (it has no `git` or
+                // `data`). It is never a repeat and never the first run of anything, so it can only raise a count.
+                trials.push({trial_id: rec.trial_id, writer: rec.writer, family: rec.family, purpose: rec.reason,
+                    status: 'amended', amended: true, started: rec, ended: null, repeat_of: null,
+                    repeat_of_recorded: null});
+            } else if (rec.stage === 'started') {
                 const t = {trial_id: rec.trial_id, writer: rec.writer, family: rec.family, purpose: rec.purpose,
-                    status: 'abandoned', started: rec, ended: null, repeat_of: null, repeat_of_recorded: rec.repeat_of};
+                    status: 'abandoned', amended: false, started: rec, ended: null, repeat_of: null,
+                    repeat_of_recorded: rec.repeat_of};
                 open.set(rec.trial_id, t);
                 trials.push(t);
             } else {
@@ -413,6 +519,7 @@ function buildTrials(view) {
         compareText(a.writer, b.writer) || a.started.seq - b.started.seq);
     const firstFinished = new Map();
     for (const t of trials) {
+        if (t.amended) continue;
         const key = repeatKey(t.started);
         if (firstFinished.has(key)) t.repeat_of = firstFinished.get(key);
         else if (t.status === 'finished') firstFinished.set(key, t.trial_id);
@@ -421,16 +528,21 @@ function buildTrials(view) {
 }
 
 function tally(trials) {
-    const out = {started: trials.length, finished: 0, failed: 0, abandoned: 0, repeats: 0, new_trials: 0,
+    const out = {started: trials.length, finished: 0, failed: 0, abandoned: 0, amended: 0, repeats: 0, new_trials: 0,
         param_sets: 0, variants: 0};
     const params = new Set();
     const variants = new Set();
     for (const t of trials) {
         out[t.status]++;
+        // An amended run is never a repeat: a run that was really made always raises the count (errs high)
         if (t.repeat_of) out.repeats++;
         else out.new_trials++;
-        params.add(t.started.param_hash);
-        variants.add(`${t.started.param_hash}|${t.started.git.commit}|${t.started.git.dirty_sha256 || ''}`);
+        const s = t.started;
+        if (s.param_hash) {
+            params.add(s.param_hash);
+            variants.add(t.amended ? `${s.param_hash}|${s.commit || 'unknown'}|` :
+                `${s.param_hash}|${s.git.commit}|${s.git.dirty_sha256 || ''}`);
+        }
     }
     out.param_sets = params.size;
     out.variants = variants.size;
@@ -467,19 +579,28 @@ function parameterSets(trials) {
     const result = {};
     for (const family of Array.from(new Set(trials.map(t => t.family))).sort()) {
         const sets = new Map();
-        for (const t of trials.filter(x => x.family === family)) {
+        for (const t of trials.filter(x => x.family === family && !x.amended)) {
             const s = t.started;
             if (!sets.has(s.param_hash)) {
                 const flat = {};
                 flatten('', {params: s.params, costs: s.costs, instrument: s.instrument, venue: s.venue,
                     timeframes: s.timeframes}, flat);
                 sets.set(s.param_hash, {param_hash: s.param_hash, trials: 0, finished: 0, failed: 0, abandoned: 0,
-                    commits: new Set(), first_started: s.time, flat});
+                    amended: 0, commits: new Set(), first_started: s.time, flat});
             }
             const e = sets.get(s.param_hash);
             e.trials++;
             e[t.status]++;
             e.commits.add(s.git.commit);
+        }
+        // An amended run counts toward the set it names. One whose parameter set is not described by a real record
+        // has nothing to show here (an amend record carries no parameters) and is counted only in the totals.
+        for (const t of trials.filter(x => x.family === family && x.amended)) {
+            const e = sets.get(t.started.param_hash);
+            if (!e) continue;
+            e.trials++;
+            e.amended++;
+            if (t.started.commit) e.commits.add(t.started.commit);
         }
         const list = Array.from(sets.values());
         const keys = new Set();
@@ -489,32 +610,49 @@ function parameterSets(trials) {
             const distinguishing = {};
             for (const k of varying) distinguishing[k] = e.flat[k] === undefined ? undefined : JSON.parse(e.flat[k]);
             return {param_hash: e.param_hash, trials: e.trials, finished: e.finished, failed: e.failed,
-                abandoned: e.abandoned, commits: Array.from(e.commits).sort(), first_started: e.first_started,
-                distinguishing};
+                abandoned: e.abandoned, amended: e.amended, commits: Array.from(e.commits).sort(),
+                first_started: e.first_started, distinguishing};
         });
     }
     return result;
 }
 
-const TABLE_COLUMNS = ['trial_id', 'writer', 'family', 'purpose', 'status', 'repeat_of', 'repeat_of_recorded',
-    'started_at', 'ended_at', 'wall_seconds', 'commit', 'dirty', 'allow_dirty', 'config_hash', 'param_hash',
-    'instrument', 'timeframe_preset', 'from', 'to', 'run_id', 'ledger_sha256', 'n_trades', 'mean_r', 'sd_r', 'skew',
-    'kurtosis', 'sharpe_per_trade', 'r_sha256', 'metrics_error', 'error'];
+const TABLE_COLUMNS = ['trial_id', 'writer', 'family', 'purpose', 'status', 'amended', 'repeat_of',
+    'repeat_of_recorded', 'started_at', 'ended_at', 'wall_seconds', 'commit', 'dirty', 'allow_dirty', 'config_hash',
+    'param_hash', 'instrument', 'timeframe_preset', 'from', 'to', 'run_id', 'ledger_sha256', 'n_trades', 'mean_r',
+    'sd_r', 'skew', 'kurtosis', 'sharpe_per_trade', 'r_sha256', 'metrics_error', 'error', 'added_by', 'amend_source',
+    'amend_unknown'];
 
 /**
  * The per-trial summary table for the later statistics task (deflated Sharpe ratio, probability of backtest
  * overfitting): one row per trial, abandoned and failed trials included, with `n_trades`, `mean_r`, `sd_r`,
  * `skew`, `kurtosis` (not excess), `sharpe_per_trade`, `r_sha256` and the weekly R series (`weekly_r`) when the
- * run's report was produced, and null otherwise.
+ * run's report was produced, and null otherwise. An amended trial (a run made outside the ledger) has `status`
+ * `amended` and `amended` true, no metrics (so it is left out of the dispersion, as a failed trial is), who added it
+ * (`added_by`), where the facts came from (`amend_source`) and the fields it marks unknown (`amend_unknown`). Its
+ * `purpose` is the reason and its `started_at` the time the record was written, not the time of the run.
  */
 function summaryTable(trials) {
     return trials.map((t) => {
         const s = t.started;
+        if (t.amended) {
+            return {
+                trial_id: t.trial_id, writer: t.writer, family: t.family, purpose: s.reason, status: t.status,
+                amended: true, repeat_of: null, repeat_of_recorded: null, started_at: s.time, ended_at: null,
+                wall_seconds: null, commit: s.commit, dirty: null, allow_dirty: null, config_hash: s.config_hash,
+                param_hash: s.param_hash, instrument: null, timeframe_preset: null, from: null, to: null,
+                run_id: s.run_id, ledger_sha256: s.ledger_sha256, n_trades: null, mean_r: null, sd_r: null,
+                skew: null, kurtosis: null, sharpe_per_trade: null, r_sha256: null, weekly_r: null,
+                metrics_error: null, error: null, added_by: s.added_by, amend_source: s.source,
+                amend_unknown: Object.keys(s.unknown).sort().join(' ') || null,
+            };
+        }
         const e = t.ended;
         const m = e && e.stage === 'finished' && e.metrics ? e.metrics : null;
         const pick = (k) => (m && m[k] !== undefined ? m[k] : null);
         return {
             trial_id: t.trial_id, writer: t.writer, family: t.family, purpose: t.purpose, status: t.status,
+            amended: false, added_by: null, amend_source: null, amend_unknown: null,
             repeat_of: t.repeat_of, repeat_of_recorded: t.repeat_of_recorded, started_at: s.time,
             ended_at: e ? e.time : null, wall_seconds: e && e.stage === 'finished' ? e.wall_seconds : null,
             commit: s.git.commit, dirty: s.git.dirty, allow_dirty: s.git.allow_dirty, config_hash: s.config_hash,
@@ -622,6 +760,9 @@ function preflight(input, options = {}) {
         throw new TrialError('Cannot read the git commit and tree state of the code; a trial must name its code',
             'NO_GIT');
     }
+    // Before the run folder exists and before anything is replayed: a refusal here can never leave a result with
+    // no trial, because no result has been made yet
+    assertNoLocalPaths({input, git_dirty_paths: gitState.dirty_paths || []});
     if (gitState.dirty && !options.allowDirty) {
         const count = gitState.dirty_count === null ? 'uncommitted' : gitState.dirty_count;
         throw new TrialError(`The working tree has ${count} ` +
@@ -631,12 +772,30 @@ function preflight(input, options = {}) {
     const trialsDir = options.trialsDir || DEFAULT_TRIALS_DIR;
     const view = loadLedgers(trialsDir);
     if (!view.ok) throw new TrialError(`Trial ledger does not verify: ${view.error}`, 'LEDGER_BROKEN');
+    // A run id an amend record already names would make the merged ledger stop verifying (checkAmendsAgainstRuns)
+    if (input.runId !== undefined && view.records.some(r => r.stage === AMEND_STAGE && r.run_id === input.runId)) {
+        throw new TrialError(`Run id ${input.runId} is already named by an amend record in the ledger: pick another ` +
+            'run id', 'RUN_ID_AMENDED');
+    }
     if (options.reference) {
         const against = checkAgainst(view.texts, options.reference);
         if (!against.ok) throw new TrialError(`Trial ledger does not extend the committed copy: ${against.error}`,
             'LEDGER_BROKEN');
     }
     return {writer, git: gitState, allowDirty: Boolean(options.allowDirty), trialsDir, view};
+}
+
+/**
+ * Refuse a value that holds a local absolute path (a home directory, `/tmp/...`, `~/...`, a Windows drive path).
+ * The error names each field and the kind of path, never the path. Used on every record before it is written.
+ */
+function assertNoLocalPaths(value) {
+    const found = findLocalPaths(value);
+    if (found.length === 0) return;
+    const list = found.slice(0, 5).map(f => `${f.field} (${f.kind})`).join(', ');
+    const more = found.length > 5 ? ` and ${found.length - 5} more` : '';
+    throw new TrialError(`A trial record may not hold a local absolute path: ${list}${more}. Store paths ` +
+        'relative to the repo or the data root (docs/eval-trials.md, "Local paths")', 'LOCAL_PATH');
 }
 
 function appendLine(file, record) {
@@ -681,6 +840,7 @@ function startTrial(input, options = {}) {
         };
         const problem = validateStarted(record);
         if (problem) throw new TrialError(`Trial record is not valid: ${problem}`, 'BAD_RECORD');
+        assertNoLocalPaths(record);
         appendLine(file, record);
         return {trialId, writer: ctx.writer, trialsDir: ctx.trialsDir, configHash: input.configHash,
             runId: input.runId, record};
@@ -702,6 +862,7 @@ function endTrial(handle, stage, fields, options) {
         const open = check.records.some(r => r.trial_id === handle.trialId && r.stage === 'started') &&
             !check.records.some(r => r.trial_id === handle.trialId && r.stage !== 'started');
         if (!open) throw new TrialError(`Trial ${handle.trialId} is not open in the ledger`, 'NOT_OPEN');
+        assertNoLocalPaths(record);
         appendLine(file, record);
         return record;
     });
@@ -714,17 +875,141 @@ function endTrial(handle, stage, fields, options) {
 function finishTrial(handle, fields, options = {}) {
     const extra = {ledger_sha256: fields.ledgerSha256, wall_seconds: fields.wallSeconds,
         summary: fields.summary || null, metrics: fields.metrics || null};
-    if (fields.metricsError) extra.metrics_error = String(fields.metricsError);
+    if (fields.metricsError) extra.metrics_error = redactLocalPaths(String(fields.metricsError), REPO_ROOT);
     return endTrial(handle, 'finished', extra, options);
 }
 
-/** Write the `failed` record: {error: {name, message}, barsReplayed}. */
+/**
+ * Write the `failed` record: {error: {name, message}, barsReplayed}. The message is free text that the run made, so
+ * a local path in it is replaced (a path under the repo becomes relative, any other becomes `<local-path>`) rather
+ * than refused: refusing would lose the record of what happened.
+ */
 function failTrial(handle, fields, options = {}) {
     const error = fields.error || {};
     return endTrial(handle, 'failed', {
-        error: {name: String(error.name || 'Error'), message: String(error.message || '')},
+        error: {name: redactLocalPaths(String(error.name || 'Error'), REPO_ROOT),
+            message: redactLocalPaths(String(error.message || ''), REPO_ROOT)},
         bars_replayed: fields.barsReplayed === undefined ? null : fields.barsReplayed,
     }, options);
+}
+
+// ------------------------------------------------------------------ amending
+
+function badAmend(index, message) {
+    return new TrialError(`Amend entry ${index + 1}: ${message}`, 'BAD_AMEND');
+}
+
+/**
+ * One amend entry as the record fields it makes, before the line position and the time are known. An entry has
+ * `family`, `reason`, `added_by` and `source` (where its facts come from, such as an issue or PR), and for each of
+ * `config_hash`, `commit` and `param_hash` either the value or `<name>_unknown` saying why it is not known. It may
+ * also have `ledger_sha256`, `run_id` (the run folder name, when known) and `run_label` (to tell two otherwise
+ * identical runs apart).
+ */
+function amendFields(entry, index) {
+    if (!isObject(entry)) throw badAmend(index, 'is not an object');
+    for (const key of Object.keys(entry)) {
+        if (!AMEND_INPUT_KEYS.includes(key)) throw badAmend(index, `unknown field ${key}`);
+    }
+    const unknown = {};
+    const known = {};
+    for (const key of Object.keys(AMEND_UNKNOWABLE)) {
+        const value = entry[key] === undefined ? null : entry[key];
+        const why = entry[`${key}_unknown`];
+        if (value !== null && why !== undefined) throw badAmend(index, `${key} is given and also marked unknown`);
+        if (value === null) {
+            if (typeof why !== 'string' || why.trim() === '') {
+                throw badAmend(index, `give ${key}, or say why it is unknown in ${key}_unknown`);
+            }
+            unknown[key] = why.trim();
+        }
+        known[key] = value;
+    }
+    const text = (v) => (typeof v === 'string' ? v.trim() : v);
+    const orNull = (v) => (v === undefined ? null : text(v));
+    return Object.assign({family: entry.family}, known, {
+        ledger_sha256: orNull(entry.ledger_sha256), run_id: orNull(entry.run_id), run_label: orNull(entry.run_label),
+        unknown, reason: text(entry.reason), added_by: text(entry.added_by), source: text(entry.source),
+    });
+}
+
+/**
+ * Add runs that happened outside the ledger, as `amend` records on the writer's own chain. Every entry is an
+ * amended trial: it raises the trial count (as a new trial, never a repeat, so the count errs high), has no metrics,
+ * and cannot remove, change or end any other record, because an amend record holds no field that names one and the
+ * chain is append-only. The records are written together or not at all. `entries` is an array (see amendFields);
+ * `options` are {trialsDir, writer, time, reference}. An entry already in the merged ledger (same hash over its
+ * fields) is refused, so running the same command twice cannot count a run twice; give two identical runs distinct
+ * `run_label` values. Returns {writer, trialsDir, records}.
+ */
+function amendTrials(entries, options = {}) {
+    if (!Array.isArray(entries) || entries.length === 0) {
+        throw new TrialError('Give at least one amend entry', 'BAD_AMEND');
+    }
+    const time = toIso(options.time, 'time');
+    const writer = resolveWriter(options);
+    const trialsDir = options.trialsDir || DEFAULT_TRIALS_DIR;
+    const file = path.join(trialsDir, `${writer}${FILE_EXT}`);
+    const fields = entries.map(amendFields);
+    return withLock(file, () => {
+        const view = loadLedgers(trialsDir);
+        if (!view.ok) throw new TrialError(`Trial ledger does not verify: ${view.error}`, 'LEDGER_BROKEN');
+        if (options.reference) {
+            const against = checkAgainst(view.texts, options.reference);
+            if (!against.ok) throw new TrialError(`Trial ledger does not extend the committed copy: ${against.error}`,
+                'LEDGER_BROKEN');
+        }
+        const own = view.files.find(f => f.writer === writer);
+        const held = new Map();
+        for (const rec of view.records) if (rec.stage === AMEND_STAGE) held.set(rec.entry_sha256, rec.trial_id);
+        const runs = new Set(view.records.filter(r => r.stage === 'started').map(r => r.run_id));
+        let seq = own ? own.count : 0;
+        let prev = own ? own.head : GENESIS_PREV;
+        const records = [];
+        const lines = [];
+        fields.forEach((f, index) => {
+            seq++;
+            const record = Object.assign({v: AMEND_VERSION, seq, writer, trial_id: null, stage: AMEND_STAGE, time}, f,
+                {entry_sha256: null, prev});
+            record.entry_sha256 = amendEntryHash(record);
+            record.trial_id = amendIdFor(record);
+            const problem = validateAmend(record);
+            if (problem) throw badAmend(index, problem);
+            assertNoLocalPaths(record);
+            if (held.has(record.entry_sha256)) {
+                throw new TrialError(`Amend entry ${index + 1} is already in the ledger as ` +
+                    `${held.get(record.entry_sha256)}: an amended run is added once. If this is a second identical ` +
+                    'run, give it its own run_label', 'ALREADY_AMENDED');
+            }
+            if (record.run_id !== null && runs.has(record.run_id)) {
+                throw badAmend(index, `run_id ${record.run_id} is already a trial in the ledger: that run is counted`);
+            }
+            held.set(record.entry_sha256, record.trial_id);
+            const line = JSON.stringify(record);
+            records.push(record);
+            lines.push(line);
+            prev = sha256(line);
+        });
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.appendFileSync(file, `${lines.join('\n')}\n`, 'utf8');
+        return {writer, trialsDir, records};
+    });
+}
+
+/**
+ * Records in the view that hold a local absolute path: [{writer, seq, trial_id, fields: [{field, kind}]}]. The
+ * writer refuses to make such a record, so this finds the ones made by older code, or by hand. They cannot be
+ * committed to a public repo (docs/eval-trials.md, "Local paths").
+ */
+function findLocalPathRecords(view) {
+    const out = [];
+    for (const f of view.byFile) {
+        for (const rec of f.records) {
+            const fields = findLocalPaths(rec);
+            if (fields.length) out.push({writer: rec.writer, seq: rec.seq, trial_id: rec.trial_id, fields});
+        }
+    }
+    return out;
 }
 
 // ------------------------------------------------------------------ run folders
@@ -768,7 +1053,8 @@ function auditRuns(runsDir, view) {
 }
 
 module.exports = {
-    TrialError, startTrial, finishTrial, failTrial, preflight,
+    TrialError, startTrial, finishTrial, failTrial, preflight, amendTrials, assertNoLocalPaths, findLocalPathRecords,
+    amendEntryHash, AMEND_STAGE, AMEND_VERSION, AMEND_KEYS,
     loadLedgers, checkChainText, checkAgainst, buildTrials, countTrials, parameterSets, summaryTable, tableToCsv,
     summariseReturns, auditRuns, readGitState, readRefFiles, branchWriter, trialIdFor,
     DEFAULT_TRIALS_DIR, TRIALS_REL, FILE_EXT, TABLE_COLUMNS, STAGES, FAMILY_RE, WRITER_RE,
