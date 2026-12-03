@@ -313,23 +313,24 @@ const SCORE_MODES = Object.freeze(['threshold', 'seiden']);
  * @param {boolean} isBacktest
  */
 function assertScoringRules(params, isBacktest) {
-    if (!SCORING_RULES.includes(params.scoringRules)) {
-        throw new Error(`scoringRules must be one of ${SCORING_RULES.join(', ')}; got ${params.scoringRules}`);
-    }
-    if (!SCORE_MODES.includes(params.scoreMode)) {
-        throw new Error(`scoreMode must be one of ${SCORE_MODES.join(', ')}; got ${params.scoreMode}`);
-    }
-    if (!(params.minOddsEnhancerScore >= 0 && params.minOddsEnhancerScore <= params.maxOddsEnhancerScore)) {
-        throw new Error(`minOddsEnhancerScore must be between 0 and ${params.maxOddsEnhancerScore}`);
-    }
-    if (!(params.strengthGoodAtr > 0 && params.strengthBestAtr > params.strengthGoodAtr)) {
-        throw new Error('strengthBestAtr must be above strengthGoodAtr, which must be above 0');
-    }
-    if (!(params.seidenLimitMinScore > params.seidenConfirmMinScore)) {
-        throw new Error('seidenLimitMinScore must be above seidenConfirmMinScore');
-    }
-    if (params.scoringRules === 'legacy' && !isBacktest) {
-        throw new Error("scoringRules 'legacy' is for backtest comparison only: refused outside a backtest");
+    // Each check is [holds, message]; the first that does not hold is thrown
+    const checks = [
+        [SCORING_RULES.includes(params.scoringRules),
+            `scoringRules must be one of ${SCORING_RULES.join(', ')}; got ${params.scoringRules}`],
+        [SCORE_MODES.includes(params.scoreMode),
+            `scoreMode must be one of ${SCORE_MODES.join(', ')}; got ${params.scoreMode}`],
+        [params.minOddsEnhancerScore >= 0 && params.minOddsEnhancerScore <= params.maxOddsEnhancerScore,
+            `minOddsEnhancerScore must be between 0 and ${params.maxOddsEnhancerScore}`],
+        [params.strengthGoodAtr > 0 && params.strengthBestAtr > params.strengthGoodAtr,
+            'strengthBestAtr must be above strengthGoodAtr, which must be above 0'],
+        [params.seidenLimitMinScore > params.seidenConfirmMinScore,
+            'seidenLimitMinScore must be above seidenConfirmMinScore'],
+        [params.scoringRules !== 'legacy' || isBacktest,
+            "scoringRules 'legacy' is for backtest comparison only: refused outside a backtest"]
+    ];
+    const failed = checks.find(([holds]) => !holds);
+    if (failed) {
+        throw new Error(failed[1]);
     }
 }
 

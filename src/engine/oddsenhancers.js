@@ -269,6 +269,22 @@ function getTotalScore(oddsEnhancer) {
 }
 
 /**
+ * The entry tiers of the minimum score, highest first: `[minimum score, entry mode]`. A score takes the first tier it
+ * reaches; under no tier it is skipped.
+ * @param {Object} p - parameters
+ * @returns {Array<[number, string]>}
+ */
+function entryTiers(p) {
+    if (p.scoringRules === 'legacy') {
+        return [[p.legacyMinOddsEnhancerScore, 'limit']];
+    }
+    if (p.scoreMode === 'seiden') {
+        return [[p.seidenLimitMinScore, 'limit'], [p.seidenConfirmMinScore, 'confirmation']];
+    }
+    return [[p.minOddsEnhancerScore, 'limit']];
+}
+
+/**
  * The minimum-score decision for a setup's total score.
  * `threshold`: `minOddsEnhancerScore` or more takes a limit entry. `seiden`: `seidenLimitMinScore` or more takes a
  * limit entry, `seidenConfirmMinScore` or more takes a confirmation entry, else skipped. A score between the seiden
@@ -280,20 +296,8 @@ function getTotalScore(oddsEnhancer) {
  * @returns {{accepted: boolean, entryMode: ('limit'|'confirmation'|null), reason: (string|null)}}
  */
 function decide(score, p = DEFAULT_PARAMS) {
-    if (p.scoringRules === 'legacy') {
-        return score >= p.legacyMinOddsEnhancerScore ? {accepted: true, entryMode: 'limit', reason: null} :
-            {accepted: false, entryMode: null, reason: 'Score was too low'};
-    }
-    if (p.scoreMode === 'seiden') {
-        if (score >= p.seidenLimitMinScore) {
-            return {accepted: true, entryMode: 'limit', reason: null};
-        }
-        if (score >= p.seidenConfirmMinScore) {
-            return {accepted: true, entryMode: 'confirmation', reason: null};
-        }
-        return {accepted: false, entryMode: null, reason: 'Score was too low'};
-    }
-    return score >= p.minOddsEnhancerScore ? {accepted: true, entryMode: 'limit', reason: null} :
+    const tier = entryTiers(p).find(([minScore]) => score >= minScore);
+    return tier ? {accepted: true, entryMode: tier[1], reason: null} :
         {accepted: false, entryMode: null, reason: 'Score was too low'};
 }
 
