@@ -179,7 +179,8 @@ diagram gives is a research default: a guess the source does not give, untested 
 `curveDivisions` (3, image14) and `pivotCount` (2, image7) are unchanged. `pivotCount` is used by `legacy` only.
 
 **Rolling back T22.** To compare, run the same backtest config twice, once with `"contextRules": "spec"` and once
-with `"legacy"`. To undo the change, `git revert` the T22 merge commit; the commit before it is `97308fb`. Run
+with `"legacy"`. To undo the change, `git revert <sha>` the T22 squash commit on `master` (the repo squash-merges, so
+there is no `-m` flag; find the sha with `git log --oneline -- src/engine/matrix.js`). Run
 configs and hashes made before T22 will not match new ones, because the normalised config gained a
 `contextRules` key. Nothing is deployed, so a revert needs no migration.
 
