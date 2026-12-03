@@ -7,6 +7,7 @@
 ```bash
 npm ci
 npm test                                # every suite, with coverage and the per-file floors
+npm run test:serial                     # same suites in band with --detectOpenHandles, to find a leaked handle
 npx jest tradinglogic --coverage=false  # only the engine suites, faster
 ```
 
