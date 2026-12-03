@@ -193,16 +193,18 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
 - **The engine's own decisions** are written out only when a bracket is queued (`decisions.json`): the zone, curve,
   trend and odds-enhancer facts of brackets that were queued. Zones and brackets the engine rejected are not recorded.
   The trade log and metrics are built from the run folder by `npm run backtest:report` (`docs/backtest-metrics.md`).
-- **Speed.** Measured once by hand on 2026-12-03 under a CPU profiler at commit df14671, before the engine
-  was split into `src/engine/` (#120), not reproduced by CI: two weeks of
-  BTC-PERPETUAL (20,160 bars, daily preset) replayed in 507 s, about 40 bars per second. At that rate the full
-  history from 2018-08-14 to the holdout start (about 3.84 million bars) would take about 27 hours, and longer in
-  practice, because the work per bar grows with the bar maps the engine holds (`docs/testing.md`, last row of the
-  spec-rules table). In the profile, 92.7% of the time is under `TradingLogic.getZoneTouchCount`, which
-  `discoverZones` calls for every zone on every new bar; most of that is `getBarsMapped` (87.6% including its
-  callees). Self time: `getFirstBar` 30.3%, `getLastBar` 29.6%, `getBarsMapped` 27.6%. All three copy and sort the
-  whole bar map on each call. Making that faster is an engine change and is not part of this task. The run's
-  manifest and profile summary are posted on the pull request that added this file.
+- **Speed.** Measured on 2026-12-03 on one machine, not reproduced by CI, with the two-week daily-preset run
+  above (BTC-PERPETUAL, 2025-09-01 to 2025-09-15, 20,160 bars). On master 0eeb248, before #123, the replay took
+  213.91 s (94 bars per second, from the run manifest's `timing`). Most of the time went to
+  `StrategyEngine.getBarsMapped`, which copied and sorted the whole bar map for every zone's touch count on every
+  bar (82.0% of a profile of the same run on 97308fb). Since #123 the bar map of each timeframe is a `BarSeries`
+  (`src/engine/barseries.js`): range reads are binary searches and touch counts are extended bar by bar. At
+  commit 643271b the same run takes 2.67 s (7,539 bars per second) and writes the same ledger and requests, byte
+  for byte. `npm run bench:replay` replays a seeded synthetic data set (the one the replay-equivalence test pins)
+  and prints bars per second, to compare later changes on one machine. The speed still falls as a run goes on,
+  because the bar and base maps grow without bound (issue #134): over six weeks of the daily preset, the replay
+  slowed from about 7,900 to about 1,100 bars per second. A multi-year replay needs the zone expiry rule that
+  issue asks for.
 - **Engine defects show up in results.** The smoke run hit a defect where a finished bracket is re-placed and its
   fill is never protected (issue #121, fixed: a finished uid is no longer queued again), and the zone-type defect
   that T19 fixed (issue #64: the type followed the price, so a broken zone flipped). A backtest of today's engine

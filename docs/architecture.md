@@ -31,7 +31,8 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `market.js` | The market setup (T25): the instrument, the timeframe presets (`daily`, `hourly`, `weekly`, `monthly`, or a custom triple), the history window per preset, and the start-up checks that refuse an unknown instrument, a preset whose bars cannot be supplied, and `marketSetup: 'legacy'` outside a backtest | parameters, the connector's instrument list | `{HTF, ITF, LTF}`, days of history, or an error |
 | `candles.js` | Bar body and range, boring and exciting bars, base extremes, zone time, true range and ATR | a bar, a base or bars | numbers, booleans |
 | `zones.js` | Zone detection (spec and legacy), zone type, proximal and distal lines, invalidation, the bar-eviction rule, zone maps, latest and opposing zone | bars, zones, current price, parameters | zones, zone maps, invalidated zones |
-| `freshness.js` | Touch count, fresh test | a zone, the bars after it | a count, a boolean |
+| `freshness.js` | Touch count (whole range, or a counter fed one bar at a time), fresh test | a zone, the bars after it | a count, a boolean |
+| `barseries.js` | `BarSeries`: the bar map of one timeframe, a Map kept in time order, with binary-search range reads and per-zone touch counts that are extended, not recounted (issue #123) | bars | the same ranges and counts as the old copy-and-sort code |
 | `curve.js` | Nearest fresh supply and demand, curve placement, HTF reward and risk; the pre-T22 curve as `placeOnCurveLegacy` | HTF zone maps, HTF bars, price | `{placement, htfReward, htfRisk}` |
 | `trend.js` | Pivots, trend; the pre-T22 trend as `determineTrendLegacy` | ITF bars, parameters | `{trend, HL, HH, LL, LH}` |
 | `oddsenhancers.js` | Legs out, the four scores, their total | touch count, legs, zone length, HTF reward and risk | `{freshness, strength, time, profitZone}` |
@@ -43,8 +44,8 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 
 ## Data that flows between modules
 
-1. **Bars in.** The data connector fills `tl.barMap` (per timeframe) through `getAPIBars` and the bar
-   subscriptions. Each event runs through the serial event queue and the injected clock added by T10; both are
+1. **Bars in.** The data connector fills `tl.barMap` (per timeframe, a `BarSeries` since issue #123) through
+   `getAPIBars` and the bar subscriptions. Each event runs through the serial event queue and the injected clock added by T10; both are
    unchanged.
 2. **Bases and zones.** `updateBaseMap` reads a window of bars (`StrategyEngine.getBarsMapped`). Under
    `zoneDetection: 'spec'` (the default since T19) `zones.updateZoneMap` finds each leg-in, base and leg-out,
