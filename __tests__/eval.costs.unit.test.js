@@ -20,6 +20,11 @@ const TOLERANCE_BTC = 1e-12;
 const TOLERANCE_PRICE = 1e-9;
 const BTC_KEYS = ['fee', 'realized_pnl', 'equity'];
 
+// Scenario ids where the hand calculation is right and the broker is wrong (see docs/eval-cost-fixtures.md,
+// "Debugging a failing scenario"). Each runs as test.failing and has a `bug` issue. Empty: the broker agrees with
+// every scenario.
+const KNOWN_BROKER_BUGS = [];
+
 const fixtures = fs.readdirSync(FIXTURE_DIR)
     .filter(f => f.endsWith('.json'))
     .sort()
@@ -35,7 +40,8 @@ function expectNear(actual, expected, tolerance, what) {
 function expectExact(actual, expected, what) {
     // Math.abs(a - b) === 0 treats -0 and 0 as equal; toBe would not
     if (!(Math.abs(actual - expected) === 0)) {
-        throw new Error(`${what}: broker gave ${actual}, hand-computed ${expected}`);
+        throw new Error(`${what}: broker gave ${actual}, hand-computed ${expected}, ` +
+            `difference ${actual - expected}, tolerance 0`);
     }
 }
 
@@ -92,8 +98,16 @@ describe('cost fixtures (hand-computed expected values)', () => {
         }
     });
 
+    const title = '%s: broker ledger equals the hand-computed ledger';
     const cases = fixtures.map(fx => [fx.name, fx]);
-    test.each(cases)('%s: broker ledger equals the hand-computed ledger', async (name, fx) => {
+    const isKnown = ([name]) => KNOWN_BROKER_BUGS.includes(name);
+
+    test('every id in KNOWN_BROKER_BUGS names a fixture', () => {
+        const names = fixtures.map(f => f.name);
+        expect(KNOWN_BROKER_BUGS.filter(n => !names.includes(n))).toEqual([]);
+    });
+
+    const compareScenario = async (name, fx) => {
         const {broker, probes} = await runScenario(fx);
         const ledger = broker.getLedger();
         const expected = fx.expected;
@@ -115,7 +129,12 @@ describe('cost fixtures (hand-computed expected values)', () => {
             expectNear(probes[i].averagePrice, p.averagePrice, TOLERANCE_PRICE,
                 `${name} average entry after bar ${p.afterBar}`);
         });
-    });
+    };
+
+    test.each(cases.filter(c => !isKnown(c)))(title, compareScenario);
+    if (KNOWN_BROKER_BUGS.length) {
+        test.failing.each(cases.filter(isKnown))(title, compareScenario);
+    }
 
     test('zero-cost round trips at one price leave equity exactly unchanged', async () => {
         const zero = fixtures.filter(fx => fx.exactEquity);

@@ -32,8 +32,8 @@ check a figure by hand, use a calculator or spreadsheet with at least 16 signifi
 differ by one from rounding in your tool.
 
 Prerequisites: run `npm ci` (or `npm install`) first, because the test mocks the Deribit client package. The script
-needs Node 10.4 or later for BigInt (CI uses Node 14). Nothing here needs credentials, a network or Deribit testnet
-access.
+needs Node 10.4 or later for BigInt, but `npm run eval:costs` runs Jest 29, which needs Node 14.15 or later (its
+`engines` field; the CI workflow uses Node 22). Nothing here needs credentials, a network or Deribit testnet access.
 
 ## Formulas
 
@@ -87,15 +87,19 @@ also compares the final position, the account totals (realised P&L, fees, fundin
 
 ## Debugging a failing scenario
 
-1. Run one scenario: `npx jest --runInBand --coverage=false __tests__/eval.costs.unit.test.js -t "<scenario id>"`,
-   for example `-t 08a`.
-2. The failure reads `<id> ledger[<index>] <type>.<field>: broker gave X, hand-computed Y, difference D, tolerance T`.
-   `<index>` is the position in the ledger: entry 0 is the deposit, then each fill is followed by its fee entry.
+1. Run one scenario with its full id, because `-t` is a pattern over test titles:
+   `npx jest --runInBand --coverage=false __tests__/eval.costs.unit.test.js -t "08a-funding-long-positive"`.
+2. A figure that differs reads `<id> ledger[<index>] <type>.<field>: broker gave X, hand-computed Y, difference D,
+   tolerance T` (T is 0 for exact comparisons). `<index>` is the position in the ledger: entry 0 is the deposit, then
+   each fill is followed by its fee entry. If the broker produced a different sequence of entry types, the failure is
+   instead a Jest diff of the two lists of types, or of `{where, type}`, naming the first entry that differs.
 3. Find that scenario below. Its numbered steps are the reference: re-derive the disputed fill or payment by hand from
    [backtest-simbroker.md](backtest-simbroker.md) and the Deribit sources, with a calculator.
 4. If the hand derivation is wrong, fix the scenario table in the script and regenerate. If the broker is wrong,
-   keep the correct fixture, mark that scenario `test.failing`, and open an issue labelled `bug` with the worked
-   numbers. Never change an expected value to the broker's output.
+   keep the correct fixture, add the scenario id to the `KNOWN_BROKER_BUGS` array at the top of
+   `__tests__/eval.costs.unit.test.js` (that scenario then runs as `test.failing`: the suite stays green, and
+   fails loudly once the broker is fixed), and open an issue labelled `bug` with the worked numbers. Never change an
+   expected value to the broker's output.
 
 ## Adding a scenario
 
