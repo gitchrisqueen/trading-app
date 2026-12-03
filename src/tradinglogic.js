@@ -804,10 +804,13 @@ class TradingLogic {
         if (this.baseMap.has(timeframe)) {
 
             let currentBaseMap = this.baseMap.get(timeframe);
-            let currentBaseMapKeys = Array.from(currentBaseMap.keys()).sort();
-            let lastBaseTime = currentBaseMapKeys.pop;
+            // Keys are the first bar time of each base. Compare as numbers, not as strings.
+            // An empty map gives undefined, and getBarsMapped then starts from the first bar.
+            let lastBaseTime = Array.from(currentBaseMap.keys()).sort((a, b) => a - b).pop();
 
-            // Get bars from the last base time to now to add new basses
+            // Get bars from the first bar of the newest base to now. Starting there re-finds that base,
+            // which is still forming when no exciting bar has closed it yet, and the merge below
+            // replaces it under the same key with its latest length.
             let bars = this.getBarsMapped(timeframe, lastBaseTime);
             //this.log(`Bars Count: ${bars.size}`);
 
@@ -921,11 +924,35 @@ class TradingLogic {
         return newBarAdded;
     }
 
+    /**
+     * Drop the oldest bar of the timeframe, so one new bar replaces one old bar and the map keeps the
+     * size it was loaded with. A bar is kept when a known base still needs it: freshness counts touches
+     * on every bar after a base, and updateBaseMap restarts from the first bar of the newest base.
+     * Zones never expire, so while one is older than the loaded window the map grows past it.
+     * @param timeframe
+     * @returns {boolean} true when a bar was removed
+     */
     removeFirstBarFromMap(timeframe) {
         let barsMapped = this.barMap.get(timeframe);
-        let firstBar = Array.from(barsMapped.values()).shift();
-        //this.log(`Removing Bar: ${firstBar.time}`);
-        this.barMap.delete(firstBar.time);
+        let firstTime = Infinity;
+        for (const time of barsMapped.keys()) {
+            firstTime = Math.min(firstTime, time);
+        }
+
+        let oldestBaseTime = Infinity;
+        if (this.baseMap.has(timeframe)) {
+            for (const baseTime of this.baseMap.get(timeframe).keys()) {
+                oldestBaseTime = Math.min(oldestBaseTime, baseTime);
+            }
+        }
+
+        if (firstTime >= oldestBaseTime) {
+            this.log(`Bar map for timeframe ${timeframe} not trimmed: a known zone starts at its oldest bar. ` +
+                `Bars held: ${barsMapped.size}`);
+            return false;
+        }
+        //this.log(`Removing Bar: ${firstTime}`);
+        return barsMapped.delete(firstTime);
     }
 
     /**

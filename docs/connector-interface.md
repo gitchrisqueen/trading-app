@@ -16,25 +16,25 @@ Line numbers are for `src/tradinglogic.js` and are correct for this commit.
 |---|---|---|---|
 | `init` | none | `Promise<void>` | tradinglogic.js:245 |
 | `getInstruments` | none | `Map<string, {volume, open_interest}>` (sync) | tradinglogic.js:219 |
-| `getOrderTypes` | none | `{buylimit, selllimit, buystopmarket, sellstopmarket}` strings (sync) | tradinglogic.js:1464, 1470, 1477, 1502, 1507, 1512, 1606, 1608, 1617, 1619, 1831 |
+| `getOrderTypes` | none | `{buylimit, selllimit, buystopmarket, sellstopmarket}` strings (sync) | tradinglogic.js:1491, 1497, 1504, 1529, 1534, 1539, 1633, 1635, 1644, 1646, 1858 |
 | `setupPositionSubscriptions` | `instrument: string` | `Promise<void>` | tradinglogic.js:257 |
 | `subscribeOrderUpdates` | `instrument: string, onCallback(orders: Array)` | `Promise<void>` | tradinglogic.js:264 |
 | `subscribeBars` | `instrument: string, timeframe: string, onCallback(update: BarUpdate)` | `Promise<void>` | tradinglogic.js:302 |
-| `getBars` | `instrument: string, start: ms, stop: ms, resolution: string` | `Promise<Bar[]>` (`Deribit` does not meet this yet: see Known gap below) | tradinglogic.js:898 |
+| `getBars` | `instrument: string, start: ms, stop: ms, resolution: string` | `Promise<Bar[]>` (`Deribit` does not meet this yet: see Known gap below) | tradinglogic.js:901 |
 | `getCurrentPriceStored` | `instrument: string` | `number`, 0 if none (sync) | tradinglogic.js:710, 713 |
-| `isLoggedIn` | none | `boolean` (sync) | tradinglogic.js:2250 |
-| `getAccountTotalBTC` | none | `number` (sync) | tradinglogic.js:2251 |
-| `getPosition` | none | `{size, floating_profit_loss, leverage}` (sync); `size` is null when unknown | tradinglogic.js:1718, 2554 |
-| `getOpenOrders` | `instrument: string` | `Promise<{result: OpenOrder[]}>`, or `null` when the request failed | tradinglogic.js:2281 |
-| `placeOrder` | `instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false` | `Promise<void>`, rejects on error | tradinglogic.js:1691 |
-| `cancelByLabel` | `label: string` | `Promise<*>`, `false` when the cancel failed | tradinglogic.js:2464, 2654, 2655, 2656, 2672, 2673, 2682, 2683 |
-| `editStopOrder` | `orderId: string, orderSizeUSD: number, stopPrice: number` | `Promise<void>` | tradinglogic.js:2516, 2533 |
-| `closeOpenPosition` | `instrument: string` | `Promise<*>`, `false` when the close failed | tradinglogic.js:1955 |
+| `isLoggedIn` | none | `boolean` (sync) | tradinglogic.js:2277 |
+| `getAccountTotalBTC` | none | `number` (sync) | tradinglogic.js:2278 |
+| `getPosition` | none | `{size, floating_profit_loss, leverage}` (sync); `size` is null when unknown | tradinglogic.js:1745, 2581 |
+| `getOpenOrders` | `instrument: string` | `Promise<{result: OpenOrder[]}>`, or `null` when the request failed | tradinglogic.js:2308 |
+| `placeOrder` | `instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false` | `Promise<void>`, rejects on error | tradinglogic.js:1718 |
+| `cancelByLabel` | `label: string` | `Promise<*>`, `false` when the cancel failed | tradinglogic.js:2491, 2681, 2682, 2683, 2699, 2700, 2709, 2710 |
+| `editStopOrder` | `orderId: string, orderSizeUSD: number, stopPrice: number` | `Promise<void>` | tradinglogic.js:2543, 2560 |
+| `closeOpenPosition` | `instrument: string` | `Promise<*>`, `false` when the close failed | tradinglogic.js:1982 |
 
 ## Shapes
 
-- `Bar`: `{time (ms), open, high, low, close}`. `getBars` must resolve an array, oldest first, empty on no data. The caller loops it with `for (const bar of bars)` (tradinglogic.js:901).
-- `BarUpdate` (subscription payload): `{status?, tick (ms), open, high, low, close}`. `status === 'no_data'` is ignored (tradinglogic.js:939).
+- `Bar`: `{time (ms), open, high, low, close}`. `getBars` must resolve an array, oldest first, empty on no data. The caller loops it with `for (const bar of bars)` (tradinglogic.js:904).
+- `BarUpdate` (subscription payload): `{status?, tick (ms), open, high, low, close}`. `status === 'no_data'` is ignored (tradinglogic.js:966).
 - `OpenOrder`: fields read by the logic are `label` (`<bracketUid>|<stop|target|entry>`), `order_id`, `direction`, `amount`, `stop_price`.
 - `placeOrder` label is `<uid>|<index>`; the part after the last `|` is the order role. `orderType` is a value from `getOrderTypes()`.
 - The logic reads `label`, `order_state`, `filled_amount` and `direction` from each order-update object to arm and cancel bracket legs, then re-reads open orders.
@@ -56,8 +56,8 @@ These exist on `Deribit` but `TradingLogic` never calls them through `_DataConne
 
 ## Optional method
 
-`getInitialPosition(instrument)` is called only when the connector has it (tradinglogic.js:1732), to re-read the position after a market close or while it is unknown. A connector without it keeps the position its subscriptions report.
+`getInitialPosition(instrument)` is called only when the connector has it (tradinglogic.js:1759), to re-read the position after a market close or while it is unknown. A connector without it keeps the position its subscriptions report.
 
 ## Known gap in `Deribit`
 
-`Deribit.getBars` (deribit.js:186) builds the bars array inside a `.then(...)` chain on the API promise, then ends with `return chart_data;` (deribit.js:249), the raw API promise. It resolves to the raw API response (`{result: ...}`), not `Bar[]`, and the `.catch` fallback to `[]` is discarded. The caller's `for (const bar of bars)` (tradinglogic.js:901) therefore does not get the array the interface requires. This PR documents the gap and does not fix it; issue #81 tracks the fix. Until then the fake connector, not `Deribit`, matches the `Bar[]` contract for `getBars`.
+`Deribit.getBars` (deribit.js:186) builds the bars array inside a `.then(...)` chain on the API promise, then ends with `return chart_data;` (deribit.js:249), the raw API promise. It resolves to the raw API response (`{result: ...}`), not `Bar[]`, and the `.catch` fallback to `[]` is discarded. The caller's `for (const bar of bars)` (tradinglogic.js:904) therefore does not get the array the interface requires. This PR documents the gap and does not fix it; issue #81 tracks the fix. Until then the fake connector, not `Deribit`, matches the `Bar[]` contract for `getBars`.

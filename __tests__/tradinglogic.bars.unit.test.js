@@ -72,13 +72,43 @@ describe('addBarToMap', () => {
 });
 
 describe('removeFirstBarFromMap', () => {
-    test('KNOWN DEFECT (T11): deletes from the wrong map, so no bar is evicted', () => {
-        // KNOWN DEFECT (plan section 4, Memory): fixed by T11.
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
-        tl.removeFirstBarFromMap(LTF);
-        // it calls this.barMap.delete(firstBar.time)
-        expect(tl.barMap.get(LTF).size).toBe(6);
+    test('removes the oldest bar of that timeframe and nothing else', () => {
+        // T11: it used to delete from this.barMap, keyed by timeframe, so no bar was ever evicted.
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR, [ITF]: f.DBR}});
+        expect(tl.removeFirstBarFromMap(LTF)).toBe(true);
+        expect(keyIndexes(tl.barMap.get(LTF))).toEqual([1, 2, 3, 4, 5]);
+        expect(keyIndexes(tl.barMap.get(ITF))).toEqual([0, 1, 2, 3, 4, 5]);
         expect(tl.barMap.has(LTF)).toBe(true);
+    });
+
+    test('picks the oldest bar by time, not by insertion order', () => {
+        const {tl} = makeLogic({bars: {[LTF]: [f.DBR[3], f.DBR[1], f.DBR[2]]}});
+        tl.removeFirstBarFromMap(LTF);
+        expect(keyIndexes(tl.barMap.get(LTF))).toEqual([3, 2]);
+    });
+
+    test('keeps a bar that a known base still needs', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
+        tl.assessTimeFrame(LTF); // one base, first bar 2
+        expect(tl.removeFirstBarFromMap(LTF)).toBe(true); // bar 0
+        expect(tl.removeFirstBarFromMap(LTF)).toBe(true); // bar 1
+        expect(tl.removeFirstBarFromMap(LTF)).toBe(false); // bar 2 is the base's first bar
+        expect(keyIndexes(tl.barMap.get(LTF))).toEqual([2, 3, 4, 5]);
+    });
+
+    test('logs the timeframe and the bar count when it keeps a bar for a zone', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR.slice(2)}, price: 105});
+        tl.assessTimeFrame(LTF);
+        const log = jest.spyOn(tl, 'log').mockImplementation(() => {});
+        expect(tl.removeFirstBarFromMap(LTF)).toBe(false);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining(`timeframe ${LTF} not trimmed`));
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('Bars held: 4'));
+    });
+
+    test('an empty bar map removes nothing', () => {
+        const {tl} = makeLogic();
+        tl.barMap.set(LTF, new Map());
+        expect(tl.removeFirstBarFromMap(LTF)).toBe(false);
     });
 });
 
@@ -94,13 +124,52 @@ describe('addSubscribedBarToMap', () => {
             {time: f.T0 + 6 * f.MINUTE, open: 1, high: 3, low: 0, close: 2});
     });
 
-    test('KNOWN DEFECT (T11): the map grows on every new bar', () => {
-        // KNOWN DEFECT (plan section 4, Memory): fixed by T11.
-        // the eviction does nothing (see removeFirstBarFromMap)
+    // Boring bars at the same level: no exciting bar, so no base and no zone to protect.
+    const flat = (i) => f.bar(i, 50, 51, 49, 50.2);
+
+    test('the map keeps the size it was loaded with: each new bar evicts the oldest', () => {
+        // T11: retention rule in the code is one bar out for one bar in.
         const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
-        tl.addSubscribedBarToMap(LTF, update(6, 2));
-        tl.addSubscribedBarToMap(LTF, update(7, 2));
-        expect(tl.barMap.get(LTF).size).toBe(8);
+        for (let i = 6; i < 10; i++) {
+            expect(tl.addSubscribedBarToMap(LTF, update(i, 2))).toBe(true);
+        }
+        expect(keyIndexes(tl.barMap.get(LTF))).toEqual([4, 5, 6, 7, 8, 9]);
+    });
+
+    test('an update to a known tick evicts nothing', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+        tl.addSubscribedBarToMap(LTF, update(5, 50));
+        expect(tl.barMap.get(LTF).size).toBe(6);
+    });
+
+    test('a long run of new bars holds the count steady when no zone needs the old bars', () => {
+        const {tl} = makeLogic({bars: {[LTF]: [f.bar(0, 10, 11, 0, 1), f.bar(1, 1, 12, 0, 11)]}});
+        for (let i = 2; i < 52; i++) {
+            tl.addSubscribedBarToMap(LTF, update(i, i % 2 ? 2 : 10));
+            tl.assessTimeFrame(LTF);
+        }
+        expect(tl.barMap.get(LTF).size).toBe(2);
+    });
+
+    test('bars a zone needs are kept, so freshness matches a map that never evicts', () => {
+        const live = makeLogic({bars: {[LTF]: f.DBR}, price: 110});
+        const reference = makeLogic({bars: {[LTF]: f.DBR}, price: 110});
+        live.tl.assessTimeFrame(LTF);
+        const tail = f.DBR_FULL_RETEST.slice(6).concat([flat(9), flat(10), flat(11), flat(12)]);
+        for (const b of tail) {
+            live.tl.addSubscribedBarToMap(LTF, {status: 'ok', tick: b.time, open: b.open, high: b.high,
+                low: b.low, close: b.close});
+            live.tl.assessTimeFrame(LTF);
+            reference.tl.addBarToMap(LTF, b);
+        }
+        reference.tl.assessTimeFrame(LTF);
+        const zone = live.tl.getBasesTimeFrame(LTF)[0];
+        expect(live.tl.getZoneTouchCount(zone, LTF)).toBe(reference.tl.getZoneTouchCount(zone, LTF));
+        // bar 7 enters the zone, bar 8 leaves it, bar 9 and later are further below
+        expect(live.tl.getZoneTouchCount(zone, LTF)).toBe(3);
+        expect(live.tl.isFreshZone(zone, LTF)).toBe(false);
+        expect(live.tl.zoneMap.get(LTF)).toEqual(reference.tl.zoneMap.get(LTF));
+        expect(keyIndexes(live.tl.barMap.get(LTF))).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     });
 
     test('an update to the last tick replaces it and returns false', () => {
@@ -249,6 +318,19 @@ describe('init and the subscribed callbacks', () => {
 });
 
 describe('spec rules (not implemented yet)', () => {
+    // Not a spec rule: no document states how long a zone, and the bars behind it, are kept. T11 keeps
+    // every bar from the oldest known zone onward, so the map outgrows the loaded window. A zone
+    // expiry rule would let the map hold its loaded size again.
+    test.failing('the bar map holds its loaded size even while an old zone exists', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
+        tl.assessTimeFrame(LTF);
+        for (let i = 6; i < 56; i++) {
+            const tick = f.T0 + i * f.MINUTE;
+            tl.addSubscribedBarToMap(LTF, {status: 'ok', tick: tick, open: 1, high: 3, low: 0, close: 2});
+        }
+        expect(tl.barMap.get(LTF).size).toBe(6);
+    });
+
     // Decision D1 (spec section 2): BTC-PERPETUAL for zones and for orders. Fixed by T25.
     test.failing('orders go to BTC-PERPETUAL, the instrument the zones come from', async () => {
         const instruments = new Map([
