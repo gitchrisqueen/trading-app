@@ -667,6 +667,24 @@ undo the change, `git revert <sha>` the T23 squash commit on `master` (find it w
 `git log --oneline -- src/engine/exits.js`). Run configs and hashes made before T23 will not match new ones,
 because the normalised config gained the exit keys. Nothing is deployed, so a revert needs no migration.
 
+### Exit engineering variant V08a (structure trail and time stop)
+
+Two research exits, both off by default, documented in [exit-engineering.md](exit-engineering.md). Neither is a
+course rule.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `trailMode` | `off` | `structure` trails the stop behind the newest swing pivot confirmed on closed LTF bars after the fill (`exits.structureTrailStop`, pivots from `trend.getPivots` with `pivotLen`), plus the stop buffer. A third value of the existing key, so the technical and structure trails cannot run together |
+| `timeStopBars` | not set (0, off) | a position still open this many closed LTF bars after its fill is closed with a reduce_only market order labelled `<uid>|tstop` (`TradeManager.closeAtTimeStop`). Not in `DEFAULT_PARAMS`, so the recorded parameters of a run without it are unchanged. Research default 96 for the daily preset's runs |
+
+`exits.assertExitRules` refuses a `timeStopBars` that is not an integer of 0 or more, and either exit with
+`exitRules: 'legacy'`. In `TradeManager.specUpdateStops` the time stop is checked first for each bracket whose stop
+and target rest; the structure stop is one more candidate for `exits.nextStop`, beside breakeven. A sent time stop
+finishes the bracket; while its close has not filled, the bracket waits in a new state, `closing`, with its
+reduce_only legs resting (`TradeManager.settleTimeStop`): flat, they are cancelled and the instrument is freed;
+still open after `bracketReleaseGraceMs`, the rest is closed with `flattenBracket`. `StrategyEngine` only validates
+the two settings: they act on the order side.
+
 ### Bounded bar maps (#134)
 
 Before #134 the bar map of a timeframe kept every bar from the first leg-in bar of its oldest zone, and zones do not
@@ -684,12 +702,14 @@ spec rules (zone detection, freshness, scoring, context and exit rules all `spec
 | ATR of the exits and the trend | every closed bar | the newest `atrPeriod` + 2 bars | the simple ATR reads `atrPeriod` + 1 bars |
 | Confirmation entry (`confirmationEntry`) | every closed bar after the zone's leg-out | a tracker per zone, carried forward on each update while entries may be confirmed | every bar but the newest closed one can only end the search |
 | Technical trail | closed LTF bars after each opposing zone | the bars since the position's fill are kept | a zone still held has no close beyond its distal line in the bars evicted, or the update would have removed it |
+| Structure trail and time stop (V08a) | closed LTF bars from `pivotLen` bars before the fill | the same bars are kept while the position is open | they read nothing older |
 | Zone selection (`getLatestZone`, `getOpposingZoneFrom`, `getNewestBaseTime`) | a sort of the zone map on each call | one pass in the same order | the order of the old sort is decided by the key's string followed by a comma |
 
 `getRetainedFromTime` takes the oldest bar any of them needs; after a new bar, `trimBarMap` evicts the bars before it,
 but never below the size `init` loaded. Bound per timeframe: the loaded size (on the daily preset with the default
-windows of 93, 31 and 3 days, a replay loads 92 HTF, 744 ITF and 288 LTF bars), or the bars since the oldest time a reader needs, if more: the scan
-cut less `atrPeriod` + 1 bars, the trend's third newest pivots, an open position's fill. None of these depends on how
+windows of 93, 31 and 3 days, a replay loads 92 HTF, 744 ITF and 288 LTF bars), or the bars since the oldest time a reader needs, if
+more: the scan cut less `atrPeriod` + 1 bars, the trend's third newest pivots, an open position's fill less `pivotLen`
+bars. None of these depends on how
 long the run is. Until a timeframe's first zone is found, every bar is kept (the first scan reads them all).
 
 Under a legacy rule set (backtest comparison only) the old rule stands: every bar from the oldest zone on, read as
@@ -699,7 +719,7 @@ window `init` loads, as before #134: the registry, the trackers and the scan cut
 the window is not known again, so a restarted engine is not the same as one that ran on.
 
 **Proof.** `__tests__/backtest.replay-equivalence.unit.test.js` passes with its pinned values unchanged.
-`__tests__/engine.boundedbars.unit.test.js` replays 20 synthetic days under three rule sets twice, evicting and keeping
+`__tests__/engine.boundedbars.unit.test.js` replays 20 synthetic days under four rule sets twice, evicting and keeping
 every bar (`retainAllBars`, a property for tests that no configuration can set), and requires the same ledger, order
 calls and decisions. The six-week real-data check and the measurements are in `docs/backtest.md`, "Known limits".
 

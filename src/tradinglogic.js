@@ -1318,7 +1318,8 @@ class TradingLogic {
         // The ATR of the exits and the trend
         let atrFrom = times[Math.max(0, times.length - (atrBars + 1))];
         return Math.min(scanFrom, atrFrom, this.retainedForZones(timeframe, baseMap),
-            this.retainedForRegistry(timeframe), this.retainedForTrend(timeframe), this.retainedForFills(timeframe));
+            this.retainedForRegistry(timeframe), this.retainedForTrend(timeframe),
+            this.retainedForFills(timeframe, times));
     }
 
     /**
@@ -1371,12 +1372,17 @@ class TradingLogic {
         return from;
     }
 
-    /** Retention for the technical trail (LTF): the bars since the fill of each open position. @private */
-    retainedForFills(timeframe) {
+    /**
+     * Retention for the exits of an open position (LTF): the technical trail and the time stop read the bars since
+     * the fill, the structure trail (V08a) the bars from `pivotLen` bars before the first bar after it. @private
+     */
+    retainedForFills(timeframe, times) {
         let from = Infinity;
+        let len = this.params.pivotLen >= 1 ? Math.floor(this.params.pivotLen) : 1;
         let fills = timeframe == this.LTF ? Array.from(this.tradeManager._filledAt.values()) : [];
         for (const filledAt of fills) {
-            from = Number.isFinite(filledAt) ? Math.min(from, filledAt) : from;
+            let index = Number.isFinite(filledAt) ? Math.max(0, lowerBoundTime(times, filledAt) - len) : times.length;
+            from = index < times.length ? Math.min(from, times[index], filledAt) : from;
         }
         return from;
     }
@@ -2264,6 +2270,23 @@ class TradingLogic {
 
     technicalTrailStop(direction, sinceTime, price, tick) {
         return this.tradeManager.technicalTrailStop(direction, sinceTime, price, tick);
+    }
+
+    // Variant V08a (docs/exit-engineering.md): the structure trail and the time stop
+    structureTrailStop(direction, sinceTime, tick) {
+        return this.tradeManager.structureTrailStop(direction, sinceTime, tick);
+    }
+
+    timeStopDue(uid, n) {
+        return this.tradeManager.timeStopDue(uid, n);
+    }
+
+    closeAtTimeStop(uid) {
+        return this.tradeManager.closeAtTimeStop(uid);
+    }
+
+    settleTimeStop(ab) {
+        return this.tradeManager.settleTimeStop(ab);
     }
 
     specHandleMissedEntries(bracketOrderMap) {

@@ -358,6 +358,7 @@ describe.each([
     ['scoreMode seiden (confirmation entries)', 7, {scoreMode: 'seiden'}],
     ['entryMode confirmation, plan 2 and the technical trail', 4,
         {entryMode: 'confirmation', exitPlan: 'plan2', trailMode: 'technical'}],
+    ['the structure trail and a time stop (V08a)', 4, {trailMode: 'structure', timeStopBars: 24}],
 ])('a 20-day replay under %s, evicting and keeping every bar', (label, seed, params) => {
     let bounded;
     let reference;

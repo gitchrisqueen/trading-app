@@ -94,7 +94,9 @@ Times are 1-minute bar open times: a fill is dated to the bar it happened in.
 **Exit reasons.** `target` (the `|target` leg filled), `stop` (the `|stop` leg, never moved), `breakeven_stop` (the
 engine moved the stop with `editStopOrder`, the last move put it exactly at the planned entry price, then it filled),
 `trail_stop` (moved to any other price, then filled), `market_flatten` (the engine's `closeOpenPosition`, label
-`close_position`), `end_of_run`, `other` (an exit label this log does not know, or a flip).
+`close_position`), `time_stop` (the V08a time stop's reduce_only market close, label `<uid>|tstop`;
+[exit-engineering.md](exit-engineering.md)), `end_of_run`, `other` (an exit label this log does not know, or a
+flip).
 
 ### R multiple
 
