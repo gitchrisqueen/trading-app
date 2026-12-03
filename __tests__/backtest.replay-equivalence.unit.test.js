@@ -11,9 +11,14 @@
  * regenerated on 0eeb248, whose fix for #121 (#128) stops a finished bracket from being placed again, and on
  * 619677e, after the curve and trend rules of T22 (#132), on 20c165d, after the sizing rules of T18 (#131), and on
  * 5bfeecc, after the zone detection of T19 (#135). The default seed and length changed then (seed 4, four days;
- * see DEFAULTS in fixtures/replay-synthetic.js), because the first seed placed no orders under T19. Regenerated
- * again with the entry and exit rules of T23 (#68) on master ef29dad plus that change only; `exitRules: 'legacy'`
- * still reproduces the 5bfeecc ledger exactly (the last test).
+ * see DEFAULTS in fixtures/replay-synthetic.js), because the first seed placed no orders under T19.
+ *
+ * T20 (freshness as visits, #65) changed the default. The 5bfeecc values stayed pinned under
+ * `freshnessRules: 'legacy'`; the values under the new default, `spec`, were computed on the T20 branch.
+ *
+ * T23 (entries and exits, #68) changed the default exit rules. Both sets were regenerated on master 6beeac9 plus the
+ * T23 change only. Under `exitRules: 'legacy'` and `freshnessRules: 'legacy'` the replay still gives the 5bfeecc
+ * ledger and order calls exactly (PRE_T23, the last test).
  *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
@@ -23,8 +28,8 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest, hashJson} = require('../src/backtest/runner');
 const {syntheticReplay} = require('./fixtures/replay-synthetic');
 
-// Computed on master ef29dad with the T23 change (2026-12-03)
-const EXPECTED = Object.freeze({
+// Computed on master 6beeac9 with the T23 change (2026-12-03). Run under freshnessRules 'legacy'.
+const LEGACY = Object.freeze({
     barsReplayed: 5760,
     ledgerEntries: 43,
     ledgerHash: '922648c1456718817c6e9d0f88d482bdf2b9da0ffd7c8d7aa0d1e7a0b720eced',
@@ -33,11 +38,24 @@ const EXPECTED = Object.freeze({
     methods: {placeOrder: 33, cancelByLabel: 30, editStopOrder: 1},
     fills: {entry: 11, target: 2, stop: 8},
 });
-// Before T23, computed on unmodified master 5bfeecc: what `exitRules: 'legacy'` must still give
+// Before T23, computed on unmodified master 5bfeecc: what `exitRules: 'legacy'` with `freshnessRules: 'legacy'`
+// must still give
 const PRE_T23 = Object.freeze({
     ledgerEntries: 27,
     ledgerHash: 'f688c6ee257b745663c26126f373eff07b38e24a42e683a6cbef9dd54aa98c0f',
     requestsHash: '0080ebc78461b40bb25c9e1e70effeea33b71139736374a2f9d80c88a86585fd',
+});
+
+// Computed on master 6beeac9 with the T23 change (2026-12-03). Run under the default freshnessRules 'spec': fewer
+// brackets, because a zone a wick has touched is no longer fresh.
+const SPEC = Object.freeze({
+    barsReplayed: 5760,
+    ledgerEntries: 31,
+    ledgerHash: '23444356aa6d253ea3858af5bb0773449d6f0c29f91907d95143c07385eeff22',
+    requests: 46,
+    requestsHash: 'caa408407296157dfb1c6f5450d2f4c7935106d0db21612181334a643253e7d5',
+    methods: {placeOrder: 24, cancelByLabel: 21, editStopOrder: 1},
+    fills: {entry: 8, target: 2, stop: 5},
 });
 
 function count(items, key) {
@@ -48,7 +66,7 @@ function count(items, key) {
     return out;
 }
 
-describe('replay equivalence', () => {
+describe.each([['legacy', LEGACY], ['spec', SPEC]])('replay equivalence, freshnessRules %s', (rules, EXPECTED) => {
     let result;
 
     beforeAll(async () => {
@@ -59,7 +77,8 @@ describe('replay equivalence', () => {
         // The engine reports unprotected positions and failed events on the console; keep the test output quiet
         const spies = ['log', 'error', 'warn'].map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
         try {
-            result = await runBacktest({connector: connector, timeframes: s.timeframes});
+            result = await runBacktest({connector: connector, timeframes: s.timeframes,
+                params: {freshnessRules: rules}});
         } finally {
             spies.forEach((spy) => spy.mockRestore());
         }
@@ -83,7 +102,9 @@ describe('replay equivalence', () => {
         expect(count(result.requests, (r) => r.method)).toEqual(EXPECTED.methods);
         expect(hashJson(result.requests.map((r) => [r.time, r.method, r.args]))).toBe(EXPECTED.requestsHash);
     });
+});
 
+describe('replay equivalence, the rules before T23', () => {
     test('exitRules legacy (T23) reproduces the pre-T23 ledger and order calls exactly', async () => {
         const s = syntheticReplay();
         const connector = new HistoricalDataConnector({instrument: s.instrument,
@@ -93,7 +114,7 @@ describe('replay equivalence', () => {
         let legacy;
         try {
             legacy = await runBacktest({connector: connector, timeframes: s.timeframes,
-                params: {exitRules: 'legacy'}});
+                params: {exitRules: 'legacy', freshnessRules: 'legacy'}});
         } finally {
             spies.forEach((spy) => spy.mockRestore());
         }

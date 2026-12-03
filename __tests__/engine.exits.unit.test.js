@@ -432,7 +432,8 @@ describe('StrategyEngine applies the same entry, stop and target as TradingLogic
         const {tl, connector} = makeLogic({bars: {[H_LTF]: f.TRADE}, price: f.TRADE_PRICE, logic: {params}});
         tl.assessTimeFrame(H_LTF);
         const se = new StrategyEngine(params);
-        const result = {zones: {LTF: tl.zoneMap.get(H_LTF)}, htfReward: 3, htfRisk: 1, curve: 'EQUAL', trend: 'UP'};
+        const result = {zones: {LTF: tl.zoneMap.get(H_LTF)}, freshnessStates: {LTF: new Map()}, htfReward: 3,
+            htfRisk: 1, curve: 'EQUAL', trend: 'UP'};
         const snapshot = {timeframes: {LTF: H_LTF}, prices: {LTF: f.TRADE_PRICE}, now: f.NOW,
             orderTypes: connector.getOrderTypes()};
         const zone = tl.getLatestDemandTimeFrame(H_LTF);

@@ -227,32 +227,29 @@
     "id": "freshness.zero_retracements",
     "section": "5",
     "statement": "A zone price has not come back to is fresh and scores 3 (Best).",
-    "source": "image28, image29",
+    "source": "image29",
     "implemented": true
   },
   {
     "id": "freshness.first_retracement.wick_touch",
     "section": "5",
     "statement": "A single wick into the zone is one retracement: not fresh, score 1.5.",
-    "source": "image28, image29, research default",
-    "implemented": false,
-    "task": "T20"
+    "source": "image29, research default",
+    "implemented": true
   },
   {
     "id": "freshness.first_retracement.single_bar_visit",
     "section": "5",
     "statement": "One bar inside the zone is one retracement: score 1.5.",
     "source": "image29, research default",
-    "implemented": false,
-    "task": "T20"
+    "implemented": true
   },
   {
     "id": "freshness.first_retracement.multi_bar_visit",
     "section": "5",
     "statement": "Consecutive bars inside the zone are one visit, so one retracement: score 1.5.",
     "source": "research default",
-    "implemented": false,
-    "task": "T20"
+    "implemented": true
   },
   {
     "id": "freshness.second_retracement",
@@ -960,32 +957,29 @@
     "id": "freshness.supply.zero_retracements",
     "section": "5",
     "statement": "Supply side: a zone price has not come back to is fresh and scores 3 (Best).",
-    "source": "image28, image29",
+    "source": "image29",
     "implemented": true
   },
   {
     "id": "freshness.supply.first_retracement.wick_touch",
     "section": "5",
     "statement": "Supply side: a single wick into the zone is one retracement: not fresh, score 1.5.",
-    "source": "image28, image29, research default",
-    "implemented": false,
-    "task": "T20"
+    "source": "image29, research default",
+    "implemented": true
   },
   {
     "id": "freshness.supply.first_retracement.single_bar_visit",
     "section": "5",
     "statement": "Supply side: one bar inside the zone is one retracement: score 1.5.",
     "source": "image29, research default",
-    "implemented": false,
-    "task": "T20"
+    "implemented": true
   },
   {
     "id": "freshness.supply.first_retracement.multi_bar_visit",
     "section": "5",
     "statement": "Supply side: consecutive bars inside the zone are one visit, so one retracement: score 1.5.",
     "source": "research default",
-    "implemented": false,
-    "task": "T20"
+    "implemented": true
   },
   {
     "id": "freshness.supply.second_retracement",

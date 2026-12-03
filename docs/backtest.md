@@ -27,6 +27,8 @@ and timeframes (see the `marketSetup` row below).
 
    ```json
    {
+     "family": "zone-baseline",
+     "purpose": "two-week smoke run",
      "instrument": "BTC-PERPETUAL",
      "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
      "from": "2025-09-01",
@@ -47,7 +49,10 @@ and timeframes (see the `marketSetup` row below).
    | `marketSetup` | `spec` | `spec` (the instrument above for zones and orders, the preset above) or `legacy` (the setup before T25, for an A/B comparison: the Daily preset becomes `1D` / 180 / 60; only a backtest may run it). Recorded in the run's config and its hash |
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
+   | `freshnessRules` | `spec` | `spec` (freshness as visits to the zone, spec section 5) or `legacy` (the count before T20, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `sizingMode` | `spec` | `spec` (size from the stop distance, `riskPct` of the realised balance) or `legacy` (the sizing before T18, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
+   | `family` | required | Names the strategy variant for the trial ledger (`docs/eval-trials.md`). A label, not an engine setting: it is not in the normalised config or its hash |
+   | `purpose` | empty | Free text for the trial ledger: why this run was made |
    | `contextRules` | `spec` | `spec` (curve, trend and decision table as the spec gives them) or `legacy` (the rules before T22, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
    | `zoneDetection` | `spec` | `spec` (zone detection per the diagrams) or `legacy` (the detection before T19, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `exitRules` | `spec` | `spec` (exit plans, stop buffer, entry modes and missed-entry rule of T23) or `legacy` (the entries and exits before T23, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
@@ -62,6 +67,11 @@ and timeframes (see the `marketSetup` row below).
    npm run backtest -- --config my-config.json --run-id try-1 --out runs --quiet
    ```
 
+   Every run is a trial in the trial ledger (`docs/eval-trials.md`): the command refuses to start without a `family`
+   in the config, on a ledger that does not verify, or on a dirty working tree (`--allow-dirty` overrides that and is
+   recorded), and it writes the trial's `started` record before any data is read. `--writer <name>` names the ledger
+   file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps.
+
 ## Output (`runs/<run id>/`, git-ignored)
 
 | File | Contents |
@@ -69,8 +79,8 @@ and timeframes (see the `marketSetup` row below).
 | `ledger.json` | The broker ledger: every deposit, fill, fee and funding payment, oldest first (`docs/backtest-simbroker.md`, "Account") |
 | `requests.json` | Every order call the engine made (`placeOrder`, `cancelByLabel`, `editStopOrder`, `closeOpenPosition`) with its arguments and the simulated time |
 | `decisions.json` | One record each time the engine added a bracket to its queue: uid, time, direction, zone type, timeframe role and value, odds-enhancer breakdown and score, curve and trend keys, reward-to-risk (`docs/backtest-metrics.md`). Reporting only: it changes no decision |
-| `manifest.json` | The normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit (and whether tracked files were modified), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, account) and timings |
-| `error.json` | Only when the run failed: the error, the simulated time reached and the bars replayed. A failed run writes no ledger and no manifest |
+| `manifest.json` | The trial id, the normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit (and whether tracked files were modified), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, account) and timings |
+| `error.json` | Only when the run failed: the trial id, the error, the simulated time reached and the bars replayed. A run that fails during the replay writes no ledger and no manifest, and gets a `failed` record in the trial ledger. If the ledger cannot be written after the results were (a lock or disk error), `ledger.json` and `manifest.json` sit beside `error.json`, and the trial stays `started` (abandoned) or, when the `failed` write works, `failed` |
 
 Run ids are never reused. The id is checked and its folder created before any data is read; an id that is `.`,
 `..`, starts with a dot or holds anything but letters, digits, `.`, `_` and `-` is refused, and so is an id whose

@@ -21,10 +21,17 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
 let dir;
 let manifestPath;
+let trialsDir;
 let s;
+
+// Every run goes through the trial ledger (docs/eval-trials.md); these tests write it to a temporary folder
+const CLEAN_GIT = {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
+const trial = (extra) => Object.assign({family: 'test-family', purpose: 'unit test', writer: 'w', trialsDir: trialsDir,
+    git: CLEAN_GIT}, extra);
 
 beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'backtest-run-'));
+    trialsDir = path.join(dir, 'trials');
     s = scenario();
     const bars = [warmupSentinel(s.replayFrom)].concat(s.bars);
     const csv = [CSV_HEADER].concat(bars.map(b => [b.time, b.open, b.high, b.low, b.close, b.volume].join(',')))
@@ -63,7 +70,8 @@ describe('config', () => {
             instrument: 'BTC-PERPETUAL', venue: 'deribit', data: {manifest: 'm.json'},
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
-            contextRules: 'spec', zoneDetection: 'spec', sizingMode: 'spec', marketSetup: 'spec',
+            contextRules: 'spec', zoneDetection: 'spec', freshnessRules: 'spec', sizingMode: 'spec',
+            marketSetup: 'spec',
             // T23 entry and exit defaults
             exitRules: 'spec', exitPlan: 'plan1', trailMode: 'off', entryMode: 'limit', stopBufferTicks: 2,
             stopBufferAtr: 0.1,
@@ -121,6 +129,12 @@ describe('config', () => {
         expect(normaliseConfig(Object.assign({zoneDetection: 'legacy'}, base)).zoneDetection).toBe('legacy');
     });
 
+    test('freshnessRules (T20) accepts spec and legacy, refuses anything else, and is recorded in the config', () => {
+        const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({freshnessRules: 'legacy'}, base)).freshnessRules).toBe('legacy');
+        expect(() => normaliseConfig(Object.assign({freshnessRules: 'old'}, base))).toThrow(/freshnessRules/);
+    });
+
     test('times accept epoch ms', () => {
         expect(parseTime(Date.UTC(2024, 0, 1), 'from')).toBe(Date.UTC(2024, 0, 1));
     });
@@ -136,7 +150,7 @@ describe('a run', () => {
     test('writes the ledger, the order requests and a manifest with every hash', async () => {
         const out = path.join(dir, 'runs');
         const cfg = normaliseConfig(config());
-        const {dir: runDir, manifest} = await runFromConfig(cfg, {out, runId: 'a'});
+        const {dir: runDir, manifest} = await runFromConfig(cfg, {trial: trial(), out, runId: 'a'});
         expect(runDir).toBe(path.join(out, 'a'));
         const ledgerText = fs.readFileSync(path.join(runDir, 'ledger.json'), 'utf8');
         const ledger = JSON.parse(ledgerText);
@@ -160,8 +174,8 @@ describe('a run', () => {
     test('the same config and data give the same ledger hash', async () => {
         const out = path.join(dir, 'runs');
         const cfg = normaliseConfig(config());
-        const a = await runFromConfig(cfg, {out, runId: 'det-1'});
-        const b = await runFromConfig(cfg, {out, runId: 'det-2'});
+        const a = await runFromConfig(cfg, {trial: trial(), out, runId: 'det-1'});
+        const b = await runFromConfig(cfg, {trial: trial(), out, runId: 'det-2'});
         expect(b.manifest.ledger_sha256).toBe(a.manifest.ledger_sha256);
         expect(fs.readFileSync(path.join(b.dir, 'ledger.json'), 'utf8'))
             .toBe(fs.readFileSync(path.join(a.dir, 'ledger.json'), 'utf8'));
@@ -169,49 +183,53 @@ describe('a run', () => {
 
     test('a different cost setting changes the ledger hash', async () => {
         const out = path.join(dir, 'runs');
-        const a = await runFromConfig(normaliseConfig(config()), {out, runId: 'cost-1'});
-        const b = await runFromConfig(normaliseConfig(config({broker: {makerFee: 0}})), {out, runId: 'cost-2'});
+        const a = await runFromConfig(normaliseConfig(config()), {trial: trial(), out, runId: 'cost-1'});
+        const cheaper = normaliseConfig(config({broker: {makerFee: 0}}));
+        const b = await runFromConfig(cheaper, {trial: trial(), out, runId: 'cost-2'});
         expect(b.manifest.ledger_sha256).not.toBe(a.manifest.ledger_sha256);
     });
 
     test('a range that reaches into the holdout is refused with the guard error', async () => {
         const cfg = normaliseConfig(config({from: '2025-11-30', to: '2025-12-02'}));
-        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs')}))
+        await expect(runFromConfig(cfg, {trial: trial(), out: path.join(dir, 'runs')}))
             .rejects.toMatchObject({name: 'HoldoutError', code: 'HOLDOUT_LOCKED'});
     });
 
     test('data that does not reach back far enough for the warm-up is refused', async () => {
         // One day earlier: the warm-up window then starts a day before the stored data
         const cfg = normaliseConfig(config({from: new Date(s.replayFrom - 24 * 3600000).toISOString()}));
-        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs')}))
+        await expect(runFromConfig(cfg, {trial: trial(), out: path.join(dir, 'runs')}))
             .rejects.toMatchObject({name: 'WarmupError'});
     });
 
     test.each([['../x'], ['a b'], ['.'], ['..'], ['.hidden']])('run id %j is refused', async (runId) => {
         const cfg = normaliseConfig(config());
-        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs'), runId})).rejects.toThrow(/Run id/);
+        await expect(runFromConfig(cfg, {trial: trial(), out: path.join(dir, 'runs'), runId}))
+            .rejects.toThrow(/Run id/);
     });
 
     test('a bad run id fails before any data is read', async () => {
         // The manifest does not exist: if data were read first, the error would be about the manifest
         const cfg = normaliseConfig(config({data: {manifest: path.join(dir, 'no-such-manifest.json')}}));
-        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: 'a b'})).rejects.toThrow(/Run id/);
+        await expect(runFromConfig(cfg, {trial: trial(), out: path.join(dir, 'runs'), runId: 'a b'}))
+            .rejects.toThrow(/Run id/);
     });
 
     test('a run id is never reused: the second run is refused and the first run is unchanged', async () => {
         const out = path.join(dir, 'runs');
         const cfg = normaliseConfig(config());
-        const first = await runFromConfig(cfg, {out, runId: 'once'});
+        const first = await runFromConfig(cfg, {trial: trial(), out, runId: 'once'});
         const before = fs.readFileSync(path.join(first.dir, 'ledger.json'));
         const other = normaliseConfig(config({broker: {makerFee: 0}}));
-        await expect(runFromConfig(other, {out, runId: 'once'})).rejects.toThrow(/already exists/);
+        await expect(runFromConfig(other, {trial: trial(), out, runId: 'once'})).rejects.toThrow(/already exists/);
         expect(fs.readFileSync(path.join(first.dir, 'ledger.json')).equals(before)).toBe(true);
     });
 
     test('a failed run leaves error.json with the error and how far it got', async () => {
         const out = path.join(dir, 'runs');
         const cfg = normaliseConfig(config({from: '2025-11-30', to: '2025-12-02'}));
-        await expect(runFromConfig(cfg, {out, runId: 'failed'})).rejects.toMatchObject({name: 'HoldoutError'});
+        await expect(runFromConfig(cfg, {trial: trial(), out, runId: 'failed'}))
+            .rejects.toMatchObject({name: 'HoldoutError'});
         const failure = JSON.parse(fs.readFileSync(path.join(out, 'failed', 'error.json'), 'utf8'));
         expect(failure.error.name).toBe('HoldoutError');
         expect(failure.bars_replayed).toBe(0);
@@ -221,11 +239,12 @@ describe('a run', () => {
 
     test('main reads the config file and writes the run', async () => {
         const cfgPath = path.join(dir, 'config.json');
-        fs.writeFileSync(cfgPath, JSON.stringify(config()));
+        fs.writeFileSync(cfgPath, JSON.stringify(config({family: 'test-family'})));
         const log = jest.spyOn(console, 'log').mockImplementation(() => {});
         try {
             const out = path.join(dir, 'runs-main');
-            await expect(main(['--config', cfgPath, '--out', out, '--run-id', 'm', '--quiet'])).resolves.toBe(0);
+            const argv = ['--config', cfgPath, '--out', out, '--run-id', 'm', '--quiet'];
+            await expect(main(argv, {trial: trial()})).resolves.toBe(0);
             expect(fs.existsSync(path.join(out, 'm', 'manifest.json'))).toBe(true);
             expect(log.mock.calls[0][0]).toMatch(/Wrote .*5 bars, 2 fills, ledger sha256 [0-9a-f]{64}/);
             await expect(main(['--help'])).resolves.toBe(0);

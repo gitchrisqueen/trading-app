@@ -64,8 +64,13 @@ function config(extra = {}) {
     }, ZONE_LINE_EXITS, extra));
 }
 
+// Each run is a trial (docs/eval-trials.md); the ledger goes to a temporary folder, and the run does not build its
+// own report, because these tests build the report themselves.
 async function makeRun(extra, runId) {
-    return runFromConfig(config(extra), {out: path.join(dir, 'runs'), runId: runId || `r${++counter}`});
+    const trial = {family: 'report-test', purpose: 'unit test', writer: 'w', trialsDir: path.join(dir, 'trials'),
+        git: {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null}};
+    return runFromConfig(config(extra), {out: path.join(dir, 'runs'), runId: runId || `r${++counter}`, trial: trial,
+        report: false});
 }
 
 describe('the decision record', () => {
