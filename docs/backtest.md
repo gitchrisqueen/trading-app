@@ -13,6 +13,7 @@ Backtest only: nothing here talks to an exchange or places a real order. Since T
 are `spec`; `contextRules: "legacy"` reproduces the earlier curve, trend and decision-table rules for a
 comparison (see the `contextRules` row below). Since T25, `marketSetup: "legacy"` does the same for the instrument
 and timeframes (see the `marketSetup` row below).
+Choosing parameters on one window and testing them on the next, unseen one is [backtest-walkforward.md](backtest-walkforward.md).
 
 ## Run one
 

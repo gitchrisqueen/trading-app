@@ -324,6 +324,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Walk-forward (issue #60). Measured 99.37 / 93.07 / 100 / 100.
+        "**/src/backtest/walkforward.js": {
+            "statements": 99,
+            "branches": 92,
+            "functions": 99,
+            "lines": 99
+        },
     },
 
     // A path to a custom dependency extractor
