@@ -106,7 +106,7 @@ The command prints the summary and each floor, and writes `score.json` into the 
 
 ## What the score does not protect against yet
 
-- **Selection among many variants.** The best of many tries looks good by luck, and the score is not adjusted for it. The ledger counts the tries and `score.json` reports the count, but the correction (deflated Sharpe ratio, probability of backtest overfitting, the SPA test) is the next task (E04). Until it lands, a high score from a family with hundreds of trials is weaker evidence than the same score from a family with ten.
+- **Selection among many variants.** The best of many tries looks good by luck, and the score is not adjusted for it. The ledger counts the tries and `score.json` reports the count. The correction (deflated Sharpe ratio, probability of backtest overfitting, the SPA test) is computed separately per family by `npm run eval:stats` ([eval-stats.md](eval-stats.md)); combining it with the score is the leaderboard's promotion rule (E05). Until then, a high score from a family with hundreds of trials is weaker evidence than the same score from a family with ten.
 - **The out-of-sample claim.** The score takes the caller's word on which data was not used for tuning. It checks the periods against the run window and the holdout, and the baseline check forces the periods to be the whole run, but nothing records which data a parameter was tuned on. The walk-forward task (later) runs the folds itself.
 - **Choosing the window.** The ledger records each run's window, so trying many windows shows up as many trials. It is not yet penalised.
 - **Regime change.** A lower bound over the past says nothing about a market that changes. The year floor limits the damage from one regime, no more.

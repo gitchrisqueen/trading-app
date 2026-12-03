@@ -29,6 +29,7 @@ const {buildTradeLog} = require('./tradelog');
 const metrics = require('./metrics');
 const {resolveSpec, takerFeeRate, readJson} = require('./report');
 const {hashJson} = require('./runner');
+const {summariseReturns} = require('./trials');
 const {DEFAULT_PARAMS} = require('../engine/params');
 
 const {seededRandom, drawdownR, drawdownPct, expectancyR, profitFactorOf, quantile, stdev, wilson} = metrics;
@@ -553,10 +554,19 @@ function runRandomEntry(input, options = {}) {
     const seeds = deriveSeeds(masterSeed, count);
     const rows = [];
     let draws = 0;
+    let weekly = null;
     for (const seed of seeds) {
         const made = generateSeedTrades(ctx, profile, seed);
         draws += made.draws;
         rows.push(seedFigures(made.trades, seed, input.bars.length));
+        if (options.window) {
+            // The seed's net R by exit week, bucketed exactly as the trial ledger buckets the strategy's (a trade
+            // still open at the end is left out, as there); summed here and divided by the seed count below
+            const closed = made.trades.filter(t => !t.openAtEnd).map(t => ({r_multiple: t.r, exit_ms: t.exitMs}));
+            const w = summariseReturns(closed, options.window).weekly_r;
+            if (weekly === null) weekly = {week_start: w.week_start, values: w.values.slice()};
+            else w.values.forEach((v, i) => { weekly.values[i] += v; });
+        }
     }
     const rs = input.trades.filter(t => Number.isFinite(t.r_multiple)).sort((a, b) => a.exit_ms - b.exit_ms ||
         a.entry_ms - b.entry_ms || a.trade_id - b.trade_id).map(t => t.r_multiple);
@@ -570,7 +580,7 @@ function runRandomEntry(input, options = {}) {
     }
     const totalTrades = sum(rows.map(r => r.n));
     const expectancy = figureBlock(own.expectancy_r, rows, 'expectancy_r', 'higher_is_better');
-    return {
+    const out = {
         entry_fill: ctx.entryFill,
         trades_per_seed: profile.n, long_per_seed: profile.longs, short_per_seed: profile.shorts,
         resampling_pool_size: profile.poolSize,
@@ -590,6 +600,12 @@ function runRandomEntry(input, options = {}) {
         },
         warnings: profile.warnings,
     };
+    if (weekly !== null) {
+        // The random-entry benchmark for the SPA test (docs/eval-stats.md): mean net R per week over the seeds
+        out.weekly_mean_r = {week_start: weekly.week_start,
+            values: weekly.values.map(v => Math.round(v / count * 1e6) / 1e6)};
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -853,7 +869,7 @@ function computeBaselines(runDir, options = {}) {
         exitMix[t.exit_reason] = (exitMix[t.exit_reason] || 0) + 1;
     }
     const input = {bars, settings, trades: log.trades, strategy};
-    const random = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed});
+    const random = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, window});
     const bound = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, entryFill: 'maker_open'});
     delete bound.seeds;
     const riskFraction = options.riskFraction !== undefined ? options.riskFraction : DEFAULT_PARAMS.riskPct;

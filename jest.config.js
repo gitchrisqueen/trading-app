@@ -310,6 +310,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Overfitting statistics (issue #85). Measured 100 / 99.56 / 100 / 100.
+        "**/src/backtest/overfitting.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
         // Measured 100 / 97.77 / 100 / 100.
         "**/src/backtest/instruments.js": {
             "statements": 99,
