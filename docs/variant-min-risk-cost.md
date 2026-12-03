@@ -45,10 +45,11 @@ is the kind that is sent. The end-to-end lookahead test runs with the filter on
 (`__tests__/engine.minriskcost.lookahead.unit.test.js`).
 
 **Inverse contracts.** The rule is stated in fractions of the entry price for both contract kinds, as the issue
-fixes it. On a linear contract the loss at the stop and the fees are exactly these fractions of the entry notional.
-On an inverse contract (BTC-PERPETUAL, ETH-PERPETUAL) the coin value of the loss and of the exit fee is measured at
-S, not E, so the true ratio differs by a factor E / S: about 1.005 for a 0.5% stop. The filter does not correct for
-it.
+fixes it, so every cost is measured against the entry price. In the settlement currency some terms are charged at
+the stop price S instead, and their true share of the loss at the stop differs from the rule's by a factor of S / E or
+E / S: on a linear contract the exit fee; on an inverse contract (BTC-PERPETUAL, ETH-PERPETUAL) the entry fee and the
+slippage (there the exit fee is exact). For a 0.5% stop the factor is about 0.995 or 1.005, and its sign depends on
+the side. The filter does not correct for it.
 
 ## The cost figures
 
@@ -148,7 +149,9 @@ They wrote eight trials, all finished, none failed or repeated: records 17 to 32
 `eval/trials/v13-cost-aware-min-risk.jsonl`. Every `started` record shows a clean tree at 01836b7. The run manifests
 say `dirty: true` because the ledger file, tracked since the first runs were committed, had been appended to by the
 runs themselves when each manifest was written. Every leg replayed the same 525,600 1-minute bars. The figures are
-derived as described under "Results before #193" below.
+derived as described under "Results before #193" below. Master merged into this branch after these runs (through
+f575d46, including V03, #178) changes no rule or order code these runs use: V03 is a separate trade path, off unless
+`zoneTradeMode: "break_retest"` is set, and the runs were not repeated for it.
 
 ### Per leg
 
@@ -196,8 +199,8 @@ The off run's 108 trades classified with the rule at each N, in the off run's pe
   and none of them made money.
 - **The filter does what it states on costs.** Fees fell from 0.203R a trade (off, pooled) to 0.108R, 0.068R and
   0.039R, under the caps of 0.2R, 0.1R and 0.05R.
-- **Removing the cost did not leave a positive gross result.** Pooled gross mean R was -0.075 with the filter off,
-  0.002 at N = 5, and -0.394 and -0.486 at N = 10 and 20.
+- **Removing the cost did not leave a gross result clearly above zero.** Pooled gross mean R was -0.075 with the
+  filter off, +0.002 at N = 5 (about zero), and -0.394 and -0.486 at N = 10 and 20.
 - **The split of the off run is not evidence for the filter.** At N = 5 the trades the rule would remove were worse
   than those it would keep (net -0.521R against -0.059R), but the kept group still lost; at N = 10 the two groups were
   alike (-0.284R and -0.247R). The N runs did not trade those groups: once a trade is removed, the one position at a
@@ -280,8 +283,9 @@ run's period (BTC to 2025-03-21, ETH to 2025-01-11). They are not the trades the
   six trades a leg in the year, and lost on them.
 - **The filter does what it states on costs.** Fees fell from 0.200R a trade (off, pooled) to 0.108R, 0.066R and
   0.039R, under the caps of 0.2R, 0.1R and 0.05R.
-- **Removing the cost did not leave a positive gross result.** Gross mean R was about zero with the filter off
-  (-0.006), 0.100 at N = 5 and negative at N = 10 and N = 20. The rules' trouble here is not only fees.
+- **Removing the cost did not leave a gross result clearly above zero.** Gross mean R was about zero with the filter
+  off (-0.006), +0.100 at N = 5 (net -0.005) and negative at N = 10 and N = 20. The rules' trouble here is not only
+  fees.
 - **The split of the off run is not evidence for the filter.** In the off run, the trades the rule would remove were
   worse than those it would keep at every N (for N = 5, net -0.624R against +0.128R). But the N runs did not trade
   those kept trades: once a trade is removed, the one position at a time and the risk limits change what comes after.
@@ -301,7 +305,8 @@ The off configuration of this first run is master after #179 (PR #184) and befor
 - Zone entries filling as taker (issue #179) do not arise here: #179's fix (PR #184) is in the code these runs used,
   and no entry filled as taker. Results made before that fix are not comparable.
 - One year, one market regime, two instruments that move together. It cannot show whether a result holds in other
-  years (issue #204) or out of sample.
+  years (issue #204) or out of sample. The pooled intervals resample whole weeks but do not remove the dependence
+  between BTC and ETH, so they are narrower than the evidence: a pooled interval below zero is weaker than it reads.
 - The risk limits end a run at its first drawdown halt. A "one-year" figure is the figure up to the halt. Under the
   go/no-go rules a halt in a test window fails the candidate.
 - Removing trades shrinks the sample: the smallest edge a run can prove grows as the count falls. A filter that keeps
