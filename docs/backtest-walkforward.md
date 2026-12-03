@@ -195,3 +195,31 @@ testing, and the gap. Read it this way:
   defects ([backtest.md](backtest.md), "Known limits"). They apply to every window.
 - **Selection on mean R only.** The default rule ignores variance and drawdown beyond the trade-count floor, so a candidate
   with a high mean from a few large wins can win.
+
+## A demonstration on real data (tooling only)
+
+**This shows that the command works end to end and how long it takes. It is not evidence about the strategy.** The
+grid has two candidates, the windows are two to four months, the selection floor was set to accept a negative training
+expectancy (`minTrainExpectancyR: -100`) only so that every fold would run a test window, and the engine still has the
+open defects listed in [backtest.md](backtest.md) ("Known limits"). Its trials are in the ledger under the family
+`wf-tooling-demo`.
+
+Config: BTC-PERPETUAL 1-minute Deribit bars, daily preset, anchored, `from` 2025-01-01, `to` 2025-06-02, 2 months of
+training, 1 of testing, `minTrainTrades` 1, candidates `exitPlan: plan1` and `plan2`, taker fee 0.035%, 2 ticks of
+slippage, no funding. That gives 3 folds (test windows March, April and May 2025) and 9 runs.
+
+Measured on 2026-12-03 on one machine, not reproduced by CI:
+
+| Item | Measured |
+|---|---|
+| Whole command, 3 folds, 9 runs | 143 s (05:05:51 to 05:08:14 UTC, from the shell's clock) |
+| Per run (the manifest's `timing`, replay only) | 1.0 to 1.6 s for a one-month test window (about 29,000 to 45,000 bars per second); 3.7 s (2 months), 14 to 15 s (3 months) and 43 to 44 s (4 months) for training windows |
+| Stitched out-of-sample trades | 115 (37, 29 and 49 by fold) |
+
+The replay slows as a window grows (about 23,000 bars per second at 2 months down to about 4,000 at 4 months), the
+effect issue #134 describes. An anchored 12-month training window run for every candidate will therefore cost far more
+than these numbers scale to: time a single 12-month run before choosing a grid size.
+
+The first attempt of the day (4 trials of fold 1 and 2, before a documentation edit made the working tree dirty and the
+command refused the next trial) is in the ledger too: it ran with the floor at its default of 0, no candidate was
+selectable, and it is counted as the 4 trials it was.
