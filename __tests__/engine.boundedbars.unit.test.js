@@ -419,6 +419,16 @@ describe('the engine\'s retention rule', () => {
         expect(tl.getSortedBarTimes(99)).toEqual([]);
     });
 
+    test('a timeframe with no zone map keeps no bars for zones; the other readers still bound the map', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
+        tl.assessTimeFrame(LTF);
+        expect(tl.retainedForZones(LTF, undefined)).toBe(Infinity);
+        tl.baseMap.delete(LTF);
+        const from = tl.getRetainedFromTime(LTF);
+        expect(Number.isFinite(from)).toBe(true);
+        expect(from).toBeLessThanOrEqual(f.DBR[f.DBR.length - 1].time);
+    });
+
     test('the ITF keeps every bar until the trend has been named once', () => {
         const {tl} = makeLogic({bars: {[ITF]: f.DBR}, price: 105});
         tl.assessTimeFrame(ITF);
