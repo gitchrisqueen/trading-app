@@ -51,6 +51,14 @@ const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnes
     'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
+// `family` and `purpose` describe the trial and stay out of the normalised config and its hash.
+// `instrumentSpec` and `startingEquity` are handled by normaliseSpecConfig.
+const RUN_CONFIG_KEYS = Object.freeze([
+    'instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
+    'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
+    'zoneTradeMode', 'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory', 'carry', 'instrumentSpec',
+    'startingEquity',
+].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS));
 
 function usage() {
     return 'Usage: npm run backtest -- --config <file.json> [--out <dir>] [--run-id <name>] [--quiet] ' +
@@ -96,15 +104,8 @@ function parseTime(value, label) {
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
     if (raw.instrumentSpec !== undefined || raw.startingEquity !== undefined) return normaliseSpecConfig(raw);
-    // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
-    // settings, so they are accepted here and left out of the normalised config and its hash.
-    const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
-        'zoneTradeMode',
-        'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory',
-        'carry'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
     for (const key of Object.keys(raw)) {
-        if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
+        if (!RUN_CONFIG_KEYS.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
     if (raw.zoneTradeMode !== undefined && raw.strategy !== undefined && raw.strategy !== 'zones') {
         throw new Error('Config zoneTradeMode applies to the zones strategy only');
@@ -718,6 +719,6 @@ if (require.main === module) {
 }
 
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
-    portableConfig, STRATEGIES, trialInput, replay, createRunDir};
+    portableConfig, STRATEGIES, trialInput, replay, createRunDir, RUN_CONFIG_KEYS};
 module.exports.checkRun = checkRun;
 module.exports.summariseRun = summariseRun;
