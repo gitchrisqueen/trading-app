@@ -193,6 +193,25 @@ could not show a 0.1R edge even if the trades were independent (the smallest edg
 negative mean: the pooled interval lies wholly below zero. That interval allows for the clustering of trades within a
 week (the bootstrap resamples whole weeks), not for dependence across weeks.
 
+**Where the losses come from.** From each leg's `tradelog.csv`: the mean R before costs ("gross", gross P&L over
+the planned risk) and the mean of the fees in R. Funding is under 0.002R a trade, in either direction, on every leg.
+
+| Leg | Stop distance, median % of price | Gross mean R | Fees, mean R | Entries filled as taker |
+|---|---|---|---|---|
+| 1 BTC daily | 0.382 | 0.009 | 0.177 | 186 of 351 |
+| 2 ETH daily | 0.449 | 0.138 | 0.141 | 85 of 134 |
+| 3 BTC hourly | 0.148 | -0.231 | 0.574 | 476 of 823 |
+| 4 ETH hourly | 0.295 | -0.048 | 0.265 | 254 of 385 |
+
+On the daily legs the rules are about break-even before costs, and fees take the rest. On BTC hourly the stops are
+tight (a median of 0.148% of the price, and down to about 0.01%, $8.50 to $11 on a $97,000 price, in the largest
+losses), so the fees of one round trip are a large share of R: the worst trade lost 10.55R, 7.18R of it fees. A
+reason is the entry order. In the replay the engine often re-places the entry as a stop-market order instead of a
+limit (the entries filled as taker above), and such a fill pays the taker fee and fills at or beyond its trigger,
+worse than the planned entry. The P&L arithmetic matches the broker's formulas (checked by hand on the
+ETH fixture); whether the engine should take trades with a stop this tight is a question for the entry rules, not
+for this task.
+
 **Trades come in bursts.** Only 36 of the 53 weeks had any exit. 15 weeks had exits from two or more legs, and they
 hold 1,260 of the 1,693 trades (74.4%). Single legs have weeks with over 100 exits (BTC hourly: 143 in the week of
 2024-12-09) and then months with none. So the trades are far from independent, and the pooled count overstates the
