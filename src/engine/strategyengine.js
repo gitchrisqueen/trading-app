@@ -88,7 +88,7 @@ function getBarsFrom(barMap, from, now) {
         return [];
     }
     if (barMap instanceof barseries.BarSeries && barMap.isRegular()) {
-        return Array.from(barMap.range(from, now, now).values()).filter((bar) => bar.time >= from);
+        return barMap.rangeValues(from, now, now).filter((bar) => bar.time >= from);
     }
     let bars = [];
     for (const bar of barMap.values()) {
