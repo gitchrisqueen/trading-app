@@ -1,0 +1,97 @@
+{
+  "run_id": "t16-speed-2019",
+  "trial": {
+    "trial_id": "tr_a2097e442098ed29",
+    "writer": "t16-baseline-report",
+    "family": "t16-speed-check"
+  },
+  "created_at": "2026-12-03T04:58:41.654Z",
+  "config": {
+    "instrument": "BTC-PERPETUAL",
+    "venue": "deribit",
+    "data": {
+      "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"
+    },
+    "from": "2019-01-01T00:00:00.000Z",
+    "to": "2020-01-01T00:00:00.000Z",
+    "timeframes": {
+      "HTF": "1D",
+      "ITF": 60,
+      "LTF": 15
+    },
+    "broker": {},
+    "startingEquityBTC": 1,
+    "contextRules": "spec",
+    "zoneDetection": "spec",
+    "sizingMode": "spec",
+    "marketSetup": "spec"
+  },
+  "config_sha256": "7a5e1855c17d7e137c6b78e0fa09278c139acfa363ad18bcd17aef741dbe4346",
+  "data": {
+    "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json",
+    "manifest_sha256": "6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1",
+    "files": {
+      "2018-09.csv": "4309377caadc1a31f07a937769e3c91b31ed3fba09139ee46899036f5c287579",
+      "2018-10.csv": "7a492bd949252d3405212eb1eafb27b40b2e82b376da6e07b43c1e986d29b49c",
+      "2018-11.csv": "2110ab8ba893494932419bad40208eba905f983cd3c93b84a571258148fa2741",
+      "2018-12.csv": "6386df263c45604795b67e50a2ea3aeb81ea5f6ee3020a634ed0cbea25d3a002",
+      "2019-01.csv": "9e59eeb66d060ed33a8d2d43d981643b95f3c5b16490c081f0cba61cb5f89762",
+      "2019-02.csv": "92bf58c2446562dfc38e0810b38802a9435985273ee231b2a2b5348c67531fef",
+      "2019-03.csv": "d85c62af5a00d586b5dd5960764d6adf2f507703f8fe1107cdb21ff070fcef08",
+      "2019-04.csv": "7619e448cd8a7cfa5d0793b848161eed137130aed3f0b819e95b75dd1d414229",
+      "2019-05.csv": "78c35b9ea72b9ee1c2e53819677af38e7304cde11b9f6edd842ed04a71150820",
+      "2019-06.csv": "983599bd48015a82b6b1179dc884a1cdaf139cab890cb25b8154a7584e2515d3",
+      "2019-07.csv": "167cf2e94aea3718b6dde6e5bdc74a16cb41ee85d8887bcd5b963da569c0c482",
+      "2019-08.csv": "2b64a01ecc560dc966305cea0742b431c28516bd048963f19ba9d3082a77490d",
+      "2019-09.csv": "95d3ec90f30215887ae0b4a26f075d917e5cf0618daaf7c7da7fec5fcbbea198",
+      "2019-10.csv": "1e9e0016644d3e3ea42c19dce2bab706f2c1bbe7bd88c71f655fee96a1c5c3a8",
+      "2019-11.csv": "e1fa0b01dd4d404fd3ac122f2c1f02e1eeb0256dc830f7e4d3690f536569fa2b",
+      "2019-12.csv": "fd334f9b5435f3902b1a1f6ffa5fcc87f45b6b6af78a3e84da1d153e4ad50751"
+    },
+    "loaded_from": "2018-09-29T08:00:00.000Z",
+    "bars_loaded": 660480,
+    "manifest_gaps": 0
+  },
+  "git": {
+    "commit": "2d2d1875c7ea36d3b8ba38b79b6b50ccc1e938c6",
+    "dirty": false
+  },
+  "ledger_sha256": "421709dd5ab1ba7b6698f76d287d4d83eded46d4a221470fa7ff8039e3eccdfc",
+  "requests_sha256": "efa2cfed74e49f050ce9dd1127c1ce95d9a42a4395add3b0b345275225d3713a",
+  "decisions_sha256": "ac42c4e894cefb923af98123bd531c76787c1bb3eec518901af0fefd1afd4901",
+  "summary": {
+    "bars_replayed": 525600,
+    "order_requests": 21246,
+    "decisions": 2694,
+    "fills": 1426,
+    "closes_already_pending": 222,
+    "account": {
+      "deposits_btc": 1,
+      "realized_pnl_btc": 8.481047156411062,
+      "fees_btc": 2.7591131652235172,
+      "funding_btc": 0,
+      "funding_modelled": false,
+      "funding_modelled_by_instrument": {
+        "BTC-PERPETUAL": false
+      },
+      "equity_btc": 6.721933991187544,
+      "total_btc": 6.721933991187544,
+      "accounts": {
+        "BTC": {
+          "deposits": 1,
+          "realized_pnl": 8.481047156411062,
+          "fees": 2.7591131652235172,
+          "funding": 0,
+          "equity": 6.721933991187544,
+          "total": 6.721933991187544
+        }
+      }
+    }
+  },
+  "timing": {
+    "load_seconds": 1.372077292,
+    "replay_seconds": 152.989220863,
+    "bars_per_second": 3435.5361576137993
+  },
+  "decisions": "decisions.json holds the facts of each bracket the engine queued (zone, timeframe, odds enhancers, curve, trend); requests.json holds every order call it made."
+}
