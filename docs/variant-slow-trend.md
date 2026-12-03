@@ -41,6 +41,10 @@ Both decision paths apply it the same way: `TradingLogic.determineTrades` (live 
 pure module `src/engine/slowtrend.js`. `entryFilter` is the place for a further entry filter: one function that
 returns null when no filter is on, or the reason a bracket may not be queued.
 
+The gate sits on the reversal path only (`determineTrades` and `decideTrades`). The break-and-retest trades of variant
+V03 (`zoneTradeMode: "break_retest"`, `determineBreakTrades` and `decideBreakTrades`) do not pass through it. With the
+spec exit rules, a bracket the gate passes goes to the queue's zone-pair rules (issue #193), unchanged.
+
 ## Parameters
 
 | Parameter | Value | Source |
@@ -168,9 +172,11 @@ test.
 
 ## Results
 
-Run on 2026-12-03 on the code at commit 6ea4b31 (this pull request, merged with master at 8b6344d). Measured once,
-not reproduced by CI. The runs took 90.5 s and 107.5 s (`wall_seconds` in their trial records). The two trials are
-in `eval/trials/v02-slow-trend-gate.jsonl`:
+Run on 2026-12-03 on the code at commit 6ea4b31 (this pull request, merged with master at 8b6344d). Measured once, not
+reproduced by CI. **These trials predate two engine changes merged later:** PR #184 (issue #179, a queued limit entry
+inside its zone is no longer sent, 426a942) and PR #207 (issue #193, one bracket per zone pair, 24e1f15). Their figures
+are not comparable with runs made on code that has those changes, and none are mixed with them here. The runs took 90.5
+s and 107.5 s (`wall_seconds` in their trial records). The two trials are in `eval/trials/v02-slow-trend-gate.jsonl`:
 
 | | Gate off (`zone-baseline`) | Gate on (`v02-slow-trend`) |
 |---|---|---|

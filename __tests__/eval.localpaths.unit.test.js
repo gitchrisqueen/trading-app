@@ -129,6 +129,44 @@ describe('findLocalPaths', () => {
     });
 });
 
+describe('a folder name with a space, and a path glued to letters (#171)', () => {
+    test('the whole path is redacted when a folder name holds a space', () => {
+        expect(redactLocalPaths('cannot open /Users/Jane Doe/work/x.csv now', '/work/repo'))
+            .toBe('cannot open <local-path> now');
+        expect(redactLocalPaths('cannot open C:\\Users\\Jane Doe\\x.csv now', '/work/repo'))
+            .toBe('cannot open <local-path> now');
+        expect(localPathKind(redactLocalPaths('open /home/a b/c d/e.csv', '/work/repo'))).toBeNull();
+    });
+
+    test('two paths in a row stay two paths, and a plain word after a path is kept', () => {
+        expect(redactLocalPaths('copy /tmp/a /tmp/b done', '/work/repo')).toBe('copy <local-path> <local-path> done');
+        expect(redactLocalPaths('open /opt/data/x.csv missing', '/work/repo')).toBe('open <local-path> missing');
+    });
+
+    test.each([
+        ['opened/home/someone/x.csv', 'home-directory'],
+        ['failed/Users/someone/x', 'home-directory'],
+        ['atfile/root/data', 'home-directory'],
+    ])('%s is a local path glued to letters', (text, kind) => {
+        expect(localPathKind(text)).toBe(kind);
+        expect(findLocalPaths({error: text})).toEqual([{field: 'error', kind}]);
+    });
+
+    test('a glued path is redacted and the letters before it are kept', () => {
+        expect(redactLocalPaths('opened/home/someone/x.csv failed', '/work/repo')).toBe('opened<local-path> failed');
+    });
+
+    test.each([
+        'https://host/home/page',
+        'http://localhost:8080/home/x',
+        'docs/api/home/someone/x',
+        'data/homes/x',
+        'data/home',
+    ])('%s is not a local path', (text) => {
+        expect(localPathKind(text)).toBeNull();
+    });
+});
+
 describe('redactLocalPaths', () => {
     const root = '/work/repo';
 

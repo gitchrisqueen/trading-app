@@ -64,6 +64,13 @@ module.exports = {
     // threshold: Jest drops files matched below from it, and the remaining files have few tests.
     // Add a global floor as tests land.
     coverageThreshold: {
+        // Chart rate-limit store: measured 100 / 100 / 100 / 100.
+        "**/src/rate-limit-store.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Characterisation suite (issue #52, docs/testing.md) plus the T10 event-queue tests (issue #55).
         // T17 moved the rule and order code into src/engine/ and added delegate tests.
         // Measured 95.27 / 91.3 / 95.83 / 95.17.
@@ -86,6 +93,13 @@ module.exports = {
         "**/src/engine/zones.js": {
             "statements": 99,
             "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
+        // zonebreak (V03, issue #98): measured 100 / 100 / 100 / 100
+        "**/src/engine/zonebreak.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
@@ -361,8 +375,43 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Leaderboard and score cards (issue #86). Measured locally with the three leaderboard test files:
+        // leaderboard 100 / 100 / 100 / 100, scorecard 100 / 100 / 100 / 100.
+        "**/src/backtest/leaderboard.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/scorecard.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
+        // B2 walk-forward training matrix (issue #195). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/walkforward-pbo.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Walk-forward trials in the ledger (issue #85). Measured 100 / 100 / 100 / 100.
         "**/src/backtest/walkforward-trials.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        // Risk-based bar of the go/no-go (issue #194). Measured 100 / 100 / 100 / 100 (riskbar.js) and
+        // 99.62 / 99.48 / 100 / 100 (riskbar-read.js).
+        "**/src/backtest/riskbar.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/riskbar-read.js": {
             "statements": 99,
             "branches": 99,
             "functions": 99,

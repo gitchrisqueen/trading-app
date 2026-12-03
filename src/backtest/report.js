@@ -19,7 +19,7 @@ const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
 const {buildTradeLog, toCsv} = require('./tradelog');
 const {computeMetrics} = require('./metrics');
-const {computeRiskMetrics, usdView} = require('./riskmetrics');
+const {computeRiskMetrics, usdView, equityPoints, dailyReturns} = require('./riskmetrics');
 const {hashJsonArray, readJsonArray} = require('./jsonarray');
 const {validateSpec} = require('./instruments');
 
@@ -303,7 +303,9 @@ function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies, 
  * @param {function(Object): Object} [options.loadHistory]  Bar loader (default: the guarded loader)
  * @param {number} [options.seed]
  * @param {number} [options.bootstrapReps]
- * @returns {{trades: Array, unfilled: Array, metrics: Object, markdown: string, summary: string}}
+ * @returns {{trades: Array, unfilled: Array, metrics: Object, markdown: string, summary: string,
+ *     daily: ?{currency: string, returns: Array<{time: number, r: number}>}}}  `daily` holds the daily equity returns
+ *     the risk-based metrics use (null when the bars cannot be read), for the trial ledger's weekly return series
  */
 function generateReport(runDir, options = {}) {
     const manifest = readJson(path.join(runDir, 'manifest.json'), 'the run manifest');
@@ -371,11 +373,14 @@ function generateReport(runDir, options = {}) {
         unfilledBrackets: log.unfilled.length, fundingModelled: funding});
 
     let risk;
+    let daily = null;
     if (bars) {
         const venue = HistoricalDataConnector.VENUES[config.venue];
         const offsetMs = ((venue.barOffsetsMinutes && venue.barOffsetsMinutes[1440]) || 0) * MINUTE_MS;
         risk = Object.assign({currency: spec.settlementCurrency},
             computeRiskMetrics({ledger, bars, spec, window, dayOffsetMs: offsetMs}));
+        daily = {currency: spec.settlementCurrency,
+            returns: dailyReturns(equityPoints({ledger, bars, spec, window, dayOffsetMs: offsetMs}))};
         if (config.strategy === 'carry') {
             risk.usd_view = usdView({ledger, bars, spec, window, dayOffsetMs: offsetMs});
         }
@@ -441,7 +446,7 @@ function generateReport(runDir, options = {}) {
         `\n[report] risk-based: ${risk.sample.daily_returns} daily returns, ` +
         `annualised return ${pct(risk.annualised_return.value, 2)}, Sharpe ${fmt(risk.sharpe.value, 2)}, ` +
         `max drawdown ${pct(risk.max_drawdown.value, 2)}`;
-    return {trades: log.trades, unfilled: log.unfilled, metrics, risk, markdown, summary: summary + riskSummary};
+    return {trades: log.trades, unfilled: log.unfilled, metrics, risk, daily, markdown, summary: summary + riskSummary};
 }
 
 module.exports = {generateReport, resolveSpec, takerFeeRate, renderReport, readJson};
