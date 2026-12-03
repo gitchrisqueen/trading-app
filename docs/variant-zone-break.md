@@ -41,7 +41,8 @@ At each LTF bar close, in place of the decision table's reversal trades:
    handled by the existing order management: like every queued bracket it goes out at the next LTF update once price
    is within `queuedEntryReadyFraction` (1/3) of the reward from the entry, one bracket per instrument, through the
    risk-limit choke point, and is cancelled by the existing missed-entry rule once price runs `missedEntryFraction`
-   (1/3) of the reward toward the target.
+   (1/3) of the reward toward the target. Since PR #184 (issue #179), a queued limit entry that finds price at or past
+   its entry toward the stop is not sent and leaves the queue; that applies to break brackets too.
 7. **Stop.** Beyond the zone's proximal line (the other side of the broken zone) by the existing stop buffer:
    max(`stopBufferTicks` x tick, `stopBufferAtr` x ATR of the LTF), rounded away from the entry. So the risk is the
    zone's height plus the buffer, and the existing stop-distance sizing sizes it.
@@ -189,7 +190,9 @@ can detect is large. The pair over one year describes that year; it is not evide
 Run on 2026-12-03 at commit 52190f3, BTC-PERPETUAL, `from` 2024-12-01 to `to` 2025-12-01, the configurations above,
 read from each run's log (`RISK LIMIT` lines), `tradelog.csv` and `npm run backtest:report`. Trials
 (`eval/trials/v03-zone-break.jsonl`): `tr_af2ba45e8182ce4e` (reversal, `zone-baseline`) and `tr_f1405eb584e8cbd8`
-(break and retest, `v03-zone-break`), both finished. The two full-range starts named above are abandoned.
+(break and retest, `v03-zone-break`), both finished. The two full-range starts named above are abandoned. Both runs
+were made before PR #184 (issue #179) changed how a queued limit entry is handled, so they show the engine without
+that rule; the full-range runs in #187 will use the current engine.
 
 **Both runs were halted by the drawdown limit, so neither covers the year.** The risk limits of PR #145 run in every
 backtest and the config cannot turn them off ([risk-limits.md](risk-limits.md)). A halt refuses every later entry,
