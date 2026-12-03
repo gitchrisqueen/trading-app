@@ -21,6 +21,8 @@ function useFixedClock() {
 
 /** TradingLogic options for the pre-T22 curve, trend and decision-table rules, allowed in a backtest only. */
 const LEGACY_RULES = Object.freeze({backtest: true, params: Object.freeze({contextRules: 'legacy'})});
+// The pre-T19 zone detection (backtest comparison only, so the engine is built as a backtest)
+const LEGACY_ZONES = Object.freeze({backtest: true, params: Object.freeze({zoneDetection: 'legacy'})});
 
 /**
  * Build a TradingLogic on the fake connector.
@@ -48,4 +50,4 @@ function makeLogic(options = {}) {
     return {tl, connector};
 }
 
-module.exports = {HTF, ITF, LTF, INSTRUMENT, LEGACY_RULES, useFixedClock, makeLogic};
+module.exports = {HTF, ITF, LTF, INSTRUMENT, LEGACY_RULES, LEGACY_ZONES, useFixedClock, makeLogic};
