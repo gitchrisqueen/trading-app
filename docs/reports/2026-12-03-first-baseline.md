@@ -10,16 +10,19 @@ of the engine on real history, written so that later work can be compared agains
 1. **The current-rules result is concentrated in a few tail trades and is not trustworthy as evidence of an edge.**
    The run reports a mean of 1.888 R over 5,328 trades, but the median trade is only 0.454 R, the best 1% of trades
    (the 53 largest) supply 4,845.4 of the 10,057.8 R total (48.2%), and the largest single trade is +642.1 R. Section 4
-   shows where the profit comes from: one class of trade, found after the results came in, accounts for more than all
-   of the reported profit (+10,647.8 R against a total of +10,057.8 R) and is a simulator artefact, filed as
-   [#197](https://github.com/gitchrisqueen/trading-app/issues/197). Without that class the rest of the trades lose
-   (-590.0 R over 4,018 trades).
+   shows where the profit comes from: one class of trade ("far" entries, defined after the results came in with a
+   threshold chosen by hand) sums to more than all of the reported profit (+10,647.8 R against a total of +10,057.8 R).
+   Those trades look like a simulator artefact, which is suspected and not confirmed; it is tracked in
+   [#197](https://github.com/gitchrisqueen/trading-app/issues/197). The rest of the trades sum to -590.0 R over 4,018
+   trades.
 2. **The legacy-rules result is small and also tail-driven.** 3,406 trades, mean 0.118 R, and -0.023 R once the best
-   1% (34 trades) is excluded. The mean is below the smallest edge this sample can tell from zero (0.144 R).
+   1% (34 trades) is excluded. The mean is below the smallest edge this sample can tell from zero (0.144 R). Its
+   positive total (+402.6 R) is the sum of +940.7 R from the 309 "far" entries and -538.1 R from the other 3,097
+   trades, so the same suspected artefact could account for all of it.
 3. **This is not the pre-registered go/no-go result.** Both runs used code at commit `2d2d187`. That is before
    [#184](https://github.com/gitchrisqueen/trading-app/pull/184) (a queued limit entry is not sent once price is
    inside its zone) and before [#193](https://github.com/gitchrisqueen/trading-app/issues/193) (one bracket per zone
-   pair, merged as `24e1f15`), and also before T20, T21, T23 and T24. Funding was NOT modelled in these runs: the run
+   pair, merged as `24e1f15` through PR #207), and also before T20, T21, T23 and T24. Funding was NOT modelled in these runs: the run
    command at `2d2d187` could not take the historical funding series, so funding is zero in every trade. The go/no-go
    result comes later, from the frozen run, and nothing here should be quoted as it.
 
@@ -30,15 +33,15 @@ must not be read as a result.
 
 | Item | Value |
 |---|---|
-| Code | Commit `2d2d187` = master `ddb6234` plus the three config files in `backtests/` (no engine, broker or metric change). Master moved on while the runs went; this report describes `2d2d187` only |
+| Code | Commit `2d2d187` = master `ddb6234` plus the three config files in `backtests/` (no engine, broker or metric change; the three files are in this PR). To rebuild it after a squash merge, check out `ddb6234` and add those three files. Master moved on while the runs went; this report describes `2d2d187` only |
 | Instrument, timeframes | BTC-PERPETUAL, `daily` preset (HTF `1D`, ITF 60 minutes, LTF 15 minutes) |
 | Data | Deribit public API, 1-minute candles, fetched 2026-12-03 with the repo's fetcher. 88 monthly files, 3,838,406 rows, 634 missing minutes. All 634 are in the first month file, the minutes of 2018-08-14 before the instrument's first candle (10:34 UTC); no later gap exists |
 | Data manifest sha256 | `6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1` |
 | Funding file | 57,755 hourly rows, sha256 `9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0`, fetched but NOT used (see section 7) |
 | Data range fetched | 2018-08-14 to `eval/holdout.json` boundary 2025-12-01 (end excluded). The fetch was asked for `--to 2025-12-01`; no read was made at or after the boundary |
-| Replay range | 2018-12-01 to 2025-12-01 (end excluded), 3,682,080 one-minute bars. The start is later than the first data day because the engine needs 93 days of warm-up history before its first bar |
+| Replay range | 2018-12-01 to 2025-12-01 (end excluded), 3,682,080 one-minute bars. The runs load history from 2018-08-29 08:00 UTC, so the 93-day warm-up would have allowed an earlier start (about 2018-11-16); 2018-12-01 is the month boundary that was chosen, and it is not forced by the warm-up |
 | Costs and fills | Broker defaults: `trade_through` fills with 2-tick penetration, 2 ticks of slippage, same-bar mode `pessimistic`, resting orders gap-fill at their limit, maker and taker fees at the broker defaults (0.015% and 0.035%), no funding. Risk 1% per trade (`riskPct` 0.01), leverage cap 3 (spec sizing). Starting equity 1 BTC |
-| Trade log and metrics | `npm run backtest:report`; baselines `npm run backtest:baselines` with 1,000 seeds, master seed 1 |
+| Trade log and metrics | `npm run backtest:report` (10,000 bootstrap draws, seed 1); baselines `npm run backtest:baselines` with 1,000 seeds, master seed 1. The config sha256 values below are the ledger's canonical config hashes, not the `sha256sum` of the files in `backtests/` |
 | Tuning | None. No setting was changed after seeing a result |
 
 ### Configurations
@@ -133,10 +136,18 @@ the risk at the planned stop. Funding is not modelled (section 7).
 
 The legacy interval is above zero by a small margin and its own measured expectancy (0.118 R) is smaller than the
 smallest edge the sample can detect (0.144 R): the data cannot tell it from zero with the power the plan asks for. The
-best 5% of its trades supply 288% of its total R, which means the other 95% lose. (The warning text in the legacy
-`baselines.json` quotes 0.134 R for the same smallest-edge figure where `report.md` says 0.144 R; this report uses the
-`report.md` figure. Either way the measured 0.118 R is below it.) The current-rules numbers are
-dominated by the defect in section 4.
+best 5% of its trades supply 288% of its total R, which means the other 95% lose. (Two figures for the smallest detectable
+edge appear in the legacy files: 0.144 R in the table of `report.md`, and 0.134 R in a warning line of `report.md` and
+in `baselines.json`. Both use the larger of the plain and the weekly-block-bootstrap standard error. The 0.144 R figure
+comes from the report command's 10,000 bootstrap draws. The 0.134 R figure comes from the baselines command, which
+recomputes the metrics with 100 draws (`src/backtest/baselines.js`). This report uses the 10,000-draw figure; the
+measured 0.118 R is below both. The per-run files are verbatim copies of the command outputs and were not edited.)
+The current-rules numbers are dominated by the trades discussed in section 4.
+
+A block is a calendar week (UTC, Monday to Sunday) in which at least one trade exited. The legacy run has 362 such
+weeks out of about 365 in the window and the current run 242, because many current-rules weeks had no exit
+(docs/backtest-metrics.md). The best-1% counts above round down (1% of 3,406 is 34.06 and of 5,328 is 53.28) and the
+best-5% counts round up (170.3 and 266.4 become 171 and 267), as the report command does.
 
 ### Results by calendar year (year of exit)
 
@@ -180,7 +191,7 @@ about 2e17 percent, which is not a real quantity (it compounds the artefact); th
 +2.6% in coin (+2,232.8% in USD at the end price). The legacy strategy row at a fixed 1% risk (+552.5% in coin) is
 computed from the R series with compounding and a drawdown on closed trades only, so it is an upper bound.
 
-## 4. The main finding: a class of trades that is not a result
+## 4. The main finding: a class of trades that is probably not a result
 
 After seeing the current-rules numbers (a mean of 1.9 R, a profit factor of 4.3 and a win rate of 58% would be
 remarkable for any rule set and are not believable here), the trade log was split to find out where the profit came
@@ -191,7 +202,8 @@ A trade is "far" when its entry fill is more than two planned risks away from th
 trades the entry order was placed while the market was already far through the planned entry, so it was marketable
 and filled at the open (the documented rule). The protective stop then lies on the profitable side of that fill, is
 triggered on the entry bar and is filled at the stop price plus slippage, a price the market did not trade at
-after the entry. A gap of thousands of dollars is booked as profit on a risk of 0.5 to 18 dollars.
+after the entry. A gap of thousands of dollars is booked as profit on a risk of 0.5 to 18 dollars. This is how the
+trade log reads; the mechanism has not been confirmed by a fix and a re-run (see the end of this section).
 
 | | n | Mean R | Total R | Win rate |
 |---|---|---|---|---|
@@ -205,8 +217,13 @@ after the entry. A gap of thousands of dollars is booked as profit on a risk of 
 
 Among all 5,328 current trades, 2,803 (52.6%) enter and exit in the same 1-minute bar; in the legacy run 1,184 of
 3,406 (34.8%) do. The largest single trades are +642 R, +622 R and +270 R, each a "stop" exit of a trade that
-lasted zero minutes (for example a long planned at 9,615 with a stop at 9,614.5, filled at 9,306 and stopped out at
-9,613.5, booked as +621.8 R). 109 current trades are above +20 R and 31 are below -5 R.
+lasted zero minutes. Two examples from the current-rules trade log: trade 949, a long planned at 9,615 with a stop at
+9,614.5 (risk 0.5), entered at 9,306 and stopped out at 9,613.5 in the same bar (2020-02-01 13:00 UTC), booked as
++621.8 R; and trade 3889, a short planned at 63,825.5 with a stop at 63,830.5 (risk 5), entered at 67,260.5 and stopped
+out at 63,831.5 in the same bar (2024-07-22 07:30 UTC), booked as +642.1 R. The R of a coin-margined contract is not
+the linear price move divided by the risk: for trade 949 the inverse-contract gross result is about 635 R (the linear
+move is 615 R), less 13.7 R of fees, which gives the booked 621.8 R. 109 current trades are above +20 R and 31 are
+below -5 R.
 
 Excluding the "far" entries, both runs lose: -0.147 R over 4,018 trades (current) and -0.174 R over 3,097 trades
 (legacy). Those figures are themselves not clean (the same-bar rule also acts inside the "other" group when the
@@ -272,20 +289,21 @@ It shows:
   settings, and finishes in about three hours per configuration.
 - At `2d2d187` the engine places a large number of orders (23,036 entry orders current, 11,650 legacy) and completes
   thousands of trades, with unprotected positions and wrong-side brackets occurring in the hundreds to thousands (section 5).
-- The simulated broker books same-bar stops at the stop price in a way that turns market gaps into large reported
-  profits, and this alone more than accounts for the current-rules profit (section 4).
+- A class of trades, "far" entries filled at a price far from the plan and stopped out in the same bar at the stop
+  price, sums to more than the whole current-rules profit (section 4). The cause is a suspected simulator artefact,
+  unconfirmed and tracked in #197; the "far" threshold was set by hand after the results were seen.
 - Speed falls several-fold over a full run (section 2).
 
 It does not show:
 
 - Any edge, in either configuration. The legacy figure (0.118 R, interval 0.017 to 0.218, n = 3,406) is smaller than the
   smallest edge the sample can detect, is carried by its best 5% of trades, and is itself 940.7 R of "far" entries
-  against -538.1 R for the rest. The current figure is an artefact.
+  against -538.1 R for the rest. The current figure is dominated by the same suspected artefact.
 - How the aligned strategy (all of T18 to T24) behaves: T20, T21, T23 and T24 have not landed.
 - Anything about costs of funding, live slippage, or market impact.
 
 The numbers in this report are the baseline to compare later work against. A comparison made before #197 is fixed
-inherits the artefact: after the fix this baseline should be re-run, as a new trial, on the same data. A re-run
+inherits the suspected artefact: after the fix this baseline should be re-run, as a new trial, on the same data. A re-run
 should also pick up #184, #193 and funding (the run is not the pre-registered go/no-go result, see "Read this first").
 
 ## 9. Files
@@ -294,4 +312,25 @@ Small summaries per run are in `docs/reports/2026-12-03-first-baseline/<run>/`: 
 section), `baselines.json` and `manifest.json` (the speed-check folder has `report.md` and `manifest.json`). The
 configs are in `backtests/`. The trial ledger file is `eval/trials/t16-baseline-report.jsonl`. To reproduce: fetch the
 data as in `docs/data.md` to the same end date, check the manifest hash above, then
-`npm run backtest -- --config backtests/<config>.json --writer <name>` on commit `2d2d187`.
+the steps below on commit `2d2d187` (or `ddb6234` plus the three config files, see section 1).
+
+1. Fetch the candles, to the same end date (`--to` is exclusive; the funding file is fetched too and is not used by
+   these runs):
+   `npm run fetch:deribit -- --instrument BTC-PERPETUAL --to 2025-12-01`
+2. Check the data. The `manifest.json` in each committed run folder lists the sha256 of every monthly file under
+   `data.files` and the manifest hash. If the manifest hash above does not match, compare the per-file hashes: a
+   differing file means a different dataset, and results from it must not be compared with this report. The data was
+   fetched from Deribit's public API on 2026-12-03; the venue can revise history.
+3. Run each configuration (about 3.1 hours each for the full period, 153 seconds for the speed check):
+   `npm run backtest -- --config backtests/zones-current.json --run-id t16-zones-current-r2 --writer t16-baseline-report`
+   `npm run backtest -- --config backtests/zones-legacy.json --run-id t16-zones-legacy-r2 --writer t16-baseline-report`
+   `npm run backtest -- --config backtests/speed-check-2019.json --run-id t16-speed-2019 --writer t16-baseline-report`
+4. Write the report and the baselines into each full run folder:
+   `npm run backtest:report -- runs/<run id> --seed 1 --reps 10000`
+   `npm run backtest:baselines -- runs/<run id> --seeds 1000 --seed 1`
+
+The figures in section 2 (decay of speed) were taken by sampling the progress lines that the run command prints, and
+the counts in section 5 by counting alert lines in the same console output. That output was not kept in the repository,
+so those figures cannot be re-derived from the committed files; a re-run can reproduce them by saving the console
+output of step 3. Running two configurations at the same time on one machine, as was done here, makes each slower.
+A re-run after #197 is fixed needs an owner; that is not named here.
