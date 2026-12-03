@@ -192,6 +192,13 @@ describe('a tsmom run through the command', () => {
         expect(report).not.toMatch(/places no stop/);
     });
 
+    test('a ledger file that is not a JSON array is refused with the file named', async () => {
+        const cfg = normaliseConfig(tsmomConfig());
+        const {dir: runDir} = await runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: 'broken-ledger'});
+        fs.writeFileSync(path.join(runDir, 'ledger.json'), '{"not": "an array"}\n');
+        expect(() => generateReport(runDir)).toThrow(/Cannot read the ledger \(ledger.json\): expected a JSON array/);
+    });
+
     test('without the bars the risk section says why it is empty', async () => {
         const cfg = normaliseConfig(tsmomConfig());
         const {dir: runDir} = await runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: 'no-bars'});

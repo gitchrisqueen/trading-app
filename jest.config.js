@@ -269,6 +269,12 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        "**/src/backtest/jsonarray.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/fundinghistory.js": {
             "statements": 99,
             "branches": 99,

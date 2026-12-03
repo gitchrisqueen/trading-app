@@ -205,6 +205,13 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
 - **Funding is not modelled by default.** Without `fundingHistory` (or a constant `fundingRate8h`) a run reports
   `funding_modelled: false` in its account summary. Deribit funding is usually positive, so a run without it flatters
   long positions (`docs/backtest-simbroker.md`).
+- **Large ledgers.** The broker books a funding row on every 1-minute bar a position is held. The tsmom benchmark
+  over 2019-05-01 to 2025-12-01 with `fundingHistory` wrote a 671 MB `ledger.json` of about 2.9 million funding rows
+  (measured on 2026-12-03, not reproduced by CI), longer than the longest string V8 can build. The command, the run
+  loop and the report therefore write, hash and read the ledger one element at a time
+  (`src/backtest/jsonarray.js`), giving exactly the bytes and hash `JSON.stringify` would. Give Node more heap for
+  such a run (`node --max-old-space-size=12000 scripts/backtest/run.js ...`). The baselines command
+  ([backtest-baselines.md](backtest-baselines.md)) still reads the ledger as one string.
 - **Fill timing at the bar open.** Fills in (a) are delivered while the engine's price is still the previous close.
   Live, the engine sees the fill a few milliseconds after it happens, at about the fill price.
 - **No forming-bar updates.** Live, bar callbacks fire on every update of the forming bar; the replay fires once per
