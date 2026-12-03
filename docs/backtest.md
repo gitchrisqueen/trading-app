@@ -43,6 +43,7 @@ Backtest only: nothing here talks to an exchange or places a real order. The tra
    | `timeframes` | `daily` | `daily` (HTF `1D`, ITF 60, LTF 15), `hourly` (60 / 15 / 5), or `{"HTF", "ITF", "LTF"}` with HTF > ITF > LTF |
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
+   | `zoneDetection` | `spec` | `spec` or `legacy`, the pre-T19 zone detection, for A/B comparison. Written to the normalised config only when set, so a config without it keeps its hash. A live start refuses `legacy` |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -74,7 +75,8 @@ of any hash.
 
 ## Event order
 
-The engine is built with `new TradingLogic(connector, false, {clock: connector.clock})`, its timeframe roles are
+The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true, params})`
+(`params` holds `zoneDetection` when the config sets it), its timeframe roles are
 set, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered
 and the engine drained. Then, for each 1-minute bar t in `[from, to)`:
 

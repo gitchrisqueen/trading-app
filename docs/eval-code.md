@@ -75,18 +75,18 @@ Every non-zero line of the summary other than "expected failing" and "passing" n
 
 ## Current counts
 
-Measured on 2026-12-03 from `npm run eval:code` on the branch that added the eval, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table).
+Measured on 2026-12-03 from `npm run eval:code` on the T19 branch (issue #64), not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). The eval was added with 151 rules and 153 fixtures; T19 implemented 20 rules, retagged 2 to T23 and added 6 rules with one fixture each.
 
 | | Count |
 |---|---|
-| Rules in the registry | 151 |
-| Fixtures | 153 |
-| Passing (implemented) | 70 |
-| Expected failing | 81 |
+| Rules in the registry | 157 |
+| Fixtures | 159 |
+| Passing (implemented) | 96 |
+| Expected failing | 61 |
 | Unexpected pass or fail | 0 |
 | Decision-matrix cells covered | 18 of 18 (16 of 18 pass today; the two that fail, High / Supply / Uptrend and Low / Demand / Downtrend, use the ITF zone in the engine instead of the LTF zone) |
 
-Expected failures by the plan task that fixes them: T18 sizing and raw reward-to-risk (9), T19 zone shape, lines, the stop and the 3R filter that depend on the wick distal line (22), T20 freshness (6: demand and supply), T21 odds enhancers and minimum score (14), T22 curve, trend and matrix (15), T23 exit plans, trail, entry modes and missed entries (15). The odds-enhancer and freshness fixtures exist for both the demand (buy) and the supply (sell) side; the supply fixtures are the demand fixtures mirrored about 200, as the rulebook says for freshness (image29) and the profit zone (image17). Strength (image24) and time (image31) are mirrored by inference: their scoring does not depend on the side of the trade.
+Expected failures by the plan task that fixes them: T18 sizing and raw reward-to-risk (9), T20 freshness (6: demand and supply), T21 odds enhancers and minimum score (14), T22 curve, trend and matrix (15), T23 exit plans, trail, entry modes, missed entries and the stop buffer (17). T19 has none left: its two stop-buffer rules (`trade.stop.buffer_beyond_distal.*`) moved to T23, which owns the stop buffer. The odds-enhancer and freshness fixtures exist for both the demand (buy) and the supply (sell) side; the supply fixtures are the demand fixtures mirrored about 200, as the rulebook says for freshness (image29) and the profit zone (image17). Strength (image24) and time (image31) are mirrored by inference: their scoring does not depend on the side of the trade.
 
 ## Not covered
 
@@ -94,7 +94,7 @@ These spec rules have no fixture yet, with the reason:
 
 - Zone entry (spec section 10, item 23): the spec marks it not implemented, because the source gives no trigger price.
 - Key Conditions, Asset-Class Specific and All Asset Classes enhancers (item 27): not defined in the source.
-- ATR smoothing: the spec says ATR(14) and does not say simple or Wilder. The fixtures keep every ATR comparison clear of its threshold under either method (see the comments in `enhancers.js`), so the stop-buffer ATR term and the exact 1.5 x ATR and 1.0 x ATR boundaries are not tested.
+- ATR smoothing: the spec says ATR(14) and did not say simple or Wilder. Since T19 the spec chooses simple (section 12 item 31, a research default) and `atr.js` tests the helper, but the enhancer and trade fixtures still keep every ATR comparison clear of its threshold under either method (see the comments in `enhancers.js`), so the stop-buffer ATR term and the exact 1.5 x ATR and 1.0 x ATR boundaries are not tested.
 - Timeframe presets (item 24, task T25), the "last closed LTF bar close is current price" rule (item 6), and the order a stop is placed after a fill (item 30, covered by the bracket tests): not part of the zone, curve, trend and trade logic these fixtures drive.
 - "Without cutting through candles" (image25, image8), the look-back that finds the zone: the spec gives no stop rule for the search. The nearest-fresh curve fixtures touch it; no rule tests it alone.
 - The leg-in as "a series of exciting candles" (image26): the spec sets the minimum at one candle (`min_legin_candles = 1`), which `zone.legin.required` covers. A fixture for a longer leg-in would only test a parameter that has no source.
