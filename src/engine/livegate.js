@@ -7,6 +7,9 @@
 // LIVE_TRADING_HOST holding that host. Checked at start-up (src/app.js refuses to start and exits non-zero) and
 // again by the Deribit connector before every order it sends. Nothing in this repository sets either variable.
 
+const fs = require('fs');
+const path = require('path');
+
 /** Deribit's test network. Orders to it need no setting. */
 const TESTNET_HOSTS = Object.freeze(['test.deribit.com']);
 /** The value ALLOW_LIVE_TRADING must hold, exactly. */
@@ -89,24 +92,50 @@ function assertLiveGate(apiUrl, env = process.env) {
  * @param {function(string): void} [o.assertStatePath] - throws when the path is not allowed
  * @returns {{refusal: (string|null), gate: Object}} refusal: why the run may not start, or null
  */
-function startupRefusal({apiUrl, riskStateFile, env = process.env, assertStatePath}) {
+function startupRefusal({apiUrl, riskStateFile, killSwitchFile, env = process.env, assertStatePath,
+    checkWritableDir = defaultCheckWritableDir}) {
     const gate = checkLiveGate(apiUrl, env);
     if (!gate.allowed) {
         return {refusal: gate.message, gate: gate};
     }
     if (!riskStateFile) {
-        return {refusal: 'RISK_STATE_FILE is not set: a live run needs a risk state file outside the repository,' +
-            ' so a restart cannot reset a halt or a limit (docs/risk-limits.md).', gate: gate};
+        return {refusal: 'RISK_STATE_FILE is not set: every Deribit start, the test network included, needs a risk' +
+            ' state file outside the repository, so a restart cannot reset a halt or a limit (docs/risk-limits.md).',
+        gate: gate};
     }
     try {
         if (assertStatePath) {
             assertStatePath(riskStateFile);
         }
+        checkWritableDir(path.dirname(riskStateFile));
     } catch (e) {
         return {refusal: `RISK_STATE_FILE: ${e.message}`, gate: gate};
+    }
+    if (killSwitchFile && !path.isAbsolute(killSwitchFile)) {
+        return {refusal: `TRADING_KILL_SWITCH_FILE must be an absolute path; got ${JSON.stringify(killSwitchFile)}`,
+            gate: gate};
     }
     return {refusal: null, gate: gate};
 }
 
-module.exports = {checkLiveGate, assertLiveGate, startupRefusal, normalizeHost, TESTNET_HOSTS, ALLOW_VALUE,
-    ALLOW_VAR, HOST_VAR};
+/** Throws unless `dir` is a directory this process can write. */
+function defaultCheckWritableDir(dir) {
+    if (!fs.statSync(dir).isDirectory()) {
+        throw new Error(`${dir} is not a directory`);
+    }
+    fs.accessSync(dir, fs.constants.W_OK);
+}
+
+/**
+ * The start-up line that says whether the kill-switch file is armed, so an operator never finds out at the moment
+ * they need it.
+ * @param {string} [killSwitchFile]
+ * @returns {string}
+ */
+function killSwitchStatus(killSwitchFile) {
+    return killSwitchFile ? `Kill switch file: ${killSwitchFile} (create it to halt the running bot)` :
+        'Kill switch file NOT SET (TRADING_KILL_SWITCH_FILE): a running bot cannot be halted by a file';
+}
+
+module.exports = {checkLiveGate, assertLiveGate, startupRefusal, killSwitchStatus, normalizeHost, TESTNET_HOSTS,
+    ALLOW_VALUE, ALLOW_VAR, HOST_VAR};

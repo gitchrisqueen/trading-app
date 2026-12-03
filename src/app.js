@@ -27,13 +27,15 @@ function startDeribitLogic(app) {
         // Live gate and risk state file (T24, docs/risk-limits.md): checked before any connection. The message
         // names the host only, never a key or secret. A refusal exits non-zero.
         const startup = liveGate.startupRefusal({apiUrl: deribit_api_url, riskStateFile: risk_state_file,
-            assertStatePath: riskLimits.assertStatePath});
+            killSwitchFile: kill_switch_file, assertStatePath: riskLimits.assertStatePath});
         console.error(`[App.js] ${startup.gate.message}`);
         if (startup.refusal) {
             console.error(`[App.js] Cannot start trading: ${startup.refusal}`);
             process.exit(1);
             return;
         }
+        console.error(`[App.js] Risk state file: ${risk_state_file}`);
+        console.error(`[App.js] ${liveGate.killSwitchStatus(kill_switch_file)}`);
         utils.log('App.js', 'Connecting to API', false, '#800080', 23);
         let dbvws = new DBV2WS({
             key: deribit_api_key,

@@ -217,6 +217,7 @@ const DEFAULT_PARAMS = Object.freeze({
     maxFailedCloses: 5, // close or cancel attempts failing in a row: halt
     closeRetryBaseMs: 1000, // backoff after a failed close or cancel, doubling per failure
     closeRetryMaxMs: 60000,
+    maxEquityAgeMs: 60000, // an exchange equity older than this is unknown: entries are refused
     flattenOnHalt: false // also close open positions at market on a halt
 });
 

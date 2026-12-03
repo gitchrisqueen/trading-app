@@ -13,11 +13,20 @@ Every default below is a **research default, untested**. None has been tuned on 
 
 ## The limits
 
-Equity, for every limit here, is the account total in the order instrument's settlement currency (BTC for
-`BTC-PERPETUAL`), realised plus unrealised P&L, as the connector reports it (`TradingLogic.getRiskEquity`). This is
-not the sizing balance, which leaves the open position's unrealised P&L out (`docs/architecture.md`, Sizing). The
-limits read it before every event, on every poll of the open orders and before every entry. An equity that is
-unknown (not logged in, zero, not a number) refuses every entry until a known one arrives.
+Equity, for every limit here, is the account equity in the order instrument's settlement currency (BTC for
+`BTC-PERPETUAL`), realised plus unrealised P&L (`TradingLogic.getRiskEquity`). On Deribit it is the `equity` field of
+the account summary and the `user.portfolio.btc` channel alone, which Deribit defines as the cash balance plus futures
+session UPL and RPL plus the options mark value (`private/get_account_summary` in Deribit's API reference), so it
+already holds the open P&L. It is not the connector's `getAccountTotalBTC`, which adds `total_pl` to that and so
+counts the open P&L twice; the sizing still reads that figure, which this task does not change. Nor is it the sizing
+balance, which leaves the open position's unrealised P&L out (`docs/architecture.md`, Sizing). On the backtest
+connectors it is the simulated account total.
+
+The limits read it before every event, on every poll of the open orders and before every entry. An equity that is
+unknown (not logged in, zero, not a number) refuses every entry until a known one arrives. So does a stale one: the
+exchange equity carries the time it was received, and one older than `maxEquityAgeMs` (default 60 s) counts as
+unknown. Before weighing queued entries and on every poll the engine asks the exchange for the account summary once
+the equity is older than half that age, because the portfolio channel may only push on a change.
 
 | Limit | Parameter | Default | Response | Why this default |
 |---|---|---|---|---|
@@ -32,6 +41,8 @@ unknown (not logged in, zero, not a number) refuses every entry until a known on
 | Failed closes or cancels | `maxFailedCloses` | 5 in a row | halt | five failures in a row is an exchange or connection problem, not a single rejected request |
 | Retry backoff | `closeRetryBaseMs`, `closeRetryMaxMs` | 1 s, 60 s | | the first retry is on the next poll, then 1 s, doubling, at most 60 s apart |
 | Flatten on halt | `flattenOnHalt` | false | | see "Halt" below |
+| Equity age | `maxEquityAgeMs` | 60 s | that entry is refused | a balance a minute old may already be past a limit in a fast market; the account summary is re-read after 30 s |
+| Clock skew | | more than 1 day | halt | a saved trading day more than a day ahead of the clock means the clock jumped or is wrong, so the daily baseline cannot be trusted |
 
 How each is measured:
 
@@ -101,17 +112,55 @@ warning per distinct reason, not one per bar.
 A halt, the high-water mark, the trading day and its start equity, the daily pause and the loss streak are saved to
 a small JSON file, so a restart cannot reset a limit. Its path comes from the `RISK_STATE_FILE` environment variable
 (`config.js`). It must be an absolute path outside the repository, so it is never committed and a fresh checkout
-cannot reset it. A live start-up without it refuses to start. Writes go to `<file>.tmp` and are renamed into place,
-mode 0600. A file that exists but cannot be read or parsed halts the engine and is left untouched for the operator
-to inspect. A write that fails halts the engine in memory and says so on every failure: that halt is not on disk, so
-fix the file before restarting. Backtests and tests keep the state in memory.
+cannot reset it. **Every Deribit start needs it, the test network included**: without it, or when its directory is
+missing or not writable, `src/app.js` refuses to start and exits with code 1 before connecting. The engine itself
+also refuses to be built without a state file on any exchange connector that is not on the test network.
+
+Writes go to `<file>.tmp` and are renamed into place, mode 0600; keep the directory owner-only (mode 0700). A file
+that exists but cannot be read or parsed halts the engine and is left untouched for the operator to inspect. A write
+that fails halts the engine in memory and says so on every failure: that halt is not on disk, so fix the file before
+restarting. Before each write the engine re-reads the file, and a halt found there is adopted, never overwritten.
+One engine per file: the engine takes `<file>.lock` (holding its process id) and a second engine on the same file
+refuses to start while the first runs; a lock left by a process that no longer runs is taken over. Backtests and
+tests keep the state in memory.
+
+**Keep it on persistent storage.** Deleting the file, pointing `RISK_STATE_FILE` somewhere new, or keeping it on a
+container's writable layer (lost when the container is recreated) starts the engine with no halt, no high-water mark,
+no daily baseline and no loss streak: start-up cannot tell a first run from a lost file. In a container, put the file
+on a mounted host directory or a named volume. None is set up for it here: the Dockerfile declares no volume, and
+the only mount in the compose files (`docker-compose.dev.yml`) is the app source, which is inside the repository.
+Handler-error counts, failed-close counts and retry backoff are kept in memory only and start again on a restart.
+
+## Running it
+
+What `src/app.js` reads for a Deribit start (`LOGIC_TYPE=deribit`, `npm run startlocal` or `npm start`), on the test
+network:
+
+```bash
+DERIBIT_API_URL=test.deribit.com
+DERIBIT_API_KEY=...            # testnet key, kept out of the repository
+DERIBIT_API_SECRET=...
+RISK_STATE_FILE=/var/lib/trading-app/risk-state.json     # required; absolute; outside the repository
+TRADING_KILL_SWITCH_FILE=/var/lib/trading-app/KILL       # optional; absolute; create the file to halt
+```
+
+At start-up it prints the gate's decision, the risk state file and whether the kill-switch file is armed (`Kill switch
+file NOT SET ...` when it is not). Live (real-money) trading also needs `ALLOW_LIVE_TRADING` and `LIVE_TRADING_HOST`,
+described under "The live-trading gate"; no example is given for them on purpose.
+
+**Rolling back.** Reverting this change removes every limit, the kill switch and the gate: a build without it ignores
+the state file and trades on the test network or any other host it is given. Leave the bot stopped while a revert is
+in place.
 
 ## The kill switch
 
 Checked before every event and before every entry. Set means halt.
 
-- **File (works while running).** Set `TRADING_KILL_SWITCH_FILE` to an absolute path when starting the bot. To
-  trip it, create that file (any content). The next event halts the engine.
+- **File (works while running).** Set `TRADING_KILL_SWITCH_FILE` to an absolute path when starting the bot (a
+  relative path refuses the start). To trip it, create that file (any content). The next event halts the engine.
+  It works only if it was set when the bot started: the start-up line says `Kill switch file: <path>` when it is
+  armed and `Kill switch file NOT SET` when it is not. Keep its directory readable by the bot: a directory the bot
+  cannot read makes the file look absent.
 - **Environment variable (works at start-up).** `TRADING_KILL_SWITCH` set to anything other than empty, `0`,
   `false` or `no` halts the engine at its first event. A running process cannot see a change to its environment,
   so use the file to stop a running bot.
@@ -121,7 +170,8 @@ caused (below). Clearing the halt while the switch is still set halts again at t
 
 ## Clearing a halt
 
-Stop the bot first, then:
+Stop the bot first (the script refuses to clear while a running engine holds the state file's
+lock), then:
 
 ```bash
 node scripts/risk/clear-halt.js --state /abs/path/risk-state.json
@@ -136,8 +186,9 @@ path inside the repository, a state that is not halted) is refused with exit cod
 
 ## The live-trading gate
 
-`src/engine/livegate.js`. Orders may go to Deribit's test network (`test.deribit.com`) with no setting. Any other host
-needs two settings, both exact, both checked at start-up and again by the Deribit connector before every order:
+`src/engine/livegate.js`. Orders may go to Deribit's test network (`test.deribit.com`) with no gate setting (the
+risk state file is still required, see above). Any other host needs two settings, both exact, both checked at start-up
+and again by the Deribit connector before every order:
 
 1. `ALLOW_LIVE_TRADING` holding the exact value `yes-i-understand`.
 2. `LIVE_TRADING_HOST` holding the exact host the bot connects to (the host of `DERIBIT_API_URL`).
@@ -162,8 +213,9 @@ settings name it.
   connector bug, a deposit or withdrawal, funds moved by hand) moves the daily start, the high-water mark and every
   percentage. A deposit raises the mark; a withdrawal looks like a loss and can trip the drawdown halt.
 - **Clock changes.** The trading day only moves forward, so a clock set back cannot reset the day's loss or lift the
-  daily pause. A clock set forward by a day or more starts a new day early and can end a pause early. Retry backoff
-  is never blocked by a clock set back.
+  daily pause. A clock set forward by a day or more starts a new day early and can end a pause early; once the clock
+  is corrected, the saved trading day is more than a day ahead of it and the engine halts (`clock-skew`). Retry
+  backoff is never blocked by a clock set back.
 - **Positions or orders made outside the bot.** The open-position and open-risk counts see one instrument; anything
   on another instrument or account is invisible to them.
 - **The research defaults themselves.** None has been tested on data.

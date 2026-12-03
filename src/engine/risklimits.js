@@ -49,6 +49,7 @@ const RISK_PARAM_RULES = Object.freeze({
     maxFailedCloses: {min: 1, max: 100, integer: true},
     closeRetryBaseMs: {min: 0, max: 10 * MINUTE_MS},
     closeRetryMaxMs: {min: 0, max: HOUR_MS},
+    maxEquityAgeMs: {min: 1000, max: HOUR_MS},
     flattenOnHalt: {boolean: true}
 });
 
@@ -163,9 +164,49 @@ function assertStatePath(file, repoRoot = REPO_ROOT) {
 function fileStore(file, io = {}) {
     const fsys = io.fs || fs;
     const resolved = assertStatePath(file, io.repoRoot);
+    const lockPath = `${resolved}.lock`;
+    let locked = false;
+    if (io.lock) {
+        // One engine per state file: a second one would overwrite the first one's halt. The lock file holds the pid;
+        // a lock left by a process that no longer runs is taken over.
+        const pid = io.pid || process.pid;
+        const alive = io.isAlive || ((p) => {
+            try {
+                process.kill(p, 0);
+                return true;
+            } catch (e) {
+                return e.code === 'EPERM';
+            }
+        });
+        try {
+            fsys.writeFileSync(lockPath, String(pid), {flag: 'wx', mode: 0o600});
+        } catch (e) {
+            if (e.code !== 'EEXIST') {
+                throw e;
+            }
+            const holder = parseInt(String(fsys.readFileSync(lockPath, 'utf8')).trim(), 10);
+            if (Number.isInteger(holder) && holder > 0 && alive(holder)) {
+                throw new Error(`the risk state file ${resolved} is in use by process ${holder}` +
+                    ` (lock ${lockPath}); run one engine per state file`);
+            }
+            fsys.writeFileSync(lockPath, String(pid), {mode: 0o600});
+        }
+        locked = true;
+    }
     return {
         kind: 'file',
         path: resolved,
+        /** Remove the lock (a clean stop). */
+        release: () => {
+            if (locked) {
+                locked = false;
+                try {
+                    fsys.unlinkSync(lockPath);
+                } catch (e) {
+                    // already gone
+                }
+            }
+        },
         load: () => {
             if (!fsys.existsSync(resolved)) {
                 return null;
@@ -265,6 +306,16 @@ class RiskLimits {
             return;
         }
         try {
+            // A halt already on disk (another writer, or an earlier run's) is never overwritten by a state without
+            // one: it is adopted. An unreadable file here counts as a failed write (below).
+            const disk = this.store.load();
+            if (disk && disk.halt && !this.state.halt) {
+                const adopted = validateState(disk).halt;
+                this.state.halt = adopted;
+                this._alert(adopted.limit, adopted.measured, adopted.threshold,
+                    'halt found in the state file and adopted (refusing every entry until an operator clears it)',
+                    adopted.reason);
+            }
             this.store.save(this.state);
         } catch (e) {
             // A limit or halt that cannot be written could be lost on a restart: halt in memory and say so, every
@@ -356,6 +407,12 @@ class RiskLimits {
         const s = this.state;
         let changed = false;
         const day = tradingDayStart(now, p.dayStartHourUtc);
+        if (s.dayStart !== null && s.dayStart - day > DAY_MS) {
+            // The saved trading day is more than a day ahead of the clock: the clock jumped forward once (and the
+            // day's baseline was taken then) or is now wrong. Either way the daily limit cannot be trusted
+            this.halt('clock-skew', new Date(now).toISOString(), `trading day ${new Date(s.dayStart).toISOString()}`,
+                'the saved trading day is more than one day ahead of the clock');
+        }
         // A new trading day starts only when the clock passes the next boundary. A clock that moves back never
         // starts a new day, so it cannot reset the day's loss or lift the day's pause.
         if (s.dayStart === null || day > s.dayStart) {

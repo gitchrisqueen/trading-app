@@ -89,8 +89,16 @@ class TradingLogic {
         // The state (halt, high-water mark, the day's start equity) lives in options.riskStore, else a file at
         // options.riskStateFile (outside the repository), else in memory (backtests and tests).
         assertRiskParams(this.params);
+        let persisted = !!(options && (options.riskStore || options.riskStateFile));
+        if (!this.isBacktest && !persisted && dataConnector && typeof dataConnector.getLiveGate === 'function' &&
+            dataConnector.getLiveGate().testnet !== true) {
+            // An exchange connector that is not on the test network: limits kept in memory would reset on a restart
+            throw new Error('TradingLogic: a connector that is not on the test network needs riskStateFile' +
+                ' (or riskStore), so a restart cannot reset a halt or a limit');
+        }
         let riskStore = (options && options.riskStore) ||
-            (options && options.riskStateFile ? riskLimits.fileStore(options.riskStateFile) : riskLimits.memoryStore());
+            (options && options.riskStateFile ? riskLimits.fileStore(options.riskStateFile, {lock: true}) :
+                riskLimits.memoryStore());
         this.riskLimits = new riskLimits.RiskLimits({
             clock: clock, params: this.params, store: riskStore, onAlert: (options && options.onAlert) || null,
             killSwitch: (options && options.killSwitch) || riskLimits.killSwitchCheck({
@@ -1724,6 +1732,26 @@ class TradingLogic {
         if (!this._DataConnector.isLoggedIn()) {
             return NaN;
         }
+        if (typeof this._DataConnector.getEquitySnapshot === 'function') {
+            // A connector that says what its equity is and when it last heard it (the exchange connector): an
+            // equity older than maxEquityAgeMs is unknown, so every entry is refused until a fresh one arrives
+            let snap = this._DataConnector.getEquitySnapshot();
+            let age = snap && Number.isFinite(snap.time) ? this.clock.now() - snap.time : Infinity;
+            if (!snap || !(age <= this.params.maxEquityAgeMs) || age < -this.params.maxEquityAgeMs) {
+                return NaN;
+            }
+            let snapSpec = null;
+            try {
+                snapSpec = this.getSizingSpec();
+            } catch (e) {
+                return NaN;
+            }
+            if (snapSpec && snapSpec.settlementCurrency !== snap.currency) {
+                // The equity is in another currency than the instrument settles in
+                return NaN;
+            }
+            return Number.isFinite(snap.equity) ? snap.equity : NaN;
+        }
         let spec = null;
         try {
             spec = this.getSizingSpec();
@@ -1824,6 +1852,10 @@ class TradingLogic {
 
     observeRiskEquity() {
         return this.tradeManager.observeRiskEquity();
+    }
+
+    refreshRiskEquity() {
+        return this.tradeManager.refreshRiskEquity();
     }
 
     openPositionCount() {

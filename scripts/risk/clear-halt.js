@@ -73,7 +73,14 @@ function main(argv, io = {}) {
         }
         const cleared = riskLimits.clearHalt(valid, {by: args.by, now: now(),
             resetHighWater: args.resetHighWater});
-        store.save(cleared);
+        // Refuses while a running engine holds the state file's lock: stop the bot first
+        const locked = riskLimits.fileStore(args.state, {fs: fsys, repoRoot: io.repoRoot, lock: true,
+            isAlive: io.isAlive});
+        try {
+            locked.save(cleared);
+        } finally {
+            locked.release();
+        }
         print(`Halt by ${valid.halt.limit} cleared by ${cleared.clearedBy}` +
             (args.resetHighWater ? '; high-water mark reset to the next equity reading' : '') + '.');
         return 0;

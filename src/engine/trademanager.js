@@ -112,6 +112,22 @@ class TradeManager {
     }
 
     /**
+     * Risk limits (T24): ask the broker for a fresh account summary when its equity is older than half of
+     * `maxEquityAgeMs` (only brokers that offer `refreshAccountIfOlderThan`, the exchange connector). Never throws.
+     * @returns {Promise<void>}
+     */
+    async refreshRiskEquity() {
+        if (typeof this.broker.refreshAccountIfOlderThan !== 'function') {
+            return;
+        }
+        try {
+            await this.broker.refreshAccountIfOlderThan(this.params.maxEquityAgeMs / 2);
+        } catch (e) {
+            this.log(`Risk limits: account refresh failed`, e);
+        }
+    }
+
+    /**
      * Risk limits (T24): open positions for the limit: 1 when a bracket is active or the position is not flat
      * (an unknown position counts as open), else 0. The engine holds one bracket per instrument.
      * @returns {number}
@@ -308,6 +324,10 @@ class TradeManager {
         //TODO: Make these pull from a database
 
         this.log(`Queued Bracket Orders: ${this.ordersQueue.size}`);
+        if (this.ordersQueue.size > 0) {
+            // Risk limits (T24): a fresh equity before any entry is weighed
+            await this.refreshRiskEquity();
+        }
 
         for (let [uid, bracketOrder] of this.ordersQueue) {
             if (this.refuseRepeat(uid)) {
@@ -1224,6 +1244,7 @@ class TradeManager {
         }
 
         // Risk limits (T24): a pause or halt empties the queue and cancels resting entries before anything else
+        await this.refreshRiskEquity();
         this.observeRiskEquity();
         await this.enforceRiskLimits()
             .catch((error) => {

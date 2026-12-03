@@ -147,10 +147,30 @@ describe('daily loss limit (pause)', () => {
         const {r, clock} = limits();
         r.observeEquity(100);
         r.observeEquity(96);
-        clock.t -= 2 * DAY;
+        clock.t -= HOUR;
         r.observeEquity(96);
         expect(r.getState().dayStartEquity).toBe(100);
         expect(r.entryRefusal(OPEN)).toMatch(/daily loss/);
+        expect(r.isHalted()).toBe(false);
+    });
+
+    test('a saved trading day over a day ahead of the clock halts (clock-skew); one day back does not', () => {
+        const {r, clock} = limits();
+        r.observeEquity(100);
+        clock.t -= DAY;
+        r.observeEquity(100);
+        expect(r.isHalted()).toBe(false);
+        clock.t -= DAY;
+        r.observeEquity(100);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+        expect(r.getState().dayStartEquity).toBe(100);
+    });
+
+    test('a far-future trading day in the state file (a forward jump, then corrected) halts', () => {
+        const state = Object.assign(rl.freshState(), {dayStart: T + 10 * DAY, dayStartEquity: 50, highWater: 100});
+        const {r} = limits({}, {store: rl.memoryStore(state)});
+        r.observeEquity(100);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
     });
 
     test('one stderr line with the limit, the measured value, the threshold and the action, debug off', () => {
@@ -550,14 +570,48 @@ describe('the live gate', () => {
 
     test('start-up refuses a closed gate, a missing risk state file, and one inside the repository', () => {
         const assertStatePath = rl.assertStatePath;
-        expect(liveGate.startupRefusal({apiUrl: 'www.deribit.com', riskStateFile: '/var/x.json', env: {},
+        const ok = path.join(tmpDir(), 'x.json');
+        expect(liveGate.startupRefusal({apiUrl: 'www.deribit.com', riskStateFile: ok, env: {},
             assertStatePath}).refusal).toMatch(/not Deribit's test network/);
         expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', env: {}, assertStatePath}).refusal)
-            .toMatch(/RISK_STATE_FILE is not set/);
+            .toMatch(/RISK_STATE_FILE is not set: every Deribit start, the test network included/);
         expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: path.join(rl.REPO_ROOT, 'r.json'),
             env: {}, assertStatePath}).refusal).toMatch(/inside the repository/);
-        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: '/var/x.json', env: {},
+        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: ok, env: {},
             assertStatePath}).refusal).toBeNull();
+    });
+
+    test('start-up refuses a state directory that is missing or not writable, before connecting', () => {
+        const dir = tmpDir();
+        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: path.join(dir, 'no', 'x.json'),
+            env: {}}).refusal).toMatch(/RISK_STATE_FILE: ENOENT/);
+        const file = path.join(dir, 'plain');
+        fs.writeFileSync(file, '');
+        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: path.join(file, 'x.json'),
+            env: {}}).refusal).toMatch(/is not a directory/);
+        const deny = () => { throw new Error('EACCES: permission denied'); };
+        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: path.join(dir, 'x.json'),
+            env: {}, checkWritableDir: deny}).refusal).toMatch(/EACCES/);
+    });
+
+    test('start-up refuses a kill-switch path that is not absolute, and says whether the switch is armed', () => {
+        const ok = path.join(tmpDir(), 'x.json');
+        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: ok, killSwitchFile: 'KILL',
+            env: {}}).refusal).toMatch(/TRADING_KILL_SWITCH_FILE must be an absolute path/);
+        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: ok, killSwitchFile: '/run/KILL',
+            env: {}}).refusal).toBeNull();
+        expect(liveGate.killSwitchStatus('/run/KILL')).toBe(
+            'Kill switch file: /run/KILL (create it to halt the running bot)');
+        expect(liveGate.killSwitchStatus(undefined)).toMatch(/NOT SET .* a running bot cannot be halted by a file/);
+    });
+
+    test('the real WebSocket client: the gate reads the host it connects to, and its default is real funds', () => {
+        const RealConnection = jest.requireActual('deribit-v2-ws-gitchrisqueen');
+        const test = new Deribit(new RealConnection({key: 'k', secret: 's', domain: 'test.deribit.com'}), false,
+            {env: {}});
+        expect(test.getLiveGate()).toMatchObject({allowed: true, testnet: true, host: 'test.deribit.com'});
+        const def = new Deribit(new RealConnection({key: 'k', secret: 's'}), false, {env: {}});
+        expect(def.getLiveGate()).toMatchObject({allowed: false, host: 'www.deribit.com'});
     });
 
     test('the Deribit connector refuses every order to a host the gate does not allow', async () => {
@@ -1054,6 +1108,9 @@ describe('persistence through the engine', () => {
         const file = path.join(tmpDir(), 'risk-state.json');
         const first = engine(exchange(), {}, {riskStateFile: file});
         first.riskLimits.halt('drawdown', '16%', '15%');
+        // A second engine on the same file is refused while the first holds the lock
+        expect(() => engine(exchange(), {}, {riskStateFile: file})).toThrow(/in use by process/);
+        first.riskLimits.store.release();
         const x = exchange();
         const second = engine(x, {}, {riskStateFile: file});
         expect(await second.placeBracketOrder(UID, buyBracket(second))).toBe(false);
@@ -1171,10 +1228,10 @@ describe('edges', () => {
         expect(liveGate.normalizeHost(42)).toBe('');
         expect(liveGate.checkLiveGate('www.deribit.com', null).allowed).toBe(false);
         expect(liveGate.checkLiveGate('test.deribit.com').allowed).toBe(true);
-        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: '/var/x.json'}).refusal)
-            .toBeNull();
-        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: 'relative.json', env: {}})
-            .refusal).toBeNull();
+        const ok = path.join(tmpDir(), 'x.json');
+        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: ok}).refusal).toBeNull();
+        expect(liveGate.startupRefusal({apiUrl: 'test.deribit.com', riskStateFile: ok, env: {},
+            checkWritableDir: () => {}}).refusal).toBeNull();
         expect(() => liveGate.assertLiveGate('www.deribit.com')).toThrow(/Refusing/);
     });
 
@@ -1190,6 +1247,147 @@ describe('edges', () => {
                 process.env.TRADING_KILL_SWITCH = saved;
             }
         }
+    });
+});
+
+describe('round 1 fixes: equity, the state file, the engine layer', () => {
+    test('a halt on disk is adopted, never overwritten, by an engine whose memory has none', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        const clock = clockAt();
+        const a = limits({}, {clock, store: rl.fileStore(file)}).r;
+        const b = limits({}, {clock, store: rl.fileStore(file)}).r;
+        a.observeEquity(100);
+        b.observeEquity(100);
+        a.halt('drawdown', '16%', '15%');
+        b.observeEquity(101);
+        expect(b.isHalted()).toBe(true);
+        expect(JSON.parse(fs.readFileSync(file, 'utf8')).halt).toMatchObject({limit: 'drawdown'});
+        expect(riskLines().some((l) => /halt found in the state file and adopted/.test(l))).toBe(true);
+    });
+
+    test('the lock: a live holder refuses, a dead holder is taken over, release removes it', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        const first = rl.fileStore(file, {lock: true, pid: 111, isAlive: () => true});
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('111');
+        expect(() => rl.fileStore(file, {lock: true, pid: 222, isAlive: () => true})).toThrow(/process 111/);
+        const taker = rl.fileStore(file, {lock: true, pid: 222, isAlive: () => false});
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('222');
+        taker.release();
+        taker.release();
+        expect(fs.existsSync(file + '.lock')).toBe(false);
+        first.release();
+        const own = rl.fileStore(file, {lock: true});
+        expect(() => rl.fileStore(file, {lock: true})).toThrow(/in use by process/);
+        own.release();
+        const io = {lock: true, fs: Object.assign({}, fs, {writeFileSync: () => { throw new Error('EROFS'); }})};
+        expect(() => rl.fileStore(file, io)).toThrow(/EROFS/);
+    });
+
+    test('clear-halt refuses while a running engine holds the lock', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        rl.fileStore(file).save(Object.assign(rl.freshState(), {halt: {limit: 'drawdown'}}));
+        const running = rl.fileStore(file, {lock: true});
+        const out = [];
+        const code = clearHaltScript.main(['--state', file, '--clear', '--by', 'Owner', '--confirm', 'drawdown'],
+            {print: (l) => out.push(l)});
+        expect(code).toBe(1);
+        expect(out.join('\n')).toMatch(/in use by process/);
+        expect(JSON.parse(fs.readFileSync(file, 'utf8')).halt).not.toBeNull();
+        running.release();
+    });
+
+    function snapExchange(snap) {
+        const x = exchange();
+        x.getEquitySnapshot = jest.fn(() => snap);
+        x.getInstrumentSpec = () => ({name: 'BTC-PERPETUAL', inverse: true, tickSize: 0.5, contractSize: 10,
+            settlementCurrency: 'BTC', takerFee: 0.0005});
+        return x;
+    }
+
+    test('an exchange equity snapshot is used as is, and refused once older than maxEquityAgeMs', () => {
+        const clock = clockAt();
+        const snap = {equity: 2, currency: 'BTC', time: T - 60000};
+        const x = snapExchange(snap);
+        const tl = engine(x, {}, {clock});
+        expect(tl.getRiskEquity()).toBe(2);
+        snap.time = T - 60001;
+        expect(tl.getRiskEquity()).toBeNaN();
+        snap.time = null;
+        expect(tl.getRiskEquity()).toBeNaN();
+        snap.time = T + 10 * 60000; // from a clock far ahead
+        expect(tl.getRiskEquity()).toBeNaN();
+        snap.time = T;
+        snap.currency = 'ETH';
+        expect(tl.getRiskEquity()).toBeNaN();
+        snap.currency = 'BTC';
+        snap.equity = undefined;
+        expect(tl.getRiskEquity()).toBeNaN();
+        x.getInstrumentSpec = () => { throw new Error('bad'); };
+        expect(tl.getRiskEquity()).toBeNaN();
+        x.getEquitySnapshot.mockReturnValue(null);
+        expect(tl.getRiskEquity()).toBeNaN();
+    });
+
+    test('a stale equity refuses entries; a refresh before the entry makes it fresh again', async () => {
+        const clock = clockAt();
+        const snap = {equity: 1, currency: 'BTC', time: T - 10 * 60000};
+        const x = snapExchange(snap);
+        x.refreshAccountIfOlderThan = jest.fn(async (ms) => {
+            expect(ms).toBe(30000);
+            snap.time = clock.t;
+        });
+        const tl = engine(x, {}, {clock});
+        expect(await tl.placeBracketOrder(UID, buyBracket(tl))).toBe(false);
+        expect(x.placeOrder).not.toHaveBeenCalled();
+        tl.ordersQueue.set(UID, buyBracket(tl));
+        await tl.placeQueuedBracketOrders();
+        expect(x.refreshAccountIfOlderThan).toHaveBeenCalled();
+        expect(entriesPlaced(x)).toHaveLength(1);
+    });
+
+    test('a failed refresh is logged and the poll goes on', async () => {
+        const x = exchange();
+        x.refreshAccountIfOlderThan = jest.fn(() => Promise.reject(new Error('down')));
+        const tl = engine(x);
+        await expect(tl.handleOpenOrders()).resolves.toBeUndefined();
+        expect(x.refreshAccountIfOlderThan).toHaveBeenCalled();
+    });
+
+    test('Deribit: the risk equity is the equity field alone (it holds the open P&L), with its time', async () => {
+        const api = new Connection();
+        api.WSdomain = 'test.deribit.com';
+        api.get_account_summary = jest.fn(() => Promise.resolve({result: {equity: 1.2, total_pl: 0.2, balance: 1}}));
+        const d = new Deribit(api, false, {env: {}});
+        expect(d.getEquitySnapshot().time).toBeNull();
+        const before = Date.now();
+        await d.refreshAccountIfOlderThan(1000);
+        expect(d.getEquitySnapshot()).toMatchObject({equity: 1.2, currency: 'BTC'});
+        expect(d.getEquitySnapshot().time).toBeGreaterThanOrEqual(before);
+        // Fresh: no second request
+        await d.refreshAccountIfOlderThan(60000);
+        expect(api.get_account_summary).toHaveBeenCalledTimes(1);
+        // The sizing total still adds total_pl (unchanged by this task)
+        expect(d.getAccountTotalBTC()).toBeCloseTo(1.4, 10);
+        d.portfolio = null;
+        expect(d.getEquitySnapshot().equity).toBeNaN();
+        // A portfolio pushed on the channel is stamped too
+        api.subscribe = jest.fn(() => Promise.resolve());
+        api.on = jest.fn((channel, callback) => callback({equity: 3}));
+        d._portfolioUpdatedAt = 0;
+        await d.subscribePortfolioUpdates();
+        expect(api.on.mock.calls[0][0]).toBe('user.portfolio.btc');
+        expect(d.getEquitySnapshot().equity).toBe(3);
+        expect(d.getEquitySnapshot().time).toBeGreaterThanOrEqual(before);
+    });
+
+    test('an exchange connector that is not on the test network needs a risk state file', () => {
+        const live = Object.assign(exchange(), {getLiveGate: () => ({allowed: true, testnet: false})});
+        expect(() => new TradingLogic(live, false, {killSwitch: () => null})).toThrow(/needs riskStateFile/);
+        expect(() => new TradingLogic(live, false, {riskStore: rl.memoryStore(), killSwitch: () => null}))
+            .not.toThrow();
+        expect(() => new TradingLogic(live, false, {backtest: true, killSwitch: () => null})).not.toThrow();
+        const testnet = Object.assign(exchange(), {getLiveGate: () => ({allowed: true, testnet: true})});
+        expect(() => new TradingLogic(testnet, false, {killSwitch: () => null})).not.toThrow();
     });
 });
 

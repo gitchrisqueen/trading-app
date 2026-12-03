@@ -59,6 +59,9 @@ To start the trading bot, run:
 npm start
 ```
 
+A Deribit start (`LOGIC_TYPE=deribit`), the test network included, also needs `RISK_STATE_FILE` and refuses to start
+without it; the settings it reads are listed in [docs/risk-limits.md](docs/risk-limits.md) under "Running it".
+
 ### Contributing
 
 Contributions are welcome! Please refer to the [Contribution Guidelines](CONTRIBUTING.md) for more information.

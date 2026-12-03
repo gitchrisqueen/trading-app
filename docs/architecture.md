@@ -191,7 +191,7 @@ in `src/engine/params.js`).
 | `timeframePreset` | `daily` | `daily`, `hourly`, `weekly`, `monthly`, or a custom `{HTF, ITF, LTF}` (`setIncomeLevel` sets it) |
 | `weeklyLtfMinutes` | 240 | the `weekly` preset's LTF: 240 or 60 |
 | `maxEventQueueLength`, `maxEventDurationMs` | 100, 60000 | event queue warnings (the constructor options still win) |
-| Risk limits (T24) | see [risk-limits.md](risk-limits.md) | `maxDailyLossPct` 0.03, `dayStartHourUtc` 8, `maxDrawdownPct` 0.15, `maxOpenPositions` 1, `maxOpenRiskPct` 0.02, `lossStreakLimit` 5, `lossStreakPauseMs` 24 h, `maxHandlerErrors` 5 in `handlerErrorWindowMs` 10 min, `maxHandlerStuckMs` 3 min, `maxFailedCloses` 5, `closeRetryBaseMs` 1 s, `closeRetryMaxMs` 60 s, `flattenOnHalt` false. Research defaults, untested. Checked before every entry in one choke point in the TradeManager |
+| Risk limits (T24) | see [risk-limits.md](risk-limits.md) | `maxDailyLossPct` 0.03, `dayStartHourUtc` 8, `maxDrawdownPct` 0.15, `maxOpenPositions` 1, `maxOpenRiskPct` 0.02, `lossStreakLimit` 5, `lossStreakPauseMs` 24 h, `maxHandlerErrors` 5 in `handlerErrorWindowMs` 10 min, `maxHandlerStuckMs` 3 min, `maxFailedCloses` 5, `closeRetryBaseMs` 1 s, `closeRetryMaxMs` 60 s, `maxEquityAgeMs` 60 s, `flattenOnHalt` false. Research defaults, untested. Checked before every entry in one choke point in the TradeManager |
 
 ### Market setup (T25)
 

@@ -188,6 +188,32 @@ class Deribit extends iDataConnector {
     }
 
     /**
+     * Equity for the risk limits (T24, docs/risk-limits.md): the portfolio's `equity` field alone, which Deribit
+     * defines as the cash balance plus futures session UPL and RPL plus the options mark value
+     * (private/get_account_summary), so it already holds the open P&L. `getAccountTotalBTC` adds `total_pl` on top,
+     * which counts the open P&L twice; it is left as it is because the sizing reads it. `time` is when the portfolio
+     * was last received (wall clock ms), or null before the first one.
+     * @returns {{equity: number, currency: string, time: (number|null)}}
+     */
+    getEquitySnapshot() {
+        return {equity: this.portfolio ? this.portfolio.equity : NaN, currency: 'BTC',
+            time: this._portfolioUpdatedAt || null};
+    }
+
+    /**
+     * Ask the exchange for the account summary when the portfolio is older than `maxAgeMs` (the portfolio channel
+     * may only push on a change), so the risk limits keep a fresh equity. Never rejects.
+     * @param {number} maxAgeMs
+     * @returns {Promise<void>}
+     */
+    async refreshAccountIfOlderThan(maxAgeMs) {
+        let time = this._portfolioUpdatedAt || 0;
+        if (Date.now() - time > maxAgeMs) {
+            await this.retrieveAccountSummary();
+        }
+    }
+
+    /**
      * Return the requested bars for instrument from start to stop in the increments designated by resolution as an array containing properties (high,low,open,close,time)
      * @param instrument
      * @param start
@@ -452,6 +478,7 @@ class Deribit extends iDataConnector {
             .then(() => {
                 this._deribitApi.on(channel, (data) => {
                     this.portfolio = data;
+                    this._portfolioUpdatedAt = Date.now();
                     //dbthis.log(`Portfolio Update: `, this.portfolio);
                 });
             })
@@ -524,6 +551,7 @@ class Deribit extends iDataConnector {
             .then((data) => {
                 if (data['result']) {
                     this.portfolio = data['result'];
+                    this._portfolioUpdatedAt = Date.now();
                 }
                 this.log(`Account Summary Retrieved: ${JSON.stringify(this.portfolio)}`);
             })
