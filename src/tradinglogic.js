@@ -355,7 +355,15 @@ class TradingLogic {
         if (timeframe == this.LTF) {
             // Update any trail stops for better profits or lingering trail stops
             // Handle missed or straggling entry orders
-            await this.handleOpenOrders();
+            try {
+                await this.handleOpenOrders();
+            } catch (error) {
+                if (!firstError) {
+                    throw error;
+                }
+                // Keep both: the queue logs firstError, so log this one here
+                this.logError(`Event bar:${timeframe}: handleOpenOrders also failed`, error);
+            }
         }
 
         if (firstError) {

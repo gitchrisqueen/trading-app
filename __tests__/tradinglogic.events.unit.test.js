@@ -345,6 +345,32 @@ describe('bar events keep managing open orders when part of the event fails', ()
             expect(errors).toHaveBeenCalledTimes(1);
             expect(errors.mock.calls[0][0]).toMatch(/ERROR Event bar:1 failed: Error: place failed/);
         });
+
+    test('when the assessment and handleOpenOrders both fail, both errors are logged', async () => {
+        const {tl, handleOpenOrders} = ltfLogic();
+        handleOpenOrders.mockRejectedValue(new Error('poll failed'));
+        jest.spyOn(tl, 'placeQueuedBracketOrders').mockResolvedValue(undefined);
+        jest.spyOn(tl, 'assessTimeFrame').mockImplementation(() => undefined);
+        jest.spyOn(tl, 'determineByTimeFrame').mockImplementation(() => {
+            throw new Error('Trend is not known');
+        });
+        await expect(tl.enqueueEvent('bar:1', () => tl.handleBarUpdate(LTF, newBar))).resolves.toBe(false);
+        expect(errors.mock.calls.map((c) => c[0].split('\n')[0])).toEqual([
+            '[TradingLogic.js] ERROR Event bar:1: handleOpenOrders also failed: Error: poll failed',
+            '[TradingLogic.js] ERROR Event bar:1 failed: Error: Trend is not known'
+        ]);
+    });
+
+    test('when only handleOpenOrders fails, its error is the one reported', async () => {
+        const {tl, handleOpenOrders} = ltfLogic();
+        handleOpenOrders.mockRejectedValue(new Error('poll failed'));
+        jest.spyOn(tl, 'placeQueuedBracketOrders').mockResolvedValue(undefined);
+        jest.spyOn(tl, 'assessTimeFrame').mockImplementation(() => undefined);
+        jest.spyOn(tl, 'determineByTimeFrame').mockImplementation(() => undefined);
+        await expect(tl.enqueueEvent('bar:1', () => tl.handleBarUpdate(LTF, newBar))).resolves.toBe(false);
+        expect(errors).toHaveBeenCalledTimes(1);
+        expect(errors.mock.calls[0][0]).toMatch(/ERROR Event bar:1 failed: Error: poll failed/);
+    });
 });
 
 describe('init through the queue', () => {

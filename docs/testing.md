@@ -126,7 +126,7 @@ long-running handler prints. That alarm uses a real timer, so a test with Jest f
 
 Since T10 (issue #55) an error inside one event no longer ends the process. The engine logs it and handles the
 next event. These lines print with `console.error` or `console.warn` whether or not debug is on, so search the
-process output for them:
+process output for them (the Node process's stdout and stderr; for the Docker image, `docker logs <container>`):
 
 | Line starts with | Meaning | What to do |
 |---|---|---|

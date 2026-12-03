@@ -62,7 +62,7 @@ module.exports = {
     // Add a global floor as tests land.
     coverageThreshold: {
         // Characterisation suite (issue #52, docs/testing.md) plus the T10 event-queue tests (issue #55).
-        // Measured 92.38 / 87.85 / 88.43 / 92.5.
+        // Measured 92.41 / 87.89 / 88.43 / 92.52.
         "**/src/tradinglogic.js": {
             "statements": 92,
             "branches": 87,
