@@ -238,6 +238,25 @@ readiness rule, the missed-entry rule, one bracket at a time and the pauses left
   one year each was allowed to trade. The evidence is weak: one regime, 35 and 91 trades, different periods, and
   both runs stopped by a halt. The full range is issue #187.
 
+## Full research range (V03b, issue #187)
+
+Fixed on 2026-12-03, before either full-range run started. No code and no parameter changes: the same two
+configurations as "Real-data runs" above, with only the range changed back to the full research range.
+
+- **Range: 2019-05-01 to 2025-12-01**, the range this page first named (commit 1244f0c), ending at the holdout
+  boundary. Everything else is the config above: BTC-PERPETUAL, the `daily` preset, default broker costs, funding
+  from the fetched history, 1 BTC starting equity, no rule switch set. The break run adds only
+  `"zoneTradeMode": "break_retest"`. `purpose` names the range; it is not in the config hash.
+- **Engine.** Master after PR #177 (issue #134, bounded bar maps), which also holds PR #184 (issue #179) and PR
+  #207 (issue #193). The one-year results above were made before #184 and #207, so the two ranges also differ in
+  engine and are not one table.
+- **Run time.** One run is started first as a timing probe; its replay speed over the first minutes gives a
+  projected total. Each run keeps the 6-hour wall-clock cap this page first named; a run that passes it is
+  stopped and stays in the ledger as abandoned.
+- **Reported, side by side:** as listed above, plus each run's drawdown halt and pauses (from its `RISK LIMIT`
+  log lines), its first and last entry, mean R before fees and funding, and how many entries filled as taker
+  (issue #179). The two full-range runs are not compared with the one-year runs in one table.
+
 ## Rolling back
 
 `git revert` the pull request: it adds the module, the switch, the window check and tests; with the switch absent the
