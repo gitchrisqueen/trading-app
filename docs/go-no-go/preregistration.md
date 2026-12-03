@@ -65,8 +65,8 @@ engine change, which the one-commit rule excludes. So that they do not silently 
 3. Pauses (daily loss, loss streak) and refused entries are part of the strategy. They are counted and reported, and
    change no criterion.
 
-The time-series momentum benchmark does not use the engine, so no limit applies to it; its configs leave
-`stopBelowEquityFraction` off (the benchmark default).
+The time-series momentum and funding-carry benchmarks do not use the engine, so no limit applies to them; the tsmom
+configs leave `stopBelowEquityFraction` off (the benchmark default).
 
 ## 2. Candidates
 
@@ -125,7 +125,7 @@ Each G2 candidate has fixed parameters and no grid. Listed in tie-break order:
 |---|---|---|---|---|
 | 1 | Time-series momentum, long-short, the defaults of [benchmark-tsmom.md](../benchmark-tsmom.md) | #100 (#142, merged) | `g2-tsmom-long-short.run.json` | Yes, merged |
 | 2 | Time-series momentum, long-only, the same defaults with `longOnly: true` | #100 (#142, merged) | `g2-tsmom-long-only.run.json` | Yes, merged |
-| 3 | Funding-carry benchmark | #101 (#158) | added by the freeze PR | Only if merged at the freeze commit |
+| 3 | Funding-carry benchmark, the defaults of [benchmark-carry.md](../benchmark-carry.md) | #101 (#158, merged) | `g2-carry.run.json` | Yes, merged |
 | 4 | Slow-trend gate on zone trades | #97 (#159) | added by the freeze PR | Only if merged at the freeze commit |
 | 5 | Zone-break continuation | #98 | added by the freeze PR | Only if merged at the freeze commit |
 | 6 | Funding-decile filter | #99 | added by the freeze PR | Only if merged at the freeze commit |
@@ -141,19 +141,18 @@ meta-labelling (#102), sizing (#104) and zone features (#105) are not tested.
 - Zone variants (rows 4 to 7): a walk-forward config identical to G1's in every key except: one candidate, holding the
   G1 c01 parameter set (`threshold`, `limit`, `plan1`, `stopBufferAtr` 0.1) plus the variant's own switch and
   parameters at the defaults its merged PR documents; `maxCandidates` 1; the family `gng-g2-<variant id>`.
-- Benchmarks without stops (row 3): a run config like `g2-tsmom-long-short.run.json` (same data, funding, costs, span
-  and equity) with the strategy's own defaults as its merged PR documents them, plus the doubled-cost twin (section 4).
 - Portfolio runner (row 8): the instruments BTC-PERPETUAL and ETH-PERPETUAL, the daily preset, the G1 c01 parameter
   set, the same costs, the folds or span of G1, each instrument's own funding history, in the config format its PR
   merges. Its criteria are judged on the combined account and on the pooled trades.
 - Each such config also lists its own name in the freeze block, and the unit test checks it exists and shares G1's
   data, costs and fold settings.
 
-**Already seen.** The two tsmom configurations were run once on 2026-12-03 over 2019-05-01 to 2025-12-01 (the
-reference run of [benchmark-tsmom.md](../benchmark-tsmom.md): Sharpe 0.95 with a standard error of 0.38 long-short,
-0.90 with 0.39 long-only; maximum drawdown 19.8% and 18.5%). Their parameters were fixed before that run and are not
-changed. Their research-period result is therefore known before this document: for them the OOS stage below is not
-blind, and the holdout is their only unseen test. The report says so.
+**Already seen.** The two tsmom configurations and the carry configuration were each run once on 2026-12-03 over
+2019-05-01 to 2025-12-01: tsmom Sharpe in BTC 0.95 (standard error 0.38) long-short and 0.90 (0.39) long-only,
+maximum drawdown 19.8% and 18.5% ([benchmark-tsmom.md](../benchmark-tsmom.md)); carry Sharpe 0.94 (0.39) in USD and
+-0.02 (0.39) in BTC ([benchmark-carry.md](../benchmark-carry.md)). Their parameters were fixed before those runs and
+are not changed. Their research-period results are therefore known before this document: for them the OOS stage below
+is not blind, and the holdout is their only unseen test. The report says so.
 
 ## 3. Selection
 
@@ -180,7 +179,8 @@ The stitched test windows are the candidate's OOS result. Nothing from a test wi
   in fold 22; if fold 22 is flat, the one selected in the latest fold that was not flat; if every fold is flat, G1 has
   no parameter set, its holdout run is not made, and its holdout result is "not run" (section 6).
 - **G2 finalist:** among the included G2 candidates, ranked by, in order: (1) passes every OOS criterion of section 4
-  before not; (2) the higher C1 value (the lower bound of the OOS Sharpe ratio); (3) the higher OOS Sharpe ratio;
+  before not; (2) the higher C1 value (the lower bound of the OOS Sharpe ratio, in the currency the candidate is judged in,
+section 4); (3) the higher OOS Sharpe ratio;
   (4) the lower OOS maximum drawdown (C2); (5) the order of the G2 table. A zone variant's holdout parameter set is its
   one fixed set. The finalist is chosen this way whether or not anything passed.
 
@@ -239,12 +239,18 @@ return for each daily point of its window. For a single run, the run's own serie
 
 In a BTC-margined account the account's log return in USD is its log return in BTC plus the log return of BTC itself,
 so the BTC Sharpe ratio is the information ratio against holding the coin: C1 is the comparison with buy-and-hold in
-the coin, for every strategy.
+the coin, for every strategy except one.
+
+**The funding-carry benchmark is judged in USD.** Its purpose is a USD-neutral position that collects funding, and its
+document fixed USD as its fair reading before its first run ([benchmark-carry.md](../benchmark-carry.md), "Which
+currency it is judged in"): in BTC it is a short BTC position during its hedged days. So C1 to C4, B1 and B3 use its
+USD series (`usdView`: BTC equity times the last 1-minute close at each daily point), and B3's null is zero return in
+USD. Its BTC figures are reported beside them and decide nothing. Every other strategy is judged in BTC.
 
 ### D. Buy-and-hold on risk-adjusted terms (strategies without R, and the slow-trend gate)
 
-For the tsmom candidates, the funding-carry benchmark and the slow-trend gate (#97), which are long-only or trend
-strategies or have no random-entry test:
+For the tsmom candidates and the slow-trend gate (#97), which are trend or long-only strategies (carry is neither: it
+is short or flat, and in USD flat is not market-neutral, which its report splits out):
 
 - The buy-and-hold series is the `perpetual_long` of [backtest-baselines.md](../backtest-baselines.md) over the same
   span, marked at the same daily points in BTC: a constant USD long of the starting equity (rounded down to 10 USD
@@ -274,7 +280,7 @@ this document before the freeze, while no `gng-` trial exists.
 |---|---|---|
 | P1 | Scoring of a stitched walk-forward: A1 to A7, the doubled-cost re-runs and the stitched random entry | A, B3 for walk-forwards |
 | P2 | The joined daily series and C1 to C4; the `perpetual_long` daily series and D1 | C, D |
-| P3 | A weekly return-on-equity series for runs without R (issue #163), so B1 and B3 can be computed for them | B for benchmarks |
+| P3 | A weekly return-on-equity series for runs without R (issue #163), in BTC, and in USD for the carry benchmark, so B1 and B3 can be computed for them | B for benchmarks |
 | P4 | The B2 matrix from the six non-overlapping training windows | B2 for G1 |
 | P5 | The go/no-go command of section 5: one holdout read for both finalists, the holdout figures of section 5 | Section 5 |
 
@@ -295,12 +301,11 @@ Run counts (zone walk-forwards: folds x parameter sets training runs, plus at mo
 | G1 walk-forward | 22 x 18 = 396 training + at most 22 test = at most 418 |
 | G1 doubled-cost re-runs | at most 22 |
 | G1 legacy reference | 22 + at most 22 = at most 44 |
-| tsmom long-short, long-only, and their doubled-cost twins | 4 |
+| tsmom long-short, long-only, carry, and their doubled-cost twins | 6 |
 | Each included zone variant (rows 4 to 7) | at most 44 + at most 22 doubled-cost = at most 66 |
-| Funding-carry, if included | 2 per configuration |
 | Portfolio runner, if included | as its command runs the G1 folds: at most 44 + 22 |
 
-Without the conditional candidates: at most 488 runs.
+Without the conditional candidates: at most 490 runs.
 
 Hours per run, from three measurements (each made on 2026-12-03 on one machine, not reproduced by CI):
 
@@ -315,7 +320,7 @@ Hours per run, from three measurements (each made on 2026-12-03 on one machine, 
 | G1 walk-forward (396 x training + 22 x test) | 177.2 h | 45.5 h | 7.5 h |
 | G1 legacy reference or one zone variant (22 + 22) | 10.5 h | 2.7 h | 0.5 h |
 | Doubled-cost re-runs of one walk-forward (22 test runs) | 0.65 h | 0.16 h | 0.1 h |
-| tsmom, one run over the OOS span (measured 87.8 s for 6.5 years) | under 0.1 h | | |
+| tsmom or carry, one run over the OOS span (tsmom measured 87.8 s for 6.5 years) | under 0.1 h | | |
 
 The legacy engine may run at another speed; its row is the same arithmetic. With eight slots the wall-clock time is
 set by the G1 walk-forward: about 7.4 days at the upper estimate, about 1.9 days at the lower.
@@ -381,7 +386,7 @@ Each finalist gets one OOS result, taken in this order (the first that applies):
 |---|---|
 | **Incomplete** | The candidate did not finish (cap, engine error, data gap, failed re-run) |
 | **Too few** | R strategy: fewer than 100 trades or fewer than 30 weekly blocks (A2, A3). Strategy without R: fewer than 730 daily returns |
-| **Not profitable net of costs** | R strategy: OOS mean R at or below 0. Strategy without R: OOS Sharpe ratio at or below 0 |
+| **Not profitable net of costs** | R strategy: OOS mean R at or below 0. Strategy without R: OOS Sharpe ratio, in the currency it is judged in, at or below 0 |
 | **Below the bar** | Any other criterion of section 4 fails |
 | **Passes** | Every criterion of section 4 holds |
 
@@ -408,7 +413,7 @@ Sentences that are added when their condition holds:
 |---|---|
 | G1 passes and the G2 finalist does not | "No G2 candidate passes the bar; the documented strategy is the one strategy found that passes." |
 | Neither the G1 nor the G2 finalist passes | "No strategy tested passes the bar: none was found." |
-| The best C1 value among the benchmarks without stops (tsmom, funding carry) is above the best C1 value among the zone strategies (G1 and every zone variant) | "The `<benchmark>` benchmark beat every zone strategy tested on the shared risk-based measure (Sharpe ratio lower bound `<x>` against `<y>`). Trading it instead of a zone strategy changes the strategy family, which is the owner's decision." |
+| The best C1 value among the benchmarks without stops (tsmom, funding carry; each in the currency it is judged in) is above the best C1 value among the zone strategies (G1 and every zone variant) | "The `<benchmark>` benchmark beat every zone strategy tested on the shared risk-based measure (Sharpe ratio lower bound `<x>` against `<y>`). Trading it instead of a zone strategy changes the strategy family, which is the owner's decision." |
 | The reverse | "The best zone strategy, `<name>`, beat every benchmark on the shared risk-based measure (`<y>` against `<x>`)." |
 | A conditional G2 candidate was not merged at the freeze | "`<Variant>` (#`<issue>`) was not tested: it was not merged when the test was frozen." |
 | Always | The table of axes left out (section 2) and "The tsmom results over the research period were known before this test; the holdout year was their only unseen test." |
@@ -491,7 +496,10 @@ while the freeze block is unfilled.
     "g2-tsmom-long-short.costs2x.run.json": {"role": "doubled costs of G2 candidate 1",
       "family": "gng-g2-tsmom-costs2x", "twinOf": "g2-tsmom-long-short.run.json"},
     "g2-tsmom-long-only.costs2x.run.json": {"role": "doubled costs of G2 candidate 2",
-      "family": "gng-g2-tsmom-costs2x", "twinOf": "g2-tsmom-long-only.run.json"}
+      "family": "gng-g2-tsmom-costs2x", "twinOf": "g2-tsmom-long-only.run.json"},
+    "g2-carry.run.json": {"role": "G2 candidate 3", "family": "gng-g2-carry"},
+    "g2-carry.costs2x.run.json": {"role": "doubled costs of G2 candidate 3",
+      "family": "gng-g2-carry-costs2x", "twinOf": "g2-carry.run.json"}
   },
   "g1Grid": {
     "tier": [
@@ -508,5 +516,5 @@ while the freeze block is unfilled.
 ```
 <!-- gng-facts:end -->
 
-The doubled-cost runs are their own families (`gng-g2-tsmom-costs2x`), so they never become columns of a benchmark
-family's statistics; they still count in N.
+The doubled-cost runs are their own families (`gng-g2-tsmom-costs2x`, `gng-g2-carry-costs2x`), so they never become
+columns of a benchmark family's statistics; they still count in N.
