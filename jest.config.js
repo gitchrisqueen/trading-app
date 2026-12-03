@@ -174,6 +174,19 @@ module.exports = {
             "lines": 97
         },
         // trademanager: measured 92.06 / 89.79 / 85.29 / 92.27 (issue #121 added the repeat and fill-path tests)
+        // risklimits, livegate (T24, issue #69): measured 99.62 / 97.95 / 100 / 99.61 and 100 / 100 / 100 / 100
+        "**/src/engine/risklimits.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/engine/livegate.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/engine/trademanager.js": {
             "statements": 92,
             "branches": 89,
@@ -288,13 +301,20 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Trial ledger (issue #82). Measured 94.73-94.94 / 85.36-86.44 / 98.59-100 / 98.19 (a local run and the CI
-        // run differ slightly).
+        // Trial ledger (issue #82, amend records and local paths #147). Measured locally with the three trial test
+        // files and the path tests: 96.34 / 90.03 / 100 / 98.86 (a local run and the CI run differ slightly).
         "**/src/backtest/trials.js": {
-            "statements": 94,
-            "branches": 85,
-            "functions": 98,
+            "statements": 95,
+            "branches": 88,
+            "functions": 99,
             "lines": 98
+        },
+        // Local path finder for the trial ledger (issue #147). Measured locally: 100 / 100 / 100 / 100.
+        "**/src/backtest/localpaths.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
         },
         // Baselines (issue #59). Measured locally (statements / branches / functions / lines): 100 / 97.25 / 100 / 100.
         "**/src/backtest/baselines.js": {

@@ -121,7 +121,8 @@ function normalizeWire(wire) {
  *          `user.changes` channel does live
  */
 function fakeExchange(replay) {
-    const connection = new Connection({key: 'parity-test', secret: 'parity-test'});
+    // The test network's host: the live gate (T24) refuses every order to the client's default, www.deribit.com
+    const connection = new Connection({key: 'parity-test', secret: 'parity-test', domain: 'test.deribit.com'});
     connection.connected = true;
     connection.authenticated = true;
     const wire = [];
