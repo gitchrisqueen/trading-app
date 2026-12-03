@@ -98,6 +98,7 @@ the run command computes it; both are listed so either can be checked.)
   per second.
 - Full period, two runs at the same time on the same machine, so each had less than the whole machine: 3,682,080 bars
   in 11,020 s (current, 334 bars per second on average) and 11,330 s (legacy, 325 bars per second), about 3.1 hours each.
+- The decay figures below cannot be re-derived from committed files (section 9).
 - Decay, from the progress log of the `zones-current` rerun (a line every 10,000 bars, sampled every 2 minutes),
   taking the rate over successive half-hours from the first sample (400,000 bars): 583, 344, 311, 250, 183 and 144 bars
   per second. The speed fell by a factor of about four over the first three hours, and the early rate was higher still
@@ -142,7 +143,9 @@ in `baselines.json`. Both use the larger of the plain and the weekly-block-boots
 comes from the report command's 10,000 bootstrap draws. The 0.134 R figure comes from the baselines command, which
 recomputes the metrics with 100 draws (`src/backtest/baselines.js`). This report uses the 10,000-draw figure; the
 measured 0.118 R is below both. The per-run files are verbatim copies of the command outputs and were not edited.)
-The current-rules numbers are dominated by the trades discussed in section 4.
+The current-rules numbers are dominated by the trades discussed in section 4. Treat the current run's interval
+(1.402 to 2.498) as unreliable: with the largest trade at 642 R and 48.2% of the total R in 1% of the trades, whole-week
+resampling understates the uncertainty from the tail.
 
 A block is a calendar week (UTC, Monday to Sunday) in which at least one trade exited. The legacy run has 362 such
 weeks out of about 365 in the window and the current run 242, because many current-rules weeks had no exit
@@ -182,12 +185,12 @@ large share of R when stops are small: 0.45 R per trade in the legacy random run
 90% of the current random trades hit their stop. Both strategy runs also have an exposure that is far from the
 random runs' (more than a factor of 1.5, flagged by the command), and about a quarter of the strategy trades
 (1,345 current, 916 legacy) exited on a stop the engine had moved, which the random model does not have. In the
-current run the strategy figure itself is the artefact below, so the percentile says nothing.
+current run the strategy figure is dominated by the far-entry class discussed in section 4 (a suspected simulator artefact, unconfirmed, #197), so the percentile says nothing.
 
 Buy-and-hold over the same bars (first open 3,973.5, last close 90,384.5): holding the coin returned +2,174.7% in USD with
 a 77.6% maximum drawdown (no fees, no funding). A constant coin-margined long returned +4,346.0% with an 86.2% drawdown.
 The strategy rows in the baselines output are not usable: the current-rules row shows a run-account coin return of
-about 2e17 percent, which is not a real quantity (it compounds the artefact); the legacy run's own account ended at
+about 2e17 percent, which is not a real quantity (it compounds the far-entry trades, a suspected artefact, #197); the legacy run's own account ended at
 +2.6% in coin (+2,232.8% in USD at the end price). The legacy strategy row at a fixed 1% risk (+552.5% in coin) is
 computed from the R series with compounding and a drawdown on closed trades only, so it is an upper bound.
 
@@ -228,7 +231,8 @@ below -5 R.
 Excluding the "far" entries, both runs lose: -0.147 R over 4,018 trades (current) and -0.174 R over 3,097 trades
 (legacy). Those figures are themselves not clean (the same-bar rule also acts inside the "other" group when the
 distance is smaller than two risks, and the split threshold is arbitrary), so they are an indication, not a
-measurement.
+measurement. The far/other split is a post-hoc partition with a hand-set threshold, and no multiplicity-adjusted
+inference was made on it.
 
 Suspected causes, unconfirmed and not fixed here (this report changes no engine or broker code): the same-bar entry-and-stop
 check in the simulated broker fills at the stop price rather than at the worse of the stop and the bar open, which is
@@ -236,6 +240,8 @@ what the ordinary stop rule documents; and the engine places an entry that is al
 [#197](https://github.com/gitchrisqueen/trading-app/issues/197).
 
 ## 5. Engine alerts and errors during the replay
+
+These counts cannot be re-derived from committed files (section 9).
 
 Counted from the replay logs of the two finished full runs (the engine prints these lines; they are not part of the
 run folder).
