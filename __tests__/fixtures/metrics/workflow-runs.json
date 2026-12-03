@@ -1,0 +1,65 @@
+{
+  "total_count": 8,
+  "workflow_runs": [
+    {
+      "id": 1,
+      "head_sha": "aaa111",
+      "conclusion": "failure",
+      "created_at": "2026-03-01T09:40:00Z",
+      "pull_requests": []
+    },
+    {
+      "id": 1,
+      "head_sha": "aaa111",
+      "conclusion": "failure",
+      "created_at": "2026-03-01T09:40:00Z",
+      "pull_requests": []
+    },
+    {
+      "id": 2,
+      "head_sha": "bbb222",
+      "conclusion": "failure",
+      "created_at": "2026-03-01T11:10:00Z",
+      "pull_requests": []
+    },
+    {
+      "id": 3,
+      "head_sha": "ccc333",
+      "conclusion": "success",
+      "created_at": "2026-03-01T13:10:00Z",
+      "pull_requests": []
+    },
+    {
+      "id": 4,
+      "head_sha": "zzz999",
+      "conclusion": "failure",
+      "created_at": "2026-03-01T12:00:00Z",
+      "pull_requests": []
+    },
+    {
+      "id": 5,
+      "head_sha": "ddd444",
+      "conclusion": "timed_out",
+      "created_at": "2026-03-01T12:30:00Z",
+      "pull_requests": [
+        {
+          "number": 12
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "head_sha": "ccc333",
+      "conclusion": "failure",
+      "created_at": "2026-03-02T08:00:00Z",
+      "pull_requests": []
+    },
+    {
+      "id": 7,
+      "head_sha": "bbb222",
+      "conclusion": "cancelled",
+      "created_at": "2026-03-01T11:05:00Z",
+      "pull_requests": []
+    }
+  ]
+}

@@ -21,6 +21,7 @@
     "testunitdebug": "node --experimental-vm-modules --unhandled-rejections=strict --trace-warnings --expose-gc node_modules/.bin/jest --no-cache --detectOpenHandles --runInBand --debug unit",
     "testintdebug": "node --experimental-vm-modules --unhandled-rejections=strict --trace-warnings --expose-gc node_modules/.bin/jest --no-cache --detectOpenHandles --runInBand --debug int",
     "fetch:deribit": "node scripts/data/fetch-deribit-history.js",
+    "metrics:prs": "node scripts/metrics/agent-pr-metrics.js",
     "fetch:deribit:all": "node scripts/data/fetch-deribit-history.js --instruments BTC-PERPETUAL,ETH-PERPETUAL",
     "eval:holdout": "node scripts/eval/holdout-status.js",
     "eval:code": "node scripts/eval/code-eval.js",

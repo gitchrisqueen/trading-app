@@ -1,0 +1,71 @@
+[
+  {
+    "number": 20,
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "body": "Regression introduced by #12."
+  },
+  {
+    "number": 21,
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "p1"
+      }
+    ],
+    "body": "See #12 and #14, and #12 again."
+  },
+  {
+    "number": 22,
+    "labels": [
+      {
+        "name": "enhancement"
+      }
+    ],
+    "body": "Follow-up to #12."
+  },
+  {
+    "number": 23,
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "body": "Fix for #12.",
+    "pull_request": {
+      "url": "x"
+    }
+  },
+  {
+    "number": 24,
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "body": "No reference here."
+  },
+  {
+    "number": 25,
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "body": "Broke after #99, which never merged."
+  },
+  {
+    "number": 26,
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "body": null
+  }
+]

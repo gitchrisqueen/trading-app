@@ -125,8 +125,8 @@ only when it loads from disk; no command here does that.
 
 ## Warm-up
 
-`init()` loads each timeframe's history ending at the replay start. The windows come from
-`TradingLogic.getAPIBars`:
+`init()` loads each timeframe's history ending at the replay start. The windows come from `historyMinutes` in
+`src/engine/params.js`, which `TradingLogic.getAPIBars` reads:
 
 | Role | Window | Daily preset (`1D` / 60 / 15) | Hourly preset (60 / 15 / 5) |
 |---|---|---|---|
@@ -167,7 +167,8 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   one, so orders go to it. Every SimBroker bias applies (`docs/backtest-simbroker.md`, "Known biases").
 - **The engine's own decisions** (zones, curve, trend, odds enhancers) are not written out. Only the order calls
   are (`requests.json`). The trade log and metrics are later tasks.
-- **Speed.** Measured once by hand on 2026-12-03 under a CPU profiler, not reproduced by CI: two weeks of
+- **Speed.** Measured once by hand on 2026-12-03 under a CPU profiler at commit df14671, before the engine
+  was split into `src/engine/` (#120), not reproduced by CI: two weeks of
   BTC-PERPETUAL (20,160 bars, daily preset) replayed in 507 s, about 40 bars per second. At that rate the full
   history from 2018-08-14 to the holdout start (about 3.84 million bars) would take about 27 hours, and longer in
   practice, because the work per bar grows with the bar maps the engine holds (`docs/testing.md`, last row of the

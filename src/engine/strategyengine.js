@@ -1,0 +1,239 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+// StrategyEngine: one pure evaluation of the strategy. Give it the bars of each timeframe, the existing bases,
+// the parameters and the current time; it returns the curve, the trend, the zones and the trade intents. No I/O,
+// no clock, no hidden state: everything it reads is in the snapshot, so a test or a backtest can call it on any
+// slice of history and score each rule on its own.
+//
+// It composes the same pure modules TradingLogic uses (task T17), in the same order TradingLogic's `init` runs
+// them (HTF, then ITF, then LTF), so on the same inputs it gives the same answers, known defects included.
+// `__tests__/engine.strategyengine.unit.test.js` checks that against TradingLogic on the fixtures.
+
+const zones = require('./zones');
+const freshness = require('./freshness');
+const curve = require('./curve');
+const trend = require('./trend');
+const oddsEnhancers = require('./oddsenhancers');
+const matrix = require('./matrix');
+const tradePlan = require('./tradeplan');
+const {createParams} = require('./params');
+const tlUtils = require('../utils');
+
+const ROLES = Object.freeze(['HTF', 'ITF', 'LTF']);
+
+/**
+ * The bars of a bar map between `from` and `to`, clamped to the first and last bar and to `now`, as a Map in the
+ * engine's order (`[...entries].sort()` with no comparator). Same result as `TradingLogic.getBarsMapped`, which
+ * calls this.
+ * @param {Map<number, Object>} barMap - bar time -> bar
+ * @param {number} from
+ * @param {number} to
+ * @param {number} now
+ * @returns {Map<number, Object>}
+ */
+function getBarsMapped(barMap, from, to, now) {
+    let sorted = [...barMap.entries()].sort();
+    let firstBar = sorted.length > 0 ? sorted[0][1] : undefined;
+    let lastBar = sorted.length > 0 ? sorted[sorted.length - 1][1] : undefined;
+    from = Math.min(Math.max(from, firstBar.time), now);
+    to = Math.min(Math.min(to, lastBar.time), now);
+    return new Map(sorted.filter(([, v]) => (from <= v.time && v.time <= to)));
+}
+
+/**
+ * Bars as a Map keyed by time. A Map is returned as is; an array of bars is keyed by each bar's `time`.
+ * @param {Map<number, Object>|Array<Object>} bars
+ * @returns {Map<number, Object>}
+ */
+function toBarMap(bars) {
+    if (bars instanceof Map) {
+        return bars;
+    }
+    return new Map((bars || []).map((bar) => [bar.time, bar]));
+}
+
+class StrategyEngine {
+
+    /**
+     * @param {Object} [params] - overrides for the defaults in src/engine/params.js
+     */
+    constructor(params) {
+        this.params = createParams(params);
+    }
+
+    /**
+     * Evaluate the strategy on one snapshot.
+     *
+     * @param {Object} snapshot
+     * @param {{HTF: *, ITF: *, LTF: *}} snapshot.timeframes - timeframe of each role (minutes or a resolution)
+     * @param {{HTF: (Map|Array), ITF: (Map|Array), LTF: (Map|Array)}} snapshot.bars - bars of each role
+     * @param {{HTF: number, ITF: number, LTF: number}} snapshot.prices - current price of each role's instrument
+     * @param {number} snapshot.now - current time, epoch milliseconds
+     * @param {{buylimit: string, selllimit: string, buystopmarket: string, sellstopmarket: string}}
+     *        snapshot.orderTypes - order-type strings for the bracket orders
+     * @param {{HTF: Map, ITF: Map, LTF: Map}} [snapshot.baseMaps] - bases found so far; new bases are merged in
+     * @param {number} [snapshot.htfReward] - kept when the curve cannot be placed (default: params)
+     * @param {number} [snapshot.htfRisk] - kept when the curve cannot be placed (default: params)
+     * @param {string} [snapshot.trend] - previous trend key, kept when too few pivots are found (default unknown)
+     * @param {Object} [snapshot.params] - parameter overrides for this call only
+     * @returns {{baseMaps: Object, zones: Object, curve: string, trend: string, htfReward: number,
+     *          htfRisk: number, intents: Array<Object>}}
+     * @throws {Error} "Trend is not known" when the ITF has too few pivots and no previous trend is given, as
+     *         TradingLogic.determineTrades does (KNOWN DEFECT, fixed by T22).
+     */
+    evaluate(snapshot) {
+        let p = snapshot.params ? Object.assign({}, this.params, snapshot.params) : this.params;
+        let now = snapshot.now;
+        let result = {
+            baseMaps: {},
+            zones: {},
+            curve: curve.CURVE.UNKNOWN,
+            trend: snapshot.trend || trend.TREND.UNKNOWN,
+            htfReward: snapshot.htfReward !== undefined ? snapshot.htfReward : p.initialHtfReward,
+            htfRisk: snapshot.htfRisk !== undefined ? snapshot.htfRisk : p.initialHtfRisk,
+            intents: []
+        };
+        let barMaps = {};
+
+        for (const role of ROLES) {
+            let barMap = toBarMap(snapshot.bars[role]);
+            barMaps[role] = barMap;
+            let previous = snapshot.baseMaps && snapshot.baseMaps[role];
+            result.baseMaps[role] = this.updateBases(barMap, previous, now, p);
+
+            let bases = Array.from(result.baseMaps[role].values());
+            result.zones[role] = zones.classifyZones(bases, snapshot.prices[role],
+                (base) => freshness.isFresh(this.touchCount(base, barMap, now), p.freshMaxTouches));
+
+            if (role === 'HTF') {
+                this.placeCurve(result, p, snapshot.prices.HTF);
+            } else if (role === 'ITF') {
+                let pivotSize = trend.getPivotSize(tlUtils.getTimeFrameInMinutes(snapshot.timeframes.HTF),
+                    tlUtils.getTimeFrameInMinutes(snapshot.timeframes.ITF));
+                let bars = Array.from(getBarsMapped(barMap, 0, now, now).values());
+                let found = trend.determineTrend(bars, pivotSize, p.pivotCount);
+                if (found.trend !== null) {
+                    result.trend = found.trend;
+                }
+            } else {
+                result.intents = this.decideTrades(result, barMaps, snapshot, p);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Bases of one timeframe: all of them on the first call, else the previous ones with the bases found from
+     * the first bar of the newest previous base onward merged in (TradingLogic.updateBaseMap).
+     * @private
+     */
+    updateBases(barMap, previous, now, p) {
+        if (previous) {
+            // An empty previous map has no newest base: start at the first bar, as updateBaseMap's default does
+            let newest = zones.getNewestBaseTime(previous);
+            let bars = getBarsMapped(barMap, newest === undefined ? 0 : newest, now, now);
+            let found = zones.discoverBasesFromBars(bars, p.baseMinSize, p.excitingBodyFraction);
+            return new Map([...previous, ...found]);
+        }
+        return zones.discoverBasesFromBars(getBarsMapped(barMap, 0, now, now), p.baseMinSize,
+            p.excitingBodyFraction);
+    }
+
+    /** @private */
+    touchCount(zone, barMap, now) {
+        return freshness.getZoneTouchCount(zone, getBarsMapped(barMap, zone[zone.length - 1].time, now, now));
+    }
+
+    /** @private */
+    placeCurve(result, p, price) {
+        let zoneMaps = result.zones.HTF;
+        let supply = zones.getLatestZone(zoneMaps.freshsupply) || zones.getLatestZone(zoneMaps.supply);
+        let demand = zones.getLatestZone(zoneMaps.freshdemand) || zones.getLatestZone(zoneMaps.demand);
+        let placed = curve.placeOnCurve(supply, demand, price, p.curveDivisions);
+        result.curve = placed.placement;
+        if (placed.htfReward !== undefined) {
+            result.htfReward = placed.htfReward;
+            result.htfRisk = placed.htfRisk;
+        }
+    }
+
+    /** @private */
+    decideTrades(result, barMaps, snapshot, p) {
+        if (result.curve === curve.CURVE.UNKNOWN) {
+            throw new Error("Curve is not known");
+        }
+        if (result.trend === trend.TREND.UNKNOWN) {
+            throw new Error("Trend is not known");
+        }
+        let intents = [];
+        for (const cell of matrix.lookup(result.curve, result.trend)) {
+            let zone = zones.getLatestZone(result.zones[cell.timeframe][cell.zone]);
+            if (!zone) {
+                continue;
+            }
+            let tradeOrder = this.tradeOrder(zone, cell.timeframe, result, barMaps, snapshot, p);
+            if (tradeOrder === false) {
+                continue;
+            }
+            let bo = tradeOrder.bracketOrder;
+            let rr = tradePlan.getBORRratio(bo);
+            let score = oddsEnhancers.getTotalScore(bo.oddsEnhancer);
+            let reason = null;
+            if (!(rr >= p.minRewardRiskRatio)) {
+                reason = 'RR was too low';
+            } else if (!(score >= p.minOddsEnhancerScore)) {
+                reason = 'Score was too low';
+            }
+            intents.push({
+                uid: tradePlan.getBOUID(bo, tradeOrder.targetZoneTimeStampMilli, tradeOrder.entryZoneTimeStampMilli),
+                timeframe: cell.timeframe,
+                zone: cell.zone,
+                bracketOrder: bo,
+                entryZoneTimeStampMilli: tradeOrder.entryZoneTimeStampMilli,
+                targetZoneTimeStampMilli: tradeOrder.targetZoneTimeStampMilli,
+                rewardRisk: rr,
+                score: score,
+                accepted: reason === null,
+                reason: reason
+            });
+        }
+        return intents;
+    }
+
+    /** Entry zone to trade order (TradingLogic.getTradeOrder). @private */
+    tradeOrder(zone, role, result, barMaps, snapshot, p) {
+        let price = snapshot.prices[role];
+        let entryAndStop = tradePlan.getEntryAndStop(zone, price);
+        if (entryAndStop.risk === 0) {
+            return false;
+        }
+        let zoneMaps = result.zones[role];
+        let opposing = zones.isDemand(zone, price) ?
+            zones.getOpposingZoneFrom(zoneMaps.supply, zone[0].time) :
+            zones.getOpposingZoneFrom(zoneMaps.demand, zone[0].time);
+        if (!opposing) {
+            return false;
+        }
+        // Scored on the opposing zone (KNOWN DEFECT, fixed by T21)
+        let barMap = barMaps[role];
+        let lastTime = opposing[opposing.length - 1].time;
+        let enhancers = oddsEnhancers.getOddEnhancers({
+            touchCount: this.touchCount(opposing, barMap, snapshot.now),
+            legs: oddsEnhancers.getLegsOut(Array.from(getBarsMapped(barMap, lastTime, snapshot.now,
+                snapshot.now).values()), p.excitingBodyFraction),
+            zoneLength: opposing.length,
+            htfReward: result.htfReward,
+            htfRisk: result.htfRisk
+        }, p);
+        let blank = tradePlan.getBracketOrderBlank(snapshot.orderTypes, p.contractMultiple);
+        return tradePlan.buildTradeOrder(entryAndStop, opposing, price, enhancers, blank, 'pending');
+    }
+}
+
+StrategyEngine.ROLES = ROLES;
+StrategyEngine.getBarsMapped = getBarsMapped;
+StrategyEngine.toBarMap = toBarMap;
+
+module.exports = StrategyEngine;

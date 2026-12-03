@@ -23,8 +23,8 @@ const MINUTE_MS = 60000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /**
- * How far back the engine's init() reads each timeframe role, in days. Taken from
- * TradingLogic.getAPIBars (src/tradinglogic.js): HTF 3 x 31 days, ITF 31 days, LTF 3 days.
+ * How far back the engine's init() reads each timeframe role, in days. Copied from `historyMinutes` in
+ * src/engine/params.js, which TradingLogic.getAPIBars reads: HTF 3 x 31 days, ITF 31 days, LTF 3 days.
  * The connector checks the real requests (WarmupError), so a change in the engine fails loudly; this
  * table only decides how much data the runner loads before the first replayed bar.
  */
