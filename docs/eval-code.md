@@ -75,18 +75,18 @@ Every non-zero line of the summary other than "expected failing" and "passing" n
 
 ## Current counts
 
-Measured on 2026-12-03 from `npm run eval:code` on the T20 branch (issue #65), not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Before T20 the counts were 156 rules, 158 fixtures, 119 passing and 37 expected failing (T19 had implemented 20 rules, retagged 2 to T23 and added 5 rules with one fixture each); T20 implemented 6 rules and added none.
+Measured on 2026-12-03 from `npm run eval:code` on the T21 branch (issue #66), not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Before T21 the counts were 156 rules, 158 fixtures, 125 passing and 31 expected failing; T21 implemented 13 rules, added 2 rules with one fixture each (`enhancer.profit.no_fresh_opposing` and its supply twin) and retagged 1 rule to T23.
 
 | | Count |
 |---|---|
-| Rules in the registry | 156 |
-| Fixtures | 158 |
-| Passing (implemented) | 125 |
-| Expected failing | 31 |
+| Rules in the registry | 158 |
+| Fixtures | 160 |
+| Passing (implemented) | 140 |
+| Expected failing | 18 |
 | Unexpected pass or fail | 0 |
 | Decision-matrix cells covered | 18 of 18, all pass (T22 fixed the two that read the ITF zone: High / Supply / Uptrend and Low / Demand / Downtrend) |
 
-Expected failures by the plan task that fixes them: T21 odds enhancers and minimum score (14), T23 exit plans, trail, entry modes, missed entries and the stop buffer (17). T20 has none left (its 6 rules, demand and supply, are implemented). T18 (9 rules), T19 and T20 have none left: its two stop-buffer rules (`trade.stop.buffer_beyond_distal.*`) moved to T23, which owns the stop buffer. Four T22 curve fixtures changed their input bars with T19 (`curve.js`), and the two "price outside the range" fixtures changed again with T20: a bar that reaches into a zone is now a visit, which makes the zone not fresh, so they gap over the zone and run on `zone_detection: 'legacy'`: under the spec zone detection a close beyond a zone's distal line removes the zone (spec 5.1) and a single boring candle is a base, so the two "price outside the range" fixtures close inside the zone at most half deep, the "no fresh demand" retest bar is exciting, and the two "nearest fresh" fixtures run on `zone_detection: 'legacy'`, because a newer demand below an older one can only form after a close that removes the older one. No expected result changed.
+Expected failures by the plan task that fixes them: T23 exit plans, trail, entry modes, missed entries and the stop buffer (17), and the seiden confirmation entry (1, `score.seiden.confirmation_at_8`: T21 decides the entry mode and the confirmation order is T23's, so the rule carries a `note` and is retagged to T23). T21 has none left of its own (13 rules implemented). T20 has none left (its 6 rules, demand and supply, are implemented). T18 (9 rules), T19 and T20 have none left: its two stop-buffer rules (`trade.stop.buffer_beyond_distal.*`) moved to T23, which owns the stop buffer. Four T22 curve fixtures changed their input bars with T19 (`curve.js`), and the two "price outside the range" fixtures changed again with T20: a bar that reaches into a zone is now a visit, which makes the zone not fresh, so they gap over the zone and run on `zone_detection: 'legacy'`: under the spec zone detection a close beyond a zone's distal line removes the zone (spec 5.1) and a single boring candle is a base, so the two "price outside the range" fixtures close inside the zone at most half deep, the "no fresh demand" retest bar is exciting, and the two "nearest fresh" fixtures run on `zone_detection: 'legacy'`, because a newer demand below an older one can only form after a close that removes the older one. No expected result changed.
 
 ## Not covered
 
@@ -94,7 +94,8 @@ These spec rules have no fixture yet, with the reason:
 
 - Zone entry (spec section 10, item 23): the spec marks it not implemented, because the source gives no trigger price.
 - Key Conditions, Asset-Class Specific and All Asset Classes enhancers (item 27): not defined in the source.
-- ATR smoothing: the spec says ATR(14) and the source does not say simple or Wilder. The spec chooses simple (section 12 item 33, a research default, added with T22) and `atr.js` tests `candles.getAtr`, but the enhancer and trade fixtures still keep every ATR comparison clear of its threshold under either method (see the comments in `enhancers.js`), so the stop-buffer ATR term and the exact 1.5 x ATR and 1.0 x ATR boundaries are not tested.
+- ATR smoothing: the spec says ATR(14) and the source does not say simple or Wilder. The spec chooses simple (section 12 item 33, a research default, added with T22) and `atr.js` tests `candles.getAtr`, but the enhancer and trade fixtures still keep every ATR comparison clear of its threshold under either method (see the comments in `enhancers.js`), so the stop-buffer ATR term and the exact 1.5 x ATR and 1.0 x ATR boundaries are not tested here. The exact strength boundaries are tested by `engine.oddsenhancers.unit.test.js`, whose fixture has an ATR of exactly 10 under either method.
+- Strength: a leg-out that reverses (an exciting drop after the rally) is cut at the reversal (spec section 12 item 37): a research default with a unit test and no golden fixture.
 - Timeframe presets (item 24, task T25), the "last closed LTF bar close is current price" rule (item 6), and the order a stop is placed after a fill (item 30, covered by the bracket tests): not part of the zone, curve, trend and trade logic these fixtures drive.
 - "Without cutting through candles" (image25, image8), the look-back that finds the zone: the spec gives no stop rule for the search. The nearest-fresh curve fixtures touch it; no rule tests it alone.
 - The leg-in as "a series of exciting candles" (image26): the spec sets the minimum at one candle (`min_legin_candles = 1`), which `zone.legin.required` covers. A fixture for a longer leg-in would only test a parameter that has no source.

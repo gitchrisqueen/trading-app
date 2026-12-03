@@ -69,6 +69,12 @@ Never edit a fixture to make a test pass. Add a new fixture instead, so the old 
 
 From the plan, section 4. Each is still present in the code and has at least one known-defect test.
 
+Fixed by T21 (issue #66) and no longer pinned as defects: the strength angle (price over milliseconds, always about
+0), the odds enhancers scored on the opposing zone, the profit zone as one HTF number and the fixed minimum score of 7.
+The old scoring is still selectable as `scoringRules: 'legacy'` (a backtest only: the constructors, `init` and
+`StrategyEngine` refuse it otherwise), and the `legacy scoring` blocks in the trades test and the replay-equivalence test
+pin it, so an A/B backtest compares against exactly what ran before.
+
 Fixed by T20 (issue #65) and no longer pinned as defects: wick-only touches were ignored and one crossing still
 counted as fresh. The pre-T20 count is still selectable as `freshnessRules: 'legacy'` (a backtest only: the
 constructors and `init` refuse it otherwise), and the `legacy freshness rules` block in the freshness tests pins it.
@@ -81,20 +87,19 @@ backtest runner does this): the same guard T22 added for `contextRules`.
 
 | Defect | Test file | Fixed by |
 |---|---|---|
-| Strength angle is atan(price / milliseconds), so it is always about 0; uses `legEnd.low` for `legEnd.high` | trades | T21 |
-| Odds enhancers are scored on the opposing zone, not the entry zone | trades | T21 |
 | Trail stop steps by 1R; neither preset plan exists | orders | T23 |
 
 Not pinned, because they are already fixed: the instrument defect (fixed by T25, issue #70: zones came from `BTC-PERPETUAL` but orders went to the most liquid dated future; now one `instrument` serves every timeframe and every order, and the old map is only `marketSetup: 'legacy'`, which a backtest can select and a live start-up refuses; `tradinglogic.bars.unit.test.js` pins it under "legacy market setup", and `engine.market.unit.test.js` pins the presets), the sizing defects (risk capped at the tick size so size ignored the stop distance, size rounded up, an inverted leverage clamp) and the floored reward-to-risk ratio (fixed by T18, issue #63: `sizing.positionSize` sizes from the stop distance and rounds down, `getBORRratio` returns the raw ratio; the old sizing stays only as `sizingMode: 'legacy'`, which a backtest can select and a live run refuses, and `tradinglogic.sizing.unit.test.js` pins it under "legacy sizing"), the curve, trend and decision-table defects (fixed by T22: the curve used the latest zones and called price outside the range Equal, the trend had no tolerance and an unknown trend threw, and two matrix cells read the ITF zone). The old behaviour is still selectable with `contextRules: 'legacy'`, in a backtest only, and the `legacy` blocks in the curve, trend, trades and bars tests pin it, so an A/B backtest compares against exactly what ran before. The unknown-trend crash of `init` and the overlapping `handleOpenOrders` calls (fixed by T10, issue #55; `tradinglogic.bars.unit.test.js` now pins the fixed behaviour), the zone update and bar eviction defects (fixed by T11, issue #56: `updateBaseMap` now calls `pop()`, and `removeFirstBarFromMap` evicts from the bar map of the timeframe, keeping every bar from the oldest known zone onward, so the map is not yet bounded in practice, see the last row of the spec rules table), the bracket safety and `placeBracketOrder` result defects (fixed by T02, PR #77) and the Dockerfile run path (fixed by T01, PR #76). The plan's "any position in profit is closed when no orders remain" rule was replaced in T02 by `reconcileOrphanPosition`, which the bracket test covers. Nothing here pins `src/deribit.js`; the fake connector stands in for it.
 
 ## Spec rules not implemented yet
 
-10 `test.failing` tests. Spec sections refer to `wiki/TradingStrategyDoc_text_only.md`. The five zone
-rules (T19) were implemented by issue #64 and the three freshness rules (T20) by issue #65; they are normal tests now.
+7 `test.failing` tests. Spec sections refer to `wiki/TradingStrategyDoc_text_only.md`. The five zone
+rules (T19) were implemented by issue #64, the three freshness rules (T20) by issue #65 and the four odds-enhancer rules
+(T21: entry zone, profit zone per trade, ATR strength, minimum score 8) by issue #66; they are normal tests now.
 
 | Rule | Spec section | Test file | Task |
 |---|---|---|---|
-| Odds enhancers on the entry zone; profit zone per trade; ATR strength; minimum score 8 | 9 | trades | T21 |
+| Seiden mode places a confirmation entry for a score under the limit score (T21 decides the entry mode; the order is T23's) | 9 | odds enhancers | T23 |
 | Plan #1: stop to breakeven at 2R, not 1R steps | 11.3 | orders | T23 |
 | Weekly bars (HTF of the `weekly` preset) can be supplied | 2 | market | needs weekly bars in the aggregator and the connector |
 | Monthly bars (HTF of the `monthly` preset) can be supplied | 2 | market | needs monthly bars in the aggregator and the connector |
