@@ -180,19 +180,23 @@ class Deribit extends iDataConnector {
     }
 
     /**
-     * Returns the account total in bitcoin which equals the portfolio equity + the portfolio total profit and loss
+     * Returns the account total equity in bitcoin from `portfolio.equity`.
+     * Per the Deribit API docs (https://docs.deribit.com/api-reference/account-management/private-get_account_summary),
+     * `equity` is `balance + futures_session_upl + futures_session_rpl + options_value`, so it already includes
+     * open position P&L (`total_pl` must not be added on top). Position sizing derives realised
+     * balance via `sizing.realisedBalance(total, position, currency)`.
      * @returns {number}
      */
     getAccountTotalBTC() {
-        return this.getPortfolioEquityBTC() + this.getPortfolioTotalPLBTC();
+        return this.getPortfolioEquityBTC();
     }
 
     /**
      * Equity for the risk limits (T24, docs/risk-limits.md): the portfolio's `equity` field alone, which Deribit
      * defines as the cash balance plus futures session UPL and RPL plus the options mark value
-     * (private/get_account_summary), so it already holds the open P&L. `getAccountTotalBTC` adds `total_pl` on top,
-     * which counts the open P&L twice; it is left as it is because the sizing reads it. `time` is when the portfolio
-     * was last received (wall clock ms), or null before the first one.
+     * (https://docs.deribit.com/api-reference/account-management/private-get_account_summary),
+     * so it already holds the open P&L. `time` is when the portfolio was last received (wall clock ms), or null
+     * before the first one.
      * @returns {{equity: number, currency: string, time: (number|null)}}
      */
     getEquitySnapshot() {

@@ -1410,8 +1410,8 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
         // Fresh: no second request
         await d.refreshAccountIfOlderThan(60000);
         expect(api.get_account_summary).toHaveBeenCalledTimes(1);
-        // The sizing total still adds total_pl (unchanged by this task)
-        expect(d.getAccountTotalBTC()).toBeCloseTo(1.4, 10);
+        // The sizing total uses equity alone (equity already includes total_pl)
+        expect(d.getAccountTotalBTC()).toBeCloseTo(1.2, 10);
         d.portfolio = null;
         expect(d.getEquitySnapshot().equity).toBeNaN();
         // A portfolio pushed on the channel is stamped too

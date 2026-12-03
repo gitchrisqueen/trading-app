@@ -186,7 +186,8 @@ class iDataConnector {
     }
 
     /**
-     * Account total in BTC (equity plus total profit and loss). Synchronous.
+     * Account total in BTC: the equity, which already includes the open position's profit and loss (the sizing
+     * removes that part itself, see sizing.realisedBalance). Synchronous.
      * @returns {number}
      */
     getAccountTotalBTC() {
