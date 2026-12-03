@@ -10,6 +10,14 @@
 // `exitRules: 'legacy'` keeps the behaviour before T23 (stop on the distal line, target at the opposing zone, stop
 // stepped by `trailStepR`, entry cancelled at 2/3 of the reward in either direction). Those paths live where they
 // always lived (TradeManager.legacyUpdateTrailStops, TradeManager.legacyHandleMissedEntries) and do not call here.
+//
+// Exit engineering, variant V08a (docs/exit-engineering.md): `trailMode: 'structure'` (the stop trails the newest
+// confirmed swing pivot of the LTF) and `timeStopBars` (a position still open that many closed LTF bars after its
+// fill is closed at market). Both are research variants, not course rules, and both are off by default.
+// `timeStopBars` is not in DEFAULT_PARAMS: a missing key means 0 (off), so the recorded parameters of a run without
+// it are unchanged.
+
+const {getPivots} = require('./trend');
 
 /** The preset plans (spec section 11.3). R multiples; null means "not part of the plan". */
 const EXIT_PLANS = Object.freeze({
@@ -20,7 +28,7 @@ const EXIT_PLANS = Object.freeze({
 });
 
 const EXIT_RULES = Object.freeze(['spec', 'legacy']);
-const TRAIL_MODES = Object.freeze(['off', 'technical']);
+const TRAIL_MODES = Object.freeze(['off', 'technical', 'structure']);
 const ENTRY_MODES = Object.freeze(['limit', 'confirmation']);
 
 // Floating-point slack for comparisons of prices that are whole ticks (for example 0.1 + 0.2 against 0.3)
@@ -66,6 +74,22 @@ function assertExitRules(p, isBacktest) {
     if (!(isPositive(p.missedEntryFraction) && p.missedEntryFraction <= 1)) {
         throw new Error(`missedEntryFraction must be above 0 and at most 1; got ${p.missedEntryFraction}`);
     }
+    if (p.timeStopBars !== undefined && !(Number.isInteger(p.timeStopBars) && p.timeStopBars >= 0)) {
+        throw new Error(`timeStopBars must be an integer, 0 (off) or more; got ${p.timeStopBars}`);
+    }
+    // The legacy exit paths do not implement the V08a exits: refuse them together rather than ignore a setting
+    if (p.exitRules === 'legacy' && (p.trailMode === 'structure' || timeStopBars(p) > 0)) {
+        throw new Error("trailMode 'structure' and timeStopBars need exitRules 'spec'");
+    }
+}
+
+/**
+ * The time stop's bar count (V08a): `timeStopBars`, or 0 (off) when the key is missing.
+ * @param {Object} p
+ * @returns {number}
+ */
+function timeStopBars(p) {
+    return p.timeStopBars === undefined ? 0 : p.timeStopBars;
 }
 
 /**
@@ -257,7 +281,8 @@ function favourable(direction, best, price) {
  * @param {number} t.currentStop - the stop resting on the exchange
  * @param {number} t.price - current price
  * @param {number} t.best - best price seen since the fill (favourable)
- * @param {number|null} [t.trailStop] - the technical trail's stop, or null
+ * @param {number|null} [t.trailStop] - the trail's stop (technical or structure), or null
+ * @param {string} [t.trailReason] - the trail's name for the log (default 'technical trail')
  * @param {Object} p
  * @param {number} tick
  * @returns {{stop: number, reason: string}|null}
@@ -277,7 +302,7 @@ function nextStop(t, p, tick) {
         }
     }
     if (t.trailStop !== null && t.trailStop !== undefined && isFinite(t.trailStop)) {
-        candidates.push({stop: t.trailStop, reason: 'technical trail'});
+        candidates.push({stop: t.trailStop, reason: t.trailReason || 'technical trail'});
     }
     const minGap = Math.max(isPositive(tick) ? p.minStopDistanceTicks * tick : 0, 0);
     let chosen = null;
@@ -338,6 +363,51 @@ function technicalTrailStop(t, p, tick, atr) {
         }
     }
     return newest === null ? null : bufferedStop(t.direction, newest.distal, p, tick, atr);
+}
+
+/**
+ * The structure trail's stop (variant V08a, `trailMode: 'structure'`; research rule, not a course rule), or null.
+ * Long side: the newest confirmed swing low whose pivot bar opened at or after the fill, minus the stop buffer,
+ * rounded down to the tick. The short side is the mirror (swing high plus the buffer, rounded up). A swing pivot is
+ * the trend's (trend.getPivots, spec image7): `pivotLen` bars on each side, strictly beyond the bars on its left and
+ * not beyond the bars on its right. It is confirmed only once the `pivotLen` bars after it are in `bars`, which must
+ * hold closed bars only, so a later bar never changes an earlier answer. exits.nextStop decides whether the stop
+ * moves (only toward profit, never to or past price).
+ * @param {Object} t
+ * @param {'buy'|'sell'} t.direction
+ * @param {number} t.sinceTime - the fill time: only pivot bars that opened at or after it count
+ * @param {Array<{time: number, high: number, low: number}>} t.bars - closed LTF bars, oldest first
+ * @param {Object} p - `pivotLen` and the stop buffer
+ * @param {number} tick
+ * @param {number} atr - ATR of the LTF (0 or not finite when unknown)
+ * @returns {number|null}
+ */
+function structureTrailStop(t, p, tick, atr) {
+    const len = p.pivotLen >= 1 ? Math.floor(p.pivotLen) : 1;
+    const bars = t.bars || [];
+    let first = bars.findIndex((bar) => bar.time >= t.sinceTime);
+    if (first === -1) {
+        return null;
+    }
+    // getPivots never tests the first `len` bars of what it is given; give it at most `len` bars of left context
+    // before the first bar after the fill, so every pivot it can find opened at or after the fill
+    const pivots = getPivots(bars.slice(Math.max(0, first - len)), len, 1, t.direction === 'buy' ? 'low' : 'high');
+    return pivots.length === 0 ? null : bufferedStop(t.direction, pivots[0], p, tick, atr);
+}
+
+/**
+ * Is the time stop due (variant V08a, `timeStopBars`; research rule)? True once at least `n` closed bars that
+ * opened at or after the fill exist. `n` 0 is off: never due. `bars` must hold closed bars only.
+ * @param {number} sinceTime - the fill time
+ * @param {Array<{time: number}>} bars - closed LTF bars, oldest first
+ * @param {number} n - timeStopBars
+ * @returns {boolean}
+ */
+function timeStopDue(sinceTime, bars, n) {
+    if (!(n > 0) || !isFinite(sinceTime)) {
+        return false;
+    }
+    return (bars || []).filter((bar) => bar.time >= sinceTime).length >= n;
 }
 
 /**
@@ -415,6 +485,9 @@ module.exports = {
     favourable,
     nextStop,
     technicalTrailStop,
+    structureTrailStop,
+    timeStopBars,
+    timeStopDue,
     isMissedEntry,
     confirmationEntry
 };
