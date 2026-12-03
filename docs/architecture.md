@@ -687,8 +687,8 @@ spec rules (zone detection, freshness, scoring, context and exit rules all `spec
 | Zone selection (`getLatestZone`, `getOpposingZoneFrom`, `getNewestBaseTime`) | a sort of the zone map on each call | one pass in the same order | the order of the old sort is decided by the key's string followed by a comma |
 
 `getRetainedFromTime` takes the oldest bar any of them needs; after a new bar, `trimBarMap` evicts the bars before it,
-but never below the size `init` loaded. Bound per timeframe: the loaded size (with the default windows, 93 HTF bars,
-744 ITF bars and 288 LTF bars on the daily preset), or the bars since the oldest time a reader needs, if more: the scan
+but never below the size `init` loaded. Bound per timeframe: the loaded size (on the daily preset with the default
+windows of 93, 31 and 3 days, a replay loads 92 HTF, 744 ITF and 288 LTF bars), or the bars since the oldest time a reader needs, if more: the scan
 cut less `atrPeriod` + 1 bars, the trend's third newest pivots, an open position's fill. None of these depends on how
 long the run is. Until a timeframe's first zone is found, every bar is kept (the first scan reads them all).
 
@@ -703,4 +703,5 @@ calls and decisions. The six-week real-data check and the measurements are in `d
 
 **What still grows.** Zones still never expire, so the zone maps, the freshness counters and the registry grow with
 the run, and each bar still classifies every zone (`discoverZones`) and checks every zone for invalidation. That work
-per bar grows with the number of zones (issue #<followup>).
+per bar grows with the number of zones. Over the full history before the holdout (2019 to 2025) the LTF held 116
+valid zones after six months and 333 at the end, and the replay took 426 s; see `docs/backtest.md`, "Known limits".

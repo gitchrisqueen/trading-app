@@ -255,10 +255,34 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   (`src/engine/barseries.js`): range reads are binary searches and touch counts are extended bar by bar. At
   commit 643271b the same run takes 2.67 s (7,539 bars per second) and writes the same ledger and requests, byte
   for byte. `npm run bench:replay` replays a seeded synthetic data set (the one the replay-equivalence test pins)
-  and prints bars per second, to compare later changes on one machine. The speed still falls as a run goes on,
-  because the bar and base maps grow without bound (issue #134): over six weeks of the daily preset, the replay
-  slowed from about 7,900 to about 1,100 bars per second. A multi-year replay needs the zone expiry rule that
-  issue asks for.
+  and prints bars per second, to compare later changes on one machine. Until #134 the speed still fell as a run
+  went on, because each bar map kept every bar from its oldest zone onward.
+- **Bounded bar maps (#134).** Measured on 2026-12-03 on one machine with about 10 other processes' load (1-minute
+  load average 9 to 11), not reproduced by CI. Master e32fc17 against this change at 504a65e, daily preset, every
+  rule at its default, `npm run backtest` with `scripts/backtest/growth-probe.js` preloaded (it prints, every month
+  of bars, that month's bars per second, the heap, the bars held and the zones held per timeframe). One year,
+  2024-11-01 to 2025-11-01 (525,600 bars):
+
+  | Month ending | Master bars/s | Master bars held HTF / ITF / LTF | This change bars/s | This change bars held | Zones HTF / ITF / LTF (both) |
+  |---|---|---|---|---|---|
+  | 2024-11-30 | 20,924 | 119 / 1,234 / 2,506 | 19,886 | 92 / 744 / 288 | 7 / 34 / 37 |
+  | 2025-01-29 | 8,717 | 179 / 2,674 / 8,266 | 27,246 | 92 / 744 / 288 | 9 / 36 / 49 |
+  | 2025-03-30 | 1,170 | 239 / 4,114 / 14,026 | 22,395 | 92 / 744 / 288 | 12 / 45 / 62 |
+  | 2025-06-28 | 743 | 329 / 6,274 / 22,666 | 25,302 | 92 / 744 / 288 | 10 / 43 / 47 |
+  | 2025-10-26 | 1,613 | 449 / 9,154 / 34,186 | 32,611 | 92 / 744 / 288 | 10 / 39 / 48 |
+
+  The whole year took 274.4 s on master (1,916 bars per second) and 19.3 s with this change (27,218), with the same
+  ledger, order calls and decisions (ledger sha256 `ffafbe32...`, requests sha256 `c59d31f0...`, the run manifests'
+  hashes). Peak RSS was 254 MB and 252 MB: memory was never the limit. The bars held stay at the size `init` loaded (the
+  daily preset's 93-day, 31-day and 3-day windows gave 92, 744 and 288 closed bars). The six-week replay of the
+  issue (2025-08-03 08:00 UTC to 2025-09-15) gives the same ledger on both (sha256 `61a5deab...`); on master
+  e32fc17 it no longer slows much over six weeks, because far fewer zones stay valid than when the issue was
+  written (25 LTF zones after six weeks, against 428 then). The full history before the holdout, 2019-01-01 to
+  2025-12-01 (3,637,440 bars), now replays in 426 s (8,537 bars per second; peak RSS 944 MB). What still grows is
+  the number of valid zones (LTF 116 after six months, 333 after six and a half years), because zones never expire,
+  and the work per bar over them (classifying each zone, checking each for invalidation, the zone registry): the
+  monthly speed fell from about 24,000 to about 6,300 bars per second over that run. A multi-year replay is
+  feasible; a zone expiry rule would still be a spec decision, not needed for speed.
 - **Engine defects show up in results.** The smoke run hit a defect where a finished bracket is re-placed and its
   fill is never protected (issue #121, fixed: a finished uid is no longer queued again), and the zone-type defect
   that T19 fixed (issue #64: the type followed the price, so a broken zone flipped). A backtest of today's engine
