@@ -196,6 +196,57 @@ module.exports = [
         expected: {sent: 'limit', queued: false}
     },
 
+    // One zone pair (issue #193, spec section 5). The buy from the demand of supplyDemand(S): entry 92, zone 88 to 92,
+    // price 96. Strength 2 and time 2 are fixed, so the score is freshness + 4 + the profit zone given. A bar whose
+    // low reaches 92 or below is a visit to the zone (wick rule). The minimum score is 8.
+    {
+        rule: 'entry.zone_pair.one_bracket', name: 'two decisions with stops a tick apart: one bracket queued',
+        kind: 'zonePair', bars: {LTF: supplyDemand(120)}, price: PRICE, curve: 'low', trend: 'up',
+        params: {stop_buffer_ticks: 0, stop_buffer_atr: 0.5}, enhancers: {strength: 2, time: 2, profitZone: 3},
+        // The buffer is half the ATR. The added bar (a boring bar, range 13, low 95: not in the zone) raises the
+        // ATR, so the stop moves one tick (83.5 to 83) and the 3R target with it: the second decision has a new uid
+        // for the same zone pair. It replaces the first in the queue instead of joining it
+        steps: ['decide', {bars: [[96, 108, 95, 97]]}, 'decide'],
+        expected: {entries: [], queued: 1, replaced: 1, staleDropped: 0}
+    },
+    {
+        rule: 'entry.zone_pair.stale_score_dropped', name: 'a visit before the entry is placed drops a score of 8.5',
+        kind: 'zonePair', bars: {LTF: supplyDemand(104)}, price: PRICE, curve: 'low', trend: 'up', params: NO_BUFFER,
+        enhancers: {strength: 2, time: 2, profitZone: 1.5},
+        // Queued at 3 + 4 + 1.5 = 8.5. The bar's wick reaches 91, inside the zone: one visit, freshness 1.5, score
+        // 7 < 8. Price 96 is outside the zone, so the entry is not missed (#179); it is dropped for its score
+        steps: ['decide', {bars: [[95, 96, 91, 95]]}, 'place'],
+        expected: {entries: [], queued: 0, replaced: 0, staleDropped: 1}
+    },
+    {
+        rule: 'entry.zone_pair.stale_score_dropped', name: 'a score of 10 still holds after the visit and is placed',
+        kind: 'zonePair', bars: {LTF: supplyDemand(104)}, price: PRICE, curve: 'low', trend: 'up', params: NO_BUFFER,
+        enhancers: {strength: 2, time: 2, profitZone: 3},
+        // Queued at 3 + 4 + 3 = 10; after the visit 1.5 + 4 + 3 = 8.5 >= 8: the limit entry is sent
+        steps: ['decide', {bars: [[95, 96, 91, 95]]}, 'place'],
+        expected: {entries: ['first'], queued: 0, replaced: 0, staleDropped: 0}
+    },
+    {
+        rule: 'entry.zone_pair.trade_again_lower_freshness', name: 'traded once, decided again at 8.5: traded again',
+        kind: 'zonePair', bars: {LTF: supplyDemand(104)}, price: PRICE, curve: 'low', trend: 'up', params: NO_BUFFER,
+        enhancers: {strength: 2, time: 2, profitZone: 3},
+        // The first entry (score 10) fills on the visit and the trade ends. The next decision scores the zone with
+        // one visit: 1.5 + 4 + 3 = 8.5 >= 8, so it is traded again. Its prices equal the first's (no buffer), so it
+        // goes out under the repeat label, never the finished one
+        steps: ['decide', 'place', {bars: [[95, 96, 91, 95]]}, 'finish', {bars: [[95, 97, 94, 96]]}, 'decide',
+            'place'],
+        expected: {entries: ['first', 'repeat'], queued: 0, replaced: 0, staleDropped: 0}
+    },
+    {
+        rule: 'entry.zone_pair.trade_again_lower_freshness', name: 'traded once, decided again at 7: not traded',
+        kind: 'zonePair', bars: {LTF: supplyDemand(104)}, price: PRICE, curve: 'low', trend: 'up', params: NO_BUFFER,
+        enhancers: {strength: 2, time: 2, profitZone: 1.5},
+        // First entry at 8.5. After its fill visit the zone scores 1.5: 1.5 + 4 + 1.5 = 7 < 8, no second trade
+        steps: ['decide', 'place', {bars: [[95, 96, 91, 95]]}, 'finish', {bars: [[95, 97, 94, 96]]}, 'decide',
+            'place'],
+        expected: {entries: ['first'], queued: 0, replaced: 0, staleDropped: 0}
+    },
+
     // Reward to risk
     {
         rule: 'rr.raw_ratio_not_floored', name: 'reward to risk is not floored', kind: 'bracket',
