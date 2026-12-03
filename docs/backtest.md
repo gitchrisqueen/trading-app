@@ -60,6 +60,7 @@ and timeframes (see the `marketSetup` row below).
    | `strategy` | `zones` | What is replayed: `zones` (the trading engine) or `tsmom` (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md)). A `zones` config normalises to exactly what it did before this key existed (no `strategy` field), so its config hash and every output are unchanged; a test pins them. `tsmom` refuses `timeframes`, `contextRules`, `zoneDetection`, `freshnessRules`, `sizingMode`, `marketSetup` and the T23 entry and exit keys |
    | `tsmom` | the defaults in [benchmark-tsmom.md](benchmark-tsmom.md) | Overrides of the benchmark's parameters (`strategy: "tsmom"` only). The normalised config records every parameter, so the hash covers them |
    | `fundingHistory` | none | Path of the fetched `funding.csv` ([data.md](data.md)). Its rows inside the replay range become the broker's `fundingSeries` (below, "Funding history"); the manifest records the file's sha256 and the rows used. Either strategy |
+   | `slowTrendGate` | off | `on` blocks a zone trade against the slow trend (the benchmark's direction on closed daily bars), variant V02 ([variant-slow-trend.md](variant-slow-trend.md)). Written to the normalised config, the engine parameters and their hashes only when `on`, so `off` or absent hashes as before. Refused with a preset that has no daily bar (`hourly`) and with `tsmom`. With it on, `decisions.json` also holds one record per blocked bracket (`uid: null`, `blockedUid`) |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 

@@ -42,6 +42,7 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `exits.js` | Entries and exits (T23): stop buffer, limit and confirmation entries, the exit plans and their targets, the reward-to-risk filter per plan, the stop moves (breakeven, technical trail), the missed-entry rule, the parameter checks | a bracket, prices, bars, zone lines, parameters | prices, `{stop, reason}` or null, booleans |
 | `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
 | `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, stop moves (spec and legacy), broken-bracket clean-up | a Broker and its host (TradingLogic) | orders on the broker |
+| `slowtrend.js` | Variant V02, off by default: the slow trend (the benchmark's 28, 56 and 84-day direction on closed daily bars) and the gate that keeps a bracket against it out of the queue ([variant-slow-trend.md](variant-slow-trend.md)). Called from `TradingLogic.entryFilter` and `StrategyEngine.entryFilter` | `slowTrendGate`, the bracket's side, the daily bars, the current time | null when off, else `{blocked, slowTrend}` |
 
 ## Data that flows between modules
 
@@ -123,6 +124,7 @@ split, while `__tests__/engine.strategyengine.unit.test.js` only checks that Str
 | T23 (landed) | `exits.js`, `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter; the old rules stay as `exitRules: 'legacy'` |
 | T24 | `trademanager.js` (risk limits) | Daily loss limit, max open positions, kill switch, live-trading gate |
 | T25 (landed) | `market.js`, `params.js` (`instrument`, `timeframePreset`, `marketSetup`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets; the old map and the Daily / 180 / 60 set stay as `marketSetup: 'legacy'` |
+| V02 (landed) | `slowtrend.js`, the `entryFilter` of `tradinglogic.js` and `strategyengine.js` | The slow-trend gate, `slowTrendGate: 'on'`; absent or `off` is the engine before it. Rolled back by reverting its PR |
 
 Each task changes the defaults it owns in `params.js`. A changed default is a behaviour change and follows
 [testing.md](testing.md): the matching known-defect and spec tests move in the same PR.
