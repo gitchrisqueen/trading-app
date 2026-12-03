@@ -3,15 +3,20 @@
  */
 
 /**
- * Growth probe (issue #134): preload it into `npm run backtest` to print, every 10,080 replayed bars (one week of
- * 1-minute bars), the replay speed of that week, the heap, and the bars and zones the engine holds per timeframe. It
- * reads the engine and changes nothing, so the run, its trial record and its outputs are the same as without it.
+ * Growth probe (issue #134): preload it into `npm run backtest` to print, every `GROWTH_PROBE_EVERY` replayed bars
+ * (default 10,080, one week of 1-minute bars), the replay speed of that interval, the heap, and the bars and zones the
+ * engine holds per timeframe. It reads the engine and changes nothing, so the run, its trial record and its outputs
+ * are the same as without it.
  *
  *   NODE_OPTIONS="--require ./scripts/backtest/growth-probe.js" npm run backtest -- --config my-config.json
+ *   GROWTH_PROBE_EVERY=43200 NODE_OPTIONS="--require ./scripts/backtest/growth-probe.js" npm run backtest -- ...
  *
  * Each line goes to stderr:
- *   [growth] bars <n> sim <date> bps <bars per second this week> heapMB <n> held <HTF>/<ITF>/<LTF> zones <...>
- * At the end it prints the peak RSS. Timings depend on the machine and its load: compare runs on one machine.
+ *   [growth] bars <n> sim <date> bps <bars per second this interval> heapMB <n> held <HTF>/<ITF>/<LTF> zones <...>
+ * At the end it prints the peak RSS (converted from kilobytes as Linux reports it; macOS reports bytes, so the figure
+ * there is 1,024 times too large). Timings depend on the machine and its load: compare runs on one machine.
+ * Run it from the repo root: it loads `src/` from the current directory. It follows the last engine whose `init` ran,
+ * so a run with several engines (a portfolio run) reports one of them.
  */
 'use strict';
 

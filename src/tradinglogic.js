@@ -1308,51 +1308,75 @@ class TradingLogic {
         if (times.length === 0) {
             return Infinity;
         }
-        let p = this.params;
-        let atrBars = Math.floor(p.atrPeriod) + 1;
-        // The ATR of the exits and the trend
-        let from = times[Math.max(0, times.length - (atrBars + 1))];
+        let atrBars = Math.floor(this.params.atrPeriod) + 1;
         // The zone scan: from the scan cut, which stays at the newest scan start used so far (below it the zone
         // registry answers, see updateSpecZoneMapBounded); every bar until a first zone is found
         if (!this.scanCuts.has(timeframe)) {
             return -Infinity;
         }
-        from = Math.min(from, times[Math.max(0, lowerBoundTime(times, this.scanCuts.get(timeframe)) - atrBars)]);
-        if (baseMap && baseMap.size > 0) {
-            let trackers = this.freshnessTrackers.get(timeframe);
-            let confirmations = this.confirmationTrackers.get(timeframe);
-            let confirming = this.mayConfirmEntries() && (timeframe == this.LTF || timeframe == this.ITF);
-            for (const zone of baseMap.values()) {
-                from = Math.min(from, freshness.oldestTimeNeeded(zone, p, trackers));
-                if (confirming) {
-                    let tracker = confirmations ? confirmations.get(zone[0].time) : undefined;
-                    from = Math.min(from, tracker ? tracker.lastTime : zone[zone.length - 1].time);
-                }
+        let scanFrom = times[Math.max(0, lowerBoundTime(times, this.scanCuts.get(timeframe)) - atrBars)];
+        // The ATR of the exits and the trend
+        let atrFrom = times[Math.max(0, times.length - (atrBars + 1))];
+        return Math.min(scanFrom, atrFrom, this.retainedForZones(timeframe, baseMap),
+            this.retainedForRegistry(timeframe), this.retainedForTrend(timeframe), this.retainedForFills(timeframe));
+    }
+
+    /**
+     * Retention for the zones held: each zone's visit counter from its last bar and, while entries may be confirmed
+     * (LTF, ITF), each zone's confirmation tracker from its last bar. @private
+     */
+    retainedForZones(timeframe, baseMap) {
+        let from = Infinity;
+        if (!baseMap) {
+            return from;
+        }
+        let trackers = this.freshnessTrackers.get(timeframe);
+        let confirmations = this.confirmationTrackers.get(timeframe);
+        let confirming = this.mayConfirmEntries() && (timeframe == this.LTF || timeframe == this.ITF);
+        for (const zone of baseMap.values()) {
+            from = Math.min(from, freshness.oldestTimeNeeded(zone, this.params, trackers));
+            if (confirming) {
+                let tracker = confirmations ? confirmations.get(zone[0].time) : undefined;
+                from = Math.min(from, tracker ? tracker.lastTime : zone[zone.length - 1].time);
             }
         }
-        // A removed zone whose invalidation rested on a bar that then changed is valid again, outside the map; a
-        // later scan can give it back, and then its freshness counts from its leg-out and its confirmation from its
-        // base. Only a bar still in progress can do this: it does not happen in a replay
+        return from;
+    }
+
+    /**
+     * Retention for a removed zone whose invalidation rested on a bar that then changed: it is valid again, outside
+     * the map, and a later scan can give it back; then its freshness counts from its leg-out and its confirmation
+     * from its base. Only a bar still in progress can do this: it does not happen in a replay. @private
+     */
+    retainedForRegistry(timeframe) {
+        let from = Infinity;
         let registry = this.zoneRegistries.get(timeframe);
-        if (registry) {
-            for (const key of registry.pending) {
-                let entry = registry.get(key);
-                if (entry.invalidation === null) {
-                    from = Math.min(from, freshness.countingStart(entry.zone).after,
-                        entry.zone[entry.zone.length - 1].time);
-                }
+        let pending = registry ? Array.from(registry.pending) : [];
+        for (const key of pending) {
+            let entry = registry.get(key);
+            if (entry.invalidation === null) {
+                from = Math.min(from, freshness.countingStart(entry.zone).after,
+                    entry.zone[entry.zone.length - 1].time);
             }
         }
+        return from;
+    }
+
+    /** Retention for the ITF trend: until the trend has been named once, it reads every bar. @private */
+    retainedForTrend(timeframe) {
+        let from = Infinity;
         if (timeframe == this.ITF) {
-            // Until the trend has been named once, it reads every bar
-            from = Math.min(from, this.trendRetainFrom === undefined ? -Infinity : this.trendRetainFrom);
+            from = this.trendRetainFrom === undefined ? -Infinity : this.trendRetainFrom;
         }
-        if (timeframe == this.LTF) {
-            for (const filledAt of this.tradeManager._filledAt.values()) {
-                if (Number.isFinite(filledAt)) {
-                    from = Math.min(from, filledAt);
-                }
-            }
+        return from;
+    }
+
+    /** Retention for the technical trail (LTF): the bars since the fill of each open position. @private */
+    retainedForFills(timeframe) {
+        let from = Infinity;
+        let fills = timeframe == this.LTF ? Array.from(this.tradeManager._filledAt.values()) : [];
+        for (const filledAt of fills) {
+            from = Number.isFinite(filledAt) ? Math.min(from, filledAt) : from;
         }
         return from;
     }

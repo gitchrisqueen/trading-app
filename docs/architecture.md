@@ -694,7 +694,9 @@ long the run is. Until a timeframe's first zone is found, every bar is kept (the
 
 Under a legacy rule set (backtest comparison only) the old rule stands: every bar from the oldest zone on, read as
 before. The assumption all incremental state here shares with the T20 counter: only the newest bar of a timeframe
-changes, and bars arrive in time order. In a replay every bar arrives closed.
+changes, and bars arrive in time order. In a replay every bar arrives closed. A restart rebuilds everything from the
+window `init` loads, as before #134: the registry, the trackers and the scan cut start empty, and a zone older than
+the window is not known again, so a restarted engine is not the same as one that ran on.
 
 **Proof.** `__tests__/backtest.replay-equivalence.unit.test.js` passes with its pinned values unchanged.
 `__tests__/engine.boundedbars.unit.test.js` replays 20 synthetic days under three rule sets twice, evicting and keeping

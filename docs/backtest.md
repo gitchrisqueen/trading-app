@@ -272,11 +272,15 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   went on, because each bar map kept every bar from its oldest zone onward.
 - **Bounded bar maps (#134).** Measured on 2026-12-03 on one machine with about 10 other processes' load (1-minute
   load average 9 to 11), not reproduced by CI. Master 92743a4 against this change at 76acbe7, daily preset, every
-  rule at its default, `npm run backtest` with `scripts/backtest/growth-probe.js` preloaded (it prints, every month
-  of bars, that month's bars per second, the heap, the bars held and the zones held per timeframe). One year,
-  2024-11-01 to 2025-11-01 (525,600 bars):
+  rule at its default, `npm run backtest` with `scripts/backtest/growth-probe.js` preloaded. The probe prints, every
+  `GROWTH_PROBE_EVERY` replayed bars (default 10,080, one week of 1-minute bars), that interval's bars per second,
+  the heap, the bars held and the zones held per timeframe. The table below used 43,200 (30 days), run from the repo
+  root on each checkout:
+  `GROWTH_PROBE_EVERY=43200 NODE_OPTIONS="--require ./scripts/backtest/growth-probe.js" npm run backtest -- --config <config> --quiet`,
+  with a config of `"timeframes": "daily"`, `"from": "2024-11-01"`, `"to": "2025-11-01"` and the defaults (on
+  master, pass the probe's path from this branch). One year, 2024-11-01 to 2025-11-01 (525,600 bars):
 
-  | Month ending | Master bars/s | Master bars held HTF / ITF / LTF | This change bars/s | This change bars held | Zones HTF / ITF / LTF (both) |
+  | 30 days ending | Master bars/s | Master bars held HTF / ITF / LTF | This change bars/s | This change bars held | Zones HTF / ITF / LTF (both) |
   |---|---|---|---|---|---|
   | 2024-11-30 | 21,122 | 119 / 1,234 / 2,506 | 33,455 | 92 / 744 / 288 | 7 / 34 / 37 |
   | 2025-01-29 | 10,267 | 179 / 2,674 / 8,266 | 32,679 | 92 / 744 / 288 | 9 / 36 / 49 |
