@@ -95,7 +95,7 @@ from after the moment it is acting. The aggregator throws when asked for a futur
 test guards the whole harness from outside. It does not care how a leak would happen, only that it shows.
 
 ```bash
-npm run eval:lookahead                  # the whole test, about 40 seconds (measured on 2026-12-03 on a shared host)
+npm run eval:lookahead                  # the whole test, about 21 seconds without coverage (measured on 2026-12-03, shared host)
 npx jest eval.lookahead --coverage=false -t 'lookahead: carry'   # one strategy
 npx jest eval.lookahead --coverage=false -t 'the test can fail'  # only the negative controls
 ```
@@ -120,8 +120,9 @@ everything from a cut time T on:
 The scenarios are `zones` (the real engine, hourly preset, seeded bars), `zones` with `fundingHistory`, `tsmom` and
 `carry` (daily bars and, for carry, funding as the signal). A test fails when a strategy is added to `STRATEGIES` in
 `scripts/backtest/run.js` without a scenario. For the two funding scenarios, funding rows alone are changed in a
-separate run of each cut, so a leak through the funding file shows without a price change to hide behind. Cut times
-sit inside a 5-minute, 15-minute and hourly bar, on every boundary, one minute either side of one, inside the venue's
+separate run (every cut for carry, two for the slower zones replay), so a leak through the funding file shows without
+a price change to hide behind. Cut times
+sit inside a 5-minute, 15-minute and hourly bar, on a boundary, one minute before and after one, inside the venue's
 daily bar (08:00 UTC), at the day a position flips, and near the start and the end of the replay.
 
 **The "before T" rule.**

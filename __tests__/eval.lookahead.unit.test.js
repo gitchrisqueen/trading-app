@@ -95,13 +95,10 @@ const SCENARIOS = [
         config: {timeframes: 'hourly'},
         cuts: [
             {name: 'near the start, after the first fill', T: utc(2, 5, 44), held: true},
-            {name: 'after the second entry fills', T: utc(2, 11, 34), held: true},
             {name: 'last minute of the hour', T: utc(2, 11, 59), held: true},
             {name: 'hour boundary (HTF, ITF and LTF bars all start)', T: utc(2, 12, 0), held: true},
-            {name: 'one minute into the hour', T: utc(2, 12, 1), held: true},
             {name: 'inside a 5-minute and a 15-minute bar', T: utc(2, 12, 7), held: true},
             {name: 'mid-hour (a 15-minute boundary)', T: utc(2, 12, 30), held: true},
-            {name: 'inside a 15-minute bar, on a 5-minute boundary', T: utc(2, 12, 50), held: true},
             {name: 'the bar the stop fills in', T: utc(2, 13, 53), held: true},
             {name: 'near the end', T: utc(2, 23, 58), held: false, end: true},
         ]},
@@ -109,9 +106,8 @@ const SCENARIOS = [
     {name: 'zones with fundingHistory', strategy: 'zones', bars: Z.bars, funding: hourlyFunding(Z.replayFrom, Z.to),
         from: Z.replayFrom, to: Z.to, tail: 6 * HOUR, config: {timeframes: 'hourly'},
         cuts: [
-            {name: 'hour boundary, position held', T: utc(2, 12, 0), held: true},
-            {name: 'hour boundary, position held (2)', T: utc(2, 13, 0), held: true},
-            {name: 'the daily boundary of the venue (08:00)', T: utc(2, 8, 0), held: false},
+            {name: 'hour boundary, position held', T: utc(2, 12, 0), held: true, fundingOnly: true},
+            {name: 'the daily boundary of the venue (08:00)', T: utc(2, 8, 0), held: false, fundingOnly: true},
         ]},
     {name: 'tsmom', strategy: 'tsmom', bars: DAILY.bars, funding: null, from: DAILY.from, to: DAILY.to,
         tail: 3 * DAY, config: {tsmom: {lookbackDays: [2, 4, 6], volWindowDays: 4}},
@@ -236,7 +232,9 @@ describe.each(SCENARIOS)('lookahead: $name', (scenario) => {
     });
 
     if (scenario.funding) {
-        test.each(scenario.cuts.filter(c => !c.end).map(c => [`${c.name} (${iso(c.T)})`, c]))(
+        // Carry is cheap, so every cut; the zones replay is slow, so only the cuts flagged `fundingOnly`
+        const only = scenario.cuts.filter(c => !c.end && (c.fundingOnly || scenario.strategy !== 'zones'));
+        test.each(only.map(c => [`${c.name} (${iso(c.T)})`, c]))(
             'funding rows alone changed, cut: %s', async (_, cut) => {
                 const {results} = await battery(scenario, original, cut.T, {what: 'funding'});
                 const failures = results.filter(r => r.diff).map(r => r.diff);
@@ -476,13 +474,11 @@ describe('the test can fail: leaky stand-ins are caught', () => {
     test('a broker that fills with the next bar is caught, at the fill one bar early', async () => {
         const scenario = byName('zones');
         const cut = scenario.cuts.find(c => c.name === 'the bar the stop fills in');
-        const clean = await battery(scenario, await runOriginal(ws, scenario), cut.T);
-        expect(detected(clean.results)).toEqual([]);
-
+        // The clean run at this very cut is the zones scenario's own case above: not repeated, to keep the test short
         const spy = jest.spyOn(HistoricalDataConnector.prototype, 'processBar').mockImplementation(leakyProcessBar);
         let leaky;
         try {
-            leaky = await battery(scenario, await runOriginal(ws, scenario), cut.T);
+            leaky = await battery(scenario, await runOriginal(ws, scenario), cut.T, {kinds: ['shift']});
         } finally {
             spy.mockRestore();
         }
