@@ -31,7 +31,8 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 | `tradinglogic.orders.unit.test.js` | `queueOrder`, `placeQueuedBracketOrders`, `handleMissedEntries`, `updateTrailStops`, `removeBrokenBracketOrders`. Since #179 a queued limit entry that finds price at its entry or inside its zone is not sent; the old stop-market entry is pinned in a `legacy exit rules` block |
 | `tradinglogic.bars.unit.test.js` | `getAPIBars`, `addBarToMap`, `removeFirstBarFromMap`, `addSubscribedBarToMap`, `init` and its bar and order callbacks |
 | `tradinglogic.bracket.unit.test.js` | The bracket order flow (entry first, `reduce_only` legs after the fill). Written for T02, not part of this suite |
-| `engine.trademanager.repeat.unit.test.js` | Issue #121: a finished bracket uid is never queued or placed again; every entry fill ends with legs placed or the position closed; restart, partial-fill and missed-entry neighbours; a synthetic backtest replay of the repeat signal. Not part of this suite |
+| `engine.trademanager.repeat.unit.test.js` | Issue #121: a finished bracket uid is never placed again (under `exitRules: 'legacy'` never queued again either; under the spec rules a new trade with the same prices goes out under a repeat label, #193); every entry fill ends with legs placed or the position closed; restart, partial-fill and missed-entry neighbours; a synthetic backtest replay of the repeat signal under both settings. Not part of this suite |
+| `engine.trademanager.zonepair.unit.test.js` | Issue #193: the zone pair of a uid; one bracket per zone pair queued or on the exchange (a newer decision replaces the queued one, a resting entry is kept, a restart's open order blocks the pair); the re-score of a queued bracket and of a resting entry (dropped or cancelled under the minimum, the fill visit excepted, partial fills, failed cancels, backoff); a pair traded again at the lower freshness; interactions with the #179 missed rule, item 25, the one-bracket guard, the risk limits, confirmation and seiden modes; the legacy settings; seeded replays that count entries and fills per zone pair (seeds 41 and 34). Not part of this suite |
 | `tradinglogic.events.unit.test.js` | The injected clock and the serial event queue (`enqueueEvent`, `drain`). Written for T10, not part of this suite |
 | `engine.strategyengine.unit.test.js` | `StrategyEngine.evaluate` gives TradingLogic's answers on the fixtures. Written for T17, not part of this suite |
 | `backtest.replay-equivalence.unit.test.js` | A seeded four-day synthetic replay through the real engine and the simulated broker: the ledger hash and the order calls, pinned on master before the #123 speed work. A change meant to keep every result must leave it passing. Not part of this suite |
@@ -98,6 +99,16 @@ Before, it went out as a stop-market order at the entry price, a taker fill. The
 seeded replay in `engine.exits.unit.test.js` that counts entries by order type and liquidity under both settings. Tests
 whose price sat exactly on a limit entry now use a price above it, and the replay-equivalence values under the default
 `exitRules: 'spec'` were regenerated (see that test's header).
+
+Changed by issue #193, a rule change rather than a pinned defect: under `exitRules: 'spec'` a zone pair (direction and
+the two zone times, not the prices) has at most one bracket queued or on the exchange, a bracket's score is read again
+with the freshness of now before its entry is placed and while it rests, and a pair may trade again when a later
+decision meets the minimum score (spec section 5, item 45). Before, the queue and the repeat guard were keyed by the
+bracket uid, whose stop and target move by a few ticks between bars. The old queue stays under `exitRules: 'legacy'`
+(a backtest only). Tests that pinned "a finished uid is never queued again" in `engine.trademanager.repeat` now run
+under the legacy setting, each with a spec counterpart. The replay-equivalence hashes under the default
+`exitRules: 'spec'` moved, because the last entry of that replay is now the newer decision for its zone pair; the
+counts did not (see that test's header).
 
 No defect is pinned as a `KNOWN DEFECT` any more: T21 fixed the last two (the strength angle and the odds enhancers
 scored on the opposing zone) and T23 fixed the trail.

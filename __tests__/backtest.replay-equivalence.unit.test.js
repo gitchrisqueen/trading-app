@@ -39,6 +39,12 @@
  * fill is a maker fill. Fewer brackets trade, so the sets no longer reach a target fill or a stop edit (the exit
  * suites cover those). PRE_T23 runs under `exitRules: 'legacy'` and did not move.
  *
+ * Issue #193 changed the default queue: under `exitRules: 'spec'` a zone pair has at most one bracket queued or on the
+ * exchange, and a newer decision replaces the queued one. In this replay the last entry of all three sets is the
+ * newer decision for its zone pair (stop 684.5 and target 724.5 where master 426a942 placed the older one, stop 684
+ * and target 726), so the three hashes moved; the counts of entries, fills and order calls did not. They were
+ * regenerated on master 426a942 plus the #193 change only. PRE_T23 runs under `exitRules: 'legacy'` and did not move.
+ *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
  */
@@ -50,14 +56,14 @@ const {syntheticReplay} = require('./fixtures/replay-synthetic');
 // Risk limits (T24) at the widest values they accept, so none trips and the pins below measure the rules alone
 const WIDE_LIMITS = Object.freeze({maxDailyLossPct: 0.2, maxDrawdownPct: 0.5, lossStreakLimit: 100});
 
-// Computed on master 92743a4 with the #179 change (2026-12-03). Run under freshnessRules 'legacy' and scoringRules
+// Computed on master 426a942 with the #193 change (2026-12-03). Run under freshnessRules 'legacy' and scoringRules
 // 'legacy' (the scoring before T21).
 const LEGACY = Object.freeze({
     barsReplayed: 5760,
     ledgerEntries: 15,
-    ledgerHash: '5383a450718d236e9e9f5599b28d50b4553256970d6fc5c6457e465d66bf2a67',
+    ledgerHash: '5d9ca36094665e2ae4080498f85f040e95ba62d81331212b9af7edbf1de3c11c',
     requests: 21,
-    requestsHash: 'fd6f77f54bc6f9ff739abf4e5abb714da3a44f46ed9c879891b75001d8a9c91a',
+    requestsHash: '113b0c372d4675a31d95e6583cfb4641be92d87e3730a02f1cbfcb68c74a1f00',
     methods: {placeOrder: 12, cancelByLabel: 9},
     fills: {entry: 4, stop: 3},
 });
@@ -69,26 +75,26 @@ const PRE_T23 = Object.freeze({
     requestsHash: '0080ebc78461b40bb25c9e1e70effeea33b71139736374a2f9d80c88a86585fd',
 });
 
-// Computed on master 92743a4 with the #179 change (2026-12-03). Run under freshnessRules 'spec' and scoringRules
+// Computed on master 426a942 with the #193 change (2026-12-03). Run under freshnessRules 'spec' and scoringRules
 // 'legacy': fewer brackets, because a zone a wick has touched is no longer fresh.
 const SPEC = Object.freeze({
     barsReplayed: 5760,
     ledgerEntries: 11,
-    ledgerHash: '1b454a91a3f0005648a8fa9c7076ac52e35da9cc40e33ab501c715784e5c5d7f',
+    ledgerHash: '6ac592e12f065d3bb4fa4aff35eef38570979369d2018995e98ba0a9c3faa667',
     requests: 15,
-    requestsHash: '18be8edb2b53cb853bd18dba9de3ec48893eda0eb8761bc73a5f05dd331da596',
+    requestsHash: '2b7f4fd8f4e1bddfd4c089131f0bea1acd2865fb7c52dd2161103784c6b154fd',
     methods: {placeOrder: 9, cancelByLabel: 6},
     fills: {entry: 3, stop: 2},
 });
 
-// Computed on master 92743a4 with the #179 change (2026-12-03). Run under the defaults, freshnessRules 'spec' and
+// Computed on master 426a942 with the #193 change (2026-12-03). Run under the defaults, freshnessRules 'spec' and
 // scoringRules 'spec': the minimum score is 8 and the entry zone is the one scored.
 const SPEC_SCORING = Object.freeze({
     barsReplayed: 5760,
     ledgerEntries: 7,
-    ledgerHash: '2e2d9ac0256fa1be36a5538b74b74eb77e2ebc3aa1ef4da4848d8958300de72d',
+    ledgerHash: 'b459368c9d1ebb1b41416e6b696ff30adae0805a1a15e175d26dda178c0417a2',
     requests: 9,
-    requestsHash: '8b482e9d6ad7467b5d90ced23f4ab1413e586a4addb0e71b452f52b676a5492a',
+    requestsHash: 'e95c7826723610542f8c3a822dd19416b0d85024fec428dde381c716faf3399e',
     methods: {placeOrder: 6, cancelByLabel: 3},
     fills: {entry: 2, stop: 1},
 });
