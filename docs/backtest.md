@@ -11,7 +11,8 @@ copy of it. Two pieces make that work:
 
 Backtest only: nothing here talks to an exchange or places a real order. Since T22 the default trading rules
 are `spec`; `contextRules: "legacy"` reproduces the earlier curve, trend and decision-table rules for a
-comparison (see the `contextRules` row below).
+comparison (see the `contextRules` row below). Since T25, `marketSetup: "legacy"` does the same for the instrument
+and timeframes (see the `marketSetup` row below).
 
 ## Run one
 
@@ -42,7 +43,8 @@ comparison (see the `contextRules` row below).
    | `venue` | `deribit` | Venue settings: instrument specs and bar offsets (`HistoricalDataConnector.VENUES`) |
    | `data.manifest` | required | The bar store manifest (`docs/backtest-data.md`) |
    | `from`, `to` | required | Replay range, `[from, to)`. A date (`2025-09-01`, UTC), a date-time with `Z` or an offset on a whole minute, or epoch ms |
-   | `timeframes` | `daily` | `daily` (HTF `1D`, ITF 60, LTF 15), `hourly` (60 / 15 / 5), or `{"HTF", "ITF", "LTF"}` with HTF > ITF > LTF |
+   | `timeframes` | `daily` | `daily` (HTF `1D`, ITF 60, LTF 15), `hourly` (60 / 15 / 5), or `{"HTF", "ITF", "LTF"}` with HTF > ITF > LTF. `weekly` and `monthly` are refused with the reason until weekly and monthly bars can be built (the aggregator stops at one day). This is the engine's `timeframePreset` parameter, defined once in `src/engine/market.js` (`docs/architecture.md`, "Market setup (T25)") |
+   | `marketSetup` | `spec` | `spec` (the instrument above for zones and orders, the preset above) or `legacy` (the setup before T25, for an A/B comparison: the Daily preset becomes `1D` / 180 / 60; only a backtest may run it). Recorded in the run's config and its hash |
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
    | `sizingMode` | `spec` | `spec` (size from the stop distance, `riskPct` of the realised balance) or `legacy` (the sizing before T18, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
@@ -81,8 +83,11 @@ of any hash.
 ## Event order
 
 The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true,
-params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'`, `zoneDetection: 'legacy'` and `sizingMode: 'legacy'`
-run; a live engine refuses them). Going back to the pre-T18 sizing in a live run means reverting the T18 PR. To compare the two sizings,
+params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'`, `zoneDetection: 'legacy'`,
+`sizingMode: 'legacy'` and `marketSetup: 'legacy'` run; a live engine refuses all four). The runner fills in the
+engine's `instrument` (the connector's) and `timeframePreset` (the run's timeframes) parameters, so a backtest and
+a live run read the same ones. Going back to the pre-T18 sizing in a live run means reverting the T18 PR. To
+compare the two sizings,
 set `"sizingMode": "legacy"` in the run config (the table below), or pass `params` to `runBacktest`:
 
 ```js
@@ -91,8 +96,8 @@ const result = await runBacktest({connector, timeframes, params: {sizingMode: 'l
 
 `__tests__/backtest.runner.unit.test.js` ("A/B: sizingMode legacy runs in a backtest and gives the pre-T18 size of
 10") runs the legacy sizing on the end-to-end scenario. The engine sizes from the connector's `getInstrumentSpec`, so
-the broker's tick size, contract size, taker fee and slippage are the ones in the risk. Its timeframe roles are set,
-and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered and the
+the broker's tick size, contract size, taker fee and slippage are the ones in the risk. Its timeframe roles come from
+the `timeframePreset` parameter, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered and the
 engine drained. Then, for each 1-minute bar t in `[from, to)`:
 
 | Step | What happens | Clock | Price the engine reads |
@@ -142,8 +147,9 @@ only when it loads from disk; no command here does that.
 
 ## Warm-up
 
-`init()` loads each timeframe's history ending at the replay start. The windows come from `historyMinutes` in
-`src/engine/params.js`, which `TradingLogic.getAPIBars` reads:
+`init()` loads each timeframe's history ending at the replay start. The windows come from the preset
+(`historyDaysFor` in `src/engine/market.js`, which `TradingLogic.getAPIBars` reads; a custom set uses `historyMinutes`
+in `src/engine/params.js`):
 
 | Role | Window | Daily preset (`1D` / 60 / 15) | Hourly preset (60 / 15 / 5) |
 |---|---|---|---|
@@ -155,8 +161,9 @@ So the 1-minute data must start 93 days before `from`, moved back to the start o
 preset, the 08:00 UTC boundary before it). The command computes this (`warmupStart` in `src/backtest/runner.js`),
 loads from there, and refuses to run with a `WarmupError` when the data starts later. The connector also refuses
 any `getBars` call that starts before the first stored bar, so a change in the engine's windows fails loudly
-rather than giving the engine a short history. `ENGINE_WARMUP_DAYS` in `runner.js` copies the engine's windows;
-a test checks it against the windows the engine actually requests.
+rather than giving the engine a short history. `warmupStart` reads the same `historyDaysFor` the engine reads, so
+there is one definition (`ENGINE_WARMUP_DAYS` is the custom-set default); a test checks it against the windows the
+engine actually requests.
 
 Bars before `from` only build the history. They are never replayed, and no order can fill on them.
 
@@ -180,8 +187,9 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   close's own acknowledgement. The connector therefore accepts a repeat close before the next bar without sending
   a new order (`requests.json` records it with `"already pending"`). Without this, one bar loops until the broker's
   delivery limit stops the run, as the first real-data smoke run did.
-- **One instrument.** The engine sends orders to the most liquid instrument; the connector lists only the replayed
-  one, so orders go to it. Every SimBroker bias applies (`docs/backtest-simbroker.md`, "Known biases").
+- **One instrument.** Under `marketSetup: 'spec'` the engine reads and trades the one `instrument`, as live. Under
+  `legacy` it sends orders to the most liquid listed instrument; the connector lists only the replayed one, so orders
+  go to it either way. Every SimBroker bias applies (`docs/backtest-simbroker.md`, "Known biases").
 - **The engine's own decisions** are written out only when a bracket is queued (`decisions.json`): the zone, curve,
   trend and odds-enhancer facts of brackets that were queued. Zones and brackets the engine rejected are not recorded.
   The trade log and metrics are built from the run folder by `npm run backtest:report` (`docs/backtest-metrics.md`).
