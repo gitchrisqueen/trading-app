@@ -28,6 +28,7 @@
     "eval:amend": "node scripts/eval/amend.js",
     "eval:score": "node scripts/eval/score.js",
     "eval:stats": "node scripts/eval/stats.js",
+    "eval:risk": "node scripts/eval/risk.js",
     "eval:code": "node scripts/eval/code-eval.js",
     "eval:costs": "jest --runInBand --coverage=false __tests__/eval.costs.unit.test.js",
     "eval:lookahead": "jest --runInBand --coverage=false __tests__/eval.lookahead.unit.test.js",

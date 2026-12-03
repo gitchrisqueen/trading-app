@@ -361,6 +361,19 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Risk-based bar of the go/no-go (issue #194). Measured 100 / 100 / 100 / 100 for both files.
+        "**/src/backtest/riskbar.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/riskbar-read.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Measured 100 / 97.77 / 100 / 100.
         "**/src/backtest/instruments.js": {
             "statements": 99,

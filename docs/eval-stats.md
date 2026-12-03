@@ -10,6 +10,8 @@ Agents will run many variants and parameter sets on the same history and keep th
 
 Code: `src/backtest/overfitting.js` (pure functions, no clock, no `Math.random()`). Command: `npm run eval:stats`. Tests: `__tests__/eval.overfitting.unit.test.js`, `__tests__/eval.stats.run.unit.test.js`. Backtest evaluation only: nothing here places an order or talks to an exchange, and nothing reads the holdout.
 
+The go/no-go's risk-based bar (C1 to C4 on daily returns, the carry judged series and D1, issue #194) is a separate command: [eval-risk.md](eval-risk.md).
+
 ## The time basis: net R per week
 
 Every statistic uses one series per trial: `weekly_r` from the ledger, the net R of the trades that exited in each calendar week (weeks start Monday 00:00 UTC, from the run's `from`). Never the per-trade figures: two trials that trade at different rates have per-trade Sharpe ratios that cannot be compared, and the dispersion of the trial Sharpe ratios would mix them.
