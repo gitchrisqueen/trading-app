@@ -85,6 +85,15 @@ describe('placeQueuedBracketOrders', () => {
             [['sell_stop_market', SELL_UID + '|entry']]);
     });
 
+    test('a sell bracket with price within a third of the reward past the entry: a sell limit entry', async () => {
+        // T19 moved the stops of the engine-built sell brackets in the other suites, which no longer reach
+        // this branch; it is pinned here directly. Delta 50 <= 300 / 3
+        const {tl, connector} = queued(9950, sellBracket, SELL_UID);
+        await tl.placeQueuedBracketOrders();
+        expect(connector.callsTo('placeOrder').map((c) => [c.args[1], c.args[4]])).toEqual(
+            [['sell_limit', SELL_UID + '|entry']]);
+    });
+
     test('price more than a third of the reward past the entry: not placed, stays queued', async () => {
         const {tl, connector} = queued(10200);
         await tl.placeQueuedBracketOrders();
