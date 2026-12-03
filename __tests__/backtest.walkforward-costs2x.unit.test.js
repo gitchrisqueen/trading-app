@@ -16,6 +16,7 @@ const path = require('path');
 const cmd = require('../scripts/backtest/walkforward-costs2x');
 const costs2x = require('../src/backtest/costs2x');
 const fx = require('./fixtures/leaderboard');
+const {configHash} = require('../src/backtest/walkforward');
 
 let dir;
 let calls;
@@ -45,7 +46,19 @@ function setup(options = {}) {
         fs.writeFileSync(path.join(wfDir, 'runs', run, 'manifest.json'), JSON.stringify({run_id: run,
             config_sha256: row.config_hash, config}));
     }
-    return {f, rows, wfDir, out: path.join(dir, 'out')};
+    const config = {base: {venue: 'deribit'}};
+    const folds = ['2021-01-01', '2021-04-01'].map((date, i) => {
+        const runId = `f0${i + 1}-test-c01`;
+        const row = rows.get(runId);
+        return {fold: i + 1, test_from: `${date}T08:00:00.000Z`,
+            test_to: i === 0 ? '2021-04-01T08:00:00.000Z' : '2021-07-01T08:00:00.000Z',
+            flat: !row, selected: row ? 'c01' : null, test: {run_id: row ? runId : null}};
+    });
+    for (const [name, value] of Object.entries({config, folds, metrics: {config_sha256: configHash(config)},
+        progress: {status: 'done'}})) {
+        fs.writeFileSync(path.join(wfDir, `${name}.json`), JSON.stringify(value) + '\n');
+    }
+    return {f, rows, wfDir, out: path.join(wfDir, 'costs2x')};
 }
 
 async function fakeRun(config, options) {
@@ -71,20 +84,20 @@ const run = (argv, s, extra = {}) => cmd.main(argv, Object.assign({
     checkRun, print: (m) => printed.push(m), trial: Object.assign({trialsDir: s.f.trialsDir}, extra.trial)},
 extra.overrides));
 
-const argv = (s, more = []) => [s.wfDir, '--id', 'costs-a1', '--writer', 'w-costs', '--out', s.out].concat(more);
+const argv = (s, more = []) => [s.wfDir, '--id', 'costs-a1', '--writer', 'w-costs'].concat(more);
 
 describe('arguments', () => {
     test('parse the folder, the options and the flags', () => {
-        expect(cmd.parseArgs(['w', '--id', 'x', '--writer', 'y', '--out', 'o', '--config', 'abcdef012345', '--quiet',
-            '--allow-dirty'])).toEqual({walkForward: 'w', id: 'x', writer: 'y', out: 'o', config12: 'abcdef012345',
+        expect(cmd.parseArgs(['w', '--id', 'x', '--writer', 'y', '--config', 'abcdef012345', '--quiet',
+            '--allow-dirty'])).toEqual({walkForward: 'w', id: 'x', writer: 'y', config12: 'abcdef012345',
             quiet: true, allowDirty: true});
-        expect(cmd.parseArgs([])).toEqual({out: 'walkforward-costs2x', quiet: false});
+        expect(cmd.parseArgs([])).toEqual({quiet: false});
         expect(cmd.parseArgs(['--help']).help).toBe(true);
     });
 
     test('an unknown flag, a second folder, a missing id or writer, a bad id or config', async () => {
         const s = setup();
-        expect(() => cmd.parseArgs(['--seeds', '5'])).toThrow(/Unknown argument --seeds/);
+        expect(() => cmd.parseArgs(['--out', 'o'])).toThrow(/Unknown argument --out/);
         expect(() => cmd.parseArgs(['a', 'b'])).toThrow(/Only one walk-forward folder/);
         await expect(run([], s)).rejects.toThrow(/Usage/);
         await expect(run([s.wfDir, '--id', 'x'], s)).rejects.toThrow(/Usage/);
@@ -120,8 +133,8 @@ describe('the command', () => {
                 config12: 'abcdef012345', fold: i + 1, folds: 2, candidate: 'c01'});
         });
         const file = costs2x.parseFile(fs.readFileSync(path.join(s.out, 'costs-a1', 'costs2x.json'), 'utf8'));
-        expect(file).toMatchObject({id: 'costs-a1', writer: 'w-costs', family: 'wf-test-costs2x'});
-        expect(file.folds.map(x => [x.fold, x.flat, x.test.run_id, x.costs2x.run_id, x.costs2x.trial_id])).toEqual([
+        expect(file).toMatchObject({id: 'costs-a1', writer: 'w-costs', status: 'done'});
+        expect(file.folds.map(x => [x.fold, x.flat, x.source_run_id, x.run_id, x.trial_id])).toEqual([
             [1, false, 'f01-test-c01', 'f01-test-c01-costs2x', 'tr_0000000000000001'],
             [2, false, 'f02-test-c01', 'f02-test-c01-costs2x', 'tr_0000000000000002']]);
         const progress = JSON.parse(fs.readFileSync(path.join(s.out, 'costs-a1', 'progress.json'), 'utf8'));
@@ -136,7 +149,8 @@ describe('the command', () => {
         expect(printed[0]).toMatch(/1 of 2 folds traded, 1 flat/);
         expect(calls.map(c => c.options.runId)).toEqual(['f01-test-c01-costs2x']);
         const file = costs2x.parseFile(fs.readFileSync(path.join(s.out, 'costs-a1', 'costs2x.json'), 'utf8'));
-        expect(file.folds[1]).toMatchObject({fold: 2, flat: true, candidate: null, test: null, costs2x: null,
+        expect(file.folds[1]).toMatchObject({fold: 2, flat: true, selected: null, source_run_id: null,
+            run_id: null, trial_id: null, ledger_sha256: null,
             test_from: '2021-04-01T08:00:00.000Z', test_to: '2021-07-01T08:00:00.000Z'});
         expect(printed.some(m => m.startsWith('[costs2x] fold'))).toBe(false);          // --quiet
     });
@@ -183,7 +197,7 @@ describe('the command', () => {
 
     test('the one permitted re-run, with an id ending in -a2, is not blocked by the first one\'s runs', async () => {
         const s = setup({costs2x: true});
-        expect(await run([s.wfDir, '--id', 'costs-a2', '--writer', 'w-costs', '--out', s.out], s)).toBe(0);
+        expect(await run([s.wfDir, '--id', 'costs-a2', '--writer', 'w-costs'], s)).toBe(0);
         expect(calls).toHaveLength(2);
     });
 
@@ -237,6 +251,17 @@ describe('what the command refuses to re-run', () => {
             purpose: windowPurpose({candidates: [{}]}, '1'.repeat(64), 'wf1', 2, 1, 'train', 'c01')});
         await expect(run(argv(s), s)).rejects.toThrow(/2 walk-forwards in the ledger have the id wf1: pass --config/);
         await expect(run(argv(s, ['--config', '111111111111']), s)).rejects.toThrow(/is incomplete/);
+    });
+
+    test('a fold file that disagrees with the ledger is refused before any run', async () => {
+        const s = setup();
+        const file = path.join(s.wfDir, 'folds.json');
+        const folds = JSON.parse(fs.readFileSync(file, 'utf8'));
+        folds[1].selected = 'c02';
+        fs.writeFileSync(file, JSON.stringify(folds));
+        await expect(run(argv(s), s)).rejects.toThrow(/folds.json does not match the ledger/);
+        expect(calls).toEqual([]);
+        expect(fs.existsSync(s.out)).toBe(false);
     });
 
     test('a test run whose manifest is missing', async () => {

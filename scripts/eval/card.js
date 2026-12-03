@@ -4,11 +4,11 @@
  *
  *   npm run eval:card -- runs/<run id>                    # a scored run (score.json from npm run eval:score)
  *   npm run eval:card -- --walkforward walkforward/<id>   # a complete walk-forward, from its test runs
- *   npm run eval:card -- --walkforward walkforward/<id> --score <score folder> --costs2x <costs2x folder>
+ *   npm run eval:card -- --walkforward walkforward/<id> --score <score folder> --costs2x <file or folder>
  *                                       # the same, with the doubled-cost run and the stitched random entry
  *   options: --config <12 hex> (which walk-forward, when two share an id), --replace, --cards <folder>
  *   --score is the folder `npm run eval:stitched-score` wrote (score.json, stitched-baselines.json); --costs2x is the
- *   folder `npm run backtest:walkforward-costs2x` wrote (costs2x.json, runs/). They go together and need --walkforward.
+ *   file or folder under `<walk-forward folder>/costs2x/<id>/`. Both options need --walkforward.
  *
  * The card goes to eval/cards/. Commit it with the trial files and the regenerated leaderboard.
  */
@@ -18,7 +18,7 @@ const path = require('path');
 const sc = require('../../src/backtest/scorecard');
 
 const USAGE = 'Usage: npm run eval:card -- <run folder> | --walkforward <walk-forward folder> ' +
-    '[--score <score folder> --costs2x <costs2x folder>] [--config <12 hex>] [--replace] [--cards <folder>]';
+    '[--score <score folder> --costs2x <file or folder>] [--config <12 hex>] [--replace] [--cards <folder>]';
 
 function parseArgs(argv) {
     const args = {};
@@ -50,6 +50,7 @@ function parseArgs(argv) {
 function run(argv, out = console.log, options = {}) {
     const args = parseArgs(argv);
     const read = {trialsDir: args.trials, config12: args.config12, loadTrades: options.loadTrades,
+        loadHistory: options.loadHistory,
         scoreDir: args.score, costs2xDir: args.costs2x};
     const card = args.run !== undefined ? sc.readRunCard(args.run, read) :
         sc.readWalkForwardCard(args.walkforward, read);

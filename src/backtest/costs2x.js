@@ -19,14 +19,14 @@ const baselines = require('./baselines');
 const score = require('./score');
 const {hashJson} = require('./runner');
 
-const COSTS2X_VERSION = 1;
-const FILE_NAME = 'costs2x.json';
+const {COSTS2X_KIND, COSTS2X_VERSION, COSTS2X_FILE: FILE_NAME} = require('./riskbar-read');
 const FAMILY_SUFFIX = '-costs2x';
 const FAMILY_MAX = 64;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const TRIAL_ID_RE = /^tr_[0-9a-f]{16}$/;
 const NAME_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
+const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
 
 // `costs2x of walk-forward <id> config <hash12>: fold <k>/<F>, candidate <cNN>`
 const PURPOSE_RE = new RegExp('^costs2x of walk-forward ([A-Za-z0-9_-][A-Za-z0-9._-]*) config ([0-9a-f]{12}): ' +
@@ -104,34 +104,27 @@ const sameJson = (a, b) => hashJson(a) === hashJson(b);
  * @param {Object} input
  * @param {string} input.id         the command's --id
  * @param {string} input.writer     the command's --writer
- * @param {Object} input.walkForward  {id, family, config12, folds}
+ * @param {Object} input.walkForward  {id, config_sha256, folds_sha256} from the finished walk-forward folder
  * @param {Object} input.costs      {makerFee, takerFee, slippageTicks} of the first doubled run
  * @param {Array} input.folds       one entry per fold, in order (see below)
  */
 function buildFile({id, writer, walkForward, costs, folds}) {
+    const {id: sourceId, config_sha256, folds_sha256} = walkForward;
+    const {makerFee, takerFee, slippageTicks} = costs;
     return {
-        version: COSTS2X_VERSION, kind: 'walk_forward_costs2x', id, writer,
-        family: costs2xFamily(walkForward.family),
-        walk_forward: {id: walkForward.id, family: walkForward.family, config12: walkForward.config12,
-            folds: walkForward.folds},
-        costs: {multiplier: MULTIPLIER, maker_fee: costs.makerFee, taker_fee: costs.takerFee,
-            slippage_ticks: costs.slippageTicks,
-            funding: 'not doubled: from the funding history series (or the constant rate the base run used)'},
+        kind: COSTS2X_KIND, version: COSTS2X_VERSION, id, writer, status: 'done',
+        walkforward: {id: sourceId, config_sha256, folds_sha256},
+        costs: {makerFee, takerFee, slippageTicks, funding_doubled: false},
         folds,
     };
 }
 
-/**
- * One fold of the output file. A flat fold has no test run and so no doubled run: `flat: true`, `candidate`, `test`
- * and `costs2x` null. A fold that traded names its test run and its doubled run; `run_dir` is relative to the folder
- * the file is in, and a reader joins it to that folder.
- */
-function foldEntry({fold, testFrom, testTo, candidate, test, doubled}) {
-    const flat = test === null;
-    return {fold, test_from: testFrom, test_to: testTo, flat, candidate: flat ? null : candidate,
-        test: flat ? null : {run_id: test.run_id, trial_id: test.trial_id},
-        costs2x: flat ? null : {run_id: doubled.run_id, trial_id: doubled.trial_id,
-            ledger_sha256: doubled.ledger_sha256, run_dir: `runs/${doubled.run_id}`}};
+/** One fold of the output file, with null run and selection fields for a flat fold. */
+function foldEntry({fold, testFrom, testTo, selected, sourceRunId, doubled}) {
+    const flat = doubled === null;
+    return {fold, test_from: testFrom, test_to: testTo, flat, selected: flat ? null : selected,
+        source_run_id: flat ? null : sourceRunId, run_id: doubled?.run_id ?? null, trial_id: doubled?.trial_id ?? null,
+        ledger_sha256: doubled?.ledger_sha256 ?? null};
 }
 
 const need = (ok, message) => {
@@ -150,29 +143,30 @@ function parseFile(text) {
     } catch (error) {
         throw new Costs2xError('costs2x.json is not valid JSON', 'BAD_FILE');
     }
-    need(isObject(doc) && doc.version === COSTS2X_VERSION && doc.kind === 'walk_forward_costs2x',
-        `costs2x.json is not a version ${COSTS2X_VERSION} walk_forward_costs2x file`);
-    need(typeof doc.id === 'string' && NAME_RE.test(doc.id) && typeof doc.writer === 'string' && doc.writer !== '',
+    need(isObject(doc) && doc.version === COSTS2X_VERSION && doc.kind === COSTS2X_KIND,
+        `costs2x.json is not a version ${COSTS2X_VERSION} ${COSTS2X_KIND} file`);
+    need(doc.status === 'done', 'costs2x.json status must be done');
+    need(matches(NAME_RE, doc.id) && typeof doc.writer === 'string' && doc.writer !== '',
         'costs2x.json has no valid id or writer');
-    const w = doc.walk_forward;
-    need(isObject(w) && NAME_RE.test(String(w.id)) && /^[0-9a-f]{12}$/.test(String(w.config12)) &&
-        typeof w.family === 'string' && Number.isInteger(w.folds) && w.folds >= 1,
-        'costs2x.json does not name its walk-forward (id, family, config12, folds)');
-    need(doc.family === costs2xFamily(w.family), 'costs2x.json names the wrong ledger family for its walk-forward');
-    need(isObject(doc.costs) && doc.costs.multiplier === MULTIPLIER, `costs2x.json costs are not ${MULTIPLIER}x`);
-    need(Array.isArray(doc.folds) && doc.folds.length === w.folds, 'costs2x.json does not list every fold once');
+    const w = doc.walkforward;
+    need(isObject(w) && matches(NAME_RE, w.id) && matches(SHA256_RE, w.config_sha256) &&
+        matches(SHA256_RE, w.folds_sha256), 'costs2x.json does not name its walk-forward (id and hashes)');
+    need(isObject(doc.costs) && doc.costs.funding_doubled === false,
+        'costs2x.json costs.funding_doubled must be false');
+    need([doc.costs.makerFee, doc.costs.takerFee, doc.costs.slippageTicks].every(Number.isFinite),
+        'costs2x.json needs numeric makerFee, takerFee and slippageTicks');
+    need(Array.isArray(doc.folds) && doc.folds.length > 0, 'costs2x.json must list folds');
     doc.folds.forEach((f, i) => {
-        need(isObject(f) && f.fold === i + 1 && ISO_RE.test(f.test_from) && ISO_RE.test(f.test_to) &&
+        need(isObject(f) && f.fold === i + 1 && matches(ISO_RE, f.test_from) &&
+            matches(ISO_RE, f.test_to) &&
             typeof f.flat === 'boolean', `costs2x.json fold ${i + 1} is malformed`);
         if (f.flat) {
-            need(f.candidate === null && f.test === null && f.costs2x === null,
+            need([f.selected, f.source_run_id, f.run_id, f.trial_id, f.ledger_sha256].every(x => x === null),
                 `costs2x.json fold ${f.fold} is flat and must hold no run`);
             return;
         }
-        need(/^c\d{2,6}$/.test(String(f.candidate)) && isObject(f.test) && NAME_RE.test(String(f.test.run_id)) &&
-            TRIAL_ID_RE.test(String(f.test.trial_id)) && isObject(f.costs2x) &&
-            NAME_RE.test(String(f.costs2x.run_id)) && TRIAL_ID_RE.test(String(f.costs2x.trial_id)) &&
-            SHA256_RE.test(String(f.costs2x.ledger_sha256)) && f.costs2x.run_dir === `runs/${f.costs2x.run_id}`,
+        need(matches(/^c\d{2,6}$/, f.selected) && matches(NAME_RE, f.source_run_id) &&
+            matches(NAME_RE, f.run_id) && matches(TRIAL_ID_RE, f.trial_id) && matches(SHA256_RE, f.ledger_sha256),
         `costs2x.json fold ${f.fold} does not name its test run and doubled run`);
     });
     return doc;

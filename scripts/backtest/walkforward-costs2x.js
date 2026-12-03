@@ -9,12 +9,11 @@
  * run", and the go/no-go pre-registration (section 4A).
  *
  *   node scripts/backtest/walkforward-costs2x.js <walk-forward folder> --id <name> --writer <name>
- *       [--out walkforward-costs2x] [--config <12 hex>] [--quiet] [--allow-dirty]
+ *       [--config <12 hex>] [--quiet] [--allow-dirty]
  *
- * Reads: the trial ledger (the walk-forward must be complete in it), and for each fold that traded the test run's
- * manifest.json in `<walk-forward folder>/runs/<run id>/`. Writes: `<out>/<id>/runs/<test run id>-costs2x/` (one run
- * of the backtest command's own code per fold that traded, so each is a ledger trial of the family
- * `<walk-forward family>-costs2x`), `progress.json`, and, when every fold is done, `costs2x.json`.
+ * Reads the finished walk-forward folder, the trial ledger and each test run's manifest. Writes to
+ * `<walk-forward folder>/costs2x/<id>/`: one ledger trial of family `<walk-forward family>-costs2x` per traded fold
+ * under `runs/`, then `costs2x.json` after all folds finish. `progress.json` tracks each run.
  * Fees (maker, taker) and slippage are doubled; funding is not (it comes from the funding history series, which the
  * run config cannot scale). The parameter set of each fold is the one its test run used: there is no training run
  * and no new selection. A flat fold has no test run and stays flat. At most one run per fold. A run that fails stops
@@ -30,21 +29,21 @@ const run = require('./run');
 const trials = require('../../src/backtest/trials');
 const wft = require('../../src/backtest/walkforward-trials');
 const costs2x = require('../../src/backtest/costs2x');
+const {readWalkForwardFolder, COSTS2X_FOLDER} = require('../../src/backtest/riskbar-read');
 const {hashJson} = require('../../src/backtest/runner');
 
 const NAME_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 
 function usage() {
     return 'Usage: node scripts/backtest/walkforward-costs2x.js <walk-forward folder> --id <name> --writer <name> ' +
-        '[--out <dir>] [--config <12 hex>] [--quiet] [--allow-dirty]';
+        '[--config <12 hex>] [--quiet] [--allow-dirty]\nWrites to <walk-forward folder>/costs2x/<id>/';
 }
 
 function parseArgs(argv) {
-    const args = {out: 'walkforward-costs2x', quiet: false};
+    const args = {quiet: false};
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
-        if (a === '--out') args.out = argv[++i];
-        else if (a === '--id') args.id = argv[++i];
+        if (a === '--id') args.id = argv[++i];
         else if (a === '--writer') args.writer = argv[++i];
         else if (a === '--config') args.config12 = argv[++i];
         else if (a === '--quiet') args.quiet = true;
@@ -131,7 +130,8 @@ async function main(argv, overrides = {}) {
             `ledger (${done.map(r => r.run_id).join(', ')}): at most one run per fold, so it is not run again ` +
             'except as the one permitted re-run, whose --id ends in -a2');
     }
-    const dir = path.join(args.out, args.id);
+    const root = path.join(args.walkForward, COSTS2X_FOLDER);
+    const dir = path.join(root, args.id);
     const runsDir = path.join(dir, 'runs');
 
     // Every check that can be made before a trial is written, for every fold: a bad later fold must not leave the
@@ -153,11 +153,25 @@ async function main(argv, overrides = {}) {
         `${plan.filter(p => !p.flat).length} of ${wf.folds} folds traded, ${plan.filter(p => p.flat).length} flat`);
     const first = plan.find(p => !p.flat);
     if (!first) throw new Error(`Walk-forward ${wf.id} has no test run: every fold was flat, nothing to re-run`);
+    const source = readWalkForwardFolder(args.walkForward);
+    const testFolds = windows.map(w => ({
+        fold: w.fold,
+        test_from: new Date(w.from_ms).toISOString(),
+        test_to: new Date(w.to_ms).toISOString(),
+        flat: w.trial === null,
+        selected: w.trial?.walk_forward.candidate ?? null,
+        source_run_id: w.trial?.run_id ?? null,
+    }));
+    const savedFolds = source.folds.map(f => ({fold: f.fold, test_from: f.test_from, test_to: f.test_to,
+        flat: f.flat, selected: f.selected, source_run_id: f.flat ? null : f.test.run_id}));
+    if (!costs2x.sameJson(testFolds, savedFolds)) {
+        throw new Error(`Walk-forward ${wf.id}: folds.json does not match the ledger's test windows and selections`);
+    }
     const c = first.doubled.costs;
     out(`Fees and slippage doubled: maker ${c.makerFee}, taker ${c.takerFee}, ${c.slippageTicks} ticks. Funding is ` +
         'not doubled.');
 
-    fs.mkdirSync(args.out, {recursive: true});
+    fs.mkdirSync(root, {recursive: true});
     try {
         fs.mkdirSync(dir);
     } catch (error) {
@@ -174,11 +188,12 @@ async function main(argv, overrides = {}) {
     const folds = [];
     for (const p of plan) {
         const w = p.window;
-        const base = {fold: w.fold, testFrom: new Date(w.from_ms).toISOString(), testTo: new Date(w.to_ms)
-            .toISOString()};
+        const f = testFolds[w.fold - 1];
+        const base = {fold: f.fold, testFrom: f.test_from, testTo: f.test_to, selected: f.selected,
+            sourceRunId: f.source_run_id};
         if (p.flat) {
             log(`fold ${w.fold}/${wf.folds} flat: no test run, no doubled-cost run`);
-            folds.push(costs2x.foldEntry(Object.assign(base, {candidate: null, test: null, doubled: null})));
+            folds.push(costs2x.foldEntry({...base, doubled: null}));
             continue;
         }
         log(`fold ${w.fold}/${wf.folds} doubled costs with ${w.trial.walk_forward.candidate} (test run ` +
@@ -189,10 +204,8 @@ async function main(argv, overrides = {}) {
             const manifest = JSON.parse(fs.readFileSync(path.join(result.dir, 'manifest.json'), 'utf8'));
             progress.push({status: 'done', fold: w.fold, run_id: p.runId, trial_id: manifest.trial.trial_id});
             writeProgress('running');
-            folds.push(costs2x.foldEntry(Object.assign(base, {candidate: w.trial.walk_forward.candidate,
-                test: {run_id: w.trial.run_id, trial_id: w.trial.trial_id},
-                doubled: {run_id: p.runId, trial_id: manifest.trial.trial_id,
-                    ledger_sha256: manifest.ledger_sha256}})));
+            folds.push(costs2x.foldEntry({...base, doubled: {run_id: p.runId, trial_id: manifest.trial.trial_id,
+                ledger_sha256: manifest.ledger_sha256}}));
         } catch (error) {
             progress.push({status: 'failed', fold: w.fold, run_id: p.runId,
                 error: `${error.name || 'Error'}: ${error.message}`});
@@ -202,8 +215,10 @@ async function main(argv, overrides = {}) {
         }
     }
     writeProgress('done');
-    writeJson(path.join(dir, costs2x.FILE_NAME), costs2x.buildFile({id: args.id, writer: args.writer,
-        walkForward: {id: wf.id, family: wf.family, config12: wf.config12, folds: wf.folds}, costs: c, folds}));
+    const file = path.join(dir, costs2x.FILE_NAME);
+    const pending = `${file}.tmp`;
+    writeJson(pending, costs2x.buildFile({id: args.id, writer: args.writer, walkForward: source, costs: c, folds}));
+    fs.renameSync(pending, file);
     out(`[costs2x] Wrote ${dir}: ${progress.length} doubled-cost runs (trials of family ${family}); next: ` +
         'npm run eval:stitched-score');
     return 0;

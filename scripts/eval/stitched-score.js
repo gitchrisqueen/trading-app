@@ -8,12 +8,12 @@
  * (section 4A), including the doubled-cost run and the stitched random entry for both entry models. See
  * docs/eval-leaderboard.md ("The stitched score") and docs/eval-profit.md.
  *
- *   node scripts/eval/stitched-score.js <walk-forward folder> --costs2x <costs2x folder> --log <walk-forward log>
+ *   node scripts/eval/stitched-score.js <walk-forward folder> --costs2x <file or folder> --log <walk-forward log>
  *       --id <name> --writer <name> [--out stitched-score] [--config <12 hex>]
  *
  * Reads: the trial ledger; the walk-forward's test runs (`<walk-forward folder>/runs/`); the doubled-cost command's
- * folder (`costs2x.json`, `runs/`); the walk-forward command's log (only its `RISK LIMIT` and fold lines, for the
- * "no halt" part of A4); the 1-minute bars of each test window, through the holdout guard (purpose research).
+ * output in `<walk-forward folder>/costs2x/<id>/`; the walk-forward command's `RISK LIMIT` and fold lines, for the
+ * "no halt" part of A4; the 1-minute bars of each test window, through the holdout guard (purpose research).
  * Writes: `<out>/<id>/score.json` (the verdict, A1 to A7 in `criteria`, the checks, `inputs`) and
  * `<out>/<id>/stitched-baselines.json` (the stitched random entry). It writes no trial: --writer is recorded in both
  * files. The seeds (1,000), the master seed (1), the bootstrap and every threshold are fixed: there is no option for
@@ -34,7 +34,7 @@ const stitched = require('../../src/backtest/stitchedscore');
 const NAME_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 
 function usage() {
-    return 'Usage: node scripts/eval/stitched-score.js <walk-forward folder> --costs2x <costs2x folder> ' +
+    return 'Usage: node scripts/eval/stitched-score.js <walk-forward folder> --costs2x <file or folder> ' +
         '--log <walk-forward log file> --id <name> --writer <name> [--out <dir>] [--config <12 hex>]';
 }
 
@@ -97,7 +97,7 @@ function main(argv, log = console.log, overrides = {}) {
         log(`[stitched-score]   INPUT ${c.name}: ${c.detail}`);
     }
     log(`[stitched-score] Wrote score.json and stitched-baselines.json in ${dir}; next: npm run eval:card -- ` +
-        '--walkforward <folder> --score <this folder> --costs2x <costs2x folder>');
+        '--walkforward <folder> --score <this folder> --costs2x <file or folder>');
     if (result.status === 'input_error') return 2;
     return result.criteria.every(c => c.pass) ? 0 : 1;
 }

@@ -24,6 +24,8 @@ const wft = require('./walkforward-trials');
 const lb = require('./leaderboard');
 const costs2x = require('./costs2x');
 const stitched = require('./stitchedscore');
+const riskReader = require('./riskbar-read');
+const HistoricalDataConnector = require('./historicalconnector');
 
 class CardError extends Error {
     constructor(message, code) {
@@ -198,16 +200,18 @@ const modelP95 = (model) => {
  * The stitched evidence of a walk-forward from the two folders the commands leave (docs/eval-leaderboard.md): the
  * scoring command's folder (score.json and stitched-baselines.json) and the doubled-cost command's folder
  * (costs2x.json and runs/). score.json must name this walk-forward and the exact bytes of the other two files it was
- * made from. Reads trade logs of the doubled-cost runs only; the leaderboard binds all of it to the ledger.
+ * made from. The risk reader verifies the doubled-cost result before the card uses its trades.
  */
-function stitchedEvidence({wf, rows, scoreDir, costs2xDir, loadTrades}) {
+function stitchedEvidence({wfDir, wf, rows, scoreDir, costs2xDir, loadTrades, loadHistory}) {
     if (!scoreDir || !costs2xDir) {
         throw new CardError('--score and --costs2x go together: the card carries both or neither', 'NO_SCORE');
     }
     const scoreDoc = readJsonFile(path.join(scoreDir, stitched.SCORE_FILE), 'score.json (run npm run ' +
         'eval:stitched-score first)').doc;
     const base = readJsonFile(path.join(scoreDir, stitched.BASELINES_FILE), 'stitched-baselines.json');
-    const c2File = readJsonFile(path.join(costs2xDir, costs2x.FILE_NAME), 'costs2x.json');
+    const where = riskReader.findCosts2x(wfDir, costs2xDir);
+    if (where.missing) throw new CardError(where.missing, 'NO_SCORE');
+    const c2File = readJsonFile(where.file, 'costs2x.json');
     const doc = scoreDoc || {};
     const inputs = doc.inputs || {};
     if (doc.kind !== 'walk_forward_stitched' || inputs.walk_forward_id !== wf.id ||
@@ -223,11 +227,15 @@ function stitchedEvidence({wf, rows, scoreDir, costs2xDir, loadTrades}) {
         throw new CardError('costs2x.json changed since score.json was written: score again', 'NO_SCORE');
     }
     const c2 = costs2x.parseFile(c2File.text);
-    const doubledRuns = path.join(path.resolve(costs2xDir), 'runs');
+    const options = {loadHistory: loadHistory || HistoricalDataConnector.loadHistory};
+    const source = riskReader.readWalkForward(wfDir, options);
+    const checked = riskReader.readWalkForwardCosts2x(source, where.file, options);
+    if (checked.missing) throw new CardError(checked.missing, 'NO_SCORE');
+    const doubledRuns = path.join(path.dirname(where.file), 'runs');
     const doubled = c2.folds.filter(f => !f.flat).map((f) => {
-        const row = rows.find(r => r.trial_id === f.costs2x.trial_id && r.status === 'finished');
+        const row = rows.find(r => r.trial_id === f.trial_id && r.run_id === f.run_id && r.status === 'finished');
         if (!row) {
-            throw new CardError(`the doubled-cost trial ${f.costs2x.trial_id} of fold ${f.fold} is not a finished ` +
+            throw new CardError(`the doubled-cost trial ${f.trial_id} of fold ${f.fold} is not a finished ` +
                 'trial of the ledger', 'NO_TRIAL');
         }
         return {fold: f.fold, trial_id: row.trial_id, run_id: row.run_id, trades: toCardTrades(tradesOf(
@@ -239,7 +247,7 @@ function stitchedEvidence({wf, rows, scoreDir, costs2xDir, loadTrades}) {
     const bound = modelP95(b.entry_cost_bound);
     const strategy = b.strategy || {};
     return {
-        costs2x: {id: c2.id, family: c2.family, folds: doubled},
+        costs2x: {id: c2.id, family: costs2x.costs2xFamily(wf.family), folds: doubled},
         baselines: {id: b.id, sha256: sha256Of(base.text), seeds_count: finite(b.seeds_count) ? b.seeds_count : null,
             master_seed: finite(b.master_seed) ? b.master_seed : null,
             strategy_trades: finite(strategy.trades) ? strategy.trades : null,
@@ -281,8 +289,8 @@ function readWalkForwardCard(wfDir, options = {}) {
     const runs = path.join(path.resolve(wfDir), 'runs');
     const folds = wf.rows.filter(r => r.walk_forward.role === 'test').map(row => ({fold: row.walk_forward.fold, row,
         trades: tradesOf(childFolder(runs, row.run_id, 'a test run id'), loadTrades, `test run ${row.run_id}`)}));
-    const evidence = options.scoreDir || options.costs2xDir ? stitchedEvidence({wf, rows,
-        scoreDir: options.scoreDir, costs2xDir: options.costs2xDir, loadTrades}) : undefined;
+    const evidence = options.scoreDir || options.costs2xDir ? stitchedEvidence({wfDir, wf, rows, loadTrades,
+        scoreDir: options.scoreDir, costs2xDir: options.costs2xDir, loadHistory: options.loadHistory}) : undefined;
     return buildWalkForwardCard({wf, folds, evidence});
 }
 

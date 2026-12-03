@@ -17,6 +17,7 @@ const baselines = require('../src/backtest/baselines');
 const costs2x = require('../src/backtest/costs2x');
 const lb = require('../src/backtest/leaderboard');
 const sc = require('../src/backtest/scorecard');
+const riskReader = require('../src/backtest/riskbar-read');
 const score = require('../src/backtest/score');
 const st = require('../src/backtest/stitchedscore');
 const trials = require('../src/backtest/trials');
@@ -92,41 +93,51 @@ describe('the doubled-cost config', () => {
 describe('the doubled-cost output file', () => {
     const doubled = {run_id: 'f01-test-c01-costs2x', trial_id: 'tr_0123456789abcdef', ledger_sha256: 'a'.repeat(64)};
     const traded = costs2x.foldEntry({fold: 1, testFrom: '2020-05-01T08:00:00.000Z', testTo: '2020-08-01T08:00:00.000Z',
-        candidate: 'c01', test: {run_id: 'f01-test-c01', trial_id: 'tr_fedcba9876543210'}, doubled});
+        selected: 'c01', sourceRunId: 'f01-test-c01', doubled});
     const flat = costs2x.foldEntry({fold: 2, testFrom: '2020-08-01T08:00:00.000Z', testTo: '2020-11-01T08:00:00.000Z',
-        candidate: null, test: null, doubled: null});
+        selected: null, sourceRunId: null, doubled: null});
     const build = () => costs2x.buildFile({id: 'gng-x-costs2x-a1', writer: 'gng-x-costs2x', costs: {makerFee: 0.0003,
-        takerFee: 0.0007, slippageTicks: 4}, walkForward: {id: 'wf1', family: 'gng-x', config12: 'abcdef012345',
-        folds: 2}, folds: [JSON.parse(JSON.stringify(traded)), JSON.parse(JSON.stringify(flat))]});
+        takerFee: 0.0007, slippageTicks: 4},
+    walkForward: {id: 'wf1', config_sha256: 'a'.repeat(64), folds_sha256: 'b'.repeat(64)},
+    folds: [{...traded}, {...flat}]});
 
     test('a traded fold names its test run and doubled run, a flat fold none, and the file reads back', () => {
-        expect(traded).toMatchObject({flat: false, candidate: 'c01', test: {run_id: 'f01-test-c01'},
-            costs2x: {run_dir: 'runs/f01-test-c01-costs2x'}});
-        expect(flat).toMatchObject({flat: true, candidate: null, test: null, costs2x: null});
+        expect(traded).toMatchObject({flat: false, selected: 'c01', source_run_id: 'f01-test-c01', ...doubled});
+        expect(flat).toMatchObject({flat: true, selected: null, source_run_id: null, run_id: null, trial_id: null,
+            ledger_sha256: null});
         const file = build();
-        expect(file.costs).toMatchObject({multiplier: 2, maker_fee: 0.0003, taker_fee: 0.0007, slippage_ticks: 4});
-        expect(file.costs.funding).toMatch(/^not doubled/);
+        expect(file.costs).toEqual({makerFee: 0.0003, takerFee: 0.0007, slippageTicks: 4, funding_doubled: false});
         expect(costs2x.parseFile(JSON.stringify(file))).toEqual(file);
     });
 
     test.each([
+        ['another kind', (f) => { f.kind = 'wrong'; }, /not a version 1/],
         ['another version', (f) => { f.version = 2; }, /not a version 1/],
+        ['a running status', (f) => { f.status = 'running'; }, /status must be done/],
+        ['a numeric id', (f) => { f.id = 123; }, /no valid id or writer/],
+        ['an unsafe id', (f) => { f.id = '../x'; }, /no valid id or writer/],
         ['no writer', (f) => { f.writer = ''; }, /no valid id or writer/],
-        ['no walk-forward', (f) => { f.walk_forward = null; }, /does not name its walk-forward/],
-        ['a bad config12', (f) => { f.walk_forward.config12 = 'xyz'; }, /does not name its walk-forward/],
-        ['another family', (f) => { f.family = 'gng-x'; }, /wrong ledger family/],
-        ['costs that are not doubled', (f) => { f.costs.multiplier = 3; }, /costs are not 2x/],
-        ['a missing fold', (f) => { f.folds.pop(); }, /every fold once/],
+        ['a numeric writer', (f) => { f.writer = 123; }, /no valid id or writer/],
+        ['no walk-forward', (f) => { f.walkforward = null; }, /does not name its walk-forward/],
+        ['a bad source id', (f) => { f.walkforward.id = '..'; }, /does not name its walk-forward/],
+        ['a config hash array', (f) => { f.walkforward.config_sha256 = [f.walkforward.config_sha256]; },
+            /does not name its walk-forward/],
+        ['a bad config hash', (f) => { f.walkforward.config_sha256 = 'xyz'; }, /does not name its walk-forward/],
+        ['a bad folds hash', (f) => { f.walkforward.folds_sha256 = 'xyz'; }, /does not name its walk-forward/],
+        ['no costs', (f) => { f.costs = null; }, /funding_doubled must be false/],
+        ['doubled funding', (f) => { f.costs.funding_doubled = true; }, /funding_doubled must be false/],
+        ['an invalid fee', (f) => { f.costs.makerFee = '0.01'; }, /needs numeric makerFee/],
+        ['no fold list', (f) => { f.folds = null; }, /must list folds/],
+        ['an empty fold list', (f) => { f.folds = []; }, /must list folds/],
+        ['a null fold', (f) => { f.folds[0] = null; }, /fold 1 is malformed/],
         ['a fold out of order', (f) => { f.folds[0].fold = 2; }, /fold 1 is malformed/],
-        ['a bad time', (f) => { f.folds[0].test_from = 'May'; }, /fold 1 is malformed/],
-        ['a flat fold that holds a run', (f) => { f.folds[1].test = {run_id: 'x', trial_id: 'tr_0'}; },
-            /flat and must hold no run/],
-        ['a traded fold without its doubled run', (f) => { f.folds[0].costs2x = null; },
-            /does not name its test run and doubled run/],
-        ['a run_dir that is not the run id', (f) => { f.folds[0].costs2x.run_dir = 'runs/../x'; },
-            /does not name its test run and doubled run/],
-        ['a ledger hash that is not a hash', (f) => { f.folds[0].costs2x.ledger_sha256 = 'abc'; },
-            /does not name its test run and doubled run/],
+        ['a bad start time', (f) => { f.folds[0].test_from = 'May'; }, /fold 1 is malformed/],
+        ['a bad end time', (f) => { f.folds[0].test_to = 'May'; }, /fold 1 is malformed/],
+        ['no flat flag', (f) => { delete f.folds[0].flat; }, /fold 1 is malformed/],
+        ['a flat fold that holds a run', (f) => { f.folds[1].run_id = 'x'; }, /flat and must hold no run/],
+        ...[['selected', 'bad'], ['source_run_id', '..'], ['run_id', '..'], ['trial_id', 'bad'],
+            ['ledger_sha256', 'bad']].map(([key, value]) =>
+            [`a bad ${key}`, (f) => { f.folds[0][key] = value; }, /does not name its test run and doubled run/]),
     ])('refused: %s', (label, change, message) => {
         const file = build();
         change(file);
@@ -135,6 +146,7 @@ describe('the doubled-cost output file', () => {
 
     test('refused: not JSON', () => {
         expect(() => costs2x.parseFile('{')).toThrow(/not valid JSON/);
+        expect(() => costs2x.parseFile('null')).toThrow(/not a version 1/);
     });
 });
 
@@ -565,6 +577,13 @@ function ctxOf(f) {
 // ---------------------------------------------------------------------------------------------------------
 
 describe('the card writer reads the two command folders', () => {
+    beforeEach(() => {
+        // These fixtures exercise card assembly without run files. The command integration tests use the real reader.
+        jest.spyOn(riskReader, 'readWalkForward').mockReturnValue({});
+        jest.spyOn(riskReader, 'readWalkForwardCosts2x').mockReturnValue({missing: null});
+    });
+
+    afterEach(() => jest.restoreAllMocks());
     const FOLDS = [{fold: 1, from: '2021-01-01T08:00:00.000Z', to: '2021-04-01T08:00:00.000Z'},
         {fold: 2, from: '2021-04-01T08:00:00.000Z', to: '2021-07-01T08:00:00.000Z'}];
 
@@ -572,20 +591,21 @@ describe('the card writer reads the two command folders', () => {
     function folders(f, o = {}) {
         counter++;
         const base = path.join(root, `folders-${counter}`);
-        const c2Dir = path.join(base, 'costs2x');
+        const wfDir = path.join(base, 'wf1');
+        const c2Dir = path.join(wfDir, 'costs2x', 'costs2x-a1');
         const scDir = path.join(base, 'score');
         fs.mkdirSync(c2Dir, {recursive: true});
         fs.mkdirSync(scDir, {recursive: true});
         const folds = FOLDS.map((w) => {
             const test = f.rows.get(`f0${w.fold}-test-c01`);
             const d = f.rows.get(`f0${w.fold}-test-c01-costs2x`);
-            return costs2x.foldEntry({fold: w.fold, testFrom: w.from, testTo: w.to, candidate: 'c01',
-                test: {run_id: test.run_id, trial_id: test.trial_id}, doubled: {run_id: d.run_id,
+            return costs2x.foldEntry({fold: w.fold, testFrom: w.from, testTo: w.to, selected: 'c01',
+                sourceRunId: test.run_id, doubled: {run_id: d.run_id,
                     trial_id: d.trial_id, ledger_sha256: d.ledger_sha256}});
         });
         const c2Text = JSON.stringify(costs2x.buildFile({id: 'costs2x-a1', writer: 'w-costs2x', costs: {
-            makerFee: 0.0002, takerFee: 0.0006, slippageTicks: 2}, walkForward: {id: 'wf1', family: 'wf-test',
-            config12: 'abcdef012345', folds: 2}, folds}));
+            makerFee: 0.0002, takerFee: 0.0006, slippageTicks: 2}, walkForward: {id: 'wf1',
+            config_sha256: 'a'.repeat(64), folds_sha256: 'b'.repeat(64)}, folds}));
         fs.writeFileSync(path.join(c2Dir, 'costs2x.json'), o.c2Text || c2Text);
         const ev = evidence(f);
         const b = ev.baselines;
@@ -600,14 +620,14 @@ describe('the card writer reads the two command folders', () => {
         fs.writeFileSync(path.join(scDir, 'score.json'), o.scoreText || JSON.stringify({kind: 'walk_forward_stitched',
             inputs, checks: lb.WF_REQUIRED_WRITER_CHECKS.map(name => ({name, ok: true, detail: null})),
             ...o.scoreExtra}));
-        return {c2Dir, scDir};
+        return {c2Dir, scDir, wfDir};
     }
 
     const loader = (f) => (dir) => ({trades: {'f01-test-c01': f.trades.t1, 'f02-test-c01': f.trades.t2,
         'f01-test-c01-costs2x': f.trades.d1, 'f02-test-c01-costs2x': f.trades.d2}[path.basename(dir)],
     check: {name: 'bars_loaded', ok: true, detail: null}});
 
-    const read = (f, dirs, extra) => sc.readWalkForwardCard(path.join(root, 'x', 'wf1'), Object.assign({
+    const read = (f, dirs, extra) => sc.readWalkForwardCard(dirs.wfDir, Object.assign({
         trialsDir: f.trialsDir, loadTrades: loader(f), config12: 'abcdef012345', scoreDir: dirs.scDir,
         costs2xDir: dirs.c2Dir}, extra));
 
@@ -636,7 +656,7 @@ describe('the card writer reads the two command folders', () => {
         const dirs = folders(f);
         const cards = path.join(root, `cli-${++counter}`);
         const lines = [];
-        expect(cardCli.run(['--walkforward', path.join(root, 'x', 'wf1'), '--cards', cards, '--trials', f.trialsDir,
+        expect(cardCli.run(['--walkforward', dirs.wfDir, '--cards', cards, '--trials', f.trialsDir,
             '--config', 'abcdef012345', '--score', dirs.scDir, '--costs2x', dirs.c2Dir], (l) => lines.push(l),
         {loadTrades: loader(f)})).toBe(0);
         expect(lines[0]).toMatch(/^Wrote eval\/cards\/wf_[0-9a-f]{16}\.json/);
@@ -651,8 +671,8 @@ describe('the card writer reads the two command folders', () => {
     test('only one of the two folders is refused', () => {
         const f = sharedLedger();
         const dirs = folders(f);
-        expect(() => read(f, {scDir: dirs.scDir})).toThrow(/--score and --costs2x go together/);
-        expect(() => read(f, {c2Dir: dirs.c2Dir})).toThrow(/--score and --costs2x go together/);
+        expect(() => read(f, {scDir: dirs.scDir, wfDir: dirs.wfDir})).toThrow(/--score and --costs2x go together/);
+        expect(() => read(f, {c2Dir: dirs.c2Dir, wfDir: dirs.wfDir})).toThrow(/--score and --costs2x go together/);
     });
 
     test.each([
@@ -675,23 +695,31 @@ describe('the card writer reads the two command folders', () => {
         expect(() => read(f, folders(f, o))).toThrow(message);
     });
 
-    test('a doubled-cost trial that is not a finished trial of the ledger stops the writer', () => {
+    test('a missing doubled-cost file is refused', () => {
+        const f = sharedLedger();
+        const dirs = folders(f);
+        expect(() => read(f, dirs, {costs2xDir: path.join(dirs.c2Dir, 'missing.json')}))
+            .toThrow(/the doubled-cost file .* does not exist/);
+    });
+
+    test.each([
+        ['an unknown trial', {trial_id: 'tr_' + '0'.repeat(16)}],
+        ['a different run id', {run_id: 'another-run'}],
+    ])('the card refuses a doubled-cost fold naming %s', (label, change) => {
         const f = sharedLedger();
         const dirs = folders(f);
         const file = path.join(dirs.c2Dir, 'costs2x.json');
         const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
-        doc.folds[0].costs2x.trial_id = 'tr_' + '0'.repeat(16);
-        const text = JSON.stringify(doc);
-        const again = folders(f, {c2Text: text});
-        expect(() => read(f, again)).toThrow(/doubled-cost trial tr_0+ of fold 1 is not a finished trial/);
+        Object.assign(doc.folds[0], change);
+        const again = folders(f, {c2Text: JSON.stringify(doc)});
+        expect(() => read(f, again)).toThrow(/doubled-cost trial .* of fold 1 is not a finished trial/);
     });
 
     test('a doubled-cost run id that leaves its folder is refused', () => {
         const f = sharedLedger();
         const dirs = folders(f);
         const doc = JSON.parse(fs.readFileSync(path.join(dirs.c2Dir, 'costs2x.json'), 'utf8'));
-        doc.folds[0].costs2x.run_id = '..';
-        doc.folds[0].costs2x.run_dir = 'runs/..';
+        doc.folds[0].run_id = '..';
         expect(() => read(f, folders(f, {c2Text: JSON.stringify(doc)}))).toThrow(/does not name its test run/);
     });
 
@@ -883,13 +911,14 @@ describe('a flat fold in the doubled-cost file', () => {
         const from = Date.UTC(2020, 4, 1, 8);
         const to = Date.UTC(2020, 7, 1, 8);
         const iso = (ms) => new Date(ms).toISOString();
+        const source = {id: 'wf1', config_sha256: 'a'.repeat(64), folds_sha256: 'b'.repeat(64)};
         const file = costs2x.parseFile(JSON.stringify(costs2x.buildFile({id: 'c', writer: 'w', costs: {
-            makerFee: 0.0003, takerFee: 0.0007, slippageTicks: 4}, walkForward: {id: 'wf1', family: 'gng-x',
-            config12: 'abcdef012345', folds: 1}, folds: [costs2x.foldEntry({fold: 1, testFrom: iso(from),
-            testTo: iso(to), candidate: null, test: null, doubled: null})]})));
+            makerFee: 0.0003, takerFee: 0.0007, slippageTicks: 4}, walkForward: source,
+        folds: [costs2x.foldEntry({fold: 1, testFrom: iso(from), testTo: iso(to), selected: null,
+            sourceRunId: null, doubled: null})]})));
         const wf = {id: 'wf1', family: 'gng-x', config12: 'abcdef012345', folds: 1};
-        expect(st.bindCosts2xFile(file, wf, [{fold: 1, from_ms: from, to_ms: to, trial: null}], [])).toBe(file);
-        expect(() => st.bindCosts2xFile(file, wf, [{fold: 1, from_ms: from, to_ms: to + 1, trial: null}], []))
+        expect(st.bindCosts2xFile(file, wf, [{fold: 1, from_ms: from, to_ms: to, trial: null}], [], source)).toBe(file);
+        expect(() => st.bindCosts2xFile(file, wf, [{fold: 1, from_ms: from, to_ms: to + 1, trial: null}], [], source))
             .toThrow(/does not match the walk-forward's window/);
     });
 });

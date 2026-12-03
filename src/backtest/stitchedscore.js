@@ -28,6 +28,7 @@ const score = require('./score');
 const trials = require('./trials');
 const wft = require('./walkforward-trials');
 const costs2x = require('./costs2x');
+const {findCosts2x, readWalkForwardFolder} = require('./riskbar-read');
 const lb = require('./leaderboard');
 const HistoricalDataConnector = require('./historicalconnector');
 
@@ -260,12 +261,16 @@ function findWalkForward(view, id, config12) {
  * recorded for that walk-forward, fold and candidate, with the ledger hash the file states.
  * @returns {Object} the file
  */
-function bindCosts2xFile(file, wf, windows, rows) {
-    const w = file.walk_forward;
-    if (w.id !== wf.id || w.family !== wf.family || w.config12 !== wf.config12 || w.folds !== wf.folds) {
-        throw new StitchedScoreError(`costs2x.json is for walk-forward ${w.id} (config ${w.config12}), not ` +
-            `${wf.id} (config ${wf.config12})`, 'MISMATCH');
+function bindCosts2xFile(file, wf, windows, rows, source) {
+    const w = file.walkforward;
+    if (w.id !== source.id || w.config_sha256 !== source.config_sha256 || w.folds_sha256 !== source.folds_sha256) {
+        throw new StitchedScoreError('costs2x.json is bound to another walk-forward (id, config or folds hash)',
+            'MISMATCH');
     }
+    if (file.folds.length !== windows.length) {
+        throw new StitchedScoreError("costs2x.json does not list the walk-forward's folds", 'MISMATCH');
+    }
+    const family = costs2x.costs2xFamily(wf.family);
     for (const win of windows) {
         const f = file.folds[win.fold - 1];
         const test = win.trial;
@@ -276,19 +281,18 @@ function bindCosts2xFile(file, wf, windows, rows) {
                 'or flat fold', 'MISMATCH');
         }
         if (flat) continue;
-        if (f.test.trial_id !== test.trial_id || f.test.run_id !== test.run_id ||
-            f.candidate !== test.walk_forward.candidate) {
+        if (f.source_run_id !== test.run_id || f.selected !== test.walk_forward.candidate) {
             throw new StitchedScoreError(`costs2x.json fold ${win.fold} names another test run or candidate than ` +
                 'the ledger\'s', 'MISMATCH');
         }
-        const row2 = rows.find(r => r.trial_id === f.costs2x.trial_id);
+        const row2 = rows.find(r => r.trial_id === f.trial_id);
         const p = row2 ? costs2x.parseCosts2xPurpose(row2.purpose) : null;
-        if (!row2 || row2.status !== 'finished' || row2.run_id !== f.costs2x.run_id ||
-            row2.family !== file.family || row2.ledger_sha256 !== f.costs2x.ledger_sha256 || !p ||
+        if (!row2 || row2.status !== 'finished' || row2.run_id !== f.run_id ||
+            row2.family !== family || row2.ledger_sha256 !== f.ledger_sha256 || !p ||
             p.id !== wf.id || p.config12 !== wf.config12 || p.fold !== win.fold || p.folds !== wf.folds ||
             p.candidate !== test.walk_forward.candidate) {
             throw new StitchedScoreError(`the doubled-cost trial of fold ${win.fold} is not one finished trial of ` +
-                `family ${file.family} recorded for this walk-forward, fold and candidate, with this ledger hash`,
+                `family ${family} recorded for this walk-forward, fold and candidate, with this ledger hash`,
             'MISMATCH');
         }
     }
@@ -298,7 +302,7 @@ function bindCosts2xFile(file, wf, windows, rows) {
 /**
  * Score a stitched walk-forward from its folders. Reads only; the command writes the files.
  * @param {string} wfDir       walkforward/<id>/ (runs/ holds the test runs)
- * @param {string} costs2xDir  the doubled-cost command's folder (costs2x.json and runs/)
+ * @param {string} costs2xDir  the doubled-cost file or its folder
  * @param {Object} options
  * @param {string} options.logText  the walk-forward command's log (the `RISK LIMIT` lines, for A4)
  * @param {string} options.id       this command's --id, recorded
@@ -327,13 +331,14 @@ function scoreWalkForwardFolders(wfDir, costs2xDir, options) {
     }
     checkLog(options.logText, wf, tw.windows);
     const halts = testHalts(options.logText);
-    const c2Text = readFileText(path.join(costs2xDir, costs2x.FILE_NAME), 'costs2x.json (run the doubled-cost ' +
-        'command first)');
-    const c2 = bindCosts2xFile(costs2x.parseFile(c2Text), wf, tw.windows, rows);
+    const where = findCosts2x(wfDir, costs2xDir);
+    if (where.missing) throw new StitchedScoreError(where.missing, 'MISSING');
+    const c2Text = readFileText(where.file, 'costs2x.json');
+    const c2 = bindCosts2xFile(costs2x.parseFile(c2Text), wf, tw.windows, rows, readWalkForwardFolder(wfDir));
 
     const periods = tw.windows.map(w => ({from_ms: w.from_ms, to_ms: w.to_ms}));
     const testRuns = path.join(path.resolve(wfDir), 'runs');
-    const doubledRuns = path.join(path.resolve(costs2xDir), 'runs');
+    const doubledRuns = path.join(path.dirname(where.file), 'runs');
     const inspectOptions = {trialsDir: options.trialsDir, reference: options.reference, evalDir: options.evalDir,
         holdoutReference: options.holdoutReference, loadHistory: options.loadHistory};
     const trades = [];
@@ -345,7 +350,7 @@ function scoreWalkForwardFolders(wfDir, costs2xDir, options) {
         const test = win.trial;
         const f = c2.folds[win.fold - 1];
         const own = score.inspectRun(folderOf(testRuns, test.run_id, 'a test run id'), [win], inspectOptions, 'test_');
-        const dbl = score.inspectRun(folderOf(doubledRuns, f.costs2x.run_id, 'a doubled-cost run id'), [win],
+        const dbl = score.inspectRun(folderOf(doubledRuns, f.run_id, 'a doubled-cost run id'), [win],
             inspectOptions, 'costs2x_');
         checkLists.push(own.checks, dbl.checks);
         configChecks.push(costs2x.doubledCostsCheck(own.raw.manifest.config, dbl.raw.manifest.config));
@@ -395,7 +400,7 @@ function scoreWalkForwardFolders(wfDir, costs2xDir, options) {
         costs2x_sha256: sha256(c2Text), baselines_sha256: sha256(baselinesText),
         log_sha256: sha256(String(options.logText)), test_halts: halts,
         test_trials: foldInputs.map(f => f.trial_id), costs2x_trials: tw.windows.filter(w => w.trial)
-            .map(w => c2.folds[w.fold - 1].costs2x.trial_id),
+            .map(w => c2.folds[w.fold - 1].trial_id),
     };
     return {score: result, baselines: baselinesFile, baselinesText};
 }

@@ -21,7 +21,9 @@ const lb = require('../src/backtest/leaderboard');
 const sc = require('../src/backtest/scorecard');
 const st = require('../src/backtest/stitchedscore');
 const trials = require('../src/backtest/trials');
-const {windowPurpose} = require('../src/backtest/walkforward');
+const R = require('../src/backtest/riskbar-read');
+const {loadHistory} = require('../src/backtest/historicalconnector');
+const {configHash, windowPurpose} = require('../src/backtest/walkforward');
 const {normaliseConfig, runFromConfig} = require('../scripts/backtest/run');
 const costsCommand = require('../scripts/backtest/walkforward-costs2x');
 const scoreCommand = require('../scripts/eval/stitched-score');
@@ -39,7 +41,6 @@ describe('a walk-forward through the doubled-cost command, the stitched score an
     let dir;
     let trialsDir;
     let wfDir;
-    let costsOut;
     let scoreOut;
     let logFile;
     let s;
@@ -82,7 +83,13 @@ describe('a walk-forward through the doubled-cost command, the stitched score an
         await runFromConfig(config(split, s.end), {out: runs, runId: 'f01-test-c01',
             trial: trialFor(purpose('test'))});
         trialInfo = {trialsDir, git: GIT};
-        costsOut = path.join(dir, 'costs2x-out');
+        const wfConfig = {base: config(split, s.end)};
+        const folds = [{fold: 1, test_from: iso(split), test_to: iso(s.end), flat: false, selected: 'c01',
+            test: {run_id: 'f01-test-c01'}}];
+        for (const [name, value] of Object.entries({config: wfConfig, folds,
+            metrics: {config_sha256: configHash(wfConfig)}, progress: {status: 'done'}})) {
+            fs.writeFileSync(path.join(wfDir, `${name}.json`), JSON.stringify(value, null, 2) + '\n');
+        }
         scoreOut = path.join(dir, 'score-out');
         logFile = path.join(dir, 'walkforward.log');
         fs.writeFileSync(logFile, '[walkforward] fold 1/1 train c01\n[walkforward] fold 1/1 test with c01\n');
@@ -93,29 +100,34 @@ describe('a walk-forward through the doubled-cost command, the stitched score an
         fs.rmSync(dir, {recursive: true, force: true});
     });
 
-    const dbl = () => path.join(costsOut, 'c2x');
+    const dbl = () => path.join(wfDir, 'costs2x', 'c2x');
     const scoreDir = () => path.join(scoreOut, 's1');
 
     test('the doubled-cost command re-runs the selected parameter set on the test window at doubled costs',
         async () => {
         const out = [];
-        expect(await costsCommand.main([wfDir, '--id', 'c2x', '--writer', 'w2', '--out', costsOut],
+        expect(await costsCommand.main([wfDir, '--id', 'c2x', '--writer', 'w2'],
             {trial: trialInfo, print: (m) => out.push(m)})).toBe(0);
         expect(out[0]).toMatch(/^Doubled-cost re-run of walk-forward wf-int \(config abcdef012345\): 1 of 1 folds /);
         expect(out[0]).toMatch(/1 of 1 folds traded, 0 flat$/);
         expect(out[1]).toBe('Fees and slippage doubled: maker 0.0002, taker 0.0006, 4 ticks. Funding is not doubled.');
         const file = costs2x.parseFile(fs.readFileSync(path.join(dbl(), 'costs2x.json'), 'utf8'));
-        expect(file).toMatchObject({id: 'c2x', writer: 'w2', family: 'wf-int-costs2x'});
-        expect(file.folds[0]).toMatchObject({fold: 1, flat: false, candidate: 'c01', test: {run_id: 'f01-test-c01'},
-            costs2x: {run_id: 'f01-test-c01-costs2x', run_dir: 'runs/f01-test-c01-costs2x'}});
+        expect(file).toMatchObject({id: 'c2x', writer: 'w2', kind: 'walkforward-costs2x', status: 'done'});
+        expect(file.folds[0]).toMatchObject({fold: 1, flat: false, selected: 'c01', source_run_id: 'f01-test-c01',
+            run_id: 'f01-test-c01-costs2x'});
         // the doubled run is the test run with its costs doubled and nothing else changed
         const base = readJson(path.join(wfDir, 'runs', 'f01-test-c01', 'manifest.json'));
         const twice = readJson(path.join(dbl(), 'runs', 'f01-test-c01-costs2x', 'manifest.json'));
         expect(twice.config.broker).toMatchObject({slippageTicks: 4, makerFee: 0.0002, takerFee: 0.0006,
             fundingRate8h: 0});
         expect(costs2x.doubledCostsCheck(base.config, twice.config)).toMatchObject({ok: true});
-        expect(file.folds[0].costs2x.ledger_sha256).toBe(twice.ledger_sha256);
-        expect(file.folds[0].costs2x.trial_id).toBe(twice.trial.trial_id);
+        expect(file.folds[0].ledger_sha256).toBe(twice.ledger_sha256);
+        expect(file.folds[0].trial_id).toBe(twice.trial.trial_id);
+        const source = R.readWalkForward(wfDir, {loadHistory});
+        expect(R.readWalkForwardCosts2x(source, undefined, {loadHistory})).toMatchObject({
+            id: 'c2x', missing: null, file: path.join(dbl(), 'costs2x.json'),
+            btc: {segments: [{fold: 1, run_id: 'f01-test-c01-costs2x'}]},
+        });
         // a ledger trial of its own family, with a purpose that names the walk-forward, fold and candidate
         const view = trials.loadLedgers(trialsDir);
         const row = trials.summaryTable(trials.buildTrials(view)).find(r => r.trial_id === twice.trial.trial_id);
@@ -222,28 +234,55 @@ describe('a walk-forward through the doubled-cost command, the stitched score an
     }, 120000);
 
     test.each([
-        ['another walk-forward id', (f) => { f.walk_forward.id = 'wf-other'; }, /is for walk-forward wf-other/],
+        ['a running result', (f) => { f.status = 'running'; }, /status running, not done/],
+        ['a wrong folds hash', (f) => { f.walkforward.folds_sha256 = '0'.repeat(64); }, /bound to another/],
+        ['doubled funding', (f) => { f.costs.funding_doubled = true; }, /funding_doubled must be false/],
+        ['a wrong ledger hash', (f) => { f.folds[0].ledger_sha256 = '0'.repeat(64); }, /ledger hash or trial id/],
+    ])('the risk reader and score card both refuse %s', (label, change, message) => {
+        const copy = fs.mkdtempSync(path.join(dir, 'bad-card-'));
+        fs.symlinkSync(path.join(dbl(), 'runs'), path.join(copy, 'runs'));
+        const costsFile = path.join(copy, 'costs2x.json');
+        const costs = readJson(path.join(dbl(), 'costs2x.json'));
+        change(costs);
+        const text = JSON.stringify(costs);
+        fs.writeFileSync(costsFile, text);
+        const doc = readJson(path.join(scoreDir(), 'score.json'));
+        doc.inputs.costs2x_sha256 = sha256(text);
+        fs.writeFileSync(path.join(copy, 'score.json'), JSON.stringify(doc));
+        fs.copyFileSync(path.join(scoreDir(), 'stitched-baselines.json'), path.join(copy, 'stitched-baselines.json'));
+
+        const source = R.readWalkForward(wfDir, {loadHistory});
+        expect(R.readWalkForwardCosts2x(source, costsFile, {loadHistory}).missing).toMatch(message);
+        const cardMessage = label === 'a running result' ? /status must be done/ : message;
+        expect(() => sc.readWalkForwardCard(wfDir, {trialsDir, scoreDir: copy, costs2xDir: costsFile, loadHistory}))
+            .toThrow(cardMessage);
+    });
+
+    test.each([
+        ['an extra fold', (f) => { f.folds.push({...f.folds[0], fold: 2}); }, /does not list the walk-forward/],
+        ['another config hash', (f) => { f.walkforward.config_sha256 = '0'.repeat(64); }, /bound to another/],
+        ['another folds hash', (f) => { f.walkforward.folds_sha256 = '0'.repeat(64); }, /bound to another/],
+        ['another walk-forward id', (f) => { f.walkforward.id = 'wf-other'; }, /bound to another walk-forward/],
         ['a flat fold where the ledger has a test run', (f) => {
             f.folds[0] = costs2x.foldEntry({fold: 1, testFrom: f.folds[0].test_from, testTo: f.folds[0].test_to,
-                candidate: null, test: null, doubled: null});
+                selected: null, sourceRunId: null, doubled: null});
         }, /does not match the walk-forward's window or flat fold/],
         ['another window', (f) => { f.folds[0].test_to = '2020-01-01T00:00:00.000Z'; },
             /does not match the walk-forward's window/],
-        ['another test run', (f) => { f.folds[0].test.run_id = 'f01-test-c09'; }, /names another test run/],
-        ['another candidate', (f) => { f.folds[0].candidate = 'c09'; }, /names another test run or candidate/],
+        ['another test run', (f) => { f.folds[0].source_run_id = 'f01-test-c09'; }, /names another test run/],
+        ['another candidate', (f) => { f.folds[0].selected = 'c09'; }, /names another test run or candidate/],
         ['a doubled-cost trial that is not in the ledger', (f) => {
-            f.folds[0].costs2x.trial_id = 'tr_' + '0'.repeat(16);
+            f.folds[0].trial_id = 'tr_' + '0'.repeat(16);
         },
             /is not one finished trial of family wf-int-costs2x/],
-        ['another ledger hash', (f) => { f.folds[0].costs2x.ledger_sha256 = '0'.repeat(64); },
+        ['another ledger hash', (f) => { f.folds[0].ledger_sha256 = '0'.repeat(64); },
             /is not one finished trial of family wf-int-costs2x/],
         ['the test trial as the doubled one', (f) => {
             const rows = trials.summaryTable(trials.buildTrials(trials.loadLedgers(trialsDir)));
             const t = rows.find(r => r.run_id === 'f01-test-c01');
-            f.folds[0].costs2x.trial_id = t.trial_id;
-            f.folds[0].costs2x.run_id = t.run_id;
-            f.folds[0].costs2x.ledger_sha256 = t.ledger_sha256;
-            f.folds[0].costs2x.run_dir = `runs/${t.run_id}`;
+            f.folds[0].trial_id = t.trial_id;
+            f.folds[0].run_id = t.run_id;
+            f.folds[0].ledger_sha256 = t.ledger_sha256;
         }, /is not one finished trial of family wf-int-costs2x/],
     ])('the scoring refuses a doubled-cost file with %s, and writes nothing', (label, change, message) => {
         const copy = path.join(dir, `bad-${label.replace(/\W+/g, '-')}`);
@@ -287,7 +326,10 @@ describe('a walk-forward through the doubled-cost command, the stitched score an
         expect(() => st.scoreWalkForwardFolders(wfDir, dbl(), Object.assign({config12: '0'.repeat(12)}, base)))
             .toThrow(/is not in the ledger/);
         expect(() => st.scoreWalkForwardFolders(wfDir, path.join(dir, 'no-costs'), base))
-            .toThrow(/costs2x.json .* is missing/);
+            .toThrow(/the doubled-cost file .* does not exist/);
+        const unreadable = path.join(dir, 'unreadable-costs');
+        fs.mkdirSync(path.join(unreadable, 'costs2x.json'), {recursive: true});
+        expect(() => st.scoreWalkForwardFolders(wfDir, unreadable, base)).toThrow(/costs2x.json is missing/);
         const broken = path.join(dir, 'broken-ledger');
         fs.mkdirSync(broken);
         fs.writeFileSync(path.join(broken, 'w1.jsonl'), 'not json\n');

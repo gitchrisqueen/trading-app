@@ -124,28 +124,45 @@ seed, a threshold or a cost multiplier.
 # 1. The doubled-cost re-run: the selected parameter set of each fold, on that fold's test window, at doubled fees and
 #    slippage. At most one run per fold, no training run, no new selection; a flat fold stays flat.
 timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/backtest/walkforward-costs2x.js \
-  walkforward/gng-<name>-a1 --out walkforward-costs2x --id gng-<name>-costs2x-a1 --writer gng-<name>-costs2x \
+  walkforward/gng-<name>-a1 --id gng-<name>-costs2x-a1 --writer gng-<name>-costs2x \
   > gng-logs/<name>-costs2x-a1.log 2>&1
 
 # 2. A1 to A7 on the stitched out-of-sample trades, with the stitched random entry
 timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/eval/stitched-score.js \
-  walkforward/gng-<name>-a1 --costs2x walkforward-costs2x/gng-<name>-costs2x-a1 \
+  walkforward/gng-<name>-a1 --costs2x walkforward/gng-<name>-a1/costs2x/gng-<name>-costs2x-a1 \
   --log gng-logs/<name>-a1.log --out stitched-score --id gng-<name>-score-a1 --writer gng-<name>-score \
   > gng-logs/<name>-score-a1.log 2>&1
 
 # 3. The card, then the leaderboard
 npm run eval:card -- --walkforward walkforward/gng-<name>-a1 --score stitched-score/gng-<name>-score-a1 \
-  --costs2x walkforward-costs2x/gng-<name>-costs2x-a1
+  --costs2x walkforward/gng-<name>-a1/costs2x/gng-<name>-costs2x-a1
 npm run eval:leaderboard
 ```
 
 (`npm run backtest:walkforward-costs2x` and `npm run eval:stitched-score` run the two scripts; give Node the heap flag
 directly for a multi-year run, as for the other commands.)
 
-| Command | Reads | Writes |
-|---|---|---|
-| `walkforward-costs2x.js <walk-forward folder> --id --writer [--out] [--config <12 hex>] [--quiet] [--allow-dirty]` | The trial ledger (the walk-forward must be complete in it) and, for each fold that traded, the test run's `manifest.json` in the walk-forward folder, which must be the ledger's record of the trial (run id, config and config hash) | `<out>/<id>/runs/<test run id>-costs2x/` (one run of the run command's own code per traded fold: a ledger trial of the family `<family>-costs2x`), `<out>/<id>/progress.json`, and, when every fold is done, `<out>/<id>/costs2x.json`. A run that fails stops the command with no `costs2x.json`. Every check that can be made before a trial is written is made for every fold first |
-| `stitched-score.js <walk-forward folder> --costs2x <folder> --log <file> --id --writer [--out] [--config <12 hex>]` (`--log` is the walk-forward command's own log, run without `--quiet`: the command refuses a log that lacks a training line for any fold, a test line for a fold that traded, the flat line for a flat fold, or that names another fold count, because such a log would show no halt) | The trial ledger, the test runs and the doubled-cost runs (run folders, verified as `npm run eval:score` verifies a run), `costs2x.json`, the walk-forward command's log (only its fold lines and `RISK LIMIT` lines), and the 1-minute bars of each test window through the holdout guard (purpose `research`) | `<out>/<id>/score.json` (the verdict; `criteria` lists A1 to A7; `inputs` names the files it was made from by sha256) and `<out>/<id>/stitched-baselines.json`. It writes no trial; `--writer` is recorded in both files. Exit 0: A1 to A7 all pass; 1: verified but one failed; 2: an input did not verify (the files are written, marked as an input error) or the walk-forward cannot be scored at all (an incomplete walk-forward, a `costs2x.json` that does not match it, a `stuck-handler` halt in the log: nothing is written) |
+Pass the doubled-cost file or its enclosing folder to `--costs2x`. The version 1 `walkforward-costs2x` document binds
+the completed result to the source config and fold hashes. The score card checks the file and its run folders with
+the risk-based reader before it records the trades. See [The doubled-cost file](eval-risk.md#the-doubled-cost-file)
+for fields and checks.
+
+The doubled-cost command accepts `--config <12 hex>`, `--quiet` and `--allow-dirty` alongside the walk-forward
+folder, `--id` and `--writer`. It reads the finished walk-forward folder and checks every test run manifest against
+the trial ledger before starting any run. Each traded fold adds a trial of family `<family>-costs2x` and a folder
+under `costs2x/<id>/runs/` in the walk-forward folder. The command writes `progress.json` beside `runs/`, then
+writes `costs2x.json` after every fold finishes. A failed run leaves progress and any completed runs.
+
+The stitched-score command accepts `--out <dir>` and `--config <12 hex>` alongside the arguments shown above. Pass
+the walk-forward's own log from a run with fold logging enabled. The scorer checks the fold count and requires the
+training lines and either a test line or a flat line for each fold. It reads both sets of runs, `costs2x.json` and
+each test window's 1-minute bars through the holdout guard with purpose `research`.
+
+The verdict at `<out>/<id>/score.json` lists A1 to A7 and records the input file hashes.
+`<out>/<id>/stitched-baselines.json` records the baseline figures. Both files record `--writer`. The command writes
+no trials. Exit 0 means all criteria passed, 1 means the inputs verified and a criterion failed, and 2 means an
+input failed to verify. An incomplete walk-forward, mismatched `costs2x.json` or `stuck-handler` halt stops the
+command before it writes the verdict and baselines. Other verification failures appear in the verdict.
 
 **What A1 to A7 are, on the stitched out-of-sample trades** (the trades of every test run that entered and exited inside
 its test window; a trade still open at the end of its window is marked to market there and is not scored, as for every
@@ -256,8 +273,8 @@ The committed leaderboard holds no walk-forward card yet, so no entry is promote
    `npm run eval:score -- runs/<run id> --oos FROM..TO --costs2x runs/<2x run id>`.
 3. Write the card: `npm run eval:card -- runs/<run id>`, or `npm run eval:card -- --walkforward walkforward/<id>` (add
    `--config <12 hex>` when two walk-forwards share an id). For a walk-forward that can be promoted, first make the
-   doubled-cost run and the stitched score ("The stitched score"), then add `--score <score folder> --costs2x <costs2x
-   folder>` (the two go together). The command refuses a run whose bars cannot be read, a name
+   doubled-cost run and the stitched score ("The stitched score"), then add
+   `--score <score folder> --costs2x <file or folder>`. The command refuses a run whose bars cannot be read, a name
    that leaves its folder, a card holding a local path, and replacing an existing card with other content unless you
    pass `--replace` (the change then shows in the PR).
 4. `npm run eval:leaderboard`.

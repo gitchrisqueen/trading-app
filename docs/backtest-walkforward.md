@@ -220,11 +220,12 @@ run is one run of the run command's own code, a ledger trial of the family `<wal
 that names the walk-forward, the fold and the candidate (it is not a walk-forward purpose, so it is never a window of one).
 
 ```bash
-node scripts/backtest/walkforward-costs2x.js walkforward/<id> --id <name> --writer <name> [--out walkforward-costs2x]
+node scripts/backtest/walkforward-costs2x.js walkforward/<id> --id <name> --writer <name>
 ```
 
-It reads the ledger and the test runs' `manifest.json`, writes `<out>/<id>/runs/<test run id>-costs2x/`, `progress.json`
-and, when every fold is done, `costs2x.json`. A run that fails stops it with no `costs2x.json`.
+It reads the finished walk-forward folder, the trial ledger and the test run manifests. It writes
+`<walk-forward folder>/costs2x/<costs2x id>/` with `runs/<test run id>-costs2x/` and `progress.json`. When every fold
+finishes, it writes `costs2x.json` beside them. A failed run stops the command before it writes `costs2x.json`.
 
 **If it stops partway.** What is left: `progress.json` (status `failed`, the folds done and the one that failed), the run
 folders of the folds done, and their finished trials in the ledger; there is no `costs2x.json`. The ledger is append
@@ -240,29 +241,27 @@ safe to remove: reverting its code changes nothing in the ledger, and no service
 
 ### The doubled-cost output file
 
-`<out>/<id>/costs2x.json` is what the scoring command (`docs/eval-leaderboard.md`, "The stitched score") and the risk-based
-bar read. One entry in `folds` per fold, in order. The format was posted on issue #173 for the risk-based bar (#194):
+The stitched score, walk-forward score card and risk-based bar read
+`<walk-forward folder>/costs2x/<costs2x id>/costs2x.json`. The file lists one entry per fold in fold order.
 
 ```json
 {
-  "version": 1, "kind": "walk_forward_costs2x", "id": "<--id>", "writer": "<--writer>",
-  "family": "<walk-forward family>-costs2x",
-  "walk_forward": {"id": "<walk-forward id>", "family": "<family>", "config12": "<12 hex>", "folds": 22},
-  "costs": {"multiplier": 2, "maker_fee": 0.0003, "taker_fee": 0.0007, "slippage_ticks": 4,
-            "funding": "not doubled: from the funding history series (or the constant rate the base run used)"},
+  "kind": "walkforward-costs2x", "version": 1, "id": "<--id>", "writer": "<--writer>", "status": "done",
+  "walkforward": {"id": "<walk-forward id>", "config_sha256": "<metrics.json config_sha256>",
+                  "folds_sha256": "<sha256 of the bytes of folds.json>"},
+  "costs": {"makerFee": 0.0003, "takerFee": 0.0007, "slippageTicks": 4, "funding_doubled": false},
   "folds": [
-    {"fold": 1, "test_from": "<ISO>", "test_to": "<ISO>", "flat": false, "candidate": "c03",
-     "test": {"run_id": "f01-test-c03", "trial_id": "tr_..."},
-     "costs2x": {"run_id": "f01-test-c03-costs2x", "trial_id": "tr_...", "ledger_sha256": "<64 hex>",
-                 "run_dir": "runs/f01-test-c03-costs2x"}},
-    {"fold": 2, "test_from": "<ISO>", "test_to": "<ISO>", "flat": true, "candidate": null, "test": null, "costs2x": null}
+    {"fold": 1, "test_from": "<ISO>", "test_to": "<ISO>", "flat": false, "selected": "c03",
+     "source_run_id": "f01-test-c03", "run_id": "f01-test-c03-costs2x", "trial_id": "tr_...",
+     "ledger_sha256": "<64 hex>"},
+    {"fold": 2, "test_from": "<ISO>", "test_to": "<ISO>", "flat": true, "selected": null,
+     "source_run_id": null, "run_id": null, "trial_id": null, "ledger_sha256": null}
   ]
 }
 ```
 
-`ledger_sha256` is the doubled run's broker ledger hash from its finished record (a reader checks it against the ledger
-row of `trial_id`); `run_dir` is relative to the folder the file is in. A flat fold adds a zero return for each daily
-point of `test_from` to `test_to` in the risk-based series.
+Each doubled run lives in `runs/<run_id>/` beside the file. Its manifest records `trial_id` and `ledger_sha256`.
+A flat fold adds a zero return for each daily point of `test_from` to `test_to` in the risk-based series.
 
 ## What walk-forward does not protect against
 
