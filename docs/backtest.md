@@ -63,6 +63,9 @@ Choosing parameters on one window and testing them on the next, unseen one is [b
    | `strategy` | `zones` | What is replayed: `zones` (the trading engine) or `tsmom` (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md)). A `zones` config normalises to exactly what it did before this key existed (no `strategy` field), so its config hash and every output are unchanged; a test pins them. `tsmom` refuses `timeframes`, `contextRules`, `zoneDetection`, `freshnessRules`, `sizingMode`, `marketSetup` and the T23 entry and exit keys |
    | `tsmom` | the defaults in [benchmark-tsmom.md](benchmark-tsmom.md) | Overrides of the benchmark's parameters (`strategy: "tsmom"` only). The normalised config records every parameter, so the hash covers them |
    | `fundingHistory` | none | Path of the fetched `funding.csv` ([data.md](data.md)). Its rows inside the replay range become the broker's `fundingSeries` (below, "Funding history"); the manifest records the file's sha256 and the rows used. Either strategy |
+   | `instrumentSpec` | none | Path of the fetched `instrument.json` ([data.md](data.md)) for an instrument the venue config does not list, such as ETH-PERPETUAL (inverse contracts only). The spec is loaded into the normalised config, so its contents are in the config hash and the trial record. A config without it is unchanged ([backtest-portfolio.md](backtest-portfolio.md)) |
+   | `startingEquity` | 1 | With `instrumentSpec` only: the deposit in the spec's settlement currency (ETH for ETH-PERPETUAL). Such a config has no `startingEquityBTC`, and `sizingMode: "legacy"` is refused unless it settles in BTC |
+   | `carry` | the defaults in [benchmark-carry.md](benchmark-carry.md) | `strategy: "carry"` runs the funding-carry benchmark. This block overrides its parameters; the normalised config records every one, so the hash covers them. `carry` needs `fundingHistory` (its signal), refuses the zone-only keys above and a `tsmom` block; a `carry` block is refused on `zones` and `tsmom` |
    | `slowTrendGate` | off | `on` blocks a zone trade against the slow trend (the benchmark's direction on closed daily bars), variant V02 ([variant-slow-trend.md](variant-slow-trend.md)). Written to the normalised config, the engine parameters and their hashes only when `on`, so `off` or absent hashes as before. Refused with a preset that has no daily bar (`hourly`) and with `tsmom`. With it on, `decisions.json` also holds one record per blocked bracket (`uid: null`, `blockedUid`) |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
@@ -80,6 +83,9 @@ Choosing parameters on one window and testing them on the next, unseen one is [b
    file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps. A record never holds a
    local absolute path: the config's data paths are stored relative, and the command refuses a label that holds one
    (`docs/eval-trials.md`, "Local paths").
+
+   Several instruments or timeframe sets in one command, with one pooled result: `npm run backtest:portfolio`
+   ([backtest-portfolio.md](backtest-portfolio.md)).
 
 ## Output (`runs/<run id>/`, git-ignored)
 
@@ -113,6 +119,11 @@ knows which strategy it is. `strategy` in the config picks the object:
   fills on the next 1-minute bar at the earliest) and the same lookahead guard. It has no timeframe roles, so
   `runBacktest` is called without `timeframes`. Its warm-up is its own: `historyDays + 1` days before `from`, moved back
   to the 08:00 UTC boundary.
+- `carry` builds `CarryStrategy` (`src/strategies/carry.js`, [benchmark-carry.md](benchmark-carry.md)) the same way:
+  one daily decision in the bar callback, no timeframe roles. It reads no price history, so its warm-up is one daily
+  bar. Its signal is the hourly funding rows from `fundingHistory`, loaded from `lookbackDays` before `from` with
+  `loadFundingRows` (`src/backtest/fundinghistory.js`) through the holdout guard; it reads only the rows whose hour has
+  ended at the decision time.
 
 ## Event order
 
@@ -230,7 +241,9 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   loop and the report therefore write, hash and read the ledger one element at a time
   (`src/backtest/jsonarray.js`), giving exactly the bytes and hash `JSON.stringify` would. Give Node more heap for
   such a run (`node --max-old-space-size=12000 scripts/backtest/run.js ...`). The baselines command
-  ([backtest-baselines.md](backtest-baselines.md)) still reads the ledger as one string.
+  ([backtest-baselines.md](backtest-baselines.md)) reads and hashes the ledger the same way, and a run with no R trades
+  gets buy-and-hold on the risk-based metrics instead of a refusal. It keeps the ledger's rows in memory with the
+  funding rows cut to six fields, so it needs the same heap; the full multi-year ledger was not measured with it.
 - **Fill timing at the bar open.** Fills in (a) are delivered while the engine's price is still the previous close.
   Live, the engine sees the fill a few milliseconds after it happens, at about the fill price.
 - **No forming-bar updates.** Live, bar callbacks fire on every update of the forming bar; the replay fires once per

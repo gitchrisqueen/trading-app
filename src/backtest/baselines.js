@@ -18,6 +18,12 @@
  * unit of size and no sizing is applied.
  *
  * Buy-and-hold is measured over the same range, net of the same fees and funding setting.
+ *
+ * A run with no R-multiple trades (a trend position has no stop, so it has no R: every benchmark run) has no stop
+ * distance to resample and no R to compare, so the random-entry baseline does not apply to it. It gets buy-and-hold
+ * on the risk-based metrics instead (`riskBasedComparison`): daily returns, annualised volatility, the Sharpe ratio
+ * with its standard error and the maximum drawdown, over the run's own daily points, with the metric code of
+ * riskmetrics.js. The ledger is read in pieces (`readLedger`), so a multi-year run with funding history is read too.
  */
 
 const fs = require('fs');
@@ -29,6 +35,10 @@ const {buildTradeLog} = require('./tradelog');
 const metrics = require('./metrics');
 const {resolveSpec, takerFeeRate, readJson} = require('./report');
 const {hashJson} = require('./runner');
+const {summariseReturns} = require('./trials');
+const {jsonArrayElements, JsonArrayHasher} = require('./jsonarray');
+const {loadFundingSeries, HOUR_MS} = require('./fundinghistory');
+const {computeRiskMetrics, equityPoints, seriesMetrics, lastClosedBar} = require('./riskmetrics');
 const {DEFAULT_PARAMS} = require('../engine/params');
 
 const {seededRandom, drawdownR, drawdownPct, expectancyR, profitFactorOf, quantile, stdev, wilson} = metrics;
@@ -47,6 +57,15 @@ const ENTRY_FILLS = ['market', 'maker_open'];
 const SECTION_START = '<!-- baselines:start -->';
 const SECTION_END = '<!-- baselines:end -->';
 const BASELINES_VERSION = 1;
+// The risk-based metrics of fewer daily returns than this are a warning of their own
+const FEW_DAILY_RETURNS = 30;
+// What the metrics read from a funding row of the ledger; the rest of the row is dropped as it is read
+const FUNDING_ROW_FIELDS = ['type', 'time', 'amount', 'equity', 'currency', 'instrument'];
+const RANDOM_ENTRY_REASONS = {
+    no_trades: 'The run took no trade, so there is no trade count, stop distance or target to match.',
+    no_r_trades: 'No trade of the run has an R multiple (a position placed without a stop has no planned risk, ' +
+        'so no R), so there is no stop distance or target to resample and no R to compare.',
+};
 // The random runs' mean exposure may differ from the strategy's by this factor before a warning is raised
 const EXPOSURE_RATIO = 1.5;
 
@@ -553,10 +572,19 @@ function runRandomEntry(input, options = {}) {
     const seeds = deriveSeeds(masterSeed, count);
     const rows = [];
     let draws = 0;
+    let weekly = null;
     for (const seed of seeds) {
         const made = generateSeedTrades(ctx, profile, seed);
         draws += made.draws;
         rows.push(seedFigures(made.trades, seed, input.bars.length));
+        if (options.window) {
+            // The seed's net R by exit week, bucketed exactly as the trial ledger buckets the strategy's (a trade
+            // still open at the end is left out, as there); summed here and divided by the seed count below
+            const closed = made.trades.filter(t => !t.openAtEnd).map(t => ({r_multiple: t.r, exit_ms: t.exitMs}));
+            const w = summariseReturns(closed, options.window).weekly_r;
+            if (weekly === null) weekly = {week_start: w.week_start, values: w.values.slice()};
+            else w.values.forEach((v, i) => { weekly.values[i] += v; });
+        }
     }
     const rs = input.trades.filter(t => Number.isFinite(t.r_multiple)).sort((a, b) => a.exit_ms - b.exit_ms ||
         a.entry_ms - b.entry_ms || a.trade_id - b.trade_id).map(t => t.r_multiple);
@@ -570,7 +598,7 @@ function runRandomEntry(input, options = {}) {
     }
     const totalTrades = sum(rows.map(r => r.n));
     const expectancy = figureBlock(own.expectancy_r, rows, 'expectancy_r', 'higher_is_better');
-    return {
+    const out = {
         entry_fill: ctx.entryFill,
         trades_per_seed: profile.n, long_per_seed: profile.longs, short_per_seed: profile.shorts,
         resampling_pool_size: profile.poolSize,
@@ -590,6 +618,12 @@ function runRandomEntry(input, options = {}) {
         },
         warnings: profile.warnings,
     };
+    if (weekly !== null) {
+        // The random-entry benchmark for the SPA test (docs/eval-stats.md): mean net R per week over the seeds
+        out.weekly_mean_r = {week_start: weekly.week_start,
+            values: weekly.values.map(v => Math.round(v / count * 1e6) / 1e6)};
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -737,31 +771,64 @@ function strategyBeside({trades, riskFraction, bars, account, currency}) {
 // ---------------------------------------------------------------------------------------------------------
 
 /**
+ * Read the ledger a piece at a time (src/backtest/jsonarray.js) and hash it as it comes: the file is never one string
+ * or one parsed array, so a multi-year ledger with a funding row on every minute (hundreds of MB) is read. The hash is
+ * that of `JSON.stringify(ledger)`, the one the run wrote to the manifest. Every row is kept as it is except the
+ * funding rows, which are cut to the fields the trade log and the risk metrics read (`FUNDING_ROW_FIELDS`): they are
+ * nearly all of such a ledger, and nothing else of them is used.
+ * @param {string} file
+ * @param {number} [chunkBytes]  bytes read at a time (tests only)
+ * @returns {{ledger: Array, sha256: string, rows: number, funding_rows: number}}
+ */
+function readLedger(file, chunkBytes) {
+    const hasher = new JsonArrayHasher();
+    const ledger = [];
+    let funding = 0;
+    try {
+        for (const row of jsonArrayElements(file, chunkBytes)) {
+            hasher.add(row);
+            if (row.type === 'funding') {
+                funding++;
+                ledger.push(Object.fromEntries(FUNDING_ROW_FIELDS.map(k => [k, row[k]])));
+            } else {
+                ledger.push(row);
+            }
+        }
+    } catch (error) {
+        throw new BaselineError(`Cannot read the ledger (${path.basename(file)}): ${error.message}`);
+    }
+    return {ledger, sha256: hasher.digest(), rows: ledger.length, funding_rows: funding};
+}
+
+/**
  * Read a run folder and check every hash the manifest holds: the config, the ledger, the order record, the decision
  * record and the data manifest. A hash the manifest does not hold cannot be checked and is refused too.
+ * @param {string} runDir
+ * @param {Object} [options]
+ * @param {number} [options.ledgerChunkBytes]  bytes of the ledger read at a time (tests only)
  * @returns {{manifest: Object, ledger: Array, requests: Array, decisions: Array}}
  */
-function verifyRunHashes(runDir) {
+function verifyRunHashes(runDir, options = {}) {
     const manifest = readJson(path.join(runDir, 'manifest.json'), 'the run manifest');
     if (!manifest.config || !manifest.summary || !manifest.data) {
         throw new BaselineError(`${runDir} is not a finished run: the manifest has no config, summary or data`);
     }
-    const ledger = readJson(path.join(runDir, 'ledger.json'), 'the ledger');
+    const {ledger, sha256: ledgerHash} = readLedger(path.join(runDir, 'ledger.json'), options.ledgerChunkBytes);
     const requests = readJson(path.join(runDir, 'requests.json'), 'the order record');
     const decisionsFile = path.join(runDir, 'decisions.json');
     const hasDecisions = fs.existsSync(decisionsFile);
     const decisions = hasDecisions ? readJson(decisionsFile, 'the decision record') : [];
-    const checks = [['config', manifest.config, manifest.config_sha256, 'config_sha256'],
-        ['ledger.json', ledger, manifest.ledger_sha256, 'ledger_sha256'],
-        ['requests.json', requests, manifest.requests_sha256, 'requests_sha256']];
+    const checks = [['config', () => hashJson(manifest.config), manifest.config_sha256, 'config_sha256'],
+        ['ledger.json', () => ledgerHash, manifest.ledger_sha256, 'ledger_sha256'],
+        ['requests.json', () => hashJson(requests), manifest.requests_sha256, 'requests_sha256']];
     if (hasDecisions || manifest.decisions_sha256 !== undefined) {
-        checks.push(['decisions.json', decisions, manifest.decisions_sha256, 'decisions_sha256']);
+        checks.push(['decisions.json', () => hashJson(decisions), manifest.decisions_sha256, 'decisions_sha256']);
     }
-    for (const [name, value, expected, key] of checks) {
+    for (const [name, hashOf, expected, key] of checks) {
         if (typeof expected !== 'string') {
             throw new BaselineError(`The manifest has no ${key}: ${name} cannot be verified, so no baseline is made`);
         }
-        const actual = hashJson(value);
+        const actual = hashOf();
         if (actual !== expected) {
             throw new BaselineError(`${name} does not match the manifest: sha256 ${actual}, manifest ${expected}. ` +
                 'No baseline is made from an edited run.');
@@ -784,8 +851,14 @@ const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) 
 const pct = (x, d = 1) => (x === null || x === undefined || !Number.isFinite(x) ? 'n/a' : (x * 100).toFixed(d) + '%');
 
 /** What a reader must know about this run before trusting the comparison. */
-function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure, randomExposure}) {
+function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure, randomExposure, withoutR = 0}) {
     const warnings = [];
+    if (withoutR > 0) {
+        warnings.push(`${withoutR} of the run's ${trades + withoutR} trades have no R multiple (placed without a ` +
+            `stop, or without a usable plan) and are left out of these baselines: the random-entry baseline ` +
+            `matches the ${trades} that have one. The risk-based metrics, which cover every trade, are in ` +
+            'metrics.json (npm run backtest:report).');
+    }
     if (Number.isFinite(strategyExposure) && Number.isFinite(randomExposure) && strategyExposure > 0 &&
         (randomExposure > strategyExposure * EXPOSURE_RATIO || randomExposure < strategyExposure / EXPOSURE_RATIO)) {
         warnings.push(`Exposure is not matched: the strategy was in a position ${pct(strategyExposure)} of the ` +
@@ -811,6 +884,11 @@ function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure
         warnings.push('Funding was not modelled in the run, so it is not in the baselines either: a perpetual long ' +
             'is flattered the same way as the strategy\'s longs.');
     }
+    if (config.fundingHistory) {
+        warnings.push('The run took its funding from a history file. The random trades and the buy-and-hold rows ' +
+            'of this comparison apply the constant fundingRate8h only, not that history, so their funding is not ' +
+            'the strategy\'s (docs/backtest-baselines.md, Limits).');
+    }
     return warnings;
 }
 
@@ -822,10 +900,11 @@ function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure
  * @param {number} [options.seed=1]                master seed
  * @param {number} [options.riskFraction]          the run's fixed risk fraction (default: the engine's riskPct)
  * @param {function(Object): Object} [options.loadHistory]  bar loader (default: the guarded loader)
+ * @param {number} [options.ledgerChunkBytes]      bytes of the ledger read at a time (tests only)
  * @returns {Object}
  */
 function computeBaselines(runDir, options = {}) {
-    const {manifest, ledger, requests, decisions} = verifyRunHashes(runDir);
+    const {manifest, ledger, requests, decisions} = verifyRunHashes(runDir, options);
     const config = manifest.config;
     const spec = resolveSpec(config);
     const settings = costSettings(config);
@@ -840,8 +919,10 @@ function computeBaselines(runDir, options = {}) {
     const log = buildTradeLog({ledger, requests, decisions, spec,
         markToMarket: {time: bars.time[last] + MINUTE_MS, price: bars.close[last], takerFeeRate: settings.takerFee}});
     const own = metrics.computeMetrics(log.trades, {seed: 1, bootstrapReps: 100, window});
+    const fundingModelled = !!(manifest.summary.account && manifest.summary.account.funding_modelled);
     if (own.sample.trades === 0) {
-        throw new BaselineError('The run has no trades with an R multiple: nothing to compare with a baseline');
+        // No R, so no random-entry baseline: buy-and-hold on the risk-based metrics instead (see the file header)
+        return computeHoldOnly({manifest, ledger, log, bars, spec, settings, window, fundingModelled});
     }
     const strategy = {
         expectancy_r: own.expectancy_r.value, profit_factor: own.profit_factor.value,
@@ -853,7 +934,7 @@ function computeBaselines(runDir, options = {}) {
         exitMix[t.exit_reason] = (exitMix[t.exit_reason] || 0) + 1;
     }
     const input = {bars, settings, trades: log.trades, strategy};
-    const random = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed});
+    const random = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, window});
     const bound = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, entryFill: 'maker_open'});
     delete bound.seeds;
     const riskFraction = options.riskFraction !== undefined ? options.riskFraction : DEFAULT_PARAMS.riskPct;
@@ -862,10 +943,10 @@ function computeBaselines(runDir, options = {}) {
     const beside = strategyBeside({trades: log.trades, riskFraction, bars, account: manifest.summary.account,
         currency: settings.settlementCurrency});
 
-    const fundingModelled = !!(manifest.summary.account && manifest.summary.account.funding_modelled);
     const warnings = [].concat(own.warnings, random.warnings,
         runWarnings({exitMix, trades: rows.length, config, fundingModelled,
-            strategyExposure: own.exposure.value, randomExposure: random.diagnostics.mean_exposure}));
+            strategyExposure: own.exposure.value, randomExposure: random.diagnostics.mean_exposure,
+            withoutR: log.trades.length - rows.length}));
 
     return {
         version: BASELINES_VERSION,
@@ -877,11 +958,241 @@ function computeBaselines(runDir, options = {}) {
         strategy: Object.assign({trades: own.sample.trades, longs: random.long_per_seed, shorts: random.short_per_seed,
             exposure: own.exposure.value, fees_r_per_trade: own.fees_r.value / own.sample.trades, exit_mix: exitMix},
         strategy),
+        random_entry_applies: true,
+        random_entry_reason_code: null,
+        random_entry_reason: null,
         random_entry: random,
         random_entry_entry_cost_bound: bound,
         buy_and_hold: hold,
         strategy_beside: beside,
         warnings: warnings,
+    };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// A run with no R trades: buy-and-hold on the risk-based metrics
+// ---------------------------------------------------------------------------------------------------------
+
+/** Offset of the venue's daily bar from midnight UTC (Deribit: 08:00), as the report takes it. */
+function dayOffsetMs(config, venues = HistoricalDataConnector.VENUES) {
+    const venue = venues[config.venue];
+    return ((venue.barOffsetsMinutes && venue.barOffsetsMinutes[1440]) || 0) * MINUTE_MS;
+}
+
+/**
+ * The funding the holds pay: the run's own history file, when it used one, or nothing (the constant rate is applied
+ * wherever no history entry applies, as the broker does). The file is checked against the sha256 the run recorded and
+ * read through the holdout guard for the replay range only. Entries are hourly; a missing hour is a gap, over which
+ * the previous rate carries on (the broker's rule: an entry applies until the next one).
+ */
+function loadHoldFunding(config, manifest, window) {
+    const empty = {series: [], file_sha256: null, rows_used: 0, first_ms: null, end_ms: null, gaps: 0,
+        largest_gap_hours: 0};
+    if (!config.fundingHistory) {
+        return empty;
+    }
+    const recorded = manifest.data.funding && manifest.data.funding.sha256;
+    if (typeof recorded !== 'string') {
+        throw new BaselineError('The manifest holds no sha256 for the funding file: it cannot be verified, so no ' +
+            'baseline is made');
+    }
+    let actual;
+    try {
+        actual = crypto.createHash('sha256').update(fs.readFileSync(config.fundingHistory)).digest('hex');
+    } catch (error) {
+        throw new BaselineError(`Cannot read the funding file to verify it (${error.message})`);
+    }
+    if (actual !== recorded) {
+        throw new BaselineError(`The funding file does not match the run: sha256 ${actual}, run ${recorded}. No ` +
+            'baseline is made on different funding.');
+    }
+    const loaded = loadFundingSeries({file: config.fundingHistory, from: window.from_ms, to: window.to_ms});
+    let gaps = 0;
+    let largest = 0;
+    for (let i = 1; i < loaded.series.length; i++) {
+        const missing = (loaded.series[i].time_ms - loaded.series[i - 1].time_ms) / HOUR_MS - 1;
+        if (missing > 0) {
+            gaps++;
+            largest = Math.max(largest, missing);
+        }
+    }
+    return {series: loaded.series, file_sha256: actual, rows_used: loaded.rows, first_ms: loaded.first_ms,
+        end_ms: loaded.last_ms, gaps: gaps, largest_gap_hours: largest};
+}
+
+/**
+ * A constant coin-margined long of fixed USD size, valued at each daily point as the strategy's own equity is
+ * (riskmetrics.js `equityPoints`): the last closed bar's close marks it, and a point before the first bar has closed
+ * holds the starting equity. Bought at the first bar's open plus the slippage, at the taker fee; never sold (the run's
+ * own open position is not sold at the end either, so no exit fee). Funding is charged on every bar after the first,
+ * on the position held at the bar's open valued at the open, at the history entry in force (else the constant rate).
+ *   coin equity = equity + N (1 / entry - 1 / mark) - entry fee + funding received (negative is paid)
+ * N is `leverage` x the starting equity at the first open, rounded down to the contract size.
+ * @returns {{leverage: number, notional_usd: number, entry_price: number, fees_coin: number, funding_coin: number,
+ *            points: Array<{time: number, equity: number, mark: ?number}>}}
+ */
+function constantLong({bars, settings, equity, leverage, times, funding}) {
+    const first = bars.open[0];
+    const notional = Math.floor(leverage * equity * first / settings.contractSize) * settings.contractSize;
+    const entry = first + settings.slippageTicks * settings.tickSize;
+    const feeIn = settings.takerFee * notional / entry;
+    const series = funding.series;
+    const points = [];
+    let received = 0;
+    let bar = 1;                                  // the next bar whose funding is not counted yet
+    let at = 0;                                   // series entries at or before the bar's time
+    for (const time of times) {
+        const upto = lastClosedBar(bars.time, time);
+        for (; bar <= upto; bar++) {
+            while (at < series.length && series[at].time_ms <= bars.time[bar]) {
+                at++;
+            }
+            const rate = at > 0 ? series[at - 1].rate : settings.fundingRate8h;
+            received += -rate * (notional / bars.open[bar]) * (MINUTE_MS / EIGHT_HOURS_MS);
+        }
+        const mark = upto >= 0 ? bars.close[upto] : null;
+        points.push({time: time, mark: mark,
+            equity: mark === null ? equity : equity + notional * (1 / entry - 1 / mark) - feeIn + received});
+    }
+    return {leverage: leverage, notional_usd: notional, entry_price: entry, fees_coin: feeIn,
+        funding_coin: received, points: points};
+}
+
+/**
+ * The strategy and its holds on the risk-based metrics, over the run's own daily points (`dailyPoints` at the
+ * venue's daily boundary, in the same bars), each in two currencies that are never mixed:
+ *   settlement: coin equity. Rows: the strategy (exactly the report's `risk_based`), a constant long at 1x equity,
+ *     and a constant long at the strategy's own average gross leverage (the like-for-like exposure).
+ *   usd: the same accounts valued at the daily close (the point before the first bar closes uses the first open),
+ *     plus holding the starting coin. Holding the coin has no coin-denominated row: its coin return is 0 by definition.
+ * Metric code is riskmetrics.js `seriesMetrics`; nothing is recomputed here.
+ */
+function riskBasedComparison({ledger, bars, spec, settings, config, window, funding}) {
+    const offset = dayOffsetMs(config);
+    const equity = config.startingEquityBTC;
+    const open0 = bars.open[0];
+    const strategy = computeRiskMetrics({ledger, bars, spec, window, dayOffsetMs: offset});
+    const own = equityPoints({ledger, bars, spec, window, dayOffsetMs: offset});
+    const times = own.map(p => p.time);
+    const inUsd = (points) => points.map(p => ({time: p.time, equity: p.equity * (p.mark === null ? open0 : p.mark)}));
+    const long = (leverage) => constantLong({bars, settings, equity, leverage, times, funding});
+    const one = long(1);
+    const leverage = strategy.average_gross_leverage.value;
+    let matched = null;
+    let matchedReason = null;
+    if (!(leverage > 0)) {
+        matchedReason = 'the strategy held no position at any daily point (or had no equity), so there is no ' +
+            'leverage to match';
+    } else {
+        matched = long(leverage);
+        if (matched.notional_usd === 0) {
+            matchedReason = `the strategy's average gross leverage, ${fmt(leverage, 4)}x, is less than one contract ` +
+                `(${settings.contractSize} USD) at the starting equity`;
+            matched = null;
+        }
+    }
+    const holdCoin = own.map(p => ({time: p.time, equity: equity, mark: p.mark}));
+    const longHold = (h) => ({leverage: h.leverage, notional_usd: h.notional_usd, entry_price: h.entry_price,
+        fees_coin: h.fees_coin, funding_coin: h.funding_coin});
+    return {
+        definition: 'docs/backtest-baselines.md, "A run with no R trades"; the metrics are those of ' +
+            'docs/backtest-metrics.md, "Risk-based metrics"',
+        settlement_currency: spec.settlementCurrency,
+        daily_points: {n: times.length, first: new Date(times[0]).toISOString(),
+            last: new Date(times[times.length - 1]).toISOString(), day_offset_minutes: offset / MINUTE_MS},
+        funding: {
+            source: config.fundingHistory ? 'history' : (settings.fundingRate8h !== 0 ? 'constant_rate' : 'none'),
+            constant_rate_8h: settings.fundingRate8h, file_sha256: funding.file_sha256, rows_used: funding.rows_used,
+            first: funding.first_ms === null ? null : new Date(funding.first_ms).toISOString(),
+            end: funding.end_ms === null ? null : new Date(funding.end_ms).toISOString(),
+            gaps: funding.gaps, largest_gap_hours: funding.largest_gap_hours,
+        },
+        holds: {
+            hold_coin: {definition: 'own the starting equity in coin throughout: no contract, no fee, no funding; ' +
+                'in USD only (in coin its return and volatility are 0 by definition)'},
+            constant_long_1x: Object.assign({definition: 'a constant coin-margined long of fixed USD size, 1x the ' +
+                'starting equity at the first open (rounded down to the contract size), collateral the starting ' +
+                'coin; bought at the first open plus the slippage at the taker fee, never sold'}, longHold(one)),
+            constant_long_matched: matched === null ? {not_shown: matchedReason} :
+                Object.assign({definition: 'the same long sized to the strategy\'s own average gross leverage over ' +
+                    'its daily points, so it carries the same exposure on average'}, longHold(matched)),
+        },
+        views: {
+            settlement: {currency: spec.settlementCurrency, rows: {
+                strategy: strategy,
+                constant_long_1x: seriesMetrics(one.points),
+                constant_long_matched: matched === null ? null : seriesMetrics(matched.points),
+            }},
+            usd: {currency: 'USD', rows: {
+                strategy: seriesMetrics(inUsd(own)),
+                hold_coin: seriesMetrics(inUsd(holdCoin)),
+                constant_long_1x: seriesMetrics(inUsd(one.points)),
+                constant_long_matched: matched === null ? null : seriesMetrics(inUsd(matched.points)),
+            }},
+        },
+    };
+}
+
+/** The warnings a reader of a hold-only comparison needs first. */
+function holdOnlyWarnings({code, config, funding, window, fundingModelled, openAtEnd, dailyReturns}) {
+    const warnings = [`${RANDOM_ENTRY_REASONS[code]} The random-entry baseline does not apply; the run is compared ` +
+        'with holding on the risk-based metrics.'];
+    if (!fundingModelled) {
+        warnings.push('Funding was not modelled in the run, so the constant longs carry none either: like the ' +
+            'strategy, they are flattered while funding is positive.');
+    }
+    if (config.fundingHistory && funding.rows_used === 0) {
+        warnings.push('The funding history holds no row inside the replay window: the constant rate applies to ' +
+            'the whole run.');
+    } else if (config.fundingHistory) {
+        if (funding.first_ms - window.from_ms > HOUR_MS) {
+            warnings.push(`The funding history starts ${new Date(funding.first_ms).toISOString()}, after the ` +
+                'window opens: until then the constant rate applies to the holds.');
+        }
+        if (window.to_ms - funding.end_ms > HOUR_MS) {
+            warnings.push(`The funding history ends ${new Date(funding.end_ms).toISOString()}, before the window ` +
+                'does: its last rate carries on to the end.');
+        }
+        if (funding.gaps > 0) {
+            warnings.push(`The funding history has ${funding.gaps} gap(s), the longest ${funding.largest_gap_hours} ` +
+                'missing hour(s): the previous rate carries across each, as the simulated broker does.');
+        }
+    }
+    if (openAtEnd > 0) {
+        warnings.push(`${openAtEnd} trade(s) were open at the end of the run: the daily equity marks the position ` +
+            'at the last close with no exit fee, and so does each constant long.');
+    }
+    if (dailyReturns < FEW_DAILY_RETURNS) {
+        warnings.push(`Only ${dailyReturns} daily return(s): the volatility, Sharpe ratio and drawdown rest on very ` +
+            'few points.');
+    }
+    return warnings;
+}
+
+/** baselines.json for a run with no R trades (or no trades at all): the holds, and no random entry. */
+function computeHoldOnly({manifest, ledger, log, bars, spec, settings, window, fundingModelled}) {
+    const config = manifest.config;
+    const code = log.trades.length === 0 ? 'no_trades' : 'no_r_trades';
+    const funding = loadHoldFunding(config, manifest, window);
+    const risk = riskBasedComparison({ledger, bars, spec, settings, config, window, funding});
+    const openAtEnd = log.trades.filter(t => t.open_at_end).length;
+    return {
+        version: BASELINES_VERSION,
+        run_id: manifest.run_id,
+        config_sha256: manifest.config_sha256,
+        ledger_sha256: manifest.ledger_sha256,
+        window: {from: config.from, to: config.to, bars: bars.length},
+        settings: settings,
+        strategy: {trades: log.trades.length, trades_with_r: 0, open_at_end: openAtEnd,
+            exposure: risk.views.settlement.rows.strategy.exposure.value},
+        random_entry_applies: false,
+        random_entry_reason_code: code,
+        random_entry_reason: RANDOM_ENTRY_REASONS[code],
+        random_entry: null,
+        random_entry_entry_cost_bound: null,
+        risk_based: risk,
+        warnings: holdOnlyWarnings({code, config, funding, window, fundingModelled, openAtEnd,
+            dailyReturns: risk.daily_points.n - 1}),
     };
 }
 
@@ -927,8 +1238,67 @@ function randomSection(title, r, strategyExposure) {
         `${Object.entries(r.diagnostics.exit_mix).map(([k, v]) => `${k} ${pct(v)}`).join(', ')}.`, ''];
 }
 
+/** One row of a risk-based table: the figures of `seriesMetrics` for one account. */
+function riskRow(label, m) {
+    return `| ${label} | ${m.sample.daily_returns} | ${pct(m.total_return.value)} | ` +
+        `${pct(m.annualised_return.value)} | ${pct(m.annualised_volatility.value)} | ${sharpeText(m)} | ` +
+        `${pct(m.max_drawdown.value)} | ${fmt(m.return_over_max_drawdown.value, 2)} |`;
+}
+
+const RISK_TABLE_HEAD = ['| Row | Daily returns | Total return | Annualised return | Annualised volatility | ' +
+    'Sharpe (standard error) | Max drawdown | Annualised return / max drawdown |', '|---|---|---|---|---|---|---|---|'];
+
+/** The markdown section for a run with no R trades: random entry does not apply, the holds do. */
+function renderHoldOnlySection(b) {
+    const r = b.risk_based;
+    const {settlement, usd} = r.views;
+    const h = r.holds;
+    const longLabel = (x, suffix) => `Constant long, ${fmt(x.leverage, 2)}x equity (${x.notional_usd} USD)${suffix}`;
+    const rows = (view, withHold) => [
+        riskRow('Strategy', view.rows.strategy),
+        ...(withHold ? [riskRow('Hold the coin (no contract, fee or funding)', view.rows.hold_coin)] : []),
+        riskRow(longLabel(h.constant_long_1x, ''), view.rows.constant_long_1x),
+        ...(view.rows.constant_long_matched === null ? [] :
+            [riskRow(longLabel(h.constant_long_matched, ', the strategy\'s average leverage'),
+                view.rows.constant_long_matched)])];
+    const f = r.funding;
+    const fundingText = f.source === 'history' ? `from the run's funding history (${f.rows_used} hourly entries, ` +
+        `${f.gaps} gap${f.gaps === 1 ? '' : 's'})` : (f.source === 'constant_rate' ?
+        `at the constant rate ${f.constant_rate_8h} per 8 hours` : 'none (funding was not modelled)');
+    return [SECTION_START, '## Baselines', '',
+        'Backtest analysis only: no order was placed anywhere. What the baselines control for, and what they do not, ' +
+        'is in docs/backtest-baselines.md.', '',
+        `Strategy: ${b.strategy.trades} trade${b.strategy.trades === 1 ? '' : 's'}, none with an R multiple. ` +
+        `Window ${b.window.from} to ${b.window.to} (${b.window.bars} bars).`, '',
+        '### Read this first', '', ...b.warnings.map(w => `- ${w}`), '',
+        '## Random entry', '',
+        `**Does not apply.** ${b.random_entry_reason} Nothing was computed for it and there is no random-entry ` +
+        'verdict.', '',
+        '## Buy and hold, on the risk-based metrics', '',
+        `Over the run's ${r.daily_points.n} daily points (${r.daily_points.first} to ${r.daily_points.last}), the ` +
+        'same bars, with the metrics of docs/backtest-metrics.md. The Sharpe ratio has a risk-free rate of 0 and its ' +
+        'standard error in brackets; the error ignores autocorrelation, so a gap of less than about two standard ' +
+        'errors between two rows cannot be told from noise. **Each table is in one currency. The two are not ' +
+        'comparable with each other.**', '',
+        `### In ${settlement.currency} (the account's settlement currency)`, '',
+        ...RISK_TABLE_HEAD, ...rows(settlement, false), '',
+        `Holding the coin has no row here: its ${settlement.currency} return and volatility are 0 by definition.`, '',
+        '### In USD (the same accounts valued at the daily close)', '',
+        ...RISK_TABLE_HEAD, ...rows(usd, true), '',
+        `- Constant long: ${h.constant_long_1x.definition}. Entry price ${h.constant_long_1x.entry_price}. ` +
+        `Funding: ${fundingText}.`,
+        h.constant_long_matched.not_shown === undefined ? `- At the strategy's leverage: ` +
+            `${h.constant_long_matched.definition}.` :
+            `- No constant long at the strategy's leverage: ${h.constant_long_matched.not_shown}.`,
+        `- Hold the coin: ${h.hold_coin.definition}.`,
+        '', SECTION_END].join('\n');
+}
+
 /** The markdown section appended to report.md. */
 function renderBaselinesSection(b) {
+    if (b.random_entry_applies === false) {
+        return renderHoldOnlySection(b);
+    }
     const bh = b.buy_and_hold;
     const s = b.strategy_beside;
     const row = (label, x) => `| ${label} | ${pct(x.total_return_usd)} | ${pct(x.max_drawdown_usd)} | ` +
@@ -993,8 +1363,31 @@ function writeBaselines(runDir, baselines) {
     return {file, reportFile};
 }
 
-/** The one-line summary the command prints. */
+/** The Sharpe ratio of one `seriesMetrics` result, with its standard error, as the console prints it. */
+function sharpeText(m) {
+    return m.sharpe.value === null ? 'n/a' : `${fmt(m.sharpe.value, 2)} (${fmt(m.sharpe.standard_error, 2)})`;
+}
+
+/** The console text for a run with no R trades: why random entry does not apply, then the rows of each currency. */
+function summariseHoldOnly(b) {
+    const {settlement, usd} = b.risk_based.views;
+    const line = (name, m) => `${name} Sharpe ${sharpeText(m)}, return ${pct(m.annualised_return.value)} a year, ` +
+        `max drawdown ${pct(m.max_drawdown.value)}`;
+    const part = (view, withHold) => [line('strategy', view.rows.strategy), ...(withHold ?
+        [line('hold the coin', view.rows.hold_coin)] : []), line('constant long 1x', view.rows.constant_long_1x),
+    ...(view.rows.constant_long_matched === null ? [] :
+        [line('constant long at the strategy\'s leverage', view.rows.constant_long_matched)])].join('; ');
+    return `[baselines] ${b.run_id}: the random-entry baseline does not apply. ${b.random_entry_reason}\n` +
+        `[baselines] ${b.risk_based.daily_points.n - 1} daily returns. In ${settlement.currency}: ` +
+        `${part(settlement, false)}.\n[baselines] In USD (not comparable with the ${settlement.currency} figures): ` +
+        `${part(usd, true)}.`;
+}
+
+/** The summary the command prints. */
 function summarise(b) {
+    if (b.random_entry_applies === false) {
+        return summariseHoldOnly(b);
+    }
     const r = b.random_entry;
     const e = r.expectancy_r;
     return e.placement === null ? `[baselines] ${b.run_id}: strategy expectancy not defined` :
@@ -1007,5 +1400,7 @@ module.exports = {
     computeBaselines, writeBaselines, renderBaselinesSection, summarise, verifyRunHashes, runRandomEntry,
     strategyProfile, runWarnings, buildContext, simulateTrade, generateSeedTrades, costSettings, deriveSeeds,
     summariseDistribution, placement, quantileInterval, buyAndHold, strategyBeside, BaselineError,
+    readLedger, riskBasedComparison, constantLong, loadHoldFunding, holdOnlyWarnings, dayOffsetMs,
+    RANDOM_ENTRY_REASONS,
     DEFAULT_SEEDS, DEFAULT_MASTER_SEED, SECTION_START, SECTION_END,
 };

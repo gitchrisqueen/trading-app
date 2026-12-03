@@ -20,6 +20,26 @@ One call of the run command is one trial, whatever happens to it: a run that fin
 
 A change to anything that can change a result is a new trial: a rule or sizing mode switch (`contextRules`, `sizingMode`), a broker or cost setting, the timeframes, the instrument, the date range, or the code. Tuning by hand and then running only the best one is the failure the ledger exists to make visible; run every variant you try through the command.
 
+## Portfolio runs
+
+`npm run backtest:portfolio` ([backtest-portfolio.md](backtest-portfolio.md)) runs several legs, each one instrument on
+one timeframe set. The rule for the ledger:
+
+- **Every leg is its own trial**, with its own `started` record holding its own instrument, timeframes, costs,
+  instrument spec and data hashes. The portfolio itself is not a trial, and its pooled result is not recorded as one:
+  it is derived from the legs' trials. So a portfolio of N legs adds N trials to the count. A leg's purpose ends with
+  `[portfolio <id>, leg <i> of <N>: <instrument> <preset>]`. All legs share the config's `family`.
+- **Every leg is checked before the first replay**: config, instrument, a free run folder, the holdout range including
+  the warm-up, data that reaches the warm-up start, a clean tree and a ledger that verifies. One failing check refuses
+  the whole portfolio and writes nothing. A bad leg 3 cannot leave legs 1 and 2 run and the rest missing.
+- **The legs run one after another, in config order**, through the same code as a single run, so each `started` record
+  is written before that leg's data is read. A leg that fails while it runs gets its `failed` record, and the other legs
+  still run. The command then exits 1, and no pooled figure is computed.
+- **Fixed order and run ids** (`<id>-<leg number>-<instrument>-<preset>`): the same portfolio config gives the same set
+  of trials. Running it again is a repeat of each leg, counted as such.
+- The pooled trade count is not a count of independent trials or of independent trades: correlated legs (BTC and ETH,
+  or one instrument on two timeframe sets) overstate it. See "Pooling" in [backtest-portfolio.md](backtest-portfolio.md).
+
 ## Families
 
 `family` is required in the config. It names the strategy variant a trial belongs to, so that statistics can compare like with like (a probability of backtest overfitting is computed over the parameter sets of one family). Rules:
@@ -211,7 +231,7 @@ A hash chain cannot see lines cut off the end of a file, or a whole file removed
 
 ## What it uses later
 
-The statistics task (deflated Sharpe ratio and probability of backtest overfitting) reads `npm run eval:trials -- --table json`:
+The statistics task (deflated Sharpe ratio and probability of backtest overfitting) reads `npm run eval:trials -- --table json` (built: [eval-stats.md](eval-stats.md), `npm run eval:stats`, which states the conventions it chose for each point below):
 
 - **What is missing from a row.** An amended trial, a failed trial, an abandoned trial (including one whose results exist in a run folder because the process died before `finished` was written) and a finished trial whose report could not be built have no `sharpe_per_trade`, `skew`, `kurtosis` or `weekly_r`. They count in the number of trials and are left out of the dispersion of the Sharpe ratios. To give a lost result a row, run the trial again (that run is a repeat of nothing, since the first never finished, and is counted as a new trial, so the count errs high), or, for a run that happened outside the ledger, amend it (see above): an amended trial has a row with `amended` true and no metrics. Trades with no R multiple or no exit time, and a position still open at the end of the run, are not in the R series or the weekly series; the run's `metrics.json` lists them.
 - **Per trade and per week.** `sharpe_per_trade`, `skew` and `kurtosis` are per trade, so trials with different trade frequencies are not comparable on them. `weekly_r` is the series to compute a weekly Sharpe ratio, skew and kurtosis from, when the statistics need a common time basis.

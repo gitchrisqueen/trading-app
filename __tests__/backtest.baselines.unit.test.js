@@ -696,6 +696,31 @@ describe('the random-entry distribution', () => {
         expect(B.runRandomEntry(input, {seeds: 5}).master_seed).toBe(B.DEFAULT_MASTER_SEED);
     });
 
+    test('with a window, the mean net R per week over the seeds, bucketed as the trial ledger buckets (SPA input)',
+        () => {
+            const bars = walkBars(8000, 6);
+            const input = {bars, settings: settings(), trades: flatRows.slice(0, 20)};
+            const window = {from_ms: bars.time[0], to_ms: bars.time[bars.length - 1] + MINUTE};
+            const r = B.runRandomEntry(input, {seeds: 6, masterSeed: 5, window});
+            expect(B.runRandomEntry(input, {seeds: 6, masterSeed: 5}).weekly_mean_r).toBeUndefined();
+            // Re-derive it: every seed's closed trades through the ledger's own weekly bucketing, then the mean
+            const trials = require('../src/backtest/trials');
+            const ctx = B.buildContext({bars, settings: settings(), maxHoldMinutes: r.max_hold_minutes});
+            const profile = B.strategyProfile(input.trades);
+            const sums = [];
+            let start = null;
+            for (const seed of r.seeds) {
+                const closed = B.generateSeedTrades(ctx, profile, seed).trades.filter(t => !t.openAtEnd)
+                    .map(t => ({r_multiple: t.r, exit_ms: t.exitMs}));
+                const w = trials.summariseReturns(closed, window).weekly_r;
+                start = w.week_start;
+                w.values.forEach((v, i) => { sums[i] = (sums[i] || 0) + v; });
+            }
+            expect(r.weekly_mean_r.week_start).toBe(start);
+            expect(r.weekly_mean_r.values).toHaveLength(sums.length);
+            r.weekly_mean_r.values.forEach((v, i) => expect(v).toBeCloseTo(sums[i] / 6, 5));
+        });
+
     test('trades never overlap, the side counts hold, and entry bars come after a decision bar with no gap', () => {
         const bars = walkBars(8000, 8, {vol: 0.001});
         const rows = Array.from({length: 60}, (_, i) => strategyRow(i, {side: i % 3 === 0 ? 'short' : 'long',
@@ -957,6 +982,8 @@ describe('a run folder', () => {
         expect(b.random_entry).toMatchObject({seeds_count: 25, master_seed: 3, trades_per_seed: 1,
             entry_fill: 'market'});
         expect(b.random_entry.seeds).toHaveLength(25);
+        expect(b.random_entry.weekly_mean_r).toMatchObject({week_start: expect.any(String)});
+        expect(b.random_entry.weekly_mean_r.values.length).toBeGreaterThan(0);
         expect(b.random_entry_entry_cost_bound).toMatchObject({entry_fill: 'maker_open', seeds_count: 25});
         expect(b.random_entry_entry_cost_bound.seeds).toBeUndefined();
         expect(b.buy_and_hold.bars).toBe(5);
@@ -1066,17 +1093,9 @@ describe('a run folder', () => {
         expect(() => B.verifyRunHashes(path.join(dir, 'missing'))).toThrow(/Cannot read the run manifest/);
     });
 
-    test('a run with no trades, a window under two bars, an unsupported setting: each is refused', async () => {
-        // A run that took no trade: its ledger holds only the deposit (the manifest hash is made to match)
-        const quiet = await makeRun();
-        const ledgerFile = path.join(quiet, 'ledger.json');
-        const deposit = readJson(ledgerFile).filter(e => e.type === 'deposit');
-        fs.writeFileSync(ledgerFile, JSON.stringify(deposit) + '\n');
-        const manifestFile = path.join(quiet, 'manifest.json');
-        const m = readJson(manifestFile);
-        m.ledger_sha256 = require('../src/backtest/runner').hashJson(deposit);
-        fs.writeFileSync(manifestFile, JSON.stringify(m));
-        expect(() => main([quiet, '--seeds', '3'], () => {})).toThrow(/no trades with an R multiple/);
+    test('a window under two bars and an unsupported setting are refused', async () => {
+        // (A run with no trade, or none with an R multiple, is no longer refused: it gets the hold-only comparison,
+        // tested in backtest.baselines-benchmarks.unit.test.js, issue #146.)
         const sparse = await makeRun();
         expect(() => B.computeBaselines(sparse, {seeds: 2, loadHistory: () => ({length: 1})}))
             .toThrow(/fewer than 2 bars/);
