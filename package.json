@@ -24,6 +24,8 @@
     "fetch:deribit:all": "node scripts/data/fetch-deribit-history.js --instruments BTC-PERPETUAL,ETH-PERPETUAL",
     "eval:holdout": "node scripts/eval/holdout-status.js",
     "eval:code": "node scripts/eval/code-eval.js",
+    "eval:costs": "jest --runInBand --coverage=false __tests__/eval.costs.unit.test.js",
+    "eval:costs:check": "node scripts/eval/cost-fixtures-calc.js --check",
     "killall": "killall -v -9 node && killall -v -9 jest",
     "startdebug": "node --watch -r dotenv/config --trace-warnings --expose-gc --max_old_space_size=4096 ./src/app.js $npm_package_config_logicType",
     "startlocal": "node --watch -r dotenv/config --max_old_space_size=4096 ./src/app.js $npm_package_config_logicType",

@@ -94,20 +94,87 @@ describe('updateBaseMap', () => {
         expect([...tl.baseMap.get(LTF).keys()]).toEqual([f.TRADE[2].time, f.TRADE[7].time]);
     });
 
-    test('KNOWN DEFECT (T11): later calls find no new bases', () => {
-        // KNOWN DEFECT (plan section 4, Zone updates): fixed by T11.
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
-        tl.updateBaseMap(LTF);
-        // A new base forms after the first call: two boring bars, then an exciting bar
-        const extra = [f.bar(6, 111, 113, 109, 111.5), f.bar(7, 111, 113, 109, 110.5), f.bar(8, 110, 111, 100, 101)];
-        for (const b of extra) {
+    // A base after the DBR: two boring bars (6, 7), closed by an exciting bar (8)
+    const NEW_BASE = [f.bar(6, 111, 113, 109, 111.5), f.bar(7, 111, 113, 109, 110.5)];
+    const CLOSING_BAR = f.bar(8, 110, 111, 100, 101);
+
+    function addBars(tl, bars) {
+        for (const b of bars) {
             tl.addBarToMap(LTF, b);
         }
-        expect(ch.discoverBasesFromBars(tl.barMap.get(LTF)).size).toBe(2);
+    }
+
+    function baseSpans(tl) {
+        return [...tl.baseMap.get(LTF).values()].map((b) => b.map((x) => (x.time - f.T0) / f.MINUTE));
+    }
+
+    test('a later call finds a base that formed after the first call', () => {
+        // T11: updateBaseMap called currentBaseMapKeys.pop without (), so the search window was empty.
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
         tl.updateBaseMap(LTF);
-        // `currentBaseMapKeys.pop` has no (), so the search starts
-        // from NaN and returns no bars. The new base at bar 6 is never mapped.
-        expect([...tl.baseMap.get(LTF).keys()]).toEqual([f.DBR[2].time]);
+        addBars(tl, [...NEW_BASE, CLOSING_BAR]);
+        tl.updateBaseMap(LTF);
+        expect(baseSpans(tl)).toEqual([[2, 3], [6, 7]]);
+    });
+
+    test('a new base becomes a zone after init: the new bars reach assessTimeFrame', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
+        tl.assessTimeFrame(LTF);
+        expect(zoneIndexes(tl, LTF)).toEqual({supply: [], demand: [2], freshsupply: [], freshdemand: [2]});
+        addBars(tl, [...NEW_BASE, CLOSING_BAR]);
+        tl.assessTimeFrame(LTF);
+        expect(zoneIndexes(tl, LTF)).toEqual({supply: [6], demand: [2], freshsupply: [6], freshdemand: [2]});
+    });
+
+    test('the first call with no base yet leaves an empty map, and a later call searches every bar', () => {
+        const {tl} = makeLogic({bars: {[LTF]: [f.bar(0, 10, 11, 0, 1), f.bar(1, 1, 3, 0, 1.5)]}});
+        tl.updateBaseMap(LTF);
+        expect(tl.baseMap.get(LTF).size).toBe(0);
+        addBars(tl, [f.bar(2, 1.5, 3, 0.5, 2), f.bar(3, 2, 12, 1, 11)]);
+        tl.updateBaseMap(LTF);
+        expect(baseSpans(tl)).toEqual([[1, 2]]);
+    });
+
+    test('a call with no new bars keeps each base once, with no duplicate at the boundary bar', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.TRADE}, price: f.TRADE_PRICE});
+        tl.updateBaseMap(LTF);
+        const before = baseSpans(tl);
+        tl.updateBaseMap(LTF);
+        tl.updateBaseMap(LTF);
+        expect(baseSpans(tl)).toEqual(before);
+        expect(before).toEqual([[2, 3], [7, 8, 9, 10]]);
+    });
+
+    test('a base that is still forming grows under its own key, then closes at the same length', () => {
+        const forming = [f.bar(0, 10, 11, 0, 1), f.bar(1, 1, 3, 0, 1.5), f.bar(2, 1.5, 3, 0, 2)];
+        const {tl} = makeLogic({bars: {[LTF]: forming}});
+        tl.updateBaseMap(LTF);
+        expect(baseSpans(tl)).toEqual([[1, 2]]);
+        addBars(tl, [f.bar(3, 2, 3.5, 0.5, 2.5)]);
+        tl.updateBaseMap(LTF);
+        expect(baseSpans(tl)).toEqual([[1, 2, 3]]);
+        addBars(tl, [f.bar(4, 2.5, 12, 1, 11)]);
+        tl.updateBaseMap(LTF);
+        expect(baseSpans(tl)).toEqual([[1, 2, 3]]);
+    });
+
+    test('a lone boring bar after the newest base joins the next bar as a new base', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR.concat([f.bar(6, 111, 113, 109, 111.5)])}, price: 105});
+        tl.updateBaseMap(LTF);
+        expect(baseSpans(tl)).toEqual([[2, 3]]);
+        addBars(tl, [NEW_BASE[1]]);
+        tl.updateBaseMap(LTF);
+        expect(baseSpans(tl)).toEqual([[2, 3], [6, 7]]);
+    });
+
+    test('the newest base is chosen by time, not by the text order of its key', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+        tl.updateBaseMap(LTF);
+        // keys with different digit counts sort wrongly as text: '9' > '10'
+        tl.baseMap.set(LTF, new Map([[9, [{time: 9}]], [10, [{time: 10}]]]));
+        const spy = jest.spyOn(tl, 'getBarsMapped');
+        tl.updateBaseMap(LTF);
+        expect(spy).toHaveBeenCalledWith(LTF, 10);
     });
 });
 

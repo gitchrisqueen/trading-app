@@ -2,9 +2,13 @@
 * Copyright (c) 2020. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
 */
 
+const {AsyncLocalStorage} = require('async_hooks');
 const tlUtils = require('./utils');
 const chartHelper = require('./charthelper');
 const ch = new chartHelper();
+
+/** The default clock: the wall clock. A backtest passes its own `{now()}` to replay history. */
+const WALL_CLOCK = Object.freeze({now: () => Date.now()});
 
 
 // noinspection DuplicatedCode
@@ -13,15 +17,39 @@ class TradingLogic {
     /**
      * @param {iDataConnector} dataConnector
      * @param {boolean} debug - flag used to print log information
+     * @param {Object} [options]
+     * @param {{now: function(): number}} [options.clock] - source of "now" in epoch milliseconds. Defaults to the
+     *        wall clock. Every time the engine reads goes through it, so a replay controls "now".
+     * @param {number} [options.maxEventQueueLength] - a warning prints when more events than this are waiting
+     * @param {number} [options.maxEventDurationMs] - an error line prints at each multiple of this (real time,
+     *        default 60000) while one event handler is still running
      */
-    constructor( dataConnector, debug = false) {
+    constructor(dataConnector, debug = false, options = {}) {
         this._debug = debug;
         this.testRan = false;
 
         this.scriptName = '';
         this._DataConnector = dataConnector;
 
-        this.lastAssessmentTime = Date.now();
+        let clock = (options && options.clock) || WALL_CLOCK;
+        if (typeof clock.now !== 'function') {
+            throw new TypeError('TradingLogic: options.clock must have a now() method');
+        }
+        this.clock = clock;
+
+        // Serial event queue: every external event (bar, order update, start-up step) runs one at a time,
+        // in arrival order. See enqueueEvent().
+        this._eventQueue = [];
+        this._eventRunning = false;
+        this._eventRunningType = null;
+        this._idleWaiters = [];
+        this._eventContext = new AsyncLocalStorage();
+        this.maxEventQueueLength = (options && options.maxEventQueueLength > 0) ? options.maxEventQueueLength : 100;
+        // An error line prints every maxEventDurationMs (real time) while one handler is still running
+        this.maxEventDurationMs = (options && options.maxEventDurationMs > 0) ? options.maxEventDurationMs : 60000;
+        this._eventQueueWarned = false;
+
+        this.lastAssessmentTime = this.clock.now();
 
         this.incomeLevels = {
             intraday: "Intra-Day",
@@ -231,61 +259,217 @@ class TradingLogic {
         // Get All Open Orders so they aren't duplicated if system restarts
         await this.trackAllOpenOrders();
 
-        await this._DataConnector.subscribeOrderUpdates(this.getInstrumentByTimeFrame(this.LTF), async (orders) => {
-            await this.handleOrderUpdates(orders);
+        // Every external event goes through the serial event queue (enqueueEvent), so no two handlers overlap.
+        // Each callback returns its event's promise, which resolves when the event is handled and never rejects.
+        await this._DataConnector.subscribeOrderUpdates(this.getInstrumentByTimeFrame(this.LTF), (orders) => {
+            return this.enqueueEvent('orderUpdate', () => this.handleOrderUpdates(orders));
         });
 
+        // Start-up events whose handler failed. They do not stop init (except a bar load), so init names them in one
+        // error line at the end.
+        let failedStartup = [];
+
         // Reconcile once at startup, so a position left without protection is handled before the first bar
-        await this.handleOpenOrders()
-            .catch((error) => {
-                this.log(`Error Handling Open Orders At Startup`, error);
-            });
+        if (!(await this.enqueueEvent('startupReconcile', () => this.handleOpenOrders()))) {
+            failedStartup.push('startupReconcile');
+        }
 
         for (const timeframe of [this.HTF, this.ITF, this.LTF]) {
 
-            // Setup bar map for each time frame
-            this.barMap.set(timeframe, new Map());
+            // Get All bars for each time frame. This runs in the queue too, so an order update never sees a half-
+            // loaded bar map. A failed load still stops init, as it did before the queue.
+            let loaded = await this.enqueueEvent(`startupLoadBars:${timeframe}`, async () => {
+                // Setup bar map for each time frame
+                this.barMap.set(timeframe, new Map());
+                await this.getAPIBars(timeframe);
+            });
+            if (!loaded) {
+                throw new Error(`Loading bars for timeframe ${timeframe} failed`);
+            }
 
-            // Get All bars for each time frame
-            await this.getAPIBars(timeframe)
-
-            // Assess information for each timeframe
-            await this.assessTimeFrame(timeframe);
-            // Determine important information for the timeframe
-            this.determineByTimeFrame(timeframe);
+            // Assess information for each timeframe and determine its curve, trend or trades. An error here
+            // (for example an unknown trend on the LTF) is logged by the queue and no longer stops init.
+            let assessed = await this.enqueueEvent(`startupAssess:${timeframe}`, () => {
+                this.assessTimeFrame(timeframe);
+                // Determine important information for the timeframe
+                this.determineByTimeFrame(timeframe);
+            });
+            if (!assessed) {
+                failedStartup.push(`startupAssess:${timeframe}`);
+            }
 
             // Subscribe to the api for new bar data for each time frame
-            await this._DataConnector.subscribeBars(this.getInstrumentByTimeFrame(timeframe), timeframe, async (data) => {
-
-                // Add new Bar to Bar Map
-                let newBarAdded = this.addSubscribedBarToMap(timeframe, data);
-
-                // Need to place queued orders on every bar movement of LTF
-                if (timeframe == this.LTF) {
-                    //await this.test(); // TODO: Delete or comment out this line
-
-                    // Place Queue Orders
-                    await this.placeQueuedBracketOrders();
-                }
-
-                // Only make new assessments when a new bars is added. Not updated.
-                if (newBarAdded) {
-                    this.assessTimeFrame(timeframe);
-                    // Determine important information for the timeframe
-                    this.determineByTimeFrame(timeframe);
-                }
-
-                // Need to update our orders on every bar movement of LTF
-                if (timeframe == this.LTF) {
-                    // Update any trail stops for better profits or lingering trail stops
-                    // Handle missed or straggling entry orders
-                    await this.handleOpenOrders();
-                }
+            await this._DataConnector.subscribeBars(this.getInstrumentByTimeFrame(timeframe), timeframe, (data) => {
+                return this.enqueueEvent(`bar:${timeframe}`, () => this.handleBarUpdate(timeframe, data));
             }).catch((error) => {
                 this.log(`subscribeBars() Error:`, error);
             });
 
         }
+
+        if (failedStartup.length > 0) {
+            this.logError(`Startup finished with failed events: ${failedStartup.join(', ')}.` +
+                ` The engine is running; each failure is logged above`);
+        }
+    }
+
+    /**
+     * Handle one bar subscription update for a timeframe. Runs inside the serial event queue.
+     * @param timeframe
+     * @param data {{status:string,tick: number,close:number,open:number,high:number,low:number}}
+     * @returns {Promise<void>}
+     */
+    async handleBarUpdate(timeframe, data) {
+        // Add new Bar to Bar Map
+        let newBarAdded = this.addSubscribedBarToMap(timeframe, data);
+
+        // An error in placing queued orders or in the assessment (for example "Trend is not known") must not skip
+        // the open-order management below, which looks after an open position. The first error is re-thrown at the
+        // end, so the queue still logs it and the event still reports a failure.
+        let firstError = null;
+
+        // Need to place queued orders on every bar movement of LTF
+        if (timeframe == this.LTF) {
+            //await this.test(); // TODO: Delete or comment out this line
+
+            // Place Queue Orders
+            try {
+                await this.placeQueuedBracketOrders();
+            } catch (error) {
+                firstError = error;
+            }
+        }
+
+        // Only make new assessments when a new bars is added. Not updated.
+        if (newBarAdded) {
+            try {
+                this.assessTimeFrame(timeframe);
+                // Determine important information for the timeframe
+                this.determineByTimeFrame(timeframe);
+            } catch (error) {
+                firstError = firstError || error;
+            }
+        }
+
+        // Need to update our orders on every bar movement of LTF
+        if (timeframe == this.LTF) {
+            // Update any trail stops for better profits or lingering trail stops
+            // Handle missed or straggling entry orders
+            try {
+                await this.handleOpenOrders();
+            } catch (error) {
+                if (!firstError) {
+                    throw error;
+                }
+                // Keep both: the queue logs firstError, so log this one here
+                this.logError(`Event bar:${timeframe}: handleOpenOrders also failed`, error);
+            }
+        }
+
+        if (firstError) {
+            throw firstError;
+        }
+    }
+
+    /**
+     * Add an external event to the serial event queue. Events run strictly one at a time, in the order they were
+     * enqueued. A handler that throws or rejects is logged (always, even when debug is off) and the queue moves on.
+     *
+     * The returned promise resolves to true when the handler finished, or false when it failed. It never rejects.
+     * Called from inside a running handler, the event is queued behind the current one and the returned promise
+     * resolves at once to undefined, because waiting there for the new event would deadlock the queue.
+     * @param {string} type - event type, used in log lines
+     * @param {function(): (void|Promise<void>)} handler
+     * @returns {Promise<boolean|undefined>}
+     */
+    enqueueEvent(type, handler) {
+        let insideHandler = this._eventContext.getStore() === true;
+        let done = new Promise((resolve) => {
+            this._eventQueue.push({type: type, handler: handler, resolve: resolve});
+        });
+        let waiting = this._eventQueue.length;
+        if (waiting > this.maxEventQueueLength && !this._eventQueueWarned) {
+            // Warn once per overflow, so a stuck handler is visible without flooding the log
+            this._eventQueueWarned = true;
+            console.warn(`[TradingLogic.js] WARNING Event queue has ${waiting} waiting events` +
+                ` (limit ${this.maxEventQueueLength}). A handler may be stuck. Running: ${this._eventRunningType}.` +
+                ` Newest: ${type}`);
+        }
+        this.runEventQueue();
+        return insideHandler ? Promise.resolve(undefined) : done;
+    }
+
+    /**
+     * Run queued events until the queue is empty. Only one runner is active at a time; a call while one runs
+     * returns at once. Never rejects.
+     * @returns {Promise<void>}
+     */
+    async runEventQueue() {
+        if (this._eventRunning) {
+            return;
+        }
+        this._eventRunning = true;
+        while (this._eventQueue.length > 0) {
+            let event = this._eventQueue.shift();
+            if (this._eventQueue.length <= this.maxEventQueueLength) {
+                this._eventQueueWarned = false;
+            }
+            let ok = true;
+            this._eventRunningType = event.type;
+            // Stall alarm: a handler that runs longer than maxEventDurationMs blocks every later event, including
+            // order updates. Say so on every interval while it runs. The handler is never cancelled or skipped.
+            // The age counts timer intervals, so it is real elapsed time even when a replay injects its own clock.
+            let intervals = 0;
+            let stallTimer = setInterval(() => {
+                intervals++;
+                this.logError(`Event ${event.type} has been running for ${intervals * this.maxEventDurationMs} ms` +
+                    ` (limit ${this.maxEventDurationMs} ms). ${this._eventQueue.length} events are waiting behind it`);
+            }, this.maxEventDurationMs);
+            if (typeof stallTimer.unref === 'function') {
+                stallTimer.unref();
+            }
+            try {
+                await this._eventContext.run(true, () => event.handler());
+            } catch (error) {
+                ok = false;
+                this.logError(`Event ${event.type} failed`, error);
+            } finally {
+                clearInterval(stallTimer);
+                this._eventRunningType = null;
+                event.resolve(ok);
+            }
+        }
+        this._eventRunning = false;
+        let waiters = this._idleWaiters;
+        this._idleWaiters = [];
+        for (const resolve of waiters) {
+            resolve();
+        }
+    }
+
+    /**
+     * Resolve when the event queue is idle: no handler running and no event waiting. A replay awaits this after
+     * each event it feeds in. Rejects when called from inside an event handler, where waiting would deadlock.
+     * @returns {Promise<void>}
+     */
+    drain() {
+        if (this._eventContext.getStore() === true) {
+            return Promise.reject(new Error('drain() called from inside an event handler would deadlock'));
+        }
+        if (!this._eventRunning && this._eventQueue.length === 0) {
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+            this._idleWaiters.push(resolve);
+        });
+    }
+
+    /**
+     * Number of events waiting in the queue, not counting the one running.
+     * @returns {number}
+     */
+    getEventQueueLength() {
+        return this._eventQueue.length;
     }
 
     //TODO: Move these test to their own testing file
@@ -318,8 +502,8 @@ class TradingLogic {
         let stop = currentPrice + 1000
         let target = currentPrice - 1000;
         let bracketOrder = this.createCompleteBracketOrder(this.getBracketOrderBlank().SELL, stop, entry, target, calculatedOddEnhancers);
-        let targetZoneTimeStampMili = Date.now();
-        let entryZoneTimeStampMili = Date.now();
+        let targetZoneTimeStampMili = this.clock.now();
+        let entryZoneTimeStampMili = this.clock.now();
         let uid = this.getBOUID(bracketOrder, targetZoneTimeStampMili, entryZoneTimeStampMili);
         await this.placeBracketOrder(uid, bracketOrder);
 
@@ -339,8 +523,8 @@ class TradingLogic {
         let stop = currentPrice - 500
         let target = currentPrice + 1750;
         let bracketOrder = this.createCompleteBracketOrder(this.getBracketOrderBlank().BUY, stop, entry, target, calculatedOddEnhancers);
-        let targetZoneTimeStampMili = Date.now();
-        let entryZoneTimeStampMili = Date.now();
+        let targetZoneTimeStampMili = this.clock.now();
+        let entryZoneTimeStampMili = this.clock.now();
         let uid = this.getBOUID(bracketOrder, targetZoneTimeStampMili, entryZoneTimeStampMili);
         await this.placeBracketOrder(uid, bracketOrder);
 
@@ -360,8 +544,8 @@ class TradingLogic {
         let stop = currentPrice + 250
         let target = currentPrice - 1750;
         let bracketOrder = this.createCompleteBracketOrder(this.getBracketOrderBlank().SELL, stop, entry, target, calculatedOddEnhancers);
-        let targetZoneTimeStampMili = Date.now();
-        let entryZoneTimeStampMili = Date.now();
+        let targetZoneTimeStampMili = this.clock.now();
+        let entryZoneTimeStampMili = this.clock.now();
         this.queueOrder(bracketOrder, targetZoneTimeStampMili, entryZoneTimeStampMili)
 
     }
@@ -380,8 +564,8 @@ class TradingLogic {
         let stop = currentPrice - 1000
         let target = currentPrice + 1000;
         let bracketOrder = this.createCompleteBracketOrder(this.getBracketOrderBlank().BUY, stop, entry, target, calculatedOddEnhancers);
-        let targetZoneTimeStampMili = Date.now();
-        let entryZoneTimeStampMili = Date.now();
+        let targetZoneTimeStampMili = this.clock.now();
+        let entryZoneTimeStampMili = this.clock.now();
         this.queueOrder(bracketOrder, targetZoneTimeStampMili, entryZoneTimeStampMili)
 
     }
@@ -400,8 +584,8 @@ class TradingLogic {
         let stop = currentPrice - 1500
         let target = currentPrice + 500;
         let bracketOrder = this.createCompleteBracketOrder(this.getBracketOrderBlank().BUY, stop, entry, target, calculatedOddEnhancers);
-        let targetZoneTimeStampMili = Date.now();
-        let entryZoneTimeStampMili = Date.now();
+        let targetZoneTimeStampMili = this.clock.now();
+        let entryZoneTimeStampMili = this.clock.now();
         this.queueOrder(bracketOrder, targetZoneTimeStampMili, entryZoneTimeStampMili)
 
     }
@@ -628,10 +812,13 @@ class TradingLogic {
         if (this.baseMap.has(timeframe)) {
 
             let currentBaseMap = this.baseMap.get(timeframe);
-            let currentBaseMapKeys = Array.from(currentBaseMap.keys()).sort();
-            let lastBaseTime = currentBaseMapKeys.pop;
+            // Keys are the first bar time of each base. Compare as numbers, not as strings.
+            // An empty map gives undefined, and getBarsMapped then starts from the first bar.
+            let lastBaseTime = Array.from(currentBaseMap.keys()).sort((a, b) => a - b).pop();
 
-            // Get bars from the last base time to now to add new basses
+            // Get bars from the first bar of the newest base to now. Starting there re-finds that base,
+            // which is still forming when no exciting bar has closed it yet, and the merge below
+            // replaces it under the same key with its latest length.
             let bars = this.getBarsMapped(timeframe, lastBaseTime);
             //this.log(`Bars Count: ${bars.size}`);
 
@@ -656,14 +843,15 @@ class TradingLogic {
         return bases
     }
 
-    getBars(timeframe, from = 0, to = Date.now()) {
+    getBars(timeframe, from = 0, to = this.clock.now()) {
         let barsMapped = this.getBarsMapped(timeframe, from, to);
         return Array.from([...barsMapped.values()]);
     }
 
-    getBarsMapped(timeframe, from = 0, to = Date.now()) {
-        from = Math.min(Math.max(from, this.getFirstBar(timeframe).time), Date.now());
-        to = Math.min(Math.min(to, this.getLastBar(timeframe).time), Date.now());
+    getBarsMapped(timeframe, from = 0, to = this.clock.now()) {
+        let now = this.clock.now();
+        from = Math.min(Math.max(from, this.getFirstBar(timeframe).time), now);
+        to = Math.min(Math.min(to, this.getLastBar(timeframe).time), now);
 
         let bars = this.barMap.get(timeframe);
         //this.log(`barMap(${timeframe}) has (${bars.size}) bars.`);
@@ -696,8 +884,9 @@ class TradingLogic {
         }
 
 
-        from = (from) ? from : new Date(Date.now() - (1000 * 60 * timeFrameMinuteMultiplier)).getTime();
-        to = (to) ? Math.min(to, Date.now()) : Date.now();
+        let now = this.clock.now();
+        from = (from) ? from : new Date(now - (1000 * 60 * timeFrameMinuteMultiplier)).getTime();
+        to = (to) ? Math.min(to, now) : now;
 
         /*
         let date = new Date();
@@ -743,11 +932,35 @@ class TradingLogic {
         return newBarAdded;
     }
 
+    /**
+     * Drop the oldest bar of the timeframe, so one new bar replaces one old bar and the map keeps the
+     * size it was loaded with. A bar is kept when a known base still needs it: freshness counts touches
+     * on every bar after a base, and updateBaseMap restarts from the first bar of the newest base.
+     * Zones never expire, so while one is older than the loaded window the map grows past it.
+     * @param timeframe
+     * @returns {boolean} true when a bar was removed
+     */
     removeFirstBarFromMap(timeframe) {
         let barsMapped = this.barMap.get(timeframe);
-        let firstBar = Array.from(barsMapped.values()).shift();
-        //this.log(`Removing Bar: ${firstBar.time}`);
-        this.barMap.delete(firstBar.time);
+        let firstTime = Infinity;
+        for (const time of barsMapped.keys()) {
+            firstTime = Math.min(firstTime, time);
+        }
+
+        let oldestBaseTime = Infinity;
+        if (this.baseMap.has(timeframe)) {
+            for (const baseTime of this.baseMap.get(timeframe).keys()) {
+                oldestBaseTime = Math.min(oldestBaseTime, baseTime);
+            }
+        }
+
+        if (firstTime >= oldestBaseTime) {
+            this.log(`Bar map for timeframe ${timeframe} not trimmed: a known zone starts at its oldest bar. ` +
+                `Bars held: ${barsMapped.size}`);
+            return false;
+        }
+        //this.log(`Removing Bar: ${firstTime}`);
+        return barsMapped.delete(firstTime);
     }
 
     /**
@@ -1908,7 +2121,7 @@ class TradingLogic {
         }
 
         // No single bracket owns it: close it at market
-        let uid = uids.length === 1 ? uids[0] : 'orphan-' + Date.now();
+        let uid = uids.length === 1 ? uids[0] : 'orphan-' + this.clock.now();
         this.alert(`Position ${size} with no owning bracket (open bracket uids: ${uids.length}). Closing at market.`);
         this.activeBracket = {
             uid: uid, direction: positionDirection, tradeSize: Math.abs(size), state: 'unprotected', idleSince: null
@@ -2049,9 +2262,9 @@ class TradingLogic {
             // Flat and no entry: the bracket is finished (entry missed or cancelled, or a leg closed the trade).
             // Wait for the grace period so a late fill or position update can still arrive.
             if (!ab.idleSince) {
-                ab.idleSince = Date.now();
+                ab.idleSince = this.clock.now();
             }
-            let graceOver = Date.now() - ab.idleSince >= this.bracketReleaseGraceMs;
+            let graceOver = this.clock.now() - ab.idleSince >= this.bracketReleaseGraceMs;
             if (graceOver && this.activeBracket === ab) {
                 let cancelled = true;
                 if (hasLegs) {
@@ -2510,6 +2723,30 @@ class TradingLogic {
         }
 
          */
+    }
+
+    /**
+     * Print an error line whether or not debug is on, with the error's stack (or message) when one is given.
+     * Never throws, so the event queue runner cannot die while logging.
+     * @param message
+     * @param [error]
+     */
+    logError(message, error) {
+        let line = `[TradingLogic.js] ERROR ${message}`;
+        if (arguments.length > 1) {
+            let detail;
+            try {
+                detail = (error && (error.stack || error.message)) || String(error);
+            } catch (e) {
+                detail = '(the error could not be printed)';
+            }
+            line += `: ${detail}`;
+        }
+        try {
+            console.error(line);
+        } catch (e) {
+            // Nothing else can report it
+        }
     }
 
     /**

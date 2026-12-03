@@ -1,0 +1,154 @@
+{
+  "name": "10b-short-two-entries-average",
+  "title": "Two short entries at different prices",
+  "covers": "two entries at different prices (average entry of an inverse contract), short",
+  "description": "Two 1000 USD sell limits at 10010 and 10060 build a -2000 USD short. A market buy closes all 2000 USD.",
+  "instrument": "BTC-PERPETUAL",
+  "options": {},
+  "bars": [
+    {
+      "time": 1700000000000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    },
+    {
+      "time": 1700000060000,
+      "open": 10000,
+      "high": 10020,
+      "low": 9998,
+      "close": 10005
+    },
+    {
+      "time": 1700000120000,
+      "open": 10005,
+      "high": 10070,
+      "low": 10004,
+      "close": 10065
+    },
+    {
+      "time": 1700000180000,
+      "open": 10020,
+      "high": 10020,
+      "low": 10020,
+      "close": 10020
+    }
+  ],
+  "orders": [
+    {
+      "afterBar": 0,
+      "orderType": "sell_limit",
+      "amount": 1000,
+      "price": 10010,
+      "label": "e1|entry",
+      "reduceOnly": false
+    },
+    {
+      "afterBar": 1,
+      "orderType": "sell_limit",
+      "amount": 1000,
+      "price": 10060,
+      "label": "e2|entry",
+      "reduceOnly": false
+    },
+    {
+      "afterBar": 2,
+      "orderType": "buy_market",
+      "amount": 2000,
+      "price": 0,
+      "label": "x1|exit",
+      "reduceOnly": false
+    }
+  ],
+  "probes": [
+    {
+      "afterBar": 1,
+      "averagePrice": 10010
+    },
+    {
+      "afterBar": 2,
+      "averagePrice": 10034.937717987046
+    }
+  ],
+  "exactEquity": false,
+  "expected": {
+    "ledger": [
+      {
+        "type": "deposit",
+        "time": null,
+        "amount": 1,
+        "position": 0,
+        "equity": 1
+      },
+      {
+        "type": "fill",
+        "time": 1700000060000,
+        "direction": "sell",
+        "price": 10010,
+        "amount": 1000,
+        "liquidity": "maker",
+        "fee": 0.000014985014985014985,
+        "realized_pnl": 0,
+        "position": -1000
+      },
+      {
+        "type": "fee",
+        "time": 1700000060000,
+        "price": 10010,
+        "amount": 1000,
+        "liquidity": "maker",
+        "fee": 0.000014985014985014985,
+        "position": -1000,
+        "equity": 0.999985014985015
+      },
+      {
+        "type": "fill",
+        "time": 1700000120000,
+        "direction": "sell",
+        "price": 10060,
+        "amount": 1000,
+        "liquidity": "maker",
+        "fee": 0.000014910536779324057,
+        "realized_pnl": 0,
+        "position": -2000
+      },
+      {
+        "type": "fee",
+        "time": 1700000120000,
+        "price": 10060,
+        "amount": 1000,
+        "liquidity": "maker",
+        "fee": 0.000014910536779324057,
+        "position": -2000,
+        "equity": 0.9999701044482356
+      },
+      {
+        "type": "fill",
+        "time": 1700000180000,
+        "direction": "buy",
+        "price": 10021,
+        "amount": 2000,
+        "liquidity": "taker",
+        "fee": 0.00006985330805308851,
+        "realized_pnl": 0.00027720172275453106,
+        "position": 0
+      },
+      {
+        "type": "fee",
+        "time": 1700000180000,
+        "price": 10021,
+        "amount": 2000,
+        "liquidity": "taker",
+        "fee": 0.00006985330805308851,
+        "position": 0,
+        "equity": 1.000177452862937
+      }
+    ],
+    "finalPosition": 0,
+    "realizedPnlBtc": 0.00027720172275453106,
+    "feesBtc": 0.00009974885981742755,
+    "fundingBtc": 0,
+    "finalEquityBtc": 1.000177452862937
+  }
+}
