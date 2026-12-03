@@ -39,6 +39,7 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 | `engine.modules.unit.test.js`, `iBroker.contract.unit.test.js` | The engine module boundaries, the parameters object and the Broker interface. Written for T17, not part of this suite |
 | `engine.exits.unit.test.js` | T23: the exit plans along price paths, the stop moves (never away from profit, never to or past price), the technical trail on hand-built zones, the stop-buffer arithmetic, the confirmation entry, the missed-entry rule, the `exitRules` guard, and each rule with partial fills, a rejected stop edit, a failed cancel and a restart; a synthetic backtest replay per exit setting. Not part of this suite |
 | `engine.freshness.unit.test.js` | T20: the visit count on hand-built candles (no return, wick, body, one visit over several bars, two visits, a visit in progress, counting after the leg-out), scores, the one definition of fresh, and a property test that incremental counting equals a full recount. Written for T20, not part of this suite |
+| `backtest.order-parity.unit.test.js` | E06d: the same seeded bars through the real engine on the Deribit adapter (network faked) and on the simulated broker; the order actions must be equal. See "Order parity" below. Not part of this suite |
 | `engine.zones.unit.test.js` | The spec zone detection, invalidation, the bar-eviction rule, the wrong-side bracket guard and the `zoneDetection` switch. Written for T19, not part of this suite |
 
 Since T17 (issue #62) the rules these tests reach through `TradingLogic` live in pure modules under `src/engine/`
@@ -137,6 +138,83 @@ rejects there, because it would wait for itself. `maxEventQueueLength` (construc
 a warning about a growing queue prints, and `maxEventDurationMs` (default 60000) sets when an error line about a
 long-running handler prints. That alarm uses a real timer, so a test with Jest fake timers drives it with
 `jest.advanceTimersByTime()`.
+
+## Order parity
+
+A backtest says something about live trading only if the engine sends the simulated broker the orders it would send
+the exchange. `__tests__/backtest.order-parity.unit.test.js` (E06d, issue #90) guards that. Each scenario runs one
+seeded bar stream through the real `TradingLogic` twice:
+
+- **Simulated:** engine, `HistoricalDataConnector`, `SimBroker`. This is `npm run backtest`.
+- **Live:** engine, the real `Deribit` adapter (`src/deribit.js`), the real `Connection` class of
+  `deribit-v2-ws-gitchrisqueen`, and a fake `sendMessage`. That method is the network boundary, so no socket, key or
+  testnet is used, and the adapter's request building and the library's own JSON-RPC building both run. The fake
+  exchange behind it is a second `SimBroker`, so an order that reaches it fills as it would in a backtest.
+
+The helpers are in `__tests__/fixtures/order-parity.js`. Compare the two lists with each other: the suite pins no
+hash, so a rule change (odds enhancers, risk limits) moves both runs together and needs no regeneration. It fails
+when the adapter, the broker or the engine's calls to them make the paths differ. Set `PARITY_DEBUG=1` to see the
+engine's console output while a scenario runs.
+
+**Normal form.** Every order action is `place`, `edit`, `cancel` or `close`, with the simulated time, and for a place:
+instrument, side, order type (`limit`, `stop_market`, `market`), size, price (limit only), stop price (stop-market
+only), label and reduce-only. An edit has the order id, size and stop price; a cancel the label; a close the
+instrument and `market`.
+
+**Differences found, and how each is handled**
+
+| Difference | Handling |
+|---|---|
+| The simulated broker takes one `price` argument for all order types, Deribit takes `price` or `stop_price`, and a market order has neither | Normalised: both sides are read as limit price, stop price or none. The wire-shape test checks the real key set of each request |
+| `SimBroker` sends a `\|stop` or `\|target` label reduce-only whatever the flag says; Deribit sets `reduce_only` for those labels too | Normalised to the effective flag. A direct test pins the `SimBroker` rule, so a drift there fails |
+| A close is a reduce-only market order labelled `close_position` in `SimBroker`, `private/close_position` with type `market` on Deribit | Normalised to one `close` action |
+| The replay connector fills a close at the next bar's open and keeps a repeat close before then from opening a second order; live the close fills within milliseconds | Not an order-stream difference: the engine sends the same closes on both paths, and the fake exchange applies the same guard. It cannot change a result because a repeat close finds the position already closed live |
+| `editStopOrder` resolves `undefined` (Deribit, errors logged) or `false` (`SimBroker`, order not a resting stop) | Normalised: `TradeManager` awaits the call and ignores its value at all three call sites; neither throws |
+| `Deribit.placeOrder` silently resolves for an order type outside its six strings; `SimBroker` rejects | `KNOWN DEFECT (E06d)`, issue #156. The engine takes its types from `getOrderTypes()`, so it cannot send one today. When #156 is fixed that test fails on purpose: replace it with a test that the adapter rejects the type as `SimBroker` does, and delete this row |
+
+**What it covers.** Place, edit, cancel and close, with the fields above, over six scenarios: spec rules with limit
+entries, plan 2 exits with the technical trail, the zone-target plan, the backtest-only legacy exit rules, confirmation
+(market) entries, and a position the engine did not open (a market close). As a set they must reach an entry that fills
+with reduce-only stop and target legs, a stop edit, the cancel of an unfilled entry and a market close. Each scenario
+must place orders and reach fills. Four mutants of the adapter (a dropped edit, a limit price one tick off, a dropped
+cancel, a size one contract short) must each make the comparison fail.
+
+**What it does not cover.**
+
+- Exchange-side behaviour: stops trigger on mark price live and on trade price in the simulation (see
+  [backtest-simbroker.md](backtest-simbroker.md)), the exchange's own order validation, rate limits, partial fills, and what Deribit
+  answers to a close on a flat position.
+- The data side. Bars, the account, the price and the instrument list are read from the replay connector in both
+  runs; the live adapter's `getBars`, ticker, portfolio and `init` handshake are not exercised.
+- Limit-order time-in-force and post-only handling: a limit that would cross the book is filled at its price in the
+  simulation; live it follows the exchange's rules for the order.
+- Failures: a rejected order or a failed cancel on the wire. The exit and order suites cover those with the fake
+  connector.
+
+**When a parity test fails.**
+
+1. The title says which layer: `the live path sends the same order actions` (the lists differ), `the same orders fill`
+   (the lists match but fills do not: an argument the normal form does not carry), `wire shape` (a request key changed;
+   after a deliberate upgrade of `deribit-v2-ws-gitchrisqueen`, update `SHAPE` in that test), a mutant test (the
+   comparison no longer catches a regression: the normal form lost a field) or a direct-broker test.
+2. Re-run the one scenario with the engine's console output on:
+   `PARITY_DEBUG=1 npx jest __tests__/backtest.order-parity.unit.test.js --coverage=false -t 'order parity, <start of the scenario name>'`
+   (`-t` is a regular expression, so stop before any parenthesis in the name). The
+   whole file runs in under a minute on an idle machine (about 30 seconds measured once on 2026-12-03, not reproduced by CI).
+3. The failure message of the test `the live path sends the same order actions` names the first differing action by index, with the simulated and the live
+   form and both counts. Read it against the table above.
+4. Decide where the difference lives: the adapter (`src/deribit.js`), the broker (`src/backtest/simbroker.js`) or the
+   engine's call to either. A new difference that cannot change a trading result is normalised in `normalizeSim` or
+   `normalizeWire` with a new table row; any other is fixed in its own PR, or pinned as a `KNOWN DEFECT` with an issue.
+
+**Adding a scenario.** Add an entry to `SCENARIOS` in the test file: engine `params`, the `replay` options for
+`syntheticReplay` (seed, days), and optionally `prepare(replay)` to seed the exchange before the first bar. The
+per-scenario tests run for it without more code. A scenario that places no orders fails the test `the run places orders and reaches fills`, so pick a seed
+that trades: `PARITY_DEBUG=1 npx jest __tests__/backtest.order-parity.unit.test.js --coverage=false -t 'reaches fills'`
+prints the counts of each action kind and the number of fills per scenario. A scenario may list candidate `seeds` and a
+`wants` check instead of one seed (the confirmation scenario does, because market entries are rare); the first seed
+whose simulated run satisfies `wants` is used. When a new difference between the paths shows up, normalise it in `normalizeSim` or `normalizeWire` and add
+a row to the table above with the reason it cannot change a trading result, or pin it as a `KNOWN DEFECT` with an issue.
 
 ## Reading the engine's log
 
