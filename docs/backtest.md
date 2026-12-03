@@ -303,7 +303,10 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   second; peak RSS 944 MB). The engine changes since then are 20ec019 (one helper per reader in the retention rule),
   b307e55 (merges master's V08a exits and keeps the bars they read), d1f1d9d (merges #179's limit-entry rule), 3650b3c
   (the trend retention's sentinel) and bd78c06 (merges #193's zone-pair queue); that run was not repeated on them.
-  What still grows is
+  Under the zone-break variant V03 (`"zoneTradeMode": "break_retest"`), the same one-year window on master f575d46
+  and on this change at 0053738 gives the same ledger, order calls and decisions (ledger sha256 `1825ee70...`, 214
+  fills; 46.4 s and 37.3 s of replay): under V03 the LTF keeps each held zone's bars from the start of counting, so
+  it gains less. What still grows is
   the number of valid zones (LTF 116 after six months, 333 after six and a half years), because zones never expire,
   and the work per bar over them (classifying each zone, checking each for invalidation, the zone registry): the
   monthly speed fell from about 24,000 to about 6,300 bars per second over that run. A multi-year replay is
