@@ -162,7 +162,8 @@ meta-labelling (#102), sizing (#104) and zone features (#105) are not tested.
 maximum drawdown 19.8% and 18.5% ([benchmark-tsmom.md](../benchmark-tsmom.md)); carry Sharpe 0.94 (0.39) in USD and
 -0.02 (0.39) in BTC ([benchmark-carry.md](../benchmark-carry.md)). Their parameters were fixed before those runs and
 are not changed. Their research-period results are therefore known before this document: for them the OOS stage below
-is not blind, and the holdout is their only unseen test. The report says so.
+is not blind, and the holdout is their only unseen test. The report says so. Carry is not judged on either of its two
+seen readings: its pass criteria use the hedged-day series of section 4C, which no earlier run reported.
 
 ## 3. Selection
 
@@ -322,6 +323,7 @@ Run counts (zone walk-forwards: folds x parameter sets training runs, plus at mo
 | tsmom long-short, long-only, carry, and their doubled-cost twins | 6 |
 | Each included zone variant (rows 4 to 7) | at most 44 + at most 22 doubled-cost = at most 66 |
 | Portfolio runner, if included | as its command runs the G1 folds: at most 44 + 22 |
+| Scoring and baselines (P1 to P5), per candidate and for the holdout | not engine runs; see below |
 
 Without the conditional candidates: at most 490 runs.
 
@@ -339,6 +341,9 @@ Hours per run, from three measurements (each made on 2026-12-03 on one machine, 
 | G1 legacy reference or one zone variant (22 + 22) | 10.5 h | 2.7 h | 0.5 h |
 | Doubled-cost re-runs of one walk-forward (22 test runs) | 0.65 h | 0.16 h | 0.1 h |
 | tsmom or carry, one run over the OOS span (tsmom measured 87.8 s for 6.5 years) | under 0.1 h | | |
+| Random-entry baselines of one walk-forward's 22 test windows, two entry models (below) | about 0.05 h | | |
+| B1 to B3, C, D for one candidate (a few hundred weekly or about 2,000 daily values) | under 0.1 h, estimated | | |
+| Holdout read: two finalists, one year each, with baselines | as one G1 training run each, under 1 h | | |
 
 The legacy engine may run at another speed; its row is the same arithmetic.
 
