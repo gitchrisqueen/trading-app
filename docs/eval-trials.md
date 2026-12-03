@@ -97,9 +97,27 @@ Every line is one JSON object ending with `prev`, the sha256 of the previous lin
 | `repeat_of` | The earliest earlier finished trial with the same config hash, commit, hash of the uncommitted difference and data manifest hash, else `null`. The same config on different data is a new trial |
 | `run_id`, `writer`, `seq`, `v`, `stage` | The run folder, the file, the line number, the record version, `started` |
 
-`finished`: the same `trial_id`, `config_hash`, `run_id`, `ledger_sha256` (the broker ledger of the run), `wall_seconds`, a small `summary` (bars, fills, order requests) and `metrics`, the inputs the later statistics need from the run's trade log: `n_trades`, `mean_r`, `sd_r` (sample), `skew`, `kurtosis` (not excess), `sharpe_per_trade`, `r_sha256` (a hash of the R series) and `weekly_r` (net R by exit week, weeks starting Monday, from `week_start`). `metrics` is `null` with a `metrics_error` when the report could not be built.
+`finished`: the same `trial_id`, `config_hash`, `run_id`, `ledger_sha256` (the broker ledger of the run), `wall_seconds`, a small `summary` (bars, fills, order requests) and `metrics`, the inputs the later statistics need from the run's trade log: `n_trades`, `mean_r`, `sd_r` (sample), `skew`, `kurtosis` (not excess), `sharpe_per_trade`, `r_sha256` (a hash of the R series) and `weekly_r` (net R by exit week, weeks starting Monday, from `week_start`), and, for a record written since issue #163, `weekly_return` (the weekly return on equity, below). `metrics` is `null` with a `metrics_error` when the report could not be built.
 
 `failed`: the same identifiers, `error` (`name`, `message`) and `bars_replayed`.
+
+### The weekly return series
+
+Since issue #163, a `finished` record holds `metrics.weekly_return`: the run's weekly return on equity. It is the series the overfitting statistics use for a strategy without R multiples ([eval-stats.md](eval-stats.md), "Benchmarks: two bases"), and it is recorded for **every** run that has daily equity points, R runs included, so one return basis exists across the whole ledger. A strategy with R multiples is still judged on `weekly_r`.
+
+| Field | Contents |
+|---|---|
+| `basis` | `equity_return` |
+| `currency` | The unit of the equity: the settlement currency (`BTC` for BTC-PERPETUAL) |
+| `week_start`, `values` | The weeks of `weekly_r` for the same run (weeks start Monday 00:00 UTC, the first on or before `from`), one return per week as a fraction |
+| `daily_returns` | How many daily returns were compounded |
+
+- **Daily returns.** The daily equity points of the risk-based metrics ([backtest-metrics.md](backtest-metrics.md), "Risk-based metrics"): equity in the settlement currency at `from`, at each daily edge (08:00 UTC on Deribit) and at `to`, with the open position marked at the last 1-minute close. A daily return is that point's equity over the previous point's equity minus 1 (-1 if the previous equity was not above 0). It is the same series the Sharpe ratio and drawdown of the report use (`riskmetrics.dailyReturns`).
+- **Weeks.** A daily return belongs to the week that holds the daily point that ends it, as a trade belongs to the week of its exit. A week's return is the product of its daily gross returns minus 1: (1 + r1)(1 + r2)... - 1. A week with no daily return in it is 0 and stays in the series, as an empty week of `weekly_r` does. A partial first or last week holds only its days inside the window and is not scaled up. A daily point exactly at `to` on a Monday 00:00 is in the last week, as an exit there is. Values are rounded to 12 decimals.
+- **No bars.** If the report cannot read the 1-minute bars again, there are no daily equity points: `weekly_return` is `null` and `weekly_return_error` says why.
+- **Record version.** `weekly_return` is an optional field inside `metrics`, so the record stays version 1: older code reads it and ignores it, and nothing else in the record changes (an amend record has version 2 because it is a new kind of record). Verification refuses a malformed series (`metrics.weekly_return is malformed`).
+- **Older records.** A `finished` record written before issue #163 has no `weekly_return`. It still verifies, is never rewritten, and counts in N; it is left out of the dispersion of weekly return Sharpe ratios, as a failed trial is. To score such a run on this basis, run the trial again.
+- **In the table.** The JSON rows of `npm run eval:trials -- --table json` carry `weekly_return` (null when absent) and `strategy` (the config's `strategy`, `zones` when it has none). Neither is a CSV column.
 
 The run's own `manifest.json` and `error.json` carry `trial` (`trial_id`, `writer`, `family`), so a result can be matched to its record.
 
