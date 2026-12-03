@@ -119,7 +119,30 @@ Each `emit...` call of the fake connector also resolves to the callback's result
 handled, `false` when its handler threw (the error is printed with `console.error`, and the next event still
 runs). `tl.getEventQueueLength()` is the number of events waiting. Do not call `drain()` from inside a handler: it
 rejects there, because it would wait for itself. `maxEventQueueLength` (constructor option, default 100) sets when
-a warning about a growing queue prints.
+a warning about a growing queue prints, and `maxEventDurationMs` (default 60000) sets when an error line about a
+long-running handler prints. That alarm uses a real timer, so a test with Jest fake timers drives it with
+`jest.advanceTimersByTime()`.
+
+## Reading the engine's log
+
+Since T10 (issue #55) an error inside one event no longer ends the process. The engine logs it and handles the
+next event. These lines print with `console.error` or `console.warn` whether or not debug is on, so search the
+process output for them:
+
+| Line starts with | Meaning | What to do |
+|---|---|---|
+| `[TradingLogic.js] ERROR Event <type> failed:` | The handler for that event threw; the stack follows. The next event ran. | Read the stack. A repeat on every `bar:<LTF>` event means the engine cannot decide trades (for example `Trend is not known`); open orders are still polled. |
+| `[TradingLogic.js] ERROR Startup finished with failed events:` | `init` finished, but the named start-up events failed (see below). The engine is running and subscribed. | Read the matching `Event ... failed` lines above it. |
+| `[TradingLogic.js] ERROR Event <type> has been running for` | One handler has run longer than `maxEventDurationMs`. Every later event, order updates included, waits behind it. | Treat it as stuck. Check the exchange connection; restart the process if it does not clear. |
+| `[TradingLogic.js] WARNING Event queue has` | More than `maxEventQueueLength` events are waiting. | Same as above: a handler is slow or stuck. |
+
+Start-up event types:
+
+- `startupReconcile`: the first open-orders reconcile failed. The next LTF bar or order update reconciles again.
+- `startupAssess:<tf>`: assessing that timeframe failed (for example `Trend is not known` on the LTF). It is
+  assessed again on that timeframe's next new bar.
+- `startupLoadBars:<tf>`: loading that timeframe's history failed. This one still stops `init`: it rejects with
+  `Loading bars for timeframe <tf> failed`, as before T10.
 
 ## Coverage
 
