@@ -156,7 +156,8 @@ changed here.
 ## Results
 
 Run on 2026-12-03 on the code at commit 6ea4b31 (this pull request, merged with master at 8b6344d). Measured once,
-not reproduced by CI. The runs took 90.5 s and 107.5 s (`wall_seconds` in their trial records). The two trials are in `eval/trials/v02-slow-trend-gate.jsonl`:
+not reproduced by CI. The runs took 90.5 s and 107.5 s (`wall_seconds` in their trial records). The two trials are
+in `eval/trials/v02-slow-trend-gate.jsonl`:
 
 | | Gate off (`zone-baseline`) | Gate on (`v02-slow-trend`) |
 |---|---|---|
