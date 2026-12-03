@@ -37,6 +37,9 @@ follow-up PR that fills section 8.
 | Other sizing guards | `maxLeverage` 3 and the minimum size, engine defaults. When the leverage cap binds, a trade risks less than 1%: R is unchanged (R is per unit of size), equity figures are smaller | Engine defaults; stated so a reader does not read every trade as a 1% trade |
 | Engine commit | One commit for every run (section 8) | A result must come from one code base |
 
+The entry-rule fix tracked in issue #179 (under the spec rules, price already inside a zone is a missed limit entry)
+must be merged before the freeze commit, because it changes how every zone candidate trades.
+
 ### Risk limits in force during every backtest
 
 The risk limits of PR #145 ([risk-limits.md](../risk-limits.md)) run inside every backtest. The run config cannot set
@@ -131,19 +134,20 @@ Each G2 candidate has fixed parameters and no grid. Listed in tie-break order:
 | 1 | Time-series momentum, long-short, the defaults of [benchmark-tsmom.md](../benchmark-tsmom.md) | #100 (#142, merged) | `g2-tsmom-long-short.run.json` | Yes, merged |
 | 2 | Time-series momentum, long-only, the same defaults with `longOnly: true` | #100 (#142, merged) | `g2-tsmom-long-only.run.json` | Yes, merged |
 | 3 | Funding-carry benchmark, the defaults of [benchmark-carry.md](../benchmark-carry.md) | #101 (#158, merged) | `g2-carry.run.json` | Yes, merged |
-| 4 | Slow-trend gate on zone trades | #97 (#159) | added by the freeze PR | Only if merged at the freeze commit |
-| 5 | Zone-break continuation | #98 | added by the freeze PR | Only if merged at the freeze commit |
-| 6 | Funding-decile filter | #99 | added by the freeze PR | Only if merged at the freeze commit |
-| 7 | Exit engineering: structure trail and time stop | #103 (#161) | added by the freeze PR | Only if merged at the freeze commit |
-| 8 | Portfolio runner: BTC-PERPETUAL and ETH-PERPETUAL | #96 (#157, merged after this document was drafted) | added by the freeze PR | Yes if still merged at the freeze commit, under the exclusion rule below |
+| 4 | Slow-trend gate on zone trades | #97 (#159, open) | added by the freeze PR | Only if merged at the freeze commit |
+| 5 | Zone-break continuation | #98 (#178, open) | added by the freeze PR | Only if merged at the freeze commit |
+| 6 | Funding-decile filter | #99 (#183, open) | added by the freeze PR | Only if merged at the freeze commit |
+| 7 | Exit engineering: structure trail and time stop | #103 (#161, open) | added by the freeze PR | Only if merged at the freeze commit |
+| 8 | Portfolio runner: BTC-PERPETUAL and ETH-PERPETUAL | #96 (#157, merged) | added by the freeze PR | Yes, merged; kept only if it passes the exclusion rule below at the freeze commit |
+| 9 | Cost-aware minimum-risk filter: skip trades whose planned risk is under N round-trip costs | #180 (V13, no PR yet) | added by the freeze PR | Only if merged at the freeze commit |
 
 **Rule:** a conditional candidate is included if its PR is merged at the freeze commit; otherwise it is excluded, and
-the report names it as **not tested**. Nothing else is a G2 candidate, even if merged: partial targets (#148),
+the report names it as **not tested**. Nothing else is a G2 candidate, even if merged (the cost-aware minimum-risk filter is row 9, named above): partial targets (#148),
 meta-labelling (#102), sizing (#104) and zone features (#105) are not tested.
 
 **How the freeze PR writes a conditional candidate's config (no other choice is left to it):**
 
-- Zone variants (rows 4 to 7): a walk-forward config identical to G1's in every key except: one candidate, holding the
+- Zone variants (rows 4 to 7 and 9): a walk-forward config identical to G1's in every key except: one candidate, holding the
   G1 c01 parameter set (`threshold`, `limit`, `plan1`, `stopBufferAtr` 0.1) plus the variant's own switch and
   parameters at the defaults its merged PR documents; `maxCandidates` 1; the family `gng-g2-<variant id>`.
 - Portfolio runner (row 8): the instruments BTC-PERPETUAL and ETH-PERPETUAL, the daily preset, the G1 c01 parameter
@@ -334,7 +338,7 @@ Run counts (zone walk-forwards: folds x parameter sets training runs, plus at mo
 | G1 doubled-cost re-runs | at most 22 |
 | G1 legacy reference | 22 + at most 22 = at most 44 |
 | tsmom long-short, long-only, carry, and their doubled-cost twins | 6 |
-| Each included zone variant (rows 4 to 7) | at most 44 + at most 22 doubled-cost = at most 66 |
+| Each included zone variant (rows 4 to 7 and 9) | at most 44 + at most 22 doubled-cost = at most 66 |
 | Portfolio runner, if included | as its command runs the G1 folds: at most 44 + 22 |
 | Scoring and baselines (P1 to P5), per candidate and for the holdout | not engine runs; see below |
 
@@ -402,10 +406,11 @@ walk-forward of the same parameter set scored `<x>`." If #134 is open at the fre
 1. **Order.** The OOS stage finishes; the results PR commits every OOS figure, the two finalists and the parameter set
    each takes to the holdout, and merges. Only then is the holdout read.
 2. **One read.** The go/no-go command (P5) calls the holdout guard **once**, with purpose `gonogo` and the approval id
-   **`ruling-269-2026-12-03`** (the owner's delegation of the go/no-go decision, recorded in the program's decision log,
-   which is not public; the freeze PR adds a public pointer to it, a comment on issue #71 that names the id and states
-   that it covers this one read of both finalists, and the freeze block links that comment. Without the link the
-   freeze is invalid), for the whole range it will read: from the earlier of the two finalists' warm-up
+   **`ruling-269-2026-12-03`**, recorded in a public comment on issue #71
+   (https://github.com/gitchrisqueen/trading-app/issues/71#issuecomment-7373249913). In that comment's own terms it covers exactly one read of the locked holdout, for the finalists named in this document, one per
+   goal, in a single session, only after this pre-registration is merged and its freeze block is merged in a separate PR,
+   with no parameter change afterwards and no second read. The freeze block repeats the link, and a freeze without it is
+   invalid. The call is made for the whole range it will read: from the earlier of the two finalists' warm-up
    starts to 2026-12-01 08:00 UTC. Inside that one read it runs **both finalists**, each once, over
    **2025-12-01 08:00 UTC to 2026-12-01 08:00 UTC** (365 days; the eight hours from the boundary to the first daily
    edge are unused), at the frozen commit, with the costs of section 1 and the parameter set fixed in the results PR.
@@ -519,7 +524,7 @@ touches only the freeze block, those configs and that `.gitignore` line. Every `
 - Each included conditional candidate: merge commit, parameter values, ledger family and its trial count, the
   statement "every research-period run of it is in the trial ledger", and whether its PR reported a research-period
   result: (unfilled)
-- Public pointer to approval id `ruling-269-2026-12-03` (issue #71 comment URL): (unfilled)
+- Approval id `ruling-269-2026-12-03`, issue #71 comment URL (expected: https://github.com/gitchrisqueen/trading-app/issues/71#issuecomment-7373249913): (unfilled)
 - Issue #134 open or closed at the frozen commit (decides the anchored check): (unfilled)
 <!-- freeze:end -->
 
@@ -559,8 +564,11 @@ results PR. `<name>` is the candidate's config name, as above; `a2` exists only 
 | P1 | Doubled-cost re-run of any other zone walk-forward | `gng-<name>-costs2x-a1`, `-a2` | `gng-<name>-costs2x` | `gng-logs/<name>-costs2x-a1.log` | 4 h |
 | P1 | Stitched scoring of A1 to A7, with the stitched random entry | `gng-<name>-score-a1`, `-a2` | `gng-<name>-score` | `gng-logs/<name>-score-a1.log` | 4 h |
 | P2 | C1 to C4, D1 and, for carry, the judged series | `gng-<name>-risk-a1`, `-a2` | `gng-<name>-risk` | `gng-logs/<name>-risk-a1.log` | 4 h |
-| P3, P4 | B1 to B3 for every candidate: `npm run eval:stats -- --runs runs --walkforward walkforward --json` with the P3 and P4 additions, output redirected to `gng-logs/eval-stats-a1.json` | `gng-eval-stats-a1`, `-a2` | `gng-eval-stats` | `gng-logs/eval-stats-a1.json` | 4 h |
+| P3, P4 | B1 to B3 for every candidate: `npm run eval:stats -- --runs runs --walkforward walkforward --json` with the P3 and P4 additions, output redirected to `gng-logs/eval-stats-a1.json`, standard error output to `gng-logs/eval-stats-a1.err` (`2> gng-logs/eval-stats-a1.err`) | `gng-eval-stats-a1`, `-a2` | `gng-eval-stats` | `gng-logs/eval-stats-a1.json` | 4 h |
 | P5 | The holdout read (section 5), both finalists in one call | `gng-holdout-a1` only; never a second attempt | `gng-holdout` | `gng-logs/holdout-a1.log` | 4 h |
+
+The doubled-cost rows re-run only the selected parameter set of each fold on that fold's test window, with no training run
+(section 4, "The doubled-cost run"): at most 22 test runs, which is why their 4 h cap is workable.
 
 Each writer is distinct, so parallel commands never wait on one ledger lock. Do not pass `--quiet` to a walk-forward:
 its progress lines and the `RISK LIMIT` lines (section 1) are the record.
