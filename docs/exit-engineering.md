@@ -222,6 +222,55 @@ is weaker evidence than it appears. The comparison can show whether an exit chan
 this sample; it cannot show that a variant is better out of sample, because the four runs share the same entries,
 period and data.
 
-## Results
+## Results (one year, 2024-12-01 to 2025-12-01)
 
-Not run yet. This section is filled in from the four trials, unchanged above.
+Run on 2026-12-03 at commit 6e24b49, one trial each in `eval/trials/v08a-structure-trail-time-stop.jsonl`, reports
+from `npm run backtest:report` (seed 1, 10,000 bootstrap draws). Measured on one machine, not reproduced by CI. The
+run manifests say `git.dirty: true` only because the run appends to the tracked ledger file; the trial records
+themselves show a clean tree at 6e24b49.
+
+| | Both off (baseline) | Structure trail | Time stop (96) | Both on |
+|---|---|---|---|---|
+| Trial | `tr_0de27b061c779981` | `tr_63785e625793c509` | `tr_53cbd44384f194be` | `tr_72f4e8cb45d5a088` |
+| Family | `zone-baseline` | `v08-exit-engineering` | `v08-exit-engineering` | `v08-exit-engineering` |
+| Ledger sha256 | `54e92c38…` | `4af066a5…` | `54e92c38…` (same as baseline) | `4af066a5…` (same as structure) |
+| Trades | 35 | 121 | 35 | 121 |
+| Trading stopped by the drawdown halt (T24) | 2025-01-21 (15.1%) | 2025-03-17 (15.5%) | as baseline | as structure |
+| Weekly blocks | 5 | 11 | 5 | 11 |
+| Exits by reason | stop 30, target 4, breakeven_stop 1 | stop 75, target 24, trail_stop 20, breakeven_stop 2 | as baseline | as structure |
+| Expectancy, net, R | -0.93 | -0.30 | -0.93 | -0.30 |
+| 95% block-bootstrap interval | -1.57 to -0.66 (too few weeks to rely on) | -0.89 to 0.04 (too few weeks to rely on) | as baseline | as structure |
+| Mean R before fees and funding | -0.53 | -0.01 | -0.53 | -0.01 |
+| Fees, mean R per trade | 0.41 | 0.29 | 0.41 | 0.29 |
+| Funding, mean R per trade | +0.005 | +0.002 | +0.005 | +0.002 |
+| Entries filled as taker | 24 of 35 | 62 of 121 | 24 of 35 | 62 of 121 |
+| Win rate | 11.4% | 25.6% | 11.4% | 25.6% |
+| Mean winner / mean loser, R | 2.77 / -1.41 | 2.35 / -1.21 | as baseline | as structure |
+| Holding minutes: mean, median, longest | 90, 27, 1,225 | 65, 24, 643 | as baseline | as structure |
+| Smallest edge the count can tell from zero | 0.68 R | 0.66 R | 0.68 R | 0.66 R |
+
+"Before fees and funding" is net R plus the fees and minus the funding of each trade; slippage is in the fill prices
+and stays in. "Too few weeks to rely on": the report marks a weekly block-bootstrap interval on fewer than 30 weekly
+blocks as too rough to say whether it excludes zero.
+
+**What this shows.**
+
+- **The time stop did nothing in this year.** No trade lasted 96 LTF bars (1,440 minutes): the longest lasted 1,225
+  minutes. The time-stop run is byte-identical to the baseline (ledger, order calls and decisions), and "both on" is
+  byte-identical to the structure trail alone. This sample says nothing about whether a time stop helps.
+- **The structure trail changed the trades.** 20 of its 121 trades exited on a trailed stop, its win rate was higher
+  and its mean loser smaller. It also traded for longer before the drawdown halt: about three months against one. So
+  the two runs cover different stretches of the year, and the difference in expectancy cannot be put down to the
+  trail alone.
+- **No configuration made money.** Both lose net of costs. Before fees and funding the baseline still loses 0.53 R a
+  trade and the structure trail is near zero (-0.01 R). Fees take 0.29 to 0.41 R a trade, and more than half the
+  entries filled as taker (issue #179).
+
+**What it cannot show.** Every interval rests on 5 or 11 weekly blocks, far below the 30 the report needs to call
+it reliable, and the smallest edge these counts can tell from zero is about 0.7 R. Three variant runs against one
+baseline are three looks at the same data. Each run stopped trading at the engine's 15% drawdown halt, so most of the
+year is not in any sample. One year and one regime cannot show that a variant is better in general (see "What one
+year cannot show" above). The full range is issue #188.
+
+**Abandoned trials.** The four full-range trials `tr_2c48d6cf8f3069bb`, `tr_b35dcac26243a428`, `tr_ea764d7bf2b65dc2`
+and `tr_f352ac78d2edf096` were stopped by the tool's 2-hour limit with no result (above, "Change of range").
