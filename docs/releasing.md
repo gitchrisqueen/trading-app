@@ -63,7 +63,10 @@ this on its own if Jest is green, so choose before merging:
 
 - Accept `v1.0.0`: do nothing.
 - Start lower, the safe default: before merging, push one baseline tag on a master commit, for example
-  `git tag v0.1.1 <master-sha>` then `git push origin v0.1.1`. The next release counts from that tag
+  `git fetch origin master && git tag v0.1.1 "$(git rev-parse origin/master)" && git push origin v0.1.1`.
+  Tag the tip of master at merge time: every `feat`, `fix` or `perf` commit after the tagged commit
+  becomes a release on the next hourly run. Check with `git rev-list v0.1.1..origin/master`, which
+  should list nothing or only commits you accept in the first release. The next release counts from that tag
   (a `feat` after it gives `v0.2.0`). A baseline tag has no image. Give it a GitHub Release too, so the
   hourly check does not warn about it: `gh release create v0.1.1 --verify-tag --notes baseline`.
 - Not ready: the workflow cannot be disabled before it exists on master. Push a baseline tag as above
@@ -85,8 +88,10 @@ semantic-release finds nothing). How a failure behaves depends on when it happen
   while the newest tag has no GitHub Release, but a missing image is not detected. After any red Release run, open it the same day and use the table below.
   GitHub emails only the person who last changed the workflow, so the owner should watch the Actions tab.
 
-After merge, run the workflow once by hand and watch the `release` job (with no baseline tag this
-publishes `v1.0.0`).
+After merge, run the workflow once by hand and watch it (with no baseline tag this publishes `v1.0.0`;
+with a baseline tag at the tip and nothing releasable, expect a skipped `release` job and a green run).
+To run the recovery path from a terminal:
+`gh workflow run release.yml --ref master -f republish_tag=vX.Y.Z`.
 
 State left behind by a failed run, and what to do:
 
