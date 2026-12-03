@@ -397,10 +397,10 @@ npm run backtest -- --config <config file> --run-id <id>
 
 The brackets row is `decisions.json`, `placeOrder` is `requests.json` and fills is `ledger.json` in the run folder.
 The three zone rows and the Curve Unknown row came from a throwaway wrapper that counted zones and curve results at each
-assessment; it is not in the repo, so those rows are not reproducible from the repo. The runs used the T20 branch before it
-was merged with the bar-series change (#136); they were not repeated after that merge.
-After that merge the synthetic replay under `legacy` freshness is byte-identical to master's pinned ledger and request
-hashes (`backtest.replay-equivalence.unit.test.js`).
+assessment; it is not in the repo, so those rows are not reproducible from the repo. The runs were first made on the T20 branch
+before it was merged with the bar-series change (#136), and repeated at commit 5cc012b (the branch merged with #136 and
+#139): every figure in the table was identical. The synthetic replay under `legacy` freshness is byte-identical to
+master's pinned ledger and request hashes (`backtest.replay-equivalence.unit.test.js`).
 
 | | `legacy` | `spec` |
 |---|---|---|
