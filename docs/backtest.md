@@ -179,5 +179,5 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   weeks of the daily preset, the replay slowed from about 7,900 to about 1,100 bars per second. A multi-year replay
   needs the zone expiry rule that issue asks for.
 - **Engine defects show up in results.** The smoke run hit a defect where a finished bracket is re-placed and its
-  fill is never protected (issue #121), and the zone-type defect pinned for T19. A backtest of today's engine
-  measures those defects too.
+  fill is never protected (issue #121, fixed: a finished uid is no longer queued again), and the zone-type defect
+  pinned for T19. A backtest of today's engine measures the defects still open.
