@@ -184,7 +184,7 @@ describe('one read for both finalists', () => {
         expect(text).toContain('## G2: not run');
         expect(text).toContain('The run did not finish: Error: data gap at 2024-01-10');
         expect(JSON.parse(fs.readFileSync(path.join(opts.out, 'gng-holdout-a1-g2', 'error.json'), 'utf8')).error)
-            .toEqual({name: 'Error', message: 'data gap at 2024-01-10'});
+            .toBe('Error: data gap at 2024-01-10');
         expect(logLines()).toHaveLength(1);
     });
 
@@ -252,6 +252,89 @@ describe('one read for both finalists', () => {
         expect(logLines()).toHaveLength(0);
     });
 
+    test('the holdout year is the one section 5 names, with no override', async () => {
+        const {from, to} = gonogo.HOLDOUT_WINDOW;
+        expect(from).toBe(Date.parse('2025-12-01T08:00:00Z'));
+        expect(to).toBe(Date.parse('2026-12-01T08:00:00Z'));
+        expect(to - from).toBe(365 * 86400000);
+        // A run that is given no window reads and logs exactly that year; the run itself is stubbed
+        const stubDir = fs.mkdtempSync(path.join(root, 'stub-'));
+        const opts = options({g2: null}, {createRunDir: () => stubDir,
+            replay: () => Promise.resolve({result: {engine: null}})});
+        delete opts.window;
+        const {doc} = await gonogo.runGoNoGo(opts);
+        expect(doc.window).toEqual({from: '2025-12-01T08:00:00.000Z', to: '2026-12-01T08:00:00.000Z'});
+        expect(JSON.parse(logLines()[0]).to).toBe('2026-12-01T08:00:00.000Z');
+        expect(doc.finalists.g1.halts).toBeNull();
+    });
+
+    test('the result file is written as soon as the read is spent, and again after each finalist', async () => {
+        const opts = options({}, {replay: (config, hash, id, ...rest) => {
+            if (!id.endsWith('-g2')) return run.replay(config, hash, id, ...rest);
+            const interim = JSON.parse(fs.readFileSync(path.join(opts.out, 'gng-holdout-a1-result.json'), 'utf8'));
+            expect(interim).toMatchObject({status: 'incomplete', guard: {seq: 1}});
+            expect(interim.finalists.g1.status).toBe('finished');
+            expect(interim.finalists.g2.classification.reason).toMatch(/not run yet/);
+            return Promise.reject('boom');
+        }});
+        const {doc} = await gonogo.runGoNoGo(opts);
+        expect(doc.status).toBe('complete');
+        expect(doc.finalists.g2.classification.reason).toBe('non-Error thrown: boom');
+        expect(JSON.parse(fs.readFileSync(path.join(opts.out, 'gng-holdout-a1-result.json'), 'utf8')).status)
+            .toBe('complete');
+    });
+
+    test('a failure while rendering or writing the result still leaves the figures', async () => {
+        const print = jest.fn();
+        const opts = options({print}, {renderResult: () => {
+            throw new Error('render broke');
+        }});
+        const {text} = await gonogo.runGoNoGo(opts);
+        expect(text).toContain('Could not render the result (Error: render broke); the JSON follows.');
+        const saved = JSON.parse(fs.readFileSync(path.join(opts.out, 'gng-holdout-a1-result.json'), 'utf8'));
+        expect(saved.finalists.g1.status).toBe('finished');
+        // An output folder that cannot be made: the JSON is printed instead, and nothing throws
+        const blocked = path.join(root, 'blocked-file');
+        fs.writeFileSync(blocked, 'x');
+        fs.writeFileSync(logPath(), '');   // a second, separate scratch read
+        const lines = [];
+        await gonogo.runGoNoGo(options({g2: null, out: path.join(blocked, 'out'), print: (m) => lines.push(m)}));
+        expect(lines.join('\n')).toContain('Could not write');
+        expect(lines.join('\n')).toContain('"kind": "go-no-go-holdout"');
+    });
+
+    test('a TERM or INT after the read is spent saves the result and exits 2; the handlers are removed', async () => {
+        const {EventEmitter} = require('events');
+        const proc = new EventEmitter();
+        const exit = jest.fn();
+        const opts = options({g2: null}, {process: proc, exit, replay: (config, hash, id, ...rest) => {
+            proc.emit('SIGTERM', 'SIGTERM');
+            const saved = JSON.parse(fs.readFileSync(path.join(opts.out, 'gng-holdout-a1-result.json'), 'utf8'));
+            expect(saved.status).toBe('interrupted by SIGTERM');
+            expect(saved.guard.seq).toBe(1);
+            return run.replay(config, hash, id, ...rest);
+        }});
+        await gonogo.runGoNoGo(opts);
+        expect(exit).toHaveBeenCalledWith(2);
+        expect(proc.listenerCount('SIGTERM') + proc.listenerCount('SIGINT')).toBe(0);
+    });
+
+    test('exit codes: 1 for a refusal before the read, 2 for a failure after it', async () => {
+        for (const bad of [{docText: docText({unfilled: true})}, {approvalId: 'short'}]) {
+            const error = await gonogo.runGoNoGo(options(bad)).catch(e => e);
+            expect(error.readSpent).toBeFalsy();
+            expect(gonogo.exitCodeOf(error)).toBe(1);
+        }
+        // Nothing can fail after the guard call but the process hooks here: a broken one is "after the read"
+        const error = await gonogo.runGoNoGo(options({}, {process: {}})).catch(e => e);
+        expect(error).toBeInstanceOf(TypeError);
+        expect(error.readSpent).toBe(true);
+        expect(gonogo.exitCodeOf(error)).toBe(2);
+        expect(logLines()).toHaveLength(1);
+        expect(gonogo.exitCodeOf(null)).toBe(1);
+        expect(gonogo.SPENT_MESSAGE).toMatch(/Do not rerun/);
+    });
+
     test('a stopped run records how far it got when its connector was built', async () => {
         const opts = options({g2: null}, {replay: (config, hash, id, dir, state) => {
             state.connector = {clock: {now: () => window.from}};
@@ -292,6 +375,20 @@ describe('one read for both finalists', () => {
         opts.deps = {};
         await expect(gonogo.runGoNoGo(opts)).rejects.toThrow();
         expect(logLines()).toHaveLength(0);
+    });
+
+    test('refuses an approval id that is only a piece of a hash or a short id', async () => {
+        const doc = docText();
+        for (const id of ['a', '0', FROZEN.slice(0, 7), APPROVAL.slice(0, 7)]) {
+            expect(() => gonogo.assertFrozen({docText: doc, approvalId: id, git: gitStub(doc)}))
+                .toThrow(expect.objectContaining({code: 'APPROVAL_NOT_IN_FREEZE'}));
+        }
+        expect(gonogo.assertFrozen({docText: doc, approvalId: APPROVAL, git: gitStub(doc)}).head).toBe(HEAD);
+        await expect(gonogo.runGoNoGo(options({approvalId: 'a'}))).rejects.toThrow(
+            expect.objectContaining({code: 'BAD_ID'}));
+        const noLine = docText().replace(/- Approval id[^\n]*\n/, `- Other: ${APPROVAL}\n`);
+        expect(() => gonogo.assertFrozen({docText: noLine, approvalId: APPROVAL, git: gitStub(noLine)}))
+            .toThrow(expect.objectContaining({code: 'APPROVAL_NOT_IN_FREEZE'}));
     });
 
     test('refuses an id, writer or approval id with a path in it', async () => {
@@ -645,12 +742,12 @@ describe('the result text', () => {
 });
 
 describe('the command line', () => {
-    const base = ['--g1', 'a.json', '--g2', 'none', '--approval-id', 'x', '--id', 'gng-holdout-a1', '--writer',
+    const base = ['--g1', 'a.json', '--g2', 'none', '--approval-id', APPROVAL, '--id', 'gng-holdout-a1', '--writer',
         'gng-holdout'];
 
     test('arguments', () => {
         expect(cli.parseArgs(base.concat(['--g1-candidate', 'c05', '--out', 'o']))).toEqual({out: 'o', g1: 'a.json',
-            g1Candidate: 'c05', g2: 'none', approvalId: 'x', id: 'gng-holdout-a1', writer: 'gng-holdout'});
+            g1Candidate: 'c05', g2: 'none', approvalId: APPROVAL, id: 'gng-holdout-a1', writer: 'gng-holdout'});
         expect(cli.parseArgs(['--help']).help).toBe(true);
         expect(cli.usage()).toMatch(/--approval-id/);
     });

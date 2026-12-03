@@ -12,10 +12,24 @@ and a scratch boundary, and never touch `eval/holdout-access.jsonl` or market da
 
 **The document governs.** Where it was silent, the choice made is under "Choices where the document is silent".
 
+## Before you run it
+
+Once only. Check each of these first; a refusal (exit code 1) costs nothing, a mistake after the read cannot be undone.
+
+1. The results PR is merged, and it names the two finalists and the parameter set each takes to the holdout. Read them
+   there: the G1 parameter set (`--g1-candidate`) and the G2 finalist's config file.
+2. You are at the freeze PR's merge commit (or a later commit that differs only as the refusal table allows), the freeze
+   block is filled, and the commit is clean. Create the log folder first: `mkdir -p gng-logs`. `/gng-logs/` must already
+   be in `.gitignore` (the freeze PR adds it, section 9); if it is not, the log file the shell creates makes the tree
+   dirty and the command refuses.
+3. `eval/holdout-access.jsonl` has no line yet (`npm run eval:holdout` shows 0 go/no-go reads).
+4. The holdout bars and funding are fetched ([data.md](data.md)) and the data manifest reaches back to the warm-up start.
+5. The machine is the one the freeze block records (Node major version as CI, at least 12 GB of free memory for
+   `--max-old-space-size=12000`).
+
 ## The command
 
-Run it once, from the repository root, at the frozen commit, with a clean tree, after the results PR has merged and the
-holdout bars and funding have been fetched ([data.md](data.md)). Section 9 fixes the id, the writer and the log:
+Run it from the repository root. Section 9 fixes the id, the writer and the log (`gng-logs/holdout-a1.log`):
 
 ```bash
 timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/eval/gonogo.js \
@@ -28,7 +42,13 @@ timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/eval/gonogo.js 
 Each finalist is `--gN <file>` or `--gN none`. A file is a run config, or a walk-forward config with `--gN-candidate`
 naming the parameter set (`c01`, `c02`, ...) fixed in the results PR. `none` gives "not run" for that goal. The command
 accepts `--id gng-holdout-a1` and `--writer gng-holdout` only: there is no second attempt. The exit code is 0 whatever
-the result says, and 1 on a refusal. `npm run eval:gonogo -- <the same arguments>` is the same command.
+the result says. **Exit code 1: it refused before the guard call; nothing was read or spent, so fix the cause and run
+again. Exit code 2: it failed after the guard call; the read is spent and the command says `READ SPENT ... Do not
+rerun`.** `npm run eval:gonogo -- <the same arguments>` is the same command.
+
+The 4 h cap is section 9's for this command. Section 4's compute budget estimates the whole holdout read, two finalists
+with one year each and the baselines, at under 1 hour; if the cap is reached the read is spent and "If it stops" below
+applies.
 
 ## What it refuses, before it reads anything
 
@@ -37,7 +57,8 @@ A refusal never spends the read: each is made before the guard is called and bef
 | Refused when | Code |
 |---|---|
 | The freeze block of the pre-registration is empty, says it is not filled, holds an `(unfilled)` line or names no 40-character frozen commit | `FREEZE_UNFILLED` |
-| The freeze block does not name the approval id | `APPROVAL_NOT_IN_FREEZE` |
+| The freeze block's `Approval id` line does not name the approval id as a whole token (a piece of a hash does not count) | `APPROVAL_NOT_IN_FREEZE` |
+| The approval id, run id or writer has a character outside letters, digits, `.`, `_`, `-`, or the approval id is under 6 characters | `BAD_ID` |
 | The tree is not clean (a modified file, or an untracked file that is not git-ignored) | `TREE_DIRTY` |
 | The frozen commit is not an ancestor of HEAD | `NOT_AT_FREEZE` |
 | The pre-registration differs from the frozen commit's outside its freeze block | `DOCUMENT_CHANGED` |
@@ -74,8 +95,11 @@ The freeze block lists a config as `` `<file name>` sha256 `<64 hex>` ``, one li
    result is, in this order: **not run** (the run did not finish); **too few trades to tell** (an R strategy with fewer
    than 30 trades, checked before every other check); **inconsistent** (at least one applicable check fails);
    **consistent**.
-5. **No retry.** A crash, a data gap or a stopped run is "not run" with its error (also in `error.json` of its run
-   folder), and the other finalist still runs. Nothing is run twice.
+5. **No retry.** An error thrown inside one finalist's run (a crash, a data gap, a stopped run, a halt of the process
+   it runs in) is "not run" with the error (also in `error.json` of its run folder), and the other finalist still runs.
+   Nothing is run twice. What this does not cover: the process being killed (the 4 h cap, out of memory) or a failure
+   after both runs. The result file is written as soon as the read is spent and after each finalist, and SIGTERM and
+   SIGINT save it as "interrupted" before exit code 2, so the figures so far survive; see "If it stops".
 
 ## What it writes
 
@@ -83,11 +107,27 @@ The freeze block lists a config as `` `<file name>` sha256 `<64 hex>` ``, one li
 |---|---|
 | `eval/holdout-access.jsonl` | One new line, from the guard (commit it with the holdout report) |
 | `<out>/gng-holdout-a1-g1/`, `<out>/gng-holdout-a1-g2/` | The run folders: ledger, requests, decisions, manifest, trade log, metrics, report (`error.json` when the run did not finish) |
-| `<out>/gng-holdout-a1-result.json` | Both finalists' figures, the H1 to H6 table and the result, the guard's record |
+| `<out>/gng-holdout-a1-result.json` | Both finalists' figures, the H1 to H6 table and the result, the guard's record. Written right after the guard call (`status` `incomplete`), after each finalist, and at the end (`complete`); `interrupted by SIGTERM` after a signal |
 | standard output | The same result as text, and the progress lines |
 
 No trial is written: the read is recorded in the access log, and the holdout runs are not counted in N. The run
 manifests say so (`trial.trial_id` is null).
+
+## If it stops, crashes or is killed
+
+The read is spent when the guard call has appended its line, whatever happens next. Do not rerun: a rerun is refused
+(`HOLDOUT_SPENT`) and, under section 5 item 5, the holdout is not read again under any approval id.
+
+1. **Tell whether the read is spent:** `eval/holdout-access.jsonl` has one new line (`npm run eval:holdout`), or a rerun
+   says `HOLDOUT_SPENT`. If the file has no new line, nothing was spent: fix the cause and run again.
+2. **Where the figures are:** the log `gng-logs/holdout-a1.log`; the run folders `<out>/gng-holdout-a1-g1` and `-g2`
+   (a finished one holds the ledger, manifest, trade log and report; a stopped one holds `error.json`); and
+   `<out>/gng-holdout-a1-result.json` with its `status`.
+3. **What to commit:** the new line of `eval/holdout-access.jsonl`, the log, the result file and the run folders
+   (`git add -f`) in the PR that reports the result.
+4. **What to report:** each finalist as the file says: a finalist with no finished run is "not run" with the error, and
+   the holdout is spent (section 5 item 5; section 6 has the sentence). Testing again needs data after 2026-12-01, a
+   new boundary set by the owner and a new pre-registration.
 
 ## What it will never do
 

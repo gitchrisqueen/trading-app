@@ -12,7 +12,8 @@
  * Reads the locked holdout ONCE, for both finalists: one guard call (purpose `gonogo`), then each finalist is run once
  * over 2025-12-01 08:00 UTC to 2026-12-01 08:00 UTC inside that read. Never retries. Refuses, before it reads
  * anything, unless the freeze block is filled and the tree is the frozen commit's, and when the approval id (or any
- * read) is already in `eval/holdout-access.jsonl`. Exit code 0 whatever the result says; 1 on a refusal.
+ * read) is already in `eval/holdout-access.jsonl`. Exit code 0 whatever the result says; 1 when it refused before the
+ * read (nothing was spent: fix and run again); 2 when it failed after the guard call (the read is spent: do not rerun).
  */
 'use strict';
 
@@ -85,7 +86,8 @@ if (require.main === module) {
         (code) => process.exit(code),
         (error) => {
             console.error(`[gonogo] ${error.name || 'Error'}${error.code ? ` (${error.code})` : ''}: ${error.message}`);
-            process.exit(1);
+            if (error.readSpent) console.error(gonogo.SPENT_MESSAGE);
+            process.exit(gonogo.exitCodeOf(error));
         }
     );
 }

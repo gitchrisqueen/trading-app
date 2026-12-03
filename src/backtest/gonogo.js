@@ -42,6 +42,7 @@ const CONFIG_DIR = 'backtests/go-no-go';
 /** Section 5 item 3: fewer R trades than this is "too few trades to tell" (metrics.js SMALL_SAMPLE). */
 const MIN_TRADES = 30;
 const MAX_DRAWDOWN = 0.20;
+const MIN_APPROVAL_ID = 6;
 const SEEDS = 1000;
 const MASTER_SEED = 1;
 const FREEZE_START = '<!-- freeze:start -->';
@@ -62,7 +63,8 @@ class GoNoGoError extends Error {
 
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const iso = (ms) => new Date(ms).toISOString();
-const messageOf = (error) => `${error.name}: ${error.message}`;
+const messageOf = (error) => (error instanceof Error ? `${error.name}: ${error.message}` :
+    `non-Error thrown: ${String(error)}`);
 
 // ---------------------------------------------------------------------------------------------------------
 // The freeze block and the tree (section 8)
@@ -105,9 +107,12 @@ function assertFrozen({docText, approvalId, git}) {
         throw new GoNoGoError(`The freeze block is not filled: ${freeze.reasons.join('; ')}. No go/no-go run may ` +
             'start before the freeze PR fills it', 'FREEZE_UNFILLED');
     }
-    if (!freeze.text.includes(approvalId)) {
-        throw new GoNoGoError(`The freeze block does not name the approval id ${approvalId}: a freeze without it ` +
-            'is invalid (section 5 item 2)', 'APPROVAL_NOT_IN_FREEZE');
+    // The id must be a whole token of the freeze block's own "Approval id" line, never a piece of a hash
+    const named = /^- Approval id[^\n]*$/im.exec(freeze.text);
+    const escaped = approvalId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!named || !new RegExp(`(^|[^A-Za-z0-9._-])${escaped}($|[^A-Za-z0-9._-])`).test(named[0])) {
+        throw new GoNoGoError(`The freeze block's "Approval id" line does not name the approval id ${approvalId}: a ` +
+            'freeze without it is invalid (section 5 item 2)', 'APPROVAL_NOT_IN_FREEZE');
     }
     if (git(['status', '--porcelain']).trim() !== '') {
         throw new GoNoGoError('The tree is not clean (a modified or untracked file that is not git-ignored): the ' +
@@ -410,7 +415,7 @@ async function runFinalist(finalist, {runId, out, evalDir, log, deps, writer}) {
             {log, evalDir, trialInfo});
         return Object.assign(base, {status: 'finished'}, gatherFigures(finalist, dir, replayed, {deps, evalDir}));
     } catch (error) {
-        const failure = {run_id: id, error: {name: error.name, message: error.message},
+        const failure = {run_id: id, error: messageOf(error),
             simulated_time: state.connector ? iso(state.connector.clock.now()) : null, bars_replayed: state.replayed};
         try {
             if (dir) fs.writeFileSync(path.join(dir, 'error.json'), JSON.stringify(failure, null, 2) + '\n');
@@ -498,12 +503,15 @@ async function runGoNoGo(options) {
             stdio: ['ignore', 'pipe', 'pipe']}),
         replay: run.replay, createRunDir: run.createRunDir, generateReport: report.generateReport,
         computeBaselines: baselines.computeBaselines, readRun: read.readRun, perpetualLong: read.perpetualLong,
-        slowTrendOn: read.slowTrendOn,
+        slowTrendOn: read.slowTrendOn, renderResult, process: process, exit: process.exit.bind(process),
     }, o.deps);
     for (const [name, value] of [['run id', o.runId], ['writer', o.writer], ['approval id', o.approvalId]]) {
         if (typeof value !== 'string' || !ID_RE.test(value)) {
             throw new GoNoGoError(`The ${name} may hold only letters, digits, ".", "_" and "-"`, 'BAD_ID');
         }
+    }
+    if (o.approvalId.length < MIN_APPROVAL_ID) {
+        throw new GoNoGoError(`The approval id is shorter than ${MIN_APPROVAL_ID} characters`, 'BAD_ID');
     }
 
     // Everything below, up to the guard call, reads no bar and writes nothing: a refusal never spends the read.
@@ -525,43 +533,90 @@ async function runGoNoGo(options) {
     let record = null;
     const results = {};
     for (const f of finalists.filter(x => x.status === 'none')) results[f.goal] = f;
-    if (range) {
-        // The one guard call, for the whole range. The runs below load inside the grant it opens, and nowhere else.
-        await holdout.withGonogoRead({from: range.from, to: range.to, approvalId: o.approvalId},
-            {evalDir: o.evalDir, now: o.now(), commitSha: head}, async (res) => {
-                record = res.record;
-                log(`Guard call made once: seq ${record.seq}, ${iso(range.from)} to ${iso(range.to)}`);
-                for (const f of ready) {
-                    log(`Running ${f.goal} (${f.strategy}) once over ${iso(o.window.from)} to ${iso(o.window.to)}`);
-                    results[f.goal] = await runFinalist(f, {runId: o.runId, out: o.out, evalDir: o.evalDir, log,
-                        deps, writer: o.writer});
-                }
-            });
-    } else {
-        log('No finalist was given: nothing is read and the guard is not called');
+    const missing = {status: 'not_run', error: 'no finalist was given (none)'};
+    const pending = {status: 'not_run', error: 'not run yet: the command stopped before this finalist'};
+    const buildDoc = (status) => {
+        const finalistDocs = {};
+        for (const goal of ['g1', 'g2']) {
+            const f = results[goal] || pending;
+            const classification = classifyFinalist(f.status === 'none' ? missing : f);
+            finalistDocs[goal] = Object.assign({}, f, {classification});
+        }
+        return {kind: 'go-no-go-holdout', version: 1, status, id: o.runId, writer: o.writer,
+            approval_id: o.approvalId, created_at: o.now().toISOString(), commit: head,
+            frozen_commit: freeze.frozenCommit, writes_trial: false,
+            window: {from: iso(o.window.from), to: iso(o.window.to)},
+            range: range ? {from: iso(range.from), to: iso(range.to)} : null, guard: record, finalists: finalistDocs};
+    };
+    // The result file is written as soon as the read is spent and after each finalist, so a kill, a signal or a
+    // failure while writing the end leaves the figures so far. A write that fails prints the JSON instead.
+    const saveResult = (status) => {
+        const doc = buildDoc(status);
+        try {
+            fs.mkdirSync(o.out, {recursive: true});
+            fs.writeFileSync(resultFile, JSON.stringify(doc, null, 2) + '\n');
+        } catch (error) {
+            log(`Could not write ${resultFile} (${messageOf(error)}); the result follows`);
+            o.print(JSON.stringify(doc, null, 2));
+        }
+        return doc;
+    };
+    let spent = false;
+    try {
+        if (range) {
+            // The one guard call, for the whole range. The runs below load inside the grant it opens, and nowhere else.
+            await holdout.withGonogoRead({from: range.from, to: range.to, approvalId: o.approvalId},
+                {evalDir: o.evalDir, now: o.now(), commitSha: head}, async (res) => {
+                    record = res.record;
+                    spent = true;
+                    log(`Guard call made once: seq ${record.seq}, ${iso(range.from)} to ${iso(range.to)}`);
+                    saveResult('incomplete');
+                    const onSignal = (signal) => {
+                        saveResult(`interrupted by ${signal}`);
+                        log(SPENT_MESSAGE);
+                        deps.exit(2);
+                    };
+                    const signals = ['SIGTERM', 'SIGINT'];
+                    signals.forEach(sig => deps.process.on(sig, onSignal));
+                    try {
+                        for (const f of ready) {
+                            log(`Running ${f.goal} (${f.strategy}) once over ${iso(o.window.from)} to ` +
+                                iso(o.window.to));
+                            results[f.goal] = await runFinalist(f, {runId: o.runId, out: o.out,
+                                evalDir: o.evalDir, log, deps, writer: o.writer});
+                            saveResult('incomplete');
+                        }
+                    } finally {
+                        signals.forEach(sig => deps.process.removeListener(sig, onSignal));
+                    }
+                });
+        } else {
+            log('No finalist was given: nothing is read and the guard is not called');
+        }
+        const doc = saveResult('complete');
+        let text;
+        try {
+            text = deps.renderResult(Object.assign({}, doc, {range: doc.range || {from: 'n/a', to: 'n/a'}}));
+        } catch (error) {
+            text = `Could not render the result (${messageOf(error)}); the JSON follows.\n` +
+                JSON.stringify(doc, null, 2);
+        }
+        o.print(text);
+        log(`Wrote ${resultFile}`);
+        return {doc, text};
+    } catch (error) {
+        error.readSpent = spent;
+        throw error;
     }
-
-    const finalistDocs = {};
-    for (const goal of ['g1', 'g2']) {
-        const f = results[goal];
-        const missing = {status: 'not_run', error: 'no finalist was given (none)'};
-        const classification = classifyFinalist(f.status === 'none' ? missing : f);
-        finalistDocs[goal] = Object.assign({}, f, {classification});
-    }
-    const doc = {kind: 'go-no-go-holdout', version: 1, id: o.runId, writer: o.writer, approval_id: o.approvalId,
-        created_at: o.now().toISOString(), commit: head, frozen_commit: freeze.frozenCommit, writes_trial: false,
-        window: {from: iso(o.window.from), to: iso(o.window.to)},
-        range: range ? {from: iso(range.from), to: iso(range.to)} : null, guard: record, finalists: finalistDocs};
-    const text = renderResult(Object.assign({}, doc, {range: doc.range || {from: 'n/a', to: 'n/a'}}));
-    o.print(text);
-    fs.mkdirSync(o.out, {recursive: true});
-    fs.writeFileSync(resultFile, JSON.stringify(doc, null, 2) + '\n');
-    log(`Wrote ${resultFile}`);
-    return {doc, text};
 }
+
+/** The exit code of a failed command: 1 when it refused before the read, 2 when the read is already spent. */
+const SPENT_MESSAGE = 'READ SPENT: the holdout was read and is not read again. Do not rerun.';
+
+const exitCodeOf = (error) => (error && error.readSpent ? 2 : 1);
 
 module.exports = {
     runGoNoGo, parseFreezeBlock, assertFrozen, assertLogUnused, resolveFinalist, readStart, evaluateChecks,
-    classifyFinalist, haltsOf, gatherFigures, runFinalist, renderResult, GoNoGoError,
+    classifyFinalist, haltsOf, gatherFigures, runFinalist, renderResult, exitCodeOf, SPENT_MESSAGE, GoNoGoError,
     RUN_ID, WRITER, HOLDOUT_WINDOW, MIN_TRADES, MAX_DRAWDOWN, SEEDS, MASTER_SEED, DOC_PATH, CONFIG_DIR,
 };
