@@ -9,6 +9,7 @@
  * backtest or reads market data.
  */
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -49,6 +50,7 @@ function walkForwardProblems(name, raw, expected, facts) {
     const config = wf.normaliseConfig(raw);
     const folds = wf.buildFolds(config);
     if (config.family !== expected.family) problems.push(`family ${config.family}, document ${expected.family}`);
+    if (wf.configHash(config) !== expected.configSha256) problems.push(`config sha256 ${wf.configHash(config)}`);
     if (config.candidates.length > facts.candidateCap) problems.push(`${config.candidates.length} over the cap`);
     if (config.candidates.length !== expected.parameterSets) {
         problems.push(`${config.candidates.length} parameter sets, document ${expected.parameterSets}`);
@@ -191,6 +193,16 @@ describe('go/no-go pre-registration configs', () => {
         const tooMany = Array.from({length: wf.MAX_CANDIDATES + 1}, (_, i) => ({stopBufferAtr: 0.1 + i / 1000}));
         expect(() => wf.normaliseConfig({...raw, candidates: tooMany, maxCandidates: undefined})).toThrow();
         expect(() => wf.normaliseConfig({...raw, candidates: raw.candidates.concat([{}])})).toThrow();
+    });
+
+    test('once the freeze block is filled, it lists the sha256 of every config file', () => {
+        const freeze = block(docText, 'freeze');
+        if (freeze.includes('(unfilled)')) return;
+        const missing = fs.readdirSync(CONFIG_DIR).filter((name) => {
+            const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(CONFIG_DIR, name))).digest('hex');
+            return !freeze.includes(`\`${name}\` sha256 \`${sha}\``);
+        });
+        expect(missing).toEqual([]);
     });
 
     test('no go/no-go trial exists while the freeze block is unfilled', () => {

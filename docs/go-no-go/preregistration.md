@@ -48,7 +48,9 @@ them, so the engine defaults at the frozen commit apply, unchanged:
 | `maxDrawdownPct` | 0.15 | **Halt**: no entry for the rest of the window |
 | `maxOpenPositions`, `maxOpenRiskPct` | 1, 0.02 | Refuse that entry |
 | `lossStreakLimit`, `lossStreakPauseMs` | 5, 24 h | Pause entries for 24 h |
-| `maxHandlerErrors` in `handlerErrorWindowMs`, `maxHandlerStuckMs`, `maxFailedCloses` | 5 in 10 min, 3 min (real time), 5 | **Halt** |
+| `maxHandlerErrors` in `handlerErrorWindowMs` | 5 in 10 min of simulated time (the engine clock) | **Halt** |
+| `maxHandlerStuckMs` | 3 min of **wall-clock** time (a real timer, `setTimeout`) | **Halt**; the only limit host load can trip |
+| `maxFailedCloses` | 5 in a row | **Halt** |
 | `maxEquityAgeMs`, `flattenOnHalt` | 60 s, false | The age check does not apply: the historical connector offers no equity snapshot, so the engine reads the simulated account total directly (`TradingLogic.getRiskEquity`). A halt keeps the open position's stop and target |
 
 Why they stay on: they are part of the strategy as it would run on the test network, and changing them needs an
@@ -61,7 +63,10 @@ engine change, which the one-commit rule excludes. So that they do not silently 
 2. A **halt of any kind in a test window or a holdout run** means the trades after it are missing, so the result is not
    the strategy's full record: that candidate **fails** (criterion A4 and C2 are counted as failed, with the reason
    "halted by `<limit>`"). A halt in a training window is reported and changes nothing else: selection uses the
-   trades that window produced.
+   trades that window produced. **Exception: `stuck-handler`.** It is the one limit timed by the wall clock, so host
+   load, not the strategy, can trip it. A `stuck-handler` halt in any window is an infrastructure stop: the command is
+   stopped and handled by the re-run rule of section 4, as a lost host is. A second one in the re-run fails the
+   candidate. Every other halt reads simulated time or the simulated account and is the strategy's own.
 3. Pauses (daily loss, loss streak) and refused entries are part of the strategy. They are counted and reported, and
    change no criterion.
 
@@ -146,6 +151,11 @@ meta-labelling (#102), sizing (#104) and zone features (#105) are not tested.
   merges. Its criteria are judged on the combined account and on the pooled trades.
 - Each such config also lists its own name in the freeze block, and the unit test checks it exists and shares G1's
   data, costs and fold settings.
+- The freeze block records, for each included conditional candidate, its PR's merge commit, every parameter value its
+  config sets, and the trial count of its own ledger family at the frozen commit (those trials count in N).
+- **Exclusion rule.** A conditional candidate is excluded, and named as not tested, if any default its config takes was
+  changed by a commit after this document merged, or if its own PR reports a choice of parameters made from
+  research-period results (a grid, a sweep or a comparison of settings on data before the holdout boundary).
 
 **Already seen.** The two tsmom configurations and the carry configuration were each run once on 2026-12-03 over
 2019-05-01 to 2025-12-01: tsmom Sharpe in BTC 0.95 (standard error 0.38) long-short and 0.90 (0.39) long-only,
@@ -179,9 +189,9 @@ The stitched test windows are the candidate's OOS result. Nothing from a test wi
   in fold 22; if fold 22 is flat, the one selected in the latest fold that was not flat; if every fold is flat, G1 has
   no parameter set, its holdout run is not made, and its holdout result is "not run" (section 6).
 - **G2 finalist:** among the included G2 candidates, ranked by, in order: (1) passes every OOS criterion of section 4
-  before not; (2) the higher C1 value (the lower bound of the OOS Sharpe ratio, in the currency the candidate is judged in,
-section 4); (3) the higher OOS Sharpe ratio;
-  (4) the lower OOS maximum drawdown (C2); (5) the order of the G2 table. A zone variant's holdout parameter set is its
+  before not; (2) the higher C1 value in BTC (the lower bound of the OOS Sharpe ratio; section 4, "One currency for
+  ranking and comparison"); (3) the higher OOS Sharpe ratio in BTC; (4) the lower OOS maximum drawdown in BTC;
+  (5) the order of the G2 table. A zone variant's holdout parameter set is its
   one fixed set. The finalist is chosen this way whether or not anything passed.
 
 Both finalists and every figure that chose them are committed in the results PR before the holdout is read.
@@ -241,16 +251,24 @@ In a BTC-margined account the account's log return in USD is its log return in B
 so the BTC Sharpe ratio is the information ratio against holding the coin: C1 is the comparison with buy-and-hold in
 the coin, for every strategy except one.
 
-**The funding-carry benchmark is judged in USD.** Its purpose is a USD-neutral position that collects funding, and its
-document fixed USD as its fair reading before its first run ([benchmark-carry.md](../benchmark-carry.md), "Which
-currency it is judged in"): in BTC it is a short BTC position during its hedged days. So C1 to C4, B1 and B3 use its
-USD series (`usdView`: BTC equity times the last 1-minute close at each daily point), and B3's null is zero return in
-USD. Its BTC figures are reported beside them and decide nothing. Every other strategy is judged in BTC.
+**The funding-carry benchmark is judged on its hedged days only.** Neither of its two currencies isolates the carry
+([benchmark-carry.md](../benchmark-carry.md), "Which currency it is judged in"): in BTC a hedged day is also a short BTC
+position, and in USD a flat day is a long BTC position. So its **judged series** is, for each daily return of the OOS
+span, the USD return (`usdView`: BTC equity times the last 1-minute close at each daily point) when the day ended
+short, and **0** when it ended flat. A short of 1 x equity hedges the BTC collateral, so that series holds funding
+minus fees minus the hedge error and no BTC exposure; a flat day's BTC move cannot enter it. C1 to C4, B1 and B3 use
+that series, and B3's null is zero. A carry run that is never short has an all-zero series: C1 is not defined (zero
+variance) and fails. Its full USD and BTC figures are reported beside it and decide nothing. This series is chosen
+here; it is neither of the two readings whose research-period results are known (section 2).
+
+**One currency for ranking and comparison.** The G2 finalist ranking (section 3) and the benchmark-versus-zone
+sentences of section 6 use C1 **in BTC** for every candidate, carry included (its BTC C1 is computed on its full BTC
+daily series). Carry's judged-series C1 is printed beside its BTC value and is not used to rank.
 
 ### D. Buy-and-hold on risk-adjusted terms (strategies without R, and the slow-trend gate)
 
 For the tsmom candidates and the slow-trend gate (#97), which are trend or long-only strategies (carry is neither: it
-is short or flat, and in USD flat is not market-neutral, which its report splits out):
+is short or flat, and its judged series above holds no BTC exposure, so there is no buy-and-hold to beat):
 
 - The buy-and-hold series is the `perpetual_long` of [backtest-baselines.md](../backtest-baselines.md) over the same
   span, marked at the same daily points in BTC: a constant USD long of the starting equity (rounded down to 10 USD
@@ -322,7 +340,14 @@ Hours per run, from three measurements (each made on 2026-12-03 on one machine, 
 | Doubled-cost re-runs of one walk-forward (22 test runs) | 0.65 h | 0.16 h | 0.1 h |
 | tsmom or carry, one run over the OOS span (tsmom measured 87.8 s for 6.5 years) | under 0.1 h | | |
 
-The legacy engine may run at another speed; its row is the same arithmetic. With eight slots the wall-clock time is
+The legacy engine may run at another speed; its row is the same arithmetic.
+
+Scoring work (prerequisites P1 to P5) is not a replay of the engine. The random-entry baseline is a bar scan: 1,000 seeds
+of 300 trades on one year of 1-minute bars took 14 seconds for one entry model ([backtest-baselines.md](../backtest-baselines.md),
+measured once, not reproduced by CI). Two models on 22 three-month windows is therefore about 22 x 2 x 14 / 4 s, under
+3 minutes per walk-forward if time grows with the bars scanned; B3's 10,000 resamples and B2's 12,870 combinations
+work on a few hundred weekly values. Every scoring command runs under the 4 h cap below. Seeds, resamples and
+combinations are never reduced to fit a cap. With eight slots the wall-clock time is
 set by the G1 walk-forward: about 7.4 days at the upper estimate, about 1.9 days at the lower.
 
 **Time caps, fixed now.** Every command runs under `timeout --signal=TERM <cap>` (coreutils): **360 h** for the G1
@@ -330,13 +355,18 @@ walk-forward (about twice the upper estimate), **24 h** for any other walk-forwa
 command reaches its cap:
 
 - The window that was running stays in the ledger as an abandoned trial, and every trial it wrote counts in N.
+- A scoring command that reaches its cap leaves its candidate unscored: the candidate fails the criteria that command
+  computes, with the reason "compute cap reached in scoring".
 - The fold in which the cap was reached and every later fold have no result. The walk-forward is incomplete, eval-stats
   scores only complete walk-forwards, so **the candidate fails every OOS criterion** with the reason "compute cap
   reached at fold k". It is not re-run, and the folds already done are not scored on their own.
 
-**Re-runs.** A command may be re-run once, with a new `--id`, the same config and the same commit, only when it stopped
-for a cause outside the strategy and the code (the host was lost, out of memory, the disk filled, a ledger lock error),
-and only if nobody has opened its run folders. Both attempts' trials count. An engine error, a data gap or a cap is
+**Re-runs.** A command may be re-run once, with the next `--id` of section 9 (`-a2`), the same config and the same
+commit, only when it stopped for a cause outside the strategy and the code (the host was lost, out of memory, the disk
+filled, a ledger lock error, a `stuck-handler` halt). Before the re-run starts, the program's coordinator, who decides,
+posts a comment on issue #71 that names the command, the cause and its evidence (the log's last lines, the out-of-memory
+or host record), and states that nothing of the stopped attempt was read except its log and `progress.json`. No re-run
+without that comment. Both attempts' trials count. An engine error, a data gap or a cap is
 never re-run: fixing it would change the frozen code or data, so the candidate fails with that reason. A second
 failure of a re-run also fails the candidate.
 
@@ -345,7 +375,8 @@ parameter set, over the same 22 test windows, run after the OOS results and befo
 issue #134 is closed at the freeze commit** (without that fix a training window of up to 6.25 years is not feasible:
 the upper estimate grows with the square of its length). It is reported and decides nothing: if its stitched profit
 score is at or below 0, the G1 sentence adds "The result depends on the training window: an anchored walk-forward of
-the same parameter set scored `<x>`." If #134 is open at the freeze commit, the report states "Anchored robustness
+the same parameter set scored `<x>`." If its stitched profit score is above 0, the G1 sentence adds "An anchored walk-forward of the same parameter set
+scored `<x>`." If #134 is open at the freeze commit, the report states "Anchored robustness
 check not run: issue #134 was open at the freeze commit." Its trials count in N.
 
 ## 5. The holdout protocol
@@ -353,12 +384,19 @@ check not run: issue #134 was open at the freeze commit." Its trials count in N.
 1. **Order.** The OOS stage finishes; the results PR commits every OOS figure, the two finalists and the parameter set
    each takes to the holdout, and merges. Only then is the holdout read.
 2. **One read.** The go/no-go command (P5) calls the holdout guard **once**, with purpose `gonogo` and the approval id
-   **`ruling-269-2026-12-03`**, for the whole range it will read: from the earlier of the two finalists' warm-up
+   **`ruling-269-2026-12-03`** (the owner's delegation of the go/no-go decision, recorded in the program's decision log,
+   which is not public; the freeze PR adds a public pointer to it, a comment on issue #71 that names the id and states
+   that it covers this one read of both finalists, and the freeze block links that comment. Without the link the
+   freeze is invalid), for the whole range it will read: from the earlier of the two finalists' warm-up
    starts to 2026-12-01 08:00 UTC. Inside that one read it runs **both finalists**, each once, over
    **2025-12-01 08:00 UTC to 2026-12-01 08:00 UTC** (365 days; the eight hours from the boundary to the first daily
    edge are unused), at the frozen commit, with the costs of section 1 and the parameter set fixed in the results PR.
    Funding history and 1-minute bars for the holdout are fetched after the results PR merges and are read only
-   through that command. The new line of `eval/holdout-access.jsonl` is committed with the holdout report.
+   through that command. The guard accepts one call per approval id and logs the range it is given
+   ([eval-holdout.md](../eval-holdout.md)); its "one variant" wording describes how ids are issued, not a check in the
+   code. Here one id covers both finalists because they are read in that one call, so the log shows exactly one look.
+   P5's tests must show that the command makes one guard call for both runs and refuses a second call.
+   The guard is a tripwire with a hash-chained log, not access control: the id is public in this document. The new line of `eval/holdout-access.jsonl` is committed with the holdout report.
 3. **What is computed**, for each finalist, on its holdout run: the trade log and metrics (R strategies), the
    risk-based metrics, the random-entry baseline (1,000 seeds, master seed 1, R strategies) and, for strategies under
    D, the `perpetual_long` daily series. The holdout result is one of:
@@ -386,7 +424,7 @@ Each finalist gets one OOS result, taken in this order (the first that applies):
 |---|---|
 | **Incomplete** | The candidate did not finish (cap, engine error, data gap, failed re-run) |
 | **Too few** | R strategy: fewer than 100 trades or fewer than 30 weekly blocks (A2, A3). Strategy without R: fewer than 730 daily returns |
-| **Not profitable net of costs** | R strategy: OOS mean R at or below 0. Strategy without R: OOS Sharpe ratio, in the currency it is judged in, at or below 0 |
+| **Not profitable net of costs** | R strategy: OOS mean R at or below 0. Strategy without R: OOS Sharpe ratio at or below 0 (in BTC; for carry, of its judged series) |
 | **Below the bar** | Any other criterion of section 4 fails |
 | **Passes** | Every criterion of section 4 holds |
 
@@ -413,7 +451,7 @@ Sentences that are added when their condition holds:
 |---|---|
 | G1 passes and the G2 finalist does not | "No G2 candidate passes the bar; the documented strategy is the one strategy found that passes." |
 | Neither the G1 nor the G2 finalist passes | "No strategy tested passes the bar: none was found." |
-| The best C1 value among the benchmarks without stops (tsmom, funding carry; each in the currency it is judged in) is above the best C1 value among the zone strategies (G1 and every zone variant) | "The `<benchmark>` benchmark beat every zone strategy tested on the shared risk-based measure (Sharpe ratio lower bound `<x>` against `<y>`). Trading it instead of a zone strategy changes the strategy family, which is the owner's decision." |
+| The best C1 value in BTC among the benchmarks without stops (tsmom, funding carry) is above the best C1 value in BTC among the zone strategies (G1 and every zone variant) | "The `<benchmark>` benchmark beat every zone strategy tested on the shared risk-based measure (Sharpe ratio lower bound `<x>` against `<y>`). Trading it instead of a zone strategy changes the strategy family, which is the owner's decision." |
 | The reverse | "The best zone strategy, `<name>`, beat every benchmark on the shared risk-based measure (`<y>` against `<x>`)." |
 | A conditional G2 candidate was not merged at the freeze | "`<Variant>` (#`<issue>`) was not tested: it was not merged when the test was frozen." |
 | Always | The table of axes left out (section 2) and "The tsmom results over the research period were known before this test; the holdout year was their only unseen test." |
@@ -437,11 +475,11 @@ Sentences that are added when their condition holds:
 ## 8. Freeze
 
 The coordinator fills the block below in one short follow-up PR, before the first tuning run. That PR changes nothing
-in this repository except the lines between the markers and the configs of the conditional candidates it includes
-(section 2). **Any other change to this document, to `backtests/go-no-go/`, or to code, data or configs used by the
+in this repository except the lines between the markers, the configs of the conditional candidates it includes
+(section 2) and one `/gng-logs/` line in `.gitignore` (section 9). **Any other change to this document, to `backtests/go-no-go/`, or to code, data or configs used by the
 runs, after the freeze, invalidates the run.** All go/no-go runs are made at the freeze PR's merge commit; the frozen
 commit named below is the master commit that PR branched from, and the results PR shows that the diff between the two
-touches only the freeze block and those configs. Every `gng-` trial must record the run commit with a clean tree (no
+touches only the freeze block, those configs and that `.gitignore` line. Every `gng-` trial must record the run commit with a clean tree (no
 `--allow-dirty`).
 
 <!-- freeze:start -->
@@ -455,6 +493,10 @@ touches only the freeze block and those configs. Every `gng-` trial must record 
 - Data manifest sha256 and funding file sha256 (BTC-PERPETUAL; ETH-PERPETUAL if the portfolio runner is included):
   (unfilled)
 - Machine (CPU model, vCPUs, memory, Node version): (unfilled)
+- sha256 of every file under `backtests/go-no-go/`, one line each as `` `<file name>` sha256 `<64 hex>` ``; and the
+  `Config sha256` that `--folds-only` prints for each walk-forward config: (unfilled)
+- Each included conditional candidate: merge commit, parameter values, ledger family and its trial count: (unfilled)
+- Public pointer to approval id `ruling-269-2026-12-03` (issue #71 comment URL): (unfilled)
 - Issue #134 open or closed at the frozen commit (decides the anchored check): (unfilled)
 <!-- freeze:end -->
 
@@ -467,11 +509,49 @@ from there. To print a walk-forward's fold table without running anything:
 npm run backtest:walkforward -- backtests/go-no-go/g1-zones-spec.walkforward.json --folds-only
 ```
 
+It ends with the line `Config sha256: <hash>`. The values at this document's commit are in the facts block below
+(`configSha256`), and the unit test recomputes them, so a config that changes without this document changing fails CI.
+
+### The commands
+
+Run every command from the repository root, on the frozen commit, with a clean tree (no `--allow-dirty`). `<name>` is
+the config file name without `.walkforward.json` or `.run.json`; `a1` is the first attempt and `a2` the one re-run
+section 4 allows. Logs go to `gng-logs/`. The run commands refuse a tree with an untracked file that is not
+git-ignored, so the freeze PR adds `/gng-logs/` to `.gitignore` (`/runs/` and `/walkforward/` already are), and the
+results PR adds the logs with `git add -f`.
+
+| Config | Command (one line, attempt `a1`) | Cap |
+|---|---|---|
+| `g1-zones-spec.walkforward.json` | `timeout --signal=TERM 360h node --max-old-space-size=12000 scripts/backtest/walkforward.js backtests/go-no-go/g1-zones-spec.walkforward.json --out walkforward --id gng-g1-zones-spec-a1 --writer gng-g1-zones-spec > gng-logs/g1-zones-spec-a1.log 2>&1` | 360 h |
+| `g1-zones-legacy-reference.walkforward.json` and each conditional zone walk-forward | the same with that config, `--id gng-<name>-a1`, `--writer gng-<name>`, log `gng-logs/<name>-a1.log` | 24 h |
+| each `.run.json` (tsmom, carry and their twins) | `timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/backtest/run.js --config backtests/go-no-go/<name>.run.json --out runs --run-id gng-<name>-a1 --writer gng-<name> > gng-logs/<name>-a1.log 2>&1`, then `node --max-old-space-size=12000 scripts/backtest/report.js runs/gng-<name>-a1` | 4 h |
+| doubled-cost re-runs of a walk-forward (A6, C4), stitched scoring (A, B, C, D) and the holdout read | the commands P1 to P5 add, named in the freeze block; each under `timeout --signal=TERM 4h`, logged to `gng-logs/` the same way | 4 h |
+
+Each writer is distinct, so parallel commands never wait on one ledger lock. Do not pass `--quiet` to a walk-forward:
+its progress lines and the `RISK LIMIT` lines (section 1) are the record.
+
+### Running and watching the long command
+
+- **Detach it** so it survives the session: `systemd-run --user --unit=gng-<name>-a1 --working-directory=<repo>
+  <command>` (wrap the command in `bash -c '...'` for the redirect), or `nohup bash -c '<command>' &`. Record the unit
+  name or process id in the run notes.
+- **Progress.** The log has one line per window started: `[walkforward] fold k/22 train cNN`, `[walkforward] fold k/22
+  test with cNN` or `[walkforward] fold k/22 no selectable candidate: flat`. `walkforward/<id>/progress.json` lists
+  each finished window with its run id and trial id and has `status` `running`, `failed` or `done`.
+- **Slow or hung.** At the upper estimate one 12-month training window takes about 27 minutes. A command whose log and
+  `progress.json` have not changed for **3 hours** is hung: stop it with `kill -TERM <pid>` (the exact process id,
+  never a pattern). A hang is treated as an engine failure: the candidate fails with the reason "hung at fold k", and
+  it is not re-run. If the process died with no line in the log (out of memory, host lost), that is an outside cause
+  and the re-run rule of section 4 applies.
+- **No resume.** The walk-forward command has no resume option. After an outside cause the one permitted re-run
+  (`-a2`) starts from fold 1, and every trial of `a1` stays in the ledger and counts in N.
+
 `__tests__/gonogo.preregistration.unit.test.js` reads the facts block below and fails if a named config is missing,
 does not parse, is refused by the run or walk-forward command's own config checks for any window, exceeds the
 candidate cap, reaches into the holdout, disagrees with this section's fold arithmetic (number of folds, first and
-last dates) or with the grid of section 2, if a doubled-cost twin is not exactly double, or if a `gng-` trial exists
-while the freeze block is unfilled.
+last dates) or with the grid of section 2, if a walk-forward's normalised config hash differs from `configSha256`,
+if a doubled-cost twin is not exactly double, or if a `gng-` trial exists while the freeze block is unfilled. Once the
+freeze block is filled, it also fails if any file under `backtests/go-no-go/` has a sha256 the block does not list.
 
 <!-- gng-facts:start -->
 ```json
@@ -481,11 +561,13 @@ while the freeze block is unfilled.
   "walkforwards": {
     "g1-zones-spec.walkforward.json": {
       "role": "G1 candidate", "family": "gng-g1-zones-spec", "parameterSets": 18, "folds": 22,
+      "configSha256": "12956565a0d2b708ce399fca5ed2c914a2f420495d6a00da784d80bf56580635",
       "firstTrainFrom": "2019-05-01T08:00:00.000Z", "firstTestFrom": "2020-05-01T08:00:00.000Z",
       "lastTrainFrom": "2024-08-01T08:00:00.000Z", "lastTestTo": "2025-11-01T08:00:00.000Z"
     },
     "g1-zones-legacy-reference.walkforward.json": {
       "role": "G1 reference only", "family": "gng-g1-zones-legacy-ref", "parameterSets": 1, "folds": 22,
+      "configSha256": "0967737a25e5f3c08d8022f6eabeeba3e6374e476f35c0947fafab74b110add2",
       "firstTrainFrom": "2019-05-01T08:00:00.000Z", "firstTestFrom": "2020-05-01T08:00:00.000Z",
       "lastTrainFrom": "2024-08-01T08:00:00.000Z", "lastTestTo": "2025-11-01T08:00:00.000Z"
     }
