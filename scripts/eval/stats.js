@@ -6,7 +6,7 @@
  *
  *   npm run eval:stats                       # read eval/trials, print per family
  *   npm run eval:stats -- --runs runs        # also read runs/<run id>/baselines.json for the SPA benchmark
- *   npm run eval:stats -- --walkforward walkforward   # walkforward/<id>/runs/<run id>/baselines.json for test runs
+ *   npm run eval:stats -- --walkforward walkforward   # fold tables for PBO and test baselines for SPA
  *   npm run eval:stats -- --json             # the full result as JSON
  *
  * Exit code 0 whatever the statistics say; 1 only on an error (a ledger that does not verify, a bad argument).
@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const trials = require('../../src/backtest/trials');
 const stats = require('../../src/backtest/overfitting');
+const {buildFolds, configHash} = require('../../src/backtest/walkforward');
 
 function usage() {
     return 'Usage: npm run eval:stats -- [--dir <trials folder>] [--runs <runs folder>] ' +
@@ -86,6 +87,28 @@ function benchmarkReader(runsDir, walkforwardDir) {
     };
 }
 
+/** Rebuild the planned fold table from the normalized config saved before the first training trial. */
+function trainingFoldReader(walkforwardDir) {
+    return (walkForward) => {
+        if (!walkforwardDir || !safeName(walkForward.id)) return null;
+        const file = path.resolve(walkforwardDir, walkForward.id, 'config.json');
+        try {
+            const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (!config || config.family !== walkForward.family ||
+                !configHash(config).startsWith(walkForward.config12) ||
+                !Array.isArray(config.candidates) || config.candidates.length !== walkForward.candidates ||
+                !Number.isSafeInteger(config.trainMonths) || config.trainMonths < 1 ||
+                !Number.isSafeInteger(config.testMonths) || config.testMonths < 1 ||
+                !Number.isSafeInteger(config.edge_offset_minutes) ||
+                !Number.isFinite(Date.parse(config.from)) || !Number.isFinite(Date.parse(config.to))) return null;
+            const folds = buildFolds(config);
+            return folds.length === walkForward.folds ? folds : null;
+        } catch (error) {
+            return null;
+        }
+    };
+}
+
 const fix = (x, d = 3) => (typeof x === 'number' && Number.isFinite(x) ? x.toFixed(d) : 'n/a');
 
 function verdict(r) {
@@ -138,11 +161,14 @@ function renderStatistics(f, out, indent) {
         `kurtosis ${fix(d.moments.kurtosis)}` +
         (d.note ? `, ${d.note}` : '') : ''));
     const p = f.pbo;
-    out(`${indent}probability of backtest overfitting: ${fix(p.value)} ${verdict(p)}` + (p.status === 'ok' ?
+    const pboVerdict = p.status === 'not_applicable' ? 'not applicable (one parameter set)' :
+        `${fix(p.value)} ${verdict(p)}`;
+    out(`${indent}probability of backtest overfitting: ${pboVerdict}` + (p.status === 'ok' ?
         `; parameter sets ${p.parameter_sets}, weeks ${p.weeks} (used ${p.weeks_used}, dropped ` +
         `${p.weeks_dropped}), blocks S ${p.blocks} of ${p.block_weeks} weeks, combinations ${p.combinations}` +
         `${p.enumerated ? '' : ` sampled of ${p.combinations_possible}`}, median logit ` +
-        `${fix(p.logit_summary.median)}` : ''));
+        `${fix(p.logit_summary.median)}` : '') +
+        (p.training_folds ? `; training folds ${p.training_folds.join(', ')}` : ''));
     const s = f.spa;
     out(`${indent}SPA test against random entry: p ${fix(s.value)} ${verdict(s)}` + (s.status === 'ok' ?
         `; models ${s.models_used} of ${s.models}, weeks ${s.weeks}, block length ${s.block_length}, ` +
@@ -165,7 +191,8 @@ function run(argv, out = console.log) {
     if (!view.ok) throw new Error(`Trial ledger does not verify: ${view.errors[0]}`);
     const list = trials.buildTrials(view);
     const result = stats.ledgerStatistics(trials.summaryTable(list), trials.countTrials(list),
-        {benchmarkFor: benchmarkReader(args.runs, args.walkforward), seed: args.seed});
+        {benchmarkFor: benchmarkReader(args.runs, args.walkforward),
+            trainingFoldsFor: trainingFoldReader(args.walkforward), seed: args.seed});
     if (args.json) out(JSON.stringify(result, null, 2));
     else render(result, out);
     return 0;

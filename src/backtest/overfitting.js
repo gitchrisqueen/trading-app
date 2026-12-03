@@ -28,6 +28,7 @@
 
 const {seededRandom} = require('./metrics');
 const wft = require('./walkforward-trials');
+const {trainingMatrix} = require('./walkforward-pbo');
 
 const EULER_GAMMA = 0.5772156649015329;
 const THRESHOLDS = Object.freeze({dsr_min: 0.95, pbo_max: 0.25, spa_p_max: 0.05});
@@ -682,6 +683,7 @@ function dispersionPool(rows, walkForwards) {
  * @param {Object} [options]
  * @param {function(Object): ?{week_start, values}} [options.benchmarkFor]  the random-entry weekly mean R of a row's
  *        run (from its baselines.json), or null when there is none
+ * @param {function(Object): ?Array} [options.trainingFoldsFor]  the walk-forward's fold table for B2
  * @param {number} [options.seed=1]  seeds the SPA bootstrap and any sampled combinations
  * @param {number} [options.reps], [options.blocks], [options.minWeeks], [options.spaMinWeeks],
  *        [options.blockLength]
@@ -815,7 +817,7 @@ function spa(differentials, seed, options) {
 /**
  * The statistics of each walk-forward of one family (docs/eval-stats.md, "Walk-forward trials"):
  *  - DSR of the stitched out-of-sample series, N = max(the ledger's new_trials, C), V as for every candidate;
- *  - PBO over the C candidates' training trials of the last fold (the window all of them were run on);
+ *  - PBO over the C candidates' non-overlapping training windows when given the fold table for B2;
  *  - SPA of the stitched series against the stitched random-entry series of the same test runs, with every complete
  *    walk-forward of the family over the same weeks as a model.
  */
@@ -843,6 +845,8 @@ function walkForwardsStatistics(walkForwards, {n, trialSharpes, benchmarkFor, se
 }
 
 function walkForwardPbo(w, seed, options) {
+    if (options.trainingFoldsFor) return walkForwardB2(w, seed, options.trainingFoldsFor);
+    // Preserve the ledger-only result for callers that have not requested B2.
     if (w.status !== 'complete') {
         return cannot(`walk_forward_${w.status}`, `walk-forward ${w.id} did not run every candidate on every ` +
             'training window');
@@ -856,6 +860,24 @@ function walkForwardPbo(w, seed, options) {
     out.fold = w.folds;
     out.columns = columns.map(r => r.trial_id);
     return out;
+}
+
+function walkForwardB2(w, seed, foldsFor) {
+    if (w.candidates === 1) {
+        return {status: 'not_applicable', value: null, parameter_sets: 1};
+    }
+    const folds = foldsFor(w);
+    if (!folds) {
+        return cannot('training_fold_table_missing',
+            `provide the matching config.json for walk-forward ${w.id} under --walkforward`);
+    }
+    const blocks = 16;
+    const matrix = trainingMatrix(w, folds, blocks * DEFAULTS.minBlockWeeks);
+    if (matrix.reason) return cannot(matrix.reason, matrix.detail, {blocks, ...matrix.layout});
+    if (w.status !== 'complete') {
+        return cannot(`walk_forward_${w.status}`, `walk-forward ${w.id} must be complete to score B2`, matrix.layout);
+    }
+    return Object.assign(pbo(matrix.values, seed, {blocks}), matrix.layout, {columns: matrix.columns});
 }
 
 function walkForwardSpa(walkForwards, stitched, series, {benchmarkFor, seed, options}) {
