@@ -293,3 +293,19 @@ PRs #149 and #145, so its trade count is not comparable with this baseline. The 
 
 **Abandoned trials.** The four full-range trials `tr_2c48d6cf8f3069bb`, `tr_b35dcac26243a428`, `tr_ea764d7bf2b65dc2`
 and `tr_f352ac78d2edf096` were stopped by the tool's 2-hour limit with no result (above, "Change of range").
+
+## Full research range (V08c, issue #188)
+
+Fixed on 2026-12-03, before any of these four runs started. No code and no parameter changes: the four
+pre-registered configurations above (`v08a-baseline`, `v08a-structure`, `v08a-timestop`, `v08a-both`) on the
+primary range 2019-05-01 to 2025-12-01, exactly as "Pre-registered runs" lists them. Run ids `v08c-baseline`,
+`v08c-structure`, `v08c-timestop` and `v08c-both`; `purpose` names the task and is not in the config hash.
+
+- **Engine.** Master after PR #177 (issue #134, bounded bar maps), which also holds PR #184 (issue #179) and PR
+  #207 (issue #193). The one-year results above were made before #184 and #207, so the two ranges also differ in
+  engine and are not one table.
+- **Run time.** One run is started first as a timing probe; its replay speed over the first minutes gives a
+  projected total. The 6-hour wall-clock cap above applies to each run; a run that passes it is stopped and stays in
+  the ledger as abandoned.
+- **Reported:** the list in "What is reported" above, plus each run's drawdown halt and pauses (from its `RISK
+  LIMIT` log lines), its first and last entry, and results by year.
