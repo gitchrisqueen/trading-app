@@ -140,6 +140,11 @@ describe('fundingFilter in a config', () => {
             strategy: 'tsmom'}, BASE))).toThrow('Config fundingFilter applies to the zones strategy only');
         expect(() => normaliseConfig(Object.assign({fundingFilter: 'on', fundingHistory: FUNDING,
             strategy: 'carry'}, BASE))).toThrow('Config fundingFilter applies to the zones strategy only');
+        // V03's break-and-retest mode takes no reversal entry, so the filter would never act there
+        expect(() => normaliseConfig(Object.assign({fundingFilter: 'on', fundingHistory: FUNDING,
+            zoneTradeMode: 'break_retest'}, BASE))).toThrow("applies to the reversal zone entries");
+        expect(normaliseConfig(Object.assign({fundingFilter: 'on', fundingHistory: FUNDING,
+            zoneTradeMode: 'reversal'}, BASE)).fundingFilter).toBe('on');
     });
 });
 

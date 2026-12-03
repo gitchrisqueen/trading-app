@@ -237,17 +237,54 @@ function getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMill
 }
 
 /**
- * Parse an order label `<uid>|<role>` back into its prices and zone times. Prices stay strings.
+ * The zone pair of a bracket uid (issue #193): its direction and its two zone times,
+ * `<buy|sell>|<target zone seconds>|<entry zone seconds>`. The prices are left out: the stop buffer has an ATR part,
+ * so the stop and target of one zone pair move by a few ticks from one bar to the next. The direction comes from the
+ * stop's side of the entry. Null when the uid is not a bracket uid (an orphan or halt uid).
+ * @param {string} uid - a bracket uid, with or without a repeat marker (`getRepeatUid`)
+ * @returns {string|null}
+ */
+function getZonePairKey(uid) {
+    let parts = String(uid).split('|');
+    if (parts.length < 5 || !/^S:/.test(parts[0]) || !/^E:/.test(parts[1])) {
+        return null;
+    }
+    let stop = parseFloat(parts[0].slice(2));
+    let entry = parseFloat(parts[1].slice(2));
+    if (!isFinite(stop) || !isFinite(entry) || stop === entry) {
+        return null;
+    }
+    return `${stop < entry ? 'buy' : 'sell'}|${parts[3]}|${parts[4]}`;
+}
+
+/**
+ * The uid of a later trade of a zone pair whose uid, prices included, equals a finished bracket's (issue #193):
+ * the uid with a repeat marker `|r<n>`. An order label is never reused, so an exchange update for the finished
+ * bracket can never be read as one for the new trade. The marker is the sixth part of the label; the prices and zone
+ * times keep their places, so `getBracketOrderLabelAsArray` reads it as before.
+ * @param {string} uid
+ * @param {number} n - 2 for the second trade under the same prices, and so on
+ * @returns {string}
+ */
+function getRepeatUid(uid, n) {
+    return `${uid}|r${n}`;
+}
+
+/**
+ * Parse an order label `<uid>|<role>` back into its prices and zone times. Prices stay strings. A uid with a repeat
+ * marker (`getRepeatUid`) gives `repeat` (for example 'r2'); the role is always the last part.
  * @param {string} orderLabel
  * @returns {Object}
  */
 function getBracketOrderLabelAsArray(orderLabel) {
-    let [sp, ep, tp, targetZoneTimeStamp, entryZoneTimeStamp, ordertype] = orderLabel.split('|');
+    let parts = orderLabel.split('|');
+    let [sp, ep, tp, targetZoneTimeStamp, entryZoneTimeStamp] = parts;
+    let ordertype = parts.length > 5 ? parts[parts.length - 1] : undefined;
     sp = sp.slice(2);
     ep = ep.slice(2);
     tp = tp.slice(2);
 
-    return {
+    let label = {
         stopPrice: sp,
         entryPrice: ep,
         targetPrice: tp,
@@ -257,6 +294,10 @@ function getBracketOrderLabelAsArray(orderLabel) {
         entryZoneTimeStamp: entryZoneTimeStamp,
         orderType: ordertype
     };
+    if (parts.length > 6) {
+        label.repeat = parts[5];
+    }
+    return label;
 }
 
 module.exports = {
@@ -269,5 +310,7 @@ module.exports = {
     getBOReward,
     getBORRratio,
     getBOUID,
+    getZonePairKey,
+    getRepeatUid,
     getBracketOrderLabelAsArray
 };

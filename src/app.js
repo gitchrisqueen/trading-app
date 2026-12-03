@@ -93,6 +93,8 @@ function startDeribitLogic(app) {
 
 
 const express = require('express');
+const {rateLimit} = require('express-rate-limit');
+const createRateLimitStore = require('./rate-limit-store');
 const app = express();
 
 const cors = require('cors');
@@ -116,8 +118,12 @@ function handlePromise(res, next, promise) {
     })
 }
 
+// A chart load can fetch many assets. Keep their budget separate from the strategy page.
+const chartPageLimiter = rateLimit({windowMs: 60_000, limit: 120, store: createRateLimitStore()});
+const chartAssetLimiter = rateLimit({windowMs: 60_000, limit: 1200, store: createRateLimitStore()});
+
 // Endpoints
-app.all('/', (req, res) => {
+app.all('/', chartPageLimiter, (req, res) => {
     //res.set('Content-Type', 'text/plain').send('Welcome to the Trading App.');
     // Return the TradingStragegyDoc.md as html
     const readmePath = path.join(__dirname, '../wiki//TradingStrategyDoc.md');
@@ -163,11 +169,11 @@ app.all('/', (req, res) => {
 })
 
 // Wiki Images endpoint to serve all the images in the wiki
-app.use('/images', express.static(path.join(__dirname, '../wiki/images')));
+app.use('/images', chartAssetLimiter, express.static(path.join(__dirname, '../wiki/images')));
 
 // Tradingview Directory
-app.use('/tradingview', express.static(__dirname + '/tradingview'));
-app.use('/src', express.static(__dirname));
+app.use('/tradingview', chartAssetLimiter, express.static(__dirname + '/tradingview'));
+app.use('/src', chartAssetLimiter, express.static(__dirname));
 
 // Start desired Logic and set UDF paths - Use params sent to app.js to determine which logic to start
 if (logicType === 'deribit') {

@@ -88,8 +88,10 @@ describe('the command', () => {
         expect(run([], (m) => out.push(m))).toBe(0);
         const text = out.join('\n');
         expect(text).toMatch(/^trials: N = \d+/);
-        expect(text).toMatch(/family v05-tsmom:/);
-        expect(text).toMatch(/deflated Sharpe ratio: n\/a CANNOT COMPUTE \(no_r_trades/);
+        expect(text).toMatch(/family v05-tsmom:\n  basis: weekly return on equity in BTC/);
+        // Issue #163: the committed benchmark records predate the weekly return series, so they are named, not scored
+        expect(text).toMatch(/family v05-tsmom:[^]*?deflated Sharpe ratio: n\/a CANNOT COMPUTE \(no_weekly_return/);
+        expect(text).toMatch(/family v06-funding-carry:[^]*?deflated Sharpe ratio: n\/a CANNOT COMPUTE \(judged_/);
         expect(text).toMatch(/thresholds: DSR >= 0.95, PBO <= 0.25, SPA p <= 0.05/);
     });
 

@@ -48,6 +48,9 @@ const usable = clampToResearch({ from, to });     // or: keep only the part befo
 3. The guard checks the log, refuses an empty id or an id that was used before, appends one line to `eval/holdout-access.jsonl`, and allows the read.
 4. Commit the new log line in the PR that reports the result. `npm run eval:holdout` must still pass.
 
+The go/no-go command that does steps 2 and 3 for both finalists of the pre-registration, with the loads inside the one
+read allowed by `withGonogoRead`, is described in [eval-gonogo.md](eval-gonogo.md).
+
 Each line records the time, approval id, range, the git commit SHA of the code, the boundary in force, a read count, a `repeat` flag, and `prev`, the SHA-256 of the previous line (64 zeros for the first). Call the guard once per run: a second call with the same id is refused.
 
 ## What burns the holdout
