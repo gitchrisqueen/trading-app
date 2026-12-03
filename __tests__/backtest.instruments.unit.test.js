@@ -370,17 +370,34 @@ describe('several instruments in one run', () => {
             .toThrow(/needs name/);
     });
 
-    test('a legacy config is accepted only for the two inverse perpetuals, settled in their own currency', () => {
+    test('a legacy config is accepted only for BTC-PERPETUAL; every other name needs a full spec', () => {
         const legacy = {name: 'SOL_USDC-PERPETUAL', tickSize: 0.001, contractSize: 0.001};
         expect(() => new SimBroker({instruments: [legacy]}))
             .toThrow(/SOL_USDC-PERPETUAL needs a full spec \(loadInstrumentSpec\)/);
         expect(() => new SimBroker({instruments: [{name: 'DOGE-PERPETUAL', tickSize: 1, contractSize: 1}]}))
             .toThrow(/needs a full spec/);
-        const eth = new SimBroker({instruments: [{name: 'ETH-PERPETUAL', tickSize: 0.05, contractSize: 1}]});
-        expect(eth.getPositionFor('ETH-PERPETUAL')).toMatchObject({settlement_currency: 'ETH', inverse: true});
-        expect(Object.keys(eth.getAccount().accounts)).toEqual(['ETH']);
+        expect(() => new SimBroker({instruments: [{name: 'ETH-PERPETUAL', tickSize: 0.05, contractSize: 1}]}))
+            .toThrow(/needs a full spec/);
+        expect(() => new SimBroker({instruments: [{name: 'ETH-PERPETUAL', tickSize: 0.05, contractSize: 1},
+            {name: 'BTC-PERPETUAL', tickSize: 0.5, contractSize: 10}]})).toThrow(/ETH-PERPETUAL needs a full spec/);
+        expect(() => new SimBroker({instruments: [{name: 'SOL_USDC-PERPETUAL', inverse: false, tickSize: 0.001}]}))
+            .toThrow(/instrument spec SimBroker instruments:/);
         const btc = new SimBroker({instruments: [{name: 'BTC-PERPETUAL', tickSize: 0.5, contractSize: 10}]});
         expect(btc.getPositionFor('BTC-PERPETUAL')).toMatchObject({settlement_currency: 'BTC', inverse: true});
+        const eth = new SimBroker({instruments: [ETH]});
+        expect(eth.getPositionFor('ETH-PERPETUAL')).toMatchObject({settlement_currency: 'ETH', inverse: true});
+        expect(Object.keys(eth.getAccount().accounts)).toEqual(['ETH']);
+    });
+
+    test('ETH-PERPETUAL built from a spec is charged the spec commissions, not the BTC defaults', async () => {
+        const custom = specFromInstrumentJson(Object.assign({}, ETH_JSON, {maker_commission: 0.0002,
+            taker_commission: 0.0005}));
+        const b = new SimBroker({instruments: [custom], deposits: {ETH: 1}});
+        b.process(flat(0, 2000), E);
+        await b.placeOrder(E, 'buy_market', 200, 0, 'e|entry');
+        b.process(flat(1, 2000), E);
+        const fill = b.getLedger().find(l => l.liquidity === 'taker');
+        expect(fill.fee).toBeCloseTo(200 / fill.price * 0.0005, 12);   // the custom 0.05%, not 0.035%
     });
 
     test('makerFee and takerFee read-outs: a spec-only broker has none, a legacy one has the defaults', () => {

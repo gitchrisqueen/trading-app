@@ -245,7 +245,7 @@ contracts, other settlement currencies and per-currency accounts are in "Instrum
 
 Every property of an instrument comes from that instrument's own spec. A full spec with a missing or invalid
 field is refused, and no BTC-PERPETUAL default is applied to it. The one exception is the legacy config
-described below, which is limited to the two inverse perpetuals.
+described below, which is limited to BTC-PERPETUAL.
 
 **Specs.** `src/backtest/instruments.js` reads the `instrument.json` that the data fetcher writes
 (`docs/data.md`) and returns a frozen spec:
@@ -266,7 +266,7 @@ and `contract_size` (finite numbers above 0), the three currencies, and both com
 up to, not including, 1). A file that cannot be read, is not JSON or is not an object is refused with the file
 named. The settlement currency must match the contract type: base currency for inverse, quote currency for
 linear. Dated futures, options and spot are not simulated. A legacy `{name, tickSize, contractSize}` config
-is accepted only for BTC-PERPETUAL and ETH-PERPETUAL (below).
+is accepted only for BTC-PERPETUAL; every other name, ETH-PERPETUAL included, is refused (below).
 
 **One position per instrument, one account per settlement currency.** An inverse contract settles in its
 base currency (ETH-PERPETUAL: ETH). A linear USDC contract settles in USDC. Each currency has its own
@@ -295,7 +295,7 @@ long from 2000 to 2100 earns `200 * (1/2000 - 1/2100) = 0.0047619048` ETH. For S
 150 to 160 earns `100 * 10 = 1000` USDC.
 
 **Sources and what is confirmed.** The tick size, contract size, contract type, settlement currency and
-commissions come from `public/get_instrument`, which was read for four instruments on 2026-12-02 (ETH-PERPETUAL, SOL_USDC-PERPETUAL, BTC_USDC-PERPETUAL and the legacy BTC-PERPETUAL commissions). The
+commissions come from `public/get_instrument`, which was read for four instruments on 2026-12-02 (ETH-PERPETUAL, SOL_USDC-PERPETUAL, BTC_USDC-PERPETUAL and BTC-PERPETUAL, whose commissions are the BTC defaults). The
 ETH-PERPETUAL contract (1 USD, tick 0.05, settled in ETH, `instrument_type` `reversed`) matches the issue.
 Deribit's support pages returned HTTP 403 to the tool used to research this, so the points below that rest on
 those pages were read through a search summary and not from the page text itself.
@@ -368,9 +368,10 @@ These make backtest results differ from live trading. None of them is corrected 
    fine-tick linear contracts are therefore close to frictionless under the defaults, which is optimistic;
    raise `slippageTicks` for them, and do not compare results across instruments at one setting.
 9. **Legacy configs.** `{name, tickSize, contractSize}` (no `inverse`, no `settlementCurrency`) is accepted
-   only for `BTC-PERPETUAL` and `ETH-PERPETUAL`, Deribit's two inverse perpetuals, and means an inverse
-   contract settled in the currency in the name, with the default fees (Deribit's commissions for both, read
-   on 2026-12-02). Any other name is refused and must use `loadInstrumentSpec`. A legacy config that carries
+   only for `BTC-PERPETUAL`, and means an inverse contract settled in BTC, with the default fees (Deribit's
+   BTC-PERPETUAL commissions, read on 2026-12-02). Every other name, `ETH-PERPETUAL` included, is refused and
+   must be built from a full spec with `loadInstrumentSpec`, so it cannot silently take default fees, tick size
+   or contract type. A legacy config that carries
    any spec key (`quoteCurrency`, `makerFee`, ...) is refused. The loader and full specs have no such
    defaults.
 

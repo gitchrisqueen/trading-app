@@ -18,8 +18,8 @@
  * Instruments: pass specs from src/backtest/instruments.js (`loadInstrumentSpec`). Inverse contracts (position
  * in USD) and linear contracts (position in base units) are both supported; each settlement currency has its
  * own account and nothing is netted across currencies. A legacy `{name, tickSize, contractSize}` config is
- * still accepted for BTC-PERPETUAL and ETH-PERPETUAL only: Deribit's inverse perpetuals settle in their own
- * base currency (BTC and ETH). Any other name is refused: use a spec.
+ * still accepted for BTC-PERPETUAL only (an inverse contract settled in BTC, default fees). Every other name,
+ * ETH-PERPETUAL included, is refused: build it from a full spec (`loadInstrumentSpec`).
  */
 
 const iDataConnector = require('../interfaces/iDataConnector');
@@ -35,9 +35,10 @@ const DEFAULT_INSTRUMENT = Object.freeze({
     leverage: 50,       // reported in getPosition().leverage
 });
 
-// A legacy `{name, tickSize, contractSize}` config is an inverse perpetual settled in the currency its name
-// carries. Only Deribit's two inverse perpetuals qualify; every other instrument must use a full spec.
-const LEGACY_NAME = /^(BTC|ETH)-PERPETUAL$/;
+// A legacy `{name, tickSize, contractSize}` config is an inverse perpetual settled in BTC, with the default
+// fees. Only BTC-PERPETUAL qualifies; every other instrument must use a full spec, so it can never silently
+// take the default fees, tick size or contract type.
+const LEGACY_NAME = 'BTC-PERPETUAL';
 const LEGACY_FORBIDDEN_KEYS = ['kind', 'baseCurrency', 'quoteCurrency', 'makerFee', 'takerFee'];
 
 const DEFAULT_MAKER_FEE = 0.00015;
@@ -45,8 +46,8 @@ const DEFAULT_TAKER_FEE = 0.00035;
 
 /**
  * Normalise one entry of `options.instruments`. A legacy config (neither `inverse` nor `settlementCurrency`)
- * is an inverse perpetual settled in its base currency (BTC-PERPETUAL: BTC, ETH-PERPETUAL: ETH), with the
- * default fees or the broker's fee options. Anything else is a full spec and goes
+ * is an inverse BTC-PERPETUAL contract settled in BTC, with the default fees or the broker's fee options.
+ * Anything else is a full spec and goes
  * through the strict validation of instruments.js, so a half-filled spec fails instead of defaulting.
  */
 function normaliseInstrument(cfg) {
@@ -62,14 +63,13 @@ function normaliseInstrument(cfg) {
             !(Number.isFinite(merged.contractSize) && merged.contractSize > 0)) {
             throw new Error('SimBroker: instrument config needs name, tickSize > 0 and contractSize > 0');
         }
-        const legacy = LEGACY_NAME.exec(merged.name);
-        if (!legacy) {
+        if (merged.name !== LEGACY_NAME) {
             throw new Error(`SimBroker: ${merged.name} needs a full spec (loadInstrumentSpec); the legacy ` +
-                '{name, tickSize, contractSize} config is only for BTC-PERPETUAL and ETH-PERPETUAL');
+                '{name, tickSize, contractSize} config is only for BTC-PERPETUAL');
         }
         return Object.freeze(Object.assign(merged, {
-            kind: 'future', inverse: true, baseCurrency: legacy[1], quoteCurrency: 'USD',
-            settlementCurrency: legacy[1], legacy: true
+            kind: 'future', inverse: true, baseCurrency: 'BTC', quoteCurrency: 'USD',
+            settlementCurrency: 'BTC', legacy: true
         }));
     }
     const spec = validateSpec(cfg, 'SimBroker instruments');
@@ -110,8 +110,8 @@ class SimBroker extends iDataConnector {
     /**
      * @param {Object} [options]
      * @param {Array<Object>} [options.instruments]  Specs from `loadInstrumentSpec`, or legacy configs
-     *        `{name, tickSize, contractSize, leverage}` (BTC-PERPETUAL or ETH-PERPETUAL only: inverse, settled in the
-     *        base currency). The first is the default
+     *        `{name, tickSize, contractSize, leverage}` (BTC-PERPETUAL only: inverse, settled in BTC; any other
+     *        name is refused and needs a full spec). The first is the default
      *        instrument. Default: BTC-PERPETUAL, tick 0.5, contract 10 USD.
      * @param {string} [options.fillRule]        'trade_through' (default) | 'penetrate_n' | 'touch'
      * @param {number} [options.penetrateTicks]  N for 'penetrate_n' (default 2)

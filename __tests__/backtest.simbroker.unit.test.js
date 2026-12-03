@@ -9,8 +9,15 @@ jest.mock('deribit-v2-ws-gitchrisqueen');
 const SimBroker = require('../src/backtest/simbroker');
 const iDataConnector = require('../src/interfaces/iDataConnector');
 const TradingLogic = require('../src/tradinglogic');
+const {specFromInstrumentJson} = require('../src/backtest/instruments');
 
 const I = 'BTC-PERPETUAL';
+// ETH-PERPETUAL from a full spec (Deribit public/get_instrument, 2026-12-02); the short form is BTC-only.
+const ETH_SPEC = specFromInstrumentJson({
+    instrument_name: 'ETH-PERPETUAL', kind: 'future', instrument_type: 'reversed', inverse: true,
+    tick_size: 0.05, contract_size: 1, base_currency: 'ETH', quote_currency: 'USD', settlement_currency: 'ETH',
+    maker_commission: 0.00015, taker_commission: 0.00035, creation_timestamp: 1552000000000,
+});
 const T0 = 1700000000000;
 const MIN = 60000;
 
@@ -83,7 +90,7 @@ describe('construction and interface', () => {
     });
 
     test('tick and contract size come from the instrument config', async () => {
-        const b = new SimBroker({instruments: [{name: 'ETH-PERPETUAL', tickSize: 0.05, contractSize: 1}]});
+        const b = new SimBroker({instruments: [ETH_SPEC]});
         await expect(b.placeOrder('ETH-PERPETUAL', 'buy_limit', 3, 2000.05, 'a|entry')).resolves.toBeUndefined();
         await expect(b.placeOrder(I, 'buy_limit', 30, 10000, 'a|entry')).rejects.toThrow(/unknown instrument/);
     });
@@ -619,8 +626,7 @@ describe('ledger and determinism', () => {
     });
 
     test('a second instrument keeps its own position and orders', async () => {
-        const eth = {name: 'ETH-PERPETUAL', tickSize: 0.05, contractSize: 1};
-        const b = new SimBroker({instruments: [SimBroker.DEFAULT_INSTRUMENT, eth]});
+        const b = new SimBroker({instruments: [SimBroker.DEFAULT_INSTRUMENT, ETH_SPEC]});
         await b.setupPositionSubscriptions('ETH-PERPETUAL');
         b.process(quiet(0, 2000), 'ETH-PERPETUAL');
         await b.placeOrder('ETH-PERPETUAL', 'buy_market', 5, 0, 'e|entry');
