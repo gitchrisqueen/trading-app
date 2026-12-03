@@ -53,7 +53,7 @@ module.exports = {
 
     // A list of reporter names that Jest uses when writing coverage reports
     coverageReporters: [
-        //"json",
+        "json",
         "text",
         //"lcov",
         "clover"
@@ -170,6 +170,13 @@ module.exports = {
         "**/src/engine/exits.js": {
             "statements": 99,
             "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
+        // fundingfilter (V04, issue #99): measured 100 / 100 / 100 / 100
+        "**/src/engine/fundingfilter.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },

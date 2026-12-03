@@ -46,6 +46,7 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `risklimits.js` | Risk limits (T24): daily loss, drawdown, open positions and open risk, loss streak, engine health, kill switch, the risk state file; see [risk-limits.md](risk-limits.md) | equity, trade results, handler and close outcomes, the clock, parameters | `null` or why an entry is refused; pause or halt |
 | `livegate.js` | The live-trading gate (T24): test network free, any other host only with both settings | the API host, the environment | allowed or refused, with a message |
 | `slowtrend.js` | Variant V02, off by default: the slow trend (the benchmark's 28, 56 and 84-day direction on closed daily bars) and the gate that keeps a bracket against it out of the queue ([variant-slow-trend.md](variant-slow-trend.md)). Called from `TradingLogic.entryFilter` and `StrategyEngine.entryFilter` | `slowTrendGate`, the bracket's side, the daily bars, the current time | null when off, else `{blocked, slowTrend}` |
+| `fundingfilter.js` | Variant V04, off by default: the 8-hour funding measure, its decile in the trailing year, and the veto that keeps a new long out of the queue when it is in the top decile ([variant-funding-decile.md](variant-funding-decile.md)). Called from `TradingLogic.entryFilter` and `StrategyEngine.entryFilter`; refuses to start with the filter on and no funding rows (none live) | `fundingFilter`, the bracket's side, the funding rows (`fundingRows`), the current time | null when off, else `{blocked, fundingFilter}` |
 
 ## Data that flows between modules
 
@@ -137,6 +138,7 @@ split, while `__tests__/engine.strategyengine.unit.test.js` only checks that Str
 | T25 (landed) | `market.js`, `params.js` (`instrument`, `timeframePreset`, `marketSetup`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets; the old map and the Daily / 180 / 60 set stay as `marketSetup: 'legacy'` |
 | V03 (landed) | `zonebreak.js`, `tradinglogic.js` (`determineBreakTrades`, `expireBreakRetests`), `strategyengine.js` (`decideBreakTrades`), `trademanager.js` (the retest window) | Break-and-retest trades on the same zones, `zoneTradeMode: 'break_retest'`; absent or `reversal` is the engine before it. Rolled back by reverting its PR |
 | V02 (landed) | `slowtrend.js`, the `entryFilter` of `tradinglogic.js` and `strategyengine.js` | The slow-trend gate, `slowTrendGate: 'on'`; absent or `off` is the engine before it. Rolled back by reverting its PR |
+| V04 (landed) | `fundingfilter.js`, the `entryFilter` of `tradinglogic.js` and `strategyengine.js`, `fundingRows` through `runner.js` | The funding-decile filter, `fundingFilter: 'on'`; absent or `off` is the engine before it. Rolled back by reverting its PR |
 
 Each task changes the defaults it owns in `params.js`. A changed default is a behaviour change and follows
 [testing.md](testing.md): the matching known-defect and spec tests move in the same PR.
