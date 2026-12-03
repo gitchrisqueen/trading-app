@@ -1,0 +1,167 @@
+# Running a backtest
+
+A backtest replays stored 1-minute candles through the real trading engine (`src/tradinglogic.js`), not a
+copy of it. Two pieces make that work:
+
+- `src/backtest/historicalconnector.js` (`HistoricalDataConnector`) looks like the exchange to the engine. It
+  implements every method of the connector interface (`docs/connector-interface.md`). Market data comes from the
+  bar store and the aggregator (`docs/backtest-data.md`); orders, positions and the account go to the simulated
+  broker (`docs/backtest-simbroker.md`). It owns the simulated clock the engine is built with.
+- `src/backtest/runner.js` (`runBacktest`) moves time forward one 1-minute bar at a time.
+
+Backtest only: nothing here talks to an exchange or places a real order. The trading rules are unchanged.
+
+## Run one
+
+1. Fetch 1-minute candles outside the holdout (`docs/data.md`, `docs/eval-holdout.md`). The data must start
+   early enough for the warm-up (below). For a two-week daily-preset run from 2025-09-01:
+
+   ```bash
+   npm run fetch:deribit -- --resolution 1 --from 2025-05-01 --to 2025-09-15 --out data/deribit/BTC-PERPETUAL/1
+   ```
+
+2. Write a config file:
+
+   ```json
+   {
+     "instrument": "BTC-PERPETUAL",
+     "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+     "from": "2025-09-01",
+     "to": "2025-09-15",
+     "timeframes": "daily",
+     "broker": {"fillRule": "trade_through", "slippageTicks": 2, "makerFee": 0.00015, "takerFee": 0.00035},
+     "startingEquityBTC": 1
+   }
+   ```
+
+   | Key | Default | Meaning |
+   |---|---|---|
+   | `instrument` | `BTC-PERPETUAL` | Must be listed in the venue config |
+   | `venue` | `deribit` | Venue settings: instrument specs and bar offsets (`HistoricalDataConnector.VENUES`) |
+   | `data.manifest` | required | The bar store manifest (`docs/backtest-data.md`) |
+   | `from`, `to` | required | Replay range, `[from, to)`. A date (`2025-09-01`, UTC), a date-time with `Z` or an offset on a whole minute, or epoch ms |
+   | `timeframes` | `daily` | `daily` (HTF `1D`, ITF 60, LTF 15), `hourly` (60 / 15 / 5), or `{"HTF", "ITF", "LTF"}` with HTF > ITF > LTF |
+   | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
+   | `startingEquityBTC` | 1 | Starting deposit |
+
+   Unknown keys are refused, so a typo cannot silently fall back to a default.
+
+3. Run it:
+
+   ```bash
+   npm run backtest -- --config my-config.json            # writes runs/<UTC time>-<config hash>/
+   npm run backtest -- --config my-config.json --run-id try-1 --out runs --quiet
+   ```
+
+## Output (`runs/<run id>/`, git-ignored)
+
+| File | Contents |
+|---|---|
+| `ledger.json` | The broker ledger: every deposit, fill, fee and funding payment, oldest first (`docs/backtest-simbroker.md`, "Account") |
+| `requests.json` | Every order call the engine made (`placeOrder`, `cancelByLabel`, `editStopOrder`, `closeOpenPosition`) with its arguments and the simulated time. The engine exposes no separate decision list, so this is the decision record |
+| `manifest.json` | The normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit (and whether tracked files were modified), the ledger's sha256, a summary (bars replayed, order requests, fills, account) and timings |
+
+The config hash and the ledger hash are the sha256 of their JSON text. **The same config and the same data give
+the same ledger hash**: the connector, the aggregator, the broker and the engine read no wall clock for any
+decision and use no randomness. Two runs of one config are compared in
+`__tests__/backtest.run-command.unit.test.js`. The timings and `created_at` are wall-clock values and are not part
+of any hash.
+
+## Event order
+
+The engine is built with `new TradingLogic(connector, false, {clock: connector.clock})`, its timeframe roles are
+set, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered
+and the engine drained. Then, for each 1-minute bar t in `[from, to)`:
+
+| Step | What happens | Clock | Price the engine reads |
+|---|---|---|---|
+| gap | If bars are missing before t, higher bars that closed during the gap fire (highest timeframe first), then `drain()` | start of t | close before the gap |
+| (a) | The broker processes bar t: orders that were resting before t can fill | start of t | close of t-1 |
+| (b) | Order updates, fills included, are delivered to the engine; `await engine.drain()` | start of t | close of t-1 |
+| (c) | The price becomes bar t's close; the clock moves to the end of bar t | end of t | close of t |
+| (d) | Bar callbacks fire for every timeframe whose bar closed at the end of t, highest timeframe first; `await engine.drain()` | end of t | close of t |
+| (e) | Updates for orders the engine placed in (d) (their `open` acknowledgement) are delivered; `await engine.drain()` | end of t | close of t |
+
+An order placed during bar t is eligible from bar t+1. The broker enforces it; a test at this level places a
+marketable limit in a bar callback and checks that it fills on the next bar. The one exception is the broker's
+same-bar check of protective legs placed for an entry that filled on t (`docs/backtest-simbroker.md`, "Same-bar
+entry and stop"): those legs are placed in (b), and the broker checks them against bar t, which is pessimistic.
+
+Bar callbacks receive the closed bar in the live subscription shape `{tick, open, high, low, close, volume}`. The
+live Deribit channel also sends updates of the forming bar; the replay sends only closed bars, so the engine's
+"update the forming bar" path never runs in a backtest. On every LTF bar the engine places queued orders and
+polls open orders, as it does live.
+
+## Lookahead guarantees and how they are tested
+
+| Guarantee | Enforced by | Test (`__tests__/backtest.runner.unit.test.js` unless noted) |
+|---|---|---|
+| `getBars` returns only bars closed at the simulated time | the aggregator reads with `now` = the clock | "getBars returns only bars closed at the simulated time" |
+| A request past the simulated time fails, and the run stops | the aggregator's `LookaheadError`, re-thrown and kept in `connector.fatalError`; the runner stops on it after every drain, even when the engine catches it | "a read past the simulated time ...", "the run stops on a lookahead error even when the engine catches it" |
+| The price is never a later close | the connector's own price, moved only in step (c); position P&L and account total use it, not the broker's mark | "price and account read-outs never use a later close" |
+| No bar or price after the simulated time reaches the engine in a whole run | every bar and price handed to the engine is recorded (`trace: true`) and checked | "no bar or price from after the simulated time ever reaches the engine" |
+| Future data cannot change the past | the scenario is run twice, the second time with 40 wild extra bars appended (a crash through the stop, then a spike); the ledger, the order requests and the trace of the shorter run are an exact prefix of the longer run's | "appending future bars changes nothing up to the end of the shorter data" |
+| Event order within a bar | the runner | "event order within a bar", "at a timeframe boundary every closed timeframe fires, highest first", "a gap fires the bars that closed during it" |
+| Next-bar order eligibility | the broker | "an order placed during bar t fills on bar t+1 at the earliest" |
+| Determinism | no wall clock, no randomness | "two runs on the same data give the same ledger hash"; `backtest.run-command.unit.test.js` "the same config and data give the same ledger hash" |
+
+The end-to-end test runs the real `TradingLogic` on a hand-built scenario
+(`__tests__/fixtures/backtest-scenario.js`, HTF 15 / ITF 5 / LTF 1 minutes): a demand zone with bodies 100 to 101
+leads to a queued buy (entry 101, stop 100, target 107), the entry fills, the engine places the reduce-only stop
+and target, the target fills, and the ledger is asserted to the last BTC.
+
+## Holdout
+
+Every data load goes through the holdout guard (`docs/eval-holdout.md`) with purpose `research` before any file
+is opened: the whole loaded range, warm-up included, must end at or before the holdout start. A config that
+reaches into the holdout fails with the guard's `HoldoutError` (`HOLDOUT_LOCKED`). A store passed in memory is
+checked the same way. `HistoricalDataConnector` passes a go/no-go purpose and approval id through to the guard
+only when it loads from disk; no command here does that.
+
+## Warm-up
+
+`init()` loads each timeframe's history ending at the replay start. The windows come from
+`TradingLogic.getAPIBars`:
+
+| Role | Window | Daily preset (`1D` / 60 / 15) | Hourly preset (60 / 15 / 5) |
+|---|---|---|---|
+| HTF | 3 x 31 = 93 days | 93 daily bars | 2,232 hourly bars |
+| ITF | 31 days | 744 hourly bars | 2,976 15-minute bars |
+| LTF | 3 days | 288 15-minute bars | 864 5-minute bars |
+
+So the 1-minute data must start 93 days before `from`, moved back to the start of that HTF bar (for the daily
+preset, the 08:00 UTC boundary before it). The command computes this (`warmupStart` in `src/backtest/runner.js`),
+loads from there, and refuses to run with a `WarmupError` when the data starts later. The connector also refuses
+any `getBars` call that starts before the first stored bar, so a change in the engine's windows fails loudly
+rather than giving the engine a short history. `ENGINE_WARMUP_DAYS` in `runner.js` copies the engine's windows;
+a test checks it against the windows the engine actually requests.
+
+Bars before `from` only build the history. They are never replayed, and no order can fill on them.
+
+Daily bars use Deribit's boundary: a day opens at 08:00 UTC. The offset is set in the venue config
+(`VENUES.deribit.barOffsetsMinutes`, `{1440: 480}`), so the replay's daily bar covers the same 24 hours as the
+daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, as on Deribit.
+
+## Known limits
+
+- **Funding is not modelled by default.** The command accepts a constant `fundingRate8h`, not the historical
+  series, so a run reports `funding_modelled: false` in its account summary. Deribit funding is usually positive,
+  so a run without it flatters long positions (`docs/backtest-simbroker.md`).
+- **Fill timing at the bar open.** Fills in (a) are delivered while the engine's price is still the previous close.
+  Live, the engine sees the fill a few milliseconds after it happens, at about the fill price.
+- **No forming-bar updates.** Live, bar callbacks fire on every update of the forming bar; the replay fires once per
+  closed bar. Assessments and trades are made on new bars only, so this changes when queued orders are placed and
+  open orders polled: at most once per LTF bar here, more often live.
+- **Market closes wait for the next bar.** `closeOpenPosition` sends a reduce-only market order that fills at the
+  next bar's open (SimBroker's rule). Live it fills within milliseconds. Until it fills, the engine still reads the
+  position as open, and while a position is unprotected it asks to close again on every order update, including the
+  close's own acknowledgement. The connector therefore accepts a repeat close before the next bar without sending
+  a new order (`requests.json` records it with `"already pending"`). Without this, one bar loops until the broker's
+  delivery limit stops the run, as the first real-data smoke run did.
+- **One instrument.** The engine sends orders to the most liquid instrument; the connector lists only the replayed
+  one, so orders go to it. Every SimBroker bias applies (`docs/backtest-simbroker.md`, "Known biases").
+- **The engine's own decisions** (zones, curve, trend, odds enhancers) are not written out. Only the order calls
+  are (`requests.json`). The trade log and metrics are later tasks.
+- **Speed.** Measured once by hand on 2026-12-03, not reproduced by CI: see the pull request that added this file
+  for the numbers. The engine's per-bar work grows with the bar maps it holds (`docs/testing.md`, last row of the
+  spec-rules table), so a multi-year run is slow.

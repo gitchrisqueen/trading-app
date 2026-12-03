@@ -1,0 +1,165 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/*
+ * Tests for the backtest command (scripts/backtest/run.js), issue #57. The data is the synthetic
+ * scenario written to a temporary folder in the bar store's CSV and manifest format. No network.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+
+const {main, parseArgs, normaliseConfig, runFromConfig, parseTime} = require('../scripts/backtest/run');
+const {CSV_HEADER} = require('../src/backtest/barstore');
+const {scenario, warmupSentinel, TIMEFRAMES} = require('./fixtures/backtest-scenario');
+
+const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
+
+let dir;
+let manifestPath;
+let s;
+
+beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'backtest-run-'));
+    s = scenario();
+    const bars = [warmupSentinel(s.replayFrom)].concat(s.bars);
+    const csv = [CSV_HEADER].concat(bars.map(b => [b.time, b.open, b.high, b.low, b.close, b.volume].join(',')))
+        .join('\n') + '\n';
+    fs.writeFileSync(path.join(dir, 'scenario.csv'), csv);
+    manifestPath = path.join(dir, 'manifest.json');
+    fs.writeFileSync(manifestPath, JSON.stringify({
+        resolution: '1',
+        files: {'scenario.csv': {rows: bars.length, sha256: sha256(csv), from_ms: bars[0].time,
+            to_ms: bars[bars.length - 1].time}},
+    }));
+});
+
+afterAll(() => {
+    fs.rmSync(dir, {recursive: true, force: true});
+});
+
+function config(extra = {}) {
+    return Object.assign({
+        instrument: 'BTC-PERPETUAL',
+        data: {manifest: manifestPath},
+        from: new Date(s.replayFrom).toISOString(),
+        to: new Date(s.end).toISOString(),
+        timeframes: TIMEFRAMES,
+        broker: {fillRule: 'trade_through', slippageTicks: 2},
+        startingEquityBTC: 1,
+    }, extra);
+}
+
+describe('config', () => {
+    test('defaults: Deribit, BTC-PERPETUAL, the Daily / 60 / 15 preset, 1 BTC', () => {
+        const c = normaliseConfig({data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'});
+        expect(c).toEqual({
+            instrument: 'BTC-PERPETUAL', venue: 'deribit', data: {manifest: 'm.json'},
+            from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
+            timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
+        });
+    });
+
+    test.each([
+        [{from: '2024-01-01', to: '2024-02-01'}, /data.manifest/],
+        [{data: {manifest: 'm'}, from: '2024-02-01', to: '2024-01-01'}, /before/],
+        [{data: {manifest: 'm'}, from: '2024-01-01T10:00:00', to: '2024-02-01'}, /time zone/],
+        [{data: {manifest: 'm'}, from: '2024-01-01T10:00:30Z', to: '2024-02-01'}, /whole minute/],
+        [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', venue: 'binance'}, /venue/],
+        [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', broker: {foo: 1}}, /broker setting/],
+        [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', startingEquityBTC: 0}, /above 0/],
+        [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', extra: 1}, /Unknown config key/],
+        [null, /JSON object/],
+    ])('refuses %j', (raw, message) => {
+        expect(() => normaliseConfig(raw)).toThrow(message);
+    });
+
+    test('times accept epoch ms', () => {
+        expect(parseTime(Date.UTC(2024, 0, 1), 'from')).toBe(Date.UTC(2024, 0, 1));
+    });
+
+    test('arguments', () => {
+        expect(parseArgs(['--config', 'c.json', '--out', 'o', '--run-id', 'r', '--quiet']))
+            .toEqual({config: 'c.json', out: 'o', runId: 'r', quiet: true});
+        expect(() => parseArgs(['--bogus'])).toThrow(/Unknown argument/);
+    });
+});
+
+describe('a run', () => {
+    test('writes the ledger, the order requests and a manifest with every hash', async () => {
+        const out = path.join(dir, 'runs');
+        const cfg = normaliseConfig(config());
+        const {dir: runDir, manifest} = await runFromConfig(cfg, {out, runId: 'a'});
+        expect(runDir).toBe(path.join(out, 'a'));
+        const ledgerText = fs.readFileSync(path.join(runDir, 'ledger.json'), 'utf8');
+        const ledger = JSON.parse(ledgerText);
+        expect(manifest.ledger_sha256).toBe(sha256(JSON.stringify(ledger)));
+        expect(manifest.config).toEqual(cfg);
+        expect(manifest.config_sha256).toBe(sha256(JSON.stringify(cfg)));
+        expect(manifest.data.manifest_sha256).toBe(sha256(fs.readFileSync(manifestPath)));
+        expect(Object.keys(manifest.data.files)).toEqual(['scenario.csv']);
+        expect(manifest.git).toHaveProperty('commit');
+        expect(manifest.summary.bars_replayed).toBe(5);
+        expect(manifest.summary.fills).toBe(2);
+        // The buy bracket's entry and two legs, then the queued sell bracket's entry after the exit
+        expect(manifest.summary.order_requests).toBe(4);
+        const onDisk = JSON.parse(fs.readFileSync(path.join(runDir, 'manifest.json'), 'utf8'));
+        expect(onDisk.ledger_sha256).toBe(manifest.ledger_sha256);
+        const requests = JSON.parse(fs.readFileSync(path.join(runDir, 'requests.json'), 'utf8'));
+        expect(requests[0].method).toBe('placeOrder');
+    });
+
+    test('the same config and data give the same ledger hash', async () => {
+        const out = path.join(dir, 'runs');
+        const cfg = normaliseConfig(config());
+        const a = await runFromConfig(cfg, {out, runId: 'det-1'});
+        const b = await runFromConfig(cfg, {out, runId: 'det-2'});
+        expect(b.manifest.ledger_sha256).toBe(a.manifest.ledger_sha256);
+        expect(fs.readFileSync(path.join(b.dir, 'ledger.json'), 'utf8'))
+            .toBe(fs.readFileSync(path.join(a.dir, 'ledger.json'), 'utf8'));
+    });
+
+    test('a different cost setting changes the ledger hash', async () => {
+        const out = path.join(dir, 'runs');
+        const a = await runFromConfig(normaliseConfig(config()), {out, runId: 'cost-1'});
+        const b = await runFromConfig(normaliseConfig(config({broker: {makerFee: 0}})), {out, runId: 'cost-2'});
+        expect(b.manifest.ledger_sha256).not.toBe(a.manifest.ledger_sha256);
+    });
+
+    test('a range that reaches into the holdout is refused with the guard error', async () => {
+        const cfg = normaliseConfig(config({from: '2025-11-30', to: '2025-12-02'}));
+        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs')}))
+            .rejects.toMatchObject({name: 'HoldoutError', code: 'HOLDOUT_LOCKED'});
+    });
+
+    test('data that does not reach back far enough for the warm-up is refused', async () => {
+        // One day earlier: the warm-up window then starts a day before the stored data
+        const cfg = normaliseConfig(config({from: new Date(s.replayFrom - 24 * 3600000).toISOString()}));
+        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs')}))
+            .rejects.toMatchObject({name: 'WarmupError'});
+    });
+
+    test('a run id with a path separator is refused', async () => {
+        const cfg = normaliseConfig(config());
+        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: '../x'})).rejects.toThrow(/Run id/);
+    });
+
+    test('main reads the config file and writes the run', async () => {
+        const cfgPath = path.join(dir, 'config.json');
+        fs.writeFileSync(cfgPath, JSON.stringify(config()));
+        const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            const out = path.join(dir, 'runs-main');
+            await expect(main(['--config', cfgPath, '--out', out, '--run-id', 'm', '--quiet'])).resolves.toBe(0);
+            expect(fs.existsSync(path.join(out, 'm', 'manifest.json'))).toBe(true);
+            expect(log.mock.calls[0][0]).toMatch(/Wrote .*5 bars, 2 fills, ledger sha256 [0-9a-f]{64}/);
+            await expect(main(['--help'])).resolves.toBe(0);
+            await expect(main([])).rejects.toThrow(/Usage/);
+        } finally {
+            log.mockRestore();
+        }
+    });
+});
