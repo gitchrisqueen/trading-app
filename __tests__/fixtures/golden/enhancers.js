@@ -92,10 +92,11 @@ const demand = [
     profitCase('enhancer.profit.poor', 99, 0)
 ];
 
-// Supply (sell) side: images 31, 24 and 17 say "mirrored". Each fixture above is mirrored about 200 (price p becomes
-// 200 - p, highs become lows) and keeps its expected score and its base rows. The profit-zone fixtures become a sell
-// from the supply (rows 5-6, proximal 108, distal 112) to the demand at 200 - S: reward 108 - (200 - S) = S - 92, the
-// same as the buy, and risk 112 - 108 = 4.
+// Supply (sell) side. The rulebook says "mirrored" for the profit zone (image17) and freshness (image29); the
+// strength (image24) and time (image31) mirrors are inferred, because their scoring has no side. Each fixture
+// above is mirrored about 200 (price p becomes 200 - p, highs become lows) and keeps its expected score and its
+// base rows. The profit-zone fixtures become a sell from the supply (rows 5-6, proximal 108, distal 112)
+// to the demand at 200 - S: reward 108 - (200 - S) = S - 92, the same as the buy, and risk 112 - 108 = 4.
 const supply = demand.map((fx) => Object.assign({}, fx, {
     rule: fx.rule + '.supply',
     name: 'supply: ' + fx.name,

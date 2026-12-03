@@ -86,7 +86,7 @@ Measured on 2026-12-03 from `npm run eval:code` on the branch that added the eva
 | Unexpected pass or fail | 0 |
 | Decision-matrix cells covered | 18 of 18 (16 of 18 pass today; the two that fail, High / Supply / Uptrend and Low / Demand / Downtrend, use the ITF zone in the engine instead of the LTF zone) |
 
-Expected failures by the plan task that fixes them: T18 sizing and raw reward-to-risk (9), T19 zone shape, lines, the stop and the 3R filter that depend on the wick distal line (22), T20 freshness (6: demand and supply), T21 odds enhancers and minimum score (14), T22 curve, trend and matrix (15), T23 exit plans, trail, entry modes and missed entries (15). The odds-enhancer and freshness fixtures exist for both the demand (buy) and the supply (sell) side; the supply fixtures are the demand fixtures mirrored about 200, as images 17, 24, 29 and 31 say "mirrored".
+Expected failures by the plan task that fixes them: T18 sizing and raw reward-to-risk (9), T19 zone shape, lines, the stop and the 3R filter that depend on the wick distal line (22), T20 freshness (6: demand and supply), T21 odds enhancers and minimum score (14), T22 curve, trend and matrix (15), T23 exit plans, trail, entry modes and missed entries (15). The odds-enhancer and freshness fixtures exist for both the demand (buy) and the supply (sell) side; the supply fixtures are the demand fixtures mirrored about 200, as the rulebook says for freshness (image29) and the profit zone (image17). Strength (image24) and time (image31) are mirrored by inference: their scoring does not depend on the side of the trade.
 
 ## Not covered
 

@@ -237,6 +237,7 @@ module.exports = [
     },
     {
         rule: 'trade.entry.confirmation.supply', name: 'confirmation: market sell on the close back below proximal',
+        // base rows 5-6 are the mirrored demand: here they are the supply zone (DEMAND_BASE is a row range)
         kind: 'confirmation', base: DEMAND_BASE, params: {entry_mode: 'confirmation'},
         bars: {LTF: mirror(supplyDemand(108).concat([[96, 96.5, 90, 93]]), 200)}, price: 107,
         // Mirror of the demand case about 200: the supply zone (rows 5-6) has proximal 108 and distal 112. The last bar

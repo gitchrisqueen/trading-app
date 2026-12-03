@@ -77,6 +77,7 @@ function report(s, out = console.log) {
   out(`  registry checks failed      ${s.failedChecks.length}`);
   out(`  suite did not load          ${s.suiteErrors.length}`);
   if (s.suiteErrors.length) {
+    out('(Every rule then shows as not run. Read the suite error first.)');
     out('');
     out('The golden suite did not load. Run `npx jest eval --coverage=false` for the full error:');
     s.suiteErrors.forEach((message) => out(message));
