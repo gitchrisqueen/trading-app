@@ -211,7 +211,9 @@ cancel, a size one contract short) must each make the comparison fail.
 `syntheticReplay` (seed, days), and optionally `prepare(replay)` to seed the exchange before the first bar. The
 per-scenario tests run for it without more code. A scenario that places no orders fails the test `the run places orders and reaches fills`, so pick a seed
 that trades: `PARITY_DEBUG=1 npx jest __tests__/backtest.order-parity.unit.test.js --coverage=false -t 'reaches fills'`
-prints the counts of each action kind and the number of fills per scenario. When a new difference between the paths shows up, normalise it in `normalizeSim` or `normalizeWire` and add
+prints the counts of each action kind and the number of fills per scenario. A scenario may list candidate `seeds` and a
+`wants` check instead of one seed (the confirmation scenario does, because market entries are rare); the first seed
+whose simulated run satisfies `wants` is used. When a new difference between the paths shows up, normalise it in `normalizeSim` or `normalizeWire` and add
 a row to the table above with the reason it cannot change a trading result, or pin it as a `KNOWN DEFECT` with an issue.
 
 ## Reading the engine's log

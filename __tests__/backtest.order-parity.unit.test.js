@@ -35,7 +35,12 @@ const SCENARIOS = Object.freeze([
         params: {exitPlan: 'zone_target', trailMode: 'technical'}},
     {name: 'legacy exit rules (backtest-only rule set)', replay: {},
         params: {exitRules: 'legacy', freshnessRules: 'legacy'}},
-    {name: 'confirmation entries (market orders)', replay: {seed: 3},
+    // Market entries are rare on the synthetic bars, and a rule change moves which seed trades. `seeds` lists
+    // candidates, the first that makes `wants` true is used, so a rule change does not need an edit here while
+    // some candidate still trades. Seed 15 was the first to place a market order on master f4dbc78.
+    {name: 'confirmation entries (market orders)', replay: {},
+        seeds: [15, 3, ...Array.from({length: 40}, (_, i) => i + 1)],
+        wants: (actions) => actions.some((a) => a.action === 'place' && a.type === 'market'),
         params: {entryMode: 'confirmation', trailMode: 'technical'}},
     {name: 'a position the engine did not open (market close)', replay: {}, params: {},
         // A market buy placed before the first bar fills at its open: a position with no bracket behind it
@@ -50,11 +55,20 @@ const cache = new Map();
 function runBoth(scenario) {
     if (!cache.has(scenario.name)) {
         cache.set(scenario.name, (async () => {
-            const spec = {replay: syntheticReplay(scenario.replay), params: scenario.params,
-                prepare: scenario.prepare};
             const keep = (r) => ({actions: r.actions, ledger: r.result.ledger, ledgerHash: r.result.ledgerHash,
                 barsReplayed: r.result.barsReplayed});
-            const simulated = keep(await runSimulated(spec));
+            const specFor = (replay) => ({replay: syntheticReplay(replay), params: scenario.params,
+                prepare: scenario.prepare});
+            let spec = specFor(scenario.replay);
+            let simulatedRun = null;
+            for (const seed of scenario.seeds || []) {
+                spec = specFor(Object.assign({}, scenario.replay, {seed: seed}));
+                simulatedRun = await runSimulated(spec);
+                if (scenario.wants(simulatedRun.actions)) {
+                    break;
+                }
+            }
+            const simulated = keep(simulatedRun || await runSimulated(spec));
             const liveRun = await runLive(spec);
             return {simulated, live: Object.assign(keep(liveRun), {wire: liveRun.wire}), spec};
         })());
