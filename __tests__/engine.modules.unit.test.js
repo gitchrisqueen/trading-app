@@ -24,9 +24,9 @@ const ChartHelper = require('../src/charthelper');
 const f = require('./fixtures/candles');
 
 describe('params', () => {
-    test('the defaults are the values the engine used before the split', () => {
+    test('the defaults are the values the engine used before the split, except the ones a rule task changed', () => {
         expect(DEFAULT_PARAMS).toMatchObject({
-            minRewardRiskRatio: 3, minOddsEnhancerScore: 7, tickValue: 10, minTickSize: 0.5,
+            minRewardRiskRatio: 3, minOddsEnhancerScore: 8, tickValue: 10, minTickSize: 0.5,
             contractMultiple: 10, minRiskMultiplier: 1, minLeverage: 0, legacyMaxLeverage: 100,
             sizingMode: 'spec', riskPct: 0.01, includeCostsInRisk: true, exitSlippageTicks: 2, maxLeverage: 3,
             maxAccountRiskPercent: 0.02, leverageCapFraction: 0.75, maxOddsEnhancerScore: 10,
@@ -34,7 +34,10 @@ describe('params', () => {
             baseMinSize: 2, excitingBodyFraction: 0.5, bracketReleaseGraceMs: 15000, finishedUidsLimit: 200,
             maxAPIBarInterval: 5000, maxEventQueueLength: 100, maxEventDurationMs: 60000,
             queuedEntryReadyFraction: 1 / 3, missedEntryCancelFraction: 2 / 3, trailStepR: 1,
-            marketSetup: 'spec', instrument: 'BTC-PERPETUAL', timeframePreset: 'daily', weeklyLtfMinutes: 240
+            marketSetup: 'spec', instrument: 'BTC-PERPETUAL', timeframePreset: 'daily', weeklyLtfMinutes: 240,
+            // T21: the scoring switch and its defaults. The old minimum of 7 is kept for the legacy scoring only
+            scoringRules: 'spec', scoreMode: 'threshold', strengthBestAtr: 1.5, strengthGoodAtr: 1.0,
+            seidenLimitMinScore: 9, seidenConfirmMinScore: 8, legacyMinOddsEnhancerScore: 7
         });
         // T25: the Daily set is Daily / 60 / 15 (the old 1D / 180 / 60 is marketSetup 'legacy')
         expect(resolveTimeframes(DEFAULT_PARAMS)).toEqual({HTF: '1D', ITF: 60, LTF: 15});
@@ -188,8 +191,10 @@ describe('odds enhancers, trade plan and sizing', () => {
     test('scores at each threshold', () => {
         expect([0, 1, 2, 3].map((n) => oddsEnhancers.scoreFreshness(n))).toEqual([3, 3, 1.5, 0]);
         expect([3, 4, 6, 7].map((n) => oddsEnhancers.scoreTime(n))).toEqual([2, 1, 1, 0]);
-        expect([[3, 1], [2, 1], [1, 1]].map(([r, k]) => oddsEnhancers.scoreProfitZone(r, k))).toEqual([3, 1.5, 0]);
-        expect(oddsEnhancers.scoreStrength(false)).toBe(0);
+        // The legacy profit zone and strength (T21 keeps them as legacy* functions)
+        expect([[3, 1], [2, 1], [1, 1]].map(([r, k]) => oddsEnhancers.legacyScoreProfitZone(r, k)))
+            .toEqual([3, 1.5, 0]);
+        expect(oddsEnhancers.legacyScoreStrength(false)).toBe(0);
         expect(oddsEnhancers.getTotalScore({a: 1, b: 2.5})).toBe(3.5);
     });
 
