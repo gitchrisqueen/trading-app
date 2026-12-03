@@ -576,7 +576,7 @@ async function runGoNoGo(options) {
                         log(SPENT_MESSAGE);
                         deps.exit(2);
                     };
-                    const signals = ['SIGTERM', 'SIGINT'];
+                    const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'];
                     signals.forEach(sig => deps.process.on(sig, onSignal));
                     try {
                         for (const f of ready) {

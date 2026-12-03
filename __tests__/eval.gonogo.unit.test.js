@@ -303,7 +303,7 @@ describe('one read for both finalists', () => {
         expect(lines.join('\n')).toContain('"kind": "go-no-go-holdout"');
     });
 
-    test('a TERM or INT after the read is spent saves the result and exits 2; the handlers are removed', async () => {
+    test('a TERM, INT or HUP after the read is spent saves the result and exits 2; the handlers are removed', async () => {
         const {EventEmitter} = require('events');
         const proc = new EventEmitter();
         const exit = jest.fn();
@@ -312,11 +312,14 @@ describe('one read for both finalists', () => {
             const saved = JSON.parse(fs.readFileSync(path.join(opts.out, 'gng-holdout-a1-result.json'), 'utf8'));
             expect(saved.status).toBe('interrupted by SIGTERM');
             expect(saved.guard.seq).toBe(1);
+            proc.emit('SIGHUP', 'SIGHUP');
+            expect(JSON.parse(fs.readFileSync(path.join(opts.out, 'gng-holdout-a1-result.json'), 'utf8')).status)
+                .toBe('interrupted by SIGHUP');
             return run.replay(config, hash, id, ...rest);
         }});
         await gonogo.runGoNoGo(opts);
         expect(exit).toHaveBeenCalledWith(2);
-        expect(proc.listenerCount('SIGTERM') + proc.listenerCount('SIGINT')).toBe(0);
+        expect(['SIGTERM', 'SIGINT', 'SIGHUP'].map(sig => proc.listenerCount(sig))).toEqual([0, 0, 0]);
     });
 
     test('exit codes: 1 for a refusal before the read, 2 for a failure after it', async () => {
