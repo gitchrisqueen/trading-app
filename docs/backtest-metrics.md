@@ -47,8 +47,8 @@ the smallest edge the sample can tell from zero is stated as such. These are in 
 
 A trade is one round trip of the position, flat to flat, found from the ledger's own `position` column. It is tied to
 its bracket through the label of its first entry fill (`<uid>|entry`, `docs/architecture.md`) and the matching
-`placeOrder` in `requests.json`. The same uid can be placed more than once in a run (a finished bracket can be queued
-again, issue #121); each fill is matched to the placement it came after.
+`placeOrder` in `requests.json`. The same uid can be placed more than once in a run (for example when an unfilled
+entry is cancelled and the same zone is queued again); each fill is matched to the placement it came after.
 
 - A scale-in (a second entry fill before the position is flat) is part of the same trade. The entry price is the
   average (harmonic for an inverse contract, as the broker does; arithmetic for a linear one).
@@ -67,7 +67,7 @@ The engine reports each bracket as it adds it to its queue (`options.onDecision`
 loop into `decisions.json`): the zone type (`demand` or `supply`), the timeframe role and value, the odds-enhancer
 breakdown and score, the curve and trend keys, and the reward-to-risk the engine computed. The callback only reads. The
 queue, the orders and every decision after it are the same with or without it (a test compares the ledger hash and the
-order record of a run both ways). The same uid can be reported again after its bracket was placed and left the queue;
+order record of a run both ways). The same uid can be reported again once its bracket has left the queue (placed, or dropped);
 the trade log uses the latest report at or before the entry order. A run made before this record existed has no
 `decisions.json`: the columns are empty and the report says so.
 
