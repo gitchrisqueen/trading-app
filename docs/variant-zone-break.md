@@ -1,0 +1,181 @@
+# Zone-break continuation (variant V03, `zoneTradeMode`)
+
+The written strategy bets that price turns at a fresh supply or demand zone. The [plan](plans/strategy-alignment-plan.md)
+(section 8, V03) lists the opposite bet on the same zones as "a strong diagnostic": when a zone breaks, trade the
+continuation on the retest of the broken line. Run both on the same zones, same data and same exits, and read the
+pair:
+
+| Reversal (the strategy) | Break and retest (this variant) | What it suggests |
+|---|---|---|
+| loses | wins | The zones mark real levels, but the course trades them the wrong way round |
+| loses | loses | The zones carry no usable information, either way round |
+| wins | loses | Supports the course: price respects fresh zones |
+| wins | wins | Both sides make money on the same levels: suspect the exits or the sample before the zones |
+
+It is a variant, not a rule of the written strategy, so `eval/rules.json` does not list it. **Off by default.** A
+config or a parameters object without `zoneTradeMode`, or with `"reversal"`, behaves exactly as before this variant:
+the same normalised config, config hash and parameter hash (pinned in
+`__tests__/backtest.zonebreak.unit.test.js`), and the same ledger, requests and decisions (the pinned replay tests are
+unchanged). `"break_retest"` replaces the reversal trades: the two are never mixed in one run.
+
+## The rule
+
+At each LTF bar close, in place of the decision table's reversal trades:
+
+1. **Zones.** The LTF zones the engine already detects (spec detection, `src/engine/zones.js`), unchanged. Nothing
+   in the detection or the invalidation changes.
+2. **Break.** The engine's own invalidation event with the reason "close beyond distal": a closed LTF bar closes
+   above a supply zone's distal line or below a demand zone's. Only the bar that closed last counts: a bar still
+   forming is never read, and a break found in older bars (for example in the history read at start-up) is never
+   traded. A zone removed by the other invalidation reason (a close more than `invalidateDepth`, half the zone, into
+   it without closing beyond the distal line) is not a break and is never traded.
+3. **Fresh when broken.** The zone must be fresh on the closed bars before the breaking bar, under the engine's
+   freshness rules (spec: no visit since its leg-out, `freshMaxVisits` 0). The breaking bar is not read. With the
+   default rules this means the first bar to reach the zone also closes beyond it: any earlier visit makes the zone
+   not fresh.
+4. **Continuation-pattern zones** (rally-base-rally, drop-base-drop) count when the engine detects them. It does not
+   by default (`allowContinuation` is off), so the runs below have none.
+5. **Direction.** A supply zone broken upward is bought; a demand zone broken downward is sold.
+6. **Entry.** A limit at the broken zone's distal line (the old far side, now expected to hold), moved
+   `entryOffsetTicks` toward price as every limit entry is (default 0). It is queued at the break bar's close and
+   handled by the existing order management: like every queued bracket it goes out at the next LTF update once price
+   is within `queuedEntryReadyFraction` (1/3) of the reward from the entry, one bracket per instrument, through the
+   risk-limit choke point, and is cancelled by the existing missed-entry rule once price runs `missedEntryFraction`
+   (1/3) of the reward toward the target.
+7. **Stop.** Beyond the zone's proximal line (the other side of the broken zone) by the existing stop buffer:
+   max(`stopBufferTicks` x tick, `stopBufferAtr` x ATR of the LTF), rounded away from the entry. So the risk is the
+   zone's height plus the buffer, and the existing stop-distance sizing sizes it.
+8. **Target and management.** The preset exit plan in R, unchanged (Plan #1 by default: breakeven at 2R, target 3R).
+   A break has no opposing zone to aim at, so a plan without an R target (`zone_target`) is refused in this mode.
+9. **Reward-to-risk minimum.** The existing filter (`exits.rewardRiskCheck`), with the plan's own R target as the
+   room: Plan #1's 3R meets the 3:1 minimum, Plan #2 is its stated exception, and a `takeProfitAtR` under 3 with
+   Plan #1 is refused.
+10. **Retest window.** The setup ends after `RETEST_WINDOW_BARS` (8) closed LTF bars after the break bar, or at once
+    when one of those bars closes back across the broken distal line (below it after a broken supply, above it after
+    a broken demand). An entry still in the queue leaves it; an entry resting unfilled is cancelled (only the entry,
+    as the missed-entry rule does; a filled trade is managed by its stop and target as usual). The check runs at
+    each LTF update before the queue is placed, on closed bars only. A bar that both fills the limit and closes back
+    inside leaves the trade in place: the fill came first.
+11. **Not applied.** The curve, the trend, the decision table and the odds-enhancer minimum: their cells and scores
+    are reversal rules (the table's cells name which zone to fade), and no source gives them for breaks.
+
+Both decision paths apply it: `TradingLogic.determineTrades` (live and backtest) calls `determineBreakTrades`, and
+`StrategyEngine.evaluate` calls `decideBreakTrades`. Both call the one pure module `src/engine/zonebreak.js`; the
+window lives in `TradeManager.expireBreakRetests`. The parity tests run both paths on the same bars in both modes.
+
+**Record.** The decision record (`decisions.json`) of a break bracket has `zoneTradeMode: "break_retest"`,
+`zone` (the broken zone's type), `oddsEnhancerScore: null` and `breakRetest`: the broken zone's first base bar time
+(`zoneTime`), type, pattern, proximal and distal lines, the break bar's time and close, the direction and the window.
+The bracket uid's target-zone slot holds the break bar's time (a break has no target zone), so the uid is unique per
+zone and break; its entry-zone slot holds the broken zone's time as usual.
+
+## Parameters
+
+| Parameter | Value | Source |
+|---|---|---|
+| `zoneTradeMode` | absent or `"reversal"` (default), `"break_retest"` | The switch. Not added to `DEFAULT_PARAMS`, so the parameter hash of every run without it is unchanged |
+| Break event | the existing invalidation, reason "close beyond distal", LTF bar that closed last | Research default. The task fixes the break as the engine's existing invalidation event, so the variant reads exactly the zones the reversal rules read. The spec's invalidation itself is a research default, low confidence (spec section 5.1) |
+| Fresh when broken | spec freshness on the bars before the breaking bar | Research default; the hypothesis is about fresh zones, as the reversal rules are |
+| Zone timeframe | LTF only | Research default. The reversal baseline reads the LTF zone in every cell of the decision table (`contextRules: 'spec'`, itself a research default), so the same zones are the LTF's |
+| Entry | limit at the distal line, plus `entryOffsetTicks` (0) | Research default (the task's reading: the old far side is the line expected to hold). No source gives a break-and-retest entry |
+| Stop | proximal line plus the stop buffer, `stopBufferTicks` 2, `stopBufferAtr` 0.1 | Research default for the line; the buffer values are the existing research defaults (spec section 11.2, item 19) |
+| Target and management | the preset plan, `exitPlan` plan1 (breakeven 2R, target 3R) | The existing provisional default (decision D2; spec section 11.3), unchanged |
+| `RETEST_WINDOW_BARS` | 8 closed LTF bars, fixed in code | Research default, fixed before any run and never swept. Reason: the bracket goes out one LTF bar after the break (the queue is placed at the next update), so a window of n bars leaves the limit resting for at most n - 1 bars. Eight bars is two bars of the daily preset's ITF (15-minute LTF, 60-minute ITF): long enough for a pullback on the trend timeframe to come back to the line, short enough that a fill is still a test of this break and not a later, unrelated return. On the hourly preset (5-minute LTF) it is 40 minutes. Another value would be another trial in the same family |
+| Close back inside | a close strictly across the distal line | Research default, the task's reading |
+| Matrix, curve, trend, odds-enhancer minimum | not applied | Research default: they are reversal rules |
+| Reward-to-risk minimum | the existing filter, room = the plan's R target | `minRewardRiskRatio` 3 and the Plan #2 exception (spec sections 11.2, 11.3, item 21) |
+| Settings it refuses | `exitRules: 'legacy'`, a plan with no R target, `entryMode: 'confirmation'`, `sizingMode: 'legacy'` | Each would change what the trade is (no buffer, no target, a market entry, or a size from the odds score, which a break does not have) |
+
+No source was found for any number in the rule: the plan and the spec name the hypothesis but give no rule for it
+(searched for "break", "retest" and "breakout" in `wiki/TradingStrategyDoc_text_only.md` and the plan; the only hit
+is the order-type table's mention of stop-limit orders for breakouts, which is not a break-and-retest rule).
+
+Live: the mode is engine code and runs wherever the engine runs, so it is not refused outside a backtest. It adds no
+new way to trade: its brackets go through the same queue, placement, sizing, risk limits (T24) and live-trading gate
+as every other bracket, and the only extra order action is cancelling its own unfilled entry, with the same call the
+missed-entry rule uses. Nothing turns it on unless a parameters object or config sets it.
+
+## Lookahead
+
+- A break is known only at the close of its bar: `zonebreak.newBreaks` takes only a bar that has closed, and only
+  the one that closed last.
+- Freshness reads only the closed bars before the breaking bar; the ATR for the buffer reads closed bars.
+- The limit is placed after the break bar's close (at the next LTF update), and the simulated broker fills an order
+  only from the bar after it was placed.
+- The window reads closed bars only.
+- `__tests__/backtest.zonebreak.unit.test.js` replays two bar series that are equal up to the bar after the break and
+  differ after it: every decision and every request up to then is the same.
+
+## What it tests, and what it cannot
+
+- **Tests:** whether trading through fresh zones that break does better or worse than fading the same fresh zones,
+  with the same exits, sizing and costs.
+- **Cannot:** separate "this reading of break-and-retest" from "break-and-retest in general". The window, the entry
+  line and the freshness requirement are research defaults; a loss here rejects this rule, not every breakout rule.
+- **Not the same trades.** The two runs share zones, not trades. One bracket is open at a time, so a trade in one run
+  can block a different one; the pair compares two rule sets on one market, not matched trades.
+- **Small samples.** Break trades need a fresh zone broken by the first bar that reaches it; reversal trades need the
+  decision table and the odds-enhancer minimum. Either count can be small. The report gives the smallest edge each
+  count can tell from zero; a difference inside both intervals is no evidence either way.
+
+## Real-data runs (fixed before the first run)
+
+Fixed on 2026-12-03, before any run of this variant. Exactly two configurations, run once each, at the same time,
+identical except for the mode:
+
+1. **Reversal**, family `zone-baseline`: the unchanged rules. The settings are the ones open pull requests #159 (V02)
+   and #161 (V08a) pre-registered for their `zone-baseline` runs on the same host (every rule switch at its spec value:
+   no switch set, the `daily` preset, the engine defaults, no `broker` key, funding from the fetched history), so the
+   baselines are comparable. Only `purpose` differs, and it is not in the config hash. This run is on this branch's
+   code, with the switch absent.
+2. **Break and retest**, family `v03-zone-break`: the same config plus `"zoneTradeMode": "break_retest"`.
+
+```json
+{
+  "family": "zone-baseline",
+  "purpose": "V03 pair, reversal: every rule switch at its spec value, BTC-PERPETUAL, daily preset, default costs",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1
+}
+```
+
+The break config is the same with `"family": "v03-zone-break"`, `"purpose": "V03 pair, break and retest: ..."` and
+`"zoneTradeMode": "break_retest"`.
+
+- **Instrument and data:** BTC-PERPETUAL, the 1-minute candles and the funding history fetched with
+  `--to 2025-12-01` ([benchmark-tsmom.md](benchmark-tsmom.md), "Running it").
+- **Costs:** the simulated broker's defaults (no `broker` key: taker 0.035%, 2 ticks of slippage), with funding from
+  the fetched history.
+- **Primary range: 2019-05-01 to 2025-12-01.** The zone engine loads 93 days of history before `from`; the 1-minute
+  data starts in 2018, so the warm-up fits. The range ends at the holdout boundary.
+- **Cap and fallback.** A one-year zone run (2024-12-01 to 2025-12-01, daily preset, BTC) took 159 s on the host that
+  runs these (measured 2026-12-03, not reproduced by CI). The cost per bar grows with the length of the run, because
+  the engine's bar and base maps grow without bound (issue #134), so a multi-year run can take hours. Each run has a
+  wall-clock cap of 6 hours. A run that passes it is stopped; it stays in the trial ledger as an abandoned trial and is
+  named in the pull request. The pull request then reports the fallback range, **2024-12-01 to 2025-12-01**, for both
+  configurations (the same two configs with only `from` changed), and a follow-up issue for the primary range is
+  filed with "Depends on: #134".
+- **What is reported for both, side by side,** from `npm run backtest:report` on each run folder: trade count,
+  expectancy in R with its 95% weekly block-bootstrap interval, win rate, profit factor, maximum drawdown, results by
+  year, and the smallest edge each count can tell from zero ([backtest-metrics.md](backtest-metrics.md)). Then a plain
+  statement of which reading in the table at the top the pair supports, and how weakly.
+
+**What one year, or one market regime, cannot show.** If the fallback range is used, one year of BTC is one regime.
+A break-and-retest rule is a momentum rule; a reversal rule is a mean-reversion rule. A trending year favours the
+first and a range-bound year the second, so one year can make either look right for reasons that have nothing to do
+with zones. The pair over one year describes that year; it is not evidence about the zones in general.
+
+## Results
+
+Not run yet.
+
+## Rolling back
+
+`git revert` the pull request: it adds the module, the switch, the window check and tests; with the switch absent the
+engine and every hash are master's. The trial records stay in `eval/trials/` ([eval-trials.md](eval-trials.md)); a
+revert does not lower the trial count.
