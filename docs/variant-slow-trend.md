@@ -69,7 +69,7 @@ remove entries. Nothing turns it on unless a parameters object or config sets it
 
 ## Real-data runs (fixed before the first run)
 
-Fixed on 2026-12-03, before any run of this variant. Exactly two configurations, run once each, at the same time:
+Fixed on 2026-12-03, before any result of this variant existed. Exactly two configurations, run once each:
 
 1. **Gate off**, family `zone-baseline`: the as-is baseline (issue #61) is not merged, so there is no baseline config
    to reuse. It is pre-registered here as every rule switch at its spec value: no switch set, the `daily` preset, the
@@ -85,7 +85,7 @@ Fixed on 2026-12-03, before any run of this variant. Exactly two configurations,
   "instrument": "BTC-PERPETUAL",
   "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
   "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
-  "from": "2019-05-01",
+  "from": "2024-12-01",
   "to": "2025-12-01",
   "timeframes": "daily",
   "startingEquityBTC": 1
@@ -99,33 +99,52 @@ The gate-on config is the same with `"family": "v02-slow-trend"`, `"purpose": "V
   `--to 2025-12-01` ([benchmark-tsmom.md](benchmark-tsmom.md), "Running it").
 - **Costs:** the simulated broker's defaults (no `broker` key: taker 0.035%, 2 ticks of slippage), with funding from
   the fetched history, as in the benchmark's reference run.
-- **Primary range: 2019-05-01 to 2025-12-01**, the benchmark's research range, so the two runs can be read beside its
-  reference figures. The zone engine loads 93 days of history before `from`; the 1-minute data starts in 2018, so the
-  warm-up fits. The range ends at the holdout boundary.
-- **Cap and fallback.** A one-year zone run (2024-12-01 to 2025-12-01, daily preset, BTC) took 159 s on the host
-  that runs these (measured 2026-12-03, not reproduced by CI). The cost per bar grows with the length of the run,
-  because the engine's bar and base maps grow without bound (issue #134), so a multi-year run can take hours. Each run
-  has a wall-clock cap of 6 hours. A run that passes it is stopped; it stays in the trial ledger as an abandoned trial
-  and is named in the pull request. The pull request then reports the fallback range, **2024-12-01 to 2025-12-01**,
-  for both configurations (the same two configs with only `from` changed), and a follow-up issue for the primary range
-  is filed with "Depends on: #134".
-- **Change before any run.** The first commit of this page (e8a2755) named the one-year range as the only range, on an
-  extrapolation of issue #134's weekly speeds to about a day per multi-year run. The one-year measurement above
-  replaced that estimate before any run of this variant, and the range was set back to the benchmark's.
+- **Range: 2024-12-01 to 2025-12-01**, the range of the merged breadth run (PR #157,
+  [backtest-portfolio.md](backtest-portfolio.md)). It ends at the holdout boundary. The zone engine loads 93 days of
+  history before `from`, which the data covers.
+- **Why not the full range.** The plan first named the benchmark's range, 2019-05-01 to 2025-12-01. The first
+  full-range attempts were stopped by a 2-hour limit of the tool that ran them, after replaying about 2.0 of the
+  3.4 million 1-minute bars, with no result produced. A full run was projected at about 5 hours, because the zone
+  engine's cost per bar grows with the length of the run (issue #134). The switch to one year was decided on run time
+  alone, before any result of these configurations existed. The full range is issue #190 (V02b, "Depends on: #134").
+  (An earlier commit of this page, e8a2755, also named the one-year range, on an estimate of the full run's time; it
+  was then set to the full range, and is now back to one year for the reason above. No run had finished at any of
+  these changes.)
+- **Abandoned trials.** Three full-range trials were started and never finished. They stay in the ledger
+  (`eval/trials/v02-slow-trend-gate.jsonl`) as abandoned and count as trials:
+  - `tr_0438c42c4d1d5d23`, gate off: stopped by the 2-hour tool limit after about 2.0 million bars.
+  - `tr_60e61a5ee86e62f8`, gate on: stopped by the same limit, at about the same point.
+  - `tr_671f4d19581404a3`, gate off, a restart of the first: stopped by hand after 390,000 bars, when the result range
+    changed to one year.
 - **What is reported for both, side by side,** from `npm run backtest:report` on each run folder: trade count,
   expectancy in R with its 95% weekly block-bootstrap interval, and the smallest detectable edge
-  ([backtest-metrics.md](backtest-metrics.md)). Then: how many baseline trades the gate removed (baseline trades whose
-  uid is a `blockedUid` in the gate-on run's `decisions.json`) and their mean R; how many trades appear only in the
-  gate-on run and their mean R. The benchmark's reference figures are quoted for its range, 2019-05-01 to
-  2025-12-01. If the fallback range is reported, they are not a like-for-like comparison for that year.
+  ([backtest-metrics.md](backtest-metrics.md)); next to the net figure, the mean R before costs (gross P&L over the
+  planned risk), the fees in mean R, and how many entries filled as taker (the first entry fill of each bracket in
+  `ledger.json`). Then: how many baseline trades the gate removed (baseline trades whose uid is a `blockedUid` in the
+  gate-on run's `decisions.json`) and their mean R; how many trades appear only in the gate-on run and their mean R;
+  and, from the gate's own decision records, whether the slow trend changed sign during the year. The benchmark's
+  reference figures are for 2019-05-01 to 2025-12-01 and are not a like-for-like comparison for this year.
+- **Risk limits.** The engine's risk limits (PR #145, [risk-limits.md](risk-limits.md)) run in every backtest and the
+  config cannot turn them off. A halt (for example the 15% drawdown limit) ends entries for the rest of the run, so a
+  run's figures cover only the period up to its halt. Each run is made without `--quiet`, with its output kept in a log
+  file, and for each configuration the results give: the halt (which limit, the date, the equity), the pauses, the
+  first and last entry dates, the trades, wins, mean R before costs, fees in R, net R, and (gate on) how many brackets
+  the gate blocked before the halt. If the two runs halt at different dates they cover different periods, and they are
+  not compared as if they covered the same year: "the gated run halted later" and "the gated run was better per
+  trade" are different claims. A halt in a test window fails a candidate under
+  [go-no-go/preregistration.md](go-no-go/preregistration.md), section 1.
 
 **What one year, or one market regime, cannot show.** A trend gate is judged by what it does when the trend changes:
 it removes trades that fight a rising market and, separately, trades that fight a falling one. Over one year BTC may
 have spent most of its time in one direction, so the gate mostly removes trades on one side and the test says little
 about the other. A year has only a few turns of the 28 to 84-day blend, so the trades near a turn, where the gate is
 most often wrong, are a handful. And one regime cannot tell "zones only work with the trend" from "this regime
-favoured one side": a result over the fallback range is a description of that year, not evidence for or against the
-variant in general.
+favoured one side": this result is a description of that year, not evidence for or against the variant in general.
+
+**Taker entries (issue #179).** More than half of the zone entries in the breadth run filled as taker: when price is
+already inside the zone, the engine sends the queued entry as a stop-market order, and with tight stops the fees are a
+large share of R ([backtest-portfolio.md](backtest-portfolio.md), "Where the losses come from"). The gate does not
+change that behaviour, and both runs here carry it; issue #179 owns it.
 
 ## Results
 
