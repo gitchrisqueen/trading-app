@@ -59,7 +59,12 @@ Backtest only: nothing here talks to an exchange or places a real order. The tra
 |---|---|
 | `ledger.json` | The broker ledger: every deposit, fill, fee and funding payment, oldest first (`docs/backtest-simbroker.md`, "Account") |
 | `requests.json` | Every order call the engine made (`placeOrder`, `cancelByLabel`, `editStopOrder`, `closeOpenPosition`) with its arguments and the simulated time. The engine exposes no separate decision list, so this is the decision record |
-| `manifest.json` | The normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit (and whether tracked files were modified), the ledger's sha256, a summary (bars replayed, order requests, fills, account) and timings |
+| `manifest.json` | The normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit (and whether tracked files were modified), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, account) and timings |
+| `error.json` | Only when the run failed: the error, the simulated time reached and the bars replayed. A failed run writes no ledger and no manifest |
+
+Run ids are never reused. The id is checked and its folder created before any data is read; an id that is `.`,
+`..`, starts with a dot or holds anything but letters, digits, `.`, `_` and `-` is refused, and so is an id whose
+folder already exists, so an earlier run's outputs are never overwritten.
 
 The config hash and the ledger hash are the sha256 of their JSON text. **The same config and the same data give
 the same ledger hash**: the connector, the aggregator, the broker and the engine read no wall clock for any

@@ -106,6 +106,7 @@ describe('a run', () => {
         expect(manifest.summary.fills).toBe(2);
         // The buy bracket's entry and two legs, then the queued sell bracket's entry after the exit
         expect(manifest.summary.order_requests).toBe(4);
+        expect(manifest.summary.closes_already_pending).toBe(0);
         const onDisk = JSON.parse(fs.readFileSync(path.join(runDir, 'manifest.json'), 'utf8'));
         expect(onDisk.ledger_sha256).toBe(manifest.ledger_sha256);
         const requests = JSON.parse(fs.readFileSync(path.join(runDir, 'requests.json'), 'utf8'));
@@ -142,9 +143,36 @@ describe('a run', () => {
             .rejects.toMatchObject({name: 'WarmupError'});
     });
 
-    test('a run id with a path separator is refused', async () => {
+    test.each([['../x'], ['a b'], ['.'], ['..'], ['.hidden']])('run id %j is refused', async (runId) => {
         const cfg = normaliseConfig(config());
-        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: '../x'})).rejects.toThrow(/Run id/);
+        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs'), runId})).rejects.toThrow(/Run id/);
+    });
+
+    test('a bad run id fails before any data is read', async () => {
+        // The manifest does not exist: if data were read first, the error would be about the manifest
+        const cfg = normaliseConfig(config({data: {manifest: path.join(dir, 'no-such-manifest.json')}}));
+        await expect(runFromConfig(cfg, {out: path.join(dir, 'runs'), runId: 'a b'})).rejects.toThrow(/Run id/);
+    });
+
+    test('a run id is never reused: the second run is refused and the first run is unchanged', async () => {
+        const out = path.join(dir, 'runs');
+        const cfg = normaliseConfig(config());
+        const first = await runFromConfig(cfg, {out, runId: 'once'});
+        const before = fs.readFileSync(path.join(first.dir, 'ledger.json'));
+        const other = normaliseConfig(config({broker: {makerFee: 0}}));
+        await expect(runFromConfig(other, {out, runId: 'once'})).rejects.toThrow(/already exists/);
+        expect(fs.readFileSync(path.join(first.dir, 'ledger.json')).equals(before)).toBe(true);
+    });
+
+    test('a failed run leaves error.json with the error and how far it got', async () => {
+        const out = path.join(dir, 'runs');
+        const cfg = normaliseConfig(config({from: '2025-11-30', to: '2025-12-02'}));
+        await expect(runFromConfig(cfg, {out, runId: 'failed'})).rejects.toMatchObject({name: 'HoldoutError'});
+        const failure = JSON.parse(fs.readFileSync(path.join(out, 'failed', 'error.json'), 'utf8'));
+        expect(failure.error.name).toBe('HoldoutError');
+        expect(failure.bars_replayed).toBe(0);
+        expect(failure.simulated_time).toBeNull();
+        expect(fs.existsSync(path.join(out, 'failed', 'ledger.json'))).toBe(false);
     });
 
     test('main reads the config file and writes the run', async () => {
