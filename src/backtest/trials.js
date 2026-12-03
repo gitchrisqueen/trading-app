@@ -1,0 +1,772 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/*
+ * Trial ledger for backtests. See docs/eval-trials.md.
+ *
+ * Automated agents run many strategy variants and parameter sets against the same history and keep the
+ * best. The best of many tries looks good by luck alone, and the standard corrections (deflated Sharpe ratio,
+ * probability of backtest overfitting) need an honest count and description of every try, including the ones
+ * that were thrown away. This module is that record. The rule: a backtest cannot return a result unless its
+ * trial was written to the ledger first.
+ *
+ * Layout: one hash-chained file per writer, `eval/trials/<writer>.jsonl`, one JSON object per line, each with
+ * `prev` = sha256 of the previous line of that file (64 zeros for the first). Two agents on two branches write
+ * two different files, so a git merge never conflicts, and the merged view is a pure function of the set of
+ * files (sorted by time, writer, seq), so it does not depend on merge order.
+ *
+ * This is a guard for honest automation inside this repo. It is not a security boundary: anyone can run the
+ * engine without the command, or rewrite a file and its git history.
+ *
+ * The clock is never read here: the time is passed in. File access is confined to a few helpers, and the git
+ * lookups to readGitState and readRefFiles.
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const {execFileSync} = require('child_process');
+const {GENESIS_PREV} = require('./holdout');
+
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const TRIALS_REL = 'eval/trials';
+const DEFAULT_TRIALS_DIR = path.join(REPO_ROOT, 'eval', 'trials');
+const FILE_EXT = '.jsonl';
+const IGNORED_FILES = ['.gitkeep', 'README.md'];
+const LOCK_EXT = '.lock';
+const VERSION = 1;
+const STAGES = ['started', 'finished', 'failed'];
+
+const WRITER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const FAMILY_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const ID_RE = /^tr_[0-9a-f]{16}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+const HEX40 = /^[0-9a-f]{40}$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const MAX_PURPOSE = 500;
+const MAX_DIRTY_PATHS = 50;
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+const LOCK_STALE_MS = 30000;
+
+class TrialError extends Error {
+    constructor(message, code) {
+        super(message);
+        this.name = 'TrialError';
+        this.code = code || 'TRIAL';
+    }
+}
+
+const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
+
+// ------------------------------------------------------------------ file access
+
+function readTextOrNull(filePath) {
+    try {
+        return fs.readFileSync(filePath, 'utf8');
+    } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+    }
+}
+
+function listDir(dir) {
+    try {
+        return fs.readdirSync(dir).sort();
+    } catch (error) {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+    }
+}
+
+function sleepMs(ms) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Run `fn` while holding `<file>.lock`, so two runs of one writer in one checkout never fork the chain. */
+function withLock(file, fn) {
+    const lock = file + LOCK_EXT;
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    let fd = null;
+    for (let attempt = 0; attempt < 100 && fd === null; attempt++) {
+        try {
+            fd = fs.openSync(lock, 'wx');
+        } catch (error) {
+            if (error.code !== 'EEXIST') throw error;
+            let age = 0;
+            try {
+                age = Date.now() - fs.statSync(lock).mtimeMs;
+            } catch (statError) {
+                continue;
+            }
+            if (age > LOCK_STALE_MS) {
+                try {
+                    fs.unlinkSync(lock);
+                } catch (unlinkError) { /* another process removed it first */ }
+            } else {
+                sleepMs(20);
+            }
+        }
+    }
+    if (fd === null) {
+        throw new TrialError(`Trial ledger is locked (${path.basename(lock)}); another run is writing to it`, 'LOCKED');
+    }
+    try {
+        return fn();
+    } finally {
+        fs.closeSync(fd);
+        fs.unlinkSync(lock);
+    }
+}
+
+// ------------------------------------------------------------------ git
+
+function git(args, cwd) {
+    return execFileSync('git', args, {cwd: cwd || REPO_ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore']});
+}
+
+/**
+ * The code identity of this checkout: the commit and whether anything outside the ledger folder differs from it
+ * (tracked changes, and untracked files that are not git-ignored). `dirty_sha256` pins what the difference was.
+ * Returns {commit, dirty, dirty_count, dirty_paths, dirty_sha256}; commit and dirty are null when git fails.
+ */
+function readGitState(cwd) {
+    const root = cwd || REPO_ROOT;
+    const exclude = `:(exclude)${TRIALS_REL}`;
+    try {
+        const commit = git(['rev-parse', 'HEAD'], root).trim();
+        const porcelain = git(['status', '--porcelain', '--untracked-files=all', '--', '.', exclude], root);
+        const lines = porcelain.split('\n').filter(l => l !== '').sort();
+        if (lines.length === 0) {
+            return {commit, dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
+        }
+        const diff = git(['diff', 'HEAD', '--', '.', exclude], root);
+        const untracked = git(['ls-files', '--others', '--exclude-standard', '--', '.', exclude], root)
+            .split('\n').filter(l => l !== '').sort();
+        const contents = untracked.map((f) => {
+            try {
+                return `${f}:${sha256(fs.readFileSync(path.join(root, f)))}`;
+            } catch (error) {
+                return `${f}:unreadable`;
+            }
+        });
+        const paths = lines.map(l => l.slice(3));
+        return {commit, dirty: true, dirty_count: lines.length, dirty_paths: paths.slice(0, MAX_DIRTY_PATHS),
+            dirty_sha256: sha256([lines.join('\n'), diff, contents.join('\n')].join('\n--\n'))};
+    } catch (error) {
+        return {commit: null, dirty: null, dirty_count: null, dirty_paths: [], dirty_sha256: null};
+    }
+}
+
+/** A writer name from the current branch: characters outside [A-Za-z0-9._-] become "-". Null when detached. */
+function branchWriter(cwd) {
+    try {
+        const name = git(['rev-parse', '--abbrev-ref', 'HEAD'], cwd).trim();
+        if (name === '' || name === 'HEAD') return null;
+        return name.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 64) || null;
+    } catch (error) {
+        return null;
+    }
+}
+
+const REF_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
+
+/** The ledger files as committed on a git ref: {fileName: text}. Throws when the ref cannot be read. */
+function readRefFiles(ref, cwd) {
+    if (!REF_PATTERN.test(ref)) throw new TrialError(`Invalid git ref: ${ref}`, 'BAD_REF');
+    let names;
+    try {
+        names = git(['ls-tree', '--name-only', ref, `${TRIALS_REL}/`], cwd).split('\n').filter(l => l !== '');
+    } catch (error) {
+        throw new TrialError(`Cannot read ${TRIALS_REL}/ from git ref ${ref}`, 'BAD_REF');
+    }
+    const files = {};
+    for (const name of names) {
+        const base = path.posix.basename(name);
+        if (!base.endsWith(FILE_EXT)) continue;
+        files[base] = git(['show', `${ref}:${name}`], cwd);
+    }
+    return files;
+}
+
+// ------------------------------------------------------------------ time
+
+function toIso(value, label) {
+    if (value === undefined || value === null) {
+        throw new TrialError(`A trial record needs the time passed in (${label || 'time'})`, 'NO_TIME');
+    }
+    const ms = value instanceof Date ? value.getTime() : (typeof value === 'number' ? value : Date.parse(value));
+    if (!Number.isFinite(ms)) throw new TrialError(`${label || 'time'} is not a valid time: ${value}`, 'BAD_TIME');
+    return new Date(ms).toISOString();
+}
+
+// ------------------------------------------------------------------ ids and keys
+
+/** Deterministic: the same writer, position, config, commit and time give the same id. */
+function trialIdFor({writer, seq, configHash, commit, time}) {
+    return `tr_${sha256(JSON.stringify([writer, seq, configHash, commit, time])).slice(0, 16)}`;
+}
+
+/** What makes a trial a repeat: the same config on the same code. */
+function repeatKey(started) {
+    return [started.config_hash, started.git.commit, started.git.dirty_sha256 || ''].join('|');
+}
+
+// ------------------------------------------------------------------ record validation
+
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+function validateStarted(rec) {
+    if (typeof rec.family !== 'string' || !FAMILY_RE.test(rec.family)) return 'family is missing or malformed';
+    if (typeof rec.purpose !== 'string' || rec.purpose.length > MAX_PURPOSE) return 'purpose is malformed';
+    const g = rec.git;
+    if (!isObject(g) || !HEX40.test(g.commit) || typeof g.dirty !== 'boolean' || typeof g.allow_dirty !== 'boolean') {
+        return 'git is malformed';
+    }
+    if (g.dirty && !g.allow_dirty) return 'a dirty tree was recorded without allow_dirty';
+    if (!HEX64.test(rec.param_hash)) return 'param_hash is malformed';
+    if (rec.repeat_of !== null && !ID_RE.test(rec.repeat_of)) return 'repeat_of is malformed';
+    if (!isObject(rec.config) || !isObject(rec.params) || !isObject(rec.costs)) {
+        return 'config, params or costs missing';
+    }
+    if (typeof rec.instrument !== 'string' || typeof rec.venue !== 'string') return 'instrument or venue missing';
+    if (!ISO_RE.test(rec.from) || !ISO_RE.test(rec.to)) return 'from or to is not an ISO time';
+    if (!isObject(rec.timeframes) || typeof rec.timeframe_preset !== 'string') return 'timeframes missing';
+    if (!isObject(rec.data) || !HEX64.test(rec.data.manifest_sha256) || !isObject(rec.data.files)) {
+        return 'data hashes missing';
+    }
+    if (typeof rec.run_id !== 'string') return 'run_id missing';
+    if (trialIdFor({writer: rec.writer, seq: rec.seq, configHash: rec.config_hash, commit: g.commit,
+        time: rec.time}) !== rec.trial_id) {
+        return 'trial_id does not match its inputs';
+    }
+    return null;
+}
+
+function validateRecord(rec, index, writer) {
+    if (!isObject(rec)) return 'not an object';
+    if (rec.v !== VERSION) return 'unknown record version';
+    if (rec.seq !== index + 1) return 'out of sequence';
+    if (rec.writer !== writer) return 'writer does not match the file name';
+    if (!STAGES.includes(rec.stage)) return 'unknown stage';
+    if (typeof rec.trial_id !== 'string' || !ID_RE.test(rec.trial_id)) return 'trial_id is malformed';
+    if (typeof rec.time !== 'string' || !ISO_RE.test(rec.time)) return 'time is not an ISO time';
+    if (typeof rec.prev !== 'string' || !HEX64.test(rec.prev)) return 'prev is malformed';
+    if (typeof rec.config_hash !== 'string' || !HEX64.test(rec.config_hash)) return 'config_hash is malformed';
+    if (rec.stage === 'started') return validateStarted(rec);
+    if (typeof rec.run_id !== 'string') return 'run_id missing';
+    if (rec.stage === 'finished') {
+        if (!HEX64.test(rec.ledger_sha256)) return 'ledger_sha256 is malformed';
+        if (typeof rec.wall_seconds !== 'number' || !(rec.wall_seconds >= 0)) return 'wall_seconds is malformed';
+        if (rec.metrics !== null && !isObject(rec.metrics)) return 'metrics is malformed';
+        return null;
+    }
+    if (!isObject(rec.error) || typeof rec.error.message !== 'string') return 'error is malformed';
+    return null;
+}
+
+function splitLines(text) {
+    if (text === null || text === '') return [];
+    const lines = text.split('\n');
+    if (lines[lines.length - 1] === '') lines.pop();
+    return lines;
+}
+
+/**
+ * Check one writer's file text. Each line must be well formed and in sequence, `prev` must be the sha256 of the
+ * line before, and a `finished` or `failed` must follow its own `started` and appear once.
+ * Returns {ok, count, head, error, records}. Pure.
+ */
+function checkChainText(text, writer) {
+    const fail = (count, head, error, records) => ({ok: false, count, head, error, records});
+    if (text !== null && text !== '' && !text.endsWith('\n')) {
+        return fail(0, GENESIS_PREV, 'last line is not newline-terminated', []);
+    }
+    const lines = splitLines(text);
+    const records = [];
+    const open = new Map();
+    let prev = GENESIS_PREV;
+    for (let i = 0; i < lines.length; i++) {
+        let rec;
+        try {
+            rec = JSON.parse(lines[i]);
+        } catch (error) {
+            return fail(i, prev, `line ${i + 1} is not valid JSON`, records);
+        }
+        const problem = validateRecord(rec, i, writer);
+        if (problem) return fail(i, prev, `line ${i + 1}: ${problem}`, records);
+        if (rec.prev !== prev) return fail(i, prev, `line ${i + 1} does not chain to the line before it`, records);
+        if (rec.stage === 'started') {
+            // The id is tied to the writer and the line number (validateStarted), so it cannot repeat
+            open.set(rec.trial_id, rec.config_hash);
+        } else {
+            if (!open.has(rec.trial_id)) {
+                return fail(i, prev, `line ${i + 1} ends trial ${rec.trial_id}, which is not open`, records);
+            }
+            if (open.get(rec.trial_id) !== rec.config_hash) {
+                return fail(i, prev, `line ${i + 1} has a different config hash from its started record`, records);
+            }
+            open.delete(rec.trial_id);
+        }
+        records.push(rec);
+        prev = sha256(lines[i]);
+    }
+    return {ok: true, count: lines.length, head: prev, error: null, records};
+}
+
+// ------------------------------------------------------------------ loading and merging
+
+/**
+ * Read and verify every ledger file in `trialsDir`. Each file is its own chain; the merged view orders all
+ * records by (time, writer, seq), so it is the same whatever order the files were merged in.
+ * Returns {ok, error, files, records, texts, trialsDir}; `files` has one entry per file (writer, count, head,
+ * ok, error). A missing folder is an empty ledger. A file that is not `<writer>.jsonl` is an error, so a renamed
+ * copy cannot hide trials.
+ */
+function loadLedgers(trialsDir) {
+    const dir = trialsDir || DEFAULT_TRIALS_DIR;
+    const files = [];
+    const texts = {};
+    const byFile = [];
+    const errors = [];
+    for (const name of listDir(dir)) {
+        if (IGNORED_FILES.includes(name) || name.endsWith(LOCK_EXT)) continue;
+        if (!name.endsWith(FILE_EXT) || !WRITER_RE.test(name.slice(0, -FILE_EXT.length))) {
+            errors.push(`${TRIALS_REL}/${name}: not a ledger file name (expected <writer>${FILE_EXT})`);
+            continue;
+        }
+        const writer = name.slice(0, -FILE_EXT.length);
+        const text = readTextOrNull(path.join(dir, name));
+        texts[name] = text;
+        const check = checkChainText(text, writer);
+        files.push({writer, file: name, count: check.count, head: check.head, ok: check.ok, error: check.error});
+        if (!check.ok) {
+            errors.push(`${name}: ${check.error}`);
+            continue;
+        }
+        byFile.push({writer, records: check.records});
+    }
+    const records = [];
+    for (const f of byFile) records.push(...f.records);
+    records.sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || compareText(a.writer, b.writer) || a.seq - b.seq);
+    return {ok: errors.length === 0, error: errors.length ? errors[0] : null, errors, files, records, texts, byFile,
+        trialsDir: dir};
+}
+
+/**
+ * Check the current files against an earlier copy (a git ref, or the committed HEAD): every reference file must
+ * still exist and the current file must start with exactly its lines. This is the only way to see a line cut off
+ * the end of a chain, or a whole file removed. `reference` is {fileName: text}. Returns {ok, error}. Pure.
+ */
+function checkAgainst(texts, reference) {
+    for (const name of Object.keys(reference).sort()) {
+        const current = texts[name];
+        if (current === undefined || current === null) {
+            return {ok: false, error: `${name} exists in the reference but not here`};
+        }
+        const expected = splitLines(reference[name]);
+        const lines = splitLines(current);
+        if (expected.length > lines.length) {
+            return {ok: false, error: `${name} has fewer lines than the reference copy`};
+        }
+        for (let i = 0; i < expected.length; i++) {
+            if (expected[i] !== lines[i]) {
+                return {ok: false, error: `${name} line ${i + 1} differs from the reference copy`};
+            }
+        }
+    }
+    return {ok: true, error: null};
+}
+
+// ------------------------------------------------------------------ trials built from the view
+
+/**
+ * One entry per trial, in start order: {trial_id, writer, family, purpose, status, started, ended, repeat_of,
+ * repeat_of_recorded}. `status` is finished, failed or abandoned (a started with nothing after it, which still
+ * counts). `repeat_of` is recomputed over the merged view (the earliest earlier finished trial with the same
+ * config hash and code), because a writer cannot see the other writers' files when it writes; `repeat_of_recorded`
+ * is what the writer saw.
+ */
+function buildTrials(view) {
+    const trials = [];
+    for (const file of view.byFile) {
+        const open = new Map();
+        for (const rec of file.records) {
+            if (rec.stage === 'started') {
+                const t = {trial_id: rec.trial_id, writer: rec.writer, family: rec.family, purpose: rec.purpose,
+                    status: 'abandoned', started: rec, ended: null, repeat_of: null, repeat_of_recorded: rec.repeat_of};
+                open.set(rec.trial_id, t);
+                trials.push(t);
+            } else {
+                const t = open.get(rec.trial_id);
+                t.status = rec.stage;
+                t.ended = rec;
+            }
+        }
+    }
+    trials.sort((a, b) => Date.parse(a.started.time) - Date.parse(b.started.time) ||
+        compareText(a.writer, b.writer) || a.started.seq - b.started.seq);
+    const firstFinished = new Map();
+    for (const t of trials) {
+        const key = repeatKey(t.started);
+        if (firstFinished.has(key)) t.repeat_of = firstFinished.get(key);
+        else if (t.status === 'finished') firstFinished.set(key, t.trial_id);
+    }
+    return trials;
+}
+
+function tally(trials) {
+    const out = {started: trials.length, finished: 0, failed: 0, abandoned: 0, repeats: 0, new_trials: 0,
+        param_sets: 0, variants: 0};
+    const params = new Set();
+    const variants = new Set();
+    for (const t of trials) {
+        out[t.status]++;
+        if (t.repeat_of) out.repeats++;
+        else out.new_trials++;
+        params.add(t.started.param_hash);
+        variants.add(`${t.started.param_hash}|${t.started.git.commit}|${t.started.git.dirty_sha256 || ''}`);
+    }
+    out.param_sets = params.size;
+    out.variants = variants.size;
+    return out;
+}
+
+/**
+ * Counts overall and per family: started, finished, failed, abandoned (a started with no end), repeats (same config
+ * and code as an earlier finished trial), new_trials (the rest), param_sets (distinct parameter sets) and variants
+ * (distinct parameter sets on distinct code). Every started trial counts, whatever became of it.
+ */
+function countTrials(trials) {
+    const families = {};
+    for (const family of Array.from(new Set(trials.map(t => t.family))).sort()) {
+        families[family] = tally(trials.filter(t => t.family === family));
+    }
+    return {overall: tally(trials), families};
+}
+
+function flatten(prefix, value, out) {
+    if (isObject(value)) {
+        for (const k of Object.keys(value).sort()) flatten(prefix ? `${prefix}.${k}` : k, value[k], out);
+    } else {
+        out[prefix] = JSON.stringify(value);
+    }
+}
+
+/**
+ * The distinct parameter sets tried per family: {family: [{param_hash, trials, finished, failed, abandoned,
+ * commits, first_started, distinguishing}]}. `distinguishing` lists only the settings that are not the same in every
+ * set of that family (everything is in the ledger record), so a reader sees what the family varied.
+ */
+function parameterSets(trials) {
+    const result = {};
+    for (const family of Array.from(new Set(trials.map(t => t.family))).sort()) {
+        const sets = new Map();
+        for (const t of trials.filter(x => x.family === family)) {
+            const s = t.started;
+            if (!sets.has(s.param_hash)) {
+                const flat = {};
+                flatten('', {params: s.params, costs: s.costs, instrument: s.instrument, venue: s.venue,
+                    timeframes: s.timeframes}, flat);
+                sets.set(s.param_hash, {param_hash: s.param_hash, trials: 0, finished: 0, failed: 0, abandoned: 0,
+                    commits: new Set(), first_started: s.time, flat});
+            }
+            const e = sets.get(s.param_hash);
+            e.trials++;
+            e[t.status]++;
+            e.commits.add(s.git.commit);
+        }
+        const list = Array.from(sets.values());
+        const keys = new Set();
+        for (const e of list) for (const k of Object.keys(e.flat)) keys.add(k);
+        const varying = Array.from(keys).filter(k => new Set(list.map(e => e.flat[k])).size > 1).sort();
+        result[family] = list.map((e) => {
+            const distinguishing = {};
+            for (const k of varying) distinguishing[k] = e.flat[k] === undefined ? undefined : JSON.parse(e.flat[k]);
+            return {param_hash: e.param_hash, trials: e.trials, finished: e.finished, failed: e.failed,
+                abandoned: e.abandoned, commits: Array.from(e.commits).sort(), first_started: e.first_started,
+                distinguishing};
+        });
+    }
+    return result;
+}
+
+const TABLE_COLUMNS = ['trial_id', 'writer', 'family', 'purpose', 'status', 'repeat_of', 'repeat_of_recorded',
+    'started_at', 'ended_at', 'wall_seconds', 'commit', 'dirty', 'allow_dirty', 'config_hash', 'param_hash',
+    'instrument', 'timeframe_preset', 'from', 'to', 'run_id', 'ledger_sha256', 'n_trades', 'mean_r', 'sd_r', 'skew',
+    'kurtosis', 'sharpe_per_trade', 'r_sha256', 'metrics_error', 'error'];
+
+/**
+ * The per-trial summary table for the later statistics task (deflated Sharpe ratio, probability of backtest
+ * overfitting): one row per trial, abandoned and failed trials included, with `n_trades`, `mean_r`, `sd_r`,
+ * `skew`, `kurtosis` (not excess), `sharpe_per_trade`, `r_sha256` and the weekly R series (`weekly_r`) when the
+ * run's report was produced, and null otherwise.
+ */
+function summaryTable(trials) {
+    return trials.map((t) => {
+        const s = t.started;
+        const e = t.ended;
+        const m = e && e.stage === 'finished' && e.metrics ? e.metrics : null;
+        const pick = (k) => (m && m[k] !== undefined ? m[k] : null);
+        return {
+            trial_id: t.trial_id, writer: t.writer, family: t.family, purpose: t.purpose, status: t.status,
+            repeat_of: t.repeat_of, repeat_of_recorded: t.repeat_of_recorded, started_at: s.time,
+            ended_at: e ? e.time : null, wall_seconds: e && e.stage === 'finished' ? e.wall_seconds : null,
+            commit: s.git.commit, dirty: s.git.dirty, allow_dirty: s.git.allow_dirty, config_hash: s.config_hash,
+            param_hash: s.param_hash, instrument: s.instrument, timeframe_preset: s.timeframe_preset, from: s.from,
+            to: s.to, run_id: s.run_id, ledger_sha256: e && e.stage === 'finished' ? e.ledger_sha256 : null,
+            n_trades: pick('n_trades'), mean_r: pick('mean_r'), sd_r: pick('sd_r'), skew: pick('skew'),
+            kurtosis: pick('kurtosis'), sharpe_per_trade: pick('sharpe_per_trade'), r_sha256: pick('r_sha256'),
+            weekly_r: pick('weekly_r'),
+            metrics_error: e && e.stage === 'finished' && e.metrics_error ? e.metrics_error : null,
+            error: e && e.stage === 'failed' ? `${e.error.name || 'Error'}: ${e.error.message}` : null,
+        };
+    });
+}
+
+const csvCell = (v) => {
+    if (v === null || v === undefined) return '';
+    const text = String(v);
+    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
+/** The summary table as CSV text (the weekly series is left out: it is in the JSON form). */
+function tableToCsv(rows) {
+    const lines = [TABLE_COLUMNS.join(',')];
+    for (const row of rows) lines.push(TABLE_COLUMNS.map(c => csvCell(row[c])).join(','));
+    return lines.join('\n') + '\n';
+}
+
+// ------------------------------------------------------------------ return statistics
+
+/**
+ * Summary of a run's per-trade R multiples, the inputs of a deflated Sharpe ratio, and the weekly net R series
+ * (by exit time, weeks starting Monday 00:00 UTC on or before `from_ms`) that a correlation of trials and a
+ * probability of backtest overfitting need. `trades` need `r_multiple` and `exit_ms`; trades without both are
+ * left out, as in the run's metrics. Pure.
+ */
+function summariseReturns(trades, window) {
+    const used = trades.filter(t => Number.isFinite(t.r_multiple) && Number.isFinite(t.exit_ms))
+        .sort((a, b) => a.exit_ms - b.exit_ms || (a.entry_ms || 0) - (b.entry_ms || 0));
+    const rs = used.map(t => t.r_multiple);
+    const n = rs.length;
+    const mean = n ? rs.reduce((a, b) => a + b, 0) / n : null;
+    const sd = n > 1 ? Math.sqrt(rs.reduce((a, r) => a + (r - mean) * (r - mean), 0) / (n - 1)) : null;
+    let skew = null;
+    let kurtosis = null;
+    if (n > 2 && sd > 0) {
+        const m2 = rs.reduce((a, r) => a + Math.pow(r - mean, 2), 0) / n;
+        const m3 = rs.reduce((a, r) => a + Math.pow(r - mean, 3), 0) / n;
+        const m4 = rs.reduce((a, r) => a + Math.pow(r - mean, 4), 0) / n;
+        skew = m3 / Math.pow(m2, 1.5);
+        kurtosis = m4 / (m2 * m2);
+    }
+    const day = 24 * 3600 * 1000;
+    const dow = (new Date(window.from_ms).getUTCDay() + 6) % 7;                 // Monday = 0
+    const weekStart = Math.floor(window.from_ms / day) * day - dow * day;
+    const weeks = Math.max(1, Math.ceil((window.to_ms - weekStart) / WEEK_MS));
+    const values = new Array(weeks).fill(0);
+    for (const t of used) {
+        const w = Math.min(weeks - 1, Math.max(0, Math.floor((t.exit_ms - weekStart) / WEEK_MS)));
+        values[w] += t.r_multiple;
+    }
+    return {
+        n_trades: n, mean_r: mean, sd_r: sd, skew, kurtosis,
+        sharpe_per_trade: sd > 0 ? mean / sd : null,
+        r_sha256: sha256(JSON.stringify(rs)),
+        weekly_r: {week_start: new Date(weekStart).toISOString().slice(0, 10),
+            values: values.map(v => Math.round(v * 1e6) / 1e6)},
+    };
+}
+
+// ------------------------------------------------------------------ writing
+
+function resolveWriter(options) {
+    const writer = options.writer || branchWriter(options.cwd);
+    if (!writer) {
+        throw new TrialError('Cannot name the ledger writer: the checkout has no branch. Pass a writer name',
+            'NO_WRITER');
+    }
+    if (!WRITER_RE.test(writer)) {
+        throw new TrialError(`Writer name must match ${WRITER_RE}: ${writer}`, 'BAD_WRITER');
+    }
+    return writer;
+}
+
+/**
+ * Everything that must hold before a trial may start, without writing anything: the family, the writer, the code
+ * identity (clean tree unless `allowDirty`), and the ledger (every file verifies, and the working files extend
+ * `options.reference`, the committed copy, when one is given). Returns the context startTrial uses.
+ * options: {trialsDir, writer, git, allowDirty, reference, cwd}.
+ */
+function preflight(input, options = {}) {
+    if (!input || typeof input.family !== 'string' || input.family === '') {
+        throw new TrialError('A trial needs a family: name the strategy variant in the config (family)', 'NO_FAMILY');
+    }
+    if (!FAMILY_RE.test(input.family)) {
+        throw new TrialError(`Family must match ${FAMILY_RE} (lower case letters, digits, ".", "_", "-"): ` +
+            `${input.family}`, 'BAD_FAMILY');
+    }
+    if (input.purpose !== undefined && input.purpose !== null &&
+        (typeof input.purpose !== 'string' || input.purpose.length > MAX_PURPOSE)) {
+        throw new TrialError(`Purpose must be text of at most ${MAX_PURPOSE} characters`, 'BAD_PURPOSE');
+    }
+    const writer = resolveWriter(options);
+    const gitState = options.git || readGitState(options.cwd);
+    if (!HEX40.test(gitState.commit || '') || typeof gitState.dirty !== 'boolean') {
+        throw new TrialError('Cannot read the git commit and tree state of the code; a trial must name its code',
+            'NO_GIT');
+    }
+    if (gitState.dirty && !options.allowDirty) {
+        const count = gitState.dirty_count === null ? 'uncommitted' : gitState.dirty_count;
+        throw new TrialError(`The working tree has ${count} ` +
+            `change(s) outside ${TRIALS_REL}/ (${gitState.dirty_paths.slice(0, 5).join(', ')}): commit them, or ` +
+            `pass --allow-dirty, which is recorded in the trial`, 'DIRTY_TREE');
+    }
+    const trialsDir = options.trialsDir || DEFAULT_TRIALS_DIR;
+    const view = loadLedgers(trialsDir);
+    if (!view.ok) throw new TrialError(`Trial ledger does not verify: ${view.error}`, 'LEDGER_BROKEN');
+    if (options.reference) {
+        const against = checkAgainst(view.texts, options.reference);
+        if (!against.ok) throw new TrialError(`Trial ledger does not extend the committed copy: ${against.error}`,
+            'LEDGER_BROKEN');
+    }
+    return {writer, git: gitState, allowDirty: Boolean(options.allowDirty), trialsDir, view};
+}
+
+function appendLine(file, record) {
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.appendFileSync(file, `${JSON.stringify(record)}\n`, 'utf8');
+}
+
+/**
+ * Write the `started` record. Call it before the replay begins. It checks the ledger again under a lock, marks a
+ * repeat of an earlier finished trial (`repeat_of`), and appends one line to `<trialsDir>/<writer>.jsonl`.
+ * `input` has: family, purpose, runId, config, configHash, paramHash, params, instrument, venue, from, to,
+ * timeframes, timeframePreset, costs, data. `options.time` is the record time (passed in).
+ * Returns {trialId, writer, trialsDir, configHash, runId, record}.
+ */
+function startTrial(input, options = {}) {
+    const time = toIso(options.time, 'time');
+    const ctx = preflight(input, options);
+    const file = path.join(ctx.trialsDir, `${ctx.writer}${FILE_EXT}`);
+    return withLock(file, () => {
+        const view = loadLedgers(ctx.trialsDir);
+        if (!view.ok) throw new TrialError(`Trial ledger does not verify: ${view.error}`, 'LEDGER_BROKEN');
+        const own = view.files.find(f => f.writer === ctx.writer);
+        const seq = (own ? own.count : 0) + 1;
+        const prev = own ? own.head : GENESIS_PREV;
+        const commit = ctx.git.commit;
+        const trialId = trialIdFor({writer: ctx.writer, seq, configHash: input.configHash, commit, time});
+        const probe = {config_hash: input.configHash, git: {commit, dirty_sha256: ctx.git.dirty_sha256}};
+        const key = repeatKey(probe);
+        const repeat = buildTrials(view).find(t => t.status === 'finished' && repeatKey(t.started) === key);
+        const record = {
+            v: VERSION, seq, writer: ctx.writer, trial_id: trialId, stage: 'started', time,
+            family: input.family, purpose: input.purpose || '',
+            git: {commit: ctx.git.commit, dirty: ctx.git.dirty, allow_dirty: ctx.allowDirty,
+                dirty_count: ctx.git.dirty_count, dirty_paths: ctx.git.dirty_paths, dirty_sha256: ctx.git.dirty_sha256},
+            config_hash: input.configHash, param_hash: input.paramHash,
+            repeat_of: repeat ? repeat.trial_id : null,
+            run_id: input.runId, config: input.config, params: input.params,
+            instrument: input.instrument, venue: input.venue, from: toIso(input.from, 'from'),
+            to: toIso(input.to, 'to'), timeframes: input.timeframes, timeframe_preset: input.timeframePreset,
+            costs: input.costs, data: input.data, prev,
+        };
+        const problem = validateStarted(record);
+        if (problem) throw new TrialError(`Trial record is not valid: ${problem}`, 'BAD_RECORD');
+        appendLine(file, record);
+        return {trialId, writer: ctx.writer, trialsDir: ctx.trialsDir, configHash: input.configHash,
+            runId: input.runId, record};
+    });
+}
+
+function endTrial(handle, stage, fields, options) {
+    const time = toIso(options.time, 'time');
+    const file = path.join(handle.trialsDir, `${handle.writer}${FILE_EXT}`);
+    return withLock(file, () => {
+        const check = checkChainText(readTextOrNull(file), handle.writer);
+        if (!check.ok) throw new TrialError(`Trial ledger does not verify: ${check.error}`, 'LEDGER_BROKEN');
+        const record = Object.assign({
+            v: VERSION, seq: check.count + 1, writer: handle.writer, trial_id: handle.trialId, stage, time,
+            config_hash: handle.configHash, run_id: handle.runId,
+        }, fields, {prev: check.head});
+        const problem = validateRecord(record, check.count, handle.writer);
+        if (problem) throw new TrialError(`Trial record is not valid: ${problem}`, 'BAD_RECORD');
+        const open = check.records.some(r => r.trial_id === handle.trialId && r.stage === 'started') &&
+            !check.records.some(r => r.trial_id === handle.trialId && r.stage !== 'started');
+        if (!open) throw new TrialError(`Trial ${handle.trialId} is not open in the ledger`, 'NOT_OPEN');
+        appendLine(file, record);
+        return record;
+    });
+}
+
+/**
+ * Write the `finished` record: {ledgerSha256, wallSeconds, metrics (an object from summariseReturns, or null),
+ * metricsError (text, optional), summary (optional counts)}.
+ */
+function finishTrial(handle, fields, options = {}) {
+    const extra = {ledger_sha256: fields.ledgerSha256, wall_seconds: fields.wallSeconds,
+        summary: fields.summary || null, metrics: fields.metrics || null};
+    if (fields.metricsError) extra.metrics_error = String(fields.metricsError);
+    return endTrial(handle, 'finished', extra, options);
+}
+
+/** Write the `failed` record: {error: {name, message}, barsReplayed}. */
+function failTrial(handle, fields, options = {}) {
+    const error = fields.error || {};
+    return endTrial(handle, 'failed', {
+        error: {name: String(error.name || 'Error'), message: String(error.message || '')},
+        bars_replayed: fields.barsReplayed === undefined ? null : fields.barsReplayed,
+    }, options);
+}
+
+// ------------------------------------------------------------------ run folders
+
+/**
+ * Check run folders against the ledger: every folder with a manifest.json or error.json must carry a trial id that
+ * the ledger holds, with the same config hash. Returns {checked, problems: [text]}. Run folders are git-ignored
+ * and local, so this only covers the checkout it runs in.
+ */
+function auditRuns(runsDir, view) {
+    const started = new Map();
+    for (const rec of view.records) if (rec.stage === 'started') started.set(rec.trial_id, rec);
+    const problems = [];
+    let checked = 0;
+    for (const name of listDir(runsDir)) {
+        const dir = path.join(runsDir, name);
+        let doc = null;
+        for (const file of ['manifest.json', 'error.json']) {
+            const text = readTextOrNull(path.join(dir, file));
+            if (text !== null) {
+                try {
+                    doc = JSON.parse(text);
+                } catch (error) {
+                    problems.push(`${name}/${file}: not valid JSON`);
+                }
+                break;
+            }
+        }
+        if (doc === null) continue;
+        checked++;
+        const id = doc.trial && doc.trial.trial_id;
+        if (!id) {
+            problems.push(`${name}: result without a trial id (it was not run through the ledger)`);
+        } else if (!started.has(id)) {
+            problems.push(`${name}: trial ${id} is not in the ledger`);
+        } else if (started.get(id).config_hash !== doc.config_sha256) {
+            problems.push(`${name}: config hash differs from the ledger's record of trial ${id}`);
+        }
+    }
+    return {checked, problems};
+}
+
+module.exports = {
+    TrialError, startTrial, finishTrial, failTrial, preflight,
+    loadLedgers, checkChainText, checkAgainst, buildTrials, countTrials, parameterSets, summaryTable, tableToCsv,
+    summariseReturns, auditRuns, readGitState, readRefFiles, branchWriter, trialIdFor,
+    DEFAULT_TRIALS_DIR, TRIALS_REL, FILE_EXT, TABLE_COLUMNS, STAGES, FAMILY_RE, WRITER_RE,
+};
