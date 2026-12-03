@@ -89,6 +89,21 @@ function wilson(wins, n) {
 
 const undef = (reason, extra) => Object.assign({value: null, reason: reason}, extra);
 
+/** Expectancy: the mean R of a list of R multiples. */
+function expectancyR(rs) {
+    return mean(rs);
+}
+
+/**
+ * Profit factor of a list of R multiples: gross profit in R (R > 0) over gross loss in R (R < 0). `value` is null
+ * when there is no losing trade (the ratio is not defined).
+ */
+function profitFactorOf(rs) {
+    const grossWin = sum(rs.filter(r => r > 0));
+    const grossLoss = -sum(rs.filter(r => r < 0));
+    return {value: grossLoss > 0 ? grossWin / grossLoss : null, gross_profit_r: grossWin, gross_loss_r: grossLoss};
+}
+
 /**
  * Block bootstrap of the mean R by calendar week of exit (UTC, Monday to Sunday). Whole weeks are drawn with
  * replacement from the weeks that have a trade; each replicate is total R over total trades of the drawn weeks.
@@ -294,7 +309,7 @@ function computeMetrics(trades, options = {}) {
     const se = sd === null ? null : sd / Math.sqrt(n);
     const boot = blockBootstrap(ordered, opts.bootstrapReps, opts.seed);
     out.expectancy_r = {
-        value: mean(rs), n: n, total_r: totalR,
+        value: expectancyR(rs), n: n, total_r: totalR,
         standard_error: se, standard_error_reason: se === null ? 'fewer than 2 trades' : null,
         stdev_r: sd,
         bootstrap_ci95: boot.low === null ? null : [boot.low, boot.high],
@@ -317,11 +332,10 @@ function computeMetrics(trades, options = {}) {
     }
     out.median_r = {value: median(sorted), n: n};
 
-    const grossWin = sum(wins);
-    const grossLoss = -sum(losses);
-    out.profit_factor = grossLoss > 0 ?
-        {value: grossWin / grossLoss, gross_profit_r: grossWin, gross_loss_r: grossLoss, n: n} :
-        undef('no losing trade: the ratio is not defined', {gross_profit_r: grossWin, gross_loss_r: 0, n: n});
+    const pf = profitFactorOf(rs);
+    out.profit_factor = pf.value !== null ?
+        {value: pf.value, gross_profit_r: pf.gross_profit_r, gross_loss_r: pf.gross_loss_r, n: n} :
+        undef('no losing trade: the ratio is not defined', {gross_profit_r: pf.gross_profit_r, gross_loss_r: 0, n: n});
     out.average_win_r = wins.length ? {value: mean(wins), n: wins.length} :
         undef('no winning trade', {n: 0});
     out.average_loss_r = losses.length ? {value: mean(losses), n: losses.length} :
@@ -403,4 +417,4 @@ function computeMetrics(trades, options = {}) {
 }
 
 module.exports = {computeMetrics, blockBootstrap, seededRandom, tCritical, drawdownR, drawdownPct, wilson,
-    DEFAULTS, WEEK_MS, MONDAY_EPOCH_MS};
+    expectancyR, profitFactorOf, quantile, stdev, DEFAULTS, WEEK_MS, MONDAY_EPOCH_MS};

@@ -2,7 +2,8 @@
 
 `npm run backtest:report -- <run folder>` turns a finished backtest run (`docs/backtest.md`) into a trade log and a
 fixed set of metrics, computed the same way for every run. Variants can then be compared, and later tasks (baselines,
-the profit eval, walk-forward, the leaderboard) build on these files.
+the profit eval, walk-forward, the leaderboard) build on these files. The random-entry and buy-and-hold baselines
+are in [backtest-baselines.md](backtest-baselines.md).
 
 Backtest only: nothing here places an order or talks to an exchange. The trading rules and the simulated broker are
 unchanged by this task.
