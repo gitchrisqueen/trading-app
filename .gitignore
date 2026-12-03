@@ -97,6 +97,7 @@ temp/
 
 # Backtest run outputs (see docs/backtest.md)
 /runs/
+/walkforward/
 
 # Docker Hub auth used by shell_scripts/start_tradingapp.sh (local only, never commit)
 aws_docker_config.json
