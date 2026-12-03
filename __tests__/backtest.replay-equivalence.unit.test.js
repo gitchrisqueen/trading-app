@@ -13,6 +13,10 @@
  * 5bfeecc, after the zone detection of T19 (#135). The default seed and length changed then (seed 4, four days;
  * see DEFAULTS in fixtures/replay-synthetic.js), because the first seed placed no orders under T19.
  *
+ * T20 (freshness as visits, #65) changed the default. The values above stay pinned under
+ * `freshnessRules: 'legacy'` (they are exactly the values of 5bfeecc, so the legacy count is unchanged); the values
+ * under the new default, `spec`, were computed on the T20 branch and are pinned beside them.
+ *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
  */
@@ -21,8 +25,8 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest, hashJson} = require('../src/backtest/runner');
 const {syntheticReplay} = require('./fixtures/replay-synthetic');
 
-// Computed on unmodified master 5bfeecc (2026-12-03)
-const EXPECTED = Object.freeze({
+// Computed on unmodified master 5bfeecc (2026-12-03). Run under freshnessRules 'legacy'.
+const LEGACY = Object.freeze({
     barsReplayed: 5760,
     ledgerEntries: 27,
     ledgerHash: 'f688c6ee257b745663c26126f373eff07b38e24a42e683a6cbef9dd54aa98c0f',
@@ -30,6 +34,18 @@ const EXPECTED = Object.freeze({
     requestsHash: '0080ebc78461b40bb25c9e1e70effeea33b71139736374a2f9d80c88a86585fd',
     methods: {placeOrder: 25, cancelByLabel: 22},
     fills: {entry: 7, stop: 6},
+});
+
+// Computed on the T20 branch (2026-12-03). Run under the default freshnessRules 'spec': fewer brackets, because a
+// zone a wick has touched is no longer fresh.
+const SPEC = Object.freeze({
+    barsReplayed: 5760,
+    ledgerEntries: 23,
+    ledgerHash: '96894d6176b4ecff687cd39c648d955ea9747254da2d8bc0d6d94d1c56415c45',
+    requests: 41,
+    requestsHash: '758aceb0296d3bf28e14b50b36d6df248a2fb87d59716dfd2dce9c75a175331b',
+    methods: {placeOrder: 22, cancelByLabel: 19},
+    fills: {entry: 6, stop: 5},
 });
 
 function count(items, key) {
@@ -40,7 +56,7 @@ function count(items, key) {
     return out;
 }
 
-describe('replay equivalence', () => {
+describe.each([['legacy', LEGACY], ['spec', SPEC]])('replay equivalence, freshnessRules %s', (rules, EXPECTED) => {
     let result;
 
     beforeAll(async () => {
@@ -51,7 +67,8 @@ describe('replay equivalence', () => {
         // The engine reports unprotected positions and failed events on the console; keep the test output quiet
         const spies = ['log', 'error', 'warn'].map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
         try {
-            result = await runBacktest({connector: connector, timeframes: s.timeframes});
+            result = await runBacktest({connector: connector, timeframes: s.timeframes,
+                params: {freshnessRules: rules}});
         } finally {
             spies.forEach((spy) => spy.mockRestore());
         }

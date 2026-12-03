@@ -83,12 +83,14 @@ describe('getOddEnhancers', () => {
         expect([3, 4, 6, 7].map((n) => tl.getOddEnhancers(base(n), LTF).time)).toEqual([2, 1, 1, 0]);
     });
 
-    test('freshness: 1 touch is 3, 2 touches is 1.5, 3 or more is 0', () => {
-        const scores = [f.DBR, f.DBR.concat([f.bar(6, 93, 93.5, 89, 92)]), f.DBR_FULL_RETEST].map((bars) => {
+    test('freshness (T20): no visit is 3, one visit is 1.5, two or more is 0', () => {
+        const twoVisits = f.DBR_FULL_RETEST.concat([
+            f.bar(9, 102, 110, 101, 109), f.bar(10, 93, 93.5, 89, 92), f.bar(11, 92, 103, 91, 102)]);
+        const scores = [f.DBR, f.DBR.concat([f.bar(6, 93, 93.5, 89, 92)]), f.DBR_FULL_RETEST, twoVisits].map((bars) => {
             const {tl} = makeLogic({bars: {[LTF]: bars}, price: 110});
             return tl.getOddEnhancers(f.DBR_BASE, LTF).freshness;
         });
-        expect(scores).toEqual([3, 1.5, 0]);
+        expect(scores).toEqual([3, 1.5, 1.5, 0]);
     });
 
     test('profit zone: HTF reward / risk of 3 or more is 3, 2 or more is 1.5, else 0', () => {

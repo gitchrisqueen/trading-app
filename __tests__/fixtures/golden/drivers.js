@@ -194,8 +194,10 @@ const KINDS = {
         return {legOutCount: legs ? legs.length : 0};
     },
 
+    // The zone is the one the engine detected (it carries its lines and where its leg-out ends, T20)
     freshness({tl, tf}, fx) {
-        const base = zoneBars(fx, tf);
+        tl.assessTimeFrame(tf.LTF);
+        const base = engineZone(tl, fx, tf);
         return {fresh: tl.isFreshZone(base, tf.LTF), freshnessScore: tl.getOddEnhancers(base, tf.LTF).freshness};
     },
 

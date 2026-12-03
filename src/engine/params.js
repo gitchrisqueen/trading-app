@@ -33,8 +33,19 @@ const DEFAULT_PARAMS = Object.freeze({
     // Invalidated zones kept per timeframe for logging (not traded)
     invalidatedZoneHistory: 50,
 
-    // --- Freshness ---
-    // A zone stays fresh while price has crossed its edges at most this many times
+    // --- Freshness (T20, spec section 5) ---
+    // 'spec' (default): count visits to the zone after its leg-out (src/engine/freshness.js). 'legacy': the count
+    // before T20 (crossings of the zone's wick range, a wick-only touch missed), kept for backtest comparison
+    // only: TradingLogic.init refuses it outside a backtest.
+    freshnessRules: 'spec',
+    // What makes a bar part of a visit: 'wick' (the whole bar, high to low, overlaps the zone; research default,
+    // image29 draws the retracements at the proximal line and gives no wick or body rule) or 'body' (only the
+    // open-to-close body overlaps it)
+    freshnessTouch: 'wick',
+    // A zone is fresh for the curve while its visits are at most this many. 0: only a zone price has not come back
+    // to is fresh (spec section 12 item 9, research default); a zone scored 1.5 is not fresh. Spec rules only
+    freshMaxVisits: 0,
+    // Legacy rules only: a zone stays fresh while price has crossed its edges at most this many times
     freshMaxTouches: 1,
 
     // --- Context rules (curve, trend and the decision table; task T22) ---
@@ -65,6 +76,7 @@ const DEFAULT_PARAMS = Object.freeze({
     atrSmoothing: 'simple',
 
     // --- Odds enhancers ---
+    // Legacy freshness rules only (the odds enhancers score the legacy touch count)
     freshnessScoreFresh: 3, // touch count at or below freshnessFreshMaxTouches
     freshnessFreshMaxTouches: 1,
     freshnessScoreRetested: 1.5, // touch count equal to freshnessRetestedTouches
@@ -206,5 +218,31 @@ function assertZoneDetection(params, isBacktest) {
     }
 }
 
-module.exports = {DEFAULT_PARAMS, CONTEXT_RULES, ZONE_DETECTIONS, createParams, assertContextRules,
-    assertZoneDetection};
+/** Freshness rules (`freshnessRules`, task T20). 'legacy' is the pre-T20 count, kept for backtests only. */
+const FRESHNESS_RULES = Object.freeze(['spec', 'legacy']);
+/** What counts as touching a zone (`freshnessTouch`, task T20). */
+const FRESHNESS_TOUCHES = Object.freeze(['wick', 'body']);
+
+/**
+ * Throws unless the freshness setting may run here: a known `freshnessRules` and `freshnessTouch`, and 'spec'
+ * always; 'legacy' only in a backtest (the same rule as `assertZoneDetection`).
+ * @param {Object} params
+ * @param {boolean} isBacktest
+ */
+function assertFreshnessRules(params, isBacktest) {
+    if (!FRESHNESS_RULES.includes(params.freshnessRules)) {
+        throw new Error(`freshnessRules must be one of ${FRESHNESS_RULES.join(', ')}; got ${params.freshnessRules}`);
+    }
+    if (!FRESHNESS_TOUCHES.includes(params.freshnessTouch)) {
+        throw new Error(`freshnessTouch must be one of ${FRESHNESS_TOUCHES.join(', ')}; got ${params.freshnessTouch}`);
+    }
+    if (!(Number.isInteger(params.freshMaxVisits) && params.freshMaxVisits >= 0)) {
+        throw new Error('freshMaxVisits must be an integer of 0 or more');
+    }
+    if (params.freshnessRules === 'legacy' && !isBacktest) {
+        throw new Error("freshnessRules 'legacy' is for backtest comparison only: refused outside a backtest");
+    }
+}
+
+module.exports = {DEFAULT_PARAMS, CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, FRESHNESS_TOUCHES, createParams,
+    assertContextRules, assertZoneDetection, assertFreshnessRules};

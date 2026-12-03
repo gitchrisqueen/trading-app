@@ -18,7 +18,7 @@ const trend = require('./trend');
 const oddsEnhancers = require('./oddsenhancers');
 const matrix = require('./matrix');
 const tradePlan = require('./tradeplan');
-const {createParams, assertContextRules, assertZoneDetection} = require('./params');
+const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules} = require('./params');
 const tlUtils = require('../utils');
 const barseries = require('./barseries');
 
@@ -55,6 +55,50 @@ function getZoneTouchCount(zone, barMap, now) {
 }
 
 /**
+ * The bars at or after `from` and up to `now`, oldest first, as an array. A BarSeries answers with binary searches;
+ * any other Map is sorted by time. An empty map gives an empty array.
+ * @param {Map<number, Object>} barMap
+ * @param {number} from
+ * @param {number} now
+ * @returns {Array<Object>}
+ */
+function getBarsFrom(barMap, from, now) {
+    if (barMap.size === 0) {
+        return [];
+    }
+    if (barMap instanceof barseries.BarSeries && barMap.isRegular()) {
+        return Array.from(barMap.range(from, now, now).values()).filter((bar) => bar.time >= from);
+    }
+    let bars = [];
+    for (const bar of barMap.values()) {
+        if (bar.time >= from && bar.time <= now) {
+            bars.push(bar);
+        }
+    }
+    return bars.sort((a, b) => a.time - b.time);
+}
+
+/**
+ * Freshness of a zone under `p.freshnessRules`: `{count, fresh, score}` (src/engine/freshness.js). `spec` advances
+ * the zone's visit counter in `trackers` over the bars it has not seen; `legacy` is the touch count before T20
+ * (`getZoneTouchCount`, so a BarSeries still extends its cached count), with no score (the odds enhancers score the
+ * touch count).
+ * @param {Array<Object>} zone
+ * @param {Map<number, Object>} barMap
+ * @param {number} now
+ * @param {Object} p - parameters
+ * @param {Map<number, Object>} [trackers]
+ * @returns {{count: number, fresh: boolean, score: (number|null)}}
+ */
+function assessFreshness(zone, barMap, now, p, trackers) {
+    if (p.freshnessRules === 'legacy') {
+        let count = getZoneTouchCount(zone, barMap, now);
+        return {count: count, fresh: freshness.legacyIsFresh(count, p.freshMaxTouches), score: null};
+    }
+    return freshness.assess(zone, (from) => getBarsFrom(barMap, from, now), p, trackers);
+}
+
+/**
  * Bars as a Map keyed by time. A Map is returned as is; an array of bars is keyed by each bar's `time`.
  * @param {Map<number, Object>|Array<Object>} bars
  * @returns {Map<number, Object>}
@@ -79,6 +123,7 @@ class StrategyEngine {
         this.isBacktest = !!(options && options.backtest === true);
         assertContextRules(this.params, this.isBacktest);
         assertZoneDetection(this.params, this.isBacktest);
+        assertFreshnessRules(this.params, this.isBacktest);
     }
 
     /**
@@ -92,13 +137,16 @@ class StrategyEngine {
      * @param {{buylimit: string, selllimit: string, buystopmarket: string, sellstopmarket: string}}
      *        snapshot.orderTypes - order-type strings for the bracket orders
      * @param {{HTF: Map, ITF: Map, LTF: Map}} [snapshot.baseMaps] - bases found so far; new bases are merged in
+     * @param {{HTF: Map, ITF: Map, LTF: Map}} [snapshot.freshnessStates] - the visit counters a previous call
+     *        returned (spec freshness, T20). Passing them back makes each call count only the new bars; without
+     *        them every call counts from scratch. The answer is the same either way.
      * @param {number} [snapshot.htfReward] - kept when the curve cannot be placed (default: params)
      * @param {number} [snapshot.htfRisk] - kept when the curve cannot be placed (default: params)
      * @param {string} [snapshot.trend] - previous trend key, kept when too few pivots are found under
      *        `contextRules: 'legacy'` (default unknown). Under 'spec' too few pivots name the trend Unknown.
      * @param {Object} [snapshot.params] - parameter overrides for this call only
-     * @returns {{baseMaps: Object, zones: Object, curve: string, trend: string, htfReward: number,
-     *          htfRisk: number, intents: Array<Object>}}
+     * @returns {{baseMaps: Object, freshnessStates: Object, zones: Object, curve: string, trend: string,
+     *          htfReward: number, htfRisk: number, intents: Array<Object>}}
      * @throws {Error} Under `contextRules: 'legacy'` only: "Trend is not known" when the ITF has too few pivots and
      *         no previous trend is given, and "Curve is not known", as TradingLogic.determineTrades does. Under
      *         'spec' an unknown curve or trend means no intents.
@@ -107,9 +155,11 @@ class StrategyEngine {
         let p = snapshot.params ? Object.assign({}, this.params, snapshot.params) : this.params;
         assertContextRules(p, this.isBacktest);
         assertZoneDetection(p, this.isBacktest);
+        assertFreshnessRules(p, this.isBacktest);
         let now = snapshot.now;
         let result = {
             baseMaps: {},
+            freshnessStates: {},
             zones: {},
             curve: curve.CURVE.UNKNOWN,
             trend: snapshot.trend || trend.TREND.UNKNOWN,
@@ -126,8 +176,9 @@ class StrategyEngine {
             result.baseMaps[role] = this.updateBases(barMap, previous, now, p);
 
             let bases = Array.from(result.baseMaps[role].values());
+            let trackers = this.trackersFor(snapshot, result, role, result.baseMaps[role]);
             result.zones[role] = zones.classifyZones(bases, snapshot.prices[role],
-                (base) => freshness.isFresh(this.touchCount(base, barMap, now), p.freshMaxTouches));
+                (base) => assessFreshness(base, barMap, now, p, trackers).fresh);
 
             if (role === 'HTF') {
                 this.placeCurve(result, p, snapshot.prices.HTF, barMap, now);
@@ -171,10 +222,24 @@ class StrategyEngine {
             p.excitingBodyFraction);
     }
 
-    /** @private */
-    touchCount(zone, barMap, now) {
-        return getZoneTouchCount(zone, barMap, now);
+    /**
+     * The visit counters of one role: the ones passed in, kept for the zones that still exist, else new. Stored in
+     * `result.freshnessStates` for the caller to pass back. @private
+     */
+    trackersFor(snapshot, result, role, baseMap) {
+        let given = snapshot.freshnessStates && snapshot.freshnessStates[role];
+        let trackers = new Map();
+        if (given) {
+            for (const [key, tracker] of given) {
+                if (baseMap.has(key)) {
+                    trackers.set(key, tracker);
+                }
+            }
+        }
+        result.freshnessStates[role] = trackers;
+        return trackers;
     }
+
 
     /** @private */
     placeCurve(result, p, price, barMap, now) {
@@ -249,8 +314,10 @@ class StrategyEngine {
         // Scored on the opposing zone (KNOWN DEFECT, fixed by T21)
         let barMap = barMaps[role];
         let lastTime = opposing[opposing.length - 1].time;
+        let fresh = assessFreshness(opposing, barMap, snapshot.now, p, result.freshnessStates[role]);
         let enhancers = oddsEnhancers.getOddEnhancers({
-            touchCount: this.touchCount(opposing, barMap, snapshot.now),
+            touchCount: fresh.count,
+            freshnessScore: fresh.score,
             legs: oddsEnhancers.getLegsOut(Array.from(getBarsMapped(barMap, lastTime, snapshot.now,
                 snapshot.now).values()), p.excitingBodyFraction),
             zoneLength: opposing.length,
@@ -265,6 +332,7 @@ class StrategyEngine {
 StrategyEngine.ROLES = ROLES;
 StrategyEngine.getBarsMapped = getBarsMapped;
 StrategyEngine.getZoneTouchCount = getZoneTouchCount;
+StrategyEngine.assessFreshness = assessFreshness;
 StrategyEngine.toBarMap = toBarMap;
 
 module.exports = StrategyEngine;

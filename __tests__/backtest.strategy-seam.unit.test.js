@@ -84,10 +84,10 @@ function tsmomConfig(extra = {}) {
 }
 
 describe('selecting zones is byte-identical to before the seam', () => {
-    // Pinned on master 133f3c4, before this change, with the same scenario and config (manifest path 'MANIFEST'
+    // Pinned on master 6beeac9, before this change, with the same scenario and config (manifest path 'MANIFEST'
     // when hashed, as the config hash depends on the path)
     const PINNED = {
-        config: 'f4668557a97ab943ba8a94c73f0eb77fe5ce581fcbd35ae246c44a4387fb39b3',
+        config: '902f10f24cfb6fdbbd515c74b55fbf7bfdd1ffd660158d3e1b65e0f75186221f',
         ledger: '5053809a5859ae5d09ad8a6c5917b106a0a07b04d50a19ff933908dfa58e8771',
         requests: '2fd8062b531af2db563fbec7d570f78531b145a8c1d89f33c5642c0b51eb0065',
         decisions: 'f9c39260f3ebfc8190d2bb9de6aec7875ad82b1f1b06b78e5ddcdaa95be79b12',
@@ -119,7 +119,8 @@ describe('config', () => {
         expect(cfg.tsmom).toEqual(tsmom.DEFAULTS);
         expect(cfg).not.toHaveProperty('timeframes');
         expect(normaliseConfig(tsmomConfig({tsmom: {longOnly: true}})).tsmom.longOnly).toBe(true);
-        for (const key of ['timeframes', 'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup']) {
+        for (const key of ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode',
+            'marketSetup']) {
             expect(() => normaliseConfig(tsmomConfig({[key]: 'daily'}))).toThrow(/zones strategy only/);
         }
         expect(() => normaliseConfig(tsmomConfig({tsmom: {bogus: 1}}))).toThrow(/Unknown tsmom parameter/);

@@ -13,7 +13,7 @@ const oddsEnhancers = require('./engine/oddsenhancers');
 const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
-const {createParams, assertContextRules, assertZoneDetection} = require('./engine/params');
+const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules} = require('./engine/params');
 const market = require('./engine/market');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
@@ -40,7 +40,7 @@ class TradingLogic {
      *        default 60000) while one event handler is still running
      * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js)
      * @param {boolean} [options.backtest] - true when this engine replays history. Only a backtest may run with
-     *        `contextRules`, `zoneDetection`, `sizingMode` or `marketSetup` set to 'legacy'; the
+     *        `contextRules`, `zoneDetection`, `freshnessRules`, `sizingMode` or `marketSetup` set to 'legacy'; the
      *        constructor and `init` refuse them otherwise.
      * @param {Object} [options.instrumentSpec] - the instrument facts for sizing (tick size, contract size,
      *        inverse or linear, minimum size, taker fee), see sizing.normalizeSizingSpec. Defaults to the
@@ -53,6 +53,7 @@ class TradingLogic {
         this.instrumentSpec = (options && options.instrumentSpec) || null;
         assertContextRules(this.params, this.isBacktest);
         assertZoneDetection(this.params, this.isBacktest);
+        assertFreshnessRules(this.params, this.isBacktest);
         sizing.validateSizingConfig(this.params, this.runMode);
         // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
         this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
@@ -116,6 +117,9 @@ class TradingLogic {
         this.invalidatedZones = new Map();
         // Keys of removed zones per timeframe, so a rescan does not find (and report) one again
         this.removedZoneKeys = new Map();
+        // Visit counters per timeframe and zone (spec freshness, T20): each zone remembers its count and the last
+        // bar examined, so a new bar only advances them
+        this.freshnessTrackers = new Map();
 
         this.curvePlacements = {
             HIGH:
@@ -280,6 +284,7 @@ class TradingLogic {
     async init() {
         // The live start-up refuses the pre-T22 rules, also when they were set after construction
         assertContextRules(this.params, this.isBacktest);
+        assertFreshnessRules(this.params, this.isBacktest);
         // Likewise the pre-T25 market setup, a preset whose bars cannot be supplied, and the timeframes in use
         market.assertTimeframesSupplied({HTF: this.HTF, ITF: this.ITF, LTF: this.LTF}, this.isBacktest);
         market.assertMarketSetup(this.params, this.isBacktest);
@@ -807,6 +812,16 @@ class TradingLogic {
         // Discover each zone (Direction doesnt matter because we map on first base time and sort latter when needed
         zones.classifyZones(bases, currentPrice, (base) => this.isFreshZone(base, timeframe),
             this.zoneMap.get(timeframe));
+        // Forget the visit counters of zones that are gone
+        let trackers = this.freshnessTrackers.get(timeframe);
+        if (trackers) {
+            let known = this.baseMap.get(timeframe);
+            for (const key of trackers.keys()) {
+                if (!known || !known.has(key)) {
+                    trackers.delete(key);
+                }
+            }
+        }
     }
 
     /**
@@ -1095,21 +1110,33 @@ class TradingLogic {
         }
     }
 
-    getZoneTouchCount(zone, timeframe) {
-        let barMap = this.barMap.get(timeframe);
-        if (barMap instanceof BarSeries) {
-            // Same count as below, extended from the last call instead of recounted (src/engine/barseries.js)
-            return StrategyEngine.getZoneTouchCount(zone, barMap, this.clock.now());
+    /**
+     * Freshness of a zone under `params.freshnessRules` (src/engine/freshness.js): its count, whether it is fresh and
+     * its score. Under the spec rules the zone's visit counter advances from the last bar it examined.
+     * @param zone
+     * @param timeframe
+     * @returns {{count: number, fresh: boolean, score: (number|null)}}
+     */
+    assessFreshness(zone, timeframe) {
+        if (!this.freshnessTrackers.has(timeframe)) {
+            this.freshnessTrackers.set(timeframe, new Map());
         }
-        let lastZoneBar = zone[zone.length - 1];
-        let lastZoneBarTime = lastZoneBar.time;
-        let searchBars = this.getBarsMapped(timeframe, lastZoneBarTime);
-        return freshness.getZoneTouchCount(zone, searchBars);
+        return StrategyEngine.assessFreshness(zone, this.barMap.get(timeframe), this.clock.now(), this.params,
+            this.freshnessTrackers.get(timeframe));
+    }
+
+    /**
+     * Visits to the zone after its leg-out (spec rules), or the legacy touch count (`freshnessRules: 'legacy'`).
+     * @param zone
+     * @param timeframe
+     * @returns {number}
+     */
+    getZoneTouchCount(zone, timeframe) {
+        return this.assessFreshness(zone, timeframe).count;
     }
 
     isFreshZone(zone, timeframe) {
-        let crosses = this.getZoneTouchCount(zone, timeframe);
-        return freshness.isFresh(crosses, this.params.freshMaxTouches);
+        return this.assessFreshness(zone, timeframe).fresh;
     }
 
     determineCurve() {
@@ -1321,10 +1348,11 @@ class TradingLogic {
 
     getOddEnhancers(zoneLTF, timeframe) {
         // Inputs are read in the same order as before T17: touches, legs out, then the HTF reward and risk
-        let touchCount = this.getZoneTouchCount(zoneLTF, timeframe);
+        let fresh = this.assessFreshness(zoneLTF, timeframe);
         let legs = this.getLegsOut(zoneLTF, timeframe);
         return oddsEnhancers.getOddEnhancers({
-            touchCount: touchCount,
+            touchCount: fresh.count,
+            freshnessScore: fresh.score,
             legs: legs,
             zoneLength: zoneLTF.length,
             htfReward: this.getHTFReward(),

@@ -19,7 +19,7 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
-const {CONTEXT_RULES, ZONE_DETECTIONS, createParams} = require('../../src/engine/params');
+const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, createParams} = require('../../src/engine/params');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const tsmom = require('../../src/strategies/tsmom');
@@ -30,7 +30,8 @@ const trials = require('../../src/backtest/trials');
 const MINUTE_MS = 60000;
 // `zones` is the trading engine (TradingLogic); `tsmom` the time-series momentum benchmark (docs/benchmark-tsmom.md)
 const STRATEGIES = ['zones', 'tsmom'];
-const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup'];
+const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode',
+    'marketSetup'];
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -80,8 +81,8 @@ function normaliseConfig(raw) {
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup', 'family', 'purpose', 'strategy', 'tsmom',
-        'fundingHistory'];
+        'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode', 'marketSetup', 'family', 'purpose', 'strategy',
+        'tsmom', 'fundingHistory'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -128,6 +129,10 @@ function normaliseConfig(raw) {
     if (!ZONE_DETECTIONS.includes(zoneDetection)) {
         throw new Error(`Config zoneDetection must be one of ${ZONE_DETECTIONS.join(', ')}`);
     }
+    const freshnessRules = raw.freshnessRules === undefined ? 'spec' : raw.freshnessRules;
+    if (!FRESHNESS_RULES.includes(freshnessRules)) {
+        throw new Error(`Config freshnessRules must be one of ${FRESHNESS_RULES.join(', ')}`);
+    }
     const sizingMode = raw.sizingMode === undefined ? 'spec' : raw.sizingMode;
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
@@ -142,6 +147,7 @@ function normaliseConfig(raw) {
         startingEquityBTC: equity,
         contextRules: contextRules,
         zoneDetection: zoneDetection,
+        freshnessRules: freshnessRules,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
     }, funding);
@@ -208,7 +214,8 @@ function createRunDir(out, id) {
  * engine, and the trial record writes it out over the defaults, so the record cannot miss a switch.
  */
 function engineParams(config) {
-    return {contextRules: config.contextRules, zoneDetection: config.zoneDetection, sizingMode: config.sizingMode,
+    return {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
+        freshnessRules: config.freshnessRules, sizingMode: config.sizingMode,
         marketSetup: config.marketSetup, instrument: config.instrument};
 }
 
