@@ -25,6 +25,7 @@ const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const tsmom = require('../../src/strategies/tsmom');
 const fundingFilter = require('../../src/engine/fundingfilter');
+const slowTrend = require('../../src/engine/slowtrend');
 const zoneBreak = require('../../src/engine/zonebreak');
 const carry = require('../../src/strategies/carry');
 const {loadFundingSeries, loadFundingRows} = require('../../src/backtest/fundinghistory');
@@ -46,7 +47,7 @@ const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBuffe
 // Exit keys written into the normalised config and the engine parameters only when set and not the default (V08a)
 const OPTIONAL_EXIT_KEYS = ['timeStopBars'];
 // Entry filters (variants, each off by default and absent from the normalised config when off)
-const GATE_KEYS = ['fundingFilter'];
+const GATE_KEYS = ['slowTrendGate', 'fundingFilter'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
     'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
@@ -198,8 +199,16 @@ function normaliseConfig(raw) {
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
+    const timeframes = resolveTimeframes(raw.timeframes || 'daily', marketSetup);
+    // The slow-trend gate (docs/variant-slow-trend.md) is written only when on, so an 'off' config hashes as master
+    try {
+        slowTrend.assertSlowTrendGate({slowTrendGate: raw.slowTrendGate}, timeframes);
+    } catch (e) {
+        throw new Error(`Config ${e.message}`);
+    }
+    const gate = slowTrend.isOn(raw) ? {slowTrendGate: 'on'} : {};
     return Object.assign(common, {
-        timeframes: resolveTimeframes(raw.timeframes || 'daily', marketSetup),
+        timeframes: timeframes,
         broker: broker,
         startingEquityBTC: equity,
         contextRules: contextRules,
@@ -210,6 +219,7 @@ function normaliseConfig(raw) {
         sizingMode: sizingMode,
         marketSetup: marketSetup,
     }, exitParams, funding, zoneMode,
+    gate,
     normaliseFundingFilter(raw));
 }
 
@@ -341,6 +351,7 @@ function engineParams(config) {
         ...Object.fromEntries(OPTIONAL_EXIT_KEYS.filter((key) => config[key] !== undefined)
             .map((key) => [key, config[key]])),
         ...zoneBreak.configEntry(config.zoneTradeMode),
+        ...(config.slowTrendGate ? {slowTrendGate: config.slowTrendGate} : {}),
         ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {})};
 }
 

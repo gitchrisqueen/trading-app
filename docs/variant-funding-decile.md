@@ -51,8 +51,9 @@ reward-to-risk minimum and the odds-enhancer minimum), just before it would be a
 Both decision paths apply it the same way: `TradingLogic.determineTrades` (live and backtest) through
 `TradingLogic.entryFilter`, and `StrategyEngine.decideTrades` through `StrategyEngine.entryFilter`. Both call the one
 pure module `src/engine/fundingfilter.js`. `entryFilter` is one function that returns null when no filter is on, or
-`{blocked, ...facts}`; it has the same shape as the slow-trend gate's hook in the open V02 pull request, so the two
-merge into one function.
+`{blocked, ...facts}`. The slow-trend gate (V02, `slowTrendGate`) runs through the same hook. With both on, a
+bracket is queued only when neither blocks it; the reason recorded is the first that blocks (slow trend, then
+funding) and the record carries both filters' facts (`__tests__/engine.entryfilters-combined.unit.test.js`).
 
 **Funding source.** The funding rows are data, not a parameter: the backtest command loads them with
 `loadFundingRows` (`src/backtest/fundinghistory.js`, through the holdout guard) from the window's start

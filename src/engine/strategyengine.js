@@ -22,6 +22,7 @@ const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRul
     require('./params');
 const exits = require('./exits');
 const fundingFilter = require('./fundingfilter');
+const slowTrend = require('./slowtrend');
 const zoneBreak = require('./zonebreak');
 const candles = require('./candles');
 const tlUtils = require('../utils');
@@ -170,6 +171,35 @@ function toBarMap(bars) {
     return new Map((bars || []).map((bar) => [bar.time, bar]));
 }
 
+/** The facts of an entry-filter result: every key but `blocked`. */
+function filterFacts(result) {
+    let facts = Object.assign({}, result);
+    delete facts.blocked;
+    return facts;
+}
+
+/**
+ * The entry filters' results for one bracket as one: null when no filter is on, else `{blocked, ...facts}`, where
+ * `blocked` is the reason of the first filter that blocks, in the order given (slow trend, then funding), or null, and
+ * the facts are every filter's. A filter can only keep a bracket out of the queue, so with several on a bracket is
+ * queued only when none blocks it. Used by StrategyEngine.entryFilter and TradingLogic.entryFilter.
+ * @param {Array<{blocked: (string|null)}>} results
+ * @returns {{blocked: (string|null)}|null}
+ */
+function combineFilters(results) {
+    if (results.length === 0) {
+        return null;
+    }
+    let out = {blocked: null};
+    for (const result of results) {
+        Object.assign(out, filterFacts(result));
+        if (out.blocked === null && result.blocked !== null) {
+            out.blocked = result.blocked;
+        }
+    }
+    return out;
+}
+
 class StrategyEngine {
 
     /**
@@ -187,6 +217,7 @@ class StrategyEngine {
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
         assertScoringRules(this.params, this.isBacktest);
+        slowTrend.assertSlowTrendGate(this.params);
         fundingFilter.assertMode(this.params);
     }
 
@@ -227,6 +258,7 @@ class StrategyEngine {
         exits.assertExitRules(p, this.isBacktest);
         assertFreshnessRules(p, this.isBacktest);
         assertScoringRules(p, this.isBacktest);
+        slowTrend.assertSlowTrendGate(p, snapshot.timeframes);
         fundingFilter.assertFundingFilter(p, snapshot.fundingRows);
         let now = snapshot.now;
         let result = {
@@ -376,7 +408,7 @@ class StrategyEngine {
                 reason = 'Confirmation entry needs exitRules spec';
             }
             // Entry filters (variants, off by default) see only a bracket that passed every rule, as in TradingLogic
-            let filter = reason === null ? this.entryFilter(bo, snapshot, p) : null;
+            let filter = reason === null ? this.entryFilter(bo, barMaps, snapshot, p) : null;
             if (filter !== null && filter.blocked !== null) {
                 reason = filter.blocked;
             }
@@ -396,21 +428,10 @@ class StrategyEngine {
                 entryMode: reason === null ? decision.entryMode : null,
                 reason: reason
             };
-            intents.push(filter === null ? intent : Object.assign(intent, {fundingFilter: filter.fundingFilter}));
+            // Every filter's facts go on the intent; `blocked` is already in `reason`
+            intents.push(filter === null ? intent : Object.assign(intent, filterFacts(filter)));
         }
         return intents;
-    }
-
-    /**
-     * The entry filters for a bracket that passed every rule (TradingLogic.entryFilter): null when none is on, else
-     * `{blocked, ...facts}`. Today the one filter is the funding-decile filter, on `snapshot.fundingRows`.
-     * @private
-     */
-    entryFilter(bo, snapshot, p) {
-        if (!fundingFilter.isOn(p)) {
-            return null;
-        }
-        return fundingFilter.check(bo.direction, snapshot.fundingRows, snapshot.now);
     }
 
     /**
@@ -499,6 +520,25 @@ class StrategyEngine {
         }, p);
     }
 
+    /**
+     * The entry filters for a bracket that passed every rule (TradingLogic.entryFilter): null when none is on, else
+     * `{blocked, ...facts}` (combineFilters). The slow-trend gate (V02) reads the closed bars of the daily role; the
+     * funding-decile filter (V04) reads `snapshot.fundingRows`.
+     * @private
+     */
+    entryFilter(bo, barMaps, snapshot, p) {
+        let results = [];
+        if (slowTrend.isOn(p)) {
+            let role = slowTrend.dailyRole(snapshot.timeframes);
+            results.push(slowTrend.check(p, bo.direction,
+                closedBars(barMaps[role], snapshot.timeframes[role], snapshot.now), snapshot.now));
+        }
+        if (fundingFilter.isOn(p)) {
+            results.push(fundingFilter.check(bo.direction, snapshot.fundingRows, snapshot.now));
+        }
+        return combineFilters(results);
+    }
+
     /** Entry zone to trade order (TradingLogic.getTradeOrder). @private */
     tradeOrder(zone, role, result, barMaps, snapshot, p) {
         let price = snapshot.prices[role];
@@ -548,5 +588,6 @@ StrategyEngine.getBarsTail = getBarsTail;
 StrategyEngine.barSource = barSource;
 StrategyEngine.assessFreshness = assessFreshness;
 StrategyEngine.toBarMap = toBarMap;
+StrategyEngine.combineFilters = combineFilters;
 
 module.exports = StrategyEngine;
