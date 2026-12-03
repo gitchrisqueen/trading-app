@@ -337,7 +337,7 @@ those pages were read through a search summary and not from the page text itself
 | `slippageTicks` | 2 | Top of the plan's 1 to 2 tick range. Ticks, not price: the same on every instrument |
 | `sameBarMode` | `pessimistic` | Stop before target; entry and stop both fill |
 | `restingGapFill` | `limit` | A resting order never fills better than its price |
-| `makerFee` / `takerFee` | the spec's commissions; 0.00015 / 0.00035 for a legacy config | Deribit instrument commissions, 2026-12-02. An explicit option overrides only the named instrument: an object keyed by instrument name, or a bare number with a single instrument. The `broker.makerFee` and `broker.takerFee` properties read back only a bare-number option or the legacy default, and are `undefined` for a spec-only broker |
+| `makerFee` / `takerFee` | the spec's commissions; 0.00015 / 0.00035 for a legacy config | Deribit instrument commissions, 2026-12-02. An explicit option overrides only the named instrument: an object keyed by instrument name, or a bare number with a single instrument. The `broker.makerFee` and `broker.takerFee` properties read back only a bare-number option or, when every instrument is a legacy config, the legacy default; they are `undefined` otherwise and are never the rate charged |
 | `fundingSeries` / `fundingRate8h` | none / 0 | Supply the historical series for a real run. With more than one instrument both are objects keyed by instrument name |
 | `barMs` | 60000 | 1-minute bars |
 | `depositBTC` | 1 when a BTC-settled instrument exists, else none | Starting equity |

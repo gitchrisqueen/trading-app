@@ -388,6 +388,11 @@ describe('several instruments in one run', () => {
         expect(specs.makerFee).toBeUndefined();
         expect(specs.takerFee).toBeUndefined();
         expect(new SimBroker({instruments: [SOL], deposits: {USDC: 1}, makerFee: 0.0002}).makerFee).toBe(0.0002);
+        // A legacy config mixed with a full spec: the default would be wrong for the spec, so there is none
+        const mixed = new SimBroker({
+            instruments: [{name: 'BTC-PERPETUAL', tickSize: 0.5, contractSize: 10}, SOL], deposits: {USDC: 1}
+        });
+        expect(mixed.makerFee).toBeUndefined();
         expect(new SimBroker().makerFee).toBe(0.00015);
         expect(new SimBroker().takerFee).toBe(0.00035);
     });

@@ -110,7 +110,8 @@ class SimBroker extends iDataConnector {
     /**
      * @param {Object} [options]
      * @param {Array<Object>} [options.instruments]  Specs from `loadInstrumentSpec`, or legacy configs
-     *        `{name, tickSize, contractSize, leverage}` (inverse, settled in BTC). The first is the default
+     *        `{name, tickSize, contractSize, leverage}` (BTC-PERPETUAL or ETH-PERPETUAL only: inverse, settled in the
+     *        base currency). The first is the default
      *        instrument. Default: BTC-PERPETUAL, tick 0.5, contract 10 USD.
      * @param {string} [options.fillRule]        'trade_through' (default) | 'penetrate_n' | 'touch'
      * @param {number} [options.penetrateTicks]  N for 'penetrate_n' (default 2)
@@ -121,7 +122,10 @@ class SimBroker extends iDataConnector {
      * @param {number|Object} [options.makerFee]  Fraction of notional that overrides the instrument's own maker
      *        commission (a spec's, else 0.00015 for a legacy config). An object keyed by instrument name; a bare
      *        number is accepted only with one instrument. Unlisted instruments keep their own commission
-     * @param {number|Object} [options.takerFee]  Same for the taker fee (legacy default 0.00035)
+     *        The `broker.makerFee` property only echoes a bare-number option, or the legacy default 0.00015 when
+     *        every instrument is a legacy config; it is `undefined` otherwise and is never the rate charged, which
+     *        is decided per instrument
+     * @param {number|Object} [options.takerFee]  Same for the taker fee (legacy default 0.00035, same read-out rule)
      * @param {Array<{time_ms: number, rate: number}>|Object} [options.fundingSeries]  8-hour funding rates; each
      *        rate applies from its time_ms until the next entry. An object keyed by instrument name; a bare array
      *        is accepted only with one instrument
@@ -177,13 +181,13 @@ class SimBroker extends iDataConnector {
             }
         }
         // Legacy read-out of the rate a legacy config is charged: a bare-number option, else the default when
-        // some instrument is a legacy config, else undefined (specs carry their own commissions). The fee
+        // every instrument is a legacy config, else undefined (specs carry their own commissions). The fee
         // actually charged is decided per instrument by `_fee`.
-        const anyLegacy = Array.from(this._instruments.values()).some(c => c.legacy);
+        const allLegacy = Array.from(this._instruments.values()).every(c => c.legacy);
         this.makerFee = typeof options.makerFee === 'number' ? options.makerFee :
-            (anyLegacy ? DEFAULT_MAKER_FEE : undefined);
+            (allLegacy ? DEFAULT_MAKER_FEE : undefined);
         this.takerFee = typeof options.takerFee === 'number' ? options.takerFee :
-            (anyLegacy ? DEFAULT_TAKER_FEE : undefined);
+            (allLegacy ? DEFAULT_TAKER_FEE : undefined);
         this._setupFunding(options);
         this.barMs = options.barMs !== undefined ? options.barMs : 60000;
         this.maxDeliveries = options.maxDeliveries !== undefined ? options.maxDeliveries : 10000;
