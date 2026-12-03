@@ -40,6 +40,7 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `tradeplan.js` | Entry, stop and target; bracket order object (refused when the stop or target is on the wrong side of the entry); uid and label; reward-to-risk | zones, price, odds enhancers, order types | bracket orders, numbers, strings |
 | `sizing.js` | `positionSize` (size from the stop distance, tick form and inverse form, round down, leverage check), config checks, the instrument-spec view, and the legacy sizing kept for backtests | entry, stop, equity, instrument spec, parameters | `{size, reason, ...}`, numbers |
 | `exits.js` | Entries and exits (T23): stop buffer, limit and confirmation entries, the exit plans and their targets, the reward-to-risk filter per plan, the stop moves (breakeven, technical trail), the missed-entry rule, the parameter checks | a bracket, prices, bars, zone lines, parameters | prices, `{stop, reason}` or null, booleans |
+| `minriskcost.js` | Variant V13 ([variant-min-risk-cost.md](variant-min-risk-cost.md)), off by default: the cost-aware minimum risk, an entry filter applied when a bracket is queued, and its start-up check | a bracket's planned entry, stop and entry order type, the tick size, parameters | `null` (off) or `{blocked, minRiskCost}` |
 | `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
 | `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, stop moves (spec and legacy), broken-bracket clean-up, and the risk-limit choke point (`entryRiskRefusal`, `enforceRiskLimits`, T24) | a Broker and its host (TradingLogic) | orders on the broker |
 | `risklimits.js` | Risk limits (T24): daily loss, drawdown, open positions and open risk, loss streak, engine health, kill switch, the risk state file; see [risk-limits.md](risk-limits.md) | equity, trade results, handler and close outcomes, the clock, parameters | `null` or why an entry is refused; pause or halt |
@@ -693,3 +694,15 @@ finishes the bracket; while its close has not filled, the bracket waits in a new
 reduce_only legs resting (`TradeManager.settleTimeStop`): flat, they are cancelled and the instrument is freed;
 still open after `bracketReleaseGraceMs`, the rest is closed with `flattenBracket`. `StrategyEngine` only validates
 the two settings: they act on the order side.
+
+### Cost-aware minimum risk variant V13
+
+An entry filter, off by default, documented in [variant-min-risk-cost.md](variant-min-risk-cost.md). Not a course
+rule.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `minRiskCostMultiple` | not set (off) | N: a bracket whose risk fraction \|E - S\| / E is under N times the cost of its stop-out path is not queued (`minriskcost.filterBracket`, called by `TradingLogic.entryFilter` and `StrategyEngine.entryFilter`) |
+| `minRiskMakerFee`, `minRiskTakerFee`, `minRiskSlippageTicks` | not set | the cost figures, written by the backtest run command from the resolved broker settings when the filter is on. Missing while on: the engine refuses to start |
+
+None of the four is in `DEFAULT_PARAMS`, so the recorded parameters of a run without the filter are unchanged.
