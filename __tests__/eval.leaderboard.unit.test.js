@@ -127,6 +127,16 @@ describe('every trial is counted', () => {
         expect(md).toContain('run \\| outside &lt;b&gt;the&lt;/b&gt; ledger');
     });
 
+    test('a family with no candidate shows the family\'s own reason on its rows', () => {
+        const f = fresh();
+        fx.writeTrial(f.trialsDir, {i: 40, family: 'v05-bench', key: 'b', runId: 'run-bench', writer: 'w9',
+            from: fx.FROM, to: fx.TO, trades: []});
+        const e = board(f).entries.find(x => x.run_id === 'run-bench');
+        expect(e.statistics.dsr).toMatchObject({status: 'cannot_compute', reason: 'no_r_trades'});
+        const other = board(f).entries.find(x => x.run_id === 'run-a2');
+        expect(other.statistics.dsr.reason).toBe('not_family_candidate');
+    });
+
     test('a ledger that does not verify stops the build', () => {
         expect(() => lb.buildLeaderboard({view: {ok: false, error: 'broken'}, cards: []})).toThrow(/does not verify/);
         expect(() => lb.buildLeaderboard({view: null, cards: []})).toThrow(/missing/);

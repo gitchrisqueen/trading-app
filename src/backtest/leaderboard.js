@@ -491,7 +491,8 @@ function buildLeaderboard({view, cards, holdoutStartMs, holdoutStart}) {
             r.trial_id));
         for (const r of plain) {
             const v = verified.get(r.trial_id);
-            const isCandidate = f.candidate && f.candidate.trial_id === r.trial_id;
+            // With no family candidate the family's DSR is itself not computed, and its reason is the one to show
+            const isCandidate = !f.candidate || f.candidate.trial_id === r.trial_id;
             entries.push({id: r.trial_id, kind: 'run', family, out_of_sample: OOS_DECLARED, run_id: r.run_id,
                 param_hash: r.param_hash, repeat_of: r.repeat_of, purpose: r.purpose, from: r.from, to: r.to,
                 ledger_trades: r.n_trades, card: cardStatus(r.trial_id, verified, refusedByKey),

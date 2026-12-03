@@ -510,7 +510,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "cannot compute (not_family_candidate)"
+            "detail": "cannot compute (no_r_trades)"
           },
           {
             "condition": "backtest_overfitting",
@@ -532,9 +532,9 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
           "passes": false,
-          "reason": "not_family_candidate",
+          "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
@@ -934,7 +934,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "cannot compute (not_family_candidate)"
+            "detail": "cannot compute (no_r_trades)"
           },
           {
             "condition": "backtest_overfitting",
@@ -956,9 +956,9 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
           "passes": false,
-          "reason": "not_family_candidate",
+          "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
@@ -1146,7 +1146,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "cannot compute (not_family_candidate)"
+            "detail": "cannot compute (no_r_trades)"
           },
           {
             "condition": "backtest_overfitting",
@@ -1168,9 +1168,9 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "detail": "no finished trial has a trade with an R multiple, so its weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, \"Benchmarks\"",
           "passes": false,
-          "reason": "not_family_candidate",
+          "reason": "no_r_trades",
           "status": "cannot_compute",
           "value": null
         },
