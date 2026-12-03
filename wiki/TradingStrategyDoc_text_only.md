@@ -267,6 +267,8 @@ Mechanics (md):
 
 Defaults (research default, medium confidence): `entry_mode = "limit"`, with the limit at the proximal line. Confirmation mode enters after an LTF close back across the proximal line.
 
+A limit entry that is not yet sent is missed once price has reached the line (issue #179). The bot queues a trade and sends the limit on a later pass. If price is then at the limit price or past it toward the stop (on the proximal line, inside the zone, on the stop or beyond it), nothing is sent and the trade leaves the queue. "Before price reaches the proximal line" no longer holds, and a line touched exactly counts as reached (section 5). The trade is not kept for a later pass: the visit in progress is the retracement a resting limit would have traded, and a later placement would carry the freshness score from before that visit. It is not a finished trade either: a later signal for the same zones, scored again, may be queued. An order sent from inside the zone would be a zone entry, which is not implemented. The engine before this rule sent a stop-market order at the limit price instead. That behaviour is kept only under `exit_rules = "legacy"`, for backtest comparison.
+
 ---
 
 ## 11. Orders, exits and sizing
@@ -377,12 +379,12 @@ Each item below is not precise enough to code. The default is a spec choice. It 
 | 17 | Strength angles | ATR multiples. See section 9 |
 | 18 | Minimum odds-enhancer score | 8 |
 | 19 | Stop buffer ("just beyond distal") | `max(2 ticks, 0.1 x ATR(14))` |
-| 20 | Entry buffer ("before price reaches the proximal line") | Limit at the proximal line |
+| 20 | Entry buffer ("before price reaches the proximal line") | Limit at the proximal line. A queued limit not yet sent when price reaches that line (on it, inside the zone or beyond) is missed: not sent, removed from the queue (section 10) |
 | 21 | Plan #2 target (2R) versus the 3:1 minimum | `min_reward_risk = 3.0` applies to Plan #1 and the opposing-zone target. Plan #2 is an explicit exception |
 | 22 | Confirmation entry: reversal definition and order type | LTF close back across the proximal line. Market order on that bar's close |
-| 23 | Zone entry trigger | Not implemented |
+| 23 | Zone entry trigger | Not implemented. No order is sent from inside the zone in limit mode (section 10) |
 | 24 | Weekly preset LTF: 240 min or 60 min | 240 min |
-| 25 | Missed entry: price moves toward the target without filling | Cancel at 1/3 of the way to the target (the current code uses 2/3) |
+| 25 | Missed entry: price moves toward the target without filling | Cancel at 1/3 of the way to the target (the current code uses 2/3). A limit not yet sent is also missed once price reaches the proximal line (section 10) |
 | 26 | Breakeven price (fees) | Entry price. A fee offset is not specified |
 | 27 | Key Conditions, Asset-Class Specific and All Asset Classes enhancers | Not implemented |
 | 28 | Technical trail: "violated" on a close or a touch, which demand zone is "newly formed" | Close beyond the zone. The nearest fresh zone below price |
@@ -453,7 +455,7 @@ Confidence is taken from the alignment plan, section 5, where the plan lists the
 | `min_stop_distance_ticks` | 2 | number, 0 or more | low | research default (item 37) |
 | `confirmation_max_slip_r` | 0.25 | number, 0 or more | low | research default (item 38) |
 | `entry_offset_ticks` | 0 | number, 0 or more | low | research default (item 20) |
-| `exit_rules` | spec | spec, legacy | decision | `legacy` is the engine's entry and exit behaviour before T23. It is for backtest comparison only, and a live start-up refuses it |
+| `exit_rules` | spec | spec, legacy | decision | `legacy` is the engine's entry and exit behaviour before T23, and the stop-market entry sent from inside the zone before #179. It is for backtest comparison only, and a live start-up refuses it |
 | `risk_pct` | 0.01 | 0 to 0.02 | low | md caps it at 2%. The default is a research default |
 | `max_leverage` | 3 | number above 0 | low | implementation guard, not in the source: notional over equity never above this; a larger size is cut to it (engine parameter `maxLeverage`) |
 | `include_costs_in_risk` | on | on, off | low | implementation choice, not in the source: the loss at the stop includes the taker fee on the stop fill and the stop slippage (engine parameter `includeCostsInRisk`) |

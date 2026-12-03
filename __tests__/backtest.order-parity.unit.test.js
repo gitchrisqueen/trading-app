@@ -195,8 +195,11 @@ describe('order parity, the comparison catches a difference', () => {
     // the simulated ones. Without these, a harness that compared a list with itself would pass every test above.
     let base;
 
+    // The base must reach a stop edit and an entry cancel. Since #179 (no stop-market entry from inside the zone) the
+    // spec-rule scenarios on this seed reach no stop edit, so the base is the legacy exit rules scenario, which does.
+    // The mutants change the adapter, not the rules, so the rule set of the base does not matter.
     beforeAll(async () => {
-        base = await runBoth(SCENARIOS[1]);
+        base = await runBoth(SCENARIOS[3]);
     }, 240000);
 
     const MUTANTS = Object.freeze({

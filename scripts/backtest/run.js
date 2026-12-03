@@ -43,10 +43,12 @@ const STRATEGIES = ['zones', 'tsmom', 'carry'];
 const BENCHMARKS = {tsmom: tsmom, carry: carry};
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
+// Exit keys written into the normalised config and the engine parameters only when set and not the default (V08a)
+const OPTIONAL_EXIT_KEYS = ['timeStopBars'];
 // Entry filters (variants, each off by default and absent from the normalised config when off)
 const GATE_KEYS = ['fundingFilter'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
-    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, GATE_KEYS);
+    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -99,7 +101,7 @@ function normaliseConfig(raw) {
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
         'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
         'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory',
-        'carry'].concat(EXIT_KEYS, GATE_KEYS);
+        'carry'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -173,6 +175,10 @@ function normaliseConfig(raw) {
     const exitParams = {};
     for (const key of EXIT_KEYS) {
         exitParams[key] = raw[key] === undefined ? DEFAULT_PARAMS[key] : raw[key];
+    }
+    // timeStopBars 0 is off, the same as a missing key: left out, so the config hash does not change
+    for (const key of OPTIONAL_EXIT_KEYS) {
+        if (raw[key] !== undefined && raw[key] !== 0) exitParams[key] = raw[key];
     }
     try {
         exits.assertExitRules(Object.assign({}, DEFAULT_PARAMS, exitParams), true);
@@ -325,6 +331,8 @@ function engineParams(config) {
         freshnessRules: config.freshnessRules, scoringRules: config.scoringRules, scoreMode: config.scoreMode,
         sizingMode: config.sizingMode, marketSetup: config.marketSetup, instrument: config.instrument,
         ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]])),
+        ...Object.fromEntries(OPTIONAL_EXIT_KEYS.filter((key) => config[key] !== undefined)
+            .map((key) => [key, config[key]])),
         ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {})};
 }
 

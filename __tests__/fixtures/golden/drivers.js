@@ -298,6 +298,19 @@ const KINDS = {
         return {cancelled: connector.callsTo('cancelByLabel').length > 0};
     },
 
+    // A queued limit entry (fx.bracket) with price at fx.price: what one placement pass sends for it ('limit',
+    // 'stop_market', 'market' or 'none') and whether it is still queued afterwards
+    async place({tl, connector}, fx) {
+        const b = fx.bracket;
+        const blank = tl.getBracketOrderBlank();
+        const uid = `S:${b.stop}|E:${b.entry}|T:${b.target}|1700000000|1700000100`;
+        tl.ordersQueue.set(uid, tl.createCompleteBracketOrder(b.direction === 'buy' ? blank.BUY : blank.SELL,
+            b.stop, b.entry, b.target, {}));
+        await tl.placeQueuedBracketOrders();
+        const sent = connector.callsTo('placeOrder').map((c) => c.args[1].replace(/^(buy|sell)_/, ''));
+        return {sent: sent.length ? sent[0] : 'none', queued: tl.getQueuedOrders().has(uid)};
+    },
+
     // Position size in contracts or USD (fx.form 'tick' or 'inverse'), as the engine sizes a bracket (T18).
     // The fixtures test the risk rule alone: costs are off and the leverage check is out of the way (it has its
     // own tests), so the size is exactly floor(risk amount / loss at the stop).
