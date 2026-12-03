@@ -34,8 +34,10 @@ const MINUTE_MS = 60000;
 const STRATEGIES = ['zones', 'tsmom'];
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
+// Exit keys written into the normalised config and the engine parameters only when set and not the default (V08a)
+const OPTIONAL_EXIT_KEYS = ['timeStopBars'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode',
-    'marketSetup'].concat(EXIT_KEYS);
+    'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -86,7 +88,7 @@ function normaliseConfig(raw) {
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
         'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode', 'marketSetup', 'family', 'purpose', 'strategy',
-        'tsmom', 'fundingHistory'].concat(EXIT_KEYS);
+        'tsmom', 'fundingHistory'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -148,6 +150,10 @@ function normaliseConfig(raw) {
     const exitParams = {};
     for (const key of EXIT_KEYS) {
         exitParams[key] = raw[key] === undefined ? DEFAULT_PARAMS[key] : raw[key];
+    }
+    // timeStopBars 0 is off, the same as a missing key: left out, so the config hash does not change
+    for (const key of OPTIONAL_EXIT_KEYS) {
+        if (raw[key] !== undefined && raw[key] !== 0) exitParams[key] = raw[key];
     }
     try {
         exits.assertExitRules(Object.assign({}, DEFAULT_PARAMS, exitParams), true);
@@ -230,7 +236,9 @@ function engineParams(config) {
     return {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
         freshnessRules: config.freshnessRules, sizingMode: config.sizingMode,
         marketSetup: config.marketSetup, instrument: config.instrument,
-        ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]]))};
+        ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]])),
+        ...Object.fromEntries(OPTIONAL_EXIT_KEYS.filter((key) => config[key] !== undefined)
+            .map((key) => [key, config[key]]))};
 }
 
 /** The SimBroker settings a config resolves to, written out so the trial record does not rely on defaults. */
