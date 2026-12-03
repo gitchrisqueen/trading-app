@@ -21,6 +21,7 @@ const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./params');
 const exits = require('./exits');
+const zoneBreak = require('./zonebreak');
 const candles = require('./candles');
 const tlUtils = require('../utils');
 const barseries = require('./barseries');
@@ -179,6 +180,7 @@ class StrategyEngine {
     constructor(params, options = {}) {
         this.params = createParams(params);
         this.isBacktest = !!(options && options.backtest === true);
+        zoneBreak.assertZoneTradeMode(this.params);
         assertContextRules(this.params, this.isBacktest);
         assertZoneDetection(this.params, this.isBacktest);
         exits.assertExitRules(this.params, this.isBacktest);
@@ -215,6 +217,7 @@ class StrategyEngine {
      */
     evaluate(snapshot) {
         let p = snapshot.params ? Object.assign({}, this.params, snapshot.params) : this.params;
+        zoneBreak.assertZoneTradeMode(p);
         assertContextRules(p, this.isBacktest);
         assertZoneDetection(p, this.isBacktest);
         exits.assertExitRules(p, this.isBacktest);
@@ -232,12 +235,15 @@ class StrategyEngine {
             intents: []
         };
         let barMaps = {};
+        // The zones each role's update removed (variant V03 reads the LTF's)
+        let invalidated = {};
 
         for (const role of ROLES) {
             let barMap = toBarMap(snapshot.bars[role]);
             barMaps[role] = barMap;
             let previous = snapshot.baseMaps && snapshot.baseMaps[role];
-            result.baseMaps[role] = this.updateBases(barMap, previous, now, p);
+            invalidated[role] = [];
+            result.baseMaps[role] = this.updateBases(barMap, previous, now, p, invalidated[role]);
 
             let bases = Array.from(result.baseMaps[role].values());
             let trackers = this.trackersFor(snapshot, result, role, result.baseMaps[role]);
@@ -254,6 +260,9 @@ class StrategyEngine {
                 if (found.trend !== null) {
                     result.trend = found.trend;
                 }
+            } else if (zoneBreak.isOn(p)) {
+                // Variant V03: break-and-retest intents replace the reversal intents (TradingLogic.determineTrades)
+                result.intents = this.decideBreakTrades(invalidated.LTF, barMap, snapshot, p);
             } else {
                 result.intents = this.decideTrades(result, barMaps, snapshot, p);
             }
@@ -266,22 +275,24 @@ class StrategyEngine {
      * the first bar of the newest previous base onward merged in (TradingLogic.updateBaseMap).
      * @private
      */
-    updateBases(barMap, previous, now, p) {
-        let found = this.findBases(barMap, previous, now, p);
+    updateBases(barMap, previous, now, p, invalidated = []) {
+        let found = this.findBases(barMap, previous, now, p, invalidated);
         // Measure each new zone once, now that it is detected (T21); later scoring reads the stored measures
         oddsEnhancers.measureZones(found, previous, barSource(barMap, now), p);
         return found;
     }
 
     /** @private */
-    findBases(barMap, previous, now, p) {
+    findBases(barMap, previous, now, p, invalidated = []) {
         if (p.zoneDetection !== zones.DETECTION.LEGACY) {
             // Spec detection (T19), as TradingLogic.updateSpecZoneMap. Invalidated zones are dropped here; the
-            // engine keeps no history of them.
+            // engine keeps no history of them, only this update's list in `invalidated` (variant V03).
             let prev = previous || new Map();
             let scanStart = zones.getScanStartTime(prev);
             let bars = getBarsMapped(barMap, scanStart === undefined ? 0 : scanStart, now, now);
-            return zones.updateZoneMap(prev, bars, scanStart, p).zones;
+            let updated = zones.updateZoneMap(prev, bars, scanStart, p);
+            invalidated.push(...updated.invalidated);
+            return updated.zones;
         }
         if (previous) {
             // An empty previous map has no newest base: start at the first bar, as updateBaseMap's default does
@@ -374,6 +385,53 @@ class StrategyEngine {
                 // setup is not accepted.
                 entryMode: reason === null ? decision.entryMode : null,
                 reason: reason
+            });
+        }
+        return intents;
+    }
+
+    /**
+     * Variant V03 (TradingLogic.determineBreakTrades): one intent per LTF zone the bar that closed last broke and that
+     * was fresh before that bar (src/engine/zonebreak.js). The curve, the trend, the decision table and the
+     * odds-enhancer minimum do not gate it; the reward-to-risk filter reads the plan's own R target. Each intent
+     * carries the setup the retest window reads (`breakRetest`).
+     * @private
+     */
+    decideBreakTrades(invalidated, barMap, snapshot, p) {
+        let now = snapshot.now;
+        let hits = zoneBreak.newBreaks(invalidated, now,
+            tlUtils.getTimeFrameInMinutes(snapshot.timeframes.LTF) * 60 * 1000);
+        if (hits.length === 0) {
+            return [];
+        }
+        let market = {tick: snapshot.tickSize > 0 ? snapshot.tickSize : p.minTickSize,
+            atr: candles.getAtr(closedBars(barMap, snapshot.timeframes.LTF, now), p.atrPeriod, p.atrSmoothing)};
+        let intents = [];
+        for (const hit of hits) {
+            let before = Array.from(getBarsMapped(barMap, hit.zone[0].time, hit.time - 1, now).values());
+            if (!zoneBreak.freshBeforeBreak(hit.zone, before, hit.time, p)) {
+                continue;
+            }
+            let order = zoneBreak.buildBreakOrder(hit, p, market,
+                tradePlan.getBracketOrderBlank(snapshot.orderTypes, p.contractMultiple), 'pending');
+            if (!order) {
+                continue;
+            }
+            let bo = order.bracketOrder;
+            let pass = exits.rewardRiskCheck(bo, p).pass;
+            intents.push({
+                uid: tradePlan.getBOUID(bo, order.targetZoneTimeStampMilli, order.entryZoneTimeStampMilli),
+                timeframe: 'LTF',
+                zone: hit.zone.zoneType,
+                bracketOrder: bo,
+                entryZoneTimeStampMilli: order.entryZoneTimeStampMilli,
+                targetZoneTimeStampMilli: order.targetZoneTimeStampMilli,
+                rewardRisk: tradePlan.getBORRratio(bo),
+                score: null,
+                accepted: pass,
+                entryMode: pass ? 'limit' : null,
+                reason: pass ? null : 'RR was too low',
+                breakRetest: order.setup
             });
         }
         return intents;
