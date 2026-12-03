@@ -178,5 +178,5 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   whole bar map on each call. Making that faster is an engine change and is not part of this task. The run's
   manifest and profile summary are posted on the pull request that added this file.
 - **Engine defects show up in results.** The smoke run hit a defect where a finished bracket is re-placed and its
-  fill is never protected (issue #121), and the zone-type defect pinned for T19. A backtest of today's engine
-  measures those defects too.
+  fill is never protected (issue #121, fixed: a finished uid is no longer queued again), and the zone-type defect
+  pinned for T19. A backtest of today's engine measures the defects still open.
