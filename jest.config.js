@@ -219,6 +219,27 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Trade log, metrics and report (issue #58). Measured (statements / branches / functions / lines):
+        // tradelog 99.54 / 96.69 / 96.77 / 100, metrics 100 / 97.41 / 100 / 100, report 100 / 89.55 / 100 / 100
+        // locally (report branches are 90.29 in CI).
+        "**/src/backtest/tradelog.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 96,
+            "lines": 99
+        },
+        "**/src/backtest/metrics.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/report.js": {
+            "statements": 99,
+            "branches": 89,
+            "functions": 99,
+            "lines": 99
+        },
         // Measured 100 / 97.77 / 100 / 100.
         "**/src/backtest/instruments.js": {
             "statements": 99,
