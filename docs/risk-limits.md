@@ -88,7 +88,9 @@ order the limits stop is one that can open a position (an entry, not `reduce_onl
 ## One choke point
 
 `TradeManager.placeBracketOrder` asks `entryRiskRefusal()` before it reserves the instrument, for every entry: a
-queued limit or stop-market entry, a confirmation (market) entry, a direct call. `getOrderPromise`, the engine's only
+queued limit entry, a queued stop-market entry (sent only under `exitRules: 'legacy'` since #179), a confirmation (market)
+entry, a direct call. A limit entry missed because price is already in its zone (#179) sends nothing, so the limits
+are not asked. `getOrderPromise`, the engine's only
 call to `broker.placeOrder`, refuses any order that is not `reduce_only` while a pause or halt is in force or equity
 is unknown, so a path that skipped the first check still sends nothing. `queueOrder` refuses to queue during a pause
 or halt. A test reads the TradeManager source and fails if a second `placeOrder` call, or a second opening order,
