@@ -395,9 +395,7 @@ class StrategyEngine {
      * @private
      */
     entryFilter(bo, snapshot, p) {
-        if (!minRiskCost.isOn(p)) {
-            return null;
-        }
+        // filterBracket is null when the filter is off
         return minRiskCost.filterBracket(bo, snapshot.orderTypes, snapshot.tickSize > 0 ? snapshot.tickSize :
             p.minTickSize, p);
     }

@@ -120,7 +120,8 @@ describe('setting checks and helpers', () => {
         expect(minRiskCost.entryKindOf(bo(ORDER_TYPES.sellmarket), ORDER_TYPES)).toBe('market');
         expect(minRiskCost.entryKindOf(bo(ORDER_TYPES.buystopmarket), ORDER_TYPES)).toBe('stop_market');
         expect(minRiskCost.entryKindOf(bo(ORDER_TYPES.sellstopmarket), ORDER_TYPES)).toBe('stop_market');
-        expect(minRiskCost.entryKindOf(bo(undefined), undefined)).toBe('limit');
+        expect(minRiskCost.entryKindOf(bo(undefined), ORDER_TYPES)).toBe('limit');
+        expect(minRiskCost.entryKindOf(bo('some_other_type'), ORDER_TYPES)).toBe('limit');
     });
 
     test('filterBracket is null when off and checks the bracket when on', () => {
@@ -132,11 +133,9 @@ describe('setting checks and helpers', () => {
             .toThrow(/refused to start/);
     });
 
-    test('runParams: nothing when off; else override, then the instrument commission, then the default', () => {
+    test('runParams (on only): an override, then the instrument commission, then the default', () => {
         const d = SimBroker.DEFAULT_FEES;
         expect(d).toEqual({makerFee: 0.00015, takerFee: 0.00035});
-        expect(minRiskCost.runParams(undefined, {}, null, d)).toEqual({});
-        expect(minRiskCost.runParams(null, {}, null, d)).toEqual({});
         const broker = {makerFee: null, takerFee: null, slippageTicks: 2};
         expect(minRiskCost.runParams(10, broker, null, d)).toEqual(on(10));
         expect(minRiskCost.runParams(10, broker, {makerFee: 0.0002, takerFee: 0.0005}, d))

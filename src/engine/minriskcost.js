@@ -21,13 +21,17 @@
 
 /** Entry kinds the cost of the entry depends on. */
 const ENTRY_KINDS = Object.freeze(['limit', 'market', 'stop_market']);
+// The entry kind of each order type that is not a limit, by the connector's order-type key
+const TAKER_ENTRY_KINDS = Object.freeze({buymarket: 'market', sellmarket: 'market', buystopmarket: 'stop_market',
+    sellstopmarket: 'stop_market'});
 // A risk fraction this close to N x cost counts as equal, so the exact boundary passes despite float rounding.
 // 1e-12 of the price is far below one tick at any price the engine trades.
 const EPS = 1e-12;
 
 /** True when the filter is on: `minRiskCostMultiple` is set (not null or missing). */
 function isOn(p) {
-    return p.minRiskCostMultiple !== undefined && p.minRiskCostMultiple !== null;
+    // `!= null` is false for both null and a missing key
+    return p.minRiskCostMultiple != null;
 }
 
 const isFee = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x < 1;
@@ -103,19 +107,14 @@ function check({entry, stop, entryKind, tickSize}, p) {
  * The entry kind of a bracket's entry order: 'market' or 'stop_market' when its order type is one of those in
  * `orderTypes`, else 'limit'.
  * @param {Object} bracketOrder
- * @param {Object} orderTypes - the connector's order types (buylimit, buymarket, buystopmarket, ...)
+ * @param {Object} orderTypes - the connector's order types (buylimit, buymarket, buystopmarket, ...), required
  * @returns {string}
  */
 function entryKindOf(bracketOrder, orderTypes) {
     const type = bracketOrder.entry.orderType;
-    const types = orderTypes || {};
-    if (type && (type === types.buymarket || type === types.sellmarket)) {
-        return 'market';
-    }
-    if (type && (type === types.buystopmarket || type === types.sellstopmarket)) {
-        return 'stop_market';
-    }
-    return 'limit';
+    // Every connector defines all four keys, so a missing entry type matches none of them and is a limit
+    const key = Object.keys(TAKER_ENTRY_KINDS).find((k) => orderTypes[k] === type);
+    return key === undefined ? 'limit' : TAKER_ENTRY_KINDS[key];
 }
 
 /**
@@ -139,13 +138,11 @@ function filterBracket(bracketOrder, orderTypes, tickSize, p) {
 /**
  * The engine parameters the run command adds when the setting is on: N and the cost figures the simulated broker
  * will charge. `costs` is the run's resolved broker settings (`resolveCosts(config).broker`); `spec` the
- * instrument's own commissions; `defaults` the broker's fallback fees for an instrument that carries none.
- * @returns {Object} empty when off
+ * instrument's own commissions; `defaults` the broker's fallback fees for an instrument that carries none. Called
+ * only when the setting is on (scripts/backtest/run.js writes nothing when it is off).
+ * @returns {Object}
  */
 function runParams(multiple, costs, spec, defaults) {
-    if (multiple === undefined || multiple === null) {
-        return {};
-    }
     // The broker's order: an explicit fee setting, else the instrument's own commission, else its default
     const pick = (key) => {
         if (costs[key] !== null && costs[key] !== undefined) {

@@ -1474,9 +1474,8 @@ class TradingLogic {
                         this.log(`Didnt place order. ${filter.blocked}`);
                         continue;
                     }
-                    if (filter !== null) {
-                        Object.assign(facts, filter);
-                    }
+                    // A kept bracket's record carries the filter's figures (nothing when no filter is on)
+                    Object.assign(facts, filter);
                     if (this.params.exitRules === 'legacy') {
                         this.reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, facts);
                         this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
