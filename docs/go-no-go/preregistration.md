@@ -548,11 +548,19 @@ results PR adds the logs with `git add -f`.
 | `g1-zones-spec.walkforward.json` | `timeout --signal=TERM 360h node --max-old-space-size=12000 scripts/backtest/walkforward.js backtests/go-no-go/g1-zones-spec.walkforward.json --out walkforward --id gng-g1-zones-spec-a1 --writer gng-g1-zones-spec > gng-logs/g1-zones-spec-a1.log 2>&1` | 360 h |
 | `g1-zones-legacy-reference.walkforward.json` and each conditional zone walk-forward | the same with that config, `--id gng-<name>-a1`, `--writer gng-<name>`, log `gng-logs/<name>-a1.log` | 24 h |
 | each `.run.json` (tsmom, carry and their twins) | `timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/backtest/run.js --config backtests/go-no-go/<name>.run.json --out runs --run-id gng-<name>-a1 --writer gng-<name> > gng-logs/<name>-a1.log 2>&1`, then `node --max-old-space-size=12000 scripts/backtest/report.js runs/gng-<name>-a1` | 4 h |
-| doubled-cost re-runs of a zone walk-forward (A6, C4) | the command P1 adds, named in the freeze block, with `--id gng-<name>-costs2x-a1`, `--writer gng-<name>-costs2x`, log `gng-logs/<name>-costs2x-a1.log` | 4 h |
-| stitched scoring of A1 to A7 and the stitched random entry | the command P1 adds, `--id gng-<name>-score-a1`, log `gng-logs/<name>-score-a1.log` (no trial: scoring replays nothing) | 4 h |
-| C1 to C4, D1 and the carry judged series | the command P2 adds, log `gng-logs/<name>-risk-a1.log` | 4 h |
-| B1 to B3 (`npm run eval:stats` with the P3 and P4 additions) | `npm run eval:stats -- --runs runs --walkforward walkforward --json > gng-logs/eval-stats-a1.json` | 4 h |
-| the holdout read | the command P5 adds, run once, `--writer gng-holdout`, log `gng-logs/holdout-a1.log`; never `a2` (section 5) | 4 h |
+
+Commands owned by the prerequisites. Their flags are fixed by the prerequisite PRs; these ids, writers and logs are
+fixed now. A command that writes no trial still takes a `--writer` value, which it records in its output for the
+results PR. `<name>` is the candidate's config name, as above; `a2` exists only under the re-run rule of section 4.
+
+| Owner | Command | `--id` (attempt 1, then 2) | `--writer` | Log | Cap |
+|---|---|---|---|---|---|
+| P1 | Doubled-cost re-run of the G1 walk-forward (A6, C4) | `gng-g1-zones-spec-costs2x-a1`, `-a2` | `gng-g1-zones-spec-costs2x` | `gng-logs/g1-zones-spec-costs2x-a1.log` | 4 h |
+| P1 | Doubled-cost re-run of any other zone walk-forward | `gng-<name>-costs2x-a1`, `-a2` | `gng-<name>-costs2x` | `gng-logs/<name>-costs2x-a1.log` | 4 h |
+| P1 | Stitched scoring of A1 to A7, with the stitched random entry | `gng-<name>-score-a1`, `-a2` | `gng-<name>-score` | `gng-logs/<name>-score-a1.log` | 4 h |
+| P2 | C1 to C4, D1 and, for carry, the judged series | `gng-<name>-risk-a1`, `-a2` | `gng-<name>-risk` | `gng-logs/<name>-risk-a1.log` | 4 h |
+| P3, P4 | B1 to B3 for every candidate: `npm run eval:stats -- --runs runs --walkforward walkforward --json` with the P3 and P4 additions, output redirected to `gng-logs/eval-stats-a1.json` | `gng-eval-stats-a1`, `-a2` | `gng-eval-stats` | `gng-logs/eval-stats-a1.json` | 4 h |
+| P5 | The holdout read (section 5), both finalists in one call | `gng-holdout-a1` only; never a second attempt | `gng-holdout` | `gng-logs/holdout-a1.log` | 4 h |
 
 Each writer is distinct, so parallel commands never wait on one ledger lock. Do not pass `--quiet` to a walk-forward:
 its progress lines and the `RISK LIMIT` lines (section 1) are the record.
@@ -570,7 +578,8 @@ its progress lines and the `RISK LIMIT` lines (section 1) are the record.
   never a pattern). A hang is treated as an engine failure: the candidate fails with the reason "hung at fold k", and
   it is not re-run. If the process died with no line in the log (out of memory, host lost), that is an outside cause
   and the re-run rule of section 4 applies.
-- **Risk-limit lines.** At least every 3 hours, run `grep 'RISK LIMIT' gng-logs/<name>-a1.log | tail`. A
+- **Risk-limit lines.** At least every 3 hours, run `grep -nE 'fold [0-9]+/22|RISK LIMIT' gng-logs/<name>-a1.log | tail`, which shows each limit line
+  under the fold line it belongs to. A
   `stuck-handler` line means the engine halted on a wall-clock limit: stop the command with `kill -TERM <pid>` and
   follow the re-run rule of section 4. Any other `RISK LIMIT` line is not a reason to stop: it is recorded for the
   halt rule of section 1 (A4, C2) and the table of limit lines in the results PR.
