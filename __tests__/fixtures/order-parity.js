@@ -334,5 +334,30 @@ async function runLive(spec) {
         wire: live.exchange.wire, live: live};
 }
 
-module.exports = {runSimulated, runLive, normalizeSim, normalizeWire, fakeExchange, LiveWiredConnector, syntheticReplay,
-    MINUTE};
+/**
+ * The first place two action lists differ, for a failure message that names it.
+ * @returns {null|{index: number, simulated: Object, live: Object, simulatedCount: number, liveCount: number}}
+ */
+function firstDifference(simulated, live) {
+    const n = Math.max(simulated.length, live.length);
+    for (let i = 0; i < n; i++) {
+        if (JSON.stringify(simulated[i]) !== JSON.stringify(live[i])) {
+            return {index: i, simulated: simulated[i], live: live[i], simulatedCount: simulated.length,
+                liveCount: live.length};
+        }
+    }
+    return null;
+}
+
+/** One line of counts per action kind and order type, for choosing a scenario seed. */
+function summarizeActions(actions) {
+    const out = {};
+    for (const a of actions) {
+        const key = a.action + (a.type ? `:${a.type}` : '');
+        out[key] = (out[key] || 0) + 1;
+    }
+    return Object.keys(out).sort().map((k) => `${k} ${out[k]}`).join(', ');
+}
+
+module.exports = {firstDifference, summarizeActions, runSimulated, runLive, normalizeSim, normalizeWire,
+    fakeExchange, LiveWiredConnector, syntheticReplay, MINUTE};

@@ -23,9 +23,8 @@
 
 const SimBroker = require('../src/backtest/simbroker');
 const Deribit = require('../src/deribit');
-const Connection = jest.requireActual('deribit-v2-ws-gitchrisqueen');
-const {runSimulated, runLive, fakeExchange, syntheticReplay, normalizeSim, normalizeWire} =
-    require('./fixtures/order-parity');
+const {runSimulated, runLive, fakeExchange, syntheticReplay, normalizeSim, normalizeWire, firstDifference,
+    summarizeActions} = require('./fixtures/order-parity');
 const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 
 // Each scenario: engine parameters and, for the last one, an existing position seeded into both exchanges
@@ -78,9 +77,16 @@ describe.each(SCENARIOS)('order parity, $name', (scenario) => {
         expect(run.simulated.barsReplayed).toBeGreaterThan(0);
         expect(count(run.simulated.actions, (a) => a.action).place).toBeGreaterThan(0);
         expect(fills(run.simulated).length).toBeGreaterThan(0);
+        if (process.env.PARITY_DEBUG) {
+            // Counts per scenario, to choose a seed or params that trade (docs/testing.md, "Adding a scenario")
+            process.stdout.write(`[parity] ${scenario.name}: ${summarizeActions(run.simulated.actions)}; ` +
+                `fills ${fills(run.simulated).length}\n`);
+        }
     });
 
     test('the live path sends the same order actions as the simulated path', () => {
+        // The first difference by index, not a diff of the whole list: see docs/testing.md, "When a parity test fails"
+        expect(firstDifference(run.simulated.actions, run.live.actions)).toBeNull();
         expect(run.live.actions).toEqual(run.simulated.actions);
     });
 
@@ -253,6 +259,8 @@ describe('order parity, the two brokers directly (what the engine runs do not re
     });
 
     test('KNOWN DEFECT (E06d): the Deribit adapter resolves without sending an order of an unknown type', async () => {
+        // When #156 is fixed this test fails on purpose: replace it with a test that the adapter rejects an unknown
+        // type the way SimBroker does (`rejects.toThrow`), and delete the KNOWN DEFECT row in docs/testing.md.
         // KNOWN DEFECT (live adapter, issue #156): `Deribit.placeOrder` has no default branch in its switch, so an
         // order type outside its six strings resolves with nothing sent and nothing logged as an error, and the
         // engine records the order as placed. SimBroker rejects the same call. The engine takes its order types from

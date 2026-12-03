@@ -166,7 +166,7 @@ instrument and `market`.
 | A close is a reduce-only market order labelled `close_position` in `SimBroker`, `private/close_position` with type `market` on Deribit | Normalised to one `close` action |
 | The replay connector fills a close at the next bar's open and keeps a repeat close before then from opening a second order; live the close fills within milliseconds | Not an order-stream difference: the engine sends the same closes on both paths, and the fake exchange applies the same guard. It cannot change a result because a repeat close finds the position already closed live |
 | `editStopOrder` resolves `undefined` (Deribit, errors logged) or `false` (`SimBroker`, order not a resting stop) | Normalised: `TradeManager` awaits the call and ignores its value at all three call sites; neither throws |
-| `Deribit.placeOrder` silently resolves for an order type outside its six strings; `SimBroker` rejects | `KNOWN DEFECT (E06d)`, issue #156. The engine takes its types from `getOrderTypes()`, so it cannot send one today |
+| `Deribit.placeOrder` silently resolves for an order type outside its six strings; `SimBroker` rejects | `KNOWN DEFECT (E06d)`, issue #156. The engine takes its types from `getOrderTypes()`, so it cannot send one today. When #156 is fixed that test fails on purpose: replace it with a test that the adapter rejects the type as `SimBroker` does, and delete this row |
 
 **What it covers.** Place, edit, cancel and close, with the fields above, over six scenarios: spec rules with limit
 entries, plan 2 exits with the technical trail, the zone-target plan, the backtest-only legacy exit rules, confirmation
@@ -182,13 +182,31 @@ cancel, a size one contract short) must each make the comparison fail.
   answers to a close on a flat position.
 - The data side. Bars, the account, the price and the instrument list are read from the replay connector in both
   runs; the live adapter's `getBars`, ticker, portfolio and `init` handshake are not exercised.
+- Limit-order time-in-force and post-only handling: a limit that would cross the book is filled at its price in the
+  simulation; live it follows the exchange's rules for the order.
 - Failures: a rejected order or a failed cancel on the wire. The exit and order suites cover those with the fake
   connector.
+
+**When a parity test fails.**
+
+1. The title says which layer: `the live path sends the same order actions` (the lists differ), `the same orders fill`
+   (the lists match but fills do not: an argument the normal form does not carry), `wire shape` (a request key changed;
+   after a deliberate upgrade of `deribit-v2-ws-gitchrisqueen`, update `SHAPE` in that test), a mutant test (the
+   comparison no longer catches a regression: the normal form lost a field) or a direct-broker test.
+2. Re-run the one scenario with the engine's console output on:
+   `PARITY_DEBUG=1 npx jest __tests__/backtest.order-parity.unit.test.js --coverage=false -t '<scenario name>'`. The
+   whole file runs in under a minute on an idle machine (about 30 seconds measured once on 2026-12-03, not reproduced by CI).
+3. The failure message of the first test names the first differing action by index, with the simulated and the live
+   form and both counts. Read it against the table above.
+4. Decide where the difference lives: the adapter (`src/deribit.js`), the broker (`src/backtest/simbroker.js`) or the
+   engine's call to either. A new difference that cannot change a trading result is normalised in `normalizeSim` or
+   `normalizeWire` with a new table row; any other is fixed in its own PR, or pinned as a `KNOWN DEFECT` with an issue.
 
 **Adding a scenario.** Add an entry to `SCENARIOS` in the test file: engine `params`, the `replay` options for
 `syntheticReplay` (seed, days), and optionally `prepare(replay)` to seed the exchange before the first bar. The
 per-scenario tests run for it without more code. A scenario that places no orders fails the first test, so pick a seed
-that trades. When a new difference between the paths shows up, normalise it in `normalizeSim` or `normalizeWire` and add
+that trades: `PARITY_DEBUG=1 npx jest __tests__/backtest.order-parity.unit.test.js --coverage=false -t 'reaches fills'`
+prints the counts of each action kind and the number of fills per scenario. When a new difference between the paths shows up, normalise it in `normalizeSim` or `normalizeWire` and add
 a row to the table above with the reason it cannot change a trading result, or pin it as a `KNOWN DEFECT` with an issue.
 
 ## Reading the engine's log
