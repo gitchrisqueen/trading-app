@@ -130,14 +130,17 @@ The filter-on config is the same with `"family": "v04-funding-decile"`, `"purpos
   first decision (2024-12-01) it reaches back 365 days, to 2023-12-02 (2024 has a 29 February). That is past data,
   before the replay and before the holdout; the run loads the funding rows from 2023-12-01 16:00 UTC (`from` minus
   365 days and 8 hours) through the holdout guard. (The first text of this item said 2023-12-01 and 2023-11-30
-  16:00, a day off; corrected after the run from the run manifest's `filter_from`. No setting changed.) The funding history starts in 2019, so the window is full from the first decision and the filter
-  can act on every decision of the year.
+  16:00, a day off; corrected after the run from the run manifest's `filter_from`. No setting changed.) The funding
+  history starts in 2019, so the window is full from the first decision and the filter can act on every decision
+  of the year.
 - **How few vetoes one year can give.** Roughly a tenth of the hours are in the top decile of their own trailing year
   (more when funding has risen through the year, fewer when it has fallen), and only the longs decided in those hours
   are vetoed. The breadth run's one-year BTC daily leg had 351 trades in this range
   ([backtest-portfolio.md](backtest-portfolio.md)). If about half of a similar count were longs and a tenth of
   those fell in top-decile hours, the filter would remove on the order of 15 to 20 trades. That is an arithmetic
   estimate, not a measurement. A mean R over so few trades has an interval far wider than any plausible effect.
+  (Added after the run: the breadth run was made before the risk limits of PR #145 existed, so its 351 trades are
+  not comparable with a baseline on current master, which halted after 35; see "Results".)
 - **What is reported for both, side by side,** from `npm run backtest:report` on each run folder
   (`metrics.json`, `tradelog.csv`) and from `decisions.json`: trade count; expectancy in R with its 95% weekly
   block-bootstrap interval; mean R before costs (`gross_pnl_ccy / risk_ccy`) and fees in R; the smallest edge the
@@ -154,14 +157,36 @@ year, not evidence for or against the variant in general.
 
 ## Results
 
-Run on 2026-12-03 at commit 7d7fbc7, both configurations once, one at a time slot each, with `npm run backtest`
-then `npm run backtest:report`. Trials `tr_10a38e26fa3250ec` (filter off, `zone-baseline`) and
-`tr_ffecc13af09bf947` (filter on, `v04-funding-decile`) in `eval/trials/v04-funding-decile.jsonl`, both `finished`.
-Measured once on one machine; not reproduced by CI.
+**No test of the hypothesis.** Both runs were halted by the drawdown limit on 2025-01-21, about seven weeks into the
+one-year range. In those seven weeks the filter vetoed 14 buy brackets, all inside a loss-streak pause when the risk
+limits refused every entry anyway. So it never removed a trade that could have been taken. That is not "no
+effect": the filter never had a chance to act on a trade.
 
-| | Filter off | Filter on |
+Run on 2026-12-03 at commit 7d7fbc7, both configurations once, each in its own run slot, with `npm run backtest`
+(log kept, not `--quiet`) then `npm run backtest:report`. Trials `tr_10a38e26fa3250ec` (filter off, `zone-baseline`)
+and `tr_ffecc13af09bf947` (filter on, `v04-funding-decile`) are in `eval/trials/v04-funding-decile.jsonl`, both
+`finished`. Measured once on one machine; not reproduced by CI.
+
+**The risk limits ended both runs early.** The engine's risk limits (`docs/risk-limits.md`) run in every backtest and
+a config cannot turn them off. Each run log has the same six `RISK LIMIT` lines, in this order:
+
+| Limit | Measured, threshold | Action |
 |---|---|---|
-| Trades (with an R multiple) | 35 | 35 |
+| daily-loss | 3.14%, 3% | pause entries until 2024-12-23 08:00 UTC |
+| loss-streak | 5 losing trades in a row, 5 | pause entries until 2024-12-27 08:05 UTC |
+| loss-streak | 5, 5 | pause entries until 2025-01-02 21:23 UTC |
+| loss-streak | 5, 5 | pause entries until 2025-01-05 15:28 UTC |
+| daily-loss | 3.30%, 3% | pause entries until 2025-01-08 08:00 UTC |
+| drawdown | 15.51%, 15% | **halt**: entries refused for the rest of the run; equity 0.8472 BTC against a high-water mark of 1.0027 BTC |
+
+The log lines carry no time. The halt date comes from the ledger, whose last fill, the exit of the last trade, is at
+2025-01-21 11:10 UTC. A loss-streak pause lasts 24 hours (`lossStreakPauseMs`), so the third pause ran from
+2025-01-01 21:23 to 2025-01-02 21:23 UTC.
+
+| Both runs cover 2024-12-01 to the halt, 2025-01-21 11:10 UTC | Filter off | Filter on |
+|---|---|---|
+| Trades (with an R multiple) | 35 (10 long, 25 short) | 35, the same trades |
+| First and last entry | 2024-12-22 20:04, 2025-01-21 11:05 UTC | the same |
 | Expectancy, mean R | -0.933 | -0.933 |
 | 95% block-bootstrap interval of mean R | -1.567 to -0.661 (5 weekly blocks: the report marks it not reliable) | the same |
 | Mean R before costs (gross P&L over planned risk) | -0.527 | -0.527 |
@@ -171,27 +196,40 @@ Measured once on one machine; not reproduced by CI.
 | Ledger sha256 | `54e92c38...5219d` | the same |
 | Order calls | 233 | 233, the same calls |
 
-**What the filter did.** It vetoed 19 buy brackets, on two days: 14 on 2025-01-02 and 5 on 2025-09-25. In the
-filter-off run all 19 were queued and none was ever placed: no order call names any of them. So the filter removed
-no trade, added none, and the two runs have the same ledger and the same order calls. The removed sample is empty:
-there is no mean R of removed trades to compare.
+The two sides cover the same period, so the figures compare like for like. But they are the same trades, so the
+comparison says nothing about the filter.
 
-**Why so few.** Only 49 of the 2,272 decision hours (2.2%) had their 8-hour funding in the top decile of the trailing
-year, far below the tenth estimated above: funding over this year was mostly below the year before it, which is the
-case where the rule fires less. And only a long decided in such an hour is vetoed.
+**What the filter examined before the halt.** From the filter-on run's `decisions.json`, up to the halt:
 
-**What this can and cannot show.** It shows that, in this year on BTC with the daily preset, the rule as fixed never
-touched a trade, so it cannot have helped or hurt. It cannot say whether vetoing crowded longs works: zero removed
-trades is no evidence either way. Both runs lost about 0.93 R a trade, with fees about 0.41 R of it and 24 of 35
-entries filled as taker (issue #179); the variant does not change that. A test with any power needs the full range
-(issue #189, which depends on #134) and probably more instruments.
+- 578 checks of 509 distinct brackets that had passed every rule. 178 of the checks were buys, on 138 distinct buy
+  brackets.
+- The checks fell in 217 distinct decision hours. In 17 of them the 8-hour funding was in the top decile of its
+  trailing year: five hours on 2024-12-27, one each on 2024-12-31 and 2025-01-01, and ten on 2025-01-02.
+- Over the 217 hours, the share of the trailing year strictly below the current measure had a median of 0.638, a
+  90th percentile of 0.870 and a range of 0.043 to 0.969.
+- 14 buy brackets were vetoed, all on 2025-01-02 between 09:00 and 16:15 UTC. That is inside the loss-streak pause
+  that ended at 21:23 UTC, when no entry could be queued anyway.
+- In the filter-off run the same 14 brackets reached the queue step and were refused by the pause. No order call
+  names any of them.
 
-`decisions.json` records queue events, not trades. The filter-off run has 7,899: 34 of them for the 19 vetoed
-brackets (a bracket is recorded again each time it re-enters the queue) and 7,865 for the rest. The filter-on run has
-7,886: the 19 vetoes (`uid: null`) and 7,867 queued, so the queue held slightly different brackets once the vetoed
-ones were absent. None of these differences reached an order: the order calls and the ledger are identical. The run manifests say "tracked files modified" because the run itself appends to the
-tracked ledger file before it writes the manifest; the trial records, which leave `eval/trials/` out of the check,
-say `dirty: false`.
+After the halt the engine went on finding brackets for the rest of the year. The filter-on run recorded 7,308 more
+checks and 5 more vetoes (2025-09-25), but no entry could be placed. Over the whole year, 49 of the 2,272 decision
+hours (2.2%) were in the top decile.
+
+**What this can and cannot show.** It shows only that the risk limits, not the filter, decided this year: the
+rules lost about 0.93 R a trade over seven weeks (fees about 0.41 R of it, 24 of 35 entries filled as taker, issue
+#179) and hit the 15% drawdown halt. It cannot say anything about vetoing crowded longs: the filter removed no
+trade. Under `docs/go-no-go/preregistration.md` section 1, a halt in a test window fails a candidate (criteria A4 and
+C2, "halted by drawdown"). That applies to both configurations, filter off and on. A test of the hypothesis needs a
+run long enough, and rules that survive long enough, for the filter to meet trades: the full range is issue #189
+(which depends on #134), and the halt is a property of the zone rules on these settings, not of this variant.
+
+`decisions.json` records queue checks, not trades. The filter-off run has 7,899 records: 34 for the 19 brackets the
+filter-on run vetoed (a bracket is recorded again each time it is found again while not in the queue) and 7,865 for
+the rest. The filter-on run has 7,886: the 19 vetoes (`uid: null`) and 7,867 others. None of these differences reached
+an order: the order calls and the ledger are identical. The run manifests say "tracked files modified" because the
+run appends to the tracked ledger file before it writes the manifest. The trial records leave `eval/trials/` out of
+that check and say `dirty: false`.
 
 ## Rolling back
 
