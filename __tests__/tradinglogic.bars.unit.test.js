@@ -194,7 +194,10 @@ describe('bar map helpers', () => {
     });
 });
 
-describe('init and the subscribed callbacks', () => {
+describe('init and the subscribed callbacks (legacy market setup: orders to the dated future)', () => {
+    // These tests were written for the pre-T25 setup, where the LTF reads the most liquid dated future. They select
+    // `marketSetup: 'legacy'` explicitly (a backtest-only mode) so they keep pinning exactly that behaviour; the
+    // 'spec' setup has its own tests in market.unit.test.js and the describe block below.
     const DATED = 'BTC-29DEC23';
 
     function initLogic(itfBars, logic) {
@@ -207,7 +210,9 @@ describe('init and the subscribed callbacks', () => {
             ['BTC-PERPETUAL', {volume: 1, open_interest: 9}],
             [DATED, {volume: 5, open_interest: 1}]
         ]);
-        const {tl, connector} = makeLogic({connector: {bars: bars, instruments: instruments}, logic: logic});
+        const options = Object.assign({}, logic, {backtest: true});
+        options.params = Object.assign({marketSetup: 'legacy'}, options.params);
+        const {tl, connector} = makeLogic({connector: {bars: bars, instruments: instruments}, logic: options});
         // makeLogic sets a single-instrument map; init builds its own
         tl.insturmentTimeframeMap = new Map();
         connector.setPrice('BTC-PERPETUAL', f.CURVE_PRICES.equilibrium);
@@ -226,8 +231,8 @@ describe('init and the subscribed callbacks', () => {
         expect(tl.barMap.get(LTF).size).toBe(f.TRADE.length);
     });
 
-    test('KNOWN DEFECT (T25): zones come from the perpetual, orders go to the dated future', async () => {
-        // KNOWN DEFECT (plan section 4, Instruments): fixed by T25.
+    test('legacy market setup: zones come from the perpetual, orders go to the dated future', async () => {
+        // The pre-T25 behaviour (plan section 4, Instruments), kept for A/B comparison in backtests.
         const {tl} = initLogic(f.TREND.up);
         await tl.init();
         // HTF and ITF read BTC-PERPETUAL; the LTF, where orders go,
@@ -286,6 +291,7 @@ describe('init and the subscribed callbacks', () => {
     test('init refuses the legacy rules outside a backtest', async () => {
         const {tl} = initLogic(f.TREND.up);
         tl.params.contextRules = 'legacy';
+        tl.isBacktest = false;
         await expect(tl.init()).rejects.toThrow(/legacy.*backtest/);
     });
 
@@ -353,13 +359,73 @@ describe('spec rules (not implemented yet)', () => {
         expect(tl.barMap.get(LTF).size).toBe(6);
     });
 
-    // Decision D1 (spec section 2): BTC-PERPETUAL for zones and for orders. Fixed by T25.
-    test.failing('orders go to BTC-PERPETUAL, the instrument the zones come from', async () => {
+});
+
+describe('init under the spec market setup (decision D1, T25)', () => {
+    const DATED = 'BTC-29DEC23';
+
+    // A dated future that is more liquid than the perpetual must not attract any order or subscription
+    function specLogic(extra) {
+        const bars = {
+            [`BTC-PERPETUAL|${HTF}`]: f.CURVE,
+            [`BTC-PERPETUAL|${ITF}`]: f.TREND.up,
+            [`BTC-PERPETUAL|${LTF}`]: f.TRADE
+        };
         const instruments = new Map([
             ['BTC-PERPETUAL', {volume: 1, open_interest: 9}],
-            ['BTC-29DEC23', {volume: 5, open_interest: 1}]
+            [DATED, {volume: 5, open_interest: 1}]
         ]);
-        const {tl} = makeLogic({connector: {instruments: instruments}});
-        expect(tl.getMostLiquidInstrument()).toBe('BTC-PERPETUAL');
+        const made = makeLogic(Object.assign({connector: {bars: bars, instruments: instruments}}, extra));
+        made.tl.insturmentTimeframeMap = new Map();
+        made.connector.setPrice('BTC-PERPETUAL', f.CURVE_PRICES.equilibrium);
+        return made;
+    }
+
+    test('every bar subscription, the order subscription and the position subscription use BTC-PERPETUAL', async () => {
+        const {tl, connector} = specLogic();
+        await tl.init();
+        expect(connector.callsTo('subscribeBars').map((c) => [c.args[0], c.args[1]])).toEqual(
+            [['BTC-PERPETUAL', HTF], ['BTC-PERPETUAL', ITF], ['BTC-PERPETUAL', LTF]]);
+        expect(connector.callsTo('subscribeOrderUpdates').map((c) => c.args[0])).toEqual(['BTC-PERPETUAL']);
+        expect(connector.callsTo('setupPositionSubscriptions').map((c) => c.args[0])).toEqual(['BTC-PERPETUAL']);
+        const barInstruments = new Set(connector.callsTo('getBars').map((c) => c.args[0]));
+        expect([...barInstruments]).toEqual(['BTC-PERPETUAL']);
+        expect([HTF, ITF, LTF].map((tf) => tl.getInstrumentByTimeFrame(tf)))
+            .toEqual(['BTC-PERPETUAL', 'BTC-PERPETUAL', 'BTC-PERPETUAL']);
+        expect(tl.getInstrumentByTimeFrame('anything')).toBe('BTC-PERPETUAL');
+        expect(tl.getSizingSpec()).not.toBeNull();
+    });
+
+    test('the instrument is a parameter: another listed instrument is used everywhere', async () => {
+        const {tl, connector} = specLogic({logic: {params: {instrument: DATED}}});
+        connector.bars[`${DATED}|${HTF}`] = f.CURVE;
+        connector.bars[`${DATED}|${ITF}`] = f.TREND.up;
+        connector.bars[`${DATED}|${LTF}`] = f.TRADE;
+        connector.setPrice(DATED, f.CURVE_PRICES.equilibrium);
+        await tl.init();
+        expect(connector.callsTo('subscribeBars').map((c) => c.args[0])).toEqual([DATED, DATED, DATED]);
+        expect(connector.callsTo('subscribeOrderUpdates').map((c) => c.args[0])).toEqual([DATED]);
+        expect(connector.callsTo('getInstrumentSpec').map((c) => c.args[0]).every((i) => i === DATED)).toBe(true);
+    });
+
+    test('an order is placed on BTC-PERPETUAL, not on the more liquid dated future', async () => {
+        const {tl, connector} = specLogic();
+        await tl.init();
+        jest.spyOn(tl, 'getBracketTradeSize').mockReturnValue({size: 30, reason: null});
+        const bracket = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 9900, 10000, 10300,
+            {freshness: 2, strength: 2, time: 2, profitZone: 2});
+        const uid = 'S:9900|E:10000|T:10300|1700000000|1700000100';
+        await expect(tl.placeBracketOrder(uid, bracket)).resolves.toBe(true);
+        const placed = connector.callsTo('placeOrder').map((c) => c.args[0]);
+        expect(placed).toEqual(['BTC-PERPETUAL']);
+        expect(connector.callsTo('getOpenOrders').every((c) => c.args[0] === 'BTC-PERPETUAL')).toBe(true);
+    });
+
+    test('an instrument the connector does not list is refused at start-up, before any subscription', async () => {
+        const {tl, connector} = specLogic({logic: {params: {instrument: 'BTC-NOSUCH'}}});
+        await expect(tl.init()).rejects.toThrow(/Instrument BTC-NOSUCH is not listed.*BTC-PERPETUAL/);
+        expect(connector.callsTo('subscribeBars')).toEqual([]);
+        expect(connector.callsTo('subscribeOrderUpdates')).toEqual([]);
+        expect(connector.callsTo('setupPositionSubscriptions')).toEqual([]);
     });
 });

@@ -59,7 +59,7 @@ function makeConnector() {
 }
 
 function makeLogic(connector) {
-    const tl = new TradingLogic(connector, false);
+    const tl = new TradingLogic(connector, false, {params: {instrument: INSTRUMENT}});
     tl.LTF = LTF;
     tl.insturmentTimeframeMap = new Map([[LTF, INSTRUMENT]]);
     tl.bracketReleaseGraceMs = 0;

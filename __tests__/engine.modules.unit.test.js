@@ -11,6 +11,7 @@ const TradeManager = require('../src/engine/trademanager');
 const FakeDataConnector = require('../__mocks__/fakeDataConnector');
 const {DEFAULT_PARAMS, createParams} = require('../src/engine/params');
 const matrix = require('../src/engine/matrix');
+const {resolveTimeframes} = require('../src/engine/market');
 const candles = require('../src/engine/candles');
 const zones = require('../src/engine/zones');
 const freshness = require('../src/engine/freshness');
@@ -33,9 +34,10 @@ describe('params', () => {
             baseMinSize: 2, excitingBodyFraction: 0.5, bracketReleaseGraceMs: 15000, finishedUidsLimit: 200,
             maxAPIBarInterval: 5000, maxEventQueueLength: 100, maxEventDurationMs: 60000,
             queuedEntryReadyFraction: 1 / 3, missedEntryCancelFraction: 2 / 3, trailStepR: 1,
-            zoneInstrument: 'BTC-PERPETUAL'
+            marketSetup: 'spec', instrument: 'BTC-PERPETUAL', timeframePreset: 'daily', weeklyLtfMinutes: 240
         });
-        expect(DEFAULT_PARAMS.timeframePresets.daily).toEqual({HTF: '1D', ITF: 180, LTF: 60});
+        // T25: the Daily set is Daily / 60 / 15 (the old 1D / 180 / 60 is marketSetup 'legacy')
+        expect(resolveTimeframes(DEFAULT_PARAMS)).toEqual({HTF: '1D', ITF: 60, LTF: 15});
         expect(Object.isFrozen(DEFAULT_PARAMS)).toBe(true);
     });
 
