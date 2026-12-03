@@ -296,6 +296,71 @@ describe('summarize and formatting', () => {
     });
 });
 
+describe('edge inputs after the helper refactor', () => {
+    test('parsePrReferences de-duplicates in order and ignores non-strings', () => {
+        expect(m.parsePrReferences('fixes #12, #7 and #12 again; org/repo#9')).toEqual([12, 7]);
+        expect(m.parsePrReferences(['#5'])).toEqual([]);
+        expect(m.parsePrReferences(null)).toEqual([]);
+    });
+    test('isBotUser reads type or a [bot] login and tolerates a missing user', () => {
+        expect(m.isBotUser({ type: 'Bot', login: 'x' })).toBe(true);
+        expect(m.isBotUser({ type: 'User', login: 'dependabot[bot]' })).toBe(true);
+        expect(m.isBotUser({ type: 'User' })).toBe(false);
+        expect(m.isBotUser(null)).toBe(false);
+    });
+    test('firstCommitSha is null for a non-list or an empty list', () => {
+        expect(m.firstCommitSha([])).toBeNull();
+        expect(m.firstCommitSha('abc')).toBeNull();
+        expect(m.firstCommitSha([{ sha: 'abc123' }])).toBe('abc123');
+    });
+    test('countReworkCommits uses the author date when the committer date is missing', () => {
+        const list = [
+            { commit: { author: { date: '2026-01-02T00:00:00Z' } } },
+            { commit: {} },
+            null,
+        ];
+        expect(m.countReworkCommits(list, '2026-01-01T00:00:00Z')).toBe(1);
+    });
+    test('countFailedCiRuns counts a run that lists the PR number once, and skips runs after the merge', () => {
+        const prPull = { number: 5, merged_at: '2026-01-02T00:00:00Z' };
+        const run = (id, conclusion, created, extra) => ({
+            id, conclusion, head_sha: 'x', created_at: `2026-01-0${created}T00:00:00Z`, ...extra,
+        });
+        const listed = { pull_requests: [{ number: 5 }] };
+        const runs = [
+            run(1, 'failure', 1, listed),
+            run(1, 'failure', 1, listed),
+            run(2, 'failure', 3, listed),
+            run(3, 'cancelled', 1, listed),
+            run(4, 'failure', 1),
+        ];
+        expect(m.countFailedCiRuns({ workflow_runs: runs }, prPull, [])).toBe(1);
+        expect(m.countFailedCiRuns('nope', prPull, [])).toBeNull();
+    });
+    test('escaped defects accept string and object labels and ignore pull requests', () => {
+        const list = [
+            { number: 20, labels: ['bug'], body: 'broke by #5' },
+            { number: 21, labels: [{ name: 'bug' }], body: 'broke by #5 and #6' },
+            { number: 22, labels: [{ name: 'docs' }], body: 'see #5' },
+            { number: 23, labels: ['bug'], body: 'see #5', pull_request: {} },
+            { number: 5, labels: ['bug'], body: 'self #5' },
+        ];
+        const counts = m.attributeEscapedDefects(list, [5, 6]);
+        expect(counts.get(5)).toBe(2);
+        expect(counts.get(6)).toBe(1);
+        expect(m.attributeEscapedDefects(null, [5]).get(5)).toBe(0);
+    });
+    test('buildPrRow gives null hours for an unreadable date and falls back to the pull commit count', () => {
+        const pr = { number: 1, created_at: 'bad', merged_at: '2026-01-01T00:00:00Z', commits: 3 };
+        const row = m.buildPrRow({ pull: pr });
+        expect(row.hours_to_merge).toBeNull();
+        expect(row.commits).toBe(3);
+        expect(row.additions).toBeNull();
+        expect(row.first_push_ci).toBe(m.UNKNOWN);
+        expect(row.escaped_defects).toBe(0);
+    });
+});
+
 describe('script argument parsing', () => {
     test('reads every option', () => {
         expect(parseArgs(['--repo', 'a/b', '--since', '2026-01-01', '--rounds-file', 'r.json',

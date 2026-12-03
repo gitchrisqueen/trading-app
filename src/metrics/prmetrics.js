@@ -19,58 +19,57 @@ const COLUMNS = [
   'first_push_ci', 'failed_ci_runs', 'escaped_defects', 'review_rounds', 'brief',
 ];
 
+const REPO_URL_RE = /github\.com[/:]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
+const TITLE_ID_RE = /(?<![A-Za-z0-9])([A-Z])(\d{2})([a-z])?(?![A-Za-z0-9])/;
+const BRANCH_ID_RE = /(?<![A-Za-z0-9])([A-Za-z])(\d{2})([A-Za-z])?(?![A-Za-z0-9])/;
+const BRIEF_RE = /^[ \t]*Brief:[ \t]*(\S.*?)[ \t]*$/im;
+const PR_REF_RE = /(?<![A-Za-z0-9/])#(\d+)\b/g;
+
+// ---------------------------------------------------------------- small helpers
+
+// Number.isFinite does not coerce, so strings, null and NaN are all false.
+const isNum = Number.isFinite;
+const round2 = (x) => Math.round(x * 100) / 100;
+const numOrNull = (v) => (typeof v === 'number' ? v : null);
+const str = (v) => (typeof v === 'string' ? v : '');
+const asArray = (v) => (Array.isArray(v) ? v : []);
+/** The first array among `v` and `v[key]` (GitHub wraps lists in an object), else null. */
+const listOf = (v, key) => [v, v?.[key]].find(Array.isArray) || null;
+/** `fn(match)` for a regex match, null for no match. */
+const whenMatched = (m, fn) => (m ? fn(m) : null);
+
 // ---------------------------------------------------------------- parsing
 
 /** `git+https://github.com/owner/name.git` (or ssh, or plain) to `owner/name`, else null. */
 function parseRepoUrl(url) {
-  if (typeof url !== 'string') return null;
-  const m = url.trim().match(/github\.com[/:]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i);
-  return m ? `${m[1]}/${m[2]}` : null;
+  return whenMatched(REPO_URL_RE.exec(str(url).trim()), (m) => `${m[1]}/${m[2]}`);
 }
 
-/**
- * Task id such as T07, E02 or V01a from the PR title first, then the branch name.
- * Titles need an upper-case letter; branches are matched case-insensitively and
- * normalised to an upper-case letter and a lower-case suffix. Null when absent.
- */
+// Titles need an upper-case letter; branches are matched case-insensitively and
+// normalised to an upper-case letter and a lower-case suffix.
+const formatTaskId = (m) => `${m[1].toUpperCase()}${m[2]}${str(m[3]).toLowerCase()}`;
+
+/** Task id such as T07, E02 or V01a from the PR title first, then the branch name. Null when absent. */
 function parseTaskId(title, branch) {
-  const fromTitle = typeof title === 'string'
-    && title.match(/(?<![A-Za-z0-9])([A-Z])(\d{2})([a-z])?(?![A-Za-z0-9])/);
-  if (fromTitle) return `${fromTitle[1]}${fromTitle[2]}${fromTitle[3] || ''}`;
-  const fromBranch = typeof branch === 'string'
-    && branch.match(/(?<![A-Za-z0-9])([A-Za-z])(\d{2})([A-Za-z])?(?![A-Za-z0-9])/);
-  if (fromBranch) {
-    return `${fromBranch[1].toUpperCase()}${fromBranch[2]}${(fromBranch[3] || '').toLowerCase()}`;
-  }
-  return null;
+  const fromTitle = whenMatched(TITLE_ID_RE.exec(str(title)), formatTaskId);
+  const fromBranch = whenMatched(BRANCH_ID_RE.exec(str(branch)), formatTaskId);
+  return fromTitle || fromBranch;
 }
 
 /** Value of the first `Brief: <tag>` line in a PR body, else null. */
 function parseBriefTag(body) {
-  if (typeof body !== 'string') return null;
-  const m = body.match(/^[ \t]*Brief:[ \t]*(\S.*?)[ \t]*$/im);
-  return m ? m[1] : null;
+  return whenMatched(BRIEF_RE.exec(str(body)), (m) => m[1]);
 }
 
 /** True for GitHub App or bot accounts (dependabot, renovate, github-actions). */
 function isBotUser(user) {
-  if (!user) return false;
-  return user.type === 'Bot' || /\[bot\]$/i.test(user.login || '');
+  return user?.type === 'Bot' || /\[bot\]$/i.test(str(user?.login));
 }
 
 /** Whole numbers named as `#<n>` in a text, de-duplicated, in order of appearance. */
 function parsePrReferences(text) {
-  if (typeof text !== 'string') return [];
-  const seen = new Set();
-  const out = [];
-  for (const m of text.matchAll(/(?<![A-Za-z0-9/])#(\d+)\b/g)) {
-    const n = Number(m[1]);
-    if (!seen.has(n)) {
-      seen.add(n);
-      out.push(n);
-    }
-  }
-  return out;
+  const found = [...str(text).matchAll(PR_REF_RE)];
+  return [...new Set(found.map((m) => Number(m[1])))];
 }
 
 // ---------------------------------------------------------------- per-PR signals
@@ -79,16 +78,14 @@ function parsePrReferences(text) {
 function countReworkCommits(commits, openedAt) {
   const opened = Date.parse(openedAt);
   if (!Array.isArray(commits) || Number.isNaN(opened)) return null;
-  return commits.filter((c) => {
-    const meta = (c && c.commit) || {};
-    const date = Date.parse((meta.committer && meta.committer.date) || (meta.author && meta.author.date));
-    return !Number.isNaN(date) && date > opened;
-  }).length;
+  // An unreadable date is NaN, and NaN is never greater than `opened`.
+  const commitDate = (c) => Date.parse(c?.commit?.committer?.date || c?.commit?.author?.date);
+  return commits.filter((c) => commitDate(c) > opened).length;
 }
 
 /** SHA of the first commit in a PR's commit list, which the API returns oldest first. Null if none. */
 function firstCommitSha(commits) {
-  return Array.isArray(commits) && commits.length > 0 && commits[0].sha ? commits[0].sha : null;
+  return commits?.[0]?.sha || null;
 }
 
 /**
@@ -97,11 +94,11 @@ function firstCommitSha(commits) {
  * run still going, or a cancelled or stale run with no failure alongside it is `unknown`.
  */
 function firstPushResult(checkRuns) {
-  const runs = Array.isArray(checkRuns) ? checkRuns : checkRuns && checkRuns.check_runs;
-  if (!Array.isArray(runs) || runs.length === 0) return UNKNOWN;
-  if (runs.some((r) => r.status === 'completed' && FAILED_CONCLUSIONS.has(r.conclusion))) return 'failure';
-  if (runs.every((r) => r.status === 'completed' && PASSED_CONCLUSIONS.has(r.conclusion))) return 'success';
-  return UNKNOWN;
+  const runs = listOf(checkRuns, 'check_runs');
+  if (!runs || runs.length === 0) return UNKNOWN;
+  const settled = (conclusions) => (r) => r.status === 'completed' && conclusions.has(r.conclusion);
+  if (runs.some(settled(FAILED_CONCLUSIONS))) return 'failure';
+  return runs.every(settled(PASSED_CONCLUSIONS)) ? 'success' : UNKNOWN;
 }
 
 /**
@@ -110,20 +107,15 @@ function firstPushResult(checkRuns) {
  * PR number. Cancelled runs are not failures. Null when the runs could not be read.
  */
 function countFailedCiRuns(workflowRuns, pull, commits) {
-  const runs = Array.isArray(workflowRuns) ? workflowRuns : workflowRuns && workflowRuns.workflow_runs;
-  if (!Array.isArray(runs)) return null;
-  const shas = new Set((commits || []).map((c) => c.sha));
+  const runs = listOf(workflowRuns, 'workflow_runs');
+  if (!runs) return null;
+  const shas = new Set(asArray(commits).map((c) => c.sha));
   const mergedAt = Date.parse(pull.merged_at);
-  const failedIds = new Set();
-  for (const run of runs) {
-    const mine = shas.has(run.head_sha)
-      || (run.pull_requests || []).some((p) => p.number === pull.number);
-    if (!mine || !FAILED_CONCLUSIONS.has(run.conclusion)) continue;
-    const created = Date.parse(run.created_at);
-    if (!Number.isNaN(mergedAt) && !Number.isNaN(created) && created > mergedAt) continue;
-    failedIds.add(run.id);
-  }
-  return failedIds.size;
+  const mine = (run) => shas.has(run.head_sha) || asArray(run.pull_requests).some((p) => p.number === pull.number);
+  // A run created after the merge does not count; an unreadable date does not exclude it.
+  const beforeMerge = (run) => !(Date.parse(run.created_at) > mergedAt);
+  const failed = runs.filter((run) => FAILED_CONCLUSIONS.has(run.conclusion) && mine(run) && beforeMerge(run));
+  return new Set(failed.map((run) => run.id)).size;
 }
 
 /**
@@ -134,17 +126,16 @@ function countFailedCiRuns(workflowRuns, pull, commits) {
 function attributeEscapedDefects(issues, mergedNumbers) {
   const merged = new Set(mergedNumbers);
   const counts = new Map([...merged].map((n) => [n, 0]));
-  for (const issue of Array.isArray(issues) ? issues : []) {
-    if (issue.pull_request) continue;
-    if (!(issue.labels || []).some((l) => (typeof l === 'string' ? l : l && l.name) === 'bug')) continue;
+  // A label is either a name string or an object with a `name`.
+  const isBug = (issue) => !issue.pull_request
+    && asArray(issue.labels).some((l) => [l, l?.name].includes('bug'));
+  for (const issue of asArray(issues).filter(isBug)) {
     for (const n of parsePrReferences(issue.body)) {
       if (merged.has(n) && n !== issue.number) counts.set(n, counts.get(n) + 1);
     }
   }
   return counts;
 }
-
-const round2 = (x) => Math.round(x * 100) / 100;
 
 /**
  * One output row. `pull` is the single-PR response (it carries additions, deletions,
@@ -153,29 +144,25 @@ const round2 = (x) => Math.round(x * 100) / 100;
  * when unreadable); `escapedDefects` a number; `rounds` a number or undefined.
  */
 function buildPrRow({ pull, commits, checkRuns, workflowRuns, escapedDefects, rounds }) {
-  const opened = Date.parse(pull.created_at);
-  const merged = Date.parse(pull.merged_at);
-  const hours = Number.isNaN(opened) || Number.isNaN(merged) ? null : round2((merged - opened) / HOUR_MS);
-  let commitCount = typeof pull.commits === 'number' ? pull.commits : null;
-  if (Array.isArray(commits)) commitCount = commits.length;
+  const openToMerge = Date.parse(pull.merged_at) - Date.parse(pull.created_at);
   const first = firstCommitSha(commits);
   return {
     number: pull.number,
-    title: pull.title || '',
-    task_id: parseTaskId(pull.title, pull.head && pull.head.ref),
-    author: (pull.user && pull.user.login) || '',
-    opened_at: pull.created_at || '',
-    merged_at: pull.merged_at || '',
-    hours_to_merge: hours,
-    commits: commitCount,
+    title: str(pull.title),
+    task_id: parseTaskId(pull.title, pull.head?.ref),
+    author: str(pull.user?.login),
+    opened_at: str(pull.created_at),
+    merged_at: str(pull.merged_at),
+    hours_to_merge: isNum(openToMerge) ? round2(openToMerge / HOUR_MS) : null,
+    commits: Array.isArray(commits) ? commits.length : numOrNull(pull.commits),
     rework_commits: countReworkCommits(commits, pull.created_at),
-    additions: typeof pull.additions === 'number' ? pull.additions : null,
-    deletions: typeof pull.deletions === 'number' ? pull.deletions : null,
-    changed_files: typeof pull.changed_files === 'number' ? pull.changed_files : null,
+    additions: numOrNull(pull.additions),
+    deletions: numOrNull(pull.deletions),
+    changed_files: numOrNull(pull.changed_files),
     first_push_ci: first && checkRuns ? firstPushResult(checkRuns) : UNKNOWN,
     failed_ci_runs: countFailedCiRuns(workflowRuns, pull, commits),
     escaped_defects: escapedDefects || 0,
-    review_rounds: typeof rounds === 'number' ? rounds : null,
+    review_rounds: numOrNull(rounds),
     brief: parseBriefTag(pull.body),
   };
 }
@@ -189,25 +176,23 @@ function sortRows(rows) {
 
 /** Median of the finite numbers in `values`; null when there are none. Even counts average the middle two. */
 function median(values) {
-  const nums = (Array.isArray(values) ? values : [])
-    .filter((v) => typeof v === 'number' && Number.isFinite(v))
-    .sort((a, b) => a - b);
+  const nums = asArray(values).filter(isNum).sort((a, b) => a - b);
   if (nums.length === 0) return null;
   const mid = Math.floor(nums.length / 2);
   return round2(nums.length % 2 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2);
 }
 
-const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const sampleOf = (values) => values.filter(isNum).length;
 
 /** Medians (each with its sample size), first-push pass rate and the escaped-defect total. */
 function summarize(rows) {
-  const list = Array.isArray(rows) ? rows : [];
+  const list = asArray(rows);
   const metric = (key) => {
     const values = list.map((r) => r[key]);
     return { median: median(values), n: sampleOf(values) };
   };
   const lines = list.map((r) => (isNum(r.additions) && isNum(r.deletions) ? r.additions + r.deletions : null));
+  const defects = list.map((r) => r.escaped_defects || 0);
   const passed = list.filter((r) => r.first_push_ci === 'success').length;
   const failed = list.filter((r) => r.first_push_ci === 'failure').length;
   const known = passed + failed;
@@ -225,15 +210,16 @@ function summarize(rows) {
       unknown: list.length - known,
     },
     escaped_defects: {
-      total: list.reduce((sum, r) => sum + (r.escaped_defects || 0), 0),
-      prs_affected: list.filter((r) => r.escaped_defects > 0).length,
+      total: defects.reduce((sum, d) => sum + d, 0),
+      prs_affected: defects.filter((d) => d > 0).length,
     },
   };
 }
 
 // ---------------------------------------------------------------- formatting
 
-const cell = (v) => (v === null || v === undefined ? '' : String(v));
+const cell = (v) => (v == null ? '' : String(v));
+const summaryOf = (sorted, summary) => summary || summarize(sorted);
 
 function csvField(v) {
   let s = cell(v);
@@ -251,7 +237,7 @@ function toCsv(rows) {
 function toJson(rows, summary) {
   const sorted = sortRows(rows);
   const prs = sorted.map((r) => Object.fromEntries(COLUMNS.map((c) => [c, r[c] === undefined ? null : r[c]])));
-  return `${JSON.stringify({ summary: summary || summarize(sorted), prs }, null, 2)}\n`;
+  return `${JSON.stringify({ summary: summaryOf(sorted, summary), prs }, null, 2)}\n`;
 }
 
 // PR titles and brief tags are untrusted: neutralise table breaks, HTML and code spans.
@@ -282,11 +268,10 @@ function summaryLine(summary) {
 
 function toMarkdown(rows, summary) {
   const sorted = sortRows(rows);
-  const sum = summary || summarize(sorted);
   const out = [`| ${COLUMNS.join(' | ')} |`, `| ${COLUMNS.map(() => '---').join(' | ')} |`];
   for (const r of sorted) out.push(`| ${COLUMNS.map((c) => mdCell(r[c])).join(' | ')} |`);
   if (sorted.length === 0) out.push(`| (no merged PRs in range)${' |'.repeat(COLUMNS.length - 1)} |`);
-  return `${out.join('\n')}\n\n${summaryLine(sum)}\n`;
+  return `${out.join('\n')}\n\n${summaryLine(summaryOf(sorted, summary))}\n`;
 }
 
 module.exports = {
