@@ -463,3 +463,64 @@ halt in a test window fails a candidate.
 that reaches 1R often and 3R rarely, and costs most in one that runs to the target, so the effect seen in one year may
 not hold in another. One year also gives few trades before a halt, so the interval is wide and the smallest edge the
 count can prove is large. The runs answer "did the partial target change the trades in this year", not "is it better".
+
+### Results (V08b, one year, 2024-12-01 to 2025-12-01)
+
+Run on 2026-12-03 at commit b48190c, one trial each in `eval/trials/v08b-partial-targets.jsonl`, reports from the run
+command (seed 1, 10,000 bootstrap draws), risk events from each run's log. Measured on one machine, not reproduced by
+CI. No run failed or was repeated.
+
+**Both configurations lost money and were halted on the same day, by the drawdown limit, after the same trade.** The
+risk limits run inside every backtest (task T24). Both runs' last entry was at 2025-03-21 07:16 UTC and the halt
+followed that trade's exit at 07:39 UTC (the log line carries no time; the halt is the next event after that exit), so
+here the two runs cover the same period, about thirteen weeks.
+
+| | Partial target off (baseline) | Partial target on |
+|---|---|---|
+| Trial | `tr_d61f6e526babe1ca` | `tr_1049ccf71dbdf1bc` |
+| Family | `zone-baseline` | `v08-exit-engineering` |
+| Ledger sha256 | `905c1f3a…` | `b31478b7…` |
+| Halt | drawdown 15.40% (limit 15%), equity 1.0399 BTC against a high-water mark of 1.2291 | drawdown 15.02%, equity 0.8599 BTC against 1.0119 |
+| Pauses before the halt | 4 loss-streak (5 losses in a row, 24 h), no daily-loss | 3 loss-streak, no daily-loss |
+| First and last entry | 2024-12-20 17:56 to 2025-03-21 07:16 UTC | the same |
+| Trades (wins) | 91 (24) | 99 (45) |
+| Weekly blocks | 11 | 11 |
+| Exits by reason | stop 60, target 24, breakeven_stop 7 | stop 54, breakeven_stop 31, target 14 |
+| Trades that took the partial | none | 45: 31 then left on the breakeven stop, 14 then reached the target |
+| Mean R before fees and funding | +0.14 | -0.11 |
+| Fees, mean R per trade | 0.20 | 0.20 |
+| Funding, mean R per trade | +0.003 | +0.002 |
+| Expectancy, net, R | -0.06 | -0.31 |
+| 95% block-bootstrap interval | -0.31 to 0.32 (too few weeks to rely on) | -0.51 to -0.07 (too few weeks to rely on) |
+| Entries filled as taker | 0 of 91 | 0 of 99 |
+| Mean winner / mean loser, R | 2.94 / -1.14 | 0.84 / -1.26 |
+| Holding minutes: mean, median, longest | 116, 40, 1,019 | 78, 24, 1,019 |
+| Smallest edge the count can tell from zero | 0.54 R | 0.33 R |
+
+"Before fees and funding" is net R plus the fees and minus the funding of each trade; slippage is in the fill prices
+and stays in. No entry filled as taker in either run: since PR #184 (issue #179) a limit entry is no longer sent once
+price is inside its zone, so the stop-market entries that paid the taker fee in the V08a runs are gone.
+
+**What this shows.**
+
+- **Under the go/no-go rules both configurations fail**: each was halted by the drawdown limit
+  ([go-no-go/preregistration.md](go-no-go/preregistration.md), section 1). The partial target is not a go/no-go
+  candidate in any case.
+- **The partial target did what it is built to do, and it cost more than it saved here.** It raised the share of
+  trades that ended above zero from 26% to 45% (24 of 91 against 45 of 99) and cut the mean winner from 2.94 R to 0.84 R. In this
+  period price often reached +1R and came back (31 trades took the partial and then left at the entry), but enough
+  trades also ran to 3R that halving them cost more: mean R before costs fell from +0.14 to -0.11, and net from
+  -0.06 to -0.31.
+- **That difference is not shown to be real.** Both intervals rest on 11 weekly blocks, too few to rely on; the gap in
+  net R (0.24 R) is smaller than the smallest edge the baseline's count alone can tell from zero (0.54 R), and a
+  difference between two samples needs more. A descriptive look at the 82 entries both runs traded (not
+  pre-registered; the runs' pauses differ, so 9 baseline and 17 variant trades have no partner): mean net R -0.11 off
+  and -0.23 on, a per-trade difference of -0.12 R with a standard deviation of 1.15 R, a standard error of about
+  0.13 R. Of those 82, 15 stop-outs became breakeven exits and 9 target exits became a partial plus a breakeven exit.
+- **The baseline made money before costs and lost it to fees**: +0.14 R a trade before costs, 0.20 R a trade in fees.
+  This is one period of thirteen weeks before a halt, not evidence of an edge.
+
+**What it cannot show.** Whether the partial target helps in another period or market regime (see "What one year
+cannot show" above); anything after the halts on 2025-03-21; anything about other values of `atR`, `fraction` or
+`breakeven`, none of which was tried. The V08a one-year runs above were made before PR #184 and are not comparable
+with these. The full range is issue #209.
