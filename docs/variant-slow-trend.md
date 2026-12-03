@@ -144,11 +144,69 @@ favoured one side": this result is a description of that year, not evidence for 
 **Taker entries (issue #179).** More than half of the zone entries in the breadth run filled as taker: when price is
 already inside the zone, the engine sends the queued entry as a stop-market order, and with tight stops the fees are a
 large share of R ([backtest-portfolio.md](backtest-portfolio.md), "Where the losses come from"). The gate does not
-change that behaviour, and both runs here carry it; issue #179 owns it.
+change that behaviour, and both runs here carry it; issue #179 owns it. Here 24 of 35 (gate off) and 53 of 120 (gate
+on) entries filled as taker, and fees were 0.410R and 0.255R a trade.
+
+**A resting stop-market entry can end a run's trading (issue #192).** In the gate-on run a sell stop-market entry
+placed on 2025-04-11 was never triggered as price rose. The missed-entry rule cancels an entry only when price runs
+toward the target, so it was never cancelled, and no new bracket opened for the rest of the year. The gate did not
+cause this (it let that short through, in a down trend). It is engine behaviour, reported in issue #192 and not
+changed here.
 
 ## Results
 
-Not run yet.
+Run on 2026-12-03 on the code at commit 6ea4b31 (this pull request, merged with master at 8b6344d). Measured once,
+not reproduced by CI. The runs took 90.5 s and 107.5 s (`wall_seconds` in their trial records). The two trials are in `eval/trials/v02-slow-trend-gate.jsonl`:
+
+| | Gate off (`zone-baseline`) | Gate on (`v02-slow-trend`) |
+|---|---|---|
+| Trial | `tr_b2dcec065881cac3` | `tr_f49dca58d878a4ce` |
+| Ledger sha256 | `54e92c384fd93c31efcaa0f74d48f315ab0e1701cb0277afdac9fa6d1735219d` | `3d273039d6b8a3202f80646e5e791012fafe28b0b4b195a6efe0f6395f0448ce` |
+| How the run ended | **Halted by the drawdown limit** on 2025-01-21 (15.51% against 15%; equity 0.8472 BTC). No entry after that | No halt. **No entry after 2025-04-11**: a resting stop-market entry was never filled or cancelled (issue #192, below) |
+| Period the trades cover | first entry 2024-12-22, last 2025-01-21 | first entry 2024-12-25, last 2025-04-11 |
+| Pauses (risk limits) | daily loss 2, loss streak 3 | daily loss 3, loss streak 11 |
+| Trades (long / short) | 35 (10 / 25) | 120 (18 / 102) |
+| Wins | 4 | 30 |
+| Mean R before costs | -0.527 | 0.081 |
+| Fees, mean R | 0.410 | 0.255 |
+| Expectancy, net mean R | -0.933 | -0.176 |
+| 95% weekly block-bootstrap interval | -1.567 to -0.661 (5 weekly blocks: too few to rely on) | -0.531 to 0.129 (11 weekly blocks: too few to rely on) |
+| Smallest detectable edge, R | 0.68 | 0.48 |
+| Entries filled as taker | 24 of 35 | 53 of 120 |
+| Equity at the end, BTC | 0.8472 | 0.9290 |
+
+Funding was under 0.005R a trade in both. The gate blocked 3,194 brackets in the gate-on run: 1,040 of them before
+its last entry on 2025-04-11 and 371 before the gate-off run's halt. Each bracket is counted once.
+
+**The trades the gate removed.** 25 of the baseline's 35 trades were brackets that the gate-on run blocked. All were
+shorts, with a mean of -0.761R. The gate-on run then took different trades: only 2 trades are in both runs, and 118
+are in the gate-on run only, with a mean of -0.157R. One bracket is open at a time, so removing a trade frees the slot
+for another. The gated run is not the baseline minus some trades.
+
+**The same period.** Up to the baseline's halt (entries to 2025-01-21 11:10 UTC), the gate-on run made 18 trades, all
+long, 5 wins: a mean of -0.045R net, 0.256R before costs, 0.295R in fees. Over the same weeks the baseline lost
+-0.933R a trade. That is 18 trades against 35 in about four weeks. They are too few to tell a per-trade difference
+from noise.
+
+**The slow trend during the year**, from the gate's own decision records (the `slowTrend` of every queued or blocked
+bracket, 150 daily bars with a record, none unknown): up from 2024-12-19 to 2025-02-01, down from 2025-02-02 to
+2025-04-21, up from 2025-04-22 to 2025-09-23, down on 2025-09-24 and 25, up again to 2025-09-30. So it changed
+sign four times. The gate-on run's trading period (to 2025-04-11) holds one up phase and most of one down phase.
+
+**What this shows.** In this year, on these rules, both runs lose money net of costs, and the risk limits end both
+early. The baseline is halted by drawdown after a month. The gated run is stopped by an engine defect after four
+months. Before that, the gated run lost less per trade. Over the first month the gate blocked the baseline's shorts
+against a rising slow trend, and those were losers (-0.761R). Before costs the gated run is near zero (0.081R) and
+the baseline is negative (-0.527R).
+
+**What it cannot show.** The two runs cover different periods: about one month against about four months. So
+"the gated run halted later" and "the gated run is better per trade" are different claims, and neither is
+established. Neither interval rests on enough weekly blocks to rely on. The smallest edge the gated run's count can
+detect is 0.48R, larger than the 0.08R it shows before costs. Under
+[go-no-go/preregistration.md](go-no-go/preregistration.md), section 1, a halt in a test window fails a candidate. The
+baseline is halted. The gated run is not halted, but its trades stop on 2025-04-11 (issue #192), so it does not cover
+the year either. Nothing here says whether zones add anything to the time-series momentum benchmark: the benchmark's
+reference run covers 2019-05-01 to 2025-12-01 and has no R. The full range is issue #190.
 
 ## Rolling back
 
