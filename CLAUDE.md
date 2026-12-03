@@ -52,8 +52,21 @@ npm run testintdebug      # integration tests only (*.int.test.js)
   the data-connector interface in `src/interfaces/`; UDF adapters live under `src/udf/<exchange>/`.
 - CI: `.github/workflows/tradingapp_workflow.yml` runs `npm ci`, `npm run build` and `npm test` on Node 22
   and uploads coverage to Codecov. It skips docs-only changes (`*.md`, `docs/**`, `wiki/**`).
-  `.github/workflows/docker.yml` builds the image when `Dockerfile`, `src/**`, `package*.json` or root
-  `*.js` change, and pushes it only from `master` or a `v*` tag. Both cancel superseded PR runs.
+  `.github/workflows/docker.yml` builds the image on PRs when `Dockerfile`, `.dockerignore`,
+  `package*.json` or root `*.js` change, and never publishes. Both cancel superseded PR runs.
+  `.github/workflows/release.yml` publishes (see Releases below).
+- PR titles must be Conventional Commits (`type(scope): summary`). Merges squash, so the title (for a
+  one-commit PR, that commit's message) becomes the commit on master and drives the version. Types:
+  `feat` is a minor bump; `fix` and `perf` are a patch; `!` after the type (`feat!:`) or a
+  `BREAKING CHANGE:` footer is a major bump; `refactor`, `test`, `docs`, `build`, `ci`, `chore` and
+  `revert` cut no release. `.github/workflows/pr-title.yml` checks the title (not a required check).
+- Releases: `.github/workflows/release.yml` runs at minute 17 of every hour and by hand (Actions, Release,
+  Run workflow). It releases only when master has a feat, fix, perf or breaking commit since the last `v*`
+  tag AND the newest Jest push run on master HEAD passed. It then pushes tag `vX.Y.Z`, a GitHub Release
+  with generated notes, and Docker image `frostbyte07/btc-trading-app:vX.Y.Z` plus `:latest`. No release
+  PR, no commit back to master, no npm publish. This is the only place that publishes the image.
+  Undo a release: delete the GitHub Release and its tag, then re-point `latest` (steps in
+  `docs/releasing.md`).
 - Jest mocks chalk (ESM-only) in `__mocks__/chalk.js`. Integration tests (`*.int.test.js`) skip unless
   `DERIBIT_TEST_KEY` and `DERIBIT_TEST_SECRET` are set. Coverage floors are per file in `jest.config.js`.
 
