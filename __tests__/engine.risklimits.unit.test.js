@@ -1644,9 +1644,14 @@ describe('atomic stale-lock takeover (#167)', () => {
         const live = (p) => [111, 222, 333].includes(p);
         const failures = [];
         // Store 111 starts; store 222 starts just before 111's k-th file system call; store 333 starts just before
-        // 222's j-th call and runs whole. So 111 is preempted by 222, and 222 by 333, at every pair of points.
-        for (let k = 1; k <= 30; k += 1) {
-            for (let j = 1; j <= 30; j += 1) {
+        // 222's j-th call and runs whole. So 111 is preempted by 222, and 222 by 333, at every pair of points: each
+        // loop stops only once its preemption point is past the preempted store's last call.
+        let runs = 0;
+        for (let k = 1, kFired = true; kFired; k += 1) {
+            kFired = false;
+            for (let j = 1, jFired = true; jFired; j += 1) {
+                jFired = false;
+                runs += 1;
                 const memFs = makeMemFs({[lockPath]: '99999'});
                 const holders = [];
                 const errors = [];
@@ -1659,8 +1664,14 @@ describe('atomic stale-lock takeover (#167)', () => {
                         errors.push(e.message);
                     }
                 };
-                const fs222 = preemptAt(memFs, j, () => run(333, memFs));
-                run(111, preemptAt(memFs, k, () => run(222, fs222)));
+                const fs222 = preemptAt(memFs, j, () => {
+                    jFired = true;
+                    run(333, memFs);
+                });
+                run(111, preemptAt(memFs, k, () => {
+                    kFired = true;
+                    run(222, fs222);
+                }));
                 const ok = holders.length === 1 && parseInt(memFs.files.get(lockPath), 10) === holders[0] &&
                     memFs.files.size === 1 && errors.every((m) => /in use by process|takeover is in progress/.test(m));
                 if (!ok) {
@@ -1669,22 +1680,28 @@ describe('atomic stale-lock takeover (#167)', () => {
             }
         }
         expect(failures).toEqual([]);
+        expect(runs).toBeGreaterThan(50);
     });
 
     test('a store started with the pid of a stale lock keeps its lock when a paused taker resumes', () => {
         // The stale lock names pid 99999. Store A (pid 111) judges it stale; before A goes on, store C starts with pid
         // 99999 (a container restarted with the same pid), runs whole and takes the lock. Then A resumes. A must not
-        // remove C's lock. Pause point 0 is right after A's liveness check; n > 0 is just before A's n-th call.
+        // remove C's lock. Pause point 0 is right after A's liveness check; n > 0 is just before A's n-th call, up to
+        // the first point past A's last call.
         const file = '/state/risk-state.json';
         const lockPath = `${file}.lock`;
         const failures = [];
-        for (let at = 0; at <= 30; at += 1) {
+        let fired = true;
+        let at = 0;
+        for (; fired; at += 1) {
+            fired = false;
             const memFs = makeMemFs({[lockPath]: '99999'});
             const running = new Set([111]);
             const holders = [];
             const errors = [];
             let cLock = null;
             const runC = () => {
+                fired = true;
                 running.add(99999);
                 try {
                     rl.fileStore(file, {lock: true, pid: 99999, isAlive: (p) => running.has(p), heldLocks: new Set(),
@@ -1718,6 +1735,7 @@ describe('atomic stale-lock takeover (#167)', () => {
             }
         }
         expect(failures).toEqual([]);
+        expect(at).toBeGreaterThan(6);
     });
 
     test('an interrupted takeover refuses the start until its file is removed by hand', () => {
