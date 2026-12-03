@@ -23,7 +23,8 @@ for c in $(git rev-list --first-parent -n 25 "$target"); do
     # No pipe, and no rename detection: a rename from code into docs/ lists the old path too, so
     # it counts as a code change. A git failure stops the script (set -e) instead of reading as docs-only.
     changed=$(git diff --name-only --no-renames "$c" "$target")
-    if grep -Evq '(\.md$|^docs/|^wiki/)' <<<"$changed"; then
+    # An empty list (identical trees, for example a revert pair) is docs-only: nothing changed.
+    if [ -n "$changed" ] && grep -Evq '(\.md$|^docs/|^wiki/)' <<<"$changed"; then
       exit 0
     fi
   fi

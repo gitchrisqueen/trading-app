@@ -64,7 +64,8 @@ this on its own if Jest is green, so choose before merging:
 - Accept `v1.0.0`: do nothing.
 - Start lower, the safe default: before merging, push one baseline tag on a master commit, for example
   `git tag v0.1.1 <master-sha>` then `git push origin v0.1.1`. The next release counts from that tag
-  (a `feat` after it gives `v0.2.0`). A baseline tag has no GitHub Release and no image.
+  (a `feat` after it gives `v0.2.0`). A baseline tag has no image. Give it a GitHub Release too, so the
+  hourly check does not warn about it: `gh release create v0.1.1 --verify-tag --notes baseline`.
 - Not ready: the workflow cannot be disabled before it exists on master. Push a baseline tag as above
   and merge when ready, or merge and disable the workflow at once (Actions, Release, Disable workflow);
   the first scheduled run can come up to 60 minutes after the merge.
@@ -73,15 +74,15 @@ Running the workflow by hand with no baseline tag also publishes `v1.0.0`.
 
 ## If something fails
 
-The release job logs a notice when it decides not to release. How a failure behaves depends on when it
-happens:
+The pre-check logs a notice when it decides not to release (and the release job logs one when
+semantic-release finds nothing). How a failure behaves depends on when it happens:
 
 - Before the tag exists (tag push refused, install failure): the run is red and repeats every hour
   until fixed. A refused tag push usually means a tag ruleset or restricted Actions permissions.
 - After the tag exists (the GitHub Release call fails, or Docker login or push fails): the run is red
   once. Later hourly runs see no new commits since the tag and stay green, so nothing repeats. The
-  pre-check adds a `::warning::` annotation each hour while the newest tag has no GitHub Release, but a
-  missing image is not detected. After any red Release run, open it the same day and use the table below.
+  pre-check adds a `::warning::` annotation on every run (even when it ends in "no releasable commit")
+  while the newest tag has no GitHub Release, but a missing image is not detected. After any red Release run, open it the same day and use the table below.
   GitHub emails only the person who last changed the workflow, so the owner should watch the Actions tab.
 
 After merge, run the workflow once by hand and watch the `release` job (with no baseline tag this

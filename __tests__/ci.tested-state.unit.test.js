@@ -85,6 +85,13 @@ describe('scripts/ci/tested-state.sh', () => {
         expect(tested(c, { [a]: 'completed:success' })).toBe(`${a} completed:success`);
     });
 
+    test('an empty commit changes nothing, so it borrows the run', () => {
+        const a = commit({ 'src/a.js': '1' }, 'feat: a');
+        git('commit', '-q', '--allow-empty', '-m', 'chore: empty');
+        const e = git('rev-parse', 'HEAD');
+        expect(tested(e, { [a]: 'completed:success' })).toBe(`${a} completed:success`);
+    });
+
     test('a code change above the tested commit is not covered', () => {
         const a = commit({ 'src/a.js': '1' }, 'feat: a');
         const b = commit({ 'src/b.js': '2' }, 'fix: b (no run yet)');

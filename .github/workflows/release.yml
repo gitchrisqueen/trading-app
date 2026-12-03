@@ -10,9 +10,11 @@
 # workflows, so docker.yml never sees them. This is the only place that publishes the image.
 #
 # Security shape: triggers are schedule and workflow_dispatch only (no pull_request_target, no
-# workflow_run). Every job refuses to run from a ref other than master, so a dispatch from another
-# branch never gets secrets. `contents: write` exists only on the release job, which never sees
-# the Docker secret. The image job has the Docker secret and only `contents: read`.
+# workflow_run). Every job refuses to run from a ref other than master, so this file does nothing
+# when dispatched from another branch. (A repository writer can still edit the file on their own
+# branch; keeping the Docker secret from that needs a GitHub Environment, a repository setting.)
+# `contents: write` exists only on the release job, which never sees the Docker secret. The image
+# job has the Docker secret and only `contents: read`.
 
 name: Release
 
@@ -113,19 +115,20 @@ jobs:
             echo "latest=true"
           } >> "$GITHUB_OUTPUT"
 
+          # A newest v* tag with no GitHub Release means an earlier release run failed after the tag.
+          # Later runs see no new commits since that tag and stay green, so warn on every run,
+          # before any early exit below.
+          LAST_TAG=$(git tag -l 'v[0-9]*' --merged HEAD --sort=-v:refname | head -n 1)
+          if [ -n "$LAST_TAG" ] && ! gh release view "$LAST_TAG" --repo "$REPO" > /dev/null 2>&1; then
+            echo "::warning::Tag $LAST_TAG has no GitHub Release. See 'If something fails' in docs/releasing.md."
+          fi
+
           # (a) Releasable commits since the newest v* tag.
           COUNT=$(bash scripts/ci/releasable-commits.sh)
           if [ "$COUNT" = "0" ]; then
             echo "::notice::No releasable commit (feat, fix, perf or breaking) since the last v* tag. Nothing to do."
             echo "go=false" >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-
-          # A newest v* tag with no GitHub Release means an earlier release run failed after the tag.
-          # Later runs see no new commits since that tag and stay green, so say it loudly here.
-          LAST_TAG=$(git tag -l 'v[0-9]*' --merged HEAD --sort=-v:refname | head -n 1)
-          if [ -n "$LAST_TAG" ] && ! gh release view "$LAST_TAG" --repo "$REPO" > /dev/null 2>&1; then
-            echo "::warning::Tag $LAST_TAG has no GitHub Release. See 'If something fails' in docs/releasing.md."
           fi
 
           # (b) Jest passed on this commit, or for a docs-only HEAD on the newest tested commit
