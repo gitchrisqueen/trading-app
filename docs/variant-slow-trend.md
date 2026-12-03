@@ -153,14 +153,18 @@ favoured one side": this result is a description of that year, not evidence for 
 **Taker entries (issue #179).** More than half of the zone entries in the breadth run filled as taker: when price is
 already inside the zone, the engine sends the queued entry as a stop-market order, and with tight stops the fees are a
 large share of R ([backtest-portfolio.md](backtest-portfolio.md), "Where the losses come from"). The gate does not
-change that behaviour, and both runs here carry it; issue #179 owns it. Here 24 of 35 (gate off) and 53 of 120 (gate
-on) entries filled as taker, and fees were 0.410R and 0.255R a trade.
+change that behaviour. Issue #179 was fixed by PR #184 (merged into master as 426a942 on 2026-12-03, after these runs):
+a queued limit entry is no longer sent once price is inside its zone. Both runs here were made on code without that
+fix, so they carry the old behaviour: 24 of 35 (gate off) and 53 of 120 (gate on) entries filled as taker, and fees
+were 0.410R and 0.255R a trade. A run on code with #184 could give different trades and fees; none was made here.
 
 **A resting stop-market entry can end a run's trading (issue #192).** In the gate-on run a sell stop-market entry
 placed on 2025-04-11 was never triggered as price rose. The missed-entry rule cancels an entry only when price runs
 toward the target, so it was never cancelled, and no new bracket opened for the rest of the year. The gate did not
 cause this (it let that short through, in a down trend). It is engine behaviour, reported in issue #192 and not
-changed here.
+changed here. That entry came from the stop-market conversion that PR #184 (after these runs) keeps only under
+`exitRules: 'legacy'`; under the spec rules on current master the case should not arise, which these runs do not
+test.
 
 ## Results
 
