@@ -56,8 +56,6 @@ From the plan, section 4. Each is still present in the code and has at least one
 
 | Defect | Test file | Fixed by |
 |---|---|---|
-| `updateBaseMap`: `currentBaseMapKeys.pop` has no `()`, so no new zones are found after the first pass | zones | T11 |
-| `removeFirstBarFromMap` deletes from the wrong map, so bars are never evicted and the bar map grows | bars | T11 |
 | Strength angle is atan(price / milliseconds), so it is always about 0; uses `legEnd.low` for `legEnd.high` | trades | T21 |
 | Odds enhancers are scored on the opposing zone, not the entry zone | trades | T21 |
 | Risk is capped at the tick size, so size ignores stop distance; size rounds up; leverage clamp is inverted (always 1x) | sizing | T18 |
@@ -70,11 +68,11 @@ From the plan, section 4. Each is still present in the code and has at least one
 | Zones come from `BTC-PERPETUAL` but orders go to the most liquid dated future | bars | T25 |
 | An order update and a bar callback can both be inside `handleOpenOrders` at once | bars | T10 |
 
-Not pinned, because they are already fixed: the bracket safety and `placeBracketOrder` result defects (fixed by T02, PR #77) and the Dockerfile run path (fixed by T01, PR #76). The plan's "any position in profit is closed when no orders remain" rule was replaced in T02 by `reconcileOrphanPosition`, which the bracket test covers. Nothing here pins `src/deribit.js`; the fake connector stands in for it.
+Not pinned, because they are already fixed: the zone update and bar eviction defects (fixed by T11, issue #56: `updateBaseMap` now calls `pop()`, and `removeFirstBarFromMap` evicts from the bar map of the timeframe, keeping every bar from the oldest known zone onward, so the map is not yet bounded in practice, see the last row of the spec rules table), the bracket safety and `placeBracketOrder` result defects (fixed by T02, PR #77) and the Dockerfile run path (fixed by T01, PR #76). The plan's "any position in profit is closed when no orders remain" rule was replaced in T02 by `reconcileOrphanPosition`, which the bracket test covers. Nothing here pins `src/deribit.js`; the fake connector stands in for it.
 
 ## Spec rules not implemented yet
 
-26 `test.failing` tests. Spec sections refer to `wiki/TradingStrategyDoc_text_only.md`.
+27 `test.failing` tests. Spec sections refer to `wiki/TradingStrategyDoc_text_only.md`.
 
 | Rule | Spec section | Test file | Task |
 |---|---|---|---|
@@ -89,6 +87,7 @@ Not pinned, because they are already fixed: the bracket safety and `placeBracket
 | Size from stop distance, rounded down | 11.5 | sizing | T18 |
 | Plan #1: stop to breakeven at 2R, not 1R steps | 11.3 | orders | T23 |
 | Orders go to `BTC-PERPETUAL` (decision D1) | 2 | bars | T25 |
+| The bar map holds its loaded size even while an old zone exists. Today, once a zone sits near the start of the window, eviction is skipped and the map grows by one bar per new bar (about 1440 a day on the 1-minute LTF). `getZoneTouchCount` scans every bar after a zone and `getBarsMapped` copies and sorts the whole map, so both cost more as it grows. Watch the debug log line `Bar map for timeframe <tf> not trimmed ... Bars held: <n>`, which appears on every new bar while this holds. No spec section states a zone expiry rule, so the spec owner has to supply one | none | bars | none yet, needs the spec owner |
 
 ## Coverage
 
