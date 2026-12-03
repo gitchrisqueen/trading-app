@@ -3,13 +3,15 @@
  */
 
 /*
- * Replay equivalence (issue #123). A seeded synthetic replay of two days of 1-minute bars (after one day of
+ * Replay equivalence (issue #123). A seeded synthetic replay of four days of 1-minute bars (after one day of
  * warm-up) runs through the real TradingLogic and the simulated broker, on the "hourly" preset (HTF 60, ITF 15,
  * LTF 5). The ledger hash and the sequence of order calls are pinned. The expected values are computed on
  * unmodified master, with no engine performance work, so a change that is meant to keep every result (bar
  * storage, range reads, freshness counting) must leave them exactly as they are. First pinned on 97308fb;
  * regenerated on 0eeb248, whose fix for #121 (#128) stops a finished bracket from being placed again, and on
- * 619677e, after the curve and trend rules of T22 (#132), and on 20c165d, after the sizing rules of T18 (#131).
+ * 619677e, after the curve and trend rules of T22 (#132), on 20c165d, after the sizing rules of T18 (#131), and on
+ * 5bfeecc, after the zone detection of T19 (#135). The default seed and length changed then (seed 4, four days;
+ * see DEFAULTS in fixtures/replay-synthetic.js), because the first seed placed no orders under T19.
  *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
@@ -19,15 +21,15 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest, hashJson} = require('../src/backtest/runner');
 const {syntheticReplay} = require('./fixtures/replay-synthetic');
 
-// Computed on unmodified master 20c165d (2026-12-03)
+// Computed on unmodified master 5bfeecc (2026-12-03)
 const EXPECTED = Object.freeze({
-    barsReplayed: 2880,
-    ledgerEntries: 33,
-    ledgerHash: 'e26dcd8f70f54947f1ab6d859221adbd9c5e7f14c703f7b6004c86ba64341e19',
-    requests: 62,
-    requestsHash: '2971bb1806142eab1d01deee37b2c4b9bb8f6c064e84ce6dbe8c4c494772bee0',
-    methods: {placeOrder: 29, cancelByLabel: 29, editStopOrder: 4},
-    fills: {entry: 8, stop: 8},
+    barsReplayed: 5760,
+    ledgerEntries: 27,
+    ledgerHash: 'f688c6ee257b745663c26126f373eff07b38e24a42e683a6cbef9dd54aa98c0f',
+    requests: 47,
+    requestsHash: '0080ebc78461b40bb25c9e1e70effeea33b71139736374a2f9d80c88a86585fd',
+    methods: {placeOrder: 25, cancelByLabel: 22},
+    fills: {entry: 7, stop: 6},
 });
 
 function count(items, key) {

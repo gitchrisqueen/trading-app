@@ -101,11 +101,16 @@ function syntheticBars(seed, count, start = START, price = 1000) {
  * on timeframes HTF 60, ITF 15, LTF 5.
  * @returns {{store: Object, replayFrom: number, bars: Array, timeframes: Object, instrument: string}}
  */
-function syntheticReplay({seed = 20261203, warmupDays = 1, replayDays = 2} = {}) {
+// Seed and length of the pinned replay. Seed 4 over four days still queues, fills and exits brackets under the T19
+// zone detection (#135); the first seed, 20261203, stopped trading there.
+const DEFAULTS = Object.freeze({seed: 4, warmupDays: 1, replayDays: 4});
+
+function syntheticReplay({seed = DEFAULTS.seed, warmupDays = DEFAULTS.warmupDays,
+                             replayDays = DEFAULTS.replayDays} = {}) {
     const bars = syntheticBars(seed, Math.round((warmupDays + replayDays) * DAY / MINUTE));
     const replayFrom = START + warmupDays * DAY;
     const store = toStore([warmupSentinel(replayFrom, TIMEFRAMES)].concat(bars));
     return {store, replayFrom, bars, timeframes: TIMEFRAMES, instrument: INSTRUMENT};
 }
 
-module.exports = {mulberry32, syntheticBars, syntheticReplay, START, DAY, TIMEFRAMES};
+module.exports = {mulberry32, syntheticBars, syntheticReplay, START, DAY, TIMEFRAMES, DEFAULTS};

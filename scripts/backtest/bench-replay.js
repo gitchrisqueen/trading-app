@@ -7,7 +7,7 @@
  * Replay speed benchmark (issue #123). Runs the seeded synthetic replay of the replay-equivalence test through the
  * real engine and the simulated broker, and prints bars per second, wall time, peak memory and the ledger hash.
  *
- *   npm run bench:replay                    # 2 replayed days, as the equivalence test
+ *   npm run bench:replay                    # the equivalence test's replay (seed 4, 4 replayed days)
  *   npm run bench:replay -- --days 14       # a longer replay
  *
  * Not a CI gate: timings depend on the machine. Compare runs on the same machine. The ledger hash of the default
@@ -17,10 +17,10 @@
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest} = require('../../src/backtest/runner');
-const {syntheticReplay} = require('../../__tests__/fixtures/replay-synthetic');
+const {syntheticReplay, DEFAULTS} = require('../../__tests__/fixtures/replay-synthetic');
 
 function parseArgs(argv) {
-    const args = {days: 2, seed: 20261203};
+    const args = {days: DEFAULTS.replayDays, seed: DEFAULTS.seed};
     for (let i = 0; i < argv.length; i++) {
         if (argv[i] === '--days') {
             args.days = Number(argv[++i]);

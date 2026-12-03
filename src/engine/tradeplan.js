@@ -4,6 +4,7 @@
 
 // Trade plan for a zone: entry, stop and target, the bracket order object, its uid and label, and
 // reward-to-risk. Pure functions. Moved from `src/tradinglogic.js` (task T17). The ratio is the raw ratio since T18.
+// Since T19 a bracket with its stop or target on the wrong side of its entry is refused.
 
 const zones = require('./zones');
 const candles = require('./candles');
@@ -109,50 +110,88 @@ function createCompleteBracketOrder(buysell, stop, entry, target, calculatedOddE
 }
 
 /**
- * Entry (proximal), stop (distal) and risk for a trade from a zone.
+ * Entry (proximal), stop (distal) and risk for a trade from a zone. A spec zone also gives its fixed type.
  * @param {Array<Object>} zone
  * @param {number} currentPrice
- * @returns {{entry: number, stop: number, risk: number, entryZoneTimeStampMilli: number}}
+ * @returns {{entry: number, stop: number, risk: number, entryZoneTimeStampMilli: number,
+ *          zoneType: (string|undefined)}}
  */
 function getEntryAndStop(zone, currentPrice) {
     let zoneProperties = zones.getZoneProperties(zone, currentPrice);
     let stop = zoneProperties['distal'];
     let entry = zoneProperties['proximal'];
-    return {
+    let entryAndStop = {
         entry: entry,
         stop: stop,
         risk: Math.abs(entry - stop),
         entryZoneTimeStampMilli: candles.getZoneTimeStampMilli(zone)
     };
+    if (zones.isSpecZone(zone)) {
+        entryAndStop.zoneType = zone.zoneType;
+    }
+    return entryAndStop;
+}
+
+/**
+ * Why a bracket is on the wrong side, or null when it is sound. A buy needs stop < entry < target; a sell needs
+ * target < entry < stop.
+ * @param {string} direction - 'buy' or 'sell'
+ * @param {number} stop
+ * @param {number} entry
+ * @param {number} target
+ * @returns {string|null}
+ */
+function checkBracketSides(direction, stop, entry, target) {
+    let buy = direction === 'buy';
+    if (buy ? !(stop < entry) : !(stop > entry)) {
+        return `${direction} bracket refused: stop ${stop} is not ${buy ? 'below' : 'above'} entry ${entry}`;
+    }
+    if (buy ? !(target > entry) : !(target < entry)) {
+        return `${direction} bracket refused: target ${target} is not ${buy ? 'above' : 'below'} entry ${entry}`;
+    }
+    return null;
 }
 
 /**
  * The trade order (a bracket order with its zone times) for an entry zone and its opposing (target) zone.
- * The direction is buy when the stop is below the target.
- * @param {{entry: number, stop: number, entryZoneTimeStampMilli: number}} entryAndStop
+ * The direction comes from the entry zone's type when it has one (demand buys, supply sells); for a legacy base
+ * it is buy when the stop is below the target. A bracket whose stop or target is on the wrong side of its entry
+ * is refused: the result is false and `onRefused` gets the reason.
+ * @param {{entry: number, stop: number, entryZoneTimeStampMilli: number, zoneType: (string|undefined)}}
+ *        entryAndStop
  * @param {Array<Object>} opposingZone
  * @param {number} currentPrice
  * @param {Object} oddsEnhancers
  * @param {{BUY: Object, SELL: Object}} blank - `getBracketOrderBlank(...)`
  * @param {string} pendingStatus
- * @returns {{entryZoneTimeStampMilli: number, targetZoneTimeStampMilli: number, bracketOrder: Object}}
+ * @param {function(string): void} [onRefused]
+ * @returns {{entryZoneTimeStampMilli: number, targetZoneTimeStampMilli: number, bracketOrder: Object}|false}
  */
-function buildTradeOrder(entryAndStop, opposingZone, currentPrice, oddsEnhancers, blank, pendingStatus) {
+function buildTradeOrder(entryAndStop, opposingZone, currentPrice, oddsEnhancers, blank, pendingStatus,
+                         onRefused) {
     let opposingZoneProperties = zones.getZoneProperties(opposingZone, currentPrice);
     let target = opposingZoneProperties['proximal'];
     let stop = entryAndStop.stop;
     let entry = entryAndStop.entry;
+    let buy;
+    if (entryAndStop.zoneType !== undefined) {
+        buy = entryAndStop.zoneType === zones.ZONE_TYPE.DEMAND;
+    } else {
+        buy = stop < target;
+    }
+    let refusal = checkBracketSides(buy ? 'buy' : 'sell', stop, entry, target);
+    if (refusal !== null) {
+        if (onRefused) {
+            onRefused(refusal);
+        }
+        return false;
+    }
     let tradeOrder = {
         'entryZoneTimeStampMilli': entryAndStop.entryZoneTimeStampMilli,
         'targetZoneTimeStampMilli': candles.getZoneTimeStampMilli(opposingZone)
     };
-    if (stop < target) {
-        tradeOrder['bracketOrder'] = createCompleteBracketOrder(blank.BUY, stop, entry, target, oddsEnhancers,
-            pendingStatus);
-    } else {
-        tradeOrder['bracketOrder'] = createCompleteBracketOrder(blank.SELL, stop, entry, target, oddsEnhancers,
-            pendingStatus);
-    }
+    tradeOrder['bracketOrder'] = createCompleteBracketOrder(buy ? blank.BUY : blank.SELL, stop, entry, target,
+        oddsEnhancers, pendingStatus);
     return tradeOrder;
 }
 
@@ -224,6 +263,7 @@ module.exports = {
     getBracketOrderBlank,
     createCompleteBracketOrder,
     getEntryAndStop,
+    checkBracketSides,
     buildTradeOrder,
     getBORisk,
     getBOReward,

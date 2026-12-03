@@ -78,7 +78,9 @@ Two core setups (image32, image13):
 | DBR | Drop, Base, Rally | Demand | Buy |
 | RBD | Rally, Base, Drop | Supply | Sell |
 
-The zone type is fixed when the zone is found. It does not change if price later breaks the zone. RBR and DBD continuation patterns are not in any image. They are off (parameter `allowContinuation`).
+The zone type is fixed when the zone is found, from the leg-out: a rally out is demand, a drop out is supply (image2). It does not change if price later breaks the zone: a broken zone is removed (section 5.1), never re-typed. RBR and DBD continuation patterns are not in any image. They are off (parameter `allowContinuation`, research default). With it on, the leg-out still sets the type.
+
+The base is one or more boring candles. A single boring candle between a leg-in and a leg-out is a base (research default: the source gives no minimum; image31 draws bases of 2 to 9 candles).
 
 ### 4.1 How to find a zone (image25 for demand, image8 for supply)
 
@@ -103,9 +105,9 @@ Everything between the two vertical lines is the DBR or RBD.
 
 Image1 gives the demand rule only. The supply rule is its mirror. Image32 and image19 show it by example.
 
-The md says the proximal line "can be drawn in 3 areas". Image1 allows one. This spec follows image1.
+The md says the proximal line "can be drawn in 3 areas". Image1 allows one. This spec follows image1: the parameter `proximalMode` has one value, `base_body`. The md gives no rule for choosing among its three areas, so no other value is defined.
 
-The distal span has two readings: the whole structure (image1 wording) or the base plus the first leg-out candle. The default is the second one. It is a parameter (`distal_span`). See section 12.
+The distal span has two readings: the whole structure (image1 wording) or the base plus the first leg-out candle. The default is the second one. It is a parameter (`distal_span`). The whole-structure reading takes the candles between the two vertical lines of section 4.2, from the last leg-in candle through the first leg-out candle (image11: "everything between the two vertical lines is the DBR or RBD"). See section 12.
 
 ### 4.4 Zone height
 
@@ -130,6 +132,12 @@ Source claim, untested: the fresher the level, the higher the probability that p
 ### 5.1 Zone invalidation
 
 The source gives no invalidation rule. Default (research default, low confidence): drop the zone after a close more than 50% into the zone, or after any close beyond the distal line.
+
+How the engine applies it (task T19, research defaults, untested):
+
+- Only closes after the first leg-out candle count. Depth is measured from the proximal line toward the distal line, as a share of the zone height. A close exactly at `invalidate_depth` keeps the zone ("more than"). A wick beyond the distal line does not drop it.
+- A dropped zone is removed. It is never re-typed and never traded. The engine keeps the last `invalidatedZoneHistory` (50) dropped zones per timeframe for the log and the trade log.
+- Bars: the engine keeps every bar from the first leg-in bar of the oldest zone it still holds. A dropped zone holds no bars, so its bars may then be evicted. Invalidation is the only zone expiry rule: a zone that is never invalidated is kept, with its bars, for as long as the engine runs. A time-based expiry is not in the source. See section 12.
 
 ---
 
@@ -348,7 +356,7 @@ Each item below is not precise enough to code. The default is a spec choice. It 
 | 4 | Maximum number of base candles | No cap. The time enhancer scores a base over 6 candles as 0 |
 | 5 | "Very strong" or "explosive" leg-out | Scored by the strength enhancer. No separate threshold |
 | 6 | Which candle is "current price" | Last closed LTF bar close |
-| 7 | Distal span: whole structure or base plus first leg-out candle | Base extreme wick plus the first leg-out candle. The whole-structure reading (image1 wording) is the option `distal_span = "entire_structure"` |
+| 7 | Distal span: whole structure or base plus first leg-out candle | Base extreme wick plus the first leg-out candle. The whole-structure reading (image1 wording) is the option `distal_span = "entire_structure"`: the last leg-in candle through the first leg-out candle (image11) |
 | 8 | Freshness: wick or close, depth, what is one retracement | Any wick inside the zone. Consecutive bars are one visit |
 | 9 | Is a 1.5-score zone "fresh" for the curve | No. Fresh means zero retracements |
 | 10 | When a zone stops being valid | See section 5.1 |
@@ -376,6 +384,8 @@ Each item below is not precise enough to code. The default is a spec choice. It 
 | 32 | Pivot ties (a flat top) and the trend with fewer than 2 pivots of a side | A flat top is one pivot. Fewer than 2 pivots of a side is unknown, which is Wait. Section 7 |
 | 33 | ATR smoothing (simple or Wilder) | Simple mean of the true range over `atr_period` bars |
 | 34 | An unknown curve or trend in the decision table | Wait, never an error |
+| 35 | Minimum number of base candles | 1. A single boring candle is a base |
+| 36 | How long a zone, and the bars behind it, are kept | Until it is invalidated (section 5.1). No time-based expiry |
 
 ---
 
@@ -394,6 +404,7 @@ Confidence is taken from the alignment plan, section 5, where the plan lists the
 | `min_legout_candles` | 1 | integer, 1 or more | low | research default |
 | `allowContinuation` | false | true, false | low | research default (RBR/DBD are in no image) |
 | `distal_span` | base plus first leg-out candle | base_plus_first_legout, entire_structure | medium | image1, research default |
+| `proximal_mode` | base_body | base_body | stated | image1 |
 | `freshness_touch` | wick | wick, close | medium | image28, research default |
 | `invalidate_depth` | 0.50 of zone height (close), or any close beyond distal | 0 to 1 | low | research default |
 | `strength_best_atr` | 1.5 | number, above `strength_good_atr` | medium | research default (image24 has no numbers; md gives degrees) |
