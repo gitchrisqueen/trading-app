@@ -176,7 +176,7 @@ Spec defaults (research default, low confidence):
 - A pivot needs 2 bars on each side (`pivot_len = 2`), whatever the timeframe preset. The swing in progress is not counted.
 - A pivot high is strictly higher than the bars on its left and not lower than the bars on its right, so a flat top is one pivot, its first bar. A pivot low is the mirror.
 - "Equal" means within `0.25 * ATR(14)`. ATR is the simple mean of the true range of the last 14 bars (the source does not say which smoothing). "Within" includes exactly on the tolerance.
-- Higher lows with highs not falling beyond tolerance is Up. Lower highs with lows not rising beyond tolerance is Down. Everything else is Sideways, including a mix of higher lows and lower highs, a mix of lower lows and higher highs, and a move on one side with the other side level.
+- Higher lows with highs not falling beyond tolerance is Up. Lower highs with lows not rising beyond tolerance is Down. Everything else is Sideways: higher lows with lower highs, lower lows with higher highs, lower lows with level highs, higher highs with level lows, and both sides level.
 - With fewer than 2 pivot highs or 2 pivot lows the trend is unknown, and the action is Wait. The source does not say whether the engine keeps the previous trend; it does not.
 - There is no separate strong up or strong down trend.
 
@@ -205,7 +205,7 @@ Store the matrix as a data table in code. Do not rebuild it from a rule.
 
 The flowcharts (images 27, 16, 33) add text such as "Look to SELL in Big Picture Supply Zone" for High with Uptrend, "Look to BUY in Big Picture Demand Zone" for Low with Downtrend, and "Wait for Pullback to smaller timeframe" in other cells. They have no Sideways branch. Neither the matrix nor the flowcharts say which timeframe "Big Picture" is, and the matrix does not say which zone timeframe each cell uses. This spec uses the LTF zone for every cell, a research default, untested. Before it, the engine read the ITF zone in High with Uptrend and in Low with Downtrend (the two cells the flowcharts call "Big Picture"). Those are the two cells whose timeframe is open. See section 12.
 
-An unknown curve or an unknown trend is Wait in every cell. The source has no such cell; this is a research default. The engine never throws for it.
+The flowcharts' "wait for pullback" trigger is not modelled: the engine queues its limit order at the zone. An unknown curve or an unknown trend is Wait in every cell. The source has no such cell; this is a research default. The engine never throws for it.
 
 ---
 

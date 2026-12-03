@@ -9,8 +9,8 @@
 // 'demand' and `timeframe` is the role whose latest zone the engine takes. An empty list means Wait.
 //
 // Two rule sets, chosen by the `contextRules` parameter:
-//   'spec'   (default, task T22): every cell reads the LTF zone (image5: "zone type on the lowest timeframe"; spec
-//            section 12 item 13). An undetermined curve or trend is Wait, never an error.
+//   'spec'   (default, task T22): every cell reads the LTF zone. Image5 gives no timeframe, so this is a research
+//            default (spec section 12 item 13), untested. An undetermined curve or trend is Wait, never an error.
 //   'legacy' (before T22, backtest comparison only): the High-and-Up cell read the ITF supply and the Low-and-Down
 //            cell read the ITF demand. The flowcharts (images 27, 16) say "Look to SELL in Big Picture Supply Zone"
 //            for High and Uptrend and "Look to BUY in Big Picture Demand Zone" for Low and Downtrend, and "Wait for

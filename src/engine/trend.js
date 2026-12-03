@@ -16,10 +16,12 @@
 //   sideways is relatively equal highs and lows. image7, image10: use 2 pivot highs and 2 pivot lows.
 //   research default: pivot length 2; tolerance 0.25 x ATR(14); a pivot is strictly higher (lower) than the bars on
 //   its left and not lower (higher) than the bars on its right, so a flat top is one pivot; only confirmed pivots
-//   count (the swing in progress does not); every mixed case is Sideways (higher lows with lower highs, lower lows
-//   with higher highs, and a move on one side only with the other side level); fewer than 2 pivot highs or 2 pivot
-//   lows is UNKNOWN. The spec says Wait for an unknown trend; it does not say whether the engine keeps the previous
-//   trend, and this does not.
+//   count (the swing in progress does not); Up is higher lows with highs not lower beyond the tolerance and Down is
+//   lower highs with lows not higher beyond it (image35: the other side is optional); the rest is Sideways:
+//   higher lows with lower highs, lower lows with higher highs, lower lows with level highs, higher highs with
+//   level lows, and both sides level; fewer than 2 pivot highs or 2 pivot lows is UNKNOWN.
+//   The spec says Wait for an unknown trend; it does not say whether the engine keeps the previous trend, and
+//   this does not.
 
 const candles = require('./candles');
 const {DEFAULT_PARAMS} = require('./params');
