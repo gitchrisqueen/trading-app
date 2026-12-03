@@ -7,7 +7,7 @@
  *   npm run eval:stats                       # read eval/trials, print per family
  *   npm run eval:stats -- --runs runs        # also read runs/<run id>/baselines.json for the SPA benchmark, and
  *                                            # runs/<run id>/judged-daily.json for the carry benchmark's series
- *   npm run eval:stats -- --walkforward walkforward   # walkforward/<id>/runs/<run id>/baselines.json for test runs
+ *   npm run eval:stats -- --walkforward walkforward   # fold tables for PBO and test baselines for SPA
  *   npm run eval:stats -- --json             # the full result as JSON
  *
  * Exit code 0 whatever the statistics say; 1 only on an error (a ledger that does not verify, a bad argument).
@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const trials = require('../../src/backtest/trials');
 const stats = require('../../src/backtest/overfitting');
+const {buildFolds, configHash} = require('../../src/backtest/walkforward');
 
 function usage() {
     return 'Usage: npm run eval:stats -- [--dir <trials folder>] [--runs <runs folder>] ' +
@@ -84,6 +85,28 @@ function benchmarkReader(runsDir, walkforwardDir) {
         if (b.run_id !== row.run_id || b.ledger_sha256 !== row.ledger_sha256) return null;
         const w = b.random_entry && b.random_entry.weekly_mean_r;
         return w && Array.isArray(w.values) ? w : null;
+    };
+}
+
+/** Rebuild the planned fold table from the normalized config saved before the first training trial. */
+function trainingFoldReader(walkforwardDir) {
+    return (walkForward) => {
+        if (!walkforwardDir || !safeName(walkForward.id)) return null;
+        const file = path.resolve(walkforwardDir, walkForward.id, 'config.json');
+        try {
+            const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (!config || config.family !== walkForward.family ||
+                !configHash(config).startsWith(walkForward.config12) ||
+                !Array.isArray(config.candidates) || config.candidates.length !== walkForward.candidates ||
+                !Number.isSafeInteger(config.trainMonths) || config.trainMonths < 1 ||
+                !Number.isSafeInteger(config.testMonths) || config.testMonths < 1 ||
+                !Number.isSafeInteger(config.edge_offset_minutes) ||
+                !Number.isFinite(Date.parse(config.from)) || !Number.isFinite(Date.parse(config.to))) return null;
+            const folds = buildFolds(config);
+            return folds.length === walkForward.folds ? folds : null;
+        } catch (error) {
+            return null;
+        }
     };
 }
 
@@ -183,11 +206,14 @@ function renderStatistics(f, out, indent) {
         `kurtosis ${fix(d.moments.kurtosis)}` +
         (d.note ? `, ${d.note}` : '') : '') + (d.basis_note ? ` [${d.basis_note}]` : ''));
     const p = f.pbo;
-    out(`${indent}probability of backtest overfitting: ${fix(p.value)} ${verdict(p)}` + (p.status === 'ok' ?
+    const pboVerdict = p.status === 'not_applicable' ? 'not applicable (one parameter set)' :
+        `${fix(p.value)} ${verdict(p)}`;
+    out(`${indent}probability of backtest overfitting: ${pboVerdict}` + (p.status === 'ok' ?
         `; parameter sets ${p.parameter_sets}, weeks ${p.weeks} (used ${p.weeks_used}, dropped ` +
         `${p.weeks_dropped}), blocks S ${p.blocks} of ${p.block_weeks} weeks, combinations ${p.combinations}` +
         `${p.enumerated ? '' : ` sampled of ${p.combinations_possible}`}, median logit ` +
-        `${fix(p.logit_summary.median)}` : ''));
+        `${fix(p.logit_summary.median)}` : '') +
+        (p.training_folds ? `; training folds ${p.training_folds.join(', ')}` : ''));
     const s = f.spa;
     const against = s.benchmark === 'zero' ? 'zero (holding the BTC collateral)' : 'random entry';
     out(`${indent}SPA test against ${against}: p ${fix(s.value)} ${verdict(s)}` + (s.status === 'ok' ?
@@ -212,7 +238,7 @@ function run(argv, out = console.log) {
     const list = trials.buildTrials(view);
     const result = stats.ledgerStatistics(trials.summaryTable(list), trials.countTrials(list),
         {benchmarkFor: benchmarkReader(args.runs, args.walkforward), judgedFor: judgedReader(args.runs),
-            seed: args.seed});
+            trainingFoldsFor: trainingFoldReader(args.walkforward), seed: args.seed});
     if (args.json) out(JSON.stringify(result, null, 2));
     else render(result, out);
     return 0;
