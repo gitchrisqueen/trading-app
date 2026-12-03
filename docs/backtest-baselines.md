@@ -313,6 +313,8 @@ metrics of `npm run backtest:report`.
 **Open positions.** A position still open at the end is marked at the last close with no exit fee, in the strategy's
 equity and in the holds alike (`strategy.open_at_end` counts such trades, and a warning names them).
 
+The go/no-go's criterion D1 compares a strategy with `constant_long_1x` over its out-of-sample span (the `perpetual_long` of the pre-registration, section 4D): [eval-risk.md](eval-risk.md).
+
 ## Output: `baselines.json`
 
 | Key | Contents |
