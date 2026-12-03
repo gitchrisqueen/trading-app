@@ -136,6 +136,9 @@ const DEFAULT_PARAMS = Object.freeze({
     // 'limit' (a resting limit at the proximal line) or 'confirmation' (a market order on the close of the first LTF
     // bar that closes back across the proximal line). Limit is a research default, untested
     entryMode: 'limit',
+    // A confirmation (market) entry is not sent when price is more than this many R worse than the confirming
+    // close: the size, stop and target were set from that close (research default, untested)
+    confirmationMaxSlipR: 0.25,
     // The limit sits this many ticks before the proximal line, toward price (research default 0, untested)
     entryOffsetTicks: 0,
     // Stop beyond the distal line by max(stopBufferTicks x tick, stopBufferAtr x ATR) (research default, untested)

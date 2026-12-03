@@ -389,9 +389,9 @@ Each item below is not precise enough to code. The default is a spec choice. It 
 | 35 | Minimum number of base candles | 1. A single boring candle is a base |
 | 36 | How long a zone, and the bars behind it, are kept | Until it is invalidated (section 5.1). No time-based expiry |
 | 37 | How close to the current price a moved stop may be | At least `min_stop_distance_ticks` (2) from price, on the losing side. A move that would put the stop closer, on price or past it waits for a later poll. The source does not say |
-| 38 | Confirmation entry: which close counts, and for how long | The first LTF close back across the proximal line after the leg-out, after price reached the proximal line or closed inside the zone. Only while it is the last closed bar; a close beyond the distal line before it ends the zone. If price is by then within `min_stop_distance_ticks` of the stop or past the missed-entry line, the market order is not sent |
+| 38 | Confirmation entry: which close counts, and for how long | The first LTF close back across the proximal line after the leg-out, after price reached the proximal line or closed inside the zone. Only while it is the last closed bar; a close beyond the distal line before it ends the zone. The market order goes out on the next pass or never: not if another trade is open, a later bar has closed, or price is by then within `min_stop_distance_ticks` of the stop, more than `confirmation_max_slip_r` worse than the confirming close, or past the missed-entry line |
 | 39 | Reward-to-risk with a plan target | The room to the opposing zone over the risk with the buffer. Plan #1 and the opposing-zone target need `min_reward_risk`, or the plan's take-profit level if higher. Plan #2 needs its 2R (item 21) |
-| 40 | Technical trail: a violated zone that the zone detection has already removed | Still counts as violated: removed zones are read from the invalidated-zone record |
+| 40 | Technical trail: which violations count, and a violated zone that the zone detection has already removed | Only a zone's first close beyond its distal line after the entry fills; a zone broken before the fill does not count. A removed zone is read from the invalidated-zone record |
 
 ---
 
@@ -437,6 +437,7 @@ Confidence is taken from the alignment plan, section 5, where the plan lists the
 | `trail_mode` | off | off, technical | low | image20 |
 | `missed_entry_fraction` | 0.333 (1/3 of the way to target) | above 0, up to 1 | low | research default (the code before T23 used 2/3) |
 | `min_stop_distance_ticks` | 2 | number, 0 or more | low | research default (item 37) |
+| `confirmation_max_slip_r` | 0.25 | number, 0 or more | low | research default (item 38) |
 | `entry_offset_ticks` | 0 | number, 0 or more | low | research default (item 20) |
 | `exit_rules` | spec | spec, legacy | decision | `legacy` is the engine's entry and exit behaviour before T23. It is for backtest comparison only, and a live start-up refuses it |
 | `risk_pct` | 0.01 | 0 to 0.02 | low | md caps it at 2%. The default is a research default |

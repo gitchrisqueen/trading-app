@@ -324,7 +324,12 @@ const KINDS = {
     async trail({tl, connector, tf}, fx) {
         tl.assessTimeFrame(tf.LTF);
         const start = fx.currentStop !== undefined ? fx.currentStop : fx.bracket.stop;
-        await tl.updateTrailStops(bracketMap(fx.bracket, start, false));
+        const map = bracketMap(fx.bracket, start, false);
+        // The entry filled at fx.filledBar (an LTF row index): the trail counts only violations after the fill
+        if (fx.filledBar !== undefined) {
+            tl.tradeManager._filledAt.set([...map.keys()][0], T0 + fx.filledBar * tf.LTF * MINUTE);
+        }
+        await tl.updateTrailStops(map);
         const edits = connector.callsTo('editStopOrder');
         return {stop: edits.length ? edits[edits.length - 1].args[2] : start};
     }

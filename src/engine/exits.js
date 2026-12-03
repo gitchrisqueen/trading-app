@@ -57,7 +57,8 @@ function assertExitRules(p, isBacktest) {
             throw new Error(`${name} must be null (the plan's value) or a number above 0; got ${p[name]}`);
         }
     }
-    for (const name of ['stopBufferTicks', 'stopBufferAtr', 'entryOffsetTicks', 'minStopDistanceTicks']) {
+    for (const name of ['stopBufferTicks', 'stopBufferAtr', 'entryOffsetTicks', 'minStopDistanceTicks',
+        'confirmationMaxSlipR']) {
         if (!isNonNegative(p[name])) {
             throw new Error(`${name} must be a number, 0 or more; got ${p[name]}`);
         }
@@ -299,8 +300,9 @@ function nextStop(t, p, tick) {
  * started forming after that violation, at its distal line minus the stop buffer. The short side is the mirror.
  * @param {Object} t
  * @param {'buy'|'sell'} t.direction
- * @param {number} t.sinceTime - only zones and violations after this time count (the entry zone's first bar)
- * @param {Array<{endTime: number, distal: number}>} t.opposing - zones against the trade (supply for a buy)
+ * @param {number} t.sinceTime - the fill time: only violations, and zones formed, after it count
+ * @param {Array<{endTime: number, distal: number, brokenAt: (number|undefined)}>} t.opposing - zones against the
+ *        trade (supply for a buy); `brokenAt`, when known, is when the zone detection removed the zone
  * @param {Array<{firstTime: number, distal: number}>} t.candidates - fresh zones in the trade's direction that
  *        are on the right side of price (demand below price for a buy)
  * @param {Array<{time: number, close: number}>} t.bars - closed LTF bars, oldest first
@@ -313,9 +315,14 @@ function technicalTrailStop(t, p, tick, atr) {
     const buy = t.direction === 'buy';
     const violations = [];
     for (const zone of t.opposing) {
-        const broken = t.bars.find((bar) => bar.time > zone.endTime && bar.time > t.sinceTime &&
+        // The first close beyond the zone's distal line. A zone already broken at or before sinceTime (the fill)
+        // was not violated during the trade and does not count
+        if (isFinite(zone.brokenAt) && zone.brokenAt <= t.sinceTime) {
+            continue;
+        }
+        const broken = t.bars.find((bar) => bar.time > zone.endTime &&
             (buy ? bar.close > zone.distal : bar.close < zone.distal));
-        if (broken) {
+        if (broken && broken.time > t.sinceTime) {
             violations.push(broken.time);
         }
     }

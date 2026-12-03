@@ -58,6 +58,7 @@ describe('parameters', () => {
         [{stopBufferAtr: NaN}, /stopBufferAtr/],
         [{minStopDistanceTicks: 'x'}, /minStopDistanceTicks/],
         [{entryOffsetTicks: -2}, /entryOffsetTicks/],
+        [{confirmationMaxSlipR: -0.1}, /confirmationMaxSlipR/],
         [{missedEntryFraction: 0}, /missedEntryFraction/],
         [{missedEntryFraction: 1.5}, /missedEntryFraction/]
     ])('%j is refused', (overrides, message) => {
@@ -267,6 +268,20 @@ describe('technical trail (image20; spec items 28 and 29)', () => {
         expect(trail(Object.assign({candidates: [{firstTime: 3, distal: 99}]}, t))).toBeNull();
         expect(trail(Object.assign({candidates: [{firstTime: 3, distal: 99}, {firstTime: 6, distal: 104},
             {firstTime: 7, distal: 105}]}, t))).toBe(105);
+    });
+
+    test('a zone first broken before the fill does not count, by its bars or by its removal time', () => {
+        // Closes: bar 4 at 104, 5 at 105, 6 at 106, 7 at 107. The fill is at 5. A new demand forms at 7
+        const t = {sinceTime: 5, candidates: [{firstTime: 7, distal: 104}], bars: bars([100, 101, 102, 104, 105,
+            106, 107])};
+        // Supply distal 103: first broken at bar 4, before the fill
+        expect(trail(Object.assign({opposing: [{endTime: 2, distal: 103}]}, t))).toBeNull();
+        // The removal record says it was broken at 4, whatever the bars show
+        expect(trail(Object.assign({opposing: [{endTime: 2, distal: 105.5, brokenAt: 4}]}, t))).toBeNull();
+        // Distal 105.5: first broken at bar 6, after the fill, and the demand formed after it: the stop moves
+        expect(trail(Object.assign({opposing: [{endTime: 2, distal: 105.5}]}, t))).toBe(104);
+        // Distal 106.5: broken at bar 7, but no demand formed after it
+        expect(trail(Object.assign({opposing: [{endTime: 2, distal: 106.5}]}, t))).toBeNull();
     });
 
     test('zones and violations before the trade (sinceTime) do not count', () => {
@@ -686,8 +701,9 @@ describe('technical trail on the order flow', () => {
         // No zone map yet
         await poll(tl, x, 10150);
         expect(stopOf(x)).toBe(9900);
-        // Hand-built zone list through the host's interface
+        // Hand-built zone list through the host's interface; the entry filled at T
         const T = 1700000100000;
+        tl.tradeManager._filledAt.set(UID, T);
         const zoneAt = (t, lo, hi) => [{time: t, open: lo, close: hi, high: hi, low: lo},
             {time: t + 60000, open: hi, close: lo, high: hi, low: lo}];
         const supply = zoneAt(T + 60000, 10120, 10130);
@@ -705,6 +721,43 @@ describe('technical trail on the order flow', () => {
         await poll(tl, x, 10095);
         expect(stopOf(x)).toBe(10090);
         expect(protectedOrFlat(x)).toBe(true);
+    });
+
+    test('a supply broken before the fill does not move the stop, even with a new demand after the fill', async () => {
+        const x = exchange();
+        const tl = engine(x, {trailMode: 'technical', exitPlan: 'zone_target', stopBufferTicks: 0,
+            stopBufferAtr: 0});
+        await filled(tl, x);
+        const T = 1700000100000;
+        // Filled at T + 5 minutes; the supply was broken at T + 3 minutes, before the fill
+        tl.tradeManager._filledAt.set(UID, T + 5 * 60000);
+        const demand = [{time: T + 6 * 60000, open: 10090, close: 10100, high: 10100, low: 10090},
+            {time: T + 7 * 60000, open: 10100, close: 10090, high: 10100, low: 10090}];
+        tl.getZoneMapFor = () => ({supply: new Map(), demand: new Map([[1, demand]]), freshsupply: new Map(),
+            freshdemand: new Map([[1, demand]])});
+        // Once from the removal record (invalidatedAt), once from the bars alone (no record time)
+        tl.getInvalidatedZones = () => [{zoneTime: T + 60000, zoneType: 'supply', distal: 10130,
+            invalidatedAt: T + 3 * 60000}];
+        tl.getClosedBars = () => [
+            {time: T + 3 * 60000, open: 10110, high: 10140, low: 10100, close: 10135},
+            {time: T + 8 * 60000, open: 10135, high: 10160, low: 10130, close: 10150}];
+        await poll(tl, x, 10150);
+        expect(stopOf(x)).toBe(9900);
+        tl.getInvalidatedZones = () => [{zoneTime: T + 60000, zoneType: 'supply', distal: 10130}];
+        await poll(tl, x, 10150);
+        expect(stopOf(x)).toBe(9900);
+    });
+
+    test('a bracket first seen with its legs resting counts violations from that poll on', async () => {
+        const x = exchange();
+        const first = engine(x);
+        await filled(first, x);
+        const tl = engine(x, {trailMode: 'technical'});
+        tl.clock = {now: () => 1800000000000};
+        jest.spyOn(tl.tradeManager, 'technicalTrailStop');
+        await poll(tl, x, 10050);
+        expect(tl.tradeManager._filledAt.get(UID)).toBe(1800000000000);
+        expect(tl.tradeManager.technicalTrailStop.mock.calls[0][1]).toBe(tl.tradeManager._filledAt.get(UID));
     });
 
     test('a host without a zone list gives no trail stop', () => {
@@ -747,6 +800,51 @@ describe('confirmation (market) entries', () => {
         const tl = engine(x, {entryMode: 'confirmation'});
         tl.ordersQueue.set(UID, marketBracket(tl));
         x.price = price;
+        await tl.placeQueuedBracketOrders();
+        expect(x.placeOrder).not.toHaveBeenCalled();
+        expect(tl.getQueuedOrders().size).toBe(0);
+    });
+
+    test('queued while another bracket is active: expired at once, never sent once the instrument frees', async () => {
+        const x = exchange();
+        const tl = engine(x, {entryMode: 'confirmation'});
+        tl.activeBracket = {uid: 'other', direction: 'buy', tradeSize: 30, state: 'armed', idleSince: null};
+        tl.ordersQueue.set(UID, marketBracket(tl));
+        x.price = 10010;
+        await tl.placeQueuedBracketOrders();
+        expect(tl.getQueuedOrders().size).toBe(0);
+        tl.activeBracket = null;
+        await tl.placeQueuedBracketOrders();
+        expect(x.placeOrder).not.toHaveBeenCalled();
+    });
+
+    test('stale: a bar later than the one after the confirming bar has closed, so it is not sent', async () => {
+        const x = exchange();
+        const tl = engine(x, {entryMode: 'confirmation'});
+        const bo = marketBracket(tl);
+        bo.confirmedBarTime = 1000 * 60000;
+        tl.getClosedBars = () => [{time: 1001 * 60000}, {time: 1002 * 60000}];
+        tl.ordersQueue.set(UID, bo);
+        x.price = 10010;
+        await tl.placeQueuedBracketOrders();
+        expect(x.placeOrder).not.toHaveBeenCalled();
+        expect(tl.getQueuedOrders().size).toBe(0);
+        // The bar right after the confirming bar is still in time
+        const fresh = marketBracket(tl);
+        fresh.confirmedBarTime = 1001 * 60000;
+        tl.ordersQueue.set(UID, fresh);
+        await tl.placeQueuedBracketOrders();
+        expect(x.placeOrder).toHaveBeenCalledTimes(1);
+    });
+
+    test('price more than confirmationMaxSlipR worse than the confirming close: refused', async () => {
+        const x = exchange();
+        const tl = engine(x, {entryMode: 'confirmation'});
+        // R = 100. 0.25R = 25: 10025 is allowed, 10060 (20% of the 300 reward) is not
+        expect(tl.marketEntryStillValid(marketBracket(tl), 10025)).toBe(true);
+        expect(tl.marketEntryStillValid(marketBracket(tl), 10060)).toBe(false);
+        tl.ordersQueue.set(UID, marketBracket(tl));
+        x.price = 10060;
         await tl.placeQueuedBracketOrders();
         expect(x.placeOrder).not.toHaveBeenCalled();
         expect(tl.getQueuedOrders().size).toBe(0);

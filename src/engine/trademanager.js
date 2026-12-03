@@ -78,6 +78,9 @@ class TradeManager {
         // memory only: after a restart it starts again from the current price, so a breakeven level reached before
         // the restart and given back is not applied (the stop stays where it is, the safe side).
         this._bestPrice = new Map();
+        // Spec exit rules (T23): when each bracket uid's entry first filled (or, after a restart, when this process
+        // first saw its legs). The technical trail counts only zone violations after it. Memory only.
+        this._filledAt = new Map();
     }
 
     /** The host's parameters object (one object, shared). */
@@ -160,28 +163,29 @@ class TradeManager {
             if (this.refuseRepeat(uid)) {
                 continue;
             }
+            if (this.isMarketEntry(bracketOrder)) {
+                // A confirmation entry (T23) is a market order and single-shot: it goes out on this pass only if the
+                // instrument is free, the confirming bar is still the latest (or the one before the bar now
+                // closing), and price is still near the planned entry, clear of the stop and short of the
+                // missed-entry line. Placed or not, it leaves the queue: it is never sent later at a worse price.
+                let reason = this.marketEntryRefusal(bracketOrder, this.host.getCurrentPrice(this.host.LTF));
+                if (reason === null) {
+                    await this.placeBracketOrder(uid, bracketOrder);
+                } else {
+                    this.log(`Order UID: ${uid} | Confirmation signal expired (${reason}). Not placed.`);
+                }
+                this.ordersQueue.delete(uid);
+                continue;
+            }
             // One bracket per instrument: wait until the current bracket is finished and the position is flat
             if (!this.canOpenNewBracket()) {
                 this.log(`Bracket already active or position open. Queued orders wait.`);
-                break;
+                continue;
             }
             let currentPrice = this.host.getCurrentPrice(this.host.LTF);
             let reward = this.host.getBOReward(bracketOrder);
             let priceDelta = Math.abs(bracketOrder.entry.price - currentPrice);
             let orderReady = false;
-
-            if (this.isMarketEntry(bracketOrder)) {
-                // A confirmation entry (T23) is a market order. It goes out now if price is still on the right side
-                // of the stop and short of the missed-entry line; otherwise the signal is gone. Placed or not, it
-                // leaves the queue: a market entry is never sent later at a worse price.
-                if (this.marketEntryStillValid(bracketOrder, currentPrice)) {
-                    await this.placeBracketOrder(uid, bracketOrder);
-                } else {
-                    this.log(`Order UID: ${uid} | Market entry no longer valid at ${currentPrice}. Not placed.`);
-                }
-                this.ordersQueue.delete(uid);
-                continue;
-            }
 
             //TODO: Determine if the potential profit is not wiped out by the fees and if so remove the queued order
 
@@ -245,8 +249,40 @@ class TradeManager {
         if (!(gap > 0) || gap < minGap) {
             return false;
         }
+        // The fill must stay near the planned entry: the size, stop and target were set from it
+        let risk = Math.abs(bracketOrder.entry.price - bracketOrder.stop.price);
+        let worse = buy ? price - bracketOrder.entry.price : bracketOrder.entry.price - price;
+        if (worse > this.params.confirmationMaxSlipR * risk + 1e-9) {
+            return false;
+        }
         return !exits.isMissedEntry(bracketOrder.direction, bracketOrder.entry.price, bracketOrder.target.price,
             price, this.params);
+    }
+
+    /**
+     * Why a queued market (confirmation) entry may not be sent now, or null when it may: the instrument is busy,
+     * the signal is stale (a closed LTF bar later than the one after the confirming bar exists), or the price
+     * checks of `marketEntryStillValid` fail.
+     * @param {Object} bracketOrder
+     * @param {number} price
+     * @returns {string|null}
+     */
+    marketEntryRefusal(bracketOrder, price) {
+        if (!this.canOpenNewBracket()) {
+            return 'another bracket is active or a position is open';
+        }
+        if (isFinite(bracketOrder.confirmedBarTime) && typeof this.host.getClosedBars === 'function') {
+            let closed = this.host.getClosedBars(this.host.LTF);
+            let latest = closed.length ? closed[closed.length - 1].time : -Infinity;
+            let length = tlUtils.getTimeFrameInMinutes(this.host.LTF) * 60 * 1000;
+            if (latest > bracketOrder.confirmedBarTime + length) {
+                return 'a later bar has closed';
+            }
+        }
+        if (!this.marketEntryStillValid(bracketOrder, price)) {
+            return `price ${price} is too close to the stop, too far from the entry or past the missed-entry line`;
+        }
+        return null;
     }
 
     /** Tick size from the host, else the `minTickSize` parameter. */
@@ -413,6 +449,7 @@ class TradeManager {
      */
     markBracketFinished(uid) {
         this._bestPrice.delete(uid);
+        this._filledAt.delete(uid);
         this._finishedUids.delete(uid);
         this._finishedUids.add(uid);
         while (this._finishedUids.size > this.params.finishedUidsLimit) {
@@ -582,6 +619,9 @@ class TradeManager {
         }
 
         this._armedAmounts.set(uid, filledAmount);
+        if (!this._filledAt.has(uid)) {
+            this._filledAt.set(uid, this.host.clock.now());
+        }
         this._bracketSeq++;
         if (this.activeBracket && this.activeBracket.uid === uid) {
             this.activeBracket.state = 'armed';
@@ -1217,9 +1257,14 @@ class TradeManager {
             let direction = initialStop < entry ? 'buy' : 'sell';
             let best = exits.favourable(direction, this._bestPrice.get(uid), currentPrice);
             this._bestPrice.set(uid, best);
+            // The trail counts only zone violations after the fill. A bracket first seen with its legs resting (a
+            // restart) counts from now: an earlier violation is not known to have happened after the fill.
+            if (!this._filledAt.has(uid)) {
+                this._filledAt.set(uid, this.host.clock.now());
+            }
             let trailStop = null;
             if (this.params.trailMode === 'technical') {
-                trailStop = this.technicalTrailStop(direction, label.entryZoneTimeStampMili, currentPrice, tick);
+                trailStop = this.technicalTrailStop(direction, this._filledAt.get(uid), currentPrice, tick);
             }
             let next = exits.nextStop({
                 direction: direction, entry: entry, initialStop: initialStop, currentStop: currentStop,
@@ -1243,7 +1288,7 @@ class TradeManager {
      * only through the host's `getZoneMapFor`, `zones.getZoneProperties` and, when the zone detection keeps them,
      * `getInvalidatedZones` (a violated zone may already be gone from the map).
      * @param {'buy'|'sell'} direction
-     * @param {number} sinceTime - the entry zone's first bar time
+     * @param {number} sinceTime - the fill time (`_filledAt`)
      * @param {number} price
      * @param {number} tick
      * @returns {number|null}
@@ -1269,7 +1314,8 @@ class TradeManager {
             for (const record of (this.host.getInvalidatedZones(this.host.LTF) || [])) {
                 if (record && record.zoneType === (buy ? 'supply' : 'demand') && isFinite(record.distal) &&
                     isFinite(record.zoneTime)) {
-                    opposing.push({endTime: record.zoneTime, distal: record.distal});
+                    opposing.push({endTime: record.zoneTime, distal: record.distal,
+                        brokenAt: isFinite(record.invalidatedAt) ? record.invalidatedAt : undefined});
                 }
             }
         }

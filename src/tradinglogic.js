@@ -1719,6 +1719,10 @@ class TradingLogic {
         return this.tradeManager.marketEntryStillValid(bracketOrder, price);
     }
 
+    marketEntryRefusal(bracketOrder, price) {
+        return this.tradeManager.marketEntryRefusal(bracketOrder, price);
+    }
+
     tickSize() {
         return this.tradeManager.tickSize();
     }

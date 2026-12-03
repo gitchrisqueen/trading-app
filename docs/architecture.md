@@ -350,6 +350,7 @@ A default marked "research default" is a guess the source does not give. It is u
 | `entryMode` | `limit` | `limit`: a resting limit at the proximal line plus `entryOffsetTicks`. `confirmation`: a market order on the close of the first LTF bar that closes back across the proximal line after price entered the zone (spec item 22). Research default, untested |
 | `entryOffsetTicks` | 0 | the limit sits this many ticks before the proximal line, toward price (spec item 20). Research default |
 | `stopBufferTicks`, `stopBufferAtr` | 2, 0.1 | the stop sits beyond the distal line by `max(stopBufferTicks x tick, stopBufferAtr x ATR)`, rounded away from the entry to the tick (spec section 11.2, item 19). The ATR is `candles.getAtr` over the closed bars of the zone's timeframe (`atrPeriod`, `atrSmoothing`). Research default, untested |
+| `confirmationMaxSlipR` | 0.25 | a confirmation (market) entry is not sent when price is more than this many R worse than the confirming close, because the size, stop and target were set from that close. Research default, untested |
 | `minStopDistanceTicks` | 2 | a stop is only moved to a price at least this many ticks from the current price, so the exchange accepts it and it does not trigger at once. Research default, untested |
 | `missedEntryFraction` | 1/3 | an unfilled entry is cancelled once price has moved more than this share of the reward from the entry toward the target (spec item 25). Research default, untested |
 
@@ -364,26 +365,30 @@ How they apply:
 - **Stop moves** (`TradeManager.specUpdateStops`, once the entry is filled and no entry rests). The R is the label's
   risk: the stop the trade was planned with. Breakeven is the entry price: the spec states no fee allowance (item
   26). The best price seen since the fill is kept in memory per bracket uid, so a level reached between two polls
-  still counts. With `trailMode: 'technical'`, each time an opposing zone has been violated (an LTF close beyond its
-  distal line) the trail stop is the newest fresh zone in the trade's direction that started after the violation,
-  at its distal line plus the buffer (items 28 and 29). The zone list is read only through `getZoneMapFor`,
+  still counts. With `trailMode: 'technical'`, each time an opposing zone is violated after the fill (its first LTF
+  close beyond its distal line comes after the fill; a zone already broken before it does not count) the trail stop
+  is the newest fresh zone in the trade's direction that started after the violation, at its distal line plus the
+  buffer (items 28 and 29). The zone list is read only through `getZoneMapFor`,
   `zones.getZoneProperties` and, for zones the detection has already removed, `getInvalidatedZones`. The move used
   is the most profitable candidate that is toward profit and at least `minStopDistanceTicks` from price on the
   losing side; otherwise the stop stays. A stop edit that fails leaves the old stop resting (it still protects) and
   the next poll retries. No edit runs while legs are being armed or resized, or for a finished bracket.
 - **Confirmation entries.** The bracket carries a market entry (`buy_market` or `sell_market`; `Deribit` sends them
-  without a price). It is placed on the next queue pass only while price is at least `minStopDistanceTicks` clear of
-  the stop and short of the missed-entry line; placed or not, it leaves the queue, so it is never sent later at a
-  worse price. The stop and target follow the fill as for any entry. A connector without market order types cannot
-  take confirmation entries: no bracket is built.
+  without a price). It is single-shot: it is sent on the first queue pass only if the instrument is free, no LTF
+  bar later than the one after the confirming bar has closed, price is at least `minStopDistanceTicks` clear of the
+  stop, at most `confirmationMaxSlipR` worse than the confirming close and short of the missed-entry line. Placed or
+  not, it leaves the queue, so it is never sent later at a worse price. The stop and target follow the fill as for
+  any entry. A connector without market order types cannot take confirmation entries: no bracket is built.
 - **Missed entries** (`TradeManager.specHandleMissedEntries`): only the entry is cancelled; legs placed for a partial
   fill stay and protect it.
 
 Limits. After a restart the best price starts again from the current price, so a breakeven level reached before
 the restart and given back is not applied until price reaches it again; the stop stays where it rests, which is the
-safe side. If legs are re-armed from the label (a missed fill update, or legs that disappeared), they go back to the
+safe side. Likewise the technical trail counts violations from the first poll after the restart. If legs are
+re-armed from the label (a missed fill update, or legs that disappeared), they go back to the
 planned stop, and the next poll moves the stop toward profit again from the best price seen. A confirmation entry's
-label carries the confirming close as its entry; a market fill at another price changes the real risk a little.
+label carries the confirming close as its entry; the send is refused past `confirmationMaxSlipR`, but the market
+fill itself can still slip beyond the price checked, which changes the real risk.
 
 **Rolling back T23.** To compare, run the same backtest config with `"exitRules": "spec"` and with `"legacy"`. To
 undo the change, `git revert <sha>` the T23 squash commit on `master` (find it with
