@@ -58,7 +58,8 @@ Backtest only: nothing here talks to an exchange or places a real order. The tra
 | File | Contents |
 |---|---|
 | `ledger.json` | The broker ledger: every deposit, fill, fee and funding payment, oldest first (`docs/backtest-simbroker.md`, "Account") |
-| `requests.json` | Every order call the engine made (`placeOrder`, `cancelByLabel`, `editStopOrder`, `closeOpenPosition`) with its arguments and the simulated time. The engine exposes no separate decision list, so this is the decision record |
+| `requests.json` | Every order call the engine made (`placeOrder`, `cancelByLabel`, `editStopOrder`, `closeOpenPosition`) with its arguments and the simulated time |
+| `decisions.json` | One record each time the engine added a bracket to its queue: uid, time, direction, zone type, timeframe role and value, odds-enhancer breakdown and score, curve and trend keys, reward-to-risk (`docs/backtest-metrics.md`). Reporting only: it changes no decision |
 | `manifest.json` | The normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit (and whether tracked files were modified), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, account) and timings |
 | `error.json` | Only when the run failed: the error, the simulated time reached and the bars replayed. A failed run writes no ledger and no manifest |
 
@@ -165,8 +166,9 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   delivery limit stops the run, as the first real-data smoke run did.
 - **One instrument.** The engine sends orders to the most liquid instrument; the connector lists only the replayed
   one, so orders go to it. Every SimBroker bias applies (`docs/backtest-simbroker.md`, "Known biases").
-- **The engine's own decisions** (zones, curve, trend, odds enhancers) are not written out. Only the order calls
-  are (`requests.json`). The trade log and metrics are later tasks.
+- **The engine's own decisions** are written out only when a bracket is queued (`decisions.json`): the zone, curve,
+  trend and odds-enhancer facts of brackets that were queued. Zones and brackets the engine rejected are not recorded.
+  The trade log and metrics are built from the run folder by `npm run backtest:report` (`docs/backtest-metrics.md`).
 - **Speed.** Measured once by hand on 2026-12-03 under a CPU profiler at commit df14671, before the engine
   was split into `src/engine/` (#120), not reproduced by CI: two weeks of
   BTC-PERPETUAL (20,160 bars, daily preset) replayed in 507 s, about 40 bars per second. At that rate the full

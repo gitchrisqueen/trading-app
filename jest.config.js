@@ -219,6 +219,26 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Trade log, metrics and report (issue #58). Measured 99.54 / 96.69 / 96.77 / 100, 100 / 98.18 / 100 / 100 and
+        // 100 / 90.62 / 100 / 100.
+        "**/src/backtest/tradelog.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 96,
+            "lines": 99
+        },
+        "**/src/backtest/metrics.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/report.js": {
+            "statements": 99,
+            "branches": 90,
+            "functions": 99,
+            "lines": 99
+        },
         // Measured 100 / 97.77 / 100 / 100.
         "**/src/backtest/instruments.js": {
             "statements": 99,
