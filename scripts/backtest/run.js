@@ -19,10 +19,13 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson} = require('../../src/backtest/runner');
-const {CONTEXT_RULES} = require('../../src/engine/params');
+const {CONTEXT_RULES, DEFAULT_PARAMS} = require('../../src/engine/params');
+const exits = require('../../src/engine/exits');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 
 const MINUTE_MS = 60000;
+// Entry and exit parameters a run may set (T23); missing keys take the engine defaults
+const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -63,7 +66,7 @@ function parseTime(value, label) {
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'sizingMode'];
+        'contextRules', 'sizingMode'].concat(EXIT_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -87,7 +90,16 @@ function normaliseConfig(raw) {
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
     }
-    return {
+    const exitParams = {};
+    for (const key of EXIT_KEYS) {
+        exitParams[key] = raw[key] === undefined ? DEFAULT_PARAMS[key] : raw[key];
+    }
+    try {
+        exits.assertExitRules(Object.assign({}, DEFAULT_PARAMS, exitParams), true);
+    } catch (e) {
+        throw new Error(`Config ${e.message}`);
+    }
+    return Object.assign({
         instrument: raw.instrument || 'BTC-PERPETUAL',
         venue: venue,
         data: {manifest: raw.data.manifest},
@@ -98,7 +110,7 @@ function normaliseConfig(raw) {
         startingEquityBTC: equity,
         contextRules: contextRules,
         sizingMode: sizingMode,
-    };
+    }, exitParams);
 }
 
 function sha256File(file) {
@@ -220,7 +232,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     const result = await runBacktest({
         connector: connector,
         timeframes: config.timeframes,
-        params: {contextRules: config.contextRules, sizingMode: config.sizingMode},
+        params: Object.assign({contextRules: config.contextRules, sizingMode: config.sizingMode},
+            ...EXIT_KEYS.map((key) => ({[key]: config[key]}))),
         replayTo: replayTo,
         onBar: ({index}) => {
             state.replayed = index;

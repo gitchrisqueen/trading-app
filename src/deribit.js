@@ -86,7 +86,10 @@ class Deribit extends iDataConnector {
             buylimit: "buy_limit",
             buystopmarket: "buy_stop_market",
             selllimit: "sell_limit",
-            sellstopmarket: "sell_stop_market"
+            sellstopmarket: "sell_stop_market",
+            // Market entries (the confirmation entry mode, T23)
+            buymarket: "buy_market",
+            sellmarket: "sell_market"
         };
     }
 
@@ -638,6 +641,13 @@ class Deribit extends iDataConnector {
                 //dbthis.log(`Order Options (After Remove Price): `,orderOptions);
                 orderOptions['stop_price'] = price;
                 orderOptions['trigger'] = "mark_price";
+            // falls through
+            case this.orderTypes.buymarket:
+                if (orderType === this.orderTypes.buymarket) {
+                    // A market order carries no price
+                    orderOptions = utils.removePriceOption(orderOptions);
+                }
+            // falls through
             case this.orderTypes.buylimit:
                 // Place buy order
                 await this.log(this._chalk.rgb(0, 255, 0)(`Placing ${orderType} | Options: ${JSON.stringify(orderOptions)}`));
@@ -659,6 +669,13 @@ class Deribit extends iDataConnector {
                 //dbthis.log(`Order Options (After Remove Price): `,orderOptions);
                 orderOptions['stop_price'] = price;
                 orderOptions['trigger'] = "mark_price";
+            // falls through
+            case this.orderTypes.sellmarket:
+                if (orderType === this.orderTypes.sellmarket) {
+                    // A market order carries no price
+                    orderOptions = utils.removePriceOption(orderOptions);
+                }
+            // falls through
             case this.orderTypes.selllimit:
                 // Place sell order
                 await this.log(this._chalk.rgb(255, 0, 0)(`Placing ${orderType} | Options: ${JSON.stringify(orderOptions)}`));

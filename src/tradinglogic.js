@@ -13,6 +13,7 @@ const oddsEnhancers = require('./engine/oddsenhancers');
 const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
+const exits = require('./engine/exits');
 const {createParams, assertContextRules} = require('./engine/params');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
@@ -49,6 +50,7 @@ class TradingLogic {
         this.isBacktest = !!(options && options.backtest === true);
         this.instrumentSpec = (options && options.instrumentSpec) || null;
         assertContextRules(this.params, this.isBacktest);
+        exits.assertExitRules(this.params, this.isBacktest);
         sizing.validateSizingConfig(this.params, this.runMode);
         this._debug = debug;
         this.testRan = false;
@@ -256,6 +258,7 @@ class TradingLogic {
     async init() {
         // The live start-up refuses the pre-T22 rules, also when they were set after construction
         assertContextRules(this.params, this.isBacktest);
+        exits.assertExitRules(this.params, this.isBacktest);
         this.log('Started');
         // Parameters can change after construction: check the sizing configuration again before anything runs
         sizing.validateSizingConfig(this.params, this.runMode);
@@ -1074,9 +1077,73 @@ class TradingLogic {
                 // Buy when the stop is below the target, else sell
                 tradeOrder = tradePlan.buildTradeOrder(entryAndStop, opposingZone, currentPrice,
                     calculatedOddEnhancers, this.getBracketOrderBlank(), this.bracketOrder.BUY.status.pending);
+                if (tradeOrder && this.params.exitRules === 'spec') {
+                    // Entry mode, stop buffer and exit plan (T23, src/engine/exits.js)
+                    let applied = exits.applySpecPlan(tradeOrder.bracketOrder, this.params,
+                        this.getExitMarket(zone, timeframe));
+                    tradeOrder = applied ? tradeOrder : false;
+                }
             }
         }
         return tradeOrder;
+    }
+
+    /**
+     * What the spec entry and stop need from the market for a zone: the tick size, the ATR of the zone's timeframe
+     * (closed bars) and, for a confirmation entry, the closed bars after the zone's first leg-out bar.
+     * @param {Array<Object>} zone
+     * @param timeframe
+     * @returns {{tick: number, atr: number, barsAfterLegOut: Array<Object>, orderTypes: Object}}
+     */
+    getExitMarket(zone, timeframe) {
+        let closed = this.getClosedBars(timeframe);
+        let baseEnd = zone[zone.length - 1].time;
+        let afterBase = closed.filter((bar) => bar.time > baseEnd);
+        return {
+            tick: this.getTickSize(),
+            atr: candles.getAtr(closed, this.params.atrPeriod, this.params.atrSmoothing),
+            barsAfterLegOut: afterBase.slice(1),
+            orderTypes: this._DataConnector.getOrderTypes()
+        };
+    }
+
+    /**
+     * Bars of the timeframe that have closed by now (a bar opened at t closes at t plus the timeframe), oldest
+     * first. The bar still forming is left out.
+     * @param timeframe
+     * @returns {Array<Object>}
+     */
+    getClosedBars(timeframe) {
+        if (!this.barMap.has(timeframe) || this.barMap.get(timeframe).size === 0) {
+            return [];
+        }
+        let now = this.clock.now();
+        let length = tlUtils.getTimeFrameInMinutes(timeframe) * 60 * 1000;
+        return this.getBars(timeframe).filter((bar) => bar.time + length <= now)
+            .sort((a, b) => a.time - b.time);
+    }
+
+    /**
+     * Tick size of the instrument orders go to: the sizing spec's tick when there is one, else `minTickSize`.
+     * @returns {number}
+     */
+    getTickSize() {
+        let spec = null;
+        try {
+            spec = this.getSizingSpec();
+        } catch (e) {
+            spec = null;
+        }
+        return spec && spec.tickSize > 0 ? spec.tickSize : this.params.minTickSize;
+    }
+
+    /**
+     * The zone maps of a timeframe (supply, demand, freshsupply, freshdemand), or null before it was assessed.
+     * @param timeframe
+     * @returns {Object|null}
+     */
+    getZoneMapFor(timeframe) {
+        return this.zoneMap.has(timeframe) ? this.zoneMap.get(timeframe) : null;
     }
 
     determineTrades() {
@@ -1120,12 +1187,15 @@ class TradingLogic {
             let entryZoneTimeStampMilli = tOrder['entryZoneTimeStampMilli'];
             let bracketOrder = tOrder['bracketOrder'];
 
-            // Order target must have at least 3:1 Reward to Risk ratio
+            // Order target must have at least 3:1 Reward to Risk ratio. Spec exit rules (T23): the room to the
+            // opposing zone, with Plan #2 as the explicit exception (src/engine/exits.js rewardRiskCheck)
             let rr = this.getBORRratio(bracketOrder);
+            let rrCheck = this.params.exitRules === 'spec' ? exits.rewardRiskCheck(bracketOrder, this.params) :
+                {rr: rr, required: this.minRewardRiskRatio, pass: rr >= this.minRewardRiskRatio};
             // Determine if the order has acceptable oddEnhancerScore
             let oeScoreTotal = this.getBracketOrderOddsEnhancerScore(bracketOrder);
 
-            if (rr >= this.minRewardRiskRatio) {
+            if (rrCheck.pass) {
 
                 if (oeScoreTotal >= this.minOddsEnhancerScore) {
 
@@ -1139,8 +1209,8 @@ class TradingLogic {
                         ` | OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | Score was too low`);
                 }
             } else {
-                this.log(`Didnt place order. R:R (${Number(rr).toFixed(2)})| oeScore: ${oeScoreTotal}` +
-                        ` | OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | RR was too low`);
+                this.log(`Didnt place order. R:R (${Number(rrCheck.rr).toFixed(2)}, needs ${rrCheck.required})` +
+                        `| oeScore: ${oeScoreTotal} | OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | RR was too low`);
             }
         }
 
@@ -1466,6 +1536,38 @@ class TradingLogic {
 
     updateTrailStops(bracketOrderMap) {
         return this.tradeManager.updateTrailStops(bracketOrderMap);
+    }
+
+    specUpdateStops(bracketOrderMap) {
+        return this.tradeManager.specUpdateStops(bracketOrderMap);
+    }
+
+    legacyUpdateTrailStops(bracketOrderMap) {
+        return this.tradeManager.legacyUpdateTrailStops(bracketOrderMap);
+    }
+
+    technicalTrailStop(direction, sinceTime, price, tick) {
+        return this.tradeManager.technicalTrailStop(direction, sinceTime, price, tick);
+    }
+
+    specHandleMissedEntries(bracketOrderMap) {
+        return this.tradeManager.specHandleMissedEntries(bracketOrderMap);
+    }
+
+    legacyHandleMissedEntries(bracketOrderMap) {
+        return this.tradeManager.legacyHandleMissedEntries(bracketOrderMap);
+    }
+
+    isMarketEntry(bracketOrder) {
+        return this.tradeManager.isMarketEntry(bracketOrder);
+    }
+
+    marketEntryStillValid(bracketOrder, price) {
+        return this.tradeManager.marketEntryStillValid(bracketOrder, price);
+    }
+
+    tickSize() {
+        return this.tradeManager.tickSize();
     }
 
     getBORisk(bo) {

@@ -12,6 +12,7 @@ const {runBacktest, resolveTimeframes, warmupStart, ENGINE_WARMUP_DAYS} = requir
 const {LookaheadError} = require('../src/backtest/aggregator');
 const {HoldoutError} = require('../src/backtest/holdout');
 const TradingLogic = require('../src/tradinglogic');
+const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 const {
     MINUTE, TIMEFRAMES, INSTRUMENT, T0, PathBuilder, scenario, warmupSentinel, toStore, scenarioStore,
 } = require('./fixtures/backtest-scenario');
@@ -396,7 +397,7 @@ describe('the real TradingLogic', () => {
         // The scenario was built under the pre-T22 context rules, which it exercises end to end (a sell bracket
         // follows the exit). They are selected here, in a backtest, where they are allowed.
         const result = await runBacktest(Object.assign({connector: c, timeframes: TIMEFRAMES,
-            params: {contextRules: 'legacy'}}, extra));
+            params: Object.assign({contextRules: 'legacy'}, ZONE_LINE_EXITS)}, extra));
         return {c, result};
     }
 

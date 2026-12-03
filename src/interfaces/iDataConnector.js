@@ -62,6 +62,8 @@
  * @property {string} selllimit
  * @property {string} buystopmarket
  * @property {string} sellstopmarket
+ * @property {string} [buymarket]   market entries (the confirmation entry mode, T23); a connector without them
+ * @property {string} [sellmarket]  cannot take confirmation entries, which are then not built
  */
 
 /**

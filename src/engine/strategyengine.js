@@ -19,6 +19,8 @@ const oddsEnhancers = require('./oddsenhancers');
 const matrix = require('./matrix');
 const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules} = require('./params');
+const exits = require('./exits');
+const candles = require('./candles');
 const tlUtils = require('../utils');
 
 const ROLES = Object.freeze(['HTF', 'ITF', 'LTF']);
@@ -40,6 +42,23 @@ function getBarsMapped(barMap, from, to, now) {
     from = Math.min(Math.max(from, firstBar.time), now);
     to = Math.min(Math.min(to, lastBar.time), now);
     return new Map(sorted.filter(([, v]) => (from <= v.time && v.time <= to)));
+}
+
+/**
+ * Bars of a bar map that have closed by `now` (a bar opened at t closes at t plus the timeframe), oldest first.
+ * Same result as `TradingLogic.getClosedBars`.
+ * @param {Map<number, Object>} barMap
+ * @param {*} timeframe - minutes or a resolution string
+ * @param {number} now
+ * @returns {Array<Object>}
+ */
+function closedBars(barMap, timeframe, now) {
+    if (!barMap || barMap.size === 0) {
+        return [];
+    }
+    let length = tlUtils.getTimeFrameInMinutes(timeframe) * 60 * 1000;
+    return Array.from(getBarsMapped(barMap, 0, now, now).values()).filter((bar) => bar.time + length <= now)
+        .sort((a, b) => a.time - b.time);
 }
 
 /**
@@ -66,6 +85,7 @@ class StrategyEngine {
         this.params = createParams(params);
         this.isBacktest = !!(options && options.backtest === true);
         assertContextRules(this.params, this.isBacktest);
+        exits.assertExitRules(this.params, this.isBacktest);
     }
 
     /**
@@ -93,6 +113,7 @@ class StrategyEngine {
     evaluate(snapshot) {
         let p = snapshot.params ? Object.assign({}, this.params, snapshot.params) : this.params;
         assertContextRules(p, this.isBacktest);
+        exits.assertExitRules(p, this.isBacktest);
         let now = snapshot.now;
         let result = {
             baseMaps: {},
@@ -189,7 +210,9 @@ class StrategyEngine {
             let rr = tradePlan.getBORRratio(bo);
             let score = oddsEnhancers.getTotalScore(bo.oddsEnhancer);
             let reason = null;
-            if (!(rr >= p.minRewardRiskRatio)) {
+            // Spec exit rules (T23): the room to the opposing zone, Plan #2 exempt from the 3:1 minimum
+            let rrPass = p.exitRules === 'spec' ? exits.rewardRiskCheck(bo, p).pass : rr >= p.minRewardRiskRatio;
+            if (!rrPass) {
                 reason = 'RR was too low';
             } else if (!(score >= p.minOddsEnhancerScore)) {
                 reason = 'Score was too low';
@@ -236,7 +259,20 @@ class StrategyEngine {
             htfRisk: result.htfRisk
         }, p);
         let blank = tradePlan.getBracketOrderBlank(snapshot.orderTypes, p.contractMultiple);
-        return tradePlan.buildTradeOrder(entryAndStop, opposing, price, enhancers, blank, 'pending');
+        let order = tradePlan.buildTradeOrder(entryAndStop, opposing, price, enhancers, blank, 'pending');
+        if (order && p.exitRules === 'spec') {
+            // Entry mode, stop buffer and exit plan (T23), as TradingLogic.getTradeOrder applies them
+            let closed = closedBars(barMap, snapshot.timeframes[role], snapshot.now);
+            let baseEnd = zone[zone.length - 1].time;
+            let applied = exits.applySpecPlan(order.bracketOrder, p, {
+                tick: snapshot.tickSize > 0 ? snapshot.tickSize : p.minTickSize,
+                atr: candles.getAtr(closed, p.atrPeriod, p.atrSmoothing),
+                barsAfterLegOut: closed.filter((bar) => bar.time > baseEnd).slice(1),
+                orderTypes: snapshot.orderTypes
+            });
+            order = applied ? order : false;
+        }
+        return order;
     }
 }
 

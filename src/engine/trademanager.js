@@ -15,6 +15,8 @@
 
 const tlUtils = require('../utils');
 const zones = require('./zones');
+const candles = require('./candles');
+const exits = require('./exits');
 
 /**
  * What a TradeManager reads from its host (TradingLogic implements all of it).
@@ -34,6 +36,11 @@ const zones = require('./zones');
  * @property {function(Object, number, number): string} getBOUID
  * @property {function(string): Object} getBracketOrderLabelAsArray
  * @property {function(string, *=): void} log
+ * @property {function(): number} [getTickSize]             tick size of the order instrument (spec exit rules)
+ * @property {function(*): Array<Object>} [getClosedBars]   closed bars of a timeframe, oldest first (trail)
+ * @property {function(*): Object} [getZoneMapFor]          zone maps of a timeframe (trail)
+ * @property {function(*): Array<Object>} [getInvalidatedZones] zones removed by invalidation, when the zone
+ *                                                          detection keeps them (trail)
  */
 
 class TradeManager {
@@ -67,6 +74,10 @@ class TradeManager {
         this._repeatRefusalLogged = new Set();
         // False while the last open-orders fetch failed: the book is unknown, so no new bracket may open
         this._ordersKnown = true;
+        // Spec exit rules (T23): the best price seen per filled bracket uid, for the breakeven trigger. Kept in
+        // memory only: after a restart it starts again from the current price, so a breakeven level reached before
+        // the restart and given back is not applied (the stop stays where it is, the safe side).
+        this._bestPrice = new Map();
     }
 
     /** The host's parameters object (one object, shared). */
@@ -159,6 +170,19 @@ class TradeManager {
             let priceDelta = Math.abs(bracketOrder.entry.price - currentPrice);
             let orderReady = false;
 
+            if (this.isMarketEntry(bracketOrder)) {
+                // A confirmation entry (T23) is a market order. It goes out now if price is still on the right side
+                // of the stop and short of the missed-entry line; otherwise the signal is gone. Placed or not, it
+                // leaves the queue: a market entry is never sent later at a worse price.
+                if (this.marketEntryStillValid(bracketOrder, currentPrice)) {
+                    await this.placeBracketOrder(uid, bracketOrder);
+                } else {
+                    this.log(`Order UID: ${uid} | Market entry no longer valid at ${currentPrice}. Not placed.`);
+                }
+                this.ordersQueue.delete(uid);
+                continue;
+            }
+
             //TODO: Determine if the potential profit is not wiped out by the fees and if so remove the queued order
 
             // If price is between stop and entry than change entry to "stop_market type" and place order
@@ -194,6 +218,41 @@ class TradeManager {
                 this.log(`Order UID: ${uid} | Not ready to be placed`);
             }
         }
+    }
+
+    /**
+     * True when the bracket's entry is a market order (a confirmation entry, T23).
+     * @param {Object} bracketOrder
+     * @returns {boolean}
+     */
+    isMarketEntry(bracketOrder) {
+        let types = this.broker.getOrderTypes();
+        let type = bracketOrder.entry.orderType;
+        return !!type && (type === types.buymarket || type === types.sellmarket);
+    }
+
+    /**
+     * A market entry may go out while price is on the right side of the stop by at least `minStopDistanceTicks` (so
+     * the stop can be placed after the fill) and has not passed the missed-entry line toward the target.
+     * @param {Object} bracketOrder
+     * @param {number} price
+     * @returns {boolean}
+     */
+    marketEntryStillValid(bracketOrder, price) {
+        let buy = bracketOrder.direction === 'buy';
+        let minGap = this.params.minStopDistanceTicks * this.tickSize();
+        let gap = buy ? price - bracketOrder.stop.price : bracketOrder.stop.price - price;
+        if (!(gap > 0) || gap < minGap) {
+            return false;
+        }
+        return !exits.isMissedEntry(bracketOrder.direction, bracketOrder.entry.price, bracketOrder.target.price,
+            price, this.params);
+    }
+
+    /** Tick size from the host, else the `minTickSize` parameter. */
+    tickSize() {
+        let tick = typeof this.host.getTickSize === 'function' ? this.host.getTickSize() : NaN;
+        return tick > 0 ? tick : this.params.minTickSize;
     }
 
     async placeBracketOrder(uid, bracketOrder) {
@@ -353,6 +412,7 @@ class TradeManager {
      * @param uid
      */
     markBracketFinished(uid) {
+        this._bestPrice.delete(uid);
         this._finishedUids.delete(uid);
         this._finishedUids.add(uid);
         while (this._finishedUids.size > this.params.finishedUidsLimit) {
@@ -948,7 +1008,55 @@ class TradeManager {
 
     }
 
+    /**
+     * Cancel open entries that price ran away from: `legacyHandleMissedEntries` under `exitRules: 'legacy'`,
+     * `specHandleMissedEntries` otherwise.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
     async handleMissedEntries(bracketOrderMap) {
+        if (this.params.exitRules === 'legacy') {
+            return await this.legacyHandleMissedEntries(bracketOrderMap);
+        }
+        return await this.specHandleMissedEntries(bracketOrderMap);
+    }
+
+    /**
+     * Spec rule (item 25, T23): an open entry is cancelled once price has moved more than `missedEntryFraction` of
+     * the reward from the entry toward the target. A move toward the stop is not a missed entry. Only the entry is
+     * cancelled: legs that exist protect a partial fill and stay.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
+    async specHandleMissedEntries(bracketOrderMap) {
+        let currentPrice = this.host.getCurrentPrice(this.host.LTF);
+        for (const uid of bracketOrderMap.keys()) {
+            if (!bracketOrderMap.get(uid).has('entry')) {
+                continue;
+            }
+            let labelInfo = this.host.getBracketOrderLabelAsArray(uid + '|entry');
+            let entryPrice = parseFloat(labelInfo.entryPrice);
+            let stopPrice = parseFloat(labelInfo.stopPrice);
+            let targetPrice = parseFloat(labelInfo.targetPrice);
+            if (!isFinite(entryPrice) || !isFinite(targetPrice) || !isFinite(stopPrice) || entryPrice === stopPrice) {
+                continue;
+            }
+            let direction = stopPrice < entryPrice ? 'buy' : 'sell';
+            if (exits.isMissedEntry(direction, entryPrice, targetPrice, currentPrice, this.params)) {
+                this.log(`Bracket UID: ${uid} | Price ${currentPrice} is past ${this.params.missedEntryFraction}` +
+                    ` of the way to the target without filling the entry. Cancelling the entry.`);
+                await this.closeBracket(false, false, uid + '|entry');
+            }
+        }
+    }
+
+    /**
+     * LEGACY (backtest comparison only): the missed-entry rule before T23. Cancels the entry once price is more than
+     * `missedEntryCancelFraction` of the reward away from the entry, in either direction.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
+    async legacyHandleMissedEntries(bracketOrderMap) {
         this.log(`Handling Missed Entries`);
         let currentPrice = this.host.getCurrentPrice(this.host.LTF);
         for (const uid of bracketOrderMap.keys()) {
@@ -1065,7 +1173,125 @@ class TradeManager {
         });
     }
 
+    /**
+     * Move the stops of filled brackets: `legacyUpdateTrailStops` under `exitRules: 'legacy'`, `specUpdateStops`
+     * otherwise.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
     async updateTrailStops(bracketOrderMap) {
+        if (this.params.exitRules === 'legacy') {
+            return await this.legacyUpdateTrailStops(bracketOrderMap);
+        }
+        return await this.specUpdateStops(bracketOrderMap);
+    }
+
+    /**
+     * Spec stop moves (T23, spec sections 11.2 to 11.4) for each bracket whose entry is filled (stop and target
+     * resting, no entry left): breakeven at the plan's level and, with `trailMode: 'technical'`, the technical
+     * trail. A stop only moves toward profit, never to or past the current price, and never closer to it than
+     * `minStopDistanceTicks` (exits.nextStop). R is the label's risk (the stop the trade was planned with).
+     * An edit that fails leaves the old stop resting, which still protects the position; the next poll retries.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
+    async specUpdateStops(bracketOrderMap) {
+        let currentPrice = this.host.getCurrentPrice(this.host.LTF);
+        let tick = this.tickSize();
+        for (const uid of bracketOrderMap.keys()) {
+            let legs = bracketOrderMap.get(uid);
+            if (!legs.has('stop') || !legs.has('target') || legs.has('entry') || this._finishedUids.has(uid)) {
+                continue;
+            }
+            let label = this.host.getBracketOrderLabelAsArray(uid + '|entry');
+            let entry = parseFloat(label.entryPrice);
+            let initialStop = parseFloat(label.stopPrice);
+            let stopOrder = legs.get('stop');
+            let currentStop = parseFloat(stopOrder['stop_price']);
+            if (!isFinite(entry) || !isFinite(initialStop) || !isFinite(currentStop) || entry === initialStop) {
+                continue;
+            }
+            let direction = initialStop < entry ? 'buy' : 'sell';
+            let best = exits.favourable(direction, this._bestPrice.get(uid), currentPrice);
+            this._bestPrice.set(uid, best);
+            let trailStop = null;
+            if (this.params.trailMode === 'technical') {
+                trailStop = this.technicalTrailStop(direction, label.entryZoneTimeStampMili, currentPrice, tick);
+            }
+            let next = exits.nextStop({
+                direction: direction, entry: entry, initialStop: initialStop, currentStop: currentStop,
+                price: currentPrice, best: best, trailStop: trailStop
+            }, this.params, tick);
+            if (next === null) {
+                continue;
+            }
+            this.log(`Bracket UID: ${uid} | Moving stop ${currentStop} -> ${next.stop} (${next.reason})`);
+            try {
+                await this.broker.editStopOrder(stopOrder['order_id'], stopOrder['amount'], next.stop);
+            } catch (error) {
+                this.log(`Bracket UID: ${uid} | Stop edit failed; the old stop stays and the next poll retries`,
+                    error);
+            }
+        }
+    }
+
+    /**
+     * The technical trail's stop for a filled trade (exits.technicalTrailStop), or null. Reads the LTF zone list
+     * only through the host's `getZoneMapFor`, `zones.getZoneProperties` and, when the zone detection keeps them,
+     * `getInvalidatedZones` (a violated zone may already be gone from the map).
+     * @param {'buy'|'sell'} direction
+     * @param {number} sinceTime - the entry zone's first bar time
+     * @param {number} price
+     * @param {number} tick
+     * @returns {number|null}
+     */
+    technicalTrailStop(direction, sinceTime, price, tick) {
+        if (typeof this.host.getZoneMapFor !== 'function' || typeof this.host.getClosedBars !== 'function') {
+            return null;
+        }
+        let map = this.host.getZoneMapFor(this.host.LTF);
+        if (!map) {
+            return null;
+        }
+        let buy = direction === 'buy';
+        let opposing = [];
+        for (const zone of [...map.supply.values(), ...map.demand.values()]) {
+            let props = zones.getZoneProperties(zone, price);
+            if (buy ? props.isSupply : props.isDemand) {
+                opposing.push({endTime: zone[zone.length - 1].time, distal: props.distal});
+            }
+        }
+        if (typeof this.host.getInvalidatedZones === 'function') {
+            // Records of removed zones: {zoneTime, zoneType, distal, ...}. A violated opposing zone is one of them
+            for (const record of (this.host.getInvalidatedZones(this.host.LTF) || [])) {
+                if (record && record.zoneType === (buy ? 'supply' : 'demand') && isFinite(record.distal) &&
+                    isFinite(record.zoneTime)) {
+                    opposing.push({endTime: record.zoneTime, distal: record.distal});
+                }
+            }
+        }
+        let candidates = [];
+        for (const zone of (buy ? map.freshdemand : map.freshsupply).values()) {
+            let props = zones.getZoneProperties(zone, price);
+            if (buy ? (props.isDemand && props.distal < price) : (props.isSupply && props.distal > price)) {
+                candidates.push({firstTime: zone[0].time, distal: props.distal});
+            }
+        }
+        let bars = this.host.getClosedBars(this.host.LTF);
+        let atr = candles.getAtr(bars, this.params.atrPeriod, this.params.atrSmoothing);
+        return exits.technicalTrailStop({
+            direction: direction, sinceTime: isFinite(sinceTime) ? sinceTime : 0, opposing: opposing,
+            candidates: candidates, bars: bars
+        }, this.params, tick, atr);
+    }
+
+    /**
+     * LEGACY (backtest comparison only): the stop moves before T23. Steps the stop `trailStepR` risk units past
+     * max(stop, entry), or to the freshest opposite-side zone's distal line, once price reaches that level.
+     * @param bracketOrderMap
+     * @returns {Promise<void>}
+     */
+    async legacyUpdateTrailStops(bracketOrderMap) {
         this.log(`Updating Trail Stops`);
         let currentPrice = this.host.getCurrentPrice(this.host.LTF);
 

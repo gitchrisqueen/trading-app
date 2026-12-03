@@ -38,7 +38,9 @@ class FakeDataConnector extends iDataConnector {
             buylimit: "buy_limit",
             buystopmarket: "buy_stop_market",
             selllimit: "sell_limit",
-            sellstopmarket: "sell_stop_market"
+            sellstopmarket: "sell_stop_market",
+            buymarket: "buy_market",
+            sellmarket: "sell_market"
         };
         this.barCallbacks = new Map();
         this.orderCallbacks = new Map();

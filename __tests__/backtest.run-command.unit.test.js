@@ -63,7 +63,21 @@ describe('config', () => {
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
             contextRules: 'spec', sizingMode: 'spec',
+            // T23 entry and exit defaults
+            exitRules: 'spec', exitPlan: 'plan1', trailMode: 'off', entryMode: 'limit', stopBufferTicks: 2,
+            stopBufferAtr: 0.1,
         });
+    });
+
+    test('the exit keys (T23) accept the engine values, including legacy, and refuse anything else', () => {
+        const base = {data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01'};
+        const c = normaliseConfig(Object.assign({exitRules: 'legacy', exitPlan: 'plan2', trailMode: 'technical',
+            entryMode: 'confirmation', stopBufferTicks: 0, stopBufferAtr: 0}, base));
+        expect([c.exitRules, c.exitPlan, c.trailMode, c.entryMode, c.stopBufferTicks, c.stopBufferAtr]).toEqual(
+            ['legacy', 'plan2', 'technical', 'confirmation', 0, 0]);
+        expect(() => normaliseConfig(Object.assign({exitRules: 'old'}, base))).toThrow(/Config exitRules/);
+        expect(() => normaliseConfig(Object.assign({exitPlan: 'plan3'}, base))).toThrow(/Config exitPlan/);
+        expect(() => normaliseConfig(Object.assign({stopBufferTicks: -1}, base))).toThrow(/stopBufferTicks/);
     });
 
     test('sizingMode accepts spec and legacy and refuses anything else', () => {

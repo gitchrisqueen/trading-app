@@ -20,7 +20,7 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {CSV_HEADER} = require('../src/backtest/barstore');
 const {scenario, scenarioStore, warmupSentinel, TIMEFRAMES, INSTRUMENT} = require('./fixtures/backtest-scenario');
 const TradingLogic = require('../src/tradinglogic');
-const {makeLogic, useFixedClock, LTF, ITF} = require('./fixtures/harness');
+const {makeLogic, useFixedClock, LTF, ITF, ZONE_LINE_EXITS} = require('./fixtures/harness');
 const FakeDataConnector = require('../__mocks__/fakeDataConnector');
 const f = require('./fixtures/candles');
 
@@ -61,7 +61,7 @@ function config(extra = {}) {
         startingEquityBTC: 1,
         // The scenario was built under the pre-T22 context rules (a sell bracket follows the exit)
         contextRules: 'legacy',
-    }, extra));
+    }, ZONE_LINE_EXITS, extra));
 }
 
 async function makeRun(extra, runId) {
@@ -88,8 +88,8 @@ describe('the decision record', () => {
                 timeframes: [TIMEFRAMES.HTF, TIMEFRAMES.ITF, TIMEFRAMES.LTF], replayFrom: s.replayFrom,
                 store: scenarioStore().store});
             return runBacktest({connector: c, timeframes: TIMEFRAMES,
-                engineFactory: (cn, hooks) => new TradingLogic(cn, false,
-                    {clock: cn.clock, onDecision: withCallback ? hooks.onDecision : undefined})});
+                engineFactory: (cn, hooks) => new TradingLogic(cn, false, {clock: cn.clock, params: ZONE_LINE_EXITS,
+                    onDecision: withCallback ? hooks.onDecision : undefined})});
         };
         const a = await run(true);
         const b = await run(false);
@@ -105,7 +105,8 @@ describe('TradingLogic onDecision', () => {
     afterEach(() => jest.useRealTimers());
 
     function ready() {
-        const {tl} = makeLogic({bars: {[LTF]: f.TRADE, [ITF]: f.TRADE}, price: f.TRADE_PRICE});
+        const {tl} = makeLogic({bars: {[LTF]: f.TRADE, [ITF]: f.TRADE}, price: f.TRADE_PRICE,
+            logic: {params: ZONE_LINE_EXITS}});
         tl.assessTimeFrame(LTF);
         tl.assessTimeFrame(ITF);
         tl.curve = tl.curvePlacements.EQUAL;
