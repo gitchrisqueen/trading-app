@@ -75,12 +75,12 @@ function hashJson(value) {
     return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function defaultEngineFactory(connector, params, onDecision) {
+function defaultEngineFactory(connector, params, onDecision, fundingRows) {
     // Required here, not at the top, so a test can run the loop without loading the engine.
     const TradingLogic = require('../tradinglogic');
     // backtest: true lets the engine run the legacy rule sets (`contextRules`, `zoneDetection`) for A/B comparison
-    return new TradingLogic(connector, false, {clock: connector.clock, backtest: true, params: params,
-        onDecision: onDecision});
+    return new TradingLogic(connector, false, Object.assign({clock: connector.clock, backtest: true, params: params,
+        onDecision: onDecision}, fundingRows ? {fundingRows: fundingRows} : {}));
 }
 
 async function settle(connector, engine) {
@@ -105,19 +105,23 @@ async function settle(connector, engine) {
  *        detection, or `{marketSetup: 'legacy'}` for the pre-T25 instrument map. `instrument` (the connector's)
  *        and `timeframePreset` (`timeframes`) are filled in. Ignored when `engineFactory` is given.
  * @param {function(Object): void} [options.onBar]  Called after each replayed bar (progress reporting)
+ * @param {Array<{time_ms: number, interest_1h: number}>} [options.fundingRows]  Hourly funding history for the
+ *        default engine's funding-decile filter (variant V04; `loadFundingRows`, read through the holdout guard).
+ *        Data, not a parameter, so the parameters stay plain values for the trial ledger.
  * @returns {Promise<{engine: Object, barsReplayed: number, ledger: Array, ledgerHash: string,
  *          requests: Array, decisions: Array, account: Object}>}  `decisions`: one record each time the engine
  *          added a bracket to its queue, with the facts it had then (TradingLogic `onDecision`,
  *          docs/backtest-metrics.md)
  */
-async function runBacktest({connector, timeframes, replayTo = Infinity, engineFactory, params, onBar} = {}) {
+async function runBacktest({connector, timeframes, replayTo = Infinity, engineFactory, params, onBar,
+    fundingRows} = {}) {
     const decisions = [];
     const onDecision = (decision) => decisions.push(decision);
     // The instrument and the timeframes reach the engine through its own parameters (src/engine/params.js), the same
     // ones a live run reads. The caller's `params` win, so a test can still pass its own.
     const engineParams = Object.assign({instrument: connector.instrument, timeframePreset: timeframes}, params);
     const engine = engineFactory ? engineFactory(connector, {onDecision: onDecision}) :
-        defaultEngineFactory(connector, engineParams, onDecision);
+        defaultEngineFactory(connector, engineParams, onDecision, fundingRows);
     // A custom engine gets no parameters from here, so it gets the roles as properties. A strategy with no timeframe
     // roles (the tsmom benchmark, src/strategies/tsmom.js) is run without `timeframes`.
     if (engineFactory && timeframes) {
