@@ -1121,10 +1121,12 @@ class TradingLogic {
                     this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
 
                 } else {
-                    this.log(`Didnt place order. R:R (${Number(rr).toFixed(2)})| oeScore: ${oeScoreTotal}| OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | Score was too low`);
+                    this.log(`Didnt place order. R:R (${Number(rr).toFixed(2)})| oeScore: ${oeScoreTotal}` +
+                        ` | OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | Score was too low`);
                 }
             } else {
-                this.log(`Didnt place order. R:R (${Number(rr).toFixed(2)})| oeScore: ${oeScoreTotal}| OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | RR was too low`);
+                this.log(`Didnt place order. R:R (${Number(rr).toFixed(2)})| oeScore: ${oeScoreTotal}` +
+                        ` | OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | RR was too low`);
             }
         }
 
@@ -1673,8 +1675,8 @@ class TradingLogic {
 // `this.params`, so `tl.minTickSize = x` and `tl.params.minTickSize = x` are the same change.
 const PARAM_FIELDS = [
     'minRewardRiskRatio', 'minRiskMultiplier', 'tickValue', 'minTickSize', 'contractMultiple', 'minOddsEnhancerScore',
-    'minLeverage', 'maxLeverage', 'riskPct', 'sizingMode', 'maxAPIBarInterval', 'bracketReleaseGraceMs', 'finishedUidsLimit',
-    'maxEventQueueLength', 'maxEventDurationMs'
+    'minLeverage', 'maxLeverage', 'riskPct', 'sizingMode', 'maxAPIBarInterval', 'bracketReleaseGraceMs',
+    'finishedUidsLimit', 'maxEventQueueLength', 'maxEventDurationMs'
 ];
 for (const name of PARAM_FIELDS) {
     Object.defineProperty(TradingLogic.prototype, name, {
