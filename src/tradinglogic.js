@@ -16,6 +16,7 @@ const sizing = require('./engine/sizing');
 const {createParams, assertContextRules, assertZoneDetection} = require('./engine/params');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
+const {BarSeries} = require('./engine/barseries');
 
 /** The default clock: the wall clock. A backtest passes its own `{now()}` to replay history. */
 const WALL_CLOCK = Object.freeze({now: () => Date.now()});
@@ -312,7 +313,8 @@ class TradingLogic {
             // loaded bar map. A failed load still stops init, as it did before the queue.
             let loaded = await this.enqueueEvent(`startupLoadBars:${timeframe}`, async () => {
                 // Setup bar map for each time frame
-                this.barMap.set(timeframe, new Map());
+                // A Map kept in time order, so range reads and touch counts do not copy and sort it (issue #123)
+                this.barMap.set(timeframe, new BarSeries());
                 await this.getAPIBars(timeframe);
             });
             if (!loaded) {
@@ -829,10 +831,7 @@ class TradingLogic {
         // A removed zone can only be found again by a scan that starts at or before its key, from bars still held:
         // forget the keys before the next scan start or before the oldest bar
         let nextScanStart = zones.getScanStartTime(updated.zones);
-        let oldestBar = Infinity;
-        for (const time of this.barMap.get(timeframe).keys()) {
-            oldestBar = Math.min(oldestBar, time);
-        }
+        let oldestBar = this.getOldestBarTime(timeframe);
         let forgetBefore = Math.max(nextScanStart === undefined ? -Infinity : nextScanStart, oldestBar);
         for (const key of removedKeys) {
             if (key < forgetBefore) {
@@ -1002,6 +1001,24 @@ class TradingLogic {
     }
 
     /**
+     * Smallest bar time held for the timeframe (Infinity when none). A regular BarSeries keeps its keys in time
+     * order, so its first key is the smallest (issue #123); any other map is scanned.
+     * @param timeframe
+     * @returns {number}
+     */
+    getOldestBarTime(timeframe) {
+        let barsMapped = this.barMap.get(timeframe);
+        if (barsMapped instanceof BarSeries && barsMapped.isRegular()) {
+            return barsMapped.firstKey();
+        }
+        let oldest = Infinity;
+        for (const time of barsMapped.keys()) {
+            oldest = Math.min(oldest, time);
+        }
+        return oldest;
+    }
+
+    /**
      * Drop the oldest bar of the timeframe, so one new bar replaces one old bar and the map keeps the
      * size it was loaded with. A bar is kept when a known zone still needs it (`zones.getOldestRetainedTime`:
      * from a spec zone's first leg-in bar, or a legacy base's first bar): freshness counts touches on every bar
@@ -1013,10 +1030,7 @@ class TradingLogic {
      */
     removeFirstBarFromMap(timeframe) {
         let barsMapped = this.barMap.get(timeframe);
-        let firstTime = Infinity;
-        for (const time of barsMapped.keys()) {
-            firstTime = Math.min(firstTime, time);
-        }
+        let firstTime = this.getOldestBarTime(timeframe);
 
         let oldestBaseTime = this.baseMap.has(timeframe) ?
             zones.getOldestRetainedTime(this.baseMap.get(timeframe)) : Infinity;
@@ -1057,6 +1071,11 @@ class TradingLogic {
     }
 
     getZoneTouchCount(zone, timeframe) {
+        let barMap = this.barMap.get(timeframe);
+        if (barMap instanceof BarSeries) {
+            // Same count as below, extended from the last call instead of recounted (src/engine/barseries.js)
+            return StrategyEngine.getZoneTouchCount(zone, barMap, this.clock.now());
+        }
         let lastZoneBar = zone[zone.length - 1];
         let lastZoneBarTime = lastZoneBar.time;
         let searchBars = this.getBarsMapped(timeframe, lastZoneBarTime);
