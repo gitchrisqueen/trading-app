@@ -1,9 +1,9 @@
 # Time-series momentum benchmark (`strategy: "tsmom"`)
 
 A plain trend-following rule on one instrument, fixed in advance and informed by the literature, so that every zone
-variant can be compared with it on the same data, costs and metrics ([plan](plans/strategy-alignment-plan.md),
-section 8, V05). It is the yardstick the supply-and-demand variants must beat, and it may turn out to be the better strategy. If it is, that is
-a result, not a failure of the benchmark.
+variant can be compared with it on the same data, costs and metrics ([plan](plans/strategy-alignment-plan.md), section
+8, V05). It is the yardstick the supply-and-demand variants must beat, and it may turn out to be the better strategy. If
+it is, that is a result, not a failure of the benchmark.
 
 Backtest only. `src/strategies/tsmom.js` refuses to start on any connector but the historical one
 (`HistoricalDataConnector`), so it cannot be run against the live Deribit connector; a test checks this. Nothing in
@@ -91,9 +91,14 @@ npm run fetch:deribit -- --instrument BTC-PERPETUAL --resolution 1 --to 2025-12-
 ```
 
 On 2026-12-03 this fetched 3,838,406 candles from 2018-08-14 and 57,755 hourly funding rows from 2019-04-30 (measured
-once, not reproduced by CI). A multi-year run needs a large Node heap: the reference run below wrote a 671 MB ledger,
-took about 51 s per run and peaked at about 1.7 GB of memory on one machine, so the commands give Node
-`--max-old-space-size=12000`.
+once, not reproduced by CI). A multi-year run writes a large ledger: the reference runs below each wrote a 671 MB
+`ledger.json`. They took 87.8 s (long-short) and 70.9 s (long-only) each, replay and report together (`wall_seconds`
+in their trial records). An earlier run of the same long-short config at commit 199ac97, timed with `/usr/bin/time`,
+replayed in 51 s with a peak resident memory of 1.7 GB. The commands give Node `--max-old-space-size=12000`: that is
+headroom above the measured peak, not a measured need.
+
+Save the config below as `tsmom.json` outside the repository (for example `/tmp/tsmom.json`, and pass that path), or
+commit it first: an untracked file in the checkout makes the tree dirty (below). For long-only set `"longOnly": true`.
 
 ```json
 {
@@ -117,7 +122,8 @@ node --max-old-space-size=12000 scripts/backtest/report.js runs/tsmom-ls
 
 **Every run is a trial.** The command appends a `started` and a `finished` (or `failed`) record to the tracked file
 `eval/trials/<writer>.jsonl`, where the writer is the branch name unless `--writer <name>` is given. It refuses a tree
-with uncommitted tracked changes unless `--allow-dirty` (which is recorded). Running the same config again on the same
+with any uncommitted change, including an untracked file that is not git-ignored, unless `--allow-dirty` (which is
+recorded; `eval/trials/` itself is excluded). Running the same config again on the same
 commit and data is recorded as a repeat, and it still counts: do not re-run the benchmark to explore. Commit the file
 with the PR that reports the result. A `LOCKED` error or a chain that does not verify is handled as
 [eval-trials.md](eval-trials.md), "If the ledger does not verify", describes.
@@ -155,17 +161,20 @@ Measured on 2026-12-03 with the code at commit 945d378 (pull request #142), not 
 | Equity, BTC | 1 to 3.3294 | 1 to 2.3119 |
 | Sharpe in BTC (standard error), 2,407 daily returns, risk-free rate 0 | 0.95 (0.38) | 0.90 (0.39) |
 | Max drawdown in BTC | 19.8% | 18.5% |
-| Fees / funding received, BTC | 0.0666 / -0.3930 | 0.0271 / -0.3237 |
+| Fees paid / funding paid, BTC | 0.0666 / 0.3930 | 0.0271 / 0.3237 |
 
-Both runs read the data manifest with sha256 `6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1`
-and the funding file with sha256 `9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0` (57,741 rows used);
-each run's `manifest.json` records both, and from this pull request on, a run with `fundingHistory` also records the
-funding file's sha256 in its trial record (`data.funding_sha256`). A re-run of the same config on the same data must reproduce the ledger
-sha256. A different hash means the data, the code or the config changed: compare the data manifest and funding hashes
-first, then the commit.
+Both runs read the data manifest with sha256 `6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1` and the
+funding file with sha256 `9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0` (57,741 rows used); each
+run's `manifest.json` records both, and from this pull request on, a run with `fundingHistory` also records the funding
+file's sha256 in its trial record (`data.funding_sha256`). A re-run of the same config on the same data must reproduce
+the ledger sha256. A different hash means the data, the code or the config changed: compare the data manifest and
+funding hashes first, then the commit.
 
-Rolling back this benchmark is a `git revert` of its pull request: it adds files and a `strategy` switch, the `zones`
-path is pinned to master's hashes by `__tests__/backtest.strategy-seam.unit.test.js`, and nothing is deployed.
+The reference run ids were `v05a-ls-945d378` and `v05a-lo-945d378`; the commands above use `tsmom-ls` as an example
+name. Rolling back this benchmark is a `git revert` of its pull request: it adds files and a `strategy` switch, the
+`zones` path is pinned to master's hashes by `__tests__/backtest.strategy-seam.unit.test.js`, and nothing is deployed.
+The records in `eval/trials/` stay: trials are never deleted ([eval-trials.md](eval-trials.md)), so a revert does not
+lower the trial count.
 
 ## Evidence for and against
 
@@ -195,8 +204,9 @@ Against:
   when `fundingHistory` (or a constant `fundingRate8h`) is given, and it is valued at the bar open, not the index price.
 - **Daily decisions.** Moves inside a day are not acted on, by design. The market order fills one minute after the
   close, so a gap at 08:00 is paid.
-- **Inverse contract.** Returns are in BTC. A long in BTC-PERPETUAL held by a BTC-margined account is about twice the
-  USD exposure of the same position held against USD; the benchmark makes no attempt to hedge the collateral.
+- **Inverse contract.** Returns are in BTC. A BTC-margined account is also long its BTC collateral, so in USD its
+  exposure is about (1 + w) times equity for a long of weight w and (1 - w) for a short, where an account held in USD
+  would have w. The benchmark makes no attempt to hedge the collateral.
 - **Sample.** About six and a half years of daily returns give a Sharpe ratio standard error of roughly 0.4 a year,
   so only a large difference between two strategies can be told apart from noise. The report gives the standard error
   for each run.

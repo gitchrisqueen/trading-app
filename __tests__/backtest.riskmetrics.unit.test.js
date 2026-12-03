@@ -189,6 +189,25 @@ describe('risk metrics of a run', () => {
     });
 });
 
+describe('edge branches', () => {
+    test('a linear contract trades notional amount x price; no starting equity leaves the shares undefined', () => {
+        const ledger = [{type: 'fill', time: D0 + MINUTE, price: 100, amount: 2, fee: 0.1, position: 2, equity: -0.1}];
+        const bars = columns([[D0 + DAY - MINUTE, 110]]);
+        const r = rm.computeRiskMetrics({ledger, bars, spec: {inverse: false, settlementCurrency: 'USDC'},
+            window: {from_ms: D0, to_ms: D0 + DAY}, dayOffsetMs: 8 * HOUR});
+        expect(r.sample.start_equity).toBe(0);
+        expect(r.fees).toMatchObject({value: 0.1, share_of_start_equity: null});
+        expect(r.funding).toMatchObject({value: 0, share_of_start_equity: null});
+        expect(r.average_gross_leverage.value).toBeCloseTo(2 * 110 / (-0.1 + 2 * 10), 12);
+    });
+
+    test('a drawdown with no annualised return says why the ratio is empty', () => {
+        const m = rm.seriesMetrics([0, 1, 0.5].map((e, i) => ({time: D0 + i * DAY, equity: e})));
+        expect(m.max_drawdown.value).toBeCloseTo(0.5, 12);
+        expect(m.return_over_max_drawdown).toMatchObject({value: null, reason: 'annualised return undefined'});
+    });
+});
+
 describe('funding history', () => {
     let dir;
     beforeAll(() => {

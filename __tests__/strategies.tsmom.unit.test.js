@@ -146,6 +146,13 @@ describe('sizing in instrument units', () => {
     });
 });
 
+describe('one equity of position', () => {
+    test('inverse: equity x price USD; linear: equity / price base units', () => {
+        expect(tsmom.oneTimesEquity({equity: 2, price: 30000, spec: INVERSE})).toBe(60000);
+        expect(tsmom.oneTimesEquity({equity: 3000, price: 150, spec: {inverse: false}})).toBe(20);
+    });
+});
+
 describe('rebalance band', () => {
     const units = 30000;                                  // one equity's worth in USD
     test('inside the band holds; outside trades; a direction change always trades', () => {
@@ -320,6 +327,15 @@ describe('replayed through the run loop', () => {
         expect(on.connector.broker.getPosition().size).toBe(0);
         const lastPlace = on.requests.filter(q => q.method === 'placeOrder').pop();
         expect(lastPlace.time).toBe(on.decisions[i].time);
+    });
+
+    test('a strategy built without onDecision still decides and trades', async () => {
+        const connector = new HistoricalDataConnector({instrument: 'BTC-PERPETUAL', timeframes: ['1D'],
+            replayFrom: D0 + 8 * DAY, store: toStore(dailyBars(closes))});
+        const result = await runBacktest({connector,
+            engineFactory: (c) => new tsmom.TsmomStrategy(c, {params: SHORT})});
+        expect(result.requests.filter(q => q.method === 'placeOrder').length).toBeGreaterThan(0);
+        expect(result.decisions).toEqual([]);
     });
 
     test('flattening an account that is already flat sends no order', async () => {
