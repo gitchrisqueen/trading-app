@@ -192,7 +192,6 @@ class TradingLogic {
      * @param incomeLevel
      */
     setIncomeLevel(incomeLevel) {
-        this.incomeLevel = incomeLevel;
         let preset;
         switch (incomeLevel) {
             case this.incomeLevels.intraday:
@@ -211,15 +210,21 @@ class TradingLogic {
                 //  <---- Monthly Income ----> (Monthly, Weekly, Daily): refused at start-up for now
                 preset = 'monthly';
                 break;
-            default:
+            case undefined:
+            case null:
+            case '':
             case this.incomeLevels.daily:
                 //  <---- Daily Income ----> (Daily, 60, 15 minutes; legacy: Daily, 180, 60)
                 preset = 'daily';
                 break;
+            default:
+                throw new Error(`Unknown income level ${JSON.stringify(incomeLevel)}: use one of ` +
+                    `${Object.values(this.incomeLevels).join(', ')}`);
         }
         // Refuse a set that cannot be supplied before anything changes
         let timeframes = market.resolveTimeframes(Object.assign({}, this.params, {timeframePreset: preset}));
         market.assertTimeframesSupplied(timeframes, this.isBacktest);
+        this.incomeLevel = incomeLevel || this.incomeLevels.daily;
         this.params.timeframePreset = preset;
         this._setTimeframes(timeframes);
     }

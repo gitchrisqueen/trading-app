@@ -218,6 +218,22 @@ facts for sizing come from the instrument spec. `marketSetup: 'legacy'` (backtes
 ITF read `instrument`, the LTF and every order use the most liquid listed instrument, and the Daily set is
 1D / 180 / 60. Its `intraday` set (30 / 5 / 1) exists only there.
 
+#### Choosing the preset when running live
+
+`src/app.js` reads the environment variable `INCOMELEVEL` and passes it to `setIncomeLevel`. The values are
+case-sensitive: `Intra-Day` (30 / 5 / 1, a custom triple), `Hourly`, `Daily` (the default when unset), `Weekly` and
+`Monthly`. Today `Intra-Day`, `Hourly` and `Daily` start; `Weekly` and `Monthly` are refused. Any other value is
+refused too, instead of falling back to Daily. There is no environment variable for the instrument: it is the
+`instrument` parameter, default `BTC-PERPETUAL`.
+
+A refusal (unknown level, a preset whose bars cannot be supplied, an instrument the exchange does not list, `legacy`
+outside a backtest) prints `Cannot start trading: <reason>` and the process exits with code 1. The instrument check
+runs in `init`, after the connector has connected, so the connection is already open when it fails.
+
+The live default changed with T25 from Daily / 180 / 60 to Daily / 60 / 15 (spec decision D3). Outside a backtest
+there is no way back to the old set; `marketSetup: 'legacy'` is refused. An existing deployment that relied on the old
+default sees different timeframes after upgrading.
+
 ### Sizing (T18)
 
 `TradingLogic.getBracketTradeSize(bracketOrder)` returns `{size, reason}`; the TradeManager places nothing when

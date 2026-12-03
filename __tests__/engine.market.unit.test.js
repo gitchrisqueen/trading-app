@@ -183,6 +183,22 @@ describe('TradingLogic wiring', () => {
         expect([legacy.HTF, legacy.ITF, legacy.LTF]).toEqual(['1D', 180, 60]);
     });
 
+    test('setIncomeLevel refuses an unknown level and keeps the old one; empty means daily', () => {
+        const tl = make();
+        tl.setIncomeLevel(tl.getIncomeLevels().hourly);
+        expect(() => tl.setIncomeLevel('dayly'))
+            .toThrow(/Unknown income level "dayly": use one of Intra-Day, Hourly, /);
+        expect(tl.getIncomeLevel()).toBe('Hourly');
+        expect([tl.HTF, tl.ITF, tl.LTF]).toEqual([60, 15, 5]);
+        for (const level of [undefined, null, '']) {
+            tl.setIncomeLevel(level);
+            expect([tl.getIncomeLevel(), tl.HTF, tl.ITF, tl.LTF]).toEqual(['Daily', '1D', 60, 15]);
+        }
+        // A level whose bars cannot be supplied changes nothing
+        expect(() => tl.setIncomeLevel(tl.getIncomeLevels().weekly)).toThrow(/not supplied yet/);
+        expect(tl.getIncomeLevel()).toBe('Daily');
+    });
+
     test('init refuses a preset set after construction whose bars cannot be supplied', async () => {
         const tl = make();
         tl.HTF = '1W';
