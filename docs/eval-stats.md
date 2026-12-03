@@ -76,13 +76,32 @@ The walk-forward runner ([backtest-walkforward.md](backtest-walkforward.md)) wri
 
 Code: `src/backtest/walkforward-trials.js` reads the purpose (the one parser; a test formats a purpose with the walk-forward's own `windowPurpose` and parses it back, so a change to the format fails), groups the trials, counts them and stitches the test windows. `ledgerStatistics` gives each family a `walk_forwards` list; a family's own `dsr`, `pbo` and `spa` cover only its trials that are not walk-forward windows (`walk_forward_trials_only` when there are none).
 
-**Counts, from the ledger alone.** A walk-forward is one id with one config hash in one family. For each the command reports F and C (from the purpose), the training trials seen against the F x C expected and how many finished, failed or were abandoned, the test trials seen against at most F, the flat folds (every training trial of the fold finished and there is no test trial: nothing was selectable) and every trial that did not finish. Its status is `complete` (every training and test trial finished), `incomplete` (stopped partway, or a window failed) or `ambiguous` (the same id and config run twice into one ledger: a window has two trials). Only a complete walk-forward is scored; the others are named `walk_forward_incomplete` or `walk_forward_ambiguous`, and their trials still count in N. The ledger cannot tell a flat **last** fold from a run killed after the last fold's training and before its test window: both read as flat, so the stitched series gains that fold's weeks as zeros (that lowers the mean but adds weeks to T, so it is not always the stricter reading). The command shows `flat_folds` beside the status; a reader should check a flat last fold before relying on the result. On the committed demonstration (`eval/trials/t15-walk-forward.jsonl`, family `wf-tooling-demo`): `demo-1` is incomplete, 4 of 6 training trials, no test trial, folds 1 and 2 flat; `demo-2` is complete, 6 of 6 and 3 test trials; 13 trials in all.
+**Counts, from the ledger alone.** The command groups walk-forwards by family, id and config hash. It reports the
+planned fold and candidate counts from each trial's purpose, training and test trials by status, all flat folds
+and every trial that did not finish. A walk-forward is `complete` when all training and test trials finished,
+`incomplete` when trials failed or the run stopped partway, and `ambiguous` when a window has duplicate trials.
+The statistics require a complete walk-forward. PBO also checks training series for its selected windows.
+Every trial still counts in N. The ledger treats a fold with all training trials finished and no test trial as flat,
+including a last fold where the run may have stopped before testing. The stitched series scores flat weeks as
+zero. Check `flat_folds` before relying on the result. The committed example in
+`eval/trials/t15-walk-forward.jsonl` records 13 trials. Its `demo-1` is incomplete with 4 of 6 training trials
+and no tests. Its `demo-2` is complete with 6 of 6 training trials and 3 tests.
 
 **The candidate's series: the stitched out-of-sample series.** One calendar of weeks from the first test window's start to the last one's end, with each test trial's `weekly_r` added at its weeks (the week that holds a fold edge gets the exits of both folds) and zeros for a flat fold, which the walk-forward scores flat, not skipped. Fold k's test window starts at its training trials' `to` and ends at fold k + 1's (consecutive test windows touch); the last fold's end is its test trial's `to`, or, when it was flat, its start plus the test length in months read from two folds. A test trial whose dates or series disagree with that window is named `window_mismatch`. A test checks that this series equals the weekly series of the walk-forward's own stitched trade log (`trials.summariseReturns(result.trades, result.window)`), in anchored and rolling mode with a flat fold in the middle and at the end. On `demo-2` it covers 14 weeks from 2025-02-24 and holds the 115 test trades of the demonstration (37, 29 and 49). It is shorter than the 30 weeks the DSR needs, so every statistic of `demo-2` is named, not computed.
 
 **DSR.** SR, T, skew and kurtosis are the stitched series'. N = the larger of the ledger's `new_trials` (every window of every walk-forward, with every other trial) and C, so it never falls below the number of candidates tried and errs high: the F x C training windows and the test windows all count, although the windows of one candidate overlap. V is the pool above; walk-forward windows enter it either all (`all_windows`) or as each candidate's widest finished training window (`one_per_set`); test windows enter only `all_windows`; the stitched series never does.
 
-**PBO.** The matrix has one column per candidate: its training trial on the **last fold**, the one window every candidate was run on (in anchored mode, the widest). The test windows cannot be columns: only the selected candidate ran on them. A missing column is named `training_series_missing`; columns are never taken from other windows.
+**PBO (B2).** With `--walkforward`, the command rebuilds each fold table from the matching
+`<walkforward>/<id>/config.json`, saved by the runner before the first trial. It takes fold 1, then the first
+subsequent fold whose training window starts at or after the end of the last window taken, and repeats in fold order.
+For G1 this gives folds 1, 5, 9, 13, 17 and 21, covering 2019-05-01 to 2025-05-01.
+
+Each parameter set contributes one column. The command concatenates its ledger `weekly_r.values` for the selected
+training windows in time order, including partial weeks at each window's edges. The matrix uses 16 blocks and
+requires at least 64 weekly values per column. Shorter matrices report `too_few_weeks`. Failed, capped, missing
+or otherwise unusable training trials in the selected folds yield `training_series_missing`, with the candidate
+and fold for each missing part of a column. A missing or mismatched saved config yields
+`training_fold_table_missing`. With one parameter set the result is **not applicable** (`not_applicable` in JSON).
 
 **SPA.** The model is the stitched series, and its benchmark is the random-entry weekly series of the **same test runs**, stitched the same way (zeros for a flat fold: no trade, no random entry). Every complete walk-forward of the family whose stitched series covers the same weeks is a model too, so the test allows for having tried several walk-forwards; those over other weeks cannot be aligned and are listed in `not_aligned` (their tries still count in the DSR's N). The benchmark is read from `<walkforward>/<id>/runs/<run id>/baselines.json` when `--walkforward <output folder>` is given; a missing one is named `random_entry_series_missing` with the test runs.
 
@@ -95,9 +114,15 @@ Code: `src/backtest/walkforward-trials.js` reads the purpose (the one parser; a 
 ```bash
 npm run eval:stats                       # every family of eval/trials
 npm run eval:stats -- --runs runs        # also read runs/<run id>/baselines.json for the SPA test
-npm run eval:stats -- --walkforward walkforward   # walkforward/<id>/runs/<run id>/baselines.json for test runs
+npm run eval:stats -- --walkforward walkforward   # fold tables for PBO and test baselines for SPA
 npm run eval:stats -- --json             # the full result
 npm run eval:stats -- --dir <folder>     # another trial folder (a fixture)
+```
+
+Run the pre-registration's B statistics with both output folders:
+
+```bash
+npm run eval:stats -- --runs runs --walkforward walkforward --json
 ```
 
 It reads the merged ledger through the ledger's own functions (the same view as `npm run eval:trials -- --table json`), prints N and its parts, the two pools of V and the one used, the effective number of trials, the thresholds, and for each family the candidate and the three statistics with their inputs (N, finished trials used, weeks, block count, combinations, block length, resamples) and `pass`, `FAIL` or `CANNOT COMPUTE (<reason>: <detail>)`. **It exits 0 whatever the statistics say**, and 1 only on an error (a ledger that does not verify, a bad argument).
@@ -114,7 +139,15 @@ stats.superiorPredictiveAbility({differentials, random}, {reps, blockLength, min
 stats.THRESHOLDS                                             // {dsr_min: 0.95, pbo_max: 0.25, spa_p_max: 0.05}
 ```
 
-Every result has `status` (`ok` or `cannot_compute`), `reason`, `value` and, when `ok`, `passes`. The trial-adjusted result of one walk-forward is `walkForwardStatistics(...)` (the same entry as in `families[f].walk_forwards`): its `dsr`, `pbo` and `spa`, its counts and `status`, and `series` (the stitched weeks). A statistic that cannot be computed should count as not passing: nothing becomes eligible because an input was missing.
+Pass `trainingFoldsFor` to request B2 from either ledger function. The callback takes the walk-forward group and
+returns its fold table or `null`. Existing library calls without that callback use the last-fold PBO calculation.
+
+A statistic has `status` and `value`. It reports `passes` when `ok`, and `reason` and `detail` when
+`cannot_compute`. A one-set B2 result has status `not_applicable`. The trial-adjusted result of
+`walkForwardStatistics(...)` is the same entry as in `families[f].walk_forwards`. It includes `dsr`, `pbo`
+and `spa`, the counts, status and stitched series metadata. A result of `cannot_compute` does not pass.
+
+How the leaderboard uses them (which statistics sit beside which entry, and the promotion rule): [eval-leaderboard.md](eval-leaderboard.md).
 
 ## Benchmarks
 
@@ -151,6 +184,6 @@ Every reading where the plan is silent, with the reason and how to undo it, is i
 | Walk-forward candidate = the stitched out-of-sample series from its test trials | The test windows are the only out-of-sample part; a training window is in-sample by construction | Score a training trial with `deflatedSharpe` directly |
 | Walk-forward N = max(ledger `new_trials`, C) | Every window was run and counts; never below the candidates tried | Pass another `trials` to `deflatedSharpe` |
 | V = the larger of the two pools (`all_windows`, `one_per_set`) | Both are defensible; the larger V raises SR0 | Pass one pool as `trialSharpes` |
-| Walk-forward PBO columns = the candidates' last-fold training trials | The only window every candidate ran on; test windows ran only the selected one | Pass other columns to `backtestOverfitting` |
+| Walk-forward PBO columns join non-overlapping training windows | B2 fixes these windows for G1 | Pass other columns |
 | Walk-forward SPA: stitched series against the stitched random entry of the same test runs; every aligned complete walk-forward of the family is a model | Same trades' benchmark; allows for trying several walk-forwards | Pass one differential |
-| Only a complete walk-forward is scored; a missing middle test window is a flat fold, a missing last one too | An incomplete run has no out-of-sample result; the ledger cannot tell a flat last fold from a stop | Score `stitchedSeries` of another grouping |
+| Statistics require a complete walk-forward | A missing test after finished training is treated as flat | — |
