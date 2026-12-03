@@ -171,8 +171,11 @@ describe('getBracketTradeSize (spec mode)', () => {
     test('sizes from the stop distance with the costs in the risk', () => {
         // Equity 1 BTC, risk 0.01 BTC. Stop fill 9899 (2 ticks of slippage). Loss per USD =
         // (1/9899 - 1/10000) + 0.0005 / 9899 = 1.070815e-6 BTC. 0.01 / 1.070815e-6 = 9338.68 USD, down to 9330
+        // riskFraction (T24, the open-risk limit): the loss at the stop over equity, 9330 x 1.070815e-6 / 1 BTC
         const tl = logic(10000);
-        expect(tl.getBracketTradeSize(bracket(tl))).toEqual({size: 9330, reason: null});
+        const r = tl.getBracketTradeSize(bracket(tl));
+        expect(r).toEqual({size: 9330, reason: null, riskFraction: expect.any(Number)});
+        expect(r.riskFraction).toBeCloseTo(9330 * 1.070815e-6, 8);
     });
 
     test('a wider stop gives a smaller size', () => {
@@ -230,8 +233,11 @@ describe('getBracketTradeSize (spec mode)', () => {
 
     test('the leverage check cuts the size to maxLeverage times equity', () => {
         // A 1-tick stop (entry 10000, stop 9999.5) would size to over $1m on 1 BTC; 3 x $10,000 = 30000 USD
+        // riskFraction (T24): fill 9998.5, (1/9998.5 - 1/10000) + 0.0005 / 9998.5 = 6.50098e-8 BTC per USD, x 30000
         const tl = logic(10000);
-        expect(tl.getBracketTradeSize(bracket(tl, 9999.5))).toEqual({size: 30000, reason: null});
+        const r = tl.getBracketTradeSize(bracket(tl, 9999.5));
+        expect(r).toEqual({size: 30000, reason: null, riskFraction: expect.any(Number)});
+        expect(r.riskFraction).toBeCloseTo(30000 * 6.50098e-8, 8);
     });
 
     test('an exchange position that is still unknown (size and P&L null): no trade', () => {

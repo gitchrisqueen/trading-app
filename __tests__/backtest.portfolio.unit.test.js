@@ -104,13 +104,14 @@ function records(trialsDir) {
 const quiet = {metricsOptions: {bootstrapReps: 200}};
 
 describe('default off: a config without the new keys is exactly as on master', () => {
-    // Recorded on origin/master db4bb88 before this change (trialInput of normaliseConfig({data, from: '2024-01-01',
-    // to: '2024-02-01', timeframes})): the param hash ignores the manifest path, the config hash does not.
+    // Recorded on origin/master 54363d7 without this change (first on db4bb88; T21 then added keys), from the trialInput
+    // of normaliseConfig({data, from: '2024-01-01', to: '2024-02-01', timeframes}): the param hash ignores the manifest
+    // path, the config hash does not.
     const PINNED = {
-        daily: {config: '42089688148b0ab03596803444b9b200be3ad2d371f09d8b432ee64544308fd8',
-            param: '23bc83cf79d89d76998111c995c7be953685b6fc98354e77e812be66038da3ac'},
-        hourly: {config: 'dd97f0fc86b07e597c369422d0abbd23986daf200fa5a345ff04b94890c29b20',
-            param: '77d8f022db6beea6867c2b8826b204dbc19be8692afe108521706d00690a27a7'},
+        daily: {config: '38182ad2d4d4d2169d00a30453e216a93662dcbb96f5375824974b0b36b0ca00',
+            param: '383fcc92c8b9249c431c5d34061684007be0275a532dfa6bb05cf633c5cb2558'},
+        hourly: {config: 'c81255cbd14aa62de1cdbe981edd6b5e4ced638bf5db6e55364c4de1911af8d5',
+            param: '8f5491fbdaabfcdb60b44a700b47095b003c5494775a3da30478fffd63ef9e8c'},
     };
 
     test.each(['daily', 'hourly'])('%s: config hash and param hash are unchanged', async (preset) => {
@@ -231,6 +232,7 @@ describe('planLegs and run ids', () => {
         expect(portfolio.legRunId('pf', 10, hourly)).toBe('pf-11-BTC-PERPETUAL-hourly');
         expect(portfolio.presetName({timeframes: TIMEFRAMES})).toBe('custom');
         expect(portfolio.presetName({strategy: 'tsmom'})).toBe('tsmom');
+        expect(portfolio.presetName({strategy: 'carry'})).toBe('carry');
         expect(portfolio.pooledRunId('pf')).toBe('pf-pooled');
     });
 });
@@ -253,13 +255,22 @@ describe('every leg is checked before the first replay', () => {
             /leg 3 .*ETH-PERPETUAL is not listed for venue deribit: give instrumentSpec/],
         ['data that starts after the warm-up start', btcLeg({timeframes: 'daily'}),
             /leg 3 .*Warm-up data too short/],
-        ['a missing data manifest', btcLeg({data: {manifest: path.join('nowhere', 'manifest.json')}}), /leg 3 .*ENOENT/],
+        ['a missing data manifest', btcLeg({data: {manifest: path.join('nowhere', 'manifest.json')}}),
+            /leg 3 .*ENOENT/],
     ])('a bad leg 3 (%s) stops the portfolio before legs 1 and 2 are run', async (_, bad, message) => {
         const box = sandbox();
         await expect(portfolioCmd.runPortfolio(portfolioConfig([btcLeg(), ethLeg(), bad]),
             Object.assign({out: box.out, trial: box.trial}, quiet))).rejects.toThrow(message);
         expect(records(box.trialsDir)).toEqual([]);
         expect(fs.existsSync(box.out)).toBe(false);
+    });
+
+    test('a benchmark leg is checked with the benchmark\'s own warm-up', () => {
+        const cfg = run.normaliseConfig({strategy: 'tsmom', data: {manifest: manifest}, from: '2023-11-01',
+            to: '2023-12-01'});
+        expect(() => run.checkRun(cfg, {out: sandbox().out, runId: 'b', trial: Object.assign({family: 'f'},
+            sandbox().trial)})).toThrow(/Warm-up data too short/);
+        expect(portfolio.legRunId('pf', 0, cfg)).toBe('pf-01-BTC-PERPETUAL-tsmom');
     });
 
     test('a dirty tree, a ledger that does not verify, or a used run folder stops it too', async () => {

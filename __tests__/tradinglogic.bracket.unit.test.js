@@ -850,6 +850,8 @@ describe('Deribit.placeOrder reduce_only', () => {
         mc = new Connection();
         mc.buy = jest.fn(() => Promise.resolve({result: {}}));
         mc.sell = jest.fn(() => Promise.resolve({result: {}}));
+        // The live gate (T24) refuses every order to a host it does not know: the test network needs no setting
+        mc.WSdomain = 'test.deribit.com';
         dbit = new Deribit(mc, false);
         await dbit.loadChalk();
     });

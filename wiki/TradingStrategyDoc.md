@@ -202,6 +202,8 @@
 
 ## Risk Management
 
+1. The engine's hard limits (daily loss limit, drawdown stop, maximum open positions and open risk, loss-streak pause, engine-health limits), the kill switch and the live-trading gate are described in [docs/risk-limits.md](../docs/risk-limits.md). Their defaults are research defaults, untested.
+
 ## Position Sizing
 
 1. Properly determining position size is KEY in managing risk

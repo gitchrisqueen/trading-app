@@ -13,6 +13,7 @@ Backtest only: nothing here talks to an exchange or places a real order. Since T
 are `spec`; `contextRules: "legacy"` reproduces the earlier curve, trend and decision-table rules for a
 comparison (see the `contextRules` row below). Since T25, `marketSetup: "legacy"` does the same for the instrument
 and timeframes (see the `marketSetup` row below).
+Choosing parameters on one window and testing them on the next, unseen one is [backtest-walkforward.md](backtest-walkforward.md).
 
 ## Run one
 
@@ -50,6 +51,8 @@ and timeframes (see the `marketSetup` row below).
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
    | `freshnessRules` | `spec` | `spec` (freshness as visits to the zone, spec section 5) or `legacy` (the count before T20, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
+   | `scoreMode` | `threshold` | `threshold` (a score of `minOddsEnhancerScore` or more takes a limit entry) or `seiden` (9 or more a limit entry, 8 up to 9 a confirmation entry through the T23 entry rules, under 8 skipped). Recorded in the run's config and its hash |
+   | `scoringRules` | `spec` | `spec` (the odds enhancers score the entry zone, strength is the leg-out range in ATRs, the profit zone is the reward of the trade, the minimum score is 8) or `legacy` (the scoring before T21, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `sizingMode` | `spec` | `spec` (size from the stop distance, `riskPct` of the realised balance) or `legacy` (the sizing before T18, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `family` | required | Names the strategy variant for the trial ledger (`docs/eval-trials.md`). A label, not an engine setting: it is not in the normalised config or its hash |
    | `purpose` | empty | Free text for the trial ledger: why this run was made |
@@ -62,6 +65,7 @@ and timeframes (see the `marketSetup` row below).
    | `fundingHistory` | none | Path of the fetched `funding.csv` ([data.md](data.md)). Its rows inside the replay range become the broker's `fundingSeries` (below, "Funding history"); the manifest records the file's sha256 and the rows used. Either strategy |
    | `instrumentSpec` | none | Path of the fetched `instrument.json` ([data.md](data.md)) for an instrument the venue config does not list, such as ETH-PERPETUAL (inverse contracts only). The spec is loaded into the normalised config, so its contents are in the config hash and the trial record. A config without it is unchanged ([backtest-portfolio.md](backtest-portfolio.md)) |
    | `startingEquity` | 1 | With `instrumentSpec` only: the deposit in the spec's settlement currency (ETH for ETH-PERPETUAL). Such a config has no `startingEquityBTC`, and `sizingMode: "legacy"` is refused unless it settles in BTC |
+   | `carry` | the defaults in [benchmark-carry.md](benchmark-carry.md) | `strategy: "carry"` runs the funding-carry benchmark. This block overrides its parameters; the normalised config records every one, so the hash covers them. `carry` needs `fundingHistory` (its signal), refuses the zone-only keys above and a `tsmom` block; a `carry` block is refused on `zones` and `tsmom` |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -75,7 +79,9 @@ and timeframes (see the `marketSetup` row below).
    Every run is a trial in the trial ledger (`docs/eval-trials.md`): the command refuses to start without a `family`
    in the config, on a ledger that does not verify, or on a dirty working tree (`--allow-dirty` overrides that and is
    recorded), and it writes the trial's `started` record before any data is read. `--writer <name>` names the ledger
-   file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps.
+   file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps. A record never holds a
+   local absolute path: the config's data paths are stored relative, and the command refuses a label that holds one
+   (`docs/eval-trials.md`, "Local paths").
 
    Several instruments or timeframe sets in one command, with one pooled result: `npm run backtest:portfolio`
    ([backtest-portfolio.md](backtest-portfolio.md)).
@@ -112,12 +118,18 @@ knows which strategy it is. `strategy` in the config picks the object:
   fills on the next 1-minute bar at the earliest) and the same lookahead guard. It has no timeframe roles, so
   `runBacktest` is called without `timeframes`. Its warm-up is its own: `historyDays + 1` days before `from`, moved back
   to the 08:00 UTC boundary.
+- `carry` builds `CarryStrategy` (`src/strategies/carry.js`, [benchmark-carry.md](benchmark-carry.md)) the same way:
+  one daily decision in the bar callback, no timeframe roles. It reads no price history, so its warm-up is one daily
+  bar. Its signal is the hourly funding rows from `fundingHistory`, loaded from `lookbackDays` before `from` with
+  `loadFundingRows` (`src/backtest/fundinghistory.js`) through the holdout guard; it reads only the rows whose hour has
+  ended at the decision time.
 
 ## Event order
 
 The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true,
 params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'`, `zoneDetection: 'legacy'`,
-`sizingMode: 'legacy'`, `marketSetup: 'legacy'` and `exitRules: 'legacy'` run; a live engine refuses all five). The runner fills in the
+`sizingMode: 'legacy'`, `marketSetup: 'legacy'`, `exitRules: 'legacy'`, `freshnessRules: 'legacy'` and
+`scoringRules: 'legacy'` run; a live engine refuses all seven). The runner fills in the
 engine's `instrument` (the connector's) and `timeframePreset` (the run's timeframes) parameters, so a backtest and
 a live run read the same ones. Going back to the pre-T18 sizing in a live run means reverting the T18 PR. To
 compare the two sizings,

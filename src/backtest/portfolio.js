@@ -70,9 +70,9 @@ function planLegs(raw, options = {}) {
     return {id: id, family: raw.family, purpose: raw.purpose, legs: legs};
 }
 
-/** The preset name of a normalised config's timeframes, `custom`, or `tsmom` for the benchmark. */
+/** The preset name of a normalised config's timeframes, `custom`, or the benchmark's name (`tsmom`, `carry`). */
 function presetName(config) {
-    if (config.strategy === 'tsmom') return 'tsmom';
+    if (config.strategy !== undefined && config.strategy !== 'zones') return config.strategy;
     const tf = config.timeframes;
     for (const name of Object.keys(PRESETS)) {
         const p = PRESETS[name];
@@ -271,7 +271,8 @@ function renderSummary(s) {
             `${o.weeks_with_trades_from_2_or_more_legs}, holding ${o.trades_in_shared_weeks} of ${o.trades} trades ` +
             `(${o.share_in_shared_weeks === null ? 'n/a' : (o.share_in_shared_weeks * 100).toFixed(1) + '%'}). ` +
             'Per week: weeks.csv.', '',
-            '| Leg A | Leg B | Weeks compared | Weeks both traded | Correlation of weekly R |', '|---|---|---|---|---|');
+            '| Leg A | Leg B | Weeks compared | Weeks both traded | Correlation of weekly R |',
+            '|---|---|---|---|---|');
         for (const q of s.overlap.pairs) {
             lines.push(`| ${q.a} | ${q.b} | ${q.weeks_compared} | ${q.weeks_both_traded} | ` +
                 `${fmt(q.weekly_r_correlation)} |`);

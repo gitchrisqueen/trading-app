@@ -75,8 +75,8 @@ function zonesConfig(extra = {}) {
         instrument: 'BTC-PERPETUAL', data: {manifest: 'MANIFEST'},
         from: new Date(s.replayFrom).toISOString(), to: new Date(s.end).toISOString(), timeframes: TIMEFRAMES,
         broker: {fillRule: 'trade_through', slippageTicks: 2}, startingEquityBTC: 1, contextRules: 'legacy',
-        // The scenario was built under the pre-T23 entries and exits
-        exitRules: 'legacy',
+        // The scenario was built under the pre-T23 entries and exits and the pre-T21 scoring
+        exitRules: 'legacy', scoringRules: 'legacy',
     }, extra);
 }
 
@@ -87,12 +87,15 @@ function tsmomConfig(extra = {}) {
 
 describe('selecting zones is byte-identical to before the seam', () => {
     // Pinned on master 5e1c321, before this change, with the same scenario and config (manifest path 'MANIFEST'
-    // when hashed, as the config hash depends on the path)
+    // when hashed, as the config hash depends on the path). T21 changed two of the four values and kept the other
+    // two, which is what it should do under `scoringRules: 'legacy'`: the normalised config gained the
+    // `scoringRules` key (new config hash), and every decision record gained `entryMode` (new decisions hash). The
+    // ledger and the order calls are exactly the old ones.
     const PINNED = {
-        config: '4f7fd25c37cc131d9e2649759d71f046cfa4b2ed02e4889a23de9279401fdbf8',
+        config: '0603245f992f73686906d94f036adb1481198d543952f116d16a943a3a529ea4',
         ledger: '5053809a5859ae5d09ad8a6c5917b106a0a07b04d50a19ff933908dfa58e8771',
         requests: '2fd8062b531af2db563fbec7d570f78531b145a8c1d89f33c5642c0b51eb0065',
-        decisions: 'f9c39260f3ebfc8190d2bb9de6aec7875ad82b1f1b06b78e5ddcdaa95be79b12',
+        decisions: '411588d6750a536336dc0c09b04df8379cf3ee0a3a4163f7e1118109ddfb323e',
     };
 
     test.each([['no strategy key', {}], ['strategy "zones"', {strategy: 'zones'}]])('%s', async (_, extra) => {
@@ -110,9 +113,9 @@ describe('selecting zones is byte-identical to before the seam', () => {
 });
 
 describe('config', () => {
-    test('strategies are zones and tsmom; anything else is refused', () => {
-        expect(STRATEGIES).toEqual(['zones', 'tsmom']);
-        expect(() => normaliseConfig(zonesConfig({strategy: 'carry'}))).toThrow(/strategy must be one of/);
+    test('strategies are zones, tsmom and carry; anything else is refused', () => {
+        expect(STRATEGIES).toEqual(['zones', 'tsmom', 'carry']);
+        expect(() => normaliseConfig(zonesConfig({strategy: 'basis'}))).toThrow(/strategy must be one of/);
     });
 
     test('tsmom records every parameter, defaults filled in, and refuses the zone-only keys', () => {

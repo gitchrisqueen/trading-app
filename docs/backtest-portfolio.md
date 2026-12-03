@@ -152,7 +152,7 @@ This section was written and committed before any real-data portfolio run.
   is chosen for run time, not for results. Issue #134 is open: the engine's bar and base maps grow without bound,
   and a six-week daily-preset replay already slowed from about 7,900 to about 1,100 bars per second ("Speed" in
   [backtest.md](backtest.md), "Known limits"). Replay time therefore grows faster than the length of the range, and a
-  multi-year leg would take on the order of a day. One common year keeps the four legs on the same weeks, so their
+  multi-year leg was expected to take hours or more. (The year took 159 s to 3,732 s per leg; see "Result".) One common year keeps the four legs on the same weeks, so their
   overlap and correlation are measured on the same calendar. ETH-PERPETUAL's later history (1-minute data from
   2019-03-14, funding from 2019-04-30, against BTC-PERPETUAL's 2018-08-14 and 2019-04-30) does not bind in this
   window: both instruments have data for the whole warm-up (93 days before 2024-12-01) and range.
@@ -172,4 +172,44 @@ This section was written and committed before any real-data portfolio run.
 
 ### Result
 
-To be filled in from the run.
+One portfolio run, `v01-breadth-2025`, on commit 2003bd4 (the pre-registration commit), made on 2026-12-03. It wrote
+four trials, all finished, none failed or repeated: `eval/trials/v01c-portfolio-runner.jsonl`, records 1 to 8.
+Nothing else was run on real data in this task. Figures are from the run's `summary.md`. The intervals are the 95%
+weekly block-bootstrap intervals of mean R. "Smallest edge" is the smallest mean R the trade count can tell from
+zero at 80% power.
+
+| Leg | Trades with R | Mean R | 95% interval | Smallest edge (R) | Equity at the end |
+|---|---|---|---|---|---|
+| 1 BTC-PERPETUAL daily | 351 | -0.167 | -0.332 to 0.016 | 0.262 | 0.614 BTC of 1 |
+| 2 ETH-PERPETUAL daily | 134 | -0.003 | -0.325 to 0.263 | 0.443 | 0.987 ETH of 1 |
+| 3 BTC-PERPETUAL hourly | 823 | -0.805 | -0.926 to -0.679 | 0.179 | 0.107 BTC of 1 |
+| 4 ETH-PERPETUAL hourly | 385 | -0.313 | -0.555 to -0.104 | 0.323 | 0.552 ETH of 1 |
+| Pooled | 1,693 | -0.497 | -0.622 to -0.351 | 0.194 | (no combined equity) |
+
+**What it shows.** The unchanged zone rules lost money in this year on all four legs. ETH daily lost least: its
+mean R is about zero. The two hourly legs and the pool have intervals wholly below zero. No leg shows a positive
+edge. The pooled figure is dominated by BTC hourly (823 of the 1,693 trades). By the plan's yardstick, this count
+could not show a 0.1R edge even if the trades were independent (the smallest edge here is 0.194R). It does show a
+negative mean: the pooled interval lies wholly below zero. That interval allows for the clustering of trades within a
+week (the bootstrap resamples whole weeks), not for dependence across weeks.
+
+**Trades come in bursts.** Only 36 of the 53 weeks had any exit. 15 weeks had exits from two or more legs, and they
+hold 1,260 of the 1,693 trades (74.4%). Single legs have weeks with over 100 exits (BTC hourly: 143 in the week of
+2024-12-09) and then months with none. So the trades are far from independent, and the pooled count overstates the
+evidence more than the cross-leg correlation suggests. The weekly R correlation between legs is small (-0.148 to
+0.115), but most weeks are zero for most legs, so that estimate says little. Why the engine trades in bursts is not
+examined here; it is worth a look before the next zone run.
+
+**Why one year, and what it cannot show.** Measured wall-clock time of the four legs (the ledger's `wall_seconds`):
+159 s (BTC daily), 185 s (ETH daily), 3,139 s (BTC hourly) and 3,732 s (ETH hourly). Each leg replayed the same
+525,600 1-minute bars. Because the cost per bar grows with the run (issue #134), the full history (from 2018-12 for
+BTC and 2019-07 for ETH) would take many times longer on the hourly preset. One year is one sample of market
+conditions. It cannot show whether the result holds in the other years of the data, in a different trend or
+volatility regime, or out of sample. Its 36 trading weeks are too few to separate a rule's effect from what that year
+happened to do. A full-history breadth run waits for #134 (follow-up issue linked in the pull request).
+
+**The code this ran on.** The run used master as of db4bb88 plus this change. T21 (odds enhancers, #149) merged
+while the run was in progress and changes the zone rules' scoring. So these trials measure the rules before T21, and
+are not comparable with zone runs made after it. Master's first `zone-baseline` trials (three-month A/B runs of T21's
+scoring, BTC daily, 2025-03-01 to 2025-06-01) arrived in that same merge, after this run had started, so they could
+not set the settings here. They are not the as-is baseline report of #61.
