@@ -71,7 +71,7 @@ Every line is one JSON object ending with `prev`, the sha256 of the previous lin
 | `params`, `param_hash` | The full engine parameters (every default written out, including each `legacy` or `spec` switch) and a hash of the parameters, costs, instrument, venue and timeframes. It ignores the date range and the data, so one parameter set tried over two periods keeps one hash |
 | `instrument`, `venue`, `from`, `to`, `timeframes`, `timeframe_preset` | What was replayed. The preset is `daily`, `hourly`, `weekly`, `monthly` or `custom` (the timeframes themselves are always written out) |
 | `costs` | The resolved broker settings (fill rule, penetration and slippage ticks, same-bar mode, gap fill, fees, funding, starting equity) and the instrument spec, so a default that changes later cannot change what an old record means |
-| `data` | The data manifest's sha256 and the sha256 of each CSV file it lists |
+| `data` | The data manifest's sha256 and the sha256 of each CSV file it lists, and for a run with `fundingHistory` the funding file's sha256 (`funding_sha256`) |
 | `family`, `purpose` | See above |
 | `repeat_of` | The earliest earlier finished trial with the same config hash, commit, hash of the uncommitted difference and data manifest hash, else `null`. The same config on different data is a new trial |
 | `run_id`, `writer`, `seq`, `v`, `stage` | The run folder, the file, the line number, the record version, `started` |
