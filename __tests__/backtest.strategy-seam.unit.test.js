@@ -113,9 +113,9 @@ describe('selecting zones is byte-identical to before the seam', () => {
 });
 
 describe('config', () => {
-    test('strategies are zones and tsmom; anything else is refused', () => {
-        expect(STRATEGIES).toEqual(['zones', 'tsmom']);
-        expect(() => normaliseConfig(zonesConfig({strategy: 'carry'}))).toThrow(/strategy must be one of/);
+    test('strategies are zones, tsmom and carry; anything else is refused', () => {
+        expect(STRATEGIES).toEqual(['zones', 'tsmom', 'carry']);
+        expect(() => normaliseConfig(zonesConfig({strategy: 'basis'}))).toThrow(/strategy must be one of/);
     });
 
     test('tsmom records every parameter, defaults filled in, and refuses the zone-only keys', () => {
