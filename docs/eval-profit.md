@@ -14,7 +14,7 @@ This is the "profit eval" of section 8 of [the strategy alignment plan](plans/st
 - *Capped at the point estimate*: the score is never above the plain mean of the same trades. A percentile interval can in principle sit above the mean on a lopsided sample; the cap removes that.
 - A score is not defined (`null`) when the trades fall in fewer than two weekly blocks, or there are no trades.
 
-The score is what agents climb. It is a lower bound, so more trades, a steadier edge and a smaller spread all raise it, and luck does not.
+The score is what agents climb. It is a lower bound, so more trades, a steadier edge and a smaller spread all raise it, and luck in a single run does not. Luck from picking the best of many runs does, until the selection correction (E04) lands: see the last section.
 
 ## The floors
 
@@ -24,8 +24,8 @@ All six must pass. Every floor is reported with its measured value, its threshol
 |---|---|---|---|
 | `min_trades` | at least 100 | Go/no-go criterion 3 in plan section 6. Reported next to the smallest edge that count can detect (`min_detectable_edge_r`, 80% power, from `metrics.js`). | An edge that is luck. With an R spread of 1.8, the 95% interval around the mean at 100 trades is about plus or minus 0.36 R (1.98 x 1.8 / 10); an edge is reliably (80% power) detected from about 0.51 R. 100 is a floor on the sample, not proof of an edge: the lower bound is the proof. |
 | `min_weekly_blocks` | at least 30 | The same figure `metrics.js` uses (`MIN_BLOCKS`): below it, it calls the weekly percentile interval unreliable and probably too narrow. Added by this task; the plan's list has no such floor. | A hundred trades bunched into a few weeks. They are few independent draws, and the bootstrap would report an interval far narrower than the truth. |
-| `max_drawdown` | at most 20% of equity at 1% risk per trade | Go/no-go criterion 4 (test at 0.5% to 1% risk; the score uses the harsher 1%). At 1% risk, 22 straight losses of 1 R cost 1 - 0.99^22, about 19.9%; 23 cost about 20.6%. An account taken to zero fails whatever the percentage. | A profit that needs a drawdown nobody would sit through. |
-| `year_concentration` | no calendar year over 0.5 of total R | Plan section 8: no year carrying more than half the result. A sample inside one calendar year is all one year and fails; two years pass only if neither beats the other. When total R is not above 0 no share is meaningful, and the floor fails. | One lucky year carrying the result. |
+| `max_drawdown` | at most 20% of equity at 1% risk per trade | Go/no-go criterion 4 (test at 0.5% to 1% risk; the score uses the harsher 1%). 20% is the largest loss of equity the plan accepts before the strategy is judged not worth running; a deeper one is also the point where recovery needs a 25% gain. At 1% risk, 22 straight losses of 1 R cost 1 - 0.99^22, about 19.8%; 23 cost about 20.6%. An account taken to zero fails whatever the percentage. | A profit that needs a drawdown nobody would sit through. |
+| `year_concentration` | no calendar year over 0.5 of total R | Plan section 8: no year carrying more than half the result. Over a three-year span this lets one year carry at most half of the R, so the other two together carry at least half; a result that needs a single year to be positive is a bet on that year's regime. A sample inside one calendar year is all one year and fails; two years pass only if neither beats the other. When total R is not above 0 no share is meaningful, and the floor fails. | One lucky year carrying the result. |
 | `costs_doubled` | score at or above 0 with fees, slippage and funding doubled | Plan section 8. Costs in the simulated broker are assumptions (fees from the instrument record, a 1 to 2 tick stop slippage, funding off unless set), and its known biases are in [backtest-simbroker.md](backtest-simbroker.md). Doubling asks whether the edge survives being wrong about costs by a factor of two. | An edge smaller than the cost and slippage the model can be wrong by. |
 | `random_entry_baseline` | expectancy above the random-entry 95th percentile | Go/no-go criterion 2: the entry rule must beat random entries with the same stops, targets, side mix, trade count and costs, 1,000 seeds. The comparison uses the point estimate, as the baselines report does. | An entry rule that does no better than chance. |
 
@@ -49,10 +49,12 @@ Reading a floor as a threshold with a reason: if you think one is wrong, the cha
 |---|---|
 | `run_hashes` | The manifest's hashes of the config, ledger, order record, decision record and data manifest match the files |
 | `trial_finished`, `trial_ledger_intact` | The run's trial is in the trial ledger and finished, for the same run id, config hash and trade-ledger hash, and the ledger only grows from its committed copy (`HEAD`) |
-| `holdout_untouched` | The run window and every out-of-sample period end before the holdout starts, and the holdout access log verifies |
+| `holdout_untouched` | The run window is a valid pair of dates, it and every out-of-sample period end before the holdout starts, and the holdout access log verifies and extends its committed copy (`HEAD`) |
 | `out_of_sample_declared`, `out_of_sample_inside_run` | At least one period is declared, and each lies inside the run's replay window |
 | `baselines_present`, `baselines_match_run` | `baselines.json` exists and was made from this run (run id, config and ledger hashes) |
 | `costs2x_supplied`, `costs_doubled_config`, `costs2x_*` | A doubled-cost run was given, is the right run, and itself passes the run checks above (named with the `costs2x_` prefix) |
+| `bars_loaded` | The 1-minute bars could be read again, so a trade still open at the end of the run is marked and counted |
+| `trial_family_recorded` | The run names a `family`, so the tries behind its score can be counted |
 | `all_trades_have_r` | No out-of-sample trade lacks an R multiple. A run cannot drop trades it cannot measure |
 | `metrics_match_trade_log` | When `metrics.json` is present, it describes this trade log |
 | `default_thresholds` | The thresholds are the defaults |
@@ -91,7 +93,7 @@ The command prints the summary and each floor, and writes `score.json` into the 
 | 1 | Every input verified, but a floor failed: the edge is not good enough yet |
 | 2 | An input is missing or does not verify, or the folder cannot be read. Fix the input |
 
-`score.json` holds `status` (`eligible`, `ineligible`, `input_error`), `eligible`, `score`, the one-line `summary`, `floors`, `checks`, `reasons`, `warnings`, the sample counts, the bootstrap details, the doubled-cost figures, the hashes of what it was made from (`inputs`) and the number of trials the ledger holds for the family (`trials`). When the run folder cannot be read at all, the file says so and `eligible` is false, so an old verdict never stands.
+`score.json` holds `status` (`eligible`, `ineligible`, `input_error`), `eligible`, `score`, the one-line `summary`, `floors`, `checks`, `reasons`, `warnings`, the sample counts, the bootstrap details, the doubled-cost figures, the hashes of what it was made from (`inputs`) and the number of trials the ledger holds for the family (`trials`). The file is overwritten on every call: when the run folder cannot be read at all, or the command line is wrong but names a run folder, it holds `status: input_error` and `eligible: false`, so an old verdict never stands. Exit code 2 means any earlier `score.json` is not current.
 
 ### Using the score correctly
 
@@ -111,4 +113,6 @@ The command prints the summary and each floor, and writes `score.json` into the 
 - **The simulated broker's known biases.** Stops trigger on trade price, not mark price; there is no queue model, partial fill, margin or liquidation; funding is zero unless the config sets it, which flatters longs when funding is positive; fees are assumptions until the instrument record is checked. The doubled-cost floor is the guard, and it is a blunt one.
 - **Dependence beyond a week.** Weekly blocks assume trades more than a week apart are independent. A strategy with serial dependence over months gets an interval that is too narrow.
 - **Tail concentration.** A few huge winners can carry a result. `metrics.json` reports the share of total R from the best 5% of trades; there is no floor on it.
+- **A hand-edited `baselines.json`.** The scorer binds it to the run by run id, config hash and ledger hash, and records its sha256, but does not recompute the random-entry 95th percentile or the seed count. Regenerating it in CI is the control (the leaderboard task). The same holds for the run folder itself: the hashes prove the files agree with each other, not that the engine produced them.
+- **Only `scoreRunFolder` is the verified path.** The pure `scoreRun` trusts the checks it is given; a leaderboard counts `score.json` from the command only.
 - **A hand-edited `score.json`.** It is an output, not a proof. The leaderboard task regenerates it in CI from the run folders.

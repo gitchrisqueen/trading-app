@@ -22,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const childProcess = require('child_process');
 
 const metrics = require('./metrics');
 const baselinesLib = require('./baselines');
@@ -352,9 +353,6 @@ function scoreRun(input) {
         warnings.push(`The expectancy (${fix(own.expectancy_r)} R) is no larger than the smallest edge this ` +
             `sample can reliably detect (${fix(own.min_detectable_edge_r)} R).`);
     }
-    if (input.warnings) {
-        warnings.push(...input.warnings);
-    }
 
     const sizeText = `${own.n} out-of-sample trade${own.n === 1 ? '' : 's'}` +
         (finite(own.min_detectable_edge_r) ? `, smallest detectable edge ${fix(own.min_detectable_edge_r)} R` : '');
@@ -453,6 +451,22 @@ function overlapsHoldout(from, to, config) {
     return from < end && to > config.holdoutStartMs;
 }
 
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
+/** The committed copy of the holdout access log (HEAD's), the only way to see lines cut off its end. Throws. */
+function readHoldoutReference() {
+    const spec = `HEAD:eval/${holdoutLib.LOG_FILE}`;
+    return childProcess.execFileSync('git', ['show', spec], {cwd: REPO_ROOT, encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']});
+}
+
+/** The replay window of a manifest as epoch ms, or null when it is missing, not a date or not in order. */
+function runWindow(manifest) {
+    const from = Date.parse(manifest.config.from);
+    const to = Date.parse(manifest.config.to);
+    return finite(from) && finite(to) && from < to ? {from_ms: from, to_ms: to} : null;
+}
+
 /** The run, and every out-of-sample period, must lie before the holdout; the holdout access log must verify. */
 function holdoutChecks(manifest, periods, options) {
     let config;
@@ -462,9 +476,10 @@ function holdoutChecks(manifest, periods, options) {
         return [check('holdout_untouched', false, `the holdout boundary cannot be read: ${error.message}`)];
     }
     const problems = [];
-    const from = Date.parse(manifest.config.from);
-    const to = Date.parse(manifest.config.to);
-    if (overlapsHoldout(from, to, config)) {
+    const window = runWindow(manifest);
+    if (window === null) {
+        problems.push('the run window is not a valid pair of dates in order, so it cannot be held against the holdout');
+    } else if (overlapsHoldout(window.from_ms, window.to_ms, config)) {
         problems.push(`the replay window ${manifest.config.from} to ${manifest.config.to} reaches into the holdout ` +
             `(from ${config.holdoutStart})`);
     }
@@ -474,7 +489,17 @@ function holdoutChecks(manifest, periods, options) {
                 'holdout');
         }
     }
-    const log = holdoutLib.checkLog({evalDir: options.evalDir});
+    let reference = options.holdoutReference;
+    if (reference === undefined && options.evalDir !== undefined) {
+        reference = null;
+    } else if (reference === undefined) {
+        try {
+            reference = readHoldoutReference();
+        } catch (error) {
+            problems.push(`the committed copy of the holdout access log cannot be read (${error.message})`);
+        }
+    }
+    const log = holdoutLib.checkLog({evalDir: options.evalDir, expectedPrefix: reference});
     if (!log.ok) {
         problems.push(`the holdout access log does not verify (${log.error})`);
     }
@@ -483,9 +508,11 @@ function holdoutChecks(manifest, periods, options) {
 
 /** Periods must lie inside the replay window the run covers: a period outside it describes data the run never saw. */
 function periodWindowCheck(manifest, periods) {
-    const from = Date.parse(manifest.config.from);
-    const to = Date.parse(manifest.config.to);
-    const outside = periods.filter(p => p.from_ms < from || p.to_ms > to);
+    const window = runWindow(manifest);
+    if (window === null) {
+        return check('out_of_sample_inside_run', false, 'the run window is not a valid pair of dates in order');
+    }
+    const outside = periods.filter(p => p.from_ms < window.from_ms || p.to_ms > window.to_ms);
     return check('out_of_sample_inside_run', outside.length === 0, outside.length === 0 ? null :
         `${outside.length} out-of-sample period(s) reach outside the run's replay window ${manifest.config.from} ` +
         `to ${manifest.config.to}`);
@@ -539,12 +566,13 @@ function trialChecks(manifest, options) {
 }
 
 /** Trades of a run, built as baselines.js builds them (same bars, same mark-to-market), without writing anything. */
-function loadTrades(raw, options, warnings) {
+function loadTrades(raw, options) {
     const config = raw.manifest.config;
     const spec = resolveSpec(config);
     const window = {from_ms: Date.parse(config.from), to_ms: Date.parse(config.to)};
     let bars = null;
     let mark = null;
+    let problem = null;
     try {
         const load = options.loadHistory || HistoricalDataConnector.loadHistory;
         bars = load({manifestPath: config.data.manifest, from: window.from_ms, to: window.to_ms,
@@ -555,18 +583,22 @@ function loadTrades(raw, options, warnings) {
                 takerFeeRate: takerFeeRate(config, spec)};
         } else {
             bars = null;
+            problem = 'the replay window holds no 1-minute bars';
         }
     } catch (error) {
         bars = null;
-        warnings.push(`The 1-minute bars could not be read (${error.message}): a trade open at the end of the run ` +
-            'has no exit and is not scored.');
+        problem = `the 1-minute bars could not be read (${error.message})`;
     }
-    return buildTradeLog({ledger: raw.ledger, requests: raw.requests, decisions: raw.decisions, spec, bars,
+    const trades = buildTradeLog({ledger: raw.ledger, requests: raw.requests, decisions: raw.decisions, spec, bars,
         markToMarket: mark}).trades;
+    // Without the bars a trade still open at the end has no exit and drops out of every figure: that is a failed
+    // input, never a warning
+    return {trades, check: check('bars_loaded', problem === null, problem === null ? null : `${problem}: a trade ` +
+        'open at the end of the run could not be marked, so the trade list may be incomplete')};
 }
 
 /** Every check on one run folder, and its trade log. `prefix` names the checks of the second run. */
-function inspectRun(runDir, periods, options, prefix, warnings) {
+function inspectRun(runDir, periods, options, prefix) {
     const raw = readRaw(runDir);
     const checks = [];
     const label = (name) => `${prefix}${name}`;
@@ -584,7 +616,9 @@ function inspectRun(runDir, periods, options, prefix, warnings) {
     }
     const win = periodWindowCheck(raw.manifest, periods);
     checks.push(check(label(win.name), win.ok, win.detail));
-    return {raw, checks, trades: loadTrades(raw, options, warnings)};
+    const loaded = loadTrades(raw, options);
+    checks.push(check(label(loaded.check.name), loaded.check.ok, loaded.check.detail));
+    return {raw, checks, trades: loaded.trades};
 }
 
 const closeTo = (a, b) => finite(a) && finite(b) && Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a), Math.abs(b));
@@ -663,8 +697,7 @@ function readBaselines(runDir, manifest) {
  */
 function scoreRunFolder(runDir, options = {}) {
     const periods = checkPeriods(options.outOfSample || []);
-    const warnings = [];
-    const base = inspectRun(runDir, periods, options, '', warnings);
+    const base = inspectRun(runDir, periods, options, '');
     const checks = base.checks.slice();
     const manifest = base.raw.manifest;
     const found = readBaselines(runDir, manifest);
@@ -683,7 +716,7 @@ function scoreRunFolder(runDir, options = {}) {
     let costs2x;
     let second = null;
     if (options.costs2xDir) {
-        second = inspectRun(options.costs2xDir, periods, options, 'costs2x_', warnings);
+        second = inspectRun(options.costs2xDir, periods, options, 'costs2x_');
         checks.push(...second.checks);
         const multiplier = resolveConfig(options.config).costMultiplier;
         checks.push(costsDoubledCheck(manifest.config, second.raw.manifest.config, multiplier));
@@ -692,18 +725,27 @@ function scoreRunFolder(runDir, options = {}) {
         checks.push(check('costs2x_supplied', false, 'no doubled-cost run was given (--costs2x <run folder>)'));
     }
 
-    const result = scoreRun({trades: base.trades, outOfSample: periods, metrics: metricsDoc,
-        baselines: found.baselines, costs2x: costs2x, verification: {checks: checks}, config: options.config,
-        warnings: warnings});
+    const recorded = !!(manifest.trial && manifest.trial.family);
+    checks.push(check('trial_family_recorded', recorded, recorded ? null : 'the run names no family, so the ' +
+        'tries behind its score cannot be counted'));
 
-    // What the verdict was made from, so a later check can recompute it
+    const result = scoreRun({trades: base.trades, outOfSample: periods, metrics: metricsDoc,
+        baselines: found.baselines, costs2x: costs2x, verification: {checks: checks}, config: options.config});
+
+    // The tries behind the score. The score is not adjusted for them (the deflated Sharpe ratio task), so every
+    // verdict says how many there were
     let selection = null;
     const view = trialsLib.loadLedgers(options.trialsDir);
     const family = manifest.trial && manifest.trial.family;
     if (view.ok && family) {
         const counts = trialsLib.countTrials(trialsLib.buildTrials(view));
-        selection = {family: family, family_trials: counts.families[family] || null, all_trials: counts.overall,
+        const mine = counts.families[family];
+        selection = {family: family, family_trials: mine || null, all_trials: counts.overall,
             note: 'The score is not adjusted for these tries: that is the deflated Sharpe ratio task.'};
+        const notice = `Not adjusted for selection: family ${family} has ${mine ? mine.started : 0} trial(s) in ` +
+            `the ledger, ${counts.overall.started} in all.`;
+        result.warnings.push(notice);
+        result.summary += ` ${notice}`;
     }
     result.inputs = {
         run_id: manifest.run_id, config_sha256: manifest.config_sha256, ledger_sha256: manifest.ledger_sha256,

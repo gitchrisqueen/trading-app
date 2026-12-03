@@ -14,6 +14,9 @@
  */
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+
 const score = require('../../src/backtest/score');
 
 function usage() {
@@ -41,7 +44,17 @@ function parseArgs(argv) {
 
 /** `overrides` (tests only) replaces the ledger, holdout and bar sources; the command has no flag for them. */
 function main(argv, log = console.log, overrides = {}) {
-    const args = parseArgs(argv);
+    let args;
+    try {
+        args = parseArgs(argv);
+    } catch (error) {
+        // A bad argument must not leave an earlier verdict standing in a run folder named on the same line
+        const named = argv.find(a => !a.startsWith('-') && fs.existsSync(path.join(a, 'manifest.json')));
+        if (named !== undefined) {
+            score.writeScore(named, score.failureResult(error.message));
+        }
+        throw error;
+    }
     if (args.help) {
         log(usage());
         return 0;

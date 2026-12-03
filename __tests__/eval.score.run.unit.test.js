@@ -96,7 +96,8 @@ describe('scoring run folders', () => {
         expect(failedChecks(result)).toEqual([]);
         for (const name of ['run_hashes', 'trial_ledger_intact', 'trial_finished', 'holdout_untouched',
             'out_of_sample_inside_run', 'baselines_present', 'baselines_match_run', 'costs2x_run_hashes',
-            'costs2x_trial_finished', 'costs2x_holdout_untouched', 'costs_doubled_config']) {
+            'costs2x_trial_finished', 'costs2x_holdout_untouched', 'costs_doubled_config', 'bars_loaded',
+            'trial_family_recorded', 'costs2x_bars_loaded']) {
             expect(checkOf(result, name)).toMatchObject({ok: true});
         }
         expect(result.sample).toMatchObject({trades_in_log: 1, out_of_sample: 1, in_sample: 0});
@@ -256,6 +257,23 @@ describe('scoring run folders', () => {
             read.mockRestore();
         }, 120000);
 
+        test('with no override the committed holdout log is read from git; failing that, the check fails', async () => {
+            const base = await makeRun();
+            const git = jest.spyOn(require('child_process'), 'execFileSync');
+            git.mockImplementationOnce(() => '');
+            const live = S.scoreRunFolder(base, {outOfSample: periods, trialsDir: trialsDir, reference: null});
+            expect(git).toHaveBeenCalledWith('git', ['show', 'HEAD:eval/holdout-access.jsonl'],
+                expect.objectContaining({encoding: 'utf8'}));
+            expect(checkOf(live, 'holdout_untouched').ok).toBe(true);
+            git.mockImplementationOnce(() => {
+                throw new Error('no git here');
+            });
+            const broken = S.scoreRunFolder(base, {outOfSample: periods, trialsDir: trialsDir, reference: null});
+            expect(checkOf(broken, 'holdout_untouched').detail)
+                .toBe('the committed copy of the holdout access log cannot be read (no git here)');
+            git.mockRestore();
+        }, 120000);
+
         test('a holdout boundary inside the run, an unreadable boundary and a broken access log', async () => {
             const base = await makeRun();
             const eval1 = fs.mkdtempSync(path.join(dir, 'holdout-'));
@@ -280,6 +298,21 @@ describe('scoring run folders', () => {
                 holdoutEnd: null, frozenAt: '2026-12-02'});
             fs.writeFileSync(path.join(eval2, 'holdout-access.jsonl'), '');
             expect(checkOf(S.scoreRunFolder(base, options({evalDir: eval2})), 'holdout_untouched').ok).toBe(true);
+            // a log with lines cut off its end no longer extends the committed copy
+            const entry = (n, prev) => JSON.stringify({seq: n, time: '2026-01-01T00:00:00.000Z', approvalId: `a${n}`,
+                purpose: 'gonogo', from: null, to: null, holdoutStart: '2030-01-01T00:00:00.000Z',
+                commit: 'a'.repeat(40), readCount: n, repeat: n > 1, prev: prev});
+            const GENESIS = '0'.repeat(64);
+            const first = entry(1, GENESIS);
+            const second = entry(2, crypto.createHash('sha256').update(first).digest('hex'));
+            fs.writeFileSync(path.join(eval2, 'holdout-access.jsonl'), `${first}\n`);
+            writeJson(path.join(eval2, 'holdout.json'), {holdoutStart: '2030-01-01', holdoutEnd: null,
+                frozenAt: '2026-12-02'});
+            const cut = S.scoreRunFolder(base, options({evalDir: eval2, holdoutReference: `${first}\n${second}\n`}));
+            expect(checkOf(cut, 'holdout_untouched').detail)
+                .toBe('the holdout access log does not verify (log has fewer lines than the reference copy)');
+            const kept = S.scoreRunFolder(base, options({evalDir: eval2, holdoutReference: `${first}\n`}));
+            expect(checkOf(kept, 'holdout_untouched').ok).toBe(true);
             // a closed holdout window before the run does not overlap it either
             writeJson(path.join(eval2, 'holdout.json'), {holdoutStart: '2010-01-01', holdoutEnd: '2011-01-01',
                 frozenAt: '2026-12-02'});
@@ -328,18 +361,60 @@ describe('scoring run folders', () => {
             expect(checkOf(S.scoreRunFolder(base, options()), 'metrics_readable').ok).toBe(false);
         }, 120000);
 
-        test('a missing bar file is a warning, and the trades still come from the ledger', async () => {
+        test('bars that cannot be read, or are empty, fail the run: an open trade could be hidden', async () => {
             const base = await makeRun();
-            const result = S.scoreRunFolder(base, options({loadHistory: () => {
+            const gone = S.scoreRunFolder(base, options({loadHistory: () => {
                 throw new Error('bars gone');
             }}));
-            expect(result.warnings).toContain('The 1-minute bars could not be read (bars gone): a trade open at the ' +
-                'end of the run has no exit and is not scored.');
-            expect(result.sample.trades_in_log).toBe(1);
+            expect(checkOf(gone, 'bars_loaded')).toMatchObject({ok: false});
+            expect(checkOf(gone, 'bars_loaded').detail).toMatch(/^the 1-minute bars could not be read \(bars gone\): /);
+            expect(gone.eligible).toBe(false);
+            expect(gone.status).toBe('input_error');
+            expect(gone.sample.trades_in_log).toBe(1);
             const empty = S.scoreRunFolder(base, options({loadHistory: () => ({length: 0})}));
-            expect(empty.warnings).toEqual([]);
-            expect(empty.sample.trades_in_log).toBe(1);
+            expect(checkOf(empty, 'bars_loaded').detail).toMatch(/^the replay window holds no 1-minute bars: /);
+            expect(checkOf(S.scoreRunFolder(base, options()), 'bars_loaded').ok).toBe(true);
         }, 120000);
+
+        test('a run window that is not a valid pair of dates fails the holdout and window checks', async () => {
+            const base = await makeRun();
+            for (const [key, value] of [['from', 'not a date'], ['to', undefined]]) {
+                const copy = path.join(dir, `bad-window-${key}`);
+                fs.cpSync(base, copy, {recursive: true});
+                edit(copy, 'manifest.json', (m) => Object.assign(m, {config: Object.assign({}, m.config,
+                    {[key]: value})}));
+                const result = S.scoreRunFolder(copy, options());
+                expect(checkOf(result, 'holdout_untouched').ok).toBe(false);
+                expect(checkOf(result, 'holdout_untouched').detail).toMatch(/not a valid pair of dates in order/);
+                expect(checkOf(result, 'out_of_sample_inside_run').ok).toBe(false);
+                expect(result.eligible).toBe(false);
+            }
+            const copy = path.join(dir, 'reversed-window');
+            fs.cpSync(base, copy, {recursive: true});
+            edit(copy, 'manifest.json', (m) => Object.assign(m, {config: Object.assign({}, m.config,
+                {from: m.config.to, to: m.config.from})}));
+            expect(checkOf(S.scoreRunFolder(copy, options()), 'out_of_sample_inside_run').ok).toBe(false);
+        }, 120000);
+
+        test('a run that names no family is an input error', async () => {
+            const base = await makeRun();
+            edit(base, 'manifest.json', (m) => Object.assign(m, {trial: Object.assign({}, m.trial,
+                {family: undefined})}));
+            const result = S.scoreRunFolder(base, options());
+            expect(checkOf(result, 'trial_family_recorded')).toMatchObject({ok: false});
+            expect(result.trials).toBeNull();
+            expect(result.status).toBe('input_error');
+        }, 120000);
+
+        test('every verdict says the score is not adjusted for the tries behind it, with their number', async () => {
+            const base = await makeRun();
+            const result = S.scoreRunFolder(base, options());
+            const notice = new RegExp('^Not adjusted for selection: family score-test has \\d+ trial\\(s\\) in ' +
+                'the ledger, \\d+ in all\\.$');
+            expect(result.warnings.some(w => notice.test(w))).toBe(true);
+            expect(result.summary).toMatch(/Not adjusted for selection: family score-test has \d+ trial/);
+        }, 120000);
+
     });
 
     describe('what makes a doubled-cost run the wrong run', () => {
@@ -398,6 +473,19 @@ describe('scoring run folders', () => {
                 .toThrow(/Cannot read the run folder/);
             expect(readJson(path.join(base, 'score.json'))).toMatchObject({eligible: false, score: null,
                 status: 'input_error', error: expect.stringMatching(/^Cannot read the run folder/)});
+        }, 120000);
+
+        test('a bad argument beside a run folder overwrites its old verdict', async () => {
+            const base = await makeRun();
+            writeJson(path.join(base, 'score.json'), {eligible: true, status: 'eligible', stale: true});
+            const badDate = [base, '--oos', '2022-13-01..2023-01-01'];
+            expect(() => command.main(badDate, () => {})).toThrow(/must be a UTC date/);
+            expect(readJson(path.join(base, 'score.json'))).toMatchObject({eligible: false, status: 'input_error'});
+            writeJson(path.join(base, 'score.json'), {eligible: true, stale: true});
+            expect(() => command.main([base, '--bogus'], () => {})).toThrow(/Unknown argument/);
+            expect(readJson(path.join(base, 'score.json')).eligible).toBe(false);
+            // no run folder named: nothing is written anywhere
+            expect(() => command.main(['--bogus'], () => {})).toThrow(/Unknown argument/);
         }, 120000);
 
         test('an unfinished run, and a folder that does not exist', () => {
