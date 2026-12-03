@@ -89,6 +89,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // zonebreak (V03, issue #98): measured 100 / 100 / 100 / 100
+        "**/src/engine/zonebreak.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // freshness: measured 100 / 91.93 / 100 / 100 (T20; the uncovered branches are default-argument values)
         "**/src/engine/freshness.js": {
             "statements": 99,
