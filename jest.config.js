@@ -110,10 +110,10 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // oddsenhancers: measured 100 / 87.5 / 100 / 100
+        // oddsenhancers: measured 100 / 100 / 100 / 100 (T21)
         "**/src/engine/oddsenhancers.js": {
             "statements": 99,
-            "branches": 87,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
@@ -166,12 +166,12 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // strategyengine: measured 94.89 / 83.33 / 100 / 94.79
+        // strategyengine: measured 97.89 / 90.99 / 100 / 97.82 (T21, merged with T23)
         "**/src/engine/strategyengine.js": {
-            "statements": 94,
-            "branches": 82,
+            "statements": 97,
+            "branches": 90,
             "functions": 99,
-            "lines": 94
+            "lines": 97
         },
         // trademanager: measured 92.06 / 89.79 / 85.29 / 92.27 (issue #121 added the repeat and fill-path tests)
         // risklimits, livegate (T24, issue #69): measured 100 / 98.08 / 100 / 100 and 100 / 100 / 100 / 100

@@ -94,9 +94,13 @@ fixtures.push(
     },
     {
         rule: 'score.seiden.confirmation_at_8', name: 'seiden mode: 8 is a confirmation entry', kind: 'queue',
-        bars: BARS, price: PRICE, curve: 'low', trend: 'up', zone: 'demand', params: {score_mode: 'seiden'},
+        // A confirmation entry needs a confirming candle (spec section 10, item 22), so this fixture adds one to the
+        // scenario: a bar that dips into the demand zone (low 90, inside 88 to 92) and closes at 93, back above the
+        // proximal line 92. The supply is at 120, far enough that the room to it passes the 3R filter
+        bars: {LTF: supplyDemand(120).concat([[96, 96.5, 90, 93]])}, price: 93, curve: 'low', trend: 'up',
+        zone: 'demand', params: {score_mode: 'seiden'},
         enhancers: {freshness: 3, strength: 1, time: 1, profitZone: 3},
-        // 3 + 1 + 1 + 3 = 8: confirmation entry
+        // 3 + 1 + 1 + 3 = 8: confirmation entry, a market buy on the confirming close
         expected: {action: 'Buy', entry: 'confirmation'}
     },
     {

@@ -20,10 +20,16 @@
  * T23 change only. Under `exitRules: 'legacy'` and `freshnessRules: 'legacy'` the replay still gives the 5bfeecc
  * ledger and order calls exactly (PRE_T23, the last test).
  *
- * T24 (risk limits, #69) added limits that trip in this replay at their defaults (the daily loss limit on day 4,
- * then the loss-streak pause), which is meant: they stop entries. These pins are about the trading rules, so they
- * run with the limits widened to the edge of their allowed ranges (WIDE_LIMITS), where nothing trips, and must still
- * give the values above exactly. `__tests__/engine.risklimits.unit.test.js` proves the limits in replays of their own.
+ * T21 (odds enhancers, #66) changed the default again. Both sets above stay pinned, now under
+ * `scoringRules: 'legacy'` (the scoring and the minimum score before T21): that they still match is the proof
+ * that the legacy scoring is exactly the old one. The values under the new default, `scoringRules: 'spec'` with
+ * `freshnessRules: 'spec'`, were computed on the T21 branch and are pinned third.
+ *
+ * T24 (risk limits, #69) added limits that, at their defaults, trip in this replay under the pre-T21 scoring (the
+ * daily loss limit on day 4, then the loss-streak pause), which is meant: they stop entries. These pins are about the
+ * trading rules, so every run here uses the limits widened to the edge of their allowed ranges (WIDE_LIMITS), where
+ * nothing trips, and must still give the values above exactly. `__tests__/engine.risklimits.unit.test.js` proves
+ * the limits in replays of their own.
  *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
@@ -36,7 +42,8 @@ const {syntheticReplay} = require('./fixtures/replay-synthetic');
 // Risk limits (T24) at the widest values they accept, so none trips and the pins below measure the rules alone
 const WIDE_LIMITS = Object.freeze({maxDailyLossPct: 0.2, maxDrawdownPct: 0.5, lossStreakLimit: 100});
 
-// Computed on master 6beeac9 with the T23 change (2026-12-03). Run under freshnessRules 'legacy'.
+// Computed on master 6beeac9 with the T23 change (2026-12-03). Run under freshnessRules 'legacy' and scoringRules
+// 'legacy' (the scoring before T21).
 const LEGACY = Object.freeze({
     barsReplayed: 5760,
     ledgerEntries: 43,
@@ -46,16 +53,16 @@ const LEGACY = Object.freeze({
     methods: {placeOrder: 33, cancelByLabel: 30, editStopOrder: 1},
     fills: {entry: 11, target: 2, stop: 8},
 });
-// Before T23, computed on unmodified master 5bfeecc: what `exitRules: 'legacy'` with `freshnessRules: 'legacy'`
-// must still give
+// Before T23, computed on unmodified master 5bfeecc: what `exitRules: 'legacy'` with `freshnessRules: 'legacy'` and
+// `scoringRules: 'legacy'` (T21) must still give
 const PRE_T23 = Object.freeze({
     ledgerEntries: 27,
     ledgerHash: 'f688c6ee257b745663c26126f373eff07b38e24a42e683a6cbef9dd54aa98c0f',
     requestsHash: '0080ebc78461b40bb25c9e1e70effeea33b71139736374a2f9d80c88a86585fd',
 });
 
-// Computed on master 6beeac9 with the T23 change (2026-12-03). Run under the default freshnessRules 'spec': fewer
-// brackets, because a zone a wick has touched is no longer fresh.
+// Computed on master 6beeac9 with the T23 change (2026-12-03). Run under freshnessRules 'spec' and scoringRules
+// 'legacy': fewer brackets, because a zone a wick has touched is no longer fresh.
 const SPEC = Object.freeze({
     barsReplayed: 5760,
     ledgerEntries: 31,
@@ -66,6 +73,18 @@ const SPEC = Object.freeze({
     fills: {entry: 8, target: 2, stop: 5},
 });
 
+// Computed on the T21 branch merged with T23 (2026-12-03). Run under the defaults, freshnessRules 'spec' and
+// scoringRules 'spec': the minimum score is 8 and the entry zone is the one scored.
+const SPEC_SCORING = Object.freeze({
+    barsReplayed: 5760,
+    ledgerEntries: 31,
+    ledgerHash: '275d3025604e6ffadcd3a2580750a0015a0a8afded19a49f43b52cc6ea1ffdd6',
+    requests: 47,
+    requestsHash: 'fb50b7f3dc356d620c4325d4dbf84ef9233c486f0b5fd28a0891cd32b0dbe555',
+    methods: {placeOrder: 24, cancelByLabel: 21, editStopOrder: 2},
+    fills: {entry: 8, stop: 4, target: 3},
+});
+
 function count(items, key) {
     const out = {};
     for (const item of items) {
@@ -74,7 +93,11 @@ function count(items, key) {
     return out;
 }
 
-describe.each([['legacy', LEGACY], ['spec', SPEC]])('replay equivalence, freshnessRules %s', (rules, EXPECTED) => {
+describe.each([
+    ['freshnessRules legacy, scoringRules legacy', {freshnessRules: 'legacy', scoringRules: 'legacy'}, LEGACY],
+    ['freshnessRules spec, scoringRules legacy', {freshnessRules: 'spec', scoringRules: 'legacy'}, SPEC],
+    ['freshnessRules spec, scoringRules spec', {freshnessRules: 'spec', scoringRules: 'spec'}, SPEC_SCORING],
+])('replay equivalence, %s', (label, rules, EXPECTED) => {
     let result;
 
     beforeAll(async () => {
@@ -86,7 +109,7 @@ describe.each([['legacy', LEGACY], ['spec', SPEC]])('replay equivalence, freshne
         const spies = ['log', 'error', 'warn'].map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
         try {
             result = await runBacktest({connector: connector, timeframes: s.timeframes,
-                params: Object.assign({freshnessRules: rules}, WIDE_LIMITS)});
+                params: Object.assign({}, rules, WIDE_LIMITS)});
         } finally {
             spies.forEach((spy) => spy.mockRestore());
         }
@@ -122,7 +145,8 @@ describe('replay equivalence, the rules before T23', () => {
         let legacy;
         try {
             legacy = await runBacktest({connector: connector, timeframes: s.timeframes,
-                params: Object.assign({exitRules: 'legacy', freshnessRules: 'legacy'}, WIDE_LIMITS)});
+                params: Object.assign({exitRules: 'legacy', freshnessRules: 'legacy', scoringRules: 'legacy'},
+                    WIDE_LIMITS)});
         } finally {
             spies.forEach((spy) => spy.mockRestore());
         }

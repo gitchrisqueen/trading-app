@@ -1172,7 +1172,8 @@ async function replay(params) {
 
 describe('backtest replays', () => {
     test('the daily loss limit trips and no entry is placed for the rest of that trading day', async () => {
-        const {result, alerts, entryOrders, entryFills} = await replay({lossStreakLimit: 100});
+        // A 1% daily limit, so it trips in this replay under the default rules (T21 scoring trades less)
+        const {result, alerts, entryOrders, entryFills} = await replay({maxDailyLossPct: 0.01, lossStreakLimit: 100});
         const trip = alerts.find((a) => a.limit === 'daily-loss');
         expect(trip).toBeDefined();
         const dayEnd = rl.tradingDayStart(trip.time, 8) + DAY;
