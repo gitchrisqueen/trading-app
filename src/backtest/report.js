@@ -19,6 +19,7 @@ const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
 const {buildTradeLog, toCsv} = require('./tradelog');
 const {computeMetrics} = require('./metrics');
+const {computeRiskMetrics} = require('./riskmetrics');
 
 const MINUTE_MS = 60000;
 // SimBroker's taker rate for a legacy BTC-PERPETUAL config (src/backtest/simbroker.js DEFAULT_TAKER_FEE)
@@ -129,13 +130,54 @@ function metricRows(m) {
     ];
 }
 
+/** Rows of the risk-based table (docs/backtest-metrics.md, "Risk-based metrics"). */
+function riskRows(r) {
+    if (r.value === null) {
+        return [`| (not computed) | n/a | 0 | ${r.reason} |`];
+    }
+    const s = r.sharpe;
+    const ccy = r.currency;
+    const undefOr = (m, text) => (m.value === null ? `n/a (${m.reason})` : text);
+    return [
+        row('Daily returns', r.sample.daily_returns, r.sample.daily_returns, `${fmt(r.sample.days, 2)} days, ` +
+            `equity ${fmt(r.sample.start_equity, 6)} to ${fmt(r.sample.end_equity, 6)} ${ccy}`),
+        row('Total return', pct(r.total_return.value, 2), r.total_return.n, `in ${ccy}`),
+        row('Annualised return', undefOr(r.annualised_return, pct(r.annualised_return.value, 2)),
+            r.annualised_return.n, `compounded, ${YEAR_DAYS_TEXT}`),
+        row('Annualised volatility', undefOr(r.annualised_volatility, pct(r.annualised_volatility.value, 2)),
+            r.annualised_volatility.n, 'daily returns x sqrt(365)'),
+        row('Sharpe ratio', undefOr(s, `${fmt(s.value, 2)} (standard error ${fmt(s.standard_error, 2)})`), s.n,
+            'risk-free rate 0; standard error allows for skew and kurtosis, not autocorrelation'),
+        row('Max drawdown', pct(r.max_drawdown.value, 2), r.max_drawdown.n, 'daily points'),
+        row('Annualised return / max drawdown', undefOr(r.return_over_max_drawdown,
+            fmt(r.return_over_max_drawdown.value, 2)), r.return_over_max_drawdown.n),
+        row('Turnover (per year, multiple of mean equity)', undefOr(r.turnover, fmt(r.turnover.value, 2)),
+            r.turnover.n, 'n = fills'),
+        row('Fees', `${fmt(r.fees.value, 6)} ${ccy} (${pct(r.fees.share_of_start_equity, 2)} of start)`, r.fees.n,
+            'a cost; n = fills'),
+        row('Funding (received)', `${fmt(r.funding.value, 6)} ${ccy} ` +
+            `(${pct(r.funding.share_of_start_equity, 2)} of start)`, r.funding.n,
+            'negative is paid; n = funding rows'),
+        row('Exposure', pct(r.exposure.value), r.exposure.n, 'share of the window with a position; n = fills'),
+        row('Average gross leverage', undefOr(r.average_gross_leverage, fmt(r.average_gross_leverage.value, 3)),
+            r.average_gross_leverage.n, 'position notional / equity at the daily points'),
+    ];
+}
+
+const YEAR_DAYS_TEXT = '365 days a year';
+
+function riskYearRows(r) {
+    return r.by_year.map(y => `| ${y.year} | ${y.n} | ${pct(y.return, 2)} | ${pct(y.annualised_volatility, 2)} | ` +
+        `${fmt(y.sharpe, 2)} | ${y.n < 30 ? 'small sample' : ''} |`);
+}
+
 function yearRows(m) {
     return m.by_year.map(y => `| ${y.year} | ${y.n} | ${fmt(y.total_r, 2)} | ${fmt(y.mean_r)} | ` +
         `${pct(y.win_rate)} | ${y.small_sample ? 'small sample' : ''} |`);
 }
 
 /** The markdown report. */
-function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies}) {
+function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies, risk}) {
     const c = manifest.config;
     const lines = [];
     const reasons = {};
@@ -155,7 +197,9 @@ function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies})
         `| Replay range | ${c.from} to ${c.to} (end excluded) |`,
         `| Data loaded from | ${manifest.data.loaded_from} |`,
         `| Data manifest sha256 | ${manifest.data.manifest_sha256} |`,
-        `| Timeframes (HTF / ITF / LTF) | ${c.timeframes.HTF} / ${c.timeframes.ITF} / ${c.timeframes.LTF} |`,
+        c.timeframes ?
+            `| Timeframes (HTF / ITF / LTF) | ${c.timeframes.HTF} / ${c.timeframes.ITF} / ${c.timeframes.LTF} |` :
+            `| Strategy | ${c.strategy}: one decision per daily close (docs/benchmark-tsmom.md) |`,
         `| Bars replayed | ${manifest.summary.bars_replayed} |`,
         `| Cost settings | ${JSON.stringify(c.broker)} (unlisted keys use the SimBroker defaults, ` +
         `docs/backtest-simbroker.md) |`,
@@ -184,6 +228,16 @@ function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies})
     lines.push('## Metrics', '', '| Figure | Value | n | Note |', '|---|---|---|---|', ...metricRows(metrics), '');
     lines.push('## Results by calendar year (year of exit)', '',
         '| Year | n | Total R | Mean R | Win rate | |', '|---|---|---|---|---|---|', ...yearRows(metrics), '');
+    if (risk) {
+        lines.push('## Risk-based metrics (no stop needed)', '',
+            'Daily equity returns in the settlement currency at the venue\'s daily close, for any strategy, with or ' +
+            'without an R multiple (docs/backtest-metrics.md, "Risk-based metrics").', '',
+            '| Figure | Value | n | Note |', '|---|---|---|---|', ...riskRows(risk), '');
+        if (risk.value !== null) {
+            lines.push('| Year | Daily returns (n) | Return | Annualised volatility | Sharpe | |',
+                '|---|---|---|---|---|---|', ...riskYearRows(risk), '');
+        }
+    }
     if (unfilled.length) {
         lines.push('## Entries that never filled', '', '| Placed | Order | Reason |', '|---|---|---|');
         unfilled.slice(0, 20).forEach(u => lines.push(`| ${u.placed_time} | ${u.order_type} ${u.price} | ` +
@@ -270,6 +324,19 @@ function generateReport(runDir, options = {}) {
     const metrics = computeMetrics(log.trades, {seed: options.seed, bootstrapReps: options.bootstrapReps, window,
         unfilledBrackets: log.unfilled.length, fundingModelled: funding});
 
+    let risk;
+    if (bars) {
+        const venue = HistoricalDataConnector.VENUES[config.venue];
+        const offsetMs = ((venue.barOffsetsMinutes && venue.barOffsetsMinutes[1440]) || 0) * MINUTE_MS;
+        risk = Object.assign({currency: spec.settlementCurrency},
+            computeRiskMetrics({ledger, bars, spec, window, dayOffsetMs: offsetMs}));
+    } else {
+        risk = {value: null, reason: 'the 1-minute bars are not available to mark the position each day'};
+    }
+    if (config.strategy === 'tsmom') {
+        caveats.push('This run is the tsmom benchmark (docs/benchmark-tsmom.md). It places no stop, so it has no R ' +
+            'multiple: every trade is excluded from the R metrics. Compare it on the risk-based metrics.');
+    }
     if (funding === false) {
         caveats.push('Funding was not modelled: funding is 0 in every trade. Deribit funding is usually positive, ' +
             'so this flatters long positions (docs/backtest-simbroker.md).');
@@ -301,11 +368,11 @@ function generateReport(runDir, options = {}) {
         'A backtest of the current engine also measures its known defects (docs/testing.md).');
 
     const markdown = renderReport({manifest, metrics, trades: log.trades, unfilled: log.unfilled, caveats,
-        anomalies: log.anomalies});
+        anomalies: log.anomalies, risk});
     fs.writeFileSync(path.join(runDir, 'tradelog.csv'), toCsv(log.trades));
     fs.writeFileSync(path.join(runDir, 'metrics.json'), JSON.stringify(Object.assign({}, metrics, {
         run_id: manifest.run_id, config_sha256: manifest.config_sha256, ledger_sha256: manifest.ledger_sha256,
-        unfilled_brackets: log.unfilled, anomalies: log.anomalies, caveats: caveats,
+        unfilled_brackets: log.unfilled, anomalies: log.anomalies, caveats: caveats, risk_based: risk,
     }), null, 2) + '\n');
     fs.writeFileSync(path.join(runDir, 'report.md'), markdown + '\n');
 
@@ -316,7 +383,11 @@ function generateReport(runDir, options = {}) {
         `(n = ${e.n}; 95% bootstrap ${e.bootstrap_ci95 ? `${fmt(e.bootstrap_ci95[0])} to ${fmt(e.bootstrap_ci95[1])}` :
             'n/a'}), win rate ${pct(metrics.win_rate.value)}, max drawdown ${fmt(metrics.max_drawdown_r.value, 2)} R` +
         `${metrics.warnings.length ? `\n[report] ${metrics.warnings.length} warning(s): see report.md` : ''}`;
-    return {trades: log.trades, unfilled: log.unfilled, metrics, markdown, summary};
+    const riskSummary = risk.value === null ? '' :
+        `\n[report] risk-based: ${risk.sample.daily_returns} daily returns, ` +
+        `annualised return ${pct(risk.annualised_return.value, 2)}, Sharpe ${fmt(risk.sharpe.value, 2)}, ` +
+        `max drawdown ${pct(risk.max_drawdown.value, 2)}`;
+    return {trades: log.trades, unfilled: log.unfilled, metrics, risk, markdown, summary: summary + riskSummary};
 }
 
 module.exports = {generateReport, resolveSpec, takerFeeRate, renderReport};
