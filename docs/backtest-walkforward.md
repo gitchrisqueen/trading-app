@@ -207,6 +207,65 @@ testing, and the gap. Read it this way:
 - `folds.json` has every candidate's training figures. If the selected candidate beat the others by little, the choice
   was close to arbitrary and its test result is close to a draw from the candidates.
 
+## The doubled-cost run
+
+The profit score's doubled-cost floor needs the same walk-forward at doubled costs (`docs/eval-profit.md`). For a
+walk-forward that is not a second walk-forward: selection must not be redone at doubled costs, because a candidate
+chosen at the harsher costs would be a second selection from the same data. So the doubled-cost command
+`scripts/backtest/walkforward-costs2x.js` re-runs only the parameter set each fold's test run used, on that fold's test
+window, with the maker fee, the taker fee and the slippage ticks doubled (the fees written out first, so the doubled
+config states the numbers it ran with) and funding left alone: funding comes from the funding history series, which the
+run config cannot scale. There is no training run. A flat fold has no test run and so no doubled-cost run. Each doubled
+run is one run of the run command's own code, a ledger trial of the family `<walk-forward family>-costs2x` with a purpose
+that names the walk-forward, the fold and the candidate (it is not a walk-forward purpose, so it is never a window of one).
+
+```bash
+node scripts/backtest/walkforward-costs2x.js walkforward/<id> --id <name> --writer <name>
+```
+
+It reads the finished walk-forward folder, the trial ledger and the test run manifests. It writes
+`<walk-forward folder>/costs2x/<costs2x id>/` with `runs/<test run id>-costs2x/` and `progress.json`. When every fold
+finishes, it writes `costs2x.json` beside them. A failed run stops the command before it writes `costs2x.json`.
+
+**If it stops partway.** What is left: `progress.json` (status `failed`, the folds done and the one that failed), the run
+folders of the folds done, and their finished trials in the ledger; there is no `costs2x.json`. The ledger is append
+only, so nothing is rolled back, and the output folder blocks its own `--id`. If no doubled-cost trial finished before
+the failure, `trash` the folder or take a new `--id`. If any fold's trial finished, a plain new `--id` is refused (below):
+the only route is the one permitted `-a2` re-run. The command refuses to run a walk-forward that already has a finished doubled-cost trial in the ledger (at most one
+finished run per fold), unless its `--id` ends in `-a2`: the pre-registration's one permitted re-run, which starts from
+fold 1 and is allowed only for a cause outside the strategy and the code, after the coordinator's comment on issue #71
+that section 4 requires (the coordinator decides; the command cannot check the comment). After an `-a2` re-run the walk-forward holds two
+`costs2x/<id>/costs2x.json` files, and the reader refuses to choose: pass `--costs2x <folder>` to name the one to use.
+Both attempts' trials count in N,
+and the card names the doubled trial of each fold it uses. Failed and abandoned
+doubled-cost trials do not block a re-run and, like every trial, count in N. A walk-forward whose doubled-cost run
+cannot be completed has no A6 and fails it ("incomplete"); it is not scored on the folds that finished. The command is
+safe to remove: reverting its code changes nothing in the ledger, and no service runs it.
+
+### The doubled-cost output file
+
+The stitched score, walk-forward score card and risk-based bar read
+`<walk-forward folder>/costs2x/<costs2x id>/costs2x.json`. The file lists one entry per fold in fold order.
+
+```json
+{
+  "kind": "walkforward-costs2x", "version": 1, "id": "<--id>", "writer": "<--writer>", "status": "done",
+  "walkforward": {"id": "<walk-forward id>", "config_sha256": "<metrics.json config_sha256>",
+                  "folds_sha256": "<sha256 of the bytes of folds.json>"},
+  "costs": {"makerFee": 0.0003, "takerFee": 0.0007, "slippageTicks": 4, "funding_doubled": false},
+  "folds": [
+    {"fold": 1, "test_from": "<ISO>", "test_to": "<ISO>", "flat": false, "selected": "c03",
+     "source_run_id": "f01-test-c03", "run_id": "f01-test-c03-costs2x", "trial_id": "tr_...",
+     "ledger_sha256": "<64 hex>"},
+    {"fold": 2, "test_from": "<ISO>", "test_to": "<ISO>", "flat": true, "selected": null,
+     "source_run_id": null, "run_id": null, "trial_id": null, "ledger_sha256": null}
+  ]
+}
+```
+
+Each doubled run lives in `runs/<run_id>/` beside the file. Its manifest records `trial_id` and `ledger_sha256`.
+A flat fold adds a zero return for each daily point of `test_from` to `test_to` in the risk-based series.
+
 ## What walk-forward does not protect against
 
 - **Too few trades per fold.** A daily-preset test window of three months may hold only a handful of trades. The

@@ -37,6 +37,14 @@ Reading a floor as a threshold with a reason: if you think one is wrong, the cha
 - The random-entry baseline needs at least 1,000 seeds and master seed 1 (the defaults of `npm run backtest:baselines`). A baseline with fewer seeds has a noisy 95th percentile, and a chosen master seed would let a caller shop for an easy one.
 - The score is compared with the 95th percentile itself, not the top of its Monte Carlo interval. The interval is in `score.json` (`threshold_ci95`) for a reader to judge a close call.
 
+### The doubled-cost run and the random entry of a walk-forward
+
+A walk-forward is scored by its own commands, not by `npm run eval:score`: its doubled-cost run doubles fees and
+slippage and leaves funding alone, re-runs only each fold's selected parameter set, and its random entry is stitched by
+seed across the test runs for both entry models (primary and entry-cost bound). See
+[eval-leaderboard.md](eval-leaderboard.md), "The stitched score", and `docs/backtest-walkforward.md`, "The doubled-cost
+run". The floors are the ones above; only their inputs are made differently.
+
 ### The doubled-cost run
 
 `--costs2x` names a second run folder: the same configuration with fees, slippage and funding doubled. The score checks that it really is that: every config field except `broker` is identical (same window, data, timeframes, engine settings), and `makerFee`, `takerFee`, `slippageTicks` and `fundingRate8h` are exactly twice the first run's resolved values, with the fill rules unchanged. A cheaper second run is refused. Its trades are held to the same out-of-sample periods and scored the same way.
