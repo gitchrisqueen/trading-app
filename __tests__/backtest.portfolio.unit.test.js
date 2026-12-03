@@ -105,8 +105,8 @@ const quiet = {metricsOptions: {bootstrapReps: 200}};
 
 describe('default off: a config without the new keys is exactly as on master', () => {
     // Recorded on origin/master 54363d7 without this change (first on db4bb88; T21 then added keys), from the
-    // trialInput of normaliseConfig({data, from: '2024-01-01', to: '2024-02-01', timeframes}): the param hash ignores the manifest
-    // path, the config hash does not.
+    // trialInput of normaliseConfig({data, from: '2024-01-01', to: '2024-02-01', timeframes}): the param hash
+    // ignores the manifest path, the config hash does not.
     const PINNED = {
         daily: {config: '38182ad2d4d4d2169d00a30453e216a93662dcbb96f5375824974b0b36b0ca00',
             param: '383fcc92c8b9249c431c5d34061684007be0275a532dfa6bb05cf633c5cb2558'},
