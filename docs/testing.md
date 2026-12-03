@@ -32,6 +32,8 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 | `tradinglogic.bracket.unit.test.js` | The bracket order flow (entry first, `reduce_only` legs after the fill). Written for T02, not part of this suite |
 | `tradinglogic.events.unit.test.js` | The injected clock and the serial event queue (`enqueueEvent`, `drain`). Written for T10, not part of this suite |
 | `engine.strategyengine.unit.test.js` | `StrategyEngine.evaluate` gives TradingLogic's answers on the fixtures. Written for T17, not part of this suite |
+| `backtest.replay-equivalence.unit.test.js` | A seeded two-day synthetic replay through the real engine and the simulated broker: the ledger hash and the order calls, pinned on master before the #123 speed work. A change meant to keep every result must leave it passing. Not part of this suite |
+| `engine.barseries.unit.test.js` | `BarSeries` gives the old copy-and-sort ranges and touch counts through appends, evictions, edits, inserts and clock moves (#123). Not part of this suite |
 | `engine.modules.unit.test.js`, `iBroker.contract.unit.test.js` | The engine module boundaries, the parameters object and the Broker interface. Written for T17, not part of this suite |
 
 Since T17 (issue #62) the rules these tests reach through `TradingLogic` live in pure modules under `src/engine/`
@@ -95,7 +97,7 @@ Not pinned, because they are already fixed: the unknown-trend crash of `init` an
 | Size from stop distance, rounded down | 11.5 | sizing | T18 |
 | Plan #1: stop to breakeven at 2R, not 1R steps | 11.3 | orders | T23 |
 | Orders go to `BTC-PERPETUAL` (decision D1) | 2 | bars | T25 |
-| The bar map holds its loaded size even while an old zone exists. Today, once a zone sits near the start of the window, eviction is skipped and the map grows by one bar per new bar (about 1440 a day on the 1-minute LTF). `getZoneTouchCount` scans every bar after a zone and `getBarsMapped` copies and sorts the whole map, so both cost more as it grows. Watch the debug log line `Bar map for timeframe <tf> not trimmed ... Bars held: <n>`, which appears on every new bar while this holds. No spec section states a zone expiry rule, so the spec owner has to supply one | none | bars | none yet, needs the spec owner |
+| The bar map holds its loaded size even while an old zone exists. Today, once a zone sits near the start of the window, eviction is skipped and the map grows by one bar per new bar (about 1440 a day on the 1-minute LTF). Since #123 range reads are binary searches and touch counts are extended bar by bar, but `determineTrend` still reads every ITF bar and each new zone is counted from its end, so the work per bar and the memory still grow with the map. Watch the debug log line `Bar map for timeframe <tf> not trimmed ... Bars held: <n>`, which appears on every new bar while this holds. No spec section states a zone expiry rule, so the spec owner has to supply one (issue #134) | none | bars | none yet, needs the spec owner |
 
 ## Driving the engine in a test or a replay
 

@@ -28,6 +28,7 @@
     "eval:costs": "jest --runInBand --coverage=false __tests__/eval.costs.unit.test.js",
     "eval:costs:check": "node scripts/eval/cost-fixtures-calc.js --check",
     "backtest": "node scripts/backtest/run.js",
+    "bench:replay": "node scripts/backtest/bench-replay.js",
     "killall": "killall -v -9 node && killall -v -9 jest",
     "startdebug": "node --watch -r dotenv/config --trace-warnings --expose-gc --max_old_space_size=4096 ./src/app.js $npm_package_config_logicType",
     "startlocal": "node --watch -r dotenv/config --max_old_space_size=4096 ./src/app.js $npm_package_config_logicType",

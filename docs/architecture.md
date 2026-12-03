@@ -30,7 +30,8 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `params.js` | Every number or switch the rules use, named, with the value the code used before T17 | overrides | a mutable copy of the defaults |
 | `candles.js` | Bar body and range, boring and exciting bars, base extremes, zone time | a bar or a base | numbers, booleans |
 | `zones.js` | Base discovery, zone type, proximal and distal lines, zone maps, latest and opposing zone | bars, bases, current price | bases, zone maps, zones |
-| `freshness.js` | Touch count, fresh test | a zone, the bars after it | a count, a boolean |
+| `freshness.js` | Touch count (whole range, or a counter fed one bar at a time), fresh test | a zone, the bars after it | a count, a boolean |
+| `barseries.js` | `BarSeries`: the bar map of one timeframe, a Map kept in time order, with binary-search range reads and per-zone touch counts that are extended, not recounted (issue #123) | bars | the same ranges and counts as the old copy-and-sort code |
 | `curve.js` | Curve placement, HTF reward and risk | HTF supply and demand zones, price | `{placement, htfReward, htfRisk}` |
 | `trend.js` | Pivot size, pivot highs and lows, trend | ITF bars, pivot size | `{trend, HL, HH, LL, LH}` |
 | `oddsenhancers.js` | Legs out, the four scores, their total | touch count, legs, zone length, HTF reward and risk | `{freshness, strength, time, profitZone}` |
@@ -42,8 +43,8 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 
 ## Data that flows between modules
 
-1. **Bars in.** The data connector fills `tl.barMap` (per timeframe) through `getAPIBars` and the bar
-   subscriptions. Each event runs through the serial event queue and the injected clock added by T10; both are
+1. **Bars in.** The data connector fills `tl.barMap` (per timeframe, a `BarSeries` since issue #123) through
+   `getAPIBars` and the bar subscriptions. Each event runs through the serial event queue and the injected clock added by T10; both are
    unchanged.
 2. **Bases and zones.** `updateBaseMap` reads a window of bars (`StrategyEngine.getBarsMapped`) and
    `zones.discoverBasesFromBars` finds the bases. `discoverZones` sorts them with `zones.classifyZones`, using
