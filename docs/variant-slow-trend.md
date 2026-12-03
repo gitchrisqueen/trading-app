@@ -71,9 +71,11 @@ remove entries. Nothing turns it on unless a parameters object or config sets it
 
 Fixed on 2026-12-03, before any run of this variant. Exactly two configurations, run once each, at the same time:
 
-1. **Gate off**, family `zone-baseline`: master has no committed zone-baseline config or trial (the as-is baseline,
-   issue #61, is not merged), so it is pre-registered here as every rule switch at its spec value: no switch set,
-   the `daily` preset, the engine defaults.
+1. **Gate off**, family `zone-baseline`: the as-is baseline (issue #61) is not merged, so there is no baseline config
+   to reuse. It is pre-registered here as every rule switch at its spec value: no switch set, the `daily` preset, the
+   engine defaults, no `broker` key. Master's other `zone-baseline` trials (`eval/trials/t21-odds-enhancers.jsonl`)
+   are T21's A/B runs over 2025-03-01 to 2025-06-01 without funding; the `spec` ones have the same rule settings as
+   this run, but a different range.
 2. **Gate on**, family `v02-slow-trend`: the same config plus `"slowTrendGate": "on"`.
 
 ```json
