@@ -1136,8 +1136,8 @@ class TradingLogic {
 
     /**
      * Tell `options.onDecision` (the backtest trade log) about a bracket that is about to be added to the queue
-     * (not one already waiting in it). Reads only; the queue, the order and every later decision are the same with or without a callback.
-     * A callback that throws is logged and ignored.
+     * (not one already waiting in it). Reads only; the queue, the order and every later decision are the same with
+     * or without a callback. A callback that throws is logged and ignored.
      */
     reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, facts) {
         if (!this.onDecision) {
