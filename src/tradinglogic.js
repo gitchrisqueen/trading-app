@@ -14,6 +14,7 @@ const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
 const exits = require('./engine/exits');
+const zoneBreak = require('./engine/zonebreak');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./engine/params');
 const market = require('./engine/market');
@@ -60,6 +61,7 @@ class TradingLogic {
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
         assertScoringRules(this.params, this.isBacktest);
+        zoneBreak.assertZoneTradeMode(this.params);
         sizing.validateSizingConfig(this.params, this.runMode);
         // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
         this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
@@ -144,6 +146,8 @@ class TradingLogic {
         this.invalidatedZones = new Map();
         // Keys of removed zones per timeframe, so a rescan does not find (and report) one again
         this.removedZoneKeys = new Map();
+        // The zones the last update of each timeframe removed, with the invalidating bar (variant V03 reads the LTF's)
+        this.lastInvalidated = new Map();
         // Visit counters per timeframe and zone (spec freshness, T20): each zone remembers its count and the last
         // bar examined, so a new bar only advances them
         this.freshnessTrackers = new Map();
@@ -319,6 +323,7 @@ class TradingLogic {
         market.assertMarketSetup(this.params, this.isBacktest);
         this.log('Started');
         this.assertZoneDetectionAllowed();
+        zoneBreak.assertZoneTradeMode(this.params);
         // Parameters can change after construction: check the sizing configuration again before anything runs
         sizing.validateSizingConfig(this.params, this.runMode);
         // ... and the risk limits (T24): a limit out of range refuses the start
@@ -421,6 +426,8 @@ class TradingLogic {
 
             // Place Queue Orders
             try {
+                // Variant V03: a break setup whose retest window ended leaves the queue (and the book) first
+                await this.expireBreakRetests();
                 await this.placeQueuedBracketOrders();
             } catch (error) {
                 firstError = error;
@@ -903,6 +910,7 @@ class TradingLogic {
             removedKeys.add(removed.key);
             this.recordInvalidatedZone(timeframe, removed);
         }
+        this.lastInvalidated.set(timeframe, updated.invalidated);
         // A removed zone can only be found again by a scan that starts at or before its key, from bars still held:
         // forget the keys before the next scan start or before the oldest bar
         let nextScanStart = zones.getScanStartTime(updated.zones);
@@ -1394,8 +1402,60 @@ class TradingLogic {
         return this.zoneMap.has(timeframe) ? this.zoneMap.get(timeframe) : null;
     }
 
+    /**
+     * Variant V03 (`zoneTradeMode: 'break_retest'`, src/engine/zonebreak.js, docs/variant-zone-break.md), called by
+     * determineTrades in place of the reversal rules: for each LTF zone the bar that closed last broke (a close beyond
+     * its distal line) and that was fresh before that bar, queue a limit at the broken distal line in the direction
+     * of the break. The curve, the trend, the decision table and the odds-enhancer minimum do not gate it; the
+     * reward-to-risk filter reads the plan's own R target. StrategyEngine.decideBreakTrades decides the same brackets.
+     */
+    determineBreakTrades() {
+        let length = tlUtils.getTimeFrameInMinutes(this.LTF) * 60 * 1000;
+        let hits = zoneBreak.newBreaks(this.lastInvalidated.get(this.LTF), this.clock.now(), length);
+        if (hits.length === 0) {
+            return;
+        }
+        let market = {tick: this.getTickSize(),
+            atr: candles.getAtr(this.getClosedBars(this.LTF), this.params.atrPeriod, this.params.atrSmoothing)};
+        for (const hit of hits) {
+            if (!zoneBreak.freshBeforeBreak(hit.zone, this.getBars(this.LTF, hit.zone[0].time, hit.time - 1),
+                hit.time, this.params)) {
+                this.log(`Break of ${hit.zone.zoneType} zone ${hit.key}: not fresh before the break. No trade.`);
+                continue;
+            }
+            let order = zoneBreak.buildBreakOrder(hit, this.params, market, this.getBracketOrderBlank(),
+                this.bracketOrder.BUY.status.pending, (reason) => this.logError(reason));
+            if (!order) {
+                continue;
+            }
+            let bo = order.bracketOrder;
+            let rrCheck = exits.rewardRiskCheck(bo, this.params);
+            if (!rrCheck.pass) {
+                this.log(`Didnt place break order. R:R (${Number(rrCheck.rr).toFixed(2)}, needs ` +
+                    `${rrCheck.required}) | RR was too low`);
+                continue;
+            }
+            // The queue decides by zone pair (issue #193) and returns the uid it queued the bracket under, or null. A
+            // break bracket carries no odds-enhancer score, so it is queued without one and never re-scored
+            let queued = this.queueOrder(bo, order.targetZoneTimeStampMilli, order.entryZoneTimeStampMilli);
+            if (queued) {
+                this.reportDecision(bo, order.targetZoneTimeStampMilli, order.entryZoneTimeStampMilli, {
+                    zone: hit.zone.zoneType, role: 'LTF', timeframe: this.LTF,
+                    curve: this.getPlacementKey(this.curve, this.curvePlacements),
+                    trend: this.getPlacementKey(this.trend, this.trends), rewardRisk: this.getBORRratio(bo),
+                    oddsEnhancerScore: null, entryMode: 'limit', zoneTradeMode: 'break_retest',
+                    breakRetest: order.setup}, queued);
+                this.trackBreakRetest(queued, order.setup);
+            }
+        }
+    }
+
     determineTrades() {
         this.log(`Determining Trades`);
+        if (zoneBreak.isOn(this.params)) {
+            // Variant V03: break-and-retest trades replace the reversal trades; the two are never mixed in one run
+            return this.determineBreakTrades();
+        }
 
         // 'legacy' throws on an unknown curve or trend; 'spec' maps them to Wait (src/engine/matrix.js)
         if (this.params.contextRules === 'legacy') {
@@ -1421,12 +1481,14 @@ class TradingLogic {
         let trendKey = this.getPlacementKey(this.trend, this.trends);
         let cells = matrix.lookupFor(curveKey, trendKey, this.params.contextRules);
         let sources = [];
+        let entryZones = [];
         for (const cell of cells) {
             let zone = latest[cell.zone][cell.timeframe];
             let timeframe = this[cell.timeframe];
             if (zone && (tmpTradeOrder = this.getTradeOrder(zone, timeframe)) !== false) {
                 tradeOrders.push(tmpTradeOrder);
                 sources.push(cell);
+                entryZones.push({zone: zone, timeframe: timeframe});
             }
         }
         for (let [i, tOrder] of tradeOrders.entries()) {
@@ -1455,11 +1517,23 @@ class TradingLogic {
                         ` | OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | Confirmation needs exitRules spec`);
                 } else if (decision.accepted) {
 
-                    this.reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, {
+                    let facts = {
                         zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
                         curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal,
-                        entryMode: decision.entryMode});
-                    this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+                        entryMode: decision.entryMode};
+                    if (this.params.exitRules === 'legacy') {
+                        this.reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, facts);
+                        this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+                    } else {
+                        // Spec rules (issue #193): the queue decides by zone pair and may give the bracket a repeat
+                        // label, so the decision is reported under the uid it was queued with, once it is queued
+                        let queued = this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli,
+                            this.scoredZone(entryZones[i].zone, entryZones[i].timeframe));
+                        if (queued) {
+                            this.reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli,
+                                facts, queued);
+                        }
+                    }
 
                 } else {
                     this.log(`Didnt place order. R:R (${Number(rr).toFixed(2)})| oeScore: ${oeScoreTotal}` +
@@ -1477,14 +1551,15 @@ class TradingLogic {
     /**
      * Tell `options.onDecision` (the backtest trade log) about a bracket that is about to be added to the queue
      * (not one already waiting in it). Reads only; the queue, the order and every later decision are the same with
-     * or without a callback. A callback that throws is logged and ignored.
+     * or without a callback. A callback that throws is logged and ignored. Under the spec rules (issue #193) it is
+     * called after the bracket was queued, with `queuedUid`, the uid the queue gave it.
      */
-    reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, facts) {
+    reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, facts, queuedUid) {
         if (!this.onDecision) {
             return;
         }
-        let uid = this.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
-        if (this.ordersQueue.has(uid)) {
+        let uid = queuedUid || this.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+        if (!queuedUid && this.ordersQueue.has(uid)) {
             return;
         }
         try {
@@ -1563,8 +1638,53 @@ class TradingLogic {
         return uid;
     }
 
-    queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli) {
-        return this.tradeManager.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+    queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, scored) {
+        return this.tradeManager.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, scored);
+    }
+
+    /**
+     * What a queued bracket's score was built on (issue #193): the entry zone's timeframe, its first bar time and
+     * its visits now. Only under the spec freshness and scoring, where the score's freshness is the entry zone's
+     * visit count; otherwise undefined and the bracket is not re-scored.
+     * @param {Array<Object>} zone - the entry zone
+     * @param timeframe
+     * @returns {{timeframe: *, zoneKey: number, visits: number}|undefined}
+     */
+    scoredZone(zone, timeframe) {
+        if (this.params.freshnessRules !== 'spec' || this.params.scoringRules !== 'spec') {
+            return undefined;
+        }
+        return {timeframe: timeframe, zoneKey: zone[0].time, visits: this.assessFreshness(zone, timeframe).count};
+    }
+
+    /**
+     * Visits to a zone the engine holds now (issue #193), by timeframe and the zone's first bar time: the count and
+     * whether a visit is in progress at the newest bar. Null when the engine no longer holds that zone, for example
+     * after it was invalidated (spec section 5.1). Spec freshness rules only.
+     * @param timeframe
+     * @param {number} zoneKey
+     * @returns {{visits: number, inVisit: boolean}|null}
+     */
+    getZoneFreshness(timeframe, zoneKey) {
+        let bases = this.baseMap.get(timeframe);
+        let zone = bases ? bases.get(zoneKey) : undefined;
+        if (!zone) {
+            return null;
+        }
+        let visits = this.assessFreshness(zone, timeframe).count;
+        let tracker = this.freshnessTrackers.get(timeframe).get(zone[0].time);
+        return {visits: visits, inVisit: !!(tracker && tracker.inVisit)};
+    }
+
+    /**
+     * Counts of the zone-pair queue rules for a backtest report (issue #193): brackets dropped for a stale score
+     * (queued, and entries resting on the exchange), queued brackets replaced by a newer decision for their zone
+     * pair, and decisions not queued because their pair had a bracket on the exchange.
+     * @returns {{staleQueuedDropped: number, staleEntriesCancelled: number, queuedReplaced: number,
+     *          pairBusySkipped: number}}
+     */
+    getZonePairCounts() {
+        return Object.assign({}, this.tradeManager.zonePairCounts);
     }
 
     getQueuedOrders() {
@@ -1646,6 +1766,36 @@ class TradingLogic {
      */
     refuseRepeat(uid) {
         return this.tradeManager.refuseRepeat(uid);
+    }
+
+    // The zone-pair queue rules (issue #193), on the TradeManager
+
+    legacyQueueOrder(uid, bracketOrder) {
+        return this.tradeManager.legacyQueueOrder(uid, bracketOrder);
+    }
+
+    zonePairOnExchange(pair) {
+        return this.tradeManager.zonePairOnExchange(pair);
+    }
+
+    unusedLabel(uid) {
+        return this.tradeManager.unusedLabel(uid);
+    }
+
+    rescore(uid, resting) {
+        return this.tradeManager.rescore(uid, resting);
+    }
+
+    staleScoreReason(uid, resting) {
+        return this.tradeManager.staleScoreReason(uid, resting);
+    }
+
+    pruneScored() {
+        return this.tradeManager.pruneScored();
+    }
+
+    cancelStaleRestingEntries(bracketOrderMap) {
+        return this.tradeManager.cancelStaleRestingEntries(bracketOrderMap);
     }
 
     /**
@@ -1916,6 +2066,14 @@ class TradingLogic {
 
     specHandleMissedEntries(bracketOrderMap) {
         return this.tradeManager.specHandleMissedEntries(bracketOrderMap);
+    }
+
+    trackBreakRetest(uid, setup) {
+        return this.tradeManager.trackBreakRetest(uid, setup);
+    }
+
+    expireBreakRetests() {
+        return this.tradeManager.expireBreakRetests();
     }
 
     legacyHandleMissedEntries(bracketOrderMap) {

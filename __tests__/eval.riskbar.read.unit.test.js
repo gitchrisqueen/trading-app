@@ -366,6 +366,139 @@ describe('carry: judged on its hedged days', () => {
     });
 });
 
+describe('judged-daily.json: the carry judged series, bound to its run (issue #194, read by #163)', () => {
+    const fill = {type: 'fill', time: T0 + MINUTE, label: 'carry', price: 10000, amount: 10000, fee: 0, equity: 1,
+        position: -10000, currency: 'BTC', direction: 'sell'};
+    const funding = (k, e) => ({type: 'funding', time: T0 + k * DAY - MINUTE, label: null, price: 10000,
+        amount: 0, fee: 0, equity: e, position: -10000, currency: 'BTC'});
+    const carryRun = () => {
+        const config = runConfig({strategy: 'carry', carry: {}});
+        delete config.fundingHistory;
+        return writeRun(fresh('jd'), config, [deposit, fill].concat([1, 1.001, 1.002, 1.0025]
+            .map((e, i) => funding(i + 1, e))));
+    };
+    const judgedHand = [0, 10009.9 / 10000 - 1, 10020.4 / 10009.9 - 1, 10025.75 / 10020.4 - 1];
+    const argv = (run, id = 'jd-risk') => ['--run', run, '--id', id, '--writer', 'w'];
+    const quiet = {loadHistory, print: () => {}};
+
+    test('the command writes the exact shape: run id, ledger hash, one point per daily return', () => {
+        const run = carryRun();
+        expect(cli.main(argv(run), quiet)).toBe(0);
+        const file = path.join(run, 'judged-daily.json');
+        const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const manifest = JSON.parse(fs.readFileSync(path.join(run, 'manifest.json'), 'utf8'));
+        expect(Object.keys(doc)).toEqual(['run_id', 'ledger_sha256', 'points']);
+        expect(doc.run_id).toBe(manifest.run_id);
+        expect(doc.ledger_sha256).toBe(manifest.ledger_sha256);
+        const ledgerText = fs.readFileSync(path.join(run, 'ledger.json'), 'utf8');
+        expect(doc.ledger_sha256).toBe(sha256(JSON.stringify(JSON.parse(ledgerText))));
+        expect(doc.points).toHaveLength(4);
+        doc.points.forEach((p, i) => {
+            expect(Object.keys(p)).toEqual(['time', 'r']);
+            expect(p.time).toBe(iso(T0 + (i + 1) * DAY));
+            expect(p.r).toBeCloseTo(judgedHand[i], 12);
+        });
+        // the same values the bar judges, not a second computation
+        const judged = R.evaluate({run, loadHistory}).series.values;
+        doc.points.forEach((p, i) => expect(p.r).toBe(judged[i][1]));
+        expect(fs.readdirSync(run).filter(f => f.includes('.tmp'))).toEqual([]);
+        // the risk document does not carry the series twice
+        const risk = JSON.parse(fs.readFileSync(path.join(run, 'risk', 'jd-risk.json'), 'utf8'));
+        expect(risk).not.toHaveProperty('judgedDaily');
+    });
+
+    test('deterministic bytes: a second run of the command leaves the file as it was', () => {
+        const run = carryRun();
+        cli.main(argv(run, 'a'), quiet);
+        const file = path.join(run, 'judged-daily.json');
+        const first = fs.readFileSync(file);
+        expect(cli.main(argv(run, 'b'), quiet)).toBe(0);
+        expect(fs.readFileSync(file).equals(first)).toBe(true);
+        expect(first.toString('utf8').endsWith('}\n')).toBe(true);
+    });
+
+    test('a file that differs is refused, before anything else is written, and left as it is', () => {
+        const run = carryRun();
+        const file = path.join(run, 'judged-daily.json');
+        fs.writeFileSync(file, '{"run_id":"other"}\n');
+        expect(() => cli.main(argv(run), quiet)).toThrow(/judged-daily\.json already exists and differs/);
+        expect(fs.readFileSync(file, 'utf8')).toBe('{"run_id":"other"}\n');
+        expect(fs.existsSync(path.join(run, 'risk'))).toBe(false);
+        expect(fs.readdirSync(run).filter(f => f.includes('.tmp'))).toEqual([]);
+    });
+
+    test('writeJudgedDaily: unchanged when identical, a lost race to another writer is refused', () => {
+        const dir = fresh('wj');
+        fs.mkdirSync(dir);
+        const doc = {run_id: 'r', ledger_sha256: 'h', points: [{time: iso(T0), r: 0.5}]};
+        expect(R.writeJudgedDaily(dir, doc)).toBe('written');
+        expect(R.writeJudgedDaily(dir, doc)).toBe('unchanged');
+        expect(() => R.writeJudgedDaily(dir, Object.assign({}, doc, {run_id: 's'}))).toThrow(/already exists/);
+        expect(JSON.parse(fs.readFileSync(path.join(dir, 'judged-daily.json'), 'utf8'))).toEqual(doc);
+        expect(() => R.writeJudgedDaily(path.join(dir, 'missing'), doc)).toThrow(/cannot write/);
+    });
+
+    test('a writer that gets there between the check and the link is not overwritten', () => {
+        const doc = {run_id: 'r', ledger_sha256: 'h', points: [{time: iso(T0), r: 0.5}]};
+        const bytes = JSON.stringify(doc, null, 2) + '\n';
+        const racing = (content) => {
+            const real = fs.linkSync;
+            return jest.spyOn(fs, 'linkSync').mockImplementation((from, to) => {
+                fs.writeFileSync(to, content);
+                return real(from, to);
+            });
+        };
+        const same = fresh('race-same');
+        fs.mkdirSync(same);
+        let spy = racing(bytes);
+        expect(R.writeJudgedDaily(same, doc)).toBe('unchanged');
+        spy.mockRestore();
+        const other = fresh('race-other');
+        fs.mkdirSync(other);
+        spy = racing('{}\n');
+        expect(() => R.writeJudgedDaily(other, doc)).toThrow(/already exists and differs/);
+        spy.mockRestore();
+        expect(fs.readFileSync(path.join(other, 'judged-daily.json'), 'utf8')).toBe('{}\n');
+        expect(fs.readdirSync(other)).toEqual(['judged-daily.json']);
+    });
+
+    test('judged-daily.json is written first: a failing risk/ write leaves it, and a rerun completes', () => {
+        const run = carryRun();
+        fs.writeFileSync(path.join(run, 'risk'), 'in the way');
+        expect(() => cli.main(argv(run), quiet)).toThrow();
+        const file = path.join(run, 'judged-daily.json');
+        const kept = fs.readFileSync(file);
+        fs.rmSync(path.join(run, 'risk'));
+        expect(cli.main(argv(run), quiet)).toBe(0);
+        expect(fs.readFileSync(file).equals(kept)).toBe(true);
+        expect(fs.existsSync(path.join(run, 'risk', 'jd-risk.json'))).toBe(true);
+    });
+
+    test('a name that cannot be read as a file is an error, not an overwrite', () => {
+        const dir = fresh('dirname');
+        fs.mkdirSync(path.join(dir, 'judged-daily.json'), {recursive: true});
+        expect(() => R.writeJudgedDaily(dir, {run_id: 'r', ledger_sha256: 'h', points: []})).toThrow(/EISDIR/);
+    });
+
+    test('no file for a run that is not carry, a walk-forward, or an unreadable run', () => {
+        const plain = writeRun(fresh('plain'), runConfig(), equityLedger(equities(RS)));
+        cli.main(argv(plain), quiet);
+        expect(fs.existsSync(path.join(plain, 'judged-daily.json'))).toBe(false);
+        const wf = writeWalkForward({extra: {strategy: 'carry', carry: {}}});
+        cli.main(['--walkforward', wf.dir, '--id', 'wf-risk', '--writer', 'w'], quiet);
+        expect(fs.readdirSync(wf.dir)).not.toContain('judged-daily.json');
+        const config = runConfig({strategy: 'carry', carry: {}, from: iso(T0 - 10 * DAY), to: iso(T0 - 6 * DAY)});
+        const bad = writeRun(fresh('nobar'), config, equityLedger([1, 1, 1, 1], T0 - 10 * DAY));
+        cli.main(argv(bad), quiet);
+        expect(fs.existsSync(path.join(bad, 'judged-daily.json'))).toBe(false);
+    });
+
+    test('judgedDailyDoc binds a series to its run in ISO time, in the order given', () => {
+        expect(RB.judgedDailyDoc('r1', 'abc', [{time: T0, r: 0.1}, {time: T0 + DAY, r: -0.2}])).toEqual({
+            run_id: 'r1', ledger_sha256: 'abc', points: [{time: iso(T0), r: 0.1}, {time: iso(T0 + DAY), r: -0.2}]});
+    });
+});
+
 // ---------------------------------------------------------------------------------------------------------
 // A walk-forward
 // ---------------------------------------------------------------------------------------------------------

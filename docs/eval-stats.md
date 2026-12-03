@@ -8,13 +8,13 @@ Agents will run many variants and parameter sets on the same history and keep th
 | Probability of backtest overfitting (PBO) | at most 0.25 | When a family's parameter sets are chosen on one half of the history, how often does the chosen one end up below the median on the other half? |
 | Hansen's SPA test | p at most 0.05 | Does any of the family's parameter sets beat random entry, allowing for having searched over all of them? |
 
-Code: `src/backtest/overfitting.js` (pure functions, no clock, no `Math.random()`). Command: `npm run eval:stats`. Tests: `__tests__/eval.overfitting.unit.test.js`, `__tests__/eval.stats.run.unit.test.js`. Backtest evaluation only: nothing here places an order or talks to an exchange, and nothing reads the holdout.
+Code: `src/backtest/overfitting.js` (pure functions, no clock, no `Math.random()`). Command: `npm run eval:stats`. Tests: `__tests__/eval.overfitting.unit.test.js`, `__tests__/eval.stats.run.unit.test.js`, `__tests__/eval.stats.no-r.unit.test.js` (strategies without R) and `__tests__/eval.weekly-return.unit.test.js` (the weekly return series). Backtest evaluation only: nothing here places an order or talks to an exchange, and nothing reads the holdout.
 
 The go/no-go's risk-based bar (C1 to C4 on daily returns, the carry judged series and D1, issue #194) is a separate command: [eval-risk.md](eval-risk.md).
 
 ## The time basis: net R per week
 
-Every statistic uses one series per trial: `weekly_r` from the ledger, the net R of the trades that exited in each calendar week (weeks start Monday 00:00 UTC, from the run's `from`). Never the per-trade figures: two trials that trade at different rates have per-trade Sharpe ratios that cannot be compared, and the dispersion of the trial Sharpe ratios would mix them.
+For a strategy with R multiples, every statistic uses one series per trial: `weekly_r` from the ledger, the net R of the trades that exited in each calendar week (weeks start Monday 00:00 UTC, from the run's `from`). A strategy without R multiples uses a weekly return series on the same weeks instead: see "Benchmarks: two bases". Never the per-trade figures: two trials that trade at different rates have per-trade Sharpe ratios that cannot be compared, and the dispersion of the trial Sharpe ratios would mix them.
 
 - **Empty weeks are zero R and stay in the series.** A week with no trade is a week in which the strategy earned nothing, and it is part of its return path. Dropping those weeks would raise the Sharpe ratio of a strategy that trades rarely (its mean per active week is higher, its spread rises less) and make sparse and busy trials incomparable. Keeping them is the conservative reading: for a strategy active in a share f of weeks the Sharpe ratio falls by roughly the square root of f, and the extra zeros raise the kurtosis, which lowers the DSR further.
 - **Nothing is annualised inside a formula.** Sharpe ratio, its variance across trials, skewness, kurtosis and T are all per week. The output shows an annualised Sharpe ratio (times the square root of 52) only to be read. Mixing an annualised variance with a weekly Sharpe ratio inflates the expected maximum by the square root of 52; a test pins this.
@@ -78,13 +78,32 @@ The walk-forward runner ([backtest-walkforward.md](backtest-walkforward.md)) wri
 
 Code: `src/backtest/walkforward-trials.js` reads the purpose (the one parser; a test formats a purpose with the walk-forward's own `windowPurpose` and parses it back, so a change to the format fails), groups the trials, counts them and stitches the test windows. `ledgerStatistics` gives each family a `walk_forwards` list; a family's own `dsr`, `pbo` and `spa` cover only its trials that are not walk-forward windows (`walk_forward_trials_only` when there are none).
 
-**Counts, from the ledger alone.** A walk-forward is one id with one config hash in one family. For each the command reports F and C (from the purpose), the training trials seen against the F x C expected and how many finished, failed or were abandoned, the test trials seen against at most F, the flat folds (every training trial of the fold finished and there is no test trial: nothing was selectable) and every trial that did not finish. Its status is `complete` (every training and test trial finished), `incomplete` (stopped partway, or a window failed) or `ambiguous` (the same id and config run twice into one ledger: a window has two trials). Only a complete walk-forward is scored; the others are named `walk_forward_incomplete` or `walk_forward_ambiguous`, and their trials still count in N. The ledger cannot tell a flat **last** fold from a run killed after the last fold's training and before its test window: both read as flat, so the stitched series gains that fold's weeks as zeros (that lowers the mean but adds weeks to T, so it is not always the stricter reading). The command shows `flat_folds` beside the status; a reader should check a flat last fold before relying on the result. On the committed demonstration (`eval/trials/t15-walk-forward.jsonl`, family `wf-tooling-demo`): `demo-1` is incomplete, 4 of 6 training trials, no test trial, folds 1 and 2 flat; `demo-2` is complete, 6 of 6 and 3 test trials; 13 trials in all.
+**Counts, from the ledger alone.** The command groups walk-forwards by family, id and config hash. It reports the
+planned fold and candidate counts from each trial's purpose, training and test trials by status, all flat folds
+and every trial that did not finish. A walk-forward is `complete` when all training and test trials finished,
+`incomplete` when trials failed or the run stopped partway, and `ambiguous` when a window has duplicate trials.
+The statistics require a complete walk-forward. PBO also checks training series for its selected windows.
+Every trial still counts in N. The ledger treats a fold with all training trials finished and no test trial as flat,
+including a last fold where the run may have stopped before testing. The stitched series scores flat weeks as
+zero. Check `flat_folds` before relying on the result. The committed example in
+`eval/trials/t15-walk-forward.jsonl` records 13 trials. Its `demo-1` is incomplete with 4 of 6 training trials
+and no tests. Its `demo-2` is complete with 6 of 6 training trials and 3 tests.
 
 **The candidate's series: the stitched out-of-sample series.** One calendar of weeks from the first test window's start to the last one's end, with each test trial's `weekly_r` added at its weeks (the week that holds a fold edge gets the exits of both folds) and zeros for a flat fold, which the walk-forward scores flat, not skipped. Fold k's test window starts at its training trials' `to` and ends at fold k + 1's (consecutive test windows touch); the last fold's end is its test trial's `to`, or, when it was flat, its start plus the test length in months read from two folds. A test trial whose dates or series disagree with that window is named `window_mismatch`. A test checks that this series equals the weekly series of the walk-forward's own stitched trade log (`trials.summariseReturns(result.trades, result.window)`), in anchored and rolling mode with a flat fold in the middle and at the end. On `demo-2` it covers 14 weeks from 2025-02-24 and holds the 115 test trades of the demonstration (37, 29 and 49). It is shorter than the 30 weeks the DSR needs, so every statistic of `demo-2` is named, not computed.
 
 **DSR.** SR, T, skew and kurtosis are the stitched series'. N = the larger of the ledger's `new_trials` (every window of every walk-forward, with every other trial) and C, so it never falls below the number of candidates tried and errs high: the F x C training windows and the test windows all count, although the windows of one candidate overlap. V is the pool above; walk-forward windows enter it either all (`all_windows`) or as each candidate's widest finished training window (`one_per_set`); test windows enter only `all_windows`; the stitched series never does.
 
-**PBO.** The matrix has one column per candidate: its training trial on the **last fold**, the one window every candidate was run on (in anchored mode, the widest). The test windows cannot be columns: only the selected candidate ran on them. A missing column is named `training_series_missing`; columns are never taken from other windows.
+**PBO (B2).** With `--walkforward`, the command rebuilds each fold table from the matching
+`<walkforward>/<id>/config.json`, saved by the runner before the first trial. It takes fold 1, then the first
+subsequent fold whose training window starts at or after the end of the last window taken, and repeats in fold order.
+For G1 this gives folds 1, 5, 9, 13, 17 and 21, covering 2019-05-01 to 2025-05-01.
+
+Each parameter set contributes one column. The command concatenates its ledger `weekly_r.values` for the selected
+training windows in time order, including partial weeks at each window's edges. The matrix uses 16 blocks and
+requires at least 64 weekly values per column. Shorter matrices report `too_few_weeks`. Failed, capped, missing
+or otherwise unusable training trials in the selected folds yield `training_series_missing`, with the candidate
+and fold for each missing part of a column. A missing or mismatched saved config yields
+`training_fold_table_missing`. With one parameter set the result is **not applicable** (`not_applicable` in JSON).
 
 **SPA.** The model is the stitched series, and its benchmark is the random-entry weekly series of the **same test runs**, stitched the same way (zeros for a flat fold: no trade, no random entry). Every complete walk-forward of the family whose stitched series covers the same weeks is a model too, so the test allows for having tried several walk-forwards; those over other weeks cannot be aligned and are listed in `not_aligned` (their tries still count in the DSR's N). The benchmark is read from `<walkforward>/<id>/runs/<run id>/baselines.json` when `--walkforward <output folder>` is given; a missing one is named `random_entry_series_missing` with the test runs.
 
@@ -96,10 +115,16 @@ Code: `src/backtest/walkforward-trials.js` reads the purpose (the one parser; a 
 
 ```bash
 npm run eval:stats                       # every family of eval/trials
-npm run eval:stats -- --runs runs        # also read runs/<run id>/baselines.json for the SPA test
-npm run eval:stats -- --walkforward walkforward   # walkforward/<id>/runs/<run id>/baselines.json for test runs
+npm run eval:stats -- --runs runs        # also read runs/<run id>/baselines.json for the SPA test, and judged-daily.json for carry
+npm run eval:stats -- --walkforward walkforward   # fold tables for PBO and test baselines for SPA
 npm run eval:stats -- --json             # the full result
 npm run eval:stats -- --dir <folder>     # another trial folder (a fixture)
+```
+
+Run the pre-registration's B statistics with both output folders:
+
+```bash
+npm run eval:stats -- --runs runs --walkforward walkforward --json
 ```
 
 It reads the merged ledger through the ledger's own functions (the same view as `npm run eval:trials -- --table json`), prints N and its parts, the two pools of V and the one used, the effective number of trials, the thresholds, and for each family the candidate and the three statistics with their inputs (N, finished trials used, weeks, block count, combinations, block length, resamples) and `pass`, `FAIL` or `CANNOT COMPUTE (<reason>: <detail>)`. **It exits 0 whatever the statistics say**, and 1 only on an error (a ledger that does not verify, a bad argument).
@@ -108,7 +133,7 @@ For the leaderboard (#86), the functions to call are:
 
 ```js
 const stats = require('./src/backtest/overfitting');
-stats.ledgerStatistics(rows, counts, {benchmarkFor, seed})   // rows = trials.summaryTable(...), counts = trials.countTrials(...)
+stats.ledgerStatistics(rows, counts, {benchmarkFor, judgedFor, seed})   // rows = trials.summaryTable(...), counts = trials.countTrials(...)
 stats.walkForwardStatistics(rows, counts, id, {config12, benchmarkFor, seed})   // one walk-forward, or null
 stats.deflatedSharpe({weekly, trials, trialSharpes}, {minWeeks})
 stats.backtestOverfitting(columns, {blocks, random})
@@ -116,11 +141,39 @@ stats.superiorPredictiveAbility({differentials, random}, {reps, blockLength, min
 stats.THRESHOLDS                                             // {dsr_min: 0.95, pbo_max: 0.25, spa_p_max: 0.05}
 ```
 
-Every result has `status` (`ok` or `cannot_compute`), `reason`, `value` and, when `ok`, `passes`. The trial-adjusted result of one walk-forward is `walkForwardStatistics(...)` (the same entry as in `families[f].walk_forwards`): its `dsr`, `pbo` and `spa`, its counts and `status`, and `series` (the stitched weeks). A statistic that cannot be computed should count as not passing: nothing becomes eligible because an input was missing.
+Pass `trainingFoldsFor` to request B2 from either ledger function. The callback takes the walk-forward group and
+returns its fold table or `null`. Existing library calls without that callback use the last-fold PBO calculation.
 
-## Benchmarks
+A statistic has `status` and `value`. It reports `passes` when `ok`, and `reason` and `detail` when
+`cannot_compute`. A one-set B2 result has status `not_applicable`. The trial-adjusted result of
+`walkForwardStatistics(...)` is the same entry as in `families[f].walk_forwards`. It includes `dsr`, `pbo`
+and `spa`, the counts, status and stitched series metadata. A result of `cannot_compute` does not pass.
 
-A benchmark run that trades without an R multiple (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md), has no stop, so no R) records `n_trades: 0` and a `weekly_r` of zeros. The three statistics cannot cover it: the command names its family with `no_r_trades`. Scoring benchmarks needs a weekly series on a basis comparable across families, such as the weekly return on equity from the risk-based metrics, in the ledger's `finished` record. That is a change to the ledger record format, tracked in issue #163 rather than made here.
+How the leaderboard uses them (which statistics sit beside which entry, and the promotion rule): [eval-leaderboard.md](eval-leaderboard.md).
+
+## Benchmarks: two bases
+
+A benchmark that places no stop has no R multiple: the time-series momentum benchmark ([benchmark-tsmom.md](benchmark-tsmom.md)) and the funding-carry benchmark ([benchmark-carry.md](benchmark-carry.md)). Its `weekly_r` is all zeros. The go/no-go pre-registration ([preregistration.md](go-no-go/preregistration.md), section 4B, B1 and B3, and section 4C) judges such a strategy on a weekly return series instead (issue #163). The command picks each family's basis from the `strategy` its trials' configs record in the ledger, never from the files it is given, and prints it on the `basis:` line of the family:
+
+| `basis` | Families | Series per trial | V for the DSR | SPA null |
+|---|---|---|---|---|
+| `weekly_r` | Zone strategies (configs without `strategy`) | `weekly_r`: net R per exit week | The two pools of weekly R Sharpe ratios (above) | Random entry of the same run |
+| `weekly_return_btc` | `strategy: "tsmom"` | `weekly_return`: the weekly return on equity in BTC ([eval-trials.md](eval-trials.md), "The weekly return series") | The two pools of weekly return Sharpe ratios | Zero |
+| `carry_judged_weekly_usd` | `strategy: "carry"` | Its judged daily series (pre-registration 4C) compounded into the same weeks | The two pools of weekly return Sharpe ratios in BTC (the one cross-basis case: see "Never mixed") | Zero |
+
+- **Never mixed, with one exception.** One statistic uses one basis, except the carry DSR. Its SR, skew, kurtosis and T are those of the judged USD series, while its SR0 takes V from the pool of weekly BTC return Sharpe ratios (pre-registration 4B, B1, as decided for P3). The carry B1 is therefore a screen for selection bias, not a like-for-like deflation, and it is never ranked against another family's DSR. The JSON says so on the result (`dsr.basis_note`) and the command prints it. A family whose finished trials hold strategies with and without R is named `mixed_bases`. A zone family whose runs made no trade stays on weekly R and is named `no_r_trades`, as before.
+- **V per basis.** For a strategy without R, V is the larger of the two pools (`all_windows`, `one_per_set`, as above) of **weekly return** Sharpe ratios: every finished, non-repeat trial whose record holds `weekly_return`, R runs included, since every run records it. A trial without the series (a record from before issue #163, or a failed, abandoned or amended one) counts in N and is left out of this pool. Carry's trials enter the pool with their recorded BTC series; only carry's candidate uses the judged series, so its own judged Sharpe ratio is not in the pool it is deflated against (the exception above). N is the same for both bases: every trial of every family. Strategies with R keep the pools of weekly R. The command prints both pools (`dispersion V`, and `dispersion V for strategies without R`; in JSON `dispersion` and `dispersion_weekly_return`).
+- **SPA against zero.** The null: no parameter set of the family has a positive expected weekly return (in BTC; for carry, the judged USD return). The differential is the series itself, the benchmark being 0 (holding the BTC collateral). Everything else is as above: 10,000 resamples, seed 1, mean block length ceil(n^(1/3)) weeks, the consistent p-value, at least 104 weeks. `spa.benchmark` is `zero` or `random_entry`.
+- **Walk-forwards** are scored on weekly R only. A walk-forward of a strategy without R is not supported: its stitched series is weekly R, all zero, so it is named, not scored. The go/no-go pre-registration runs tsmom and carry as single runs (section 2), so P3 needs none.
+- **PBO** is computed over the family's parameter sets on the same basis. The pre-registration's B2 applies to G1 only; the command prints it for every family.
+- **Carry's judged series** is made by the command of issue #194 and read from `<runs>/<run id>/judged-daily.json` (pass `--runs`): `{run_id, ledger_sha256, points: [{time, r}]}`, with `time` the ISO time of the daily point that ends each return and `r` the judged return (the USD return on a day short at both daily points, else 0). It is used only when its run id and trade-ledger hash match the ledger row, every time lies after the run's `from` and at or before its `to`, the times rise strictly and every `r` is a finite number at or above -1. It is compounded exactly as the BTC series is (`trials.summariseEquityReturns`). Every carry run of the family needs one.
+- **Named cases.** `no_weekly_return_series`: every finished trial was recorded before the field existed (the committed `v05-tsmom` records). `judged_series_missing`: a carry run has no usable `judged-daily.json` (the committed `v06-funding-carry` record, until #194 writes one). `judged_series_all_zero`: the judged series is 0 on every day (never short at two consecutive daily points), so its Sharpe ratio is not defined; it is named, never reported as 0 or as a pass. `no_weekly_series`: no series varies.
+
+**What can and cannot be compared.**
+
+- A DSR on weekly R and one on weekly returns have different V and different SR0. They are not ranked against each other: the shared bar across families is the risk-based one (pre-registration section 4C, C1 in BTC).
+- A Sharpe ratio on weekly returns **in BTC** is measured against holding the coin: in a BTC-margined account, doing nothing earns 0 in BTC while BTC moves. B3 against zero passing says that some parameter set beat holding the BTC collateral, not that it made money in USD. Carry's judged series is in USD on hedged days only, so its null is "no carry earned on hedged days".
+- Weekly compounding keeps the week's total return and drops the path inside the week, as `weekly_r` does with the trades inside a week.
 
 ## What these statistics can and cannot tell you
 
@@ -153,6 +206,11 @@ Every reading where the plan is silent, with the reason and how to undo it, is i
 | Walk-forward candidate = the stitched out-of-sample series from its test trials | The test windows are the only out-of-sample part; a training window is in-sample by construction | Score a training trial with `deflatedSharpe` directly |
 | Walk-forward N = max(ledger `new_trials`, C) | Every window was run and counts; never below the candidates tried | Pass another `trials` to `deflatedSharpe` |
 | V = the larger of the two pools (`all_windows`, `one_per_set`) | Both are defensible; the larger V raises SR0 | Pass one pool as `trialSharpes` |
-| Walk-forward PBO columns = the candidates' last-fold training trials | The only window every candidate ran on; test windows ran only the selected one | Pass other columns to `backtestOverfitting` |
+| Walk-forward PBO columns join non-overlapping training windows | B2 fixes these windows for G1 | Pass other columns |
 | Walk-forward SPA: stitched series against the stitched random entry of the same test runs; every aligned complete walk-forward of the family is a model | Same trades' benchmark; allows for trying several walk-forwards | Pass one differential |
-| Only a complete walk-forward is scored; a missing middle test window is a flat fold, a missing last one too | An incomplete run has no out-of-sample result; the ledger cannot tell a flat last fold from a stop | Score `stitchedSeries` of another grouping |
+| Statistics require a complete walk-forward | A missing test after finished training is treated as flat | — |
+| Basis from the `strategy` the ledger records (`tsmom`, `carry`: weekly return), not from trade counts or the files given | A file cannot switch a family's basis; a zone family with no trades stays on weekly R | Change `NO_R_STRATEGIES` |
+| V for a strategy without R from the pools of weekly return Sharpe ratios | Pre-registration 4B, B1, as amended with issue #163: like with like | Pass another `trialSharpes` |
+| A daily return in the week of the point that ends it; an empty week is 0; partial weeks are not scaled | As `weekly_r` buckets an exit | Change `summariseEquityReturns` |
+| SPA against zero for a strategy without R | Pre-registration 4B, B3: random entry needs stops and targets in R | Pass other differentials |
+| Every carry run needs its judged series, or the family is named | A family is never scored on part of its trials on another basis | None needed |

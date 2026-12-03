@@ -43,7 +43,46 @@ of section 4.
 
 It writes `<target>/risk/<id>.json` and `<target>/risk/<id>.md` (inside `walkforward/` or `runs/`, both git-ignored),
 prints the `.md` text, and refuses an id that already exists. Exit code 0 whatever the criteria say; 1 only for a bad
-argument or an existing output.
+argument, an existing output, or (carry runs) a `judged-daily.json` that differs or cannot be written, below.
+
+### The one other file: `judged-daily.json` (carry runs)
+
+For a **carry run** target (`--run`, strategy `carry`), and only then, the command also writes
+`<run folder>/judged-daily.json`. It is the only file the command writes into a run folder; everything else goes under
+`risk/`. It exists because the go/no-go's pooled carry comparison (issue #163) needs the carry benchmark's judged daily
+series (section 4C) and must read the very series this command judged, not compute it a second way. No file is written
+for a run of any other strategy, for a walk-forward, or when the run cannot be read.
+
+```json
+{"run_id": "<run id>", "ledger_sha256": "<ledger_sha256 of the run's manifest>",
+ "points": [{"time": "<ISO 8601 daily point>", "r": <judged daily return>}, ...]}
+```
+
+`points` is `judgedReturns` as the bar uses it: one point per daily return, dated at the daily point that ends it,
+`r` the USD return on a day short at both ends and 0 otherwise. `run_id` and `ledger_sha256` bind the series to its
+run and to the ledger the run's hashes were checked against; a reader refuses a file whose pair does not match its
+trial.
+
+The write is atomic (a temp file in the run folder, then a hard link to the final name) and the bytes are deterministic
+(2-space JSON, a final newline), so running the command again on the same run leaves the file as it was. A file that is
+already there and differs is never replaced: the command stops with exit code 1 before it writes anything else.
+
+Order and failures: the command checks the id, reads the run, then writes `judged-daily.json` first, then
+`risk/<id>.json` and `.md`. If a later write fails, `judged-daily.json` stays; running again with the same id is
+safe, because identical bytes are kept ("unchanged") and the rest is written then.
+
+Exit code 1 for this file has two causes. `already exists and differs`: the file there is not the series this run now
+judges. The run's hashes are verified, so the code that builds the series changed since the file was written. Compare
+the file's `points` with the `series.values` of an earlier `risk/<id>.json` of this run; then move the old file aside
+by hand (`trash <run>/judged-daily.json`) and run the command again, or stop and file an issue if the series should
+not have changed. A fresh `--id` does not help, the file is not per id. `cannot write <file>: <code>`: the run folder
+is not writable, or its filesystem refuses hard links (the write needs `link`).
+
+A run killed hard (SIGKILL, or SIGTERM from the `timeout` wrapper) between the temp write and its removal can leave
+`.judged-daily.json.<pid>.tmp` in the run folder. It never has the final name and is safe to `trash`.
+
+An all-zero series (a carry run never short at both ends) is written like any other; it is not a pass, and C1 for it is
+"not defined".
 
 ## What it reads
 

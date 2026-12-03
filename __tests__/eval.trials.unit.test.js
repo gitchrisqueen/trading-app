@@ -953,3 +953,50 @@ describe('the committed ledger', () => {
             fs.readdirSync(trials.DEFAULT_TRIALS_DIR).some(f => f.endsWith('.jsonl'))).toBe(true);
     });
 });
+
+describe('CSV formula cell neutralisation (#171)', () => {
+    test('prefixes text cells starting with =, +, - or @ with a quote and leaves negative numbers alone', () => {
+        const csv = trials.tableToCsv([
+            {run_id: 'r1', purpose: '=CMD|"/C calc"!A0', mean_r: -1.5},
+            {run_id: 'r2', purpose: '-2+3', mean_r: 2.5},
+            {run_id: 'r3', purpose: '+SUM(A1:A2)', mean_r: 0},
+            {run_id: 'r4', purpose: '@HYPERLINK("http://x")', mean_r: 0}
+        ]);
+        expect(csv).toContain("'=CMD|");
+        expect(csv).toContain(',-1.5,');
+        expect(csv).toContain("'-2+3");
+        expect(csv).toContain("'+SUM(A1:A2)");
+        expect(csv).toContain("'@HYPERLINK");
+    });
+
+    test('prefixes a leading tab or carriage return, before the quoting', () => {
+        const csv = trials.tableToCsv([
+            {run_id: 'r1', purpose: '\t=1+1'},
+            {run_id: 'r2', purpose: '\r=1+1'}
+        ]);
+        expect(csv).toContain(",,,'\t=1+1,");
+        expect(csv).toContain('"\'\r=1+1"');
+    });
+
+    test('prefixes a numeric-looking string, and leaves a number alone', () => {
+        const csv = trials.tableToCsv([{run_id: 'r1', purpose: '-1.5', mean_r: -1.5}]);
+        expect(csv).toContain("'-1.5");
+        expect(csv).toContain(',-1.5,');
+        expect(csv.match(/-1\.5/g)).toHaveLength(2);
+        expect(csv.match(/'-1\.5/g)).toHaveLength(1);
+    });
+
+    test('prefixes an object or array that prints as text starting with a formula character', () => {
+        const row = {run_id: 'r1', purpose: 'p', metrics_error: ['=1+1'], error: {toString: () => '@x'}};
+        const csv = trials.tableToCsv([row]);
+        expect(csv).toContain("'=1+1");
+        expect(csv).toContain("'@x");
+    });
+
+    test('does not prefix ordinary text, a leading space, or a formula character that is not first', () => {
+        const csv = trials.tableToCsv([{run_id: 'r1', purpose: 'a=b, c-d @e'}, {run_id: 'r2', purpose: ' =x'}]);
+        expect(csv).toContain('"a=b, c-d @e"');
+        expect(csv).toContain(' =x');
+        expect(csv).not.toContain("' =x");
+    });
+});

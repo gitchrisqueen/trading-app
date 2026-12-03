@@ -12,14 +12,16 @@
  *
  * Writes `<target>/risk/<id>.json` and `<target>/risk/<id>.md`, and prints the readable form. Reads only existing runs:
  * nothing is replayed, no trial is written, and bars and funding are read through the holdout guard (purpose
- * `research`). Exit code 0 whatever the criteria say; 1 on a bad argument or an existing output.
+ * `research`). For a carry run it also writes `<run>/judged-daily.json`, the judged series bound to its run.
+ * Exit code 0 whatever the criteria say; 1 on a bad argument, an existing output, or a `judged-daily.json` that
+ * differs or cannot be written.
  */
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
 const {execFileSync} = require('child_process');
-const {evaluate} = require('../../src/backtest/riskbar-read');
+const {evaluate, writeJudgedDaily, JUDGED_DAILY_FILE} = require('../../src/backtest/riskbar-read');
 const {renderRiskBar} = require('../../src/backtest/riskbar');
 
 const ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
@@ -79,6 +81,9 @@ function main(argv, overrides = {}) {
     if (fs.existsSync(jsonFile)) throw new Error(`${jsonFile} already exists; pick another --id`);
     const result = evaluate({walkforward: args.walkforward, run: args.run, costs2x: args.costs2x,
         runLog: args.runLog, loadHistory: overrides.loadHistory});
+    // A carry run only: the judged series, for the one reader that needs it (docs/eval-risk.md). A different file
+    // already there stops the command before it writes anything else.
+    const judged = result.judgedDaily ? writeJudgedDaily(args.run, result.judgedDaily) : null;
     const doc = Object.assign({kind: 'risk-bar', version: 1, id: args.id, writer: args.writer,
         created_at: (overrides.now || (() => new Date()))().toISOString(),
         git: overrides.git || gitState(), writes_trial: false}, result);
@@ -88,6 +93,7 @@ function main(argv, overrides = {}) {
     fs.writeFileSync(path.join(outDir, `${args.id}.md`), text + '\n');
     print(text);
     print(`[risk] Wrote ${jsonFile}`);
+    if (judged) print(`[risk] ${judged === 'written' ? 'Wrote' : 'Kept'} ${path.join(args.run, JUDGED_DAILY_FILE)}`);
     return 0;
 }
 
