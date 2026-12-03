@@ -1,0 +1,120 @@
+{
+  "name": "08e-funding-published-example",
+  "title": "Funding, the published Deribit example",
+  "covers": "funding with 1-minute bars and the constant `fundingRate8h` option",
+  "description": "Deribit's own example: a 1 BTC long (10000 USD at 10000) for one minute at a rate of 0.05% pays 0.000001041667 BTC. Here the rate comes from the constant `fundingRate8h` option and the bars are 1 minute long.",
+  "instrument": "BTC-PERPETUAL",
+  "options": {
+    "fundingRate8h": 0.0005
+  },
+  "bars": [
+    {
+      "time": 1700000000000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    },
+    {
+      "time": 1700000060000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    },
+    {
+      "time": 1700000120000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    }
+  ],
+  "orders": [
+    {
+      "afterBar": 0,
+      "orderType": "buy_market",
+      "amount": 10000,
+      "price": 0,
+      "label": "e1|entry",
+      "reduceOnly": false
+    },
+    {
+      "afterBar": 1,
+      "orderType": "sell_market",
+      "amount": 10000,
+      "price": 0,
+      "label": "x1|exit",
+      "reduceOnly": false
+    }
+  ],
+  "probes": [],
+  "exactEquity": false,
+  "expected": {
+    "ledger": [
+      {
+        "type": "deposit",
+        "time": null,
+        "amount": 1,
+        "position": 0,
+        "equity": 1
+      },
+      {
+        "type": "fill",
+        "time": 1700000060000,
+        "direction": "buy",
+        "price": 10001,
+        "amount": 10000,
+        "liquidity": "taker",
+        "fee": 0.00034996500349965005,
+        "realized_pnl": 0,
+        "position": 10000
+      },
+      {
+        "type": "fee",
+        "time": 1700000060000,
+        "price": 10001,
+        "amount": 10000,
+        "liquidity": "taker",
+        "fee": 0.00034996500349965005,
+        "position": 10000,
+        "equity": 0.9996500349965004
+      },
+      {
+        "type": "funding",
+        "time": 1700000120000,
+        "price": 10000,
+        "amount": -0.0000010416666666666667,
+        "rate_8h": 0.0005,
+        "position": 10000,
+        "equity": 0.9996489933298337
+      },
+      {
+        "type": "fill",
+        "time": 1700000120000,
+        "direction": "sell",
+        "price": 9999,
+        "amount": 10000,
+        "liquidity": "taker",
+        "fee": 0.00035003500350035,
+        "realized_pnl": -0.00020000000200000003,
+        "position": 0
+      },
+      {
+        "type": "fee",
+        "time": 1700000120000,
+        "price": 9999,
+        "amount": 10000,
+        "liquidity": "taker",
+        "fee": 0.00035003500350035,
+        "position": 0,
+        "equity": 0.9990989583243334
+      }
+    ],
+    "finalPosition": 0,
+    "realizedPnlBtc": -0.00020000000200000003,
+    "feesBtc": 0.0007000000070000001,
+    "fundingBtc": -0.0000010416666666666667,
+    "finalEquityBtc": 0.9990989583243334
+  }
+}

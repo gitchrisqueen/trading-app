@@ -1,0 +1,117 @@
+{
+  "name": "07b-short-target-and-stop-same-bar",
+  "title": "Short: target and stop in one bar",
+  "covers": "a target and a stop both inside one bar in pessimistic mode, short",
+  "description": "Bar 2 trades through both the stop and the target. In pessimistic mode the stop fills and the target is cancelled with nothing to reduce: the ledger has no target fill.",
+  "instrument": "BTC-PERPETUAL",
+  "options": {},
+  "bars": [
+    {
+      "time": 1700000000000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    },
+    {
+      "time": 1700000060000,
+      "open": 10000,
+      "high": 10020,
+      "low": 9998,
+      "close": 10005
+    },
+    {
+      "time": 1700000120000,
+      "open": 10005,
+      "high": 10060,
+      "low": 9970,
+      "close": 10000
+    }
+  ],
+  "orders": [
+    {
+      "afterBar": 0,
+      "orderType": "sell_limit",
+      "amount": 1000,
+      "price": 10010,
+      "label": "e1|entry",
+      "reduceOnly": false
+    },
+    {
+      "afterBar": 1,
+      "orderType": "buy_stop_market",
+      "amount": 1000,
+      "price": 10050,
+      "label": "x1|stop",
+      "reduceOnly": true
+    },
+    {
+      "afterBar": 1,
+      "orderType": "buy_limit",
+      "amount": 1000,
+      "price": 9980,
+      "label": "x2|target",
+      "reduceOnly": true
+    }
+  ],
+  "probes": [],
+  "exactEquity": false,
+  "expected": {
+    "ledger": [
+      {
+        "type": "deposit",
+        "time": null,
+        "amount": 1,
+        "position": 0,
+        "equity": 1
+      },
+      {
+        "type": "fill",
+        "time": 1700000060000,
+        "direction": "sell",
+        "price": 10010,
+        "amount": 1000,
+        "liquidity": "maker",
+        "fee": 0.000014985014985014985,
+        "realized_pnl": 0,
+        "position": -1000
+      },
+      {
+        "type": "fee",
+        "time": 1700000060000,
+        "price": 10010,
+        "amount": 1000,
+        "liquidity": "maker",
+        "fee": 0.000014985014985014985,
+        "position": -1000,
+        "equity": 0.999985014985015
+      },
+      {
+        "type": "fill",
+        "time": 1700000120000,
+        "direction": "buy",
+        "price": 10051,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0.000034822405730773055,
+        "realized_pnl": -0.00040751209789116464,
+        "position": 0
+      },
+      {
+        "type": "fee",
+        "time": 1700000120000,
+        "price": 10051,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0.000034822405730773055,
+        "position": 0,
+        "equity": 0.999542680481393
+      }
+    ],
+    "finalPosition": 0,
+    "realizedPnlBtc": -0.00040751209789116464,
+    "feesBtc": 0.00004980742071578804,
+    "fundingBtc": 0,
+    "finalEquityBtc": 0.999542680481393
+  }
+}

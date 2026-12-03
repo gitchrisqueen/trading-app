@@ -1,0 +1,113 @@
+{
+  "name": "11a-zero-cost-round-trip-long",
+  "title": "Zero-cost round trip, long",
+  "covers": "a zero-fee, zero-slippage round trip at the same price (equity exactly unchanged)",
+  "description": "makerFee = takerFee = 0 and slippageTicks = 0. A market buy and a market sell at the same price 10000 must leave equity exactly at the deposit, 1 BTC.",
+  "instrument": "BTC-PERPETUAL",
+  "options": {
+    "makerFee": 0,
+    "takerFee": 0,
+    "slippageTicks": 0
+  },
+  "bars": [
+    {
+      "time": 1700000000000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    },
+    {
+      "time": 1700000060000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    },
+    {
+      "time": 1700000120000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    }
+  ],
+  "orders": [
+    {
+      "afterBar": 0,
+      "orderType": "buy_market",
+      "amount": 1000,
+      "price": 0,
+      "label": "e1|entry",
+      "reduceOnly": false
+    },
+    {
+      "afterBar": 1,
+      "orderType": "sell_market",
+      "amount": 1000,
+      "price": 0,
+      "label": "x1|exit",
+      "reduceOnly": false
+    }
+  ],
+  "probes": [],
+  "exactEquity": true,
+  "expected": {
+    "ledger": [
+      {
+        "type": "deposit",
+        "time": null,
+        "amount": 1,
+        "position": 0,
+        "equity": 1
+      },
+      {
+        "type": "fill",
+        "time": 1700000060000,
+        "direction": "buy",
+        "price": 10000,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0,
+        "realized_pnl": 0,
+        "position": 1000
+      },
+      {
+        "type": "fee",
+        "time": 1700000060000,
+        "price": 10000,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0,
+        "position": 1000,
+        "equity": 1
+      },
+      {
+        "type": "fill",
+        "time": 1700000120000,
+        "direction": "sell",
+        "price": 10000,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0,
+        "realized_pnl": 0,
+        "position": 0
+      },
+      {
+        "type": "fee",
+        "time": 1700000120000,
+        "price": 10000,
+        "amount": 1000,
+        "liquidity": "taker",
+        "fee": 0,
+        "position": 0,
+        "equity": 1
+      }
+    ],
+    "finalPosition": 0,
+    "realizedPnlBtc": 0,
+    "feesBtc": 0,
+    "fundingBtc": 0,
+    "finalEquityBtc": 1
+  }
+}

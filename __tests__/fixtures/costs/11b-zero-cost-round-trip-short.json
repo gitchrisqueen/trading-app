@@ -1,0 +1,113 @@
+{
+  "name": "11b-zero-cost-round-trip-short",
+  "title": "Zero-cost round trip, short, limit orders",
+  "covers": "a zero-fee, zero-slippage round trip at the same price (equity exactly unchanged), short",
+  "description": "makerFee = takerFee = 0. A limit sell and a reduce-only limit buy at the same price 10010 must leave equity exactly at the deposit, 1 BTC. Bar 1 closes at 10015, above the buy limit, so the exit is not marketable on arrival.",
+  "instrument": "BTC-PERPETUAL",
+  "options": {
+    "makerFee": 0,
+    "takerFee": 0,
+    "slippageTicks": 0
+  },
+  "bars": [
+    {
+      "time": 1700000000000,
+      "open": 10000,
+      "high": 10000,
+      "low": 10000,
+      "close": 10000
+    },
+    {
+      "time": 1700000060000,
+      "open": 10000,
+      "high": 10020,
+      "low": 9998,
+      "close": 10015
+    },
+    {
+      "time": 1700000120000,
+      "open": 10015,
+      "high": 10016,
+      "low": 10000,
+      "close": 10003
+    }
+  ],
+  "orders": [
+    {
+      "afterBar": 0,
+      "orderType": "sell_limit",
+      "amount": 1000,
+      "price": 10010,
+      "label": "e1|entry",
+      "reduceOnly": false
+    },
+    {
+      "afterBar": 1,
+      "orderType": "buy_limit",
+      "amount": 1000,
+      "price": 10010,
+      "label": "x1|target",
+      "reduceOnly": true
+    }
+  ],
+  "probes": [],
+  "exactEquity": true,
+  "expected": {
+    "ledger": [
+      {
+        "type": "deposit",
+        "time": null,
+        "amount": 1,
+        "position": 0,
+        "equity": 1
+      },
+      {
+        "type": "fill",
+        "time": 1700000060000,
+        "direction": "sell",
+        "price": 10010,
+        "amount": 1000,
+        "liquidity": "maker",
+        "fee": 0,
+        "realized_pnl": 0,
+        "position": -1000
+      },
+      {
+        "type": "fee",
+        "time": 1700000060000,
+        "price": 10010,
+        "amount": 1000,
+        "liquidity": "maker",
+        "fee": 0,
+        "position": -1000,
+        "equity": 1
+      },
+      {
+        "type": "fill",
+        "time": 1700000120000,
+        "direction": "buy",
+        "price": 10010,
+        "amount": 1000,
+        "liquidity": "maker",
+        "fee": 0,
+        "realized_pnl": 0,
+        "position": 0
+      },
+      {
+        "type": "fee",
+        "time": 1700000120000,
+        "price": 10010,
+        "amount": 1000,
+        "liquidity": "maker",
+        "fee": 0,
+        "position": 0,
+        "equity": 1
+      }
+    ],
+    "finalPosition": 0,
+    "realizedPnlBtc": 0,
+    "feesBtc": 0,
+    "fundingBtc": 0,
+    "finalEquityBtc": 1
+  }
+}

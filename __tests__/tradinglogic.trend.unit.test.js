@@ -45,9 +45,10 @@ describe('determineTrend', () => {
         expect(tl.getTrend()).toBe('UNKOWN');
     });
 
-    test('KNOWN DEFECT (T10 and T22): determineTrades throws on an unknown trend', () => {
-        // KNOWN DEFECT (plan section 4, Trend): fixed by T10 and T22.
-        // an UNKNOWN trend throws, and nothing catches it.
+    test('KNOWN DEFECT (T22): determineTrades throws on an unknown trend', () => {
+        // KNOWN DEFECT (plan section 4, Trend): fixed by T22.
+        // an UNKNOWN trend throws. Since T10 the event queue catches it, so init and the bar callbacks
+        // survive (tradinglogic.bars.unit.test.js); the throw itself stays until T22.
         const tl = trendOf(f.TREND.tooShort);
         tl.curve = tl.curvePlacements.EQUAL;
         expect(() => tl.determineTrades()).toThrow('Trend is not known');

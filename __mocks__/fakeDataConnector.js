@@ -2,7 +2,7 @@
  * In-memory fake of the data-connector interface (src/interfaces/iDataConnector.js).
  * Every interface call is recorded in `calls` as {method, args}. State is set through the
  * constructor options or the public fields, and bar/order callbacks are fired with `emitBar()`
- * and `emitOrderUpdate()`.
+ * and `emitOrderUpdate()`, which resolve to whatever the subscribed callback returns.
  */
 
 const iDataConnector = require('../src/interfaces/iDataConnector');
@@ -54,14 +54,14 @@ class FakeDataConnector extends iDataConnector {
     async emitBar(instrument, timeframe, update) {
         const cb = this.barCallbacks.get(`${instrument}|${timeframe}`);
         if (cb) {
-            await cb(update);
+            return cb(update);
         }
     }
 
     async emitOrderUpdate(instrument, orders) {
         const cb = this.orderCallbacks.get(instrument);
         if (cb) {
-            await cb(orders);
+            return cb(orders);
         }
     }
 

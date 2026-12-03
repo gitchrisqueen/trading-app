@@ -61,12 +61,13 @@ module.exports = {
     // threshold: Jest drops files matched below from it, and the remaining files have few tests.
     // Add a global floor as tests land.
     coverageThreshold: {
-        // Characterisation suite (issue #52, docs/testing.md). Measured 91.51 / 86.01 / 86.25 / 91.66.
+        // Characterisation suite (issue #52, docs/testing.md) plus the T10 event-queue tests (issue #55).
+        // Measured 92.41 / 87.89 / 88.43 / 92.52.
         "**/src/tradinglogic.js": {
-            "statements": 91,
-            "branches": 86,
-            "functions": 86,
-            "lines": 91
+            "statements": 92,
+            "branches": 87,
+            "functions": 88,
+            "lines": 92
         },
         "**/src/utils.js": {
             "statements": 90,
