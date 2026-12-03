@@ -315,6 +315,29 @@ describe('counting amended trials', () => {
     });
 });
 
+describe('two amend records for the same run (#171)', () => {
+    test('the later one is marked a likely duplicate of the earlier, and both still count', () => {
+        const dir = freshDir();
+        amend(dir, [entry({run_id: 'old-run', reason: 'writer one'})], {writer: 'amend-a', time: at(10)});
+        amend(dir, [entry({run_id: 'old-run', reason: 'writer two', added_by: 'someone else'})],
+            {writer: 'amend-b', time: at(11)});
+        const [first, second] = list(dir);
+        expect(first.amend_duplicate_of).toBeNull();
+        expect(second.amend_duplicate_of).toBe(first.trial_id);
+        expect(counts(dir).overall).toMatchObject({started: 2, new_trials: 2, amended: 2});
+        const rows = trials.summaryTable([first, second]);
+        expect(rows.map(r => r.amend_duplicate_of)).toEqual([null, first.trial_id]);
+    });
+
+    test('amends that differ in a run id, label or hash are not marked, and a real trial never is', () => {
+        const dir = freshDir();
+        trials.finishTrial(start(dir, {}, {writer: 'w1', time: at(0)}), FINISH, {time: at(1)});
+        amend(dir, [entry({run_label: 'one'}), entry({run_label: 'two'}), entry({run_label: 'one', commit: COMMIT_B})]);
+        const rows = trials.summaryTable(list(dir));
+        expect(rows.map(r => r.amend_duplicate_of)).toEqual([null, null, null, null]);
+    });
+});
+
 describe('the table and the command mark amended trials', () => {
     function populated() {
         const dir = freshDir();
