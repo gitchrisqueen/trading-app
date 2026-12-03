@@ -47,6 +47,8 @@ const ENTRY_FILLS = ['market', 'maker_open'];
 const SECTION_START = '<!-- baselines:start -->';
 const SECTION_END = '<!-- baselines:end -->';
 const BASELINES_VERSION = 1;
+// The random runs' mean exposure may differ from the strategy's by this factor before a warning is raised
+const EXPOSURE_RATIO = 1.5;
 
 class BaselineError extends Error {
     constructor(message) {
@@ -713,6 +715,7 @@ function strategyBeside({trades, riskFraction, bars, account, currency}) {
     return {
         risk_fraction: riskFraction, trades: rs.length,
         fixed_fraction: {
+            drawdown_basis: 'closed trades only: equity is not marked inside a trade, so the drawdown is understated',
             definition: `risk ${riskFraction * 100}% of equity per trade, compounding; coin equity ` +
                 '(drawdown on closed trades), and the same equity valued in USD at the close of each exit bar',
             total_return_coin: coinReturn, max_drawdown_coin: coinDd,
@@ -781,8 +784,14 @@ const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) 
 const pct = (x, d = 1) => (x === null || x === undefined || !Number.isFinite(x) ? 'n/a' : (x * 100).toFixed(d) + '%');
 
 /** What a reader must know about this run before trusting the comparison. */
-function runWarnings({exitMix, trades, config, fundingModelled}) {
+function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure, randomExposure}) {
     const warnings = [];
+    if (Number.isFinite(strategyExposure) && Number.isFinite(randomExposure) && strategyExposure > 0 &&
+        (randomExposure > strategyExposure * EXPOSURE_RATIO || randomExposure < strategyExposure / EXPOSURE_RATIO)) {
+        warnings.push(`Exposure is not matched: the strategy was in a position ${pct(strategyExposure)} of the ` +
+            `window and the random runs ${pct(randomExposure)} on average (more than a factor of ${EXPOSURE_RATIO} ` +
+            'apart). The time limit and the resampled stops shape how long random trades stay open.');
+    }
     const moved = (exitMix.breakeven_stop || 0) + (exitMix.trail_stop || 0);
     if (moved > 0) {
         warnings.push(`${moved} of the strategy's ${trades} trades exited on a stop the engine moved (breakeven ` +
@@ -853,9 +862,10 @@ function computeBaselines(runDir, options = {}) {
     const beside = strategyBeside({trades: log.trades, riskFraction, bars, account: manifest.summary.account,
         currency: settings.settlementCurrency});
 
-    const fundingModelled = manifest.summary.account.funding_modelled;
+    const fundingModelled = !!(manifest.summary.account && manifest.summary.account.funding_modelled);
     const warnings = [].concat(own.warnings, random.warnings,
-        runWarnings({exitMix, trades: rows.length, config, fundingModelled}));
+        runWarnings({exitMix, trades: rows.length, config, fundingModelled,
+            strategyExposure: own.exposure.value, randomExposure: random.diagnostics.mean_exposure}));
 
     return {
         version: BASELINES_VERSION,
@@ -889,7 +899,7 @@ function distributionRow(label, block, digits) {
         `${block.runs_with_value} | ${place} |`;
 }
 
-function randomSection(title, r) {
+function randomSection(title, r, strategyExposure) {
     const e = r.expectancy_r;
     const m = r.max_hold_minutes;
     const limit = m === null ? 'none' : `${m} minute${m === 1 ? '' : 's'}`;
@@ -910,7 +920,9 @@ function randomSection(title, r) {
             `${fmt(e.distribution.p95_ci95[0], 3)} to ${fmt(e.distribution.p95_ci95[1], 3)}). The strategy's ` +
             `${fmt(e.strategy, 3)} R is ${r.passes_p95 ? 'ABOVE' : 'NOT above'} it` +
             `${r.passes_p95 && !r.passes_p95_upper_ci ? ', but not above the top of that interval' : ''}.`, '',
-        `Random runs: mean exposure ${pct(r.diagnostics.mean_exposure)}, mean fees ` +
+        `Exposure (share of the window in a position): strategy ${pct(strategyExposure)}, random runs ` +
+        `${pct(r.diagnostics.mean_exposure)} on average. Exposure is reported, not matched.`, '',
+        `Random runs: mean fees ` +
         `${fmt(r.diagnostics.mean_fees_r_per_trade, 3)} R per trade, exits ` +
         `${Object.entries(r.diagnostics.exit_mix).map(([k, v]) => `${k} ${pct(v)}`).join(', ')}.`, ''];
 }
@@ -931,9 +943,9 @@ function renderBaselinesSection(b) {
         lines.push('### Read this first', '', ...b.warnings.map(w => `- ${w}`), '');
     }
     lines.push('## Random entry', '');
-    lines.push(...randomSection('Random entry, broker fills', b.random_entry));
+    lines.push(...randomSection('Random entry, broker fills', b.random_entry, b.strategy.exposure));
     lines.push(...randomSection('Same, with the entry cost bound (maker fee, no slippage on entry)',
-        b.random_entry_entry_cost_bound));
+        b.random_entry_entry_cost_bound, b.strategy.exposure));
     lines.push('## Buy and hold', '',
         `Same bars (${bh.first_open} first open, ${bh.last_close} last close), starting equity ` +
         `${bh.starting_equity_coin} coin. Drawdowns use 1-minute closes. Return to drawdown is the total return ` +
@@ -943,7 +955,8 @@ function renderBaselinesSection(b) {
         '|---|---|---|---|---|---|---|',
         row('Hold the coin', bh.hold_coin),
         row('Constant coin-margined long, fixed USD size', bh.perpetual_long),
-        row(`Strategy at a fixed ${pct(s.risk_fraction, 2)} risk per trade`, s.fixed_fraction));
+        row(`Strategy at a fixed ${pct(s.risk_fraction, 2)} risk per trade (drawdown on closed trades only: ` +
+            'understated, so the ratio is an upper bound)', s.fixed_fraction));
     if (s.actual_account) {
         lines.push(`| Strategy, the run's own account (open trades marked) | ` +
             `${pct(s.actual_account.total_return_usd)} | n/a | n/a | ` +

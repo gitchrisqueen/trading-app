@@ -115,7 +115,8 @@ by the entry-cost gap. `diagnostics.mean_fees_r_per_trade` shows the fees the ra
 command also runs the same seeds with an entry that is cheaper than any market order the broker would fill
 (`random_entry_entry_cost_bound`): the next open itself at the maker rate, no slippage. It is not a broker rule and
 not reachable live. A strategy that clears the 95th percentile of this bound as well does not owe its pass to the
-entry-cost gap. The two runs are paired: the same seeds, the same draws.
+entry-cost gap. The two runs use the same seeds and the same drawn stop and target specifications; placements agree only until the
+first overlap rejection, because the two entry models exit on different bars.
 
 ## What it controls for, and what it does not
 
@@ -124,9 +125,13 @@ Controlled for:
 - the number of trades, and their long and short counts;
 - the stop distances and the targets (so the reward-to-risk is the strategy's);
 - the costs: the same fees, slippage, fill rule and funding setting, through the broker's rules;
-- exposure: one position at a time, a time limit no longer than the strategy's longest hold, and the share of the window
-  in a position is reported for the random runs (`diagnostics.mean_exposure`) beside the strategy's (`strategy.exposure`);
+- the one-position-at-a-time rule, and a time limit no longer than the strategy's longest hold;
 - entry timing: it is drawn uniformly, and nothing about *when* the strategy entered is used.
+
+Reported, not matched: **exposure**, the share of the window in a position. The report prints the strategy's
+(`strategy.exposure`) next to the random runs' mean (`diagnostics.mean_exposure`), and `warnings` says so when they differ
+by more than a factor of 1.5 either way. A strategy that sits in a position much longer or shorter than random trades do
+is compared with trades of another duration.
 
 Not controlled for, and what each can do to the reading:
 
@@ -161,12 +166,13 @@ and where the strategy sits.
   better for expectancy and profit factor; lower is better for drawdown, so the strategy beats a run whose drawdown is
   larger. A percentile of 97 means 97% of random runs did worse.
 - **`mc_se` and `ci95`**: the Monte Carlo error of that share with N runs, the binomial standard error
-  `sqrt(p (1 - p) / N)` and the Wilson 95% interval. With 1,000 seeds a share near 95% is known to about plus or minus 0.7
-  points. They describe the finite number of seeds. More seeds narrow them; they do not narrow the strategy's own
+  `sqrt(p (1 - p) / N)` and the Wilson 95% interval. With 1,000 seeds a share near 95% has a standard error of about 0.7
+  points (a 95% interval of about plus or minus 1.4). They describe the finite number of seeds. More seeds narrow them; they do not narrow the strategy's own
   uncertainty.
 - **`p_value`**: the one-sided Monte Carlo p-value `(1 + runs at least as good as the strategy) / (N + 1)` (Phipson and
   Smyth, 2010). It is never 0: with 1,000 seeds the smallest is about 0.001. It is not corrected for the number of
-  variants tried.
+  variants tried, nor for there being three figures: only expectancy gates `passes_p95`; the profit factor and drawdown
+  figures are context.
 - **`distribution.p95_ci95` and `p99_ci95`**: an order-statistic 95% interval for those percentiles, from the ranks
   `N q -/+ 1.96 sqrt(N q (1 - q))`. It is how far the estimated 95th percentile itself could be off.
 - **`passes_p95`**: the strategy's expectancy is above the estimated 95th percentile of the random expectancies. This is
@@ -205,7 +211,9 @@ inverse long with a fall to 8,000 and a rise to 12,500, are in the test file.
 - `fixed_fraction`: an account that risks the run's fixed fraction of equity per trade, compounding
   (`equity x (1 + f x R)` per trade, `drawdownPct` of `metrics.js`), in coin with the drawdown on closed trades; and the
   same coin equity valued in USD at the close of each trade's exit bar (closed-trade points and the end only), the
-  collateral being the coin. This is the figure comparable with the rows above; it is not a forecast of the engine's own
+  collateral being the coin. Its drawdown is on closed trades only (`drawdown_basis`): equity is not marked inside a
+  trade, while the buy-and-hold rows use every 1-minute close. The strategy's drawdown is therefore understated and its
+  return-to-drawdown ratio is an upper bound; the report labels that row. It is not a forecast of the engine's own
   account (the engine's size follows the stop and the odds-enhancer score, not a fixed fraction).
 - `actual_account`: the run's own account, from the deposit to the account total at the end, open trades marked, in coin
   and in USD at the first open and the last close.
@@ -225,6 +233,10 @@ inverse long with a fall to 8,000 and a rise to 12,500, are in the test file.
 
 ## Limits
 
+- **The hash check is an integrity check, not authentication.** The hashes sit in the same `manifest.json` that anyone
+  who can edit the folder can edit. It catches accidental edits, not a forged run folder.
+- **Two files are written one after the other** (`baselines.json`, then `report.md`). After a crash, run the command again.
+- **No upper bound on `--seeds`.** A very large value runs for a long time and holds every seed's figures in memory.
 - **Inverse contracts and pessimistic same-bar fills only.** A linear contract (task V01b) or `sameBarMode: ohlc_path` is
   refused.
 - **Funding is a constant rate.** The run config carries only `fundingRate8h`, not a series, so that is all the baselines

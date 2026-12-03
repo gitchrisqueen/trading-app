@@ -1097,7 +1097,10 @@ describe('a run folder', () => {
         expect(text).toMatch(/Expectancy 95th percentile of the random runs: .* The strategy's .* R is (ABOVE|NOT)/);
         expect(text).toContain('| Hold the coin |');
         expect(text).toContain('| Constant coin-margined long, fixed USD size |');
-        expect(text).toContain('| Strategy at a fixed 1.00% risk per trade |');
+        expect(text).toContain('| Strategy at a fixed 1.00% risk per trade (drawdown on closed trades only: ' +
+            'understated, so the ratio is an upper bound) |');
+        expect(b.strategy_beside.fixed_fraction.drawdown_basis).toMatch(/^closed trades only/);
+        expect(text).toMatch(/Exposure \(share of the window in a position\): strategy .*%, random runs .*% on/);
         expect(text).toContain('| Strategy, the run\'s own account (open trades marked) |');
         expect(text).toContain('a bound: better than any broker fill');
         expect(text.split('\n').filter(l => l.length > 0)).not.toContain(undefined);
@@ -1134,6 +1137,18 @@ describe('warnings and the rendered section', () => {
         expect(all).toMatch(/1 strategy trade\(s\) were open at the end of the run/);
         expect(all).toMatch(/legacy sizing/);
         expect(all).toMatch(/Funding was not modelled/);
+    });
+
+    test('exposure that differs by more than a factor of 1.5 is warned about, in the report too', () => {
+        const base = {exitMix: {target: 1}, trades: 1, config: {sizingMode: 'spec'}, fundingModelled: true};
+        const warn = (strategyExposure, randomExposure) => B.runWarnings(Object.assign({}, base,
+            {strategyExposure, randomExposure})).join(' ');
+        expect(warn(0.1, 0.3)).toMatch(/Exposure is not matched: the strategy was in a position 10.0% of the/);
+        expect(warn(0.3, 0.1)).toMatch(/random runs 10.0% on average/);
+        expect(warn(0.1, 0.14)).toBe('');
+        expect(warn(0.1, 0.07)).toBe('');
+        expect(warn(0, 0.5)).toBe('');
+        expect(warn(null, 0.5)).toBe('');
     });
 
     test('an undefined strategy expectancy gives no verdict and no placement', () => {
