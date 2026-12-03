@@ -35,7 +35,12 @@ reward-to-risk minimum and the odds-enhancer minimum), just before it would be a
 5. **Veto.** A `buy` (a new long) whose decision hour is in the top decile is not queued. A `sell` is never blocked.
 6. **When it acts.** Only when a bracket would be queued. It does not remove a bracket already waiting in the queue,
    does not cancel a resting order and does not close an open position. It can only stop a bracket from being
-   queued: it never places, widens or keeps one.
+   queued: it never places, widens or keeps one. Under the spec exit rules the queue holds one bracket per zone pair
+   and a newer bracket replaces a queued one (issue #193, PR #207). A vetoed bracket is not queued, so it replaces
+   nothing: a bracket of the same zone pair that the filter let through when it was queued stays in the queue, as it
+   would have stayed had no newer bracket been found.
+   The filter applies to the reversal entries of the strategy (`determineTrades`). Variant V03's
+   `zoneTradeMode: "break_retest"` takes no such entry, so the backtest command refuses the two together.
 7. **Record.** In a backtest, a blocked bracket gets one record in `decisions.json` the first time it is blocked:
    `uid: null` (so the trade log never joins it to an order), `blockedUid` (the bracket's uid), `blocked: "Funding in
    its top decile"`, the usual facts (zone, timeframe, curve, trend, reward-to-risk, odds enhancers) and
@@ -63,7 +68,7 @@ run and not tuned. There is one parameter set; nothing is swept.
 
 | Parameter | Value | Source |
 |---|---|---|
-| `fundingFilter` | absent or `"off"` (default), `"on"` | The switch. Not added to `DEFAULT_PARAMS`, so the parameter hash of every run without it is unchanged. Needs `fundingHistory`; refused with `tsmom` and `carry` |
+| `fundingFilter` | absent or `"off"` (default), `"on"` | The switch. Not added to `DEFAULT_PARAMS`, so the parameter hash of every run without it is unchanged. Needs `fundingHistory`; refused with `tsmom`, `carry` and `zoneTradeMode: "break_retest"` |
 | Measure | the sum of `interest_1h` over the last 8 whole hours (`MEASURE_HOURS`) | Research default. 8 hours is the unit Deribit quotes funding in (`interest_8h`); summing the hourly rows keeps the knowledge time of each hour exact, where `interest_8h` is only "close to" that sum ([backtest.md](backtest.md)) |
 | Reference window | trailing 365 days (`WINDOW_DAYS`) | Research default. A trailing window follows changes in the funding level over the years; an expanding one would rank 2024 funding against 2019's. One year holds every season once |
 | Minimum history | 7,884 measures (90% of the window, `MIN_MEASURES`); before that nothing is blocked | Research default. A decile of a short history is noise; with less than the window the filter passes every bracket and the record says `too little funding history` |
@@ -162,9 +167,11 @@ one-year range. In those seven weeks the filter vetoed 14 buy brackets, all insi
 limits refused every entry anyway. So it never removed a trade that could have been taken. That is not "no
 effect": the filter never had a chance to act on a trade.
 
-These runs were made at commit 7d7fbc7, before PR #184 (issue #179: a queued limit entry is no longer sent as a
-stop-market order once price is inside its zone) merged into this branch. That PR changes how entries fill, so these
-figures describe the engine before it; they were not re-run.
+**These trials predate two engine changes and are not comparable with later runs.** They were made at commit
+7d7fbc7, before PR #184 (issue #179: a queued limit entry is no longer sent as a stop-market order once price is
+inside its zone) and PR #207 (issue #193: one bracket per zone pair, master commit 24e1f15) merged into this branch.
+Both change which entries are queued and how they fill, so every figure below describes the engine before them. They
+were not re-run. Do not put them in one table with runs made on or after 24e1f15 without this note.
 
 Run on 2026-12-03 at commit 7d7fbc7, both configurations once, each in its own run slot, with `npm run backtest`
 (log kept, not `--quiet`) then `npm run backtest:report`. Trials `tr_10a38e26fa3250ec` (filter off, `zone-baseline`)
