@@ -149,7 +149,8 @@ describe('the command', () => {
     test('--folds-only prints the table and reads nothing, runs nothing and writes nothing', async () => {
         const out = path.join(dir, 'out');
         expect(await run([configFile(), '--out', out, '--folds-only'])).toBe(0);
-        expect(printed).toHaveLength(1);
+        expect(printed).toHaveLength(2);
+        expect(printed[1]).toMatch(/^Config sha256: [0-9a-f]{64} \(the first 12 characters/);
         expect(calls).toHaveLength(0);
         expect(fs.existsSync(out)).toBe(false);
     });

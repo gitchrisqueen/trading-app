@@ -48,7 +48,7 @@ folds can be reviewed before anything runs. `--allow-dirty` and `--writer` are p
 | `to` | the holdout start | The research end, a UTC date. The last fold ends at or before it. Never later than the holdout start: a later value is refused (below) |
 | `mode` | `anchored` | `anchored` (the training window starts at `from` and grows) or `rolling` (it keeps `trainMonths` and slides) |
 | `trainMonths`, `testMonths` | 12, 3 | Whole calendar months. The step between folds is `testMonths` |
-| `candidates` or `grid` | one required | A list of override objects, or a grid whose keys each list values (the cartesian product, keys sorted, values in the order written). An override may set a run-config key except `from`, `to`, `family`, `purpose`, `data`, `instrument`, `venue`, `broker`, `startingEquityBTC`, `marketSetup` and `fundingHistory`: a candidate is a parameter set, and the costs, the funding series, the account and the market setup are in `base`, shared by every candidate. The strategy keys (`strategy`, `tsmom`, the rule switches, the exit and entry parameters, `timeframes`) may vary. (Selection is by training expectancy, so a candidate allowed to lower its own costs would tend to win and pass the cheaper execution to the out-of-sample log.) The keys `__proto__`, `constructor` and `prototype` are refused |
+| `candidates` or `grid` | one required | A list of override objects, or a grid whose keys each list values (the cartesian product, keys sorted, values in the order written). An override may set a run-config key except `from`, `to`, `family`, `purpose`, `data`, `instrument`, `venue`, `broker`, `startingEquityBTC`, `marketSetup` and `fundingHistory`: a candidate is a parameter set, and the costs, the funding series, the account and the market setup are in `base`, shared by every candidate. The strategy keys (`strategy`, `tsmom`, the rule switches, the exit and entry parameters, `timeframes`) may vary. (Selection is by the training score, so a candidate allowed to lower its own costs would tend to win and pass the cheaper execution to the out-of-sample log.) The keys `__proto__`, `constructor` and `prototype` are refused |
 | `maxCandidates` | 32 | May be lowered, never raised. A list or a grid above the limit is refused before anything runs |
 | `selection` | `profit_score` | The selection rule (below): `profit_score` or `expectancy_r` |
 | `minTrainTrades`, `minTrainExpectancyR` | 30, 0 | The floors a candidate must meet on the training window to be selectable: at least `minTrainTrades` trades, and a selection score above `minTrainExpectancyR` (in R, whichever rule is used) |
@@ -243,7 +243,7 @@ slippage, no funding. That gives 3 folds (test windows March, April and May 2025
 The config is `docs/examples/walkforward-tooling-demo.json`. Its normalised config hash is
 `75477052579497dbcee86078c4acfb39b078b8642ffcffc965e5e2fb07ff7a34`, and the nine runs of this demonstration carry
 `config 754770525794` in their ledger purposes. Run `npm run backtest:walkforward -- docs/examples/walkforward-tooling-demo.json
---folds-only` to print its fold table. The data path in it is relative: put the fetched bars under `data/deribit/BTC-PERPETUAL/1/`
+--folds-only` to print its fold table and its config hash (the command prints `Config sha256:` after the table). The data path in it is relative: put the fetched bars under `data/deribit/BTC-PERPETUAL/1/`
 (`docs/data.md`) first.
 
 Measured on 2026-12-03 on one machine, not reproduced by CI. The per-run figures are the replay seconds in each run's

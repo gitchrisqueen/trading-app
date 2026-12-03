@@ -131,6 +131,7 @@ async function main(argv, overrides = {}) {
     const config = wf.normaliseConfig(raw, {evalDir: overrides.evalDir});
     const folds = wf.buildFolds(config);
     out(wf.formatFoldTable(config, folds));
+    out(`Config sha256: ${wf.configHash(config)} (the first 12 characters are in the purpose of every run)`);
     if (args.foldsOnly) return 0;
 
     const id = args.id || `wf-${wf.configHash(config).slice(0, 12)}`;
