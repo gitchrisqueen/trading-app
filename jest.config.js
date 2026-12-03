@@ -180,6 +180,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // slowtrend (V02, issue #97): measured 100 / 100 / 100 / 100
+        "**/src/engine/slowtrend.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // strategyengine: measured 97.89 / 90.99 / 100 / 97.82 (T21, merged with T23)
         "**/src/engine/strategyengine.js": {
             "statements": 97,

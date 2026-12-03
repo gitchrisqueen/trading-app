@@ -58,6 +58,10 @@ const DEFAULT_PARAMS = Object.freeze({
     // start-up refuses it (assertContextRules).
     contextRules: 'spec',
 
+    // --- Slow-trend gate (variant V02, src/engine/slowtrend.js, docs/variant-slow-trend.md) ---
+    // `slowTrendGate: 'on'` blocks a zone trade against the slow trend. It is deliberately not a default here: absent
+    // means off, so every parameter set and parameter hash without it is unchanged.
+
     // --- Curve (HTF) ---
     // The range between supply and demand proximal lines is split into this many parts
     curveDivisions: 3,

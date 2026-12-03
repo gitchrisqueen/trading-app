@@ -21,6 +21,7 @@ const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./params');
 const exits = require('./exits');
+const slowTrend = require('./slowtrend');
 const zoneBreak = require('./zonebreak');
 const candles = require('./candles');
 const tlUtils = require('../utils');
@@ -186,6 +187,7 @@ class StrategyEngine {
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
         assertScoringRules(this.params, this.isBacktest);
+        slowTrend.assertSlowTrendGate(this.params);
     }
 
     /**
@@ -223,6 +225,7 @@ class StrategyEngine {
         exits.assertExitRules(p, this.isBacktest);
         assertFreshnessRules(p, this.isBacktest);
         assertScoringRules(p, this.isBacktest);
+        slowTrend.assertSlowTrendGate(p, snapshot.timeframes);
         let now = snapshot.now;
         let result = {
             baseMaps: {},
@@ -370,7 +373,12 @@ class StrategyEngine {
                 // The confirmation order is part of the spec exit rules (T23); the legacy exit rules have none
                 reason = 'Confirmation entry needs exitRules spec';
             }
-            intents.push({
+            // Entry filters (variants, off by default) see only a bracket that passed every rule, as in TradingLogic
+            let filter = reason === null ? this.entryFilter(bo, barMaps, snapshot, p) : null;
+            if (filter !== null && filter.blocked !== null) {
+                reason = filter.blocked;
+            }
+            let intent = {
                 uid: tradePlan.getBOUID(bo, tradeOrder.targetZoneTimeStampMilli, tradeOrder.entryZoneTimeStampMilli),
                 timeframe: cell.timeframe,
                 zone: cell.zone,
@@ -385,7 +393,8 @@ class StrategyEngine {
                 // setup is not accepted.
                 entryMode: reason === null ? decision.entryMode : null,
                 reason: reason
-            });
+            };
+            intents.push(filter === null ? intent : Object.assign(intent, {slowTrend: filter.slowTrend}));
         }
         return intents;
     }
@@ -474,6 +483,20 @@ class StrategyEngine {
             reward: reward,
             risk: Math.abs(planned.entry - planned.stop)
         }, p);
+    }
+
+    /**
+     * The entry filters for a bracket that passed every rule (TradingLogic.entryFilter): null when none is on, else
+     * `{blocked, ...facts}`. Today the one filter is the slow-trend gate, on the closed bars of the daily role.
+     * @private
+     */
+    entryFilter(bo, barMaps, snapshot, p) {
+        if (!slowTrend.isOn(p)) {
+            return null;
+        }
+        let role = slowTrend.dailyRole(snapshot.timeframes);
+        return slowTrend.check(p, bo.direction, closedBars(barMaps[role], snapshot.timeframes[role], snapshot.now),
+            snapshot.now);
     }
 
     /** Entry zone to trade order (TradingLogic.getTradeOrder). @private */
