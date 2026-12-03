@@ -65,8 +65,8 @@ too). If the heap runs out, Node aborts with "JavaScript heap out of memory" and
 line; nothing has been written by then (the files are written only after the whole computation), so re-run with the flag.
 The memory and time of a full multi-year ledger were not measured for this change (the test suite proves the reader on a
 ledger made of 60,000 funding rows and on read sizes down to one byte, and that the whole-file read is never used).
-`requests.json` and `decisions.json` are still read whole: they hold one record per order and per decision (155 orders and
-2,407 daily decisions for the long-short benchmark reference run in `docs/benchmark-tsmom.md`), not one per bar.
+`requests.json` and `decisions.json` are still read whole: they hold one record per order call and per decision (one a day
+for the trend benchmark), not one per bar.
 
 ## The random-entry null model
 
