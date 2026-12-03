@@ -191,14 +191,16 @@ describe('report on a real run', () => {
         expect(t.risk_ccy).toBeCloseTo(30 * (1 / 99.5 - 1 / 101), 12);
         expect(t.r_multiple).toBeCloseTo((10 * (1 / 101 - 1 / 107) - 0.00001485148514851485 -
             0.000014018691588785045) / (10 * (1 / 99.5 - 1 / 101)), 8);
-        expect(out.unfilled).toHaveLength(1);                         // the queued sell, still resting at the end
+        // The sell bracket queued after the exit finds price in its supply zone: a missed limit entry under the spec
+        // rules (#179), so nothing rests at the end (before #179 it went out as a stop-market entry and never filled)
+        expect(out.unfilled).toHaveLength(0);
 
         const csv = fs.readFileSync(path.join(runDir, 'tradelog.csv'), 'utf8').trimEnd().split('\n');
         expect(csv).toHaveLength(2);
         const metrics = JSON.parse(fs.readFileSync(path.join(runDir, 'metrics.json'), 'utf8'));
         expect(metrics.sample).toMatchObject({trades: 1, seed: 3, bootstrap_reps: 200});
-        expect(metrics.exclusions.never_filled_brackets).toBe(1);
-        expect(metrics.unfilled_brackets).toHaveLength(1);
+        expect(metrics.exclusions.never_filled_brackets).toBe(0);
+        expect(metrics.unfilled_brackets).toHaveLength(0);
         expect(metrics.caveats.join(' ')).toMatch(/Funding was not modelled/);
         // a replay of 5 minutes is not turned into a monthly rate
         expect(metrics.trades_per_month.value).toBeNull();

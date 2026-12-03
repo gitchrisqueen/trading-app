@@ -189,8 +189,10 @@ function fileStore(file, io = {}) {
     const lockPath = `${resolved}.lock`;
     const held = io.heldLocks || HELD_LOCKS;
     let locked = false;
+    let token = null;
     if (io.lock) {
-        // One engine per state file: a second one would overwrite the first one's halt. The lock file holds the pid.
+        // One engine per state file: a second one would overwrite the first one's halt. The lock file holds the pid
+        // and a token unique to this store (`<pid>:<tag>`), so a lock is told apart from a later one with the same pid.
         // A second store in this process is refused from the in-process set. A lock left by a process that no
         // longer runs is taken over, and so is one holding this process's own pid that this process does not hold
         // (a container restarted with the same pid).
@@ -207,18 +209,101 @@ function fileStore(file, io = {}) {
                 return e.code === 'EPERM';
             }
         });
-        try {
-            fsys.writeFileSync(lockPath, String(pid), {flag: 'wx', mode: 0o600});
-        } catch (e) {
-            if (e.code !== 'EEXIST') {
+        const sleep = io.wait || ((ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms));
+        const tag = `${pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+        token = `${pid}:${tag}`;
+        const removeQuietly = (target) => {
+            try {
+                fsys.unlinkSync(target);
+            } catch (e) {
+                // already gone
+            }
+        };
+        // Creates `target` holding this store's token, or returns false when it exists. The token is written to a
+        // private file first and hard-linked to `target`; link fails with EEXIST when `target` exists, so exactly one
+        // process creates it, and it is never seen empty or half written.
+        const publish = (target) => {
+            const tmp = `${target}.${tag}.tmp`;
+            try {
+                fsys.writeFileSync(tmp, token, {flag: 'wx', mode: 0o600});
+                try {
+                    fsys.linkSync(tmp, target);
+                    return true;
+                } catch (e) {
+                    if (e.code === 'EEXIST') {
+                        return false;
+                    }
+                    throw e;
+                }
+            } finally {
+                removeQuietly(tmp);
+            }
+        };
+        const readRaw = (target) => {
+            try {
+                return String(fsys.readFileSync(target, 'utf8')).trim();
+            } catch (e) {
+                if (e.code === 'ENOENT') {
+                    return null;
+                }
                 throw e;
             }
-            const holder = parseInt(String(fsys.readFileSync(lockPath, 'utf8')).trim(), 10);
+        };
+        // An empty or unparsable lock may be a writer between its create and its write (versions before #167 wrote
+        // in two steps): read it again after a short bounded wait before judging it.
+        const readSettled = () => {
+            let raw = readRaw(lockPath);
+            for (let i = 0; raw !== null && !(parseInt(raw, 10) > 0) && i < 3; i += 1) {
+                sleep(10);
+                raw = readRaw(lockPath);
+            }
+            return raw;
+        };
+        const takeoverPath = `${lockPath}.takeover`;
+        let acquired = false;
+        for (let attempt = 0; !acquired && attempt < 4; attempt += 1) {
+            if (publish(lockPath)) {
+                acquired = true;
+                break;
+            }
+            const seen = readSettled();
+            if (seen === null) {
+                continue; // released meanwhile: try to create it again
+            }
+            const holder = parseInt(seen, 10);
             if (Number.isInteger(holder) && holder > 0 && holder !== pid && alive(holder)) {
                 throw new Error(`the risk state file ${resolved} is in use by process ${holder}` +
                     ` (lock ${lockPath}); run one engine per state file`);
             }
-            fsys.writeFileSync(lockPath, String(pid), {mode: 0o600});
+            // A stale lock is removed only by the process that holds `<lock>.takeover`, and only while it still
+            // holds what was judged stale: the same content, and every lock this version writes carries a unique
+            // token, so a lock created meanwhile by a process with the stale pid differs. A lock is never replaced
+            // in place: a fresh one appears only through publish, which fails if any lock exists. So two takers
+            // cannot both win, and a live lock created meanwhile is never removed.
+            if (!publish(takeoverPath)) {
+                sleep(10);
+                continue;
+            }
+            try {
+                if (readRaw(lockPath) === seen) {
+                    fsys.unlinkSync(lockPath);
+                    acquired = publish(lockPath); // false: another process created it after the unlink
+                }
+            } finally {
+                try {
+                    fsys.unlinkSync(takeoverPath);
+                } catch (e) {
+                    // Left behind, it makes every later start that finds a stale lock refuse: say why
+                    console.error(`[risklimits] could not remove the takeover file ${takeoverPath}: ${e.message};` +
+                        ' remove it by hand once no other engine is starting');
+                }
+            }
+        }
+        if (!acquired) {
+            const taker = readRaw(takeoverPath);
+            throw new Error(`could not take the lock ${lockPath} of the risk state file ${resolved}` +
+                (taker === null ? '; try again' : `: a takeover is in progress or was interrupted (${takeoverPath}` +
+                    ` names process ${parseInt(taker, 10) || taker}); if no engine runs, remove that file by hand`));
         }
         locked = true;
         held.add(lockPath);
@@ -226,15 +311,17 @@ function fileStore(file, io = {}) {
     return {
         kind: 'file',
         path: resolved,
-        /** Remove the lock (a clean stop). */
+        /** Remove the lock (a clean stop), only while it still holds this store's token. */
         release: () => {
             if (locked) {
                 locked = false;
                 held.delete(lockPath);
                 try {
-                    fsys.unlinkSync(lockPath);
+                    if (String(fsys.readFileSync(lockPath, 'utf8')).trim() === token) {
+                        fsys.unlinkSync(lockPath);
+                    }
                 } catch (e) {
-                    // already gone
+                    // already gone, or unreadable: never remove a lock that may not be ours
                 }
             }
         },

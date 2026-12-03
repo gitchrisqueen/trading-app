@@ -1093,17 +1093,9 @@ describe('a run folder', () => {
         expect(() => B.verifyRunHashes(path.join(dir, 'missing'))).toThrow(/Cannot read the run manifest/);
     });
 
-    test('a run with no trades, a window under two bars, an unsupported setting: each is refused', async () => {
-        // A run that took no trade: its ledger holds only the deposit (the manifest hash is made to match)
-        const quiet = await makeRun();
-        const ledgerFile = path.join(quiet, 'ledger.json');
-        const deposit = readJson(ledgerFile).filter(e => e.type === 'deposit');
-        fs.writeFileSync(ledgerFile, JSON.stringify(deposit) + '\n');
-        const manifestFile = path.join(quiet, 'manifest.json');
-        const m = readJson(manifestFile);
-        m.ledger_sha256 = require('../src/backtest/runner').hashJson(deposit);
-        fs.writeFileSync(manifestFile, JSON.stringify(m));
-        expect(() => main([quiet, '--seeds', '3'], () => {})).toThrow(/no trades with an R multiple/);
+    test('a window under two bars and an unsupported setting are refused', async () => {
+        // (A run with no trade, or none with an R multiple, is no longer refused: it gets the hold-only comparison,
+        // tested in backtest.baselines-benchmarks.unit.test.js, issue #146.)
         const sparse = await makeRun();
         expect(() => B.computeBaselines(sparse, {seeds: 2, loadHistory: () => ({length: 1})}))
             .toThrow(/fewer than 2 bars/);

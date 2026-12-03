@@ -7,6 +7,7 @@
 ```bash
 npm ci
 npm test                                # every suite, with coverage and the per-file floors
+npm run test:serial                     # same suites in band with --detectOpenHandles, to find a leaked handle
 npx jest tradinglogic --coverage=false  # only the engine suites, faster
 ```
 
@@ -28,20 +29,27 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 | `engine.context.unit.test.js` | T22: the curve, the trend and the decision table on their own, with hand-built zones and candles; all 18 cells; the no-throw property test; the `contextRules` guard |
 | `tradinglogic.trades.unit.test.js` | `determineTrades`, `getTradeOrder`, `getOpposingZone`, `getOddEnhancers`, `getLegsOut`, `getBORRratio` |
 | `tradinglogic.sizing.unit.test.js` | `getRiskInTicks`, `getTradeSize`, `getLeverage`, `getRiskMultiplier`, `getMaxAccountRiskUSD`, `getAccountTotalUSD` |
-| `tradinglogic.orders.unit.test.js` | `queueOrder`, `placeQueuedBracketOrders`, `handleMissedEntries`, `updateTrailStops`, `removeBrokenBracketOrders` |
+| `tradinglogic.orders.unit.test.js` | `queueOrder`, `placeQueuedBracketOrders`, `handleMissedEntries`, `updateTrailStops`, `removeBrokenBracketOrders`. Since #179 a queued limit entry that finds price at its entry or inside its zone is not sent; the old stop-market entry is pinned in a `legacy exit rules` block |
 | `tradinglogic.bars.unit.test.js` | `getAPIBars`, `addBarToMap`, `removeFirstBarFromMap`, `addSubscribedBarToMap`, `init` and its bar and order callbacks |
 | `tradinglogic.bracket.unit.test.js` | The bracket order flow (entry first, `reduce_only` legs after the fill). Written for T02, not part of this suite |
-| `engine.trademanager.repeat.unit.test.js` | Issue #121: a finished bracket uid is never queued or placed again; every entry fill ends with legs placed or the position closed; restart, partial-fill and missed-entry neighbours; a synthetic backtest replay of the repeat signal. Not part of this suite |
+| `engine.trademanager.repeat.unit.test.js` | Issue #121: a finished bracket uid is never placed again (under `exitRules: 'legacy'` never queued again either; under the spec rules a new trade with the same prices goes out under a repeat label, #193); every entry fill ends with legs placed or the position closed; restart, partial-fill and missed-entry neighbours; a synthetic backtest replay of the repeat signal under both settings. Not part of this suite |
+| `engine.trademanager.zonepair.unit.test.js` | Issue #193: the zone pair of a uid; one bracket per zone pair queued or on the exchange (a newer decision replaces the queued one, a resting entry is kept, a restart's open order blocks the pair); the re-score of a queued bracket and of a resting entry (dropped or cancelled under the minimum, the fill visit excepted, partial fills, failed cancels, backoff); a pair traded again at the lower freshness; interactions with the #179 missed rule, item 25, the one-bracket guard, the risk limits, confirmation and seiden modes; the legacy settings; seeded replays that count entries and fills per zone pair (seeds 41 and 34). Not part of this suite |
 | `tradinglogic.events.unit.test.js` | The injected clock and the serial event queue (`enqueueEvent`, `drain`). Written for T10, not part of this suite |
 | `engine.strategyengine.unit.test.js` | `StrategyEngine.evaluate` gives TradingLogic's answers on the fixtures. Written for T17, not part of this suite |
 | `backtest.replay-equivalence.unit.test.js` | A seeded four-day synthetic replay through the real engine and the simulated broker: the ledger hash and the order calls, pinned on master before the #123 speed work. A change meant to keep every result must leave it passing. Not part of this suite |
 | `engine.barseries.unit.test.js` | `BarSeries` gives the old copy-and-sort ranges and touch counts through appends, evictions, edits, inserts and clock moves (#123). Not part of this suite |
 | `engine.modules.unit.test.js`, `iBroker.contract.unit.test.js` | The engine module boundaries, the parameters object and the Broker interface. Written for T17, not part of this suite |
 | `engine.exits.unit.test.js` | T23: the exit plans along price paths, the stop moves (never away from profit, never to or past price), the technical trail on hand-built zones, the stop-buffer arithmetic, the confirmation entry, the missed-entry rule, the `exitRules` guard, and each rule with partial fills, a rejected stop edit, a failed cancel and a restart; a synthetic backtest replay per exit setting. Not part of this suite |
+| `engine.exits.v08a.unit.test.js` | V08a: the structure trail (only toward profit, only from pivots confirmed on closed bars, no lookahead when later bars change) and the time stop (a reduce_only close; a stop or target filling around it, a rejected or partly filled close, a failed cancel, a restart), each on and off; the default-off config and parameter hashes; the `time_stop` exit reason; StrategyEngine and TradingLogic parity with each exit on and off; synthetic backtest replays. Not part of this suite |
 | `engine.freshness.unit.test.js` | T20: the visit count on hand-built candles (no return, wick, body, one visit over several bars, two visits, a visit in progress, counting after the leg-out), scores, the one definition of fresh, and a property test that incremental counting equals a full recount. Written for T20, not part of this suite |
 | `engine.risklimits.unit.test.js` | T24: each risk limit at, just under and just over its threshold, the trading day boundary, persistence across a restart, the kill switch, the live gate, the one choke point and its placement paths, protective orders never blocked, `flattenOnHalt`, bounded retries, and synthetic backtest replays of a daily-loss trip and a drawdown halt. Not part of this suite |
 | `backtest.order-parity.unit.test.js` | E06d: the same seeded bars through the real engine on the Deribit adapter (network faked) and on the simulated broker; the order actions must be equal. See "Order parity" below. Not part of this suite |
+| `eval.lookahead.unit.test.js` | E06b: the run command path on synthetic data for `zones`, `tsmom` and `carry`, with bars and funding changed from a cut time on (shift, reflect, nudge, truncate): nothing emitted before the cut may differ, plus leaky stand-ins that must be caught. See [eval-code.md](eval-code.md), "Lookahead test". `npm run eval:lookahead`. Not part of this suite |
+| `engine.restingentry.unit.test.js` | Issue #192, the invariant that an entry the engine sends ends in a fill or a cancel once price is crossed through it or passes the missed-entry line, so no resting entry blocks `canOpenNewBracket` for the rest of a run. It is bounded by price, not by time: there is no time-based expiry, and the 7-day bound in the replays is an empirical check on three seeds, not a rule. Not covered: a cancel that races a fill or times out, a partial fill followed by a missed-entry move, a zone invalidation while the entry rests, and live queue position (the `touch` fill rule is optimistic); a cancel that fails once is covered. Spec rules: only limit entries at the proximal line, cancelled toward the target at `missedEntryFraction`, filled when price runs through it. Legacy rules: the stop-market entry from inside the zone is cancelled once price is past `missedEntryCancelFraction` of the reward on either side. A guard test fails, with the reason in its message, if the spec rules ever send a non-limit, non-market entry while `specHandleMissedEntries` cancels only toward the target (the combination that stalled before #184). The simulated broker's fill rules (`trade_through`, `touch`, `penetrate_n`) and a gap through the zone, and seeded 12-day replays under both rule sets. Not part of this suite |
 | `engine.zones.unit.test.js` | The spec zone detection, invalidation, the bar-eviction rule, the wrong-side bracket guard and the `zoneDetection` switch. Written for T19, not part of this suite |
+| `engine.zonebreak.unit.test.js` | V03: the break-and-retest rules on hand-built bars through the engine's own zone detection: supply and demand breaks, a bar still forming, an old break, a depth invalidation, fresh and not fresh when broken, entry, stop and target, the reward-to-risk filter, the retest window (no retest, close back inside, a gap through the entry) and the `zoneTradeMode` checks. Not part of this suite |
+| `engine.zonebreak-engine.unit.test.js` | V03: `TradingLogic` and `StrategyEngine` queue the same brackets with `zoneTradeMode` absent, `reversal` and `break_retest`; no reversal trade in break mode; the decision record; sizing; the start-up refusals; the retest window in `TradeManager.expireBreakRetests`. Not part of this suite |
+| `backtest.zonebreak.unit.test.js` | V03: synthetic replays through the simulated broker (retest filled and target hit, window ended, close back inside before placement, gap through the entry, the reversal rules on the same bars, no lookahead); a config without `zoneTradeMode` or with `reversal` has master's config and parameter hash (pinned on master at 54363d7); the refusals. Not part of this suite |
 
 Since T17 (issue #62) the rules these tests reach through `TradingLogic` live in pure modules under `src/engine/`
 and the order side in `src/engine/trademanager.js`; see [architecture.md](architecture.md) for which module holds
@@ -87,6 +95,24 @@ type followed the price (a broken zone flipped) and the distal line used the bod
 selectable as `zoneDetection: 'legacy'` for backtest comparison, and its tests now say "legacy detection" in their
 titles. The constructor and `init` refuse `legacy` unless the engine was built with `{backtest: true}` (the
 backtest runner does this): the same guard T22 added for `contextRules`.
+
+Changed by issue #179, a rule change rather than a pinned defect: a queued limit entry that finds price at its entry or
+past it toward the stop (inside the zone, on the stop or beyond) is not sent and leaves the queue (spec section 10).
+Before, it went out as a stop-market order at the entry price, a taker fill. The old conversion stays under
+`exitRules: 'legacy'` (a backtest only) and is pinned in the `legacy exit rules` block of the orders test and by a
+seeded replay in `engine.exits.unit.test.js` that counts entries by order type and liquidity under both settings. Tests
+whose price sat exactly on a limit entry now use a price above it, and the replay-equivalence values under the default
+`exitRules: 'spec'` were regenerated (see that test's header).
+
+Changed by issue #193, a rule change rather than a pinned defect: under `exitRules: 'spec'` a zone pair (direction and
+the two zone times, not the prices) has at most one bracket queued or on the exchange, a bracket's score is read again
+with the freshness of now before its entry is placed and while it rests, and a pair may trade again when a later
+decision meets the minimum score (spec section 5, item 45). Before, the queue and the repeat guard were keyed by the
+bracket uid, whose stop and target move by a few ticks between bars. The old queue stays under `exitRules: 'legacy'`
+(a backtest only). Tests that pinned "a finished uid is never queued again" in `engine.trademanager.repeat` now run
+under the legacy setting, each with a spec counterpart. The replay-equivalence hashes under the default
+`exitRules: 'spec'` moved, because the last entry of that replay is now the newer decision for its zone pair; the
+counts did not (see that test's header).
 
 No defect is pinned as a `KNOWN DEFECT` any more: T21 fixed the last two (the strength angle and the odds enhancers
 scored on the opposing zone) and T23 fixed the trail.
@@ -178,7 +204,8 @@ entries, plan 2 exits with the technical trail, the zone-target plan, the backte
 (market) entries, and a position the engine did not open (a market close). As a set they must reach an entry that fills
 with reduce-only stop and target legs, a stop edit, the cancel of an unfilled entry and a market close. Each scenario
 must place orders and reach fills. Four mutants of the adapter (a dropped edit, a limit price one tick off, a dropped
-cancel, a size one contract short) must each make the comparison fail.
+cancel, a size one contract short) must each make the comparison fail. They run on the legacy exit rules scenario:
+since #179 it is the one that reaches both a stop edit and an entry cancel on the default seed.
 
 **What it does not cover.**
 

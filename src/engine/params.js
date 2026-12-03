@@ -32,6 +32,9 @@ const DEFAULT_PARAMS = Object.freeze({
     invalidateDepth: 0.5,
     // Invalidated zones kept per timeframe for logging (not traded)
     invalidatedZoneHistory: 50,
+    // Variant V03 (src/engine/zonebreak.js, docs/variant-zone-break.md): `zoneTradeMode: 'break_retest'` trades the
+    // retest of a fresh zone that broke instead of the reversal at it. Deliberately not a default here: absent means
+    // 'reversal', so every parameter set and parameter hash without it is unchanged.
 
     // --- Freshness (T20, spec section 5) ---
     // 'spec' (default): count visits to the zone after its leg-out (src/engine/freshness.js). 'legacy': the count
@@ -170,6 +173,9 @@ const DEFAULT_PARAMS = Object.freeze({
     breakevenAtR: null,
     takeProfitAtR: null,
     // 'off' or 'technical' (image20). Off by default (spec section 11.4)
+    // 'structure' (variant V08a, docs/exit-engineering.md) trails the newest confirmed LTF swing pivot. The V08a time
+    // stop, `timeStopBars`, is deliberately not a key here: missing means 0 (off), so recorded parameters stay as
+    // they were for runs without it
     trailMode: 'off',
     // 'limit' (a resting limit at the proximal line) or 'confirmation' (a market order on the close of the first LTF
     // bar that closes back across the proximal line). Limit is a research default, untested

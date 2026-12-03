@@ -840,6 +840,48 @@
     "implemented": true
   },
   {
+    "id": "entry.limit.not_sent_inside_zone.demand",
+    "section": "5, 10",
+    "statement": "A queued buy limit entry is not sent once price is at the proximal line, inside the demand zone or beyond it; it leaves the queue.",
+    "source": "md, research default",
+    "implemented": true
+  },
+  {
+    "id": "entry.limit.not_sent_inside_zone.supply",
+    "section": "5, 10",
+    "statement": "A queued sell limit entry is not sent once price is at the proximal line, inside the supply zone or beyond it; it leaves the queue.",
+    "source": "md, research default",
+    "implemented": true
+  },
+  {
+    "id": "entry.limit.sent_before_proximal",
+    "section": "10",
+    "statement": "A queued limit entry is sent at the proximal line while price has not reached that line.",
+    "source": "md",
+    "implemented": true
+  },
+  {
+    "id": "entry.zone_pair.one_bracket",
+    "section": "5, 12 item 45",
+    "statement": "A zone pair has at most one bracket queued or on the exchange; a newer decision for the pair replaces its queued bracket, whatever its stop and target prices.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "entry.zone_pair.stale_score_dropped",
+    "section": "5, 9, 12 item 45",
+    "statement": "A queued bracket whose entry zone is visited before its entry is placed, so that the score with the lower freshness is under the minimum, is dropped; one whose score still meets the minimum is placed.",
+    "source": "image29, research default",
+    "implemented": true
+  },
+  {
+    "id": "entry.zone_pair.trade_again_lower_freshness",
+    "section": "5, 9, 12 item 45",
+    "statement": "A zone pair that was traded may be traded again when a later decision, scored with the freshness after the earlier fill, still meets the minimum score.",
+    "source": "image29, research default",
+    "implemented": true
+  },
+  {
     "id": "rr.raw_ratio_not_floored",
     "section": "1",
     "statement": "Reward to risk is reward divided by risk, not rounded down.",

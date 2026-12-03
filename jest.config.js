@@ -64,6 +64,13 @@ module.exports = {
     // threshold: Jest drops files matched below from it, and the remaining files have few tests.
     // Add a global floor as tests land.
     coverageThreshold: {
+        // Chart rate-limit store: measured 100 / 100 / 100 / 100.
+        "**/src/rate-limit-store.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Characterisation suite (issue #52, docs/testing.md) plus the T10 event-queue tests (issue #55).
         // T17 moved the rule and order code into src/engine/ and added delegate tests.
         // Measured 95.27 / 91.3 / 95.83 / 95.17.
@@ -86,6 +93,13 @@ module.exports = {
         "**/src/engine/zones.js": {
             "statements": 99,
             "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
+        // zonebreak (V03, issue #98): measured 100 / 100 / 100 / 100
+        "**/src/engine/zonebreak.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
@@ -152,10 +166,10 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // exits (T23): measured 100 / 95.75 / 100 / 100
+        // exits (T23): measured 100 / 95.75 / 100 / 100; V08a (issue #103): 100 / 96.51 / 100 / 100
         "**/src/engine/exits.js": {
             "statements": 99,
-            "branches": 95,
+            "branches": 96,
             "functions": 99,
             "lines": 99
         },
@@ -173,7 +187,6 @@ module.exports = {
             "functions": 99,
             "lines": 97
         },
-        // trademanager: measured 92.06 / 89.79 / 85.29 / 92.27 (issue #121 added the repeat and fill-path tests)
         // risklimits, livegate (T24, issue #69): measured 99.62 / 97.95 / 100 / 99.61 and 100 / 100 / 100 / 100
         "**/src/engine/risklimits.js": {
             "statements": 99,
@@ -187,11 +200,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // trademanager: measured 92.06 / 89.79 / 85.29 / 92.27 (issue #121 added the repeat and fill-path tests);
+        // V08a (issue #103): 94.92 / 91.66 / 87.95 / 95.11; with T24 merged: 95.77 / 92.35 / 89.36 / 95.94
         "**/src/engine/trademanager.js": {
-            "statements": 92,
-            "branches": 89,
-            "functions": 85,
-            "lines": 92
+            "statements": 95,
+            "branches": 92,
+            "functions": 89,
+            "lines": 95
         },
         "**/src/utils.js": {
             "statements": 90,
@@ -256,10 +271,10 @@ module.exports = {
         },
         // Trade log, metrics and report (issue #58). Measured (statements / branches / functions / lines):
         // tradelog 99.54 / 96.69 / 96.77 / 100, metrics 100 / 97.41 / 100 / 100, report 100 / 89.55 / 100 / 100
-        // locally (report branches are 90.29 in CI).
+        // locally (report branches are 90.29 in CI). V08a (issue #103): tradelog 99.55 / 97.19 / 96.77 / 100.
         "**/src/backtest/tradelog.js": {
             "statements": 99,
-            "branches": 96,
+            "branches": 97,
             "functions": 96,
             "lines": 99
         },
@@ -331,7 +346,8 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Baselines (issue #59). Measured locally (statements / branches / functions / lines): 100 / 97.25 / 100 / 100.
+        // Baselines (issues #59 and #146). Measured locally (statements / branches / functions / lines):
+        // 100 / 97.5 / 100 / 100.
         "**/src/backtest/baselines.js": {
             "statements": 99,
             "branches": 96,
@@ -352,8 +368,43 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Leaderboard and score cards (issue #86). Measured locally with the three leaderboard test files:
+        // leaderboard 100 / 100 / 100 / 100, scorecard 100 / 100 / 100 / 100.
+        "**/src/backtest/leaderboard.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/scorecard.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
+        // B2 walk-forward training matrix (issue #195). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/walkforward-pbo.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Walk-forward trials in the ledger (issue #85). Measured 100 / 100 / 100 / 100.
         "**/src/backtest/walkforward-trials.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        // Risk-based bar of the go/no-go (issue #194). Measured 100 / 100 / 100 / 100 (riskbar.js) and
+        // 99.62 / 99.48 / 100 / 100 (riskbar-read.js).
+        "**/src/backtest/riskbar.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/riskbar-read.js": {
             "statements": 99,
             "branches": 99,
             "functions": 99,

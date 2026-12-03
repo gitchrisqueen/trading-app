@@ -51,57 +51,102 @@ function writeJsonArray(file, array, suffix = '\n') {
     }
 }
 
+const CHUNK_BYTES = 1 << 20;
+const isSpace = (b) => b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09;
+
+/**
+ * The elements of a file that holds one JSON array (optionally followed by white space), one at a time, read in
+ * pieces of `chunkBytes`: the file is never held as one string or one buffer, and the array is never built. An
+ * element is parsed when its last byte has been read, so a consumer that keeps only what it needs holds only that.
+ * A malformed file throws after the elements before the fault have been given.
+ * @param {string} file
+ * @param {number} [chunkBytes]  bytes read at a time (tests use tiny values to cross an element in every place)
+ * @returns {Generator<*>}
+ */
+function* jsonArrayElements(file, chunkBytes = CHUNK_BYTES) {
+    const fd = fs.openSync(file, 'r');
+    try {
+        const buf = Buffer.allocUnsafe(chunkBytes);
+        let phase = 0;                                        // 0 before the '[', 1 inside the array, 2 after it
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        let commas = 0;
+        let carry = [];                                       // bytes of the element in progress from earlier reads
+        const text = (from, to) => {
+            const out = Buffer.concat(carry.concat([buf.subarray(from, to)])).toString('utf8');
+            carry = [];
+            return out;
+        };
+        for (let n = fs.readSync(fd, buf, 0, chunkBytes, null); n > 0; n = fs.readSync(fd, buf, 0, chunkBytes, null)) {
+            let start = 0;
+            for (let i = 0; i < n; i++) {
+                const b = buf[i];
+                if (phase === 0) {
+                    if (isSpace(b)) continue;
+                    if (b !== 0x5b) throw new SyntaxError('expected a JSON array');
+                    phase = 1;
+                    depth = 1;
+                    start = i + 1;
+                } else if (phase === 2) {
+                    if (!isSpace(b)) throw new SyntaxError('unexpected text after the JSON array');
+                } else if (inString) {
+                    if (escaped) escaped = false;
+                    else if (b === 0x5c) escaped = true;
+                    else if (b === 0x22) inString = false;
+                } else if (b === 0x22) {
+                    inString = true;
+                } else if (b === 0x5b || b === 0x7b) {
+                    depth++;
+                } else if (b === 0x5d || b === 0x7d) {
+                    depth--;
+                    if (depth === 0) {
+                        const last = text(start, i);
+                        phase = 2;
+                        if (last.trim() !== '' || commas > 0) yield JSON.parse(last);
+                    }
+                } else if (b === 0x2c && depth === 1) {
+                    commas++;
+                    const element = text(start, i);
+                    start = i + 1;
+                    yield JSON.parse(element);
+                }
+            }
+            if (phase === 1) {
+                carry.push(Buffer.from(buf.subarray(start, n)));      // a copy: the buffer is read into again
+            }
+        }
+        if (phase === 0) throw new SyntaxError('expected a JSON array');
+        if (phase === 1) throw new SyntaxError('unterminated JSON array');
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
 /**
  * Parse a file that holds one JSON array (optionally followed by white space), element by element.
  * @returns {Array}
  */
 function readJsonArray(file) {
-    const buf = fs.readFileSync(file);
-    const isSpace = (b) => b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09;
-    let i = 0;
-    while (i < buf.length && isSpace(buf[i])) i++;
-    if (buf[i] !== 0x5b) {
-        throw new SyntaxError('expected a JSON array');
-    }
-    const out = [];
-    let depth = 0;
-    let inString = false;
-    let start = i + 1;
-    let end = -1;
-    for (; i < buf.length; i++) {
-        const b = buf[i];
-        if (inString) {
-            if (b === 0x5c) i++;                              // skip the escaped byte
-            else if (b === 0x22) inString = false;
-            continue;
-        }
-        if (b === 0x22) {
-            inString = true;
-        } else if (b === 0x5b || b === 0x7b) {
-            depth++;
-        } else if (b === 0x5d || b === 0x7d) {
-            depth--;
-            if (depth === 0) {
-                end = i;
-                break;
-            }
-        } else if (b === 0x2c && depth === 1) {
-            out.push(JSON.parse(buf.toString('utf8', start, i)));
-            start = i + 1;
-        }
-    }
-    if (end < 0) {
-        throw new SyntaxError('unterminated JSON array');
-    }
-    if (buf.toString('utf8', start, end).trim() !== '' || out.length > 0) {
-        out.push(JSON.parse(buf.toString('utf8', start, end)));
-    }
-    for (let k = end + 1; k < buf.length; k++) {
-        if (!isSpace(buf[k])) {
-            throw new SyntaxError('unexpected text after the JSON array');
-        }
-    }
-    return out;
+    return Array.from(jsonArrayElements(file));
 }
 
-module.exports = {hashJsonArray, writeJsonArray, readJsonArray};
+/** sha256 of `JSON.stringify(array)`, built up one element at a time as the elements arrive. */
+class JsonArrayHasher {
+    constructor() {
+        this.hash = crypto.createHash('sha256');
+        this.hash.update('[');
+        this.count = 0;
+    }
+
+    add(value) {
+        this.hash.update((this.count++ > 0 ? ',' : '') + elementText(value));
+    }
+
+    digest() {
+        this.hash.update(']');
+        return this.hash.digest('hex');
+    }
+}
+
+module.exports = {hashJsonArray, writeJsonArray, readJsonArray, jsonArrayElements, JsonArrayHasher};

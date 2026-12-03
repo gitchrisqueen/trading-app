@@ -145,6 +145,17 @@ The report has no R metrics for this strategy (there is no stop, so there is no 
 every trade is counted as excluded. Compare it on the risk-based metrics, which the report gives for every run
 ([backtest-metrics.md](backtest-metrics.md), "Risk-based metrics").
 
+**Against holding.** `npm run backtest:baselines -- runs/tsmom-ls` compares the run with holding, on the same daily
+points and the same metric code, and says that the random-entry baseline does not apply (no R, so no stop distance to
+copy). It gives holding the coin (USD only), a constant long at 1x equity, and a constant long at the benchmark's own
+average leverage, each in the settlement currency and in USD, in tables that are never merged. The longs take their
+funding from the run's `fundingHistory`, checked against the hash the run recorded. It reads the multi-year ledger in
+pieces, so it can run on these runs; it needs the same `--max-old-space-size=12000`. Definitions, funding treatment and
+limits are in [backtest-baselines.md](backtest-baselines.md), "A run with no R trades". This replaces the one-off script
+that produced the hold comparison in the pull request that added this benchmark (measured on 2026-12-03, not reproduced
+by CI); the command's rows are defined as that comparison's were, but its figures were not checked against that
+script's on the real data, which this change did not run.
+
 ## Reference run
 
 Measured on 2026-12-03 with the code at commit 945d378 (pull request #142), not reproduced by CI. The research period

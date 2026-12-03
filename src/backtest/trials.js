@@ -555,7 +555,7 @@ function buildTrials(view) {
                 // `data`). It is never a repeat and never the first run of anything, so it can only raise a count.
                 trials.push({trial_id: rec.trial_id, writer: rec.writer, family: rec.family, purpose: rec.reason,
                     status: 'amended', amended: true, started: rec, ended: null, repeat_of: null,
-                    repeat_of_recorded: null});
+                    repeat_of_recorded: null, amend_duplicate_of: null});
             } else if (rec.stage === 'started') {
                 const t = {trial_id: rec.trial_id, writer: rec.writer, family: rec.family, purpose: rec.purpose,
                     status: 'abandoned', amended: false, started: rec, ended: null, repeat_of: null,
@@ -572,8 +572,14 @@ function buildTrials(view) {
     trials.sort((a, b) => Date.parse(a.started.time) - Date.parse(b.started.time) ||
         compareText(a.writer, b.writer) || a.started.seq - b.started.seq);
     const firstFinished = new Map();
+    const firstAmend = new Map();
     for (const t of trials) {
         if (t.amended) {
+            // Two amend records with the same facts are likely the same run written twice (two writers each
+            // amended it). Both still count, so the count errs high; the later one is only marked.
+            const key = amendDuplicateKey(t.started);
+            if (firstAmend.has(key)) t.amend_duplicate_of = firstAmend.get(key);
+            else firstAmend.set(key, t.trial_id);
             continue;
         }
         const key = repeatKey(t.started);
@@ -581,6 +587,12 @@ function buildTrials(view) {
         else if (t.status === 'finished') firstFinished.set(key, t.trial_id);
     }
     return trials;
+}
+
+/** What makes two amend records the same run: every fact they hold except who wrote them and why. */
+function amendDuplicateKey(rec) {
+    return JSON.stringify([rec.family, rec.config_hash, rec.commit, rec.param_hash, rec.ledger_sha256, rec.run_id,
+        rec.run_label]);
 }
 
 function tally(trials) {
@@ -681,7 +693,7 @@ const TABLE_COLUMNS = ['trial_id', 'writer', 'family', 'purpose', 'status', 'ame
     'repeat_of_recorded', 'started_at', 'ended_at', 'wall_seconds', 'commit', 'dirty', 'allow_dirty', 'config_hash',
     'param_hash', 'instrument', 'timeframe_preset', 'from', 'to', 'run_id', 'ledger_sha256', 'n_trades', 'mean_r',
     'sd_r', 'skew', 'kurtosis', 'sharpe_per_trade', 'r_sha256', 'metrics_error', 'error', 'added_by', 'amend_source',
-    'amend_unknown'];
+    'amend_unknown', 'amend_duplicate_of'];
 
 /**
  * The per-trial summary table for the later statistics task (deflated Sharpe ratio, probability of backtest
@@ -690,7 +702,9 @@ const TABLE_COLUMNS = ['trial_id', 'writer', 'family', 'purpose', 'status', 'ame
  * run's report was produced, and null otherwise. An amended trial (a run made outside the ledger) has `status`
  * `amended` and `amended` true, no metrics (so it is left out of the dispersion, as a failed trial is), who added it
  * (`added_by`), where the facts came from (`amend_source`) and the fields it marks unknown (`amend_unknown`). Its
- * `purpose` is the reason and its `started_at` the time the record was written, not the time of the run.
+ * `purpose` is the reason and its `started_at` the time the record was written, not the time of the run. An amended
+ * trial whose facts equal those of an earlier amend record has that record's trial id in `amend_duplicate_of`: it
+ * is a likely duplicate, still counted (the count errs high), and null otherwise.
  */
 function summaryTable(trials) {
     return trials.map((t) => {
@@ -705,6 +719,7 @@ function summaryTable(trials) {
                 skew: null, kurtosis: null, sharpe_per_trade: null, r_sha256: null, weekly_r: null,
                 metrics_error: null, error: null, added_by: s.added_by, amend_source: s.source,
                 amend_unknown: Object.keys(s.unknown).sort().join(' ') || null,
+                amend_duplicate_of: t.amend_duplicate_of,
             };
         }
         const e = t.ended;
@@ -712,7 +727,7 @@ function summaryTable(trials) {
         const pick = (k) => (m && m[k] !== undefined ? m[k] : null);
         return {
             trial_id: t.trial_id, writer: t.writer, family: t.family, purpose: t.purpose, status: t.status,
-            amended: false, added_by: null, amend_source: null, amend_unknown: null,
+            amended: false, added_by: null, amend_source: null, amend_unknown: null, amend_duplicate_of: null,
             repeat_of: t.repeat_of, repeat_of_recorded: t.repeat_of_recorded, started_at: s.time,
             ended_at: e ? e.time : null, wall_seconds: e && e.stage === 'finished' ? e.wall_seconds : null,
             commit: s.git.commit, dirty: s.git.dirty, allow_dirty: s.git.allow_dirty, config_hash: s.config_hash,
@@ -727,13 +742,23 @@ function summaryTable(trials) {
     });
 }
 
+// A spreadsheet runs a cell that starts with one of these as a formula (OWASP, CSV injection): = + - @, a tab, a CR.
+const FORMULA_START = /^[=+\-@\t\r]/;
+
 const csvCell = (v) => {
     if (v === null || v === undefined) return '';
-    const text = String(v);
+    let text = String(v);
+    // A real number stays as it is (a negative mean_r must stay a number). Any other value is text to a spreadsheet,
+    // so a string, or an object or array that prints as text, gets a leading apostrophe before the quoting below.
+    if (typeof v !== 'number' && FORMULA_START.test(text)) text = `'${text}`;
     return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
-/** The summary table as CSV text (the weekly series is left out: it is in the JSON form). */
+/**
+ * The summary table as CSV text (the weekly series is left out: it is in the JSON form). A text cell that starts
+ * with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so a spreadsheet shows it and does not run
+ * it; a program that reads the file back strips that one `'`.
+ */
 function tableToCsv(rows) {
     const lines = [TABLE_COLUMNS.join(',')];
     for (const row of rows) lines.push(TABLE_COLUMNS.map(c => csvCell(row[c])).join(','));

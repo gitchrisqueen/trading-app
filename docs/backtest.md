@@ -66,6 +66,8 @@ Choosing parameters on one window and testing them on the next, unseen one is [b
    | `instrumentSpec` | none | Path of the fetched `instrument.json` ([data.md](data.md)) for an instrument the venue config does not list, such as ETH-PERPETUAL (inverse contracts only). The spec is loaded into the normalised config, so its contents are in the config hash and the trial record. A config without it is unchanged ([backtest-portfolio.md](backtest-portfolio.md)) |
    | `startingEquity` | 1 | With `instrumentSpec` only: the deposit in the spec's settlement currency (ETH for ETH-PERPETUAL). Such a config has no `startingEquityBTC`, and `sizingMode: "legacy"` is refused unless it settles in BTC |
    | `carry` | the defaults in [benchmark-carry.md](benchmark-carry.md) | `strategy: "carry"` runs the funding-carry benchmark. This block overrides its parameters; the normalised config records every one, so the hash covers them. `carry` needs `fundingHistory` (its signal), refuses the zone-only keys above and a `tsmom` block; a `carry` block is refused on `zones` and `tsmom` |
+   | `timeStopBars` | none (off) | Variant V08a ([exit-engineering.md](exit-engineering.md)): close a position still open this many closed LTF bars after its fill, with a reduce_only market order. An integer; 0 is the same as leaving it out and is not written into the normalised config, so the config hash is unchanged. `trailMode: "structure"` is the same variant's structure trail. Both are refused with `exitRules: "legacy"` and under `tsmom` |
+   | `zoneTradeMode` | `reversal` | `break_retest` trades the continuation on the retest of a fresh zone that broke, instead of the reversal at it, variant V03 ([variant-zone-break.md](variant-zone-break.md)). Written to the normalised config, the engine parameters and their hashes only when `break_retest`, so `reversal` or absent hashes as before. Refused with `tsmom` and `carry`, and in break mode with `exitRules: legacy`, an exit plan with no R target, `entryMode: confirmation` or `sizingMode: legacy`. Each break bracket's record in `decisions.json` carries `breakRetest` (the broken zone and the break) |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -93,7 +95,7 @@ Choosing parameters on one window and testing them on the next, unseen one is [b
 | `ledger.json` | The broker ledger: every deposit, fill, fee and funding payment, oldest first (`docs/backtest-simbroker.md`, "Account") |
 | `requests.json` | Every order call the engine made (`placeOrder`, `cancelByLabel`, `editStopOrder`, `closeOpenPosition`) with its arguments and the simulated time |
 | `decisions.json` | One record each time the engine added a bracket to its queue: uid, time, direction, zone type, timeframe role and value, odds-enhancer breakdown and score, curve and trend keys, reward-to-risk (`docs/backtest-metrics.md`). Reporting only: it changes no decision |
-| `manifest.json` | The trial id, the normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit (and whether tracked files were modified), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, account) and timings |
+| `manifest.json` | The trial id, the normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit and `dirty` flag (the same git state as the trial's `started` record, so `eval/trials/` is excluded), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, account) and timings |
 | `error.json` | Only when the run failed: the trial id, the error, the simulated time reached and the bars replayed. A run that fails during the replay writes no ledger and no manifest, and gets a `failed` record in the trial ledger. If the ledger cannot be written after the results were (a lock or disk error), `ledger.json` and `manifest.json` sit beside `error.json`, and the trial stays `started` (abandoned) or, when the `failed` write works, `failed` |
 
 Run ids are never reused. The id is checked and its folder created before any data is read; an id that is `.`,
@@ -173,6 +175,7 @@ polls open orders, as it does live.
 | The price is never a later close | the connector's own price, moved only in step (c); position P&L and account total use it, not the broker's mark | "price and account read-outs never use a later close" |
 | No bar or price after the simulated time reaches the engine in a whole run | every bar and price handed to the engine is recorded (`trace: true`) and checked | "no bar or price from after the simulated time ever reaches the engine" |
 | Future data cannot change the past | the scenario is run twice, the second time with 40 wild extra bars appended (a crash through the stop, then a spike); the ledger, the order requests and the trace of the shorter run are an exact prefix of the longer run's | "appending future bars changes nothing up to the end of the shorter data" |
+| Future data, in any form, cannot change the past of the real run command | `__tests__/eval.lookahead.unit.test.js` (E06b): every strategy and `fundingHistory`, with bars and funding shifted, reflected, nudged or cut from a time T on; the ledger, order requests, decisions, trades and daily equity before T must match the run that never saw T. Leaky stand-ins prove it can fail. What it does not cover is in [eval-code.md](eval-code.md) | `npm run eval:lookahead` |
 | Event order within a bar | the runner | "event order within a bar", "at a timeframe boundary every closed timeframe fires, highest first", "a gap fires the bars that closed during it" |
 | Next-bar order eligibility | the broker | "an order placed during bar t fills on bar t+1 at the earliest" |
 | Determinism | no wall clock, no randomness | "two runs on the same data give the same ledger hash"; `backtest.run-command.unit.test.js` "the same config and data give the same ledger hash" |
@@ -240,7 +243,9 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   loop and the report therefore write, hash and read the ledger one element at a time
   (`src/backtest/jsonarray.js`), giving exactly the bytes and hash `JSON.stringify` would. Give Node more heap for
   such a run (`node --max-old-space-size=12000 scripts/backtest/run.js ...`). The baselines command
-  ([backtest-baselines.md](backtest-baselines.md)) still reads the ledger as one string.
+  ([backtest-baselines.md](backtest-baselines.md)) reads and hashes the ledger the same way, and a run with no R trades
+  gets buy-and-hold on the risk-based metrics instead of a refusal. It keeps the ledger's rows in memory with the
+  funding rows cut to six fields, so it needs the same heap; the full multi-year ledger was not measured with it.
 - **Fill timing at the bar open.** Fills in (a) are delivered while the engine's price is still the previous close.
   Live, the engine sees the fill a few milliseconds after it happens, at about the fill price.
 - **No forming-bar updates.** Live, bar callbacks fire on every update of the forming bar; the replay fires once per

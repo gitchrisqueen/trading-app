@@ -32,7 +32,9 @@ const usable = clampToResearch({ from, to });     // or: keep only the part befo
 
 ## Requesting a go/no-go read
 
-1. The owner approves a go/no-go run for one variant and gives an approval id (the id of the approval task).
+1. The owner approves one go/no-go read and gives an approval id (the id of the approval task). One read may run one
+   variant, or several finalists inside the one guard call ([go-no-go/preregistration.md](go-no-go/preregistration.md),
+   section 5).
 2. The go/no-go command calls the guard once, with the whole range it will read:
 
    ```js
