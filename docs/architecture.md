@@ -217,7 +217,7 @@ for example 0.0005 of notional: 56,480 USD x 0.0005 / 60000 = 0.00047 BTC, 4.7% 
 600-point example of the sizing tests), a stop that fills through a gap by more than the assumed slippage, or a
 mark-price trigger. The live slippage is `exitSlippageTicks` (2), the simulator's default, not a measured live
 value. Risk is not added up across brackets: the engine opens one bracket per instrument, and a new bracket is sized
-from the realised balance while another position is open elsewhere. Because the balance leaves out unrealised P\&L,
+from the realised balance while another position is open elsewhere. Because the balance leaves out unrealised P&L,
 an open losing position leaves it above current equity.
 
 `sizingMode: 'legacy'` keeps the pre-T18 calculation in `sizing.legacyBracketSize` (risk capped at one tick, size

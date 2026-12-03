@@ -165,12 +165,15 @@ describe('report on a real run', () => {
         const out = generateReport(runDir, {seed: 3, bootstrapReps: 200});
         expect(out.trades).toHaveLength(1);
         const t = out.trades[0];
-        // Entry 101, stop 100, target 107, 10 USD, inverse: planned risk 10 * (1/100 - 1/101) = 0.00099 BTC;
-        // gross 10 * (1/101 - 1/107) = 0.005552 BTC; fees 0.000014851 + 0.000014019; R = net / risk = 5.578
+        // Entry 101, stop 100, target 107, inverse. The size is 40 USD (sized from the stop by T18: 1% of 1 BTC with
+        // the stop slippage and taker fee in the risk, rounded down to the 10 USD step), so planned risk is
+        // 40 * (1/100 - 1/101) = 0.00396 BTC. For 10 USD it was 0.00099 BTC. Gross, risk and fees all scale with the
+        // size, so R = net / risk = 5.578 does not change: gross per USD (1/101 - 1/107) = 0.00055524 BTC, fees per
+        // USD 0.0000014851 + 0.0000014019
         expect(t).toMatchObject({side: 'long', exit_reason: 'target', planned_entry: 101, planned_stop: 100,
             planned_target: 107, zone: 'demand', oe_score: 8, curve: 'EQUAL', trend: 'SIDEWAYS',
             settlement_currency: 'BTC', open_at_end: false, mae_r: -0.5, mfe_r: 6});
-        expect(t.risk_ccy).toBeCloseTo(10 * (1 / 100 - 1 / 101), 12);
+        expect(t.risk_ccy).toBeCloseTo(40 * (1 / 100 - 1 / 101), 12);
         expect(t.r_multiple).toBeCloseTo((10 * (1 / 101 - 1 / 107) - 0.00001485148514851485 -
             0.000014018691588785045) / (10 * (1 / 100 - 1 / 101)), 8);
         expect(out.unfilled).toHaveLength(1);                         // the queued sell, still resting at the end
