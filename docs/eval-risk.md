@@ -45,6 +45,28 @@ It writes `<target>/risk/<id>.json` and `<target>/risk/<id>.md` (inside `walkfor
 prints the `.md` text, and refuses an id that already exists. Exit code 0 whatever the criteria say; 1 only for a bad
 argument or an existing output.
 
+### The one other file: `judged-daily.json` (carry runs)
+
+For a **carry run** target (`--run`, strategy `carry`), and only then, the command also writes
+`<run folder>/judged-daily.json`. It is the only file the command writes into a run folder; everything else goes under
+`risk/`. It exists because the go/no-go's pooled carry comparison (issue #163) needs the carry benchmark's judged daily
+series (section 4C) and must read the very series this command judged, not compute it a second way. No file is written
+for a run of any other strategy, for a walk-forward, or when the run cannot be read.
+
+```json
+{"run_id": "<run id>", "ledger_sha256": "<ledger_sha256 of the run's manifest>",
+ "points": [{"time": "<ISO 8601 daily point>", "r": <judged daily return>}, ...]}
+```
+
+`points` is `judgedReturns` as the bar uses it: one point per daily return, dated at the daily point that ends it,
+`r` the USD return on a day short at both ends and 0 otherwise. `run_id` and `ledger_sha256` bind the series to its
+run and to the ledger the run's hashes were checked against; a reader refuses a file whose pair does not match its
+trial.
+
+The write is atomic (a temp file in the run folder, then a hard link to the final name) and the bytes are deterministic
+(2-space JSON, a final newline), so running the command again on the same run leaves the file as it was. A file that is
+already there and differs is never replaced: the command stops with exit code 1 before it writes anything else.
+
 ## What it reads
 
 - **A run folder**, checked against every hash its manifest holds (config, ledger, order and decision records, data

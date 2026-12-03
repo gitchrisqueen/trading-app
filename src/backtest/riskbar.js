@@ -99,6 +99,18 @@ function judgedReturns(points, firstOpen) {
 }
 
 /**
+ * The file a carry run's judged series is handed over in (issue #194, read by #163): the series of `judgedReturns`
+ * as it is, each return dated (ISO 8601) at the daily point that ends it, bound to its run by id and ledger hash.
+ * @param {string} runId
+ * @param {string} ledgerSha256  the run's `ledger_sha256` from its manifest
+ * @param {Array<{time: number, r: number}>} returns  the judged returns, oldest first
+ * @returns {{run_id: string, ledger_sha256: string, points: Array<{time: string, r: number}>}}
+ */
+function judgedDailyDoc(runId, ledgerSha256, returns) {
+    return {run_id: runId, ledger_sha256: ledgerSha256, points: returns.map(x => ({time: iso(x.time), r: x.r}))};
+}
+
+/**
  * Join segments into one series, in the order given (fold order). Each segment covers `[from_ms, to_ms]`; consecutive
  * segments must touch (a walk-forward's test windows do), and each segment's returns must lie inside its window, in
  * time order, ending at its end.
@@ -486,7 +498,7 @@ function renderRiskBar(r, meta) {
 
 module.exports = {
     renderRiskBar,
-    dailyReturns, flatReturns, judgedReturns, joinSegments, compound, metricsOf, correlation,
+    dailyReturns, flatReturns, judgedReturns, judgedDailyDoc, joinSegments, compound, metricsOf, correlation,
     criterionC1, criterionC2, criterionC3, criterionC4, criterionD1, criteriaC, haltsFromLog, riskBar,
     RiskBarError, Z, C2_MAX_DRAWDOWN, C3_MAX_YEAR_SHARE, DEFINITIONS,
 };

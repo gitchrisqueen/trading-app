@@ -32,6 +32,7 @@ const COSTS2X_KIND = 'walkforward-costs2x';
 const COSTS2X_VERSION = 1;
 const COSTS2X_FOLDER = 'costs2x';
 const COSTS2X_FILE = 'costs2x.json';
+const JUDGED_DAILY_FILE = 'judged-daily.json';
 const COST_KEYS = ['makerFee', 'takerFee', 'slippageTicks'];
 const SAFE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 // A run id or folder name read from a file names one folder: no separator, never "." or ".."
@@ -387,6 +388,41 @@ function perpetualLong(run, series, options) {
 // The whole evaluation
 // ---------------------------------------------------------------------------------------------------------
 
+/**
+ * Write `<runDir>/judged-daily.json` (RB.judgedDailyDoc) and nothing else: temp file in the same folder, then a hard
+ * link to the final name, which fails when the name exists, so a file is never replaced, not even by a writer that
+ * got there between the check and the link. Identical bytes already there are left as they are.
+ * @returns {'written'|'unchanged'}
+ * @throws {RiskBarError} when a different file is there, or the folder cannot be written
+ */
+function writeJudgedDaily(runDir, doc) {
+    const file = path.join(runDir, JUDGED_DAILY_FILE);
+    const bytes = Buffer.from(JSON.stringify(doc, null, 2) + '\n', 'utf8');
+    const same = () => {
+        try {
+            if (fs.readFileSync(file).equals(bytes)) return true;
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            return null;
+        }
+        throw new RiskBarError(`${file} already exists and differs from the judged series of this run; it is ` +
+            'never overwritten', 'EXISTS');
+    };
+    if (same()) return 'unchanged';
+    const tmp = path.join(runDir, `.${JUDGED_DAILY_FILE}.${process.pid}.tmp`);
+    try {
+        fs.writeFileSync(tmp, bytes, {flag: 'wx'});
+        fs.linkSync(tmp, file);
+        return 'written';
+    } catch (error) {
+        if (error.code === 'EEXIST' && same()) return 'unchanged';
+        if (error instanceof RiskBarError) throw error;
+        throw new RiskBarError(`cannot write ${file}: ${error.code}`, 'WRITE');
+    } finally {
+        fs.rmSync(tmp, {force: true});
+    }
+}
+
 /** Every criterion failed for one reason: the target itself could not be read. */
 function unreadable(reason) {
     const fail = (id) => ({id, value: null, pass: false, reason: `not computable: ${reason}`});
@@ -469,14 +505,21 @@ function evaluate(input) {
     }
     const result = RB.riskBar({btc: main.series, btcDoubled: doubled.btc, carry, doubledMissing: doubled.missing,
         halts, d});
-    return Object.assign({target: {kind, path: where, id: main.id, config_sha256: main.config_sha256, strategy}},
+    const out = Object.assign({target: {kind, path: where, id: main.id, config_sha256: main.config_sha256, strategy}},
         result, {doubled_cost: {source: kind === 'run' ? 'twin run' : 'issue #173 doubled-cost file',
             path: input.costs2x || doubled.file || null, run_id: doubled.run_id || null, id: doubled.id || null,
             missing: doubled.missing}, halts});
+    if (isCarry && kind === 'run') {
+        // Not enumerable: the series the bar judged, for the command to write; never part of the risk document
+        Object.defineProperty(out, 'judgedDaily', {value: RB.judgedDailyDoc(main.run.run_id,
+            main.run.manifest.ledger_sha256, main.judged.returns)});
+    }
+    return out;
 }
 
 module.exports = {
     readRun, readRunTwin, twinMismatch, readWalkForwardFolder, readWalkForward, findCosts2x, readWalkForwardCosts2x,
-    readHalts, perpetualLong, evaluate, unreadable, slowTrendOn,
+    readHalts, perpetualLong, evaluate, unreadable, slowTrendOn, writeJudgedDaily,
+    JUDGED_DAILY_FILE,
     COSTS2X_KIND, COSTS2X_VERSION, COSTS2X_FOLDER, COSTS2X_FILE,
 };
