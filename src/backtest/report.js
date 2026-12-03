@@ -21,6 +21,7 @@ const {buildTradeLog, toCsv} = require('./tradelog');
 const {computeMetrics} = require('./metrics');
 const {computeRiskMetrics, usdView} = require('./riskmetrics');
 const {hashJsonArray, readJsonArray} = require('./jsonarray');
+const {validateSpec} = require('./instruments');
 
 const MINUTE_MS = 60000;
 // SimBroker's taker rate for a legacy BTC-PERPETUAL config (src/backtest/simbroker.js DEFAULT_TAKER_FEE)
@@ -49,6 +50,11 @@ function checkHash(name, value, expected, caveats) {
 
 /** The instrument's contract type and settlement currency from the venue config. */
 function resolveSpec(config, venues = HistoricalDataConnector.VENUES) {
+    if (config.instrumentSpec) {                               // a run given its own spec (V01c), e.g. ETH-PERPETUAL
+        const own = validateSpec(config.instrumentSpec, 'run config instrumentSpec');
+        return {name: own.name, inverse: own.inverse, settlementCurrency: own.settlementCurrency,
+            takerFee: own.takerFee};
+    }
     const venue = venues[config.venue];
     const inst = venue && venue.instruments.find(i => i.name === config.instrument);
     if (!inst) {
@@ -233,7 +239,8 @@ function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies, 
         `| Bars replayed | ${manifest.summary.bars_replayed} |`,
         `| Cost settings | ${JSON.stringify(c.broker)} (unlisted keys use the SimBroker defaults, ` +
         `docs/backtest-simbroker.md) |`,
-        `| Starting equity | ${c.startingEquityBTC} BTC |`,
+        c.instrumentSpec ? `| Starting equity | ${c.startingEquity} ${c.instrumentSpec.settlementCurrency} |` :
+            `| Starting equity | ${c.startingEquityBTC} BTC |`,
         `| Funding modelled | ${manifest.summary.account.funding_modelled ? 'yes' : 'NO'} |`,
         `| Metrics seed, draws | ${metrics.sample.seed}, ${metrics.sample.bootstrap_reps} |`, '');
 
