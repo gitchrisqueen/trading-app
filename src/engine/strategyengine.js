@@ -21,6 +21,7 @@ const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./params');
 const exits = require('./exits');
+const minRiskCost = require('./minriskcost');
 const candles = require('./candles');
 const tlUtils = require('../utils');
 const barseries = require('./barseries');
@@ -184,6 +185,7 @@ class StrategyEngine {
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
         assertScoringRules(this.params, this.isBacktest);
+        minRiskCost.assertMinRiskCost(this.params);
     }
 
     /**
@@ -220,6 +222,7 @@ class StrategyEngine {
         exits.assertExitRules(p, this.isBacktest);
         assertFreshnessRules(p, this.isBacktest);
         assertScoringRules(p, this.isBacktest);
+        minRiskCost.assertMinRiskCost(p);
         let now = snapshot.now;
         let result = {
             baseMaps: {},
@@ -359,7 +362,12 @@ class StrategyEngine {
                 // The confirmation order is part of the spec exit rules (T23); the legacy exit rules have none
                 reason = 'Confirmation entry needs exitRules spec';
             }
-            intents.push({
+            // Entry filters (variants, off by default) see only a bracket that passed every rule, as in TradingLogic
+            let filter = reason === null ? this.entryFilter(bo, snapshot, p) : null;
+            if (filter !== null && filter.blocked !== null) {
+                reason = filter.blocked;
+            }
+            let intent = {
                 uid: tradePlan.getBOUID(bo, tradeOrder.targetZoneTimeStampMilli, tradeOrder.entryZoneTimeStampMilli),
                 timeframe: cell.timeframe,
                 zone: cell.zone,
@@ -374,9 +382,24 @@ class StrategyEngine {
                 // setup is not accepted.
                 entryMode: reason === null ? decision.entryMode : null,
                 reason: reason
-            });
+            };
+            intents.push(filter === null ? intent : Object.assign(intent, {minRiskCost: filter.minRiskCost}));
         }
         return intents;
+    }
+
+    /**
+     * The entry filters for a bracket that passed every rule (TradingLogic.entryFilter): null when none is on, else
+     * `{blocked, ...facts}`. Today the one filter is the cost-aware minimum risk, on the tick size the stop buffer
+     * uses (`snapshot.tickSize`, else `minTickSize`).
+     * @private
+     */
+    entryFilter(bo, snapshot, p) {
+        if (!minRiskCost.isOn(p)) {
+            return null;
+        }
+        return minRiskCost.filterBracket(bo, snapshot.orderTypes, snapshot.tickSize > 0 ? snapshot.tickSize :
+            p.minTickSize, p);
     }
 
     /**
