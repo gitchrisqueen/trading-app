@@ -30,6 +30,9 @@ class TradingLogic {
      * @param {Object} [options]
      * @param {{now: function(): number}} [options.clock] - source of "now" in epoch milliseconds. Defaults to the
      *        wall clock. Every time the engine reads goes through it, so a replay controls "now".
+     * @param {function(Object): void} [options.onDecision] - called with the facts of each bracket as it is added to
+     *        the queue (uid, time, zone, timeframe, odds enhancers, curve, trend). A bracket already waiting in the
+     *        queue is not reported again. Reporting only: it changes no decision.
      * @param {number} [options.maxEventQueueLength] - a warning prints when more events than this are waiting
      * @param {number} [options.maxEventDurationMs] - an error line prints at each multiple of this (real time,
      *        default 60000) while one event handler is still running
@@ -63,6 +66,11 @@ class TradingLogic {
             throw new TypeError('TradingLogic: options.clock must have a now() method');
         }
         this.clock = clock;
+        // Optional decision callback (backtest trade log): called when a bracket is added to the queue
+        if (options && options.onDecision !== undefined && typeof options.onDecision !== 'function') {
+            throw new TypeError('TradingLogic: options.onDecision must be a function');
+        }
+        this.onDecision = (options && options.onDecision) || null;
 
         // Serial event queue: every external event (bar, order update, start-up step) runs one at a time,
         // in arrival order. See enqueueEvent().
@@ -1094,16 +1102,19 @@ class TradingLogic {
         };
 
         // Look at curve, then trend, then what type of order based on supply or demand zones (src/engine/matrix.js)
-        let cells = matrix.lookupFor(this.getPlacementKey(this.curve, this.curvePlacements),
-            this.getPlacementKey(this.trend, this.trends), this.params.contextRules);
+        let curveKey = this.getPlacementKey(this.curve, this.curvePlacements);
+        let trendKey = this.getPlacementKey(this.trend, this.trends);
+        let cells = matrix.lookupFor(curveKey, trendKey, this.params.contextRules);
+        let sources = [];
         for (const cell of cells) {
             let zone = latest[cell.zone][cell.timeframe];
             let timeframe = this[cell.timeframe];
             if (zone && (tmpTradeOrder = this.getTradeOrder(zone, timeframe)) !== false) {
                 tradeOrders.push(tmpTradeOrder);
+                sources.push(cell);
             }
         }
-        for (let tOrder of tradeOrders) {
+        for (let [i, tOrder] of tradeOrders.entries()) {
 
             let targetZoneTimeStampMilli = tOrder['targetZoneTimeStampMilli'];
             let entryZoneTimeStampMilli = tOrder['entryZoneTimeStampMilli'];
@@ -1118,6 +1129,9 @@ class TradingLogic {
 
                 if (oeScoreTotal >= this.minOddsEnhancerScore) {
 
+                    this.reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, {
+                        zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
+                        curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal});
                     this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
 
                 } else {
@@ -1130,6 +1144,27 @@ class TradingLogic {
             }
         }
 
+    }
+
+    /**
+     * Tell `options.onDecision` (the backtest trade log) about a bracket that is about to be added to the queue
+     * (not one already waiting in it). Reads only; the queue, the order and every later decision are the same with
+     * or without a callback. A callback that throws is logged and ignored.
+     */
+    reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, facts) {
+        if (!this.onDecision) {
+            return;
+        }
+        let uid = this.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+        if (this.ordersQueue.has(uid)) {
+            return;
+        }
+        try {
+            this.onDecision(Object.assign({time: this.clock.now(), uid: uid, direction: bracketOrder.direction,
+                oddsEnhancer: Object.assign({}, bracketOrder.oddsEnhancer)}, facts));
+        } catch (e) {
+            this.log(`onDecision callback failed`, e);
+        }
     }
 
     getOddEnhancers(zoneLTF, timeframe) {

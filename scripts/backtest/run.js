@@ -234,6 +234,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
 
     fs.writeFileSync(path.join(dir, 'ledger.json'), JSON.stringify(result.ledger) + '\n');
     fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
+    fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
 
     const replaySeconds = Number(finished - loaded) / 1e9;
     const manifest = {
@@ -244,9 +245,12 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
         data: data,
         git: gitState(),
         ledger_sha256: result.ledgerHash,
+        requests_sha256: hashJson(result.requests),
+        decisions_sha256: hashJson(result.decisions),
         summary: {
             bars_replayed: result.barsReplayed,
             order_requests: result.requests.filter(r => r.method === 'placeOrder').length,
+            decisions: result.decisions.length,
             fills: result.ledger.filter(e => e.type === 'fill').length,
             // Repeat closes the connector accepted without a new order (docs/backtest.md, "Known limits")
             closes_already_pending: result.requests.filter(r => r.method === 'closeOpenPosition' &&
@@ -258,7 +262,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
             replay_seconds: replaySeconds,
             bars_per_second: replaySeconds > 0 ? result.barsReplayed / replaySeconds : null,
         },
-        decisions: 'The engine exposes no decision list; requests.json holds every order call it made.',
+        decisions: 'decisions.json holds the facts of each bracket the engine queued (zone, timeframe, odds ' +
+            'enhancers, curve, trend); requests.json holds every order call it made.',
     };
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     return {dir, manifest, result};
