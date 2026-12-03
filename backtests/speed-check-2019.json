@@ -1,0 +1,10 @@
+{
+  "family": "t16-speed-check",
+  "purpose": "T16 speed measurement on one year (speed only, not a result): zones-current settings, calendar 2019",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "from": "2019-01-01",
+  "to": "2020-01-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1
+}
