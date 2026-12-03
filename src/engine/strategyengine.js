@@ -131,7 +131,9 @@ class StrategyEngine {
      */
     updateBases(barMap, previous, now, p) {
         if (previous) {
-            let bars = getBarsMapped(barMap, zones.getNewestBaseTime(previous), now, now);
+            // An empty previous map has no newest base: start at the first bar, as updateBaseMap's default does
+            let newest = zones.getNewestBaseTime(previous);
+            let bars = getBarsMapped(barMap, newest === undefined ? 0 : newest, now, now);
             let found = zones.discoverBasesFromBars(bars, p.baseMinSize, p.excitingBodyFraction);
             return new Map([...previous, ...found]);
         }

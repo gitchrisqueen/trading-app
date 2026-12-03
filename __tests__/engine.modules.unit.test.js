@@ -77,7 +77,20 @@ describe('TradeManager state through TradingLogic', () => {
         expect([tl._bracketSeq, tl._ordersKnown, tl.activeBracket]).toEqual([0, true, bracket]);
     });
 
-    const DELEGATED = Object.getOwnPropertyNames(TradeManager.prototype)
+    test('the connector is one object: replacing tl._DataConnector moves the order side too', async () => {
+        const first = new FakeDataConnector();
+        const tl = new TradingLogic(first, false);
+        expect(tl.tradeManager.broker).toBe(first);
+        const second = new FakeDataConnector();
+        tl._DataConnector = second;
+        tl.insturmentTimeframeMap = new Map(); // set by init() in the live engine
+        expect(tl.tradeManager.broker).toBe(second);
+        await tl.getOpenOrdersAsBracketOrdersMap();
+        expect(second.callsTo('getOpenOrders')).toHaveLength(1);
+        expect(first.callsTo('getOpenOrders')).toHaveLength(0);
+    });
+
+    const DELEGATED =Object.getOwnPropertyNames(TradeManager.prototype)
         .filter((n) => !['constructor', 'log', 'params'].includes(n));
 
     test.each(DELEGATED)('TradingLogic.%s forwards its arguments and result to the TradeManager', (name) => {

@@ -73,8 +73,23 @@ cases (curve, trend, HTF reward and risk, zones per timeframe, the orders queued
 - **Same hooks.** Code that used to call `this.getTradeSize`, `this.getOddEnhancers`, `this.handleOpenOrders` and
   the like still calls them on the TradingLogic, so a test or a subclass that replaces one still sees its
   replacement used.
+- **One connector.** `tl._DataConnector` is the TradeManager's `broker`, so replacing it moves the order side
+  too, as it did when the order code read `this._DataConnector` on every call.
+- **What a TradingLogic override no longer reaches.** Calls between order-side methods (for example
+  `placeQueuedBracketOrders` to `placeBracketOrder`, or `flattenBracket` to `closeBracket`) now stay inside the
+  TradeManager. A spy or subclass override of one of those methods on a TradingLogic instance still catches calls
+  made through TradingLogic, but not calls the TradeManager makes to itself. Override the TradeManager method
+  (`tl.tradeManager`) for those. No code or test in this repo did that.
 - **Moved, not rewritten.** The TradeManager methods are the old method bodies, with only the references to the
   connector, the clock, the trading timeframe and the sizing helpers pointed at the broker and the host.
+
+## Rolling back
+
+T17 changes code only: no data, file format, parameter value or deploy setting. Reverting its squash commit
+restores the single-file engine. Check a rollback (or any later change to the modules) with `npm test`: the
+characterisation suites and `eval.golden.unit.test.js` pin behaviour against fixtures that do not depend on the
+split, while `__tests__/engine.strategyengine.unit.test.js` only checks that StrategyEngine and TradingLogic agree
+(both now use the same modules).
 
 ## Who owns which module next
 

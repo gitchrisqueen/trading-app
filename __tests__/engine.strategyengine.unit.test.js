@@ -135,6 +135,16 @@ describe('StrategyEngine.evaluate matches TradingLogic', () => {
         expect([...bases.values()]).toEqual([...tl.baseMap.get(LTF).values()]);
     });
 
+    test('an empty previous base map starts at the first bar, as updateBaseMap does', () => {
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
+        tl.baseMap.set(LTF, new Map());
+        tl.updateBaseMap(LTF);
+        const engine = new StrategyEngine();
+        const bases = engine.updateBases(f.toBarMap(f.DBR), new Map(), f.NOW, engine.params);
+        expect([...tl.baseMap.get(LTF).keys()].length).toBeGreaterThan(0);
+        expect([...bases.entries()]).toEqual([...tl.baseMap.get(LTF).entries()]);
+    });
+
     test('a known previous trend is kept when the ITF has too few pivots', () => {
         const engine = new StrategyEngine();
         const r = engine.evaluate({

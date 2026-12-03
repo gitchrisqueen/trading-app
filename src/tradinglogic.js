@@ -43,7 +43,12 @@ class TradingLogic {
         this.testRan = false;
 
         this.scriptName = '';
-        this._DataConnector = dataConnector;
+
+        // The order side: queue, bracket state machine, reconcile, trail stops (src/engine/trademanager.js).
+        // Its state (orders, ordersQueue, activeBracket, _bracketSeq, _arming, _armedAmounts, _finishedUids,
+        // _ordersKnown) and the connector (_DataConnector, its broker) are readable and writable here under the
+        // same names, so each exists once; see the accessors below the class.
+        this.tradeManager = new TradeManager(dataConnector, this);
 
         let clock = (options && options.clock) || WALL_CLOCK;
         if (typeof clock.now !== 'function') {
@@ -137,11 +142,6 @@ class TradingLogic {
         // TODO: Keep stats and pick the lowest minOddsEnhancerScore with the highest win % (Max OEScore is 10)
 
         this.bracketOrder = this.getBracketOrderBlank();
-
-        // The order side: queue, bracket state machine, reconcile, trail stops (src/engine/trademanager.js).
-        // Its state (orders, ordersQueue, activeBracket, _bracketSeq, _arming, _armedAmounts, _finishedUids,
-        // _ordersKnown) is readable and writable here under the same names; see TradeManager.STATE_FIELDS below.
-        this.tradeManager = new TradeManager(dataConnector, this);
     }
 
     /**
@@ -1582,6 +1582,19 @@ TradingLogic.PARAM_FIELDS = PARAM_FIELDS;
 
 // Order-side state now lives on the TradeManager. TradingLogic exposes it under the old names, reading and writing
 // the TradeManager's fields, so there is one copy of each.
+// The connector is the TradeManager's broker: one object, so replacing tl._DataConnector moves the order side
+// too, as it did when the order code read this._DataConnector on every call.
+Object.defineProperty(TradingLogic.prototype, '_DataConnector', {
+    get() {
+        return this.tradeManager.broker;
+    },
+    set(value) {
+        this.tradeManager.broker = value;
+    },
+    enumerable: true,
+    configurable: true
+});
+
 for (const name of TradeManager.STATE_FIELDS) {
     Object.defineProperty(TradingLogic.prototype, name, {
         get() {

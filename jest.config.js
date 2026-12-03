@@ -64,7 +64,7 @@ module.exports = {
     coverageThreshold: {
         // Characterisation suite (issue #52, docs/testing.md) plus the T10 event-queue tests (issue #55).
         // T17 moved the rule and order code into src/engine/ and added delegate tests.
-        // Measured 95.24 / 91.3 / 95.76 / 95.15.
+        // Measured 95.27 / 91.3 / 95.83 / 95.17.
         "**/src/tradinglogic.js": {
             "statements": 95,
             "branches": 91,
@@ -143,7 +143,7 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // strategyengine: measured 94.84 / 82.69 / 100 / 94.73
+        // strategyengine: measured 94.89 / 83.33 / 100 / 94.79
         "**/src/engine/strategyengine.js": {
             "statements": 94,
             "branches": 82,
