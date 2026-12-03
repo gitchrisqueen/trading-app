@@ -62,18 +62,35 @@ tag, cuts `v1.0.0` from the whole history. The first minute-17 run after the wor
 this on its own if Jest is green, so choose before merging:
 
 - Accept `v1.0.0`: do nothing.
-- Start lower, the safe default: before merging, push one baseline tag on a master commit, for example
-  `git fetch origin master && git tag v0.1.1 "$(git rev-parse origin/master)" && git push origin v0.1.1`.
-  Tag the tip of master at merge time: every `feat`, `fix` or `perf` commit after the tagged commit
-  becomes a release on the next hourly run. Check with `git rev-list v0.1.1..origin/master`, which
-  should list nothing or only commits you accept in the first release. The next release counts from that tag
-  (a `feat` after it gives `v0.2.0`). A baseline tag has no image. Give it a GitHub Release too, so the
-  hourly check does not warn about it: `gh release create v0.1.1 --verify-tag --notes baseline`.
-- Not ready: the workflow cannot be disabled before it exists on master. Push a baseline tag as above
-  and merge when ready, or merge and disable the workflow at once (Actions, Release, Disable workflow);
-  the first scheduled run can come up to 60 minutes after the merge.
+- Start lower with a baseline tag. Every `feat`, `fix` or `perf` commit after the tagged commit becomes
+  a release at the next minute-17 run once the workflow is on master, so tag and merge back to back:
+  1. Make sure nothing else is about to merge. Then tag the tip of master and push the tag:
+     `git fetch origin master && git tag v0.1.1 "$(git rev-parse origin/master)" && git push origin v0.1.1`.
+  2. Merge this PR straight away, with no other merge in between. Its squash title starts with `ci:`,
+     which does not release.
+  3. Right after the merge run
+     `git fetch origin master && bash scripts/ci/releasable-commits.sh v0.1.1..origin/master`.
+     Accepted output: `0`. (Before the merge the script is not on master yet; only
+     `git rev-list v0.1.1..origin/master` is available, and it is empty by construction right after step 1.)
+  4. If the count is not 0, disable the Release workflow before minute 17 (Actions, Release, Disable
+     workflow), then decide: accept that release, or fix the tag as in "Undo a baseline tag" below.
+  5. Give the baseline a GitHub Release so the hourly check does not warn about it:
+     `gh release create v0.1.1 --verify-tag --notes baseline`. A baseline has no image. The next release
+     counts from the tag (a `feat` after it gives `v0.2.0`). The baseline Release shows as GitHub's
+     "Latest" until the first real release.
+- Not ready: merge as above, or merge and disable the workflow at once (the first scheduled run can come
+  up to 60 minutes after the merge). Before re-enabling it, choose again between accepting `v1.0.0` and a
+  baseline tag; with no baseline tag the next run cuts `v1.0.0`.
 
-Running the workflow by hand with no baseline tag also publishes `v1.0.0`.
+Running the workflow by hand with no baseline tag also publishes `v1.0.0`. With a baseline tag and only
+non-releasable commits after it, expect a skipped `release` job and a green run.
+
+### Undo a baseline tag
+
+A baseline has no image. Delete the Release if you made one (`gh release delete v0.1.1`) and delete the
+tag (`gh api -X DELETE repos/gitchrisqueen/trading-app/git/refs/tags/v0.1.1`). No Docker Hub step. With
+the tag gone, the next run behaves as if no baseline existed, so disable the workflow first if that
+would release.
 
 ## If something fails
 
@@ -89,7 +106,7 @@ semantic-release finds nothing). How a failure behaves depends on when it happen
   GitHub emails only the person who last changed the workflow, so the owner should watch the Actions tab.
 
 After merge, run the workflow once by hand and watch it (with no baseline tag this publishes `v1.0.0`;
-with a baseline tag at the tip and nothing releasable, expect a skipped `release` job and a green run).
+with a baseline tag and only non-releasable commits after it, expect a skipped `release` job and a green run).
 To run the recovery path from a terminal:
 `gh workflow run release.yml --ref master -f republish_tag=vX.Y.Z`.
 
