@@ -12,6 +12,7 @@
 // Rows are [open, high, low, close].
 
 const {supplyDemand, PRICE, DEMAND_BASE} = require('./scenarios');
+const {mirror} = require('./bars');
 
 // ---- Time: a demand zone whose base has n candles ----
 const LEG_IN = [[110, 111, 100, 101], [101, 102, 91, 92]]; // exciting, falling
@@ -59,7 +60,7 @@ function profitCase(rule, S, expected) {
     };
 }
 
-module.exports = [
+const demand = [
     // The scores 2, 1, 1, 0 follow the md: 3 or fewer = 2, 4 to 6 = 1, more than 6 = 0
     timeCase(3, 2),
     timeCase(4, 1),
@@ -90,3 +91,16 @@ module.exports = [
     // S = 99: reward 7, 7 / 4 = 1.75: below 2, so 0
     profitCase('enhancer.profit.poor', 99, 0)
 ];
+
+// Supply (sell) side: images 31, 24 and 17 say "mirrored". Each fixture above is mirrored about 200 (price p becomes
+// 200 - p, highs become lows) and keeps its expected score and its base rows. The profit-zone fixtures become a sell
+// from the supply (rows 5-6, proximal 108, distal 112) to the demand at 200 - S: reward 108 - (200 - S) = S - 92, the
+// same as the buy, and risk 112 - 108 = 4.
+const supply = demand.map((fx) => Object.assign({}, fx, {
+    rule: fx.rule + '.supply',
+    name: 'supply: ' + fx.name,
+    bars: {LTF: mirror(fx.bars.LTF, 200)},
+    price: 200 - fx.price
+}));
+
+module.exports = demand.concat(supply);

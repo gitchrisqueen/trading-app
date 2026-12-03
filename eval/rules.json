@@ -175,7 +175,7 @@
     "id": "lines.demand.distal.ignores_leg_in_wick",
     "section": "4.3, 12 item 7",
     "statement": "By default the demand distal line ignores leg-in wicks.",
-    "source": "image1, research default",
+    "source": "research default (image1 reads wider; entire_structure follows image1)",
     "implemented": false,
     "task": "T19"
   },
@@ -214,7 +214,7 @@
     "id": "lines.supply.distal.ignores_leg_in_wick",
     "section": "4.3, 12 item 7",
     "statement": "By default the supply distal line ignores leg-in wicks.",
-    "source": "image1 (mirror), research default",
+    "source": "research default (image1 reads wider; entire_structure follows image1)",
     "implemented": false,
     "task": "T19"
   },
@@ -1001,5 +1001,140 @@
     "source": "md",
     "implemented": false,
     "task": "T18"
+  },
+  {
+    "id": "freshness.supply.zero_retracements",
+    "section": "5",
+    "statement": "Supply side: a zone price has not come back to is fresh and scores 3 (Best).",
+    "source": "image28, image29",
+    "implemented": true
+  },
+  {
+    "id": "freshness.supply.first_retracement.wick_touch",
+    "section": "5",
+    "statement": "Supply side: a single wick into the zone is one retracement: not fresh, score 1.5.",
+    "source": "image28, image29, research default",
+    "implemented": false,
+    "task": "T20"
+  },
+  {
+    "id": "freshness.supply.first_retracement.single_bar_visit",
+    "section": "5",
+    "statement": "Supply side: one bar inside the zone is one retracement: score 1.5.",
+    "source": "image29, research default",
+    "implemented": false,
+    "task": "T20"
+  },
+  {
+    "id": "freshness.supply.first_retracement.multi_bar_visit",
+    "section": "5",
+    "statement": "Supply side: consecutive bars inside the zone are one visit, so one retracement: score 1.5.",
+    "source": "research default",
+    "implemented": false,
+    "task": "T20"
+  },
+  {
+    "id": "freshness.supply.second_retracement",
+    "section": "5",
+    "statement": "Supply side: a second separate visit to the zone scores 0 (Poor).",
+    "source": "image29",
+    "implemented": true
+  },
+  {
+    "id": "freshness.supply.third_retracement",
+    "section": "5",
+    "statement": "Supply side: three or more visits still score 0.",
+    "source": "image29",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.time.best.supply",
+    "section": "9",
+    "statement": "Supply side: a base of 3 or fewer candles scores 2 for time.",
+    "source": "md, image31",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.time.good.supply",
+    "section": "9",
+    "statement": "Supply side: a base of 4 to 6 candles scores 1 for time.",
+    "source": "md, image31",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.time.poor.supply",
+    "section": "9",
+    "statement": "Supply side: a base of more than 6 candles scores 0 for time.",
+    "source": "md, image31",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.strength.best.supply",
+    "section": "9",
+    "statement": "Supply side: a leg-out range of at least 1.5 x ATR(14) scores 2 for strength.",
+    "source": "image24, research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.strength.good.supply",
+    "section": "9",
+    "statement": "Supply side: a leg-out range of at least 1.0 x ATR(14) and under 1.5 x ATR scores 1.",
+    "source": "image24, research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.strength.poor.supply",
+    "section": "9",
+    "statement": "Supply side: a leg-out range under 1.0 x ATR(14) scores 0 for strength.",
+    "source": "image24, research default",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.profit.best.supply",
+    "section": "9",
+    "statement": "Supply side: a reward of 3R or more to the opposing fresh zone scores 3 for profit zone.",
+    "source": "image17",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.profit.just_below_best.supply",
+    "section": "9",
+    "statement": "Supply side: a reward just under 3R (2.975R) scores 1.5.",
+    "source": "image17",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.profit.good_at_exactly_2r.supply",
+    "section": "9, 12 item 16",
+    "statement": "Supply side: a reward of exactly 2R scores 1.5 (Good), not 0.",
+    "source": "image17, research default",
+    "implemented": false,
+    "task": "T21"
+  },
+  {
+    "id": "enhancer.profit.just_below_good.supply",
+    "section": "9",
+    "statement": "Supply side: a reward just under 2R (1.975R) scores 0.",
+    "source": "image17",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.profit.poor.supply",
+    "section": "9",
+    "statement": "Supply side: a reward under 2R scores 0 for profit zone.",
+    "source": "image17",
+    "implemented": true
+  },
+  {
+    "id": "trade.entry.confirmation.supply",
+    "section": "10, 12 item 22",
+    "statement": "In confirmation mode, supply enters with a market sell on an LTF close back below proximal.",
+    "source": "md, research default",
+    "implemented": false,
+    "task": "T23"
   }
 ]

@@ -62,6 +62,28 @@ describe('summarize', () => {
     });
 });
 
+describe('a suite that did not load', () => {
+    const broken = {
+        testResults: [{ name: '/repo/__tests__/eval.golden.unit.test.js', status: 'failed', assertionResults: [],
+            message: 'SyntaxError: Unexpected token\n    at fixtures/golden/trend.js:12' }]
+    };
+
+    test('keeps the error message and counts as unexpected, instead of listing every rule as not run', () => {
+        const s = summarize(broken, rules);
+        expect(s.suiteErrors).toHaveLength(1);
+        expect(s.suiteErrors[0]).toMatch(/SyntaxError: Unexpected token/);
+        expect(s.unexpected).toBeGreaterThan(0);
+    });
+
+    test('the report prints the error and says how to see the rest', () => {
+        const lines = [];
+        report(summarize(broken, rules), (line) => lines.push(line));
+        const text = lines.join('\n');
+        expect(text).toMatch(/SyntaxError: Unexpected token/);
+        expect(text).toMatch(/npx jest eval --coverage=false/);
+    });
+});
+
 describe('report', () => {
     test('prints the counts and names the unexpected rules', () => {
         const lines = [];

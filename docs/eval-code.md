@@ -8,10 +8,15 @@ The expectations come from the spec and the diagram rulebook ([`wiki/StrategyRul
 
 ## Running it
 
+Prerequisites: Node 22 (the version CI uses) and `npm ci` (or `npm install`) once, so that `node_modules/jest` exists. No network, credentials or exchange account are needed.
+
 ```bash
-npm run eval:code        # prints the summary below; exit 1 on any unexpected pass or fail
+npm run eval:code        # prints the summary below; exit 1 on any unexpected result
 npx jest eval --coverage=false   # the same tests, with Jest output per fixture
+npx jest eval --coverage=false -t 'lines.demand.distal'   # one rule, by id
 ```
+
+`npm run eval:costs` (E06e) is a separate eval for the simulated broker's cost fixtures. It does not belong to this procedure.
 
 The golden suite is an ordinary Jest suite (`__tests__/eval.golden.unit.test.js`), so `npm test` and CI run it too. It reads no clock and no network: every fixture runs with Jest's fake timers fixed one hour after its last bar.
 
@@ -34,11 +39,11 @@ Candles are `[open, high, low, close]` rows. The helpers in `bars.js` give them 
 - A fixture may set a spec parameter the engine cannot take yet (for example `exit_plan: 'plan1'` or `stop_buffer_ticks: 2`). The driver reports it as unsupported and the fixture fails, so the rule is an expected failure with the task named in the registry. The values that match the engine's fixed behaviour are in `ENGINE_FIXED` in `drivers.js`; the parameters it can be given are in `SETTERS`.
 - A rule can pass today by coincidence when the engine's output is constant. The strength score is always 0 and the profit-zone score is always 0 at the engine defaults, so a fixture that expects 0 passes. Those rules are marked implemented, and the task that fixes the scoring keeps them honest because it adds the fixtures that expect 1, 2 and 3.
 
-The registry checks fail the suite when: a registry rule has no fixture; a fixture names a rule that is not in the registry; a registry entry is malformed or a rule that is not implemented has no `task`; two fixtures share a name; or any of the 18 decision-matrix cells is missing or does not match image5. The matrix table is written out a second time inside the test, so a typo in the fixtures cannot hide.
+The registry checks fail the suite when: a registry rule has no fixture; a fixture names a rule that is not in the registry; a registry entry is malformed or a rule that is not implemented has no `task`; two fixtures of one rule share a name; or any of the 18 decision-matrix cells is missing or does not match image5. The matrix table is written out a second time inside the test, so a typo in the fixtures cannot hide.
 
 ## Adding a rule and a fixture
 
-1. Add the rule to `eval/rules.json`: a stable id such as `lines.demand.distal`, the spec section, a one-line statement, the source, `"implemented": false` and the `task` that will make the engine meet it (or `"implemented": true` if it already does).
+1. Add the rule to `eval/rules.json`: a stable id such as `lines.demand.distal` (lower-case letters, digits, `_` and `.`, at least two dot-separated parts), the spec `section` (required, non-empty), a one-line `statement`, the `source`, `"implemented": false` and the `task` that will make the engine meet it, written like `T19` (`/^[TV][0-9]+[a-z]?$/`), or `"implemented": true` with no `task` if the engine already does.
 2. Add a fixture to the matching file in `__tests__/fixtures/golden/` (or a new file listed in `golden/index.js`). Keep the candles few. Write the expected result in spec terms and put a comment on every number that shows how the spec gives it. Use a `kind` that already exists in `drivers.js` (`candle`, `zones`, `lines`, `legOut`, `freshness`, `enhancer`, `tradeEnhancer`, `scoreTotal`, `curve`, `trend`, `queue`, `trade`, `bracket`, `manage`, `missed`, `size`, `confirmation`, `trail`), or add one.
 3. If the spec is silent, do not invent an answer. Leave the rule out and raise it as an open spec question in the PR.
 4. Run `npm run eval:code`. A new `implemented: false` rule must show as expected failing. A new `implemented: true` rule must show as passing.
@@ -52,22 +57,36 @@ When your change makes the engine meet a rule, the summary reports an unexpected
 3. Flip the matching `test.failing` and known-defect tests in the characterisation suite as [testing.md](testing.md) describes. The two suites are separate; both need updating.
 4. List the rules you flipped in the PR description.
 
+A rule is flipped as a whole. If a rule has several fixtures and only some start passing, the summary still reports an unexpected pass: finish the work for all of its fixtures, or split the rule into two ids (one registry entry per behaviour) so each can flip on its own.
+
 Do not edit a fixture's expected result to make a rule pass. If you think a fixture is wrong, the spec is the arbiter: change the spec first, in its own PR, then the fixture.
+
+## When the summary is not clean
+
+Every non-zero line of the summary other than "expected failing" and "passing" needs action:
+
+| Line | Meaning | What to do |
+|---|---|---|
+| unexpected pass | The engine now meets a rule the registry marks `implemented: false` | Flip it, as above |
+| unexpected fail | A rule marked `implemented: true` fails: the engine regressed, or the fixture or spec changed | Run `npx jest eval --coverage=false -t '<rule id>'` and read the diff. Fix the engine. Do not edit the expectation. If the spec is wrong, change the spec in its own PR first |
+| rules with no test run | A registry rule produced no test, so a fixture is missing, or the suite stopped before running it | Check the registry check failures below it; add the fixture |
+| registry checks failed | A check in "rule registry and fixtures agree" failed. The title printed names the check | Fix the registry or the fixtures as the title says |
+| suite did not load | A fixture file has a syntax error, or `eval/rules.json` is not valid JSON. The script prints the Jest error | Fix the file named in the error, then run `npx jest eval --coverage=false` for the full message |
 
 ## Current counts
 
-Measured on 2026-12-03 from `npm run eval:code` at the commit that added the eval, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table).
+Measured on 2026-12-03 from `npm run eval:code` on the branch that added the eval, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table).
 
 | | Count |
 |---|---|
-| Rules in the registry | 133 |
-| Fixtures | 134 |
-| Passing (implemented) | 61 |
-| Expected failing | 72 |
+| Rules in the registry | 151 |
+| Fixtures | 153 |
+| Passing (implemented) | 70 |
+| Expected failing | 81 |
 | Unexpected pass or fail | 0 |
 | Decision-matrix cells covered | 18 of 18 (16 of 18 pass today; the two that fail, High / Supply / Uptrend and Low / Demand / Downtrend, use the ITF zone in the engine instead of the LTF zone) |
 
-Expected failures by the plan task that fixes them: T18 sizing and reward-to-risk (9), T19 zone shape, lines and stop (22), T20 freshness (3), T21 odds enhancers and minimum score (9), T22 curve, trend and matrix (15), T23 exit plans, trail, entry modes and missed entries (14). T19 also covers the stop and reward-to-risk fixtures that depend on the wick distal line.
+Expected failures by the plan task that fixes them: T18 sizing and raw reward-to-risk (9), T19 zone shape, lines, the stop and the 3R filter that depend on the wick distal line (22), T20 freshness (6: demand and supply), T21 odds enhancers and minimum score (14), T22 curve, trend and matrix (15), T23 exit plans, trail, entry modes and missed entries (15). The odds-enhancer and freshness fixtures exist for both the demand (buy) and the supply (sell) side; the supply fixtures are the demand fixtures mirrored about 200, as images 17, 24, 29 and 31 say "mirrored".
 
 ## Not covered
 
@@ -77,4 +96,6 @@ These spec rules have no fixture yet, with the reason:
 - Key Conditions, Asset-Class Specific and All Asset Classes enhancers (item 27): not defined in the source.
 - ATR smoothing: the spec says ATR(14) and does not say simple or Wilder. The fixtures keep every ATR comparison clear of its threshold under either method (see the comments in `enhancers.js`), so the stop-buffer ATR term and the exact 1.5 x ATR and 1.0 x ATR boundaries are not tested.
 - Timeframe presets (item 24, task T25), the "last closed LTF bar close is current price" rule (item 6), and the order a stop is placed after a fill (item 30, covered by the bracket tests): not part of the zone, curve, trend and trade logic these fixtures drive.
+- "Without cutting through candles" (image25, image8), the look-back that finds the zone: the spec gives no stop rule for the search. The nearest-fresh curve fixtures touch it; no rule tests it alone.
+- The leg-in as "a series of exciting candles" (image26): the spec sets the minimum at one candle (`min_legin_candles = 1`), which `zone.legin.required` covers. A fixture for a longer leg-in would only test a parameter that has no source.
 - Whether the matrix reads the LTF zone in every cell (item 13) is covered by the High / Supply / Uptrend and Low / Demand / Downtrend cells, which give the LTF bars only.

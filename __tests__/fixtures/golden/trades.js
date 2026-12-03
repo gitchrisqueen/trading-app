@@ -234,5 +234,14 @@ module.exports = [
         // The last bar wicks to 90 (inside the zone 88 to 92) and closes at 93, back above the proximal line 92.
         // Confirmation entry: a market buy on that bar's close, so the entry is 93 (spec section 12 item 22)
         expected: {orderType: 'market', entry: 93}
+    },
+    {
+        rule: 'trade.entry.confirmation.supply', name: 'confirmation: market sell on the close back below proximal',
+        kind: 'confirmation', base: DEMAND_BASE, params: {entry_mode: 'confirmation'},
+        bars: {LTF: mirror(supplyDemand(108).concat([[96, 96.5, 90, 93]]), 200)}, price: 107,
+        // Mirror of the demand case about 200: the supply zone (rows 5-6) has proximal 108 and distal 112. The last bar
+        // wicks to 110 (inside the zone 108 to 112) and closes at 107, back below the proximal line 108. Confirmation
+        // entry: a market sell on that bar's close, so the entry is 107 (spec section 12 item 22)
+        expected: {orderType: 'market', entry: 107}
     }
 ];

@@ -35,8 +35,14 @@ function summarize(jestResult, rules) {
     }
   }
 
+  // A test file that did not load (a syntax error in a fixture, a malformed eval/rules.json) has no assertions
+  // and a failure message: keep the message, or the summary would only say that no rule ran
+  const suiteErrors = jestResult.testResults
+    .filter((r) => r.status === 'failed' && (r.assertionResults || []).length === 0)
+    .map((r) => `${path.relative(ROOT, r.name || '')}\n${String(r.message || '').split('\n').slice(0, 20).join('\n')}`);
+
   const out = { total: rules.length, passing: 0, expectedFailing: 0, unexpectedPass: [], unexpectedFail: [],
-    noTests: [], failedChecks: checks.filter((t) => t.status !== 'passed').map((t) => t.title) };
+    noTests: [], suiteErrors, failedChecks: checks.filter((t) => t.status !== 'passed').map((t) => t.title) };
   for (const { rule, tests: ts } of byRule.values()) {
     if (ts.length === 0) {
       out.noTests.push(rule.id);
@@ -55,7 +61,7 @@ function summarize(jestResult, rules) {
     }
   }
   out.unexpected = out.unexpectedPass.length + out.unexpectedFail.length + out.noTests.length +
-    out.failedChecks.length;
+    out.failedChecks.length + out.suiteErrors.length;
   return out;
 }
 
@@ -69,6 +75,12 @@ function report(s, out = console.log) {
   out(`  unexpected fail             ${s.unexpectedFail.length}`);
   out(`  rules with no test run      ${s.noTests.length}`);
   out(`  registry checks failed      ${s.failedChecks.length}`);
+  out(`  suite did not load          ${s.suiteErrors.length}`);
+  if (s.suiteErrors.length) {
+    out('');
+    out('The golden suite did not load. Run `npx jest eval --coverage=false` for the full error:');
+    s.suiteErrors.forEach((message) => out(message));
+  }
   if (s.unexpectedPass.length) {
     out('');
     out('Unexpected pass: the engine now meets these rules. Set "implemented": true in eval/rules.json');

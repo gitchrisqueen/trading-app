@@ -9,6 +9,8 @@
 // All fixtures share the demand zone of a clean Drop-Base-Rally: base rows 2-3, proximal 92, distal 88
 // (base lows 89 and 88, first leg-out low 91), so the zone spans 88 to 92. Rows are [open, high, low, close].
 
+const {mirror} = require('./bars');
+
 const DBR = [
     [110, 111, 100, 101], // 0 leg-in, exciting
     [101, 102, 91, 92],   // 1 leg-in, exciting
@@ -25,7 +27,7 @@ const LEAVE = [100, 110, 99, 109];  // exciting: body 9 > 0.5 x 11. Low 99 > 92
 
 const fresh = (extra) => ({bars: {LTF: DBR.concat(extra)}, price: 110, base: [2, 3], kind: 'freshness'});
 
-module.exports = [
+const demand = [
     Object.assign({
         rule: 'freshness.zero_retracements', name: 'price never came back: fresh, score 3',
         // No bar after row 5 exists, so 0 retracements: Best = 3 and the zone is fresh
@@ -58,3 +60,15 @@ module.exports = [
         expected: {fresh: false, freshnessScore: 0}
     }, fresh([ABOVE, INSIDE, LEAVE, INSIDE, LEAVE, INSIDE, LEAVE]))
 ];
+
+// Supply: image29 says the table is the same for supply (short) and demand (long), mirrored. Each fixture above
+// is mirrored about 200 (price p becomes 200 - p, highs become lows) and keeps its expected result: the same
+// retracement counts give the same scores. The zone is a Rally-Base-Drop above price, proximal 108, distal 112.
+const supply = demand.map((fx) => Object.assign({}, fx, {
+    rule: fx.rule.replace('freshness.', 'freshness.supply.'),
+    name: 'supply: ' + fx.name,
+    bars: {LTF: mirror(fx.bars.LTF, 200)},
+    price: 200 - fx.price
+}));
+
+module.exports = demand.concat(supply);
