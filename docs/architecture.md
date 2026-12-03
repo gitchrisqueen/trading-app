@@ -440,8 +440,8 @@ the curve's `legOutDirection` (every fresh HTF zone scans the HTF bar array for 
 base), `determineTrend` (every ITF bar on every ITF bar), the exit rules' market (`getExitMarket` and the engine's
 `closedBars`: every closed bar of the zone's timeframe is read for the ATR of the stop buffer, on each trade
 decision), and the zone rescan, which reads only the bars from the newest zone's first leg-in. Under `scoringRules:
-'legacy'` `getLegsOut` also reads from the opposing zone's end. The bar map is still not trimmed
-(`removeFirstBarFromMap` keeps every bar from the oldest zone's leg-in), because of those readers.
+'legacy'` `getLegsOut` also reads from the opposing zone's end. Each of these was bounded later by issue #134 (see
+"Bounded bar maps" below), and the bar map is now trimmed under the spec rules.
 
 **Measured by hand, not reproduced by CI.** Measured on 2026-12-03 with the code of commit 90b59d0 (this branch merged
 with T23, V05a and E03; the commits after it change only docs and the ledger). BTC-PERPETUAL 1-minute Deribit candles,
@@ -569,9 +569,8 @@ The rules, as `freshness.js` implements them:
   last one it examined. The engine still keeps every bar from the first leg-in bar of its oldest zone
   (`zones.getOldestRetainedTime`), and that is not for freshness: `getLegsOut` (the strength enhancer) and the curve's
   `legOutDirection` read a zone's leg-out from the bar map, and the zone scan restarts from the newest zone's leg-in.
-  So issue #134 is not closed by this change. It can be closed by engineering alone, with no zone-expiry rule: store
-  what those readers need on the zone when it is detected (its leg-out bars or their summary), and keep only the
-  window the zone scan and the trend need. That belongs to the bar-storage work.
+  So issue #134 was not closed by this change. It was closed later by engineering alone, with no zone-expiry rule
+  (see "Bounded bar maps" below).
 
 **Real-data replay, `legacy` against `spec` freshness.** Measured on 2026-12-03, not reproduced by CI. BTC-PERPETUAL
 1-minute Deribit candles, daily preset (1D / 60 / 15), replay 2025-03-01 to 2025-06-01 (132,480 bars, all before the
@@ -713,3 +712,48 @@ finishes the bracket; while its close has not filled, the bracket waits in a new
 reduce_only legs resting (`TradeManager.settleTimeStop`): flat, they are cancelled and the instrument is freed;
 still open after `bracketReleaseGraceMs`, the rest is closed with `flattenBracket`. `StrategyEngine` only validates
 the two settings: they act on the order side.
+
+### Bounded bar maps (#134)
+
+Before #134 the bar map of a timeframe kept every bar from the first leg-in bar of its oldest zone, and zones do not
+expire, so each map grew by one bar per bar for the whole run and several readers walked it on every bar. No trading
+rule changed: no zone expires and every result is the same. Each reader of old bars was bounded instead, under the
+spec rules (zone detection, freshness, scoring, context and exit rules all `spec`, `TradingLogic.usesBoundedBars`):
+
+| Reader | Before | Now | Why the result is the same |
+|---|---|---|---|
+| Zone rescan (`updateSpecZoneMap`) | from the newest zone's first leg-in bar; when that zone is invalidated, from the next older zone's, which can be far back | from the scan cut (the newest scan start used so far); the part below it comes from the zone registry (`zones.ZoneRegistry`, `updateZoneMapBounded`) | the registry holds every structure found with its first invalidating bar; a structure below the cut has only final bars, so a scan of every bar would find it again with the same lines and the same invalidation. A test runs both on random series where the newest bar changes before the next one arrives |
+| Zone measures (T21) | read at detection | unchanged; the `atrPeriod` + 1 bars before the cut are kept for zones the next scan finds | the ATR window is set by `atrPeriod` |
+| Freshness (T20) | visit counter per zone | unchanged; each counter's last bar is kept | the counter already reads only new bars |
+| Curve leg-out direction | every HTF bar, for each fresh zone | the zone's type, fixed from its first leg-out bar when found | that bar is the first exciting bar after the base; the newest zone was found again just before the curve, older ones when their leg-out was final |
+| Trend (`determineTrend`) | every ITF bar on every ITF bar | the bars from the left bars of the third newest pivot of each side (`trend.specRetainFromIndex`) | only the newest pivot of a side can vanish when the newest bar changes; new bars only add pivots |
+| ATR of the exits and the trend | every closed bar | the newest `atrPeriod` + 2 bars | the simple ATR reads `atrPeriod` + 1 bars |
+| Confirmation entry (`confirmationEntry`) | every closed bar after the zone's leg-out | a tracker per zone, carried forward on each update while entries may be confirmed | every bar but the newest closed one can only end the search |
+| Technical trail | closed LTF bars after each opposing zone | the bars since the position's fill are kept | a zone still held has no close beyond its distal line in the bars evicted, or the update would have removed it |
+| Structure trail and time stop (V08a) | closed LTF bars from `pivotLen` bars before the fill | the same bars are kept while the position is open | they read nothing older |
+| Zone break (V03, `zoneTradeMode: 'break_retest'`) | the LTF zones the last update removed, and each broken zone's visits counted from scratch on the bars before the break (`zoneBreak.freshBeforeBreak`) | the bounded zone update records what it removed, as the full update does; the LTF keeps each held zone's bars from the start of counting (`retainedForBreaks`) | it reads the bars it read before. Under this variant the LTF map is bounded by its oldest zone, as before #134 |
+| Zone selection (`getLatestZone`, `getOpposingZoneFrom`, `getNewestBaseTime`) | a sort of the zone map on each call | one pass in the same order | the order of the old sort is decided by the key's string followed by a comma |
+
+`getRetainedFromTime` takes the oldest bar any of them needs; after a new bar, `trimBarMap` evicts the bars before it,
+but never below the size `init` loaded. Bound per timeframe: the loaded size (on the daily preset with the default
+windows of 93, 31 and 3 days, a replay loads 92 HTF, 744 ITF and 288 LTF bars), or the bars since the oldest time a reader needs, if
+more: the scan cut less `atrPeriod` + 1 bars, the trend's third newest pivots, an open position's fill less `pivotLen`
+bars. None of these depends on how
+long the run is, except under the zone-break variant V03, where the LTF also keeps every held zone's bars from the
+start of counting. Until a timeframe's first zone is found, every bar is kept (the first scan reads them all).
+
+Under a legacy rule set (backtest comparison only) the old rule stands: every bar from the oldest zone on, read as
+before. The assumption all incremental state here shares with the T20 counter: only the newest bar of a timeframe
+changes, and bars arrive in time order. In a replay every bar arrives closed. A restart rebuilds everything from the
+window `init` loads, as before #134: the registry, the trackers and the scan cut start empty, and a zone older than
+the window is not known again, so a restarted engine is not the same as one that ran on.
+
+**Proof.** `__tests__/backtest.replay-equivalence.unit.test.js` passes with its pinned values unchanged.
+`__tests__/engine.boundedbars.unit.test.js` replays 20 synthetic days under five rule sets (V03 among them) twice, evicting and keeping
+every bar (`retainAllBars`, a property for tests that no configuration can set), and requires the same ledger, order
+calls and decisions. The six-week real-data check and the measurements are in `docs/backtest.md`, "Known limits".
+
+**What still grows.** Zones still never expire, so the zone maps, the freshness counters and the registry grow with
+the run, and each bar still classifies every zone (`discoverZones`) and checks every zone for invalidation. That work
+per bar grows with the number of zones. Over the full history before the holdout (2019 to 2025) the LTF held 116
+valid zones after six months and 333 at the end, and the replay took 426 s; see `docs/backtest.md`, "Known limits".
