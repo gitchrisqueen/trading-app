@@ -179,38 +179,52 @@ can detect is large. The pair over one year describes that year; it is not evide
 
 ## Results
 
-Run on 2026-12-03 at commit 52190f3, BTC-PERPETUAL, 2024-12-01 to 2025-12-01, the configurations above, from
-`npm run backtest:report` on each run folder. Trials (`eval/trials/v03-zone-break.jsonl`): `tr_af2ba45e8182ce4e`
-(reversal, `zone-baseline`) and `tr_f1405eb584e8cbd8` (break and retest, `v03-zone-break`), both finished. The two
-full-range starts named above are abandoned.
+Run on 2026-12-03 at commit 52190f3, BTC-PERPETUAL, `from` 2024-12-01 to `to` 2025-12-01, the configurations above,
+read from each run's log (`RISK LIMIT` lines), `tradelog.csv` and `npm run backtest:report`. Trials
+(`eval/trials/v03-zone-break.jsonl`): `tr_af2ba45e8182ce4e` (reversal, `zone-baseline`) and `tr_f1405eb584e8cbd8`
+(break and retest, `v03-zone-break`), both finished. The two full-range starts named above are abandoned.
+
+**Both runs were halted by the drawdown limit, so neither covers the year.** The risk limits of PR #145 run in every
+backtest and the config cannot turn them off ([risk-limits.md](risk-limits.md)). A halt refuses every later entry,
+so each figure below is the record up to its halt, and the two sides cover different periods. Under
+[the go/no-go pre-registration](go-no-go/preregistration.md) (section 1, "Risk limits in force during every
+backtest", item 2), a halt in a test window fails a candidate ("halted by drawdown"); both configurations would fail
+on that ground alone.
 
 | | Reversal (`zone-baseline`) | Break and retest (`v03-zone-break`) |
 |---|---|---|
-| Trades | 35 | 91 |
-| Expectancy, R (95% weekly block bootstrap) | -0.933 (-1.567 to -0.661) | -0.067 (-0.432 to 0.318) |
+| Halt | drawdown 15.51% (limit 15%), equity 0.8472 BTC against a high-water mark of 1.0027 BTC, after the exit at 2025-01-21 11:10 UTC | drawdown 15.45% (limit 15%), equity 0.9598 BTC against a high-water mark of 1.1351 BTC, after the exit at 2025-04-22 02:28 UTC |
+| Pauses before the halt | 2 daily-loss (3.14%, 3.30%), 3 loss-streak (5 losses) | 6 loss-streak (5 losses) |
+| First and last entry | 2024-12-22 20:04 to 2025-01-21 11:05 UTC | 2024-12-01 12:18 to 2025-04-22 01:47 UTC |
+| Period traded (from `from` to the halt) | about 7 weeks | about 20 weeks |
+| Trades, wins | 35, 4 | 91, 27 |
+| Exits by reason | 30 stop, 4 target, 1 breakeven stop | 61 stop, 27 target, 3 breakeven stop |
+| Gross R, then fees, funding and net R (signed contributions) | -18.45, -14.36, +0.16, -32.64 | +19.90, -25.90, -0.09, -6.10 |
+| Expectancy, net R per trade (95% weekly block bootstrap) | -0.933 (-1.567 to -0.661) | -0.067 (-0.432 to 0.318) |
 | Win rate (95% Wilson) | 11.4% (4.5% to 26.0%) | 29.7% (21.3% to 39.7%) |
 | Profit factor | 0.25 | 0.93 |
-| Average win / average loss, R | 2.775 / -1.411 | 2.811 / -1.281 |
 | Max drawdown, cumulative R | 32.64 | 20.95 |
-| Max drawdown, % of equity (the run's own sizing, daily points) | 15.28% | 15.45% |
 | Smallest edge the count can tell from zero (95%, 80% power) | 0.682 R | 0.563 R |
-| Dec 2024: trades, total R, mean R, win rate | 16, -9.92, -0.620, 18.8% | 20, +4.82, +0.241, 40.0% |
-| 2025 (to 2025-12-01): trades, total R, mean R, win rate | 19, -22.72, -1.196, 5.3% | 71, -10.91, -0.154, 26.8% |
-| Break decisions queued | (not applicable) | 859 |
 
-The report's own warnings apply to both: each count is under the 100-trade floor, and each bootstrap interval rests
-on fewer than 30 weekly blocks (5 for the reversal run, 22 for the break run), so it is probably too narrow. R is net
-of fees, funding and slippage against the planned stop ([backtest-metrics.md](backtest-metrics.md)), so an average
-loss beyond 1 R is those costs and gaps. Both runs pause
-entries after five losses in a row (the T24 loss-streak limit), the same rule in both.
+R is net of fees, funding and slippage against the planned stop ([backtest-metrics.md](backtest-metrics.md)): gross R
+plus the (negative) fees and the funding is net R. The report's own warnings apply to both: each count is under the 100-trade
+floor, and each bootstrap interval rests on fewer than 30 weekly blocks (5 for the reversal run, 22 for the break
+run), so it is probably too narrow. The break run queued 859 break brackets; the retest window, the queue's readiness
+rule, the missed-entry rule, one bracket at a time and the pauses left 91 trades.
 
-**Reading.** Of the four rows at the top, the pair is closest to "the zones carry no usable information": the
-reversal rules lost clearly over this year (the whole interval is below zero, even allowing that it is too narrow),
-and the break-and-retest rules on the same zones did not make money (expectancy -0.067 R, an interval that holds zero,
-and a measured edge far smaller than the 0.563 R this count can detect). The break side lost less than the reversal
-side, but that does not show the zones mark levels traded the wrong way round: that reading needs the break side to
-win, and it did not. The evidence is weak: one year, one regime, 35 and 91 trades. It counts against the course's
-reversal rules on this year and says nothing yet about the full range, which is issue #187.
+**Reading.** Only this far:
+
+- On these runs the reversal rules lost: -0.933 R per trade net, an interval wholly below zero (even allowing that it
+  is too narrow), and the drawdown halt after about seven weeks.
+- The break-and-retest rules lost less per trade (-0.067 R net, an interval that holds zero) and were halted later.
+  That is not an edge: the measured figure is far inside the 0.563 R this count can detect, and fees alone (25.90 R)
+  were larger than the gross profit (19.90 R). "Halted later" and "better per trade" are different claims, and the
+  two sides cover different periods (about 7 weeks against about 20), so the per-trade figures are not a
+  like-for-like comparison of the same market.
+- Of the three readings in the table at the top, the pair supports none of "break wins" or "reversal wins". It is
+  closest to "neither": the reversal rules lost and the break rules did not make money after costs, on the part of
+  one year each was allowed to trade. The evidence is weak: one regime, 35 and 91 trades, different periods, and
+  both runs stopped by a halt. The full range is issue #187.
 
 ## Rolling back
 
