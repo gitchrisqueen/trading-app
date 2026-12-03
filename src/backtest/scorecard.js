@@ -31,14 +31,16 @@ class CardError extends Error {
     }
 }
 
-const finite = (x) => typeof x === 'number' && Number.isFinite(x);
+const finite = Number.isFinite;
 
 /** A run id or walk-forward id names one folder: no separator, never "." or "..". */
 const safeName = (name) => typeof name === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/.test(name);
 
 /** The child folder `name` of `dir`. A name that is not a safe folder name (a separator, "..") is refused. */
 function childFolder(dir, name, label) {
-    if (!safeName(name)) throw new CardError(`${label} ${JSON.stringify(name)} is not a folder name`, 'BAD_NAME');
+    if (!safeName(name)) {
+        throw new CardError(`${label} ${JSON.stringify(name)} is not a folder name`, 'BAD_NAME');
+    }
     return path.join(dir, name);
 }
 
@@ -136,7 +138,9 @@ function readJsonFile(file, label) {
 
 function ledgerRows(trialsDir) {
     const view = trials.loadLedgers(trialsDir);
-    if (!view.ok) throw new CardError(`The trial ledger does not verify: ${view.error}`, 'LEDGER');
+    if (!view.ok) {
+        throw new CardError(`The trial ledger does not verify: ${view.error}`, 'LEDGER');
+    }
     return trials.summaryTable(trials.buildTrials(view));
 }
 
@@ -184,7 +188,9 @@ function readRunCard(runDir, options = {}) {
 function readWalkForwardCard(wfDir, options = {}) {
     const loadTrades = options.loadTrades || defaultLoadTrades;
     const id = path.basename(path.resolve(wfDir));
-    if (!safeName(id)) throw new CardError(`walk-forward id ${JSON.stringify(id)} is not a folder name`, 'BAD_NAME');
+    if (!safeName(id)) {
+        throw new CardError(`walk-forward id ${JSON.stringify(id)} is not a folder name`, 'BAD_NAME');
+    }
     const found = wft.groupWalkForwards(ledgerRows(options.trialsDir))
         .filter(w => w.id === id && (!options.config12 || w.config12 === options.config12));
     if (found.length !== 1) {
@@ -216,7 +222,9 @@ function writeCard(cardsDir, card, options = {}) {
     const target = path.join(cardsDir, file);
     const text = JSON.stringify(lb.sortKeys(card), null, 2) + '\n';
     if (fs.existsSync(target)) {
-        if (fs.readFileSync(target, 'utf8') === text) return {file, written: false};
+        if (fs.readFileSync(target, 'utf8') === text) {
+            return {file, written: false};
+        }
         if (!options.replace) {
             throw new CardError(`${file} exists with other content: pass --replace to replace it (the change will ` +
                 'show in the PR)', 'EXISTS');

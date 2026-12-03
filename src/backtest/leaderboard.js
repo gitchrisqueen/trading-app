@@ -63,22 +63,40 @@ const PROMOTION_MEANING = 'Promoted means eligible for the one go/no-go run that
 const OOS_STITCHED = 'stitched_test_windows';
 const OOS_DECLARED = 'declared_not_proven';
 
-const finite = (x) => typeof x === 'number' && Number.isFinite(x);
+/** A finite number (Number.isFinite is false for anything that is not a number). */
+const finite = Number.isFinite;
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
 // ---------------------------------------------------------------------------------------------------------
 // Canonical JSON: sorted keys, numbers rounded to 12 significant digits, no undefined
 // ---------------------------------------------------------------------------------------------------------
 
-/** Sorted keys, values unchanged (the form a card is hashed in). */
-function sortKeys(value) {
-    if (Array.isArray(value)) return value.map(sortKeys);
+/** A copy of `value` with object keys sorted, undefined members dropped and every other leaf passed to `leaf`. */
+function walk(value, leaf) {
+    if (Array.isArray(value)) {
+        return value.map(v => walk(v, leaf));
+    }
     if (value && typeof value === 'object') {
         const out = {};
-        for (const k of Object.keys(value).sort()) if (value[k] !== undefined) out[k] = sortKeys(value[k]);
+        for (const k of Object.keys(value).sort().filter(key => value[key] !== undefined)) {
+            out[k] = walk(value[k], leaf);
+        }
         return out;
     }
-    return value;
+    return leaf(value);
+}
+
+/** Sorted keys, values unchanged (the form a card is hashed in). */
+function sortKeys(value) {
+    return walk(value, v => v);
+}
+
+/** A number rounded to 12 significant digits; a number that is not finite becomes null. Other values unchanged. */
+function roundNumber(value) {
+    if (typeof value !== 'number') {
+        return value;
+    }
+    return Number.isFinite(value) ? Number(value.toPrecision(12)) : null;
 }
 
 /**
@@ -86,14 +104,7 @@ function sortKeys(value) {
  * floating-point library function on another machine. A number that is not finite becomes null.
  */
 function canonical(value) {
-    if (typeof value === 'number') return Number.isFinite(value) ? Number(value.toPrecision(12)) : null;
-    if (Array.isArray(value)) return value.map(canonical);
-    if (value && typeof value === 'object') {
-        const out = {};
-        for (const k of Object.keys(value).sort()) if (value[k] !== undefined) out[k] = canonical(value[k]);
-        return out;
-    }
-    return value;
+    return walk(value, roundNumber);
 }
 
 /** The text of a JSON file this module writes. */
@@ -126,13 +137,15 @@ function escapeMd(value) {
     let text = value === null || value === undefined ? '' : String(value);
     // eslint-disable-next-line no-control-regex
     text = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
-    if (text.length > TEXT_MAX) text = text.slice(0, TEXT_MAX - 3) + '...';
+    if (text.length > TEXT_MAX) {
+        text = text.slice(0, TEXT_MAX - 3) + '...';
+    }
     text = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     return text.replace(/[\\`*_{}[\]()#+\-.!|~:]/g, (c) => `\\${c}`);
 }
 
-/** A finite number with `d` decimals (callers pass finite values only). */
-const fix = (x, d = 3) => x.toFixed(d);
+/** A finite number with 3 decimals (callers pass finite values only). */
+const fix = (x) => x.toFixed(3);
 
 /** Code-point order of two strings (never locale order, which differs between machines). */
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -144,7 +157,9 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 class CardRefused extends Error {}
 
 const need = (ok, message) => {
-    if (!ok) throw new CardRefused(message);
+    if (!ok) {
+        throw new CardRefused(message);
+    }
 };
 
 /** A trade of a card, [entry_ms, exit_ms, r_multiple] with null for a missing value, to a trade-log row. */
@@ -318,14 +333,20 @@ function verifyCard(file, text, ctx) {
         need(card.card_version === CARD_VERSION, `card_version is not ${CARD_VERSION}`);
         need(card.card_sha256 === cardHash(card), 'card_sha256 does not match the card: it was edited by hand');
         let bound;
-        if (card.kind === 'run') bound = bindRunCard(card, file, ctx);
-        else if (card.kind === 'walk_forward') bound = bindWalkForwardCard(card, file, ctx);
-        else throw new CardRefused(`unknown kind ${JSON.stringify(card.kind)}`);
+        if (card.kind === 'run') {
+            bound = bindRunCard(card, file, ctx);
+        } else if (card.kind === 'walk_forward') {
+            bound = bindWalkForwardCard(card, file, ctx);
+        } else {
+            throw new CardRefused(`unknown kind ${JSON.stringify(card.kind)}`);
+        }
         const scored = score.scoreRun(bound.input);
         return {ok: true, file, kind: card.kind, key: bound.key, scored, benchmark: bound.benchmark,
             periods: bound.periods, randomEntry: bound.randomEntry || null};
     } catch (error) {
-        if (!(error instanceof CardRefused) && !(error instanceof score.ScoreError)) throw error;
+        if (!(error instanceof CardRefused) && !(error instanceof score.ScoreError)) {
+            throw error;
+        }
         return {ok: false, file, reason: error.message, names: claimedKey(file)};
     }
 }
@@ -342,9 +363,15 @@ function claimedKey(file) {
 const fail = (condition, detail) => ({condition, detail});
 
 function statFailure(name, s, passes) {
-    if (!s || typeof s !== 'object') return fail(name, 'not computed: missing');
-    if (s.status !== 'ok') return fail(name, `cannot compute (${s.reason || 'no reason given'})`);
-    if (!finite(s.value)) return fail(name, 'no value');
+    if (!s || typeof s !== 'object') {
+        return fail(name, 'not computed: missing');
+    }
+    if (s.status !== 'ok') {
+        return fail(name, `cannot compute (${s.reason || 'no reason given'})`);
+    }
+    if (!finite(s.value)) {
+        return fail(name, 'no value');
+    }
     return passes(s.value) ? null : fail(name, `value ${fix(s.value)} does not meet the threshold`);
 }
 
@@ -383,7 +410,9 @@ function promotionDecision(entry) {
     const floors = s && Array.isArray(s.floors) ? s.floors : [];
     for (const name of SCORE_FLOORS) {
         const f = floors.find(x => x && x.name === name);
-        if (!f || f.pass !== true) failed.push(fail(`floor_${name}`, f ? 'failed' : 'not computed: missing'));
+        if (!f || f.pass !== true) {
+            failed.push(fail(`floor_${name}`, f ? 'failed' : 'not computed: missing'));
+        }
     }
     const st = e.statistics || {};
     const th = stats.THRESHOLDS;
@@ -392,7 +421,9 @@ function promotionDecision(entry) {
         statFailure('backtest_overfitting', st.pbo, v => v <= th.pbo_max),
         statFailure('spa_random_entry', st.spa, v => v <= th.spa_p_max),
     ]) {
-        if (failure) failed.push(failure);
+        if (failure) {
+            failed.push(failure);
+        }
     }
     return {promoted: failed.length === 0, failed, meaning: PROMOTION_MEANING};
 }
@@ -440,9 +471,12 @@ function scoreSummary(scored) {
 }
 
 function cardStatus(key, verified, refusedByKey) {
-    if (verified.has(key)) return {status: 'verified', file: verified.get(key).file};
-    if (refusedByKey.has(key)) return {status: 'refused', file: refusedByKey.get(key).file,
-        reason: refusedByKey.get(key).reason};
+    if (verified.has(key)) {
+        return {status: 'verified', file: verified.get(key).file};
+    }
+    if (refusedByKey.has(key)) {
+        return {status: 'refused', file: refusedByKey.get(key).file, reason: refusedByKey.get(key).reason};
+    }
     return {status: 'missing', reason: 'no score card is committed for this entry'};
 }
 
@@ -456,7 +490,9 @@ function cardStatus(key, verified, refusedByKey) {
  * @returns {Object} the leaderboard (leaderboard.json content)
  */
 function buildLeaderboard({view, cards, holdoutStartMs, holdoutStart}) {
-    if (!view || !view.ok) throw new Error(`The trial ledger does not verify: ${view ? view.error : 'missing'}`);
+    if (!view || !view.ok) {
+        throw new Error(`The trial ledger does not verify: ${view ? view.error : 'missing'}`);
+    }
     const list = trials.buildTrials(view);
     const rows = trials.summaryTable(list);
     const counts = trials.countTrials(list);
@@ -472,8 +508,11 @@ function buildLeaderboard({view, cards, holdoutStartMs, holdoutStart}) {
     const refused = [];
     for (const c of cardFiles) {
         const v = verifyCard(c.file, c.text, ctx);
-        if (v.ok) verified.set(v.key, v);
-        else refused.push(v);
+        if (v.ok) {
+            verified.set(v.key, v);
+        } else {
+            refused.push(v);
+        }
     }
     const refusedByKey = new Map(refused.filter(r => r.names).map(r => [r.names, r]));
 
@@ -576,19 +615,22 @@ function runNote(row, verified) {
 
 /** Promoted first, then out-of-sample before declared, then score (high first, none last), then id. */
 function compareEntries(a, b) {
-    const k = (e) => [e.promotion.promoted ? 0 : 1, e.kind === 'walk_forward' ? 0 : 1];
-    const ka = k(a);
-    const kb = k(b);
-    if (ka[0] !== kb[0]) return ka[0] - kb[0];
-    if (ka[1] !== kb[1]) return ka[1] - kb[1];
-    const sa = a.score && finite(a.score.value) ? a.score.value : null;
-    const sb = b.score && finite(b.score.value) ? b.score.value : null;
-    if (sa !== sb) {
-        if (sa === null) return 1;
-        if (sb === null) return -1;
-        return sb - sa;
+    const group = (e) => (e.promotion.promoted ? 0 : 2) + (e.kind === 'walk_forward' ? 0 : 1);
+    const scoreOf = (e) => (e.score && finite(e.score.value) ? e.score.value : null);
+    const ga = group(a);
+    const gb = group(b);
+    const sa = scoreOf(a);
+    const sb = scoreOf(b);
+    if (ga !== gb) {
+        return ga - gb;
     }
-    return cmp(a.id, b.id);
+    if (sa === sb) {
+        return cmp(a.id, b.id);
+    }
+    if (sa === null || sb === null) {
+        return sa === null ? 1 : -1;
+    }
+    return sb - sa;
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -596,23 +638,31 @@ function compareEntries(a, b) {
 // ---------------------------------------------------------------------------------------------------------
 
 function statCell(s) {
-    if (s.status !== 'ok') return `n/a (${escapeMd(s.reason)})`;
+    if (s.status !== 'ok') {
+        return `n/a (${escapeMd(s.reason)})`;
+    }
     return `${fix(s.value)} ${s.passes ? 'pass' : 'FAIL'}`;
 }
 
 function scoreCell(e) {
-    if (!e.score) return `not scored (card ${escapeMd(e.card.status)})`;
+    if (!e.score) {
+        return `not scored (card ${escapeMd(e.card.status)})`;
+    }
     return e.score.value === null ? 'not defined' : fix(e.score.value);
 }
 
 function floorsCell(e) {
-    if (!e.score) return 'n/a';
+    if (!e.score) {
+        return 'n/a';
+    }
     const failedFloors = e.score.floors.filter(f => !f.pass).map(f => escapeMd(f.name));
     return failedFloors.length ? failedFloors.join(', ') : 'none';
 }
 
 function whyCell(e) {
-    if (e.promotion.promoted) return 'promoted';
+    if (e.promotion.promoted) {
+        return 'promoted';
+    }
     return e.promotion.failed.map(f => escapeMd(f.condition)).join(', ');
 }
 
@@ -656,7 +706,9 @@ function renderMarkdown(board) {
             `${statCell(e.statistics.dsr)} | ${statCell(e.statistics.pbo)} | ${statCell(e.statistics.spa)} | ` +
             `${e.promotion.promoted ? 'yes' : 'no'} | ${whyCell(e)} |`);
     }
-    if (!wfs.length) lines.push('| | none | | | | | | | | | | | | |');
+    if (!wfs.length) {
+        lines.push('| | none | | | | | | | | | | | | |');
+    }
 
     lines.push('', '## Single runs (out-of-sample declared, not proven: never promoted)', '',
         'A single run\'s out-of-sample periods are the caller\'s word, so these rows rank but are never promoted. ' +
@@ -672,7 +724,9 @@ function renderMarkdown(board) {
             `${scoreCell(e)} | ${floorsCell(e)} | ${statCell(e.statistics.dsr)} | ${statCell(e.statistics.pbo)} | ` +
             `${statCell(e.statistics.spa)} | ${escapeMd(e.purpose)} | ${escapeMd(e.note)} |`);
     }
-    if (!runs.length) lines.push('| | none | | | | | | | | | | | |');
+    if (!runs.length) {
+        lines.push('| | none | | | | | | | | | | | |');
+    }
 
     lines.push('', '## Families', '',
         '| Family | Started | Finished | Failed | Abandoned | Amended | Repeats | New | Parameter sets | ' +
