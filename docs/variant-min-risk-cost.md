@@ -141,6 +141,82 @@ configurations are run again, unchanged, on this branch merged with 24e1f15:
 - The same reporting as above. The re-run's tables replace the first run's as the variant's result; the first run's
   stay, labelled, in their own section.
 
+## Results on master 24e1f15 (the variant's result)
+
+Four portfolio runs, as fixed above, on commit 01836b7 (this branch merged with master 24e1f15), made on 2026-12-03.
+They wrote eight trials, all finished, none failed or repeated: records 17 to 32 of
+`eval/trials/v13-cost-aware-min-risk.jsonl`. Every `started` record shows a clean tree at 01836b7. The run manifests
+say `dirty: true` because the ledger file, tracked since the first runs were committed, had been appended to by the
+runs themselves when each manifest was written. Every leg replayed the same 525,600 1-minute bars. The figures are
+derived as described under "Results before #193" below.
+
+### Per leg
+
+| Config | Leg | Trades | Entries | Halt (drawdown) | Pauses | Gross R | Fees R | Net R | 95% interval | Smallest edge |
+|---|---|---|---|---|---|---|---|---|---|---|
+| off | BTC | 67 | 2024-12-20 to 2025-03-22 | 2025-03-22, 15.33%, equity 1.020 BTC | 5 loss-streak | 0.109 | 0.226 | -0.117 | -0.434 to 0.295 | 0.649 |
+| off | ETH | 41 | 2024-12-16 to 2025-01-24 | 2025-01-25, 15.51%, equity 0.855 ETH | 5 loss-streak, 2 daily-loss | -0.374 | 0.166 | -0.540 | -0.977 to -0.128 | 0.655 |
+| N = 5 | BTC | 48 | 2024-12-20 to 2025-04-06 | 2025-04-06, 15.52%, equity 1.007 BTC | 4 loss-streak | 0.176 | 0.114 | 0.062 | -0.274 to 0.563 | 0.741 |
+| N = 5 | ETH | 34 | 2024-12-19 to 2025-04-02 | 2025-04-02 (a trade open), 15.03%, equity 0.866 ETH | 5 loss-streak, 1 daily-loss | -0.243 | 0.100 | -0.342 | -0.903 to 0.321 | 0.898 |
+| N = 10 | BTC | 19 | 2024-12-31 to 2025-04-08 | none | 3 loss-streak | -0.249 | 0.070 | -0.317 | -0.964 to 0.298 | 1.038 |
+| N = 10 | ETH | 31 | 2024-12-19 to 2025-06-04 | 2025-06-04 or 05 (a trade open), 15.05%, equity 0.855 ETH | 3 loss-streak | -0.482 | 0.067 | -0.549 | -0.943 to -0.084 | 0.721 |
+| N = 20 | BTC | 3 | 2025-03-03 to 2025-04-22 | none | none | 0.377 | 0.037 | 0.340 | -1.037 to 1.028 | 7.110 |
+| N = 20 | ETH | 5 | 2024-12-19 to 2025-07-09 | none | 1 loss-streak | -1.003 | 0.040 | -1.041 | -1.045 to -1.037 | (not meaningful) |
+
+No entry filled as taker (0 of 248 entry fills); every planned entry was a limit entry. The N = 20 ETH interval and
+smallest edge rest on five trades that all lost about 1.04R, so they say nothing.
+
+### Pooled (BTC and ETH)
+
+| Config | Trades | Gross R | Fees R | Net R | 95% interval | Smallest edge |
+|---|---|---|---|---|---|---|
+| off | 108 | -0.075 | 0.203 | -0.277 | -0.532 to -0.007 | 0.471 |
+| N = 5 | 82 | 0.002 | 0.108 | -0.106 | -0.442 to 0.267 | 0.532 |
+| N = 10 | 50 | -0.394 | 0.068 | -0.461 | -0.784 to -0.208 | 0.580 |
+| N = 20 | 8 | -0.486 | 0.039 | -0.523 | -1.043 to 0.201 | 1.661 |
+
+### The off run's trades, split by the rule
+
+The off run's 108 trades classified with the rule at each N, in the off run's period (BTC to 2025-03-22, ETH to
+2025-01-24). They are not the trades the N runs made.
+
+| N | Removed | Removed: gross R | Removed: net R | Would be kept | Kept: gross R | Kept: net R |
+|---|---|---|---|---|---|---|
+| 5 | 51 (BTC 34, ETH 17) | -0.203 | -0.521 | 57 | 0.040 | -0.059 |
+| 10 | 88 (BTC 57, ETH 31) | -0.050 | -0.284 | 20 | -0.183 | -0.247 |
+| 20 | 105 (BTC 65, ETH 40) | -0.087 | -0.295 | 3 | 0.376 | 0.338 |
+
+### What it shows
+
+- **No configuration shows an edge.** No interval of net mean R lies above zero. Four lie below it: the off pool
+  (-0.532 to -0.007), off ETH, N = 10 ETH and the N = 10 pool (-0.784 to -0.208). The best figure, N = 5 on BTC
+  (+0.062R over 48 trades), is far below the smallest edge its count can show (0.741R).
+- **Halts.** Off and N = 5 were halted by the drawdown limit on both legs, N = 10 on ETH. Under the go/no-go rules a
+  halt in a test window fails the candidate. N = 10 BTC (19 trades) and N = 20 (8 trades in all) were not halted,
+  and none of them made money.
+- **The filter does what it states on costs.** Fees fell from 0.203R a trade (off, pooled) to 0.108R, 0.068R and
+  0.039R, under the caps of 0.2R, 0.1R and 0.05R.
+- **Removing the cost did not leave a positive gross result.** Pooled gross mean R was -0.075 with the filter off,
+  0.002 at N = 5, and -0.394 and -0.486 at N = 10 and 20.
+- **The split of the off run is not evidence for the filter.** At N = 5 the trades the rule would remove were worse
+  than those it would keep (net -0.521R against -0.059R), but the kept group still lost; at N = 10 the two groups were
+  alike (-0.284R and -0.247R). The N runs did not trade those groups: once a trade is removed, the one position at a
+  time, the zone-pair queue and the risk limits change what comes after.
+- **Different periods.** Off traded to 2025-03-22 (BTC) and 2025-01-24 (ETH); N = 5 to 2025-04-06 and 2025-04-02;
+  N = 10 to 2025-04-08 and 2025-06-04; N = 20 to 2025-04-22 and 2025-07-09. "It halted later" is not "it was better
+  per trade", and no comparison above removes that difference.
+- **Removing trades removes what can be proved.** N = 10 keeps 50 pooled trades and can only tell an edge of 0.58R
+  from zero; N = 20 keeps 8. The plan's 0.1R needs about 1,250 trades.
+- **Against the first run.** The first run (below, before #193) points the same way: no edge, halts, fees cut as
+  stated, gross not positive. Its numbers differ and are not comparable with these.
+
+The off configuration here is master 24e1f15's zone rules, a different engine from earlier zone baselines and from
+the PR #157 breadth run (see [backtest-portfolio.md](backtest-portfolio.md)).
+
+The filter reports one blocked record per distinct bracket uid. A setup's stop buffer moves with the ATR as bars
+close, so the same setup is re-planned with a new uid many times: the N runs hold 2,028 to 5,298 blocked records per
+leg in `decisions.json`. They are reporting only; the trade log never joins them to an order.
+
 ## Results before #193 (not comparable with later runs)
 
 Four portfolio runs, as fixed above, on commit cc22b97 (the pre-registration commit, clean tree), made on
@@ -218,12 +294,7 @@ run's period (BTC to 2025-03-21, ETH to 2025-01-11). They are not the trades the
 - **Removing trades removes what can be proved.** N = 10 keeps 78 pooled trades and can only tell an edge of 0.5R from
   zero; N = 20 keeps 12. The plan's 0.1R needs about 1,250 trades.
 
-The off configuration is a run of master after #179 (PR #184); it differs from zone baselines made before that change.
-It is not comparable with the PR #157 breadth run either (see [backtest-portfolio.md](backtest-portfolio.md)).
-
-The filter reports one blocked record per distinct bracket uid. A setup's stop buffer moves with the ATR as bars
-close, so the same setup is re-planned with a new uid many times: the N runs hold 2,028 to 5,298 blocked records per
-leg in `decisions.json`. They are reporting only; the trade log never joins them to an order.
+The off configuration of this first run is master after #179 (PR #184) and before #193.
 
 ## Limits
 
@@ -235,6 +306,7 @@ leg in `decisions.json`. They are reporting only; the trade log never joins them
   go/no-go rules a halt in a test window fails the candidate.
 - Removing trades shrinks the sample: the smallest edge a run can prove grows as the count falls. A filter that keeps
   few trades can look better per trade and prove nothing.
-- Three values of N are three looks at the same data; each is a counted trial.
+- Three values of N are three looks at the same data, and each was run on two engine versions (before and after
+  #193): twelve counted trials of the filter on, besides the four of the off configuration.
 - The inverse-contract approximation above (a factor E / S).
 - Not live: the bot is not deployed and this adds no live order path. The filter is off unless a config sets it.
