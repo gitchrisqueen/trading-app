@@ -19,6 +19,8 @@ const market = require('./engine/market');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
 const {BarSeries} = require('./engine/barseries');
+const riskLimits = require('./engine/risklimits');
+const {assertRiskParams} = riskLimits;
 
 /** The default clock: the wall clock. A backtest passes its own `{now()}` to replay history. */
 const WALL_CLOCK = Object.freeze({now: () => Date.now()});
@@ -82,6 +84,19 @@ class TradingLogic {
             throw new TypeError('TradingLogic: options.onDecision must be a function');
         }
         this.onDecision = (options && options.onDecision) || null;
+
+        // Risk limits (T24, src/engine/risklimits.js): checked before every entry the TradeManager places.
+        // The state (halt, high-water mark, the day's start equity) lives in options.riskStore, else a file at
+        // options.riskStateFile (outside the repository), else in memory (backtests and tests).
+        assertRiskParams(this.params);
+        let riskStore = (options && options.riskStore) ||
+            (options && options.riskStateFile ? riskLimits.fileStore(options.riskStateFile) : riskLimits.memoryStore());
+        this.riskLimits = new riskLimits.RiskLimits({
+            clock: clock, params: this.params, store: riskStore, onAlert: (options && options.onAlert) || null,
+            killSwitch: (options && options.killSwitch) || riskLimits.killSwitchCheck({
+                env: (options && options.env) || process.env, file: (options && options.killSwitchFile) || null
+            })
+        });
 
         // Serial event queue: every external event (bar, order update, start-up step) runs one at a time,
         // in arrival order. See enqueueEvent().
@@ -295,6 +310,8 @@ class TradingLogic {
         this.assertZoneDetectionAllowed();
         // Parameters can change after construction: check the sizing configuration again before anything runs
         sizing.validateSizingConfig(this.params, this.runMode);
+        // ... and the risk limits (T24): a limit out of range refuses the start
+        assertRiskParams(this.params);
         await this._DataConnector.init();
 
         // The instrument must be one the connector lists
@@ -487,12 +504,23 @@ class TradingLogic {
             if (typeof stallTimer.unref === 'function') {
                 stallTimer.unref();
             }
+            // Risk limits (T24): a handler still running after maxHandlerStuckMs (real time) halts the engine
+            let stuckTimer = setTimeout(() => {
+                this.riskLimits.recordHandlerStuck(event.type, this.params.maxHandlerStuckMs);
+            }, this.params.maxHandlerStuckMs);
+            if (typeof stuckTimer.unref === 'function') {
+                stuckTimer.unref();
+            }
             try {
+                // Risk limits (T24): the kill switch and the equity limits are checked at every event
+                this.riskTick();
                 await this._eventContext.run(true, () => event.handler());
             } catch (error) {
                 ok = false;
                 this.logError(`Event ${event.type} failed`, error);
+                this.riskLimits.recordHandlerError(event.type);
             } finally {
+                clearTimeout(stuckTimer);
                 clearInterval(stallTimer);
                 this._eventRunningType = null;
                 event.resolve(ok);
@@ -1672,6 +1700,43 @@ class TradingLogic {
         return this.isBacktest ? 'backtest' : 'live';
     }
 
+    /**
+     * Risk limits (T24): check the kill switch and feed the current equity to the limits. Run before every event.
+     * Never throws.
+     */
+    riskTick() {
+        try {
+            this.riskLimits.checkKillSwitch();
+            this.tradeManager.observeRiskEquity();
+        } catch (e) {
+            this.logError('Risk limits check failed', e);
+        }
+    }
+
+    /**
+     * Equity the risk limits measure (T24): the connector's account total in the order instrument's settlement
+     * currency, realised plus unrealised P&L (unlike the sizing balance, which leaves the unrealised part out).
+     * With no instrument spec it reads the BTC total (spec sizing places nothing without a spec, so this only
+     * matters to tests that pin the size). NaN when it is unknown: not logged in, or no total for the currency.
+     * @returns {number}
+     */
+    getRiskEquity() {
+        if (!this._DataConnector.isLoggedIn()) {
+            return NaN;
+        }
+        let spec = null;
+        try {
+            spec = this.getSizingSpec();
+        } catch (e) {
+            return NaN;
+        }
+        if (!spec || spec.settlementCurrency === 'BTC') {
+            return this._DataConnector.getAccountTotalBTC();
+        }
+        return typeof this._DataConnector.getAccountTotal === 'function' ?
+            this._DataConnector.getAccountTotal(spec.settlementCurrency) : NaN;
+    }
+
     getRiskShare() {
         return this.params.sizingMode === 'legacy' ? this.params.maxAccountRiskPercent :
             Math.min(this.params.riskPct, sizing.MAX_RISK_PCT);
@@ -1753,6 +1818,40 @@ class TradingLogic {
 
     tickSize() {
         return this.tradeManager.tickSize();
+    }
+
+    // Risk limits (T24): the TradeManager's choke point and enforcement, delegated like the methods above
+
+    observeRiskEquity() {
+        return this.tradeManager.observeRiskEquity();
+    }
+
+    openPositionCount() {
+        return this.tradeManager.openPositionCount();
+    }
+
+    openRiskFraction() {
+        return this.tradeManager.openRiskFraction();
+    }
+
+    defaultRiskShare() {
+        return this.tradeManager.defaultRiskShare();
+    }
+
+    entryRiskRefusal(newRisk) {
+        return this.tradeManager.entryRiskRefusal(newRisk);
+    }
+
+    logRiskRefusal(uid, reason) {
+        return this.tradeManager.logRiskRefusal(uid, reason);
+    }
+
+    enforceRiskLimits() {
+        return this.tradeManager.enforceRiskLimits();
+    }
+
+    recordTradeResult(uid) {
+        return this.tradeManager.recordTradeResult(uid);
     }
 
     getBORisk(bo) {
@@ -1907,7 +2006,10 @@ class TradingLogic {
         this.log(`Sizing | Size: ${r.size} | Risk: ${r.riskAmount} | Loss at stop: ${r.lossAtStop}` +
             ` | Notional USD: ${r.notionalUsd} | Leverage: ${r.leverage} | Capped: ${r.capped}` +
             (r.reason ? ` | Skipped: ${r.reason}` : ''));
-        return {size: r.size, reason: r.reason};
+        // The loss at the stop as a share of equity, for the open-risk limit (T24). lossAtStop is in the same money
+        // as equity (coin, inverse form) or equityUsd (tick form).
+        const base = spec.inverse ? equity : equityUsd;
+        return {size: r.size, reason: r.reason, riskFraction: r.size > 0 && base > 0 ? r.lossAtStop / base : NaN};
     }
 
     async handleOrderUpdates(orders) {

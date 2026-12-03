@@ -20,6 +20,11 @@
  * T23 change only. Under `exitRules: 'legacy'` and `freshnessRules: 'legacy'` the replay still gives the 5bfeecc
  * ledger and order calls exactly (PRE_T23, the last test).
  *
+ * T24 (risk limits, #69) added limits that trip in this replay at their defaults (the daily loss limit on day 4,
+ * then the loss-streak pause), which is meant: they stop entries. These pins are about the trading rules, so they
+ * run with the limits widened to the edge of their allowed ranges (WIDE_LIMITS), where nothing trips, and must still
+ * give the values above exactly. `__tests__/engine.risklimits.unit.test.js` proves the limits in replays of their own.
+ *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
  */
@@ -27,6 +32,9 @@
 const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest, hashJson} = require('../src/backtest/runner');
 const {syntheticReplay} = require('./fixtures/replay-synthetic');
+
+// Risk limits (T24) at the widest values they accept, so none trips and the pins below measure the rules alone
+const WIDE_LIMITS = Object.freeze({maxDailyLossPct: 0.2, maxDrawdownPct: 0.5, lossStreakLimit: 100});
 
 // Computed on master 6beeac9 with the T23 change (2026-12-03). Run under freshnessRules 'legacy'.
 const LEGACY = Object.freeze({
@@ -78,7 +86,7 @@ describe.each([['legacy', LEGACY], ['spec', SPEC]])('replay equivalence, freshne
         const spies = ['log', 'error', 'warn'].map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
         try {
             result = await runBacktest({connector: connector, timeframes: s.timeframes,
-                params: {freshnessRules: rules}});
+                params: Object.assign({freshnessRules: rules}, WIDE_LIMITS)});
         } finally {
             spies.forEach((spy) => spy.mockRestore());
         }
@@ -114,7 +122,7 @@ describe('replay equivalence, the rules before T23', () => {
         let legacy;
         try {
             legacy = await runBacktest({connector: connector, timeframes: s.timeframes,
-                params: {exitRules: 'legacy', freshnessRules: 'legacy'}});
+                params: Object.assign({exitRules: 'legacy', freshnessRules: 'legacy'}, WIDE_LIMITS)});
         } finally {
             spies.forEach((spy) => spy.mockRestore());
         }
