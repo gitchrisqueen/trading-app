@@ -1,0 +1,173 @@
+# Exit engineering, part 1: structure trail and time stop (variant V08a)
+
+The course's exits are fixed R targets: Plan #1 (breakeven at 2R, target 3R), Plan #2 and the opposing-zone target,
+with an optional technical trail ([architecture.md](architecture.md), "Entries and exits (T23)"). The strategy
+alignment plan (section 8) lists exit engineering as a later variant (V08): does trailing the stop behind market
+structure, or closing a trade that has gone nowhere, change expectancy? This page covers two of its three exits. The
+third, partial targets, changes the bracket's one-cancels-other handling and is a separate task (V08b, issue #148).
+
+Both exits are **research variants, not course rules**. The course material says nothing about either. Both are off
+by default, and a run or an engine without them behaves exactly as before (the same normalised config, config hash,
+parameter hash, ledger, order calls and decisions; tests pin each of these).
+
+## The rules
+
+### Structure trail (`trailMode: "structure"`)
+
+After the entry fills, on each poll of the open orders (every closed LTF bar):
+
+1. Take the LTF bars that have closed. A bar still forming is never read.
+2. Find the newest **confirmed swing pivot** whose pivot bar opened at or after the fill: a swing low for a long, a
+   swing high for a short. The pivot is the one the trend uses (`trend.getPivots`, spec section 7): `pivotLen` bars
+   on each side, strictly beyond the bars on its left and not beyond the bars on its right, so a flat bottom is one
+   pivot. It is confirmed only once the `pivotLen` bars after it have closed.
+3. The candidate stop is that pivot minus the stop buffer for a long (plus it for a short), rounded away from price
+   to the tick: the same buffer as the initial stop, `max(stopBufferTicks x tick, stopBufferAtr x ATR)`, with the ATR
+   of the closed LTF bars.
+4. `exits.nextStop` decides, as it does for every stop move: the stop moves only toward profit, never to or past the
+   current price, never closer to it than `minStopDistanceTicks`, and never back. The edit is an `editStopOrder` on
+   the resting reduce_only stop; a failed edit leaves the old stop resting and the next poll retries.
+
+### Time stop (`timeStopBars`, an integer; 0 or missing is off)
+
+1. The count starts when the engine records the entry fill (when it places the stop and target).
+2. On each poll, the time stop is due once `timeStopBars` closed LTF bars have opened at or after that time.
+3. When it is due, the engine sends one **reduce_only market order** for the open position, labelled `<uid>|tstop`.
+   It can only reduce the position: it never opens, adds to or reverses one. No stop is moved on that poll.
+4. When the exchange accepts it, the bracket is finished (its signal is never traded again, as for any finished
+   bracket) and an entry remainder still resting is cancelled. When the position then reads flat, the stop and target
+   are cancelled and the instrument is free. Otherwise the bracket waits in state `closing` with its reduce_only stop
+   and target still resting, so whatever is left stays protected; the next poll that sees the position flat cancels
+   them. Nothing of the bracket is left to fill afterwards.
+
+Edge cases, each with a test in `__tests__/engine.exits.v08a.unit.test.js`:
+
+| Case | What happens |
+|---|---|
+| The stop or target fills before the poll that finds the time stop due | The fill finishes the bracket (one-cancels-other) and no close is sent |
+| The stop or target fills after the close was sent | The bracket ends flat; the reduce_only close finds nothing to reduce; the rest is cancelled |
+| The close is rejected | Nothing changes: the stop and target keep resting and the next poll sends it again |
+| The close fills only in part | The rest stays protected by the resting legs. Once `bracketReleaseGraceMs` (15 s) has passed, the rest is closed at market with the engine's existing flatten (`closeOpenPosition`, which cancels the legs first) |
+| The position is flat or unknown when it is due | Nothing is sent; the existing reconcile finishes the bracket |
+| A restart with a position open | The new process adopts the bracket and counts from the first poll that sees its legs, so the time stop comes late, never early |
+| A cancel fails after the close | The instrument is held (state `cleanup`) and the next poll cancels again |
+
+## Parameters
+
+| Parameter | Value | Source |
+|---|---|---|
+| `trailMode` | `off` (default); `structure` turns the structure trail on | An existing setting with a new value. `technical` and `structure` are two values of one key, so the two trails cannot be on together |
+| Structure trail timeframe | the LTF (15 minutes on the daily preset) | Research default: the timeframe the zone was found on, the stop sits on, and the engine polls on |
+| `pivotLen` | 2 (unchanged) | Spec section 7: "A pivot needs 2 bars on each side (`pivot_len = 2`)". The spec itself marks it a research default with low confidence. The trail reuses the trend's setting; changing `pivotLen` changes both |
+| Pivots counted | only those whose pivot bar opened at or after the fill | Research default: a swing before the entry belongs to the zone being traded, and the technical trail also counts only what happens after the fill |
+| Stop buffer | `stopBufferTicks` 2, `stopBufferAtr` 0.1 (unchanged) | The initial stop's buffer (spec section 11.2, item 19), itself a research default |
+| `timeStopBars` | 0 or missing (off); **96** in the runs below | Research default, fixed before any run and not swept. See below |
+| Time stop timeframe | the LTF | Research default: the timeframe the engine polls on |
+
+**Why 96.** No source gives a holding limit, so the value comes from the holding time Plan #1 implies for a trade
+with no edge, not from any result. Model price as a random walk with no drift and a per-bar standard deviation
+`s`, and the trade as starting at 0 with the stop at `-a` (1R) and the target at `+b` (3R). The expected time to
+reach either one is `a x b / s^2`: the expected exit time `f(x)` from a start `x` solves `(s^2 / 2) f''(x) = -1`
+with `f(-a) = f(b) = 0`, so `f(x) = (x + a)(b - x) / s^2`, and `f(0) = a b / s^2`. With R equal to `k` per-bar
+standard deviations, that is `3 k^2` bars (the breakeven move at 2R only shortens it). `k` was not measured, because
+measuring it means reading the research data before the run; for `k` from 1 to 4 the expected holding time is 3 to
+48 LTF bars. 96 bars is twice the top of that range, so the time stop cuts mainly trades that have lasted far longer
+than the plan implies for a trade with no edge. On the daily preset 96 bars of 15 minutes is also exactly one bar of
+the daily HTF, the slowest timeframe the trade was chosen on. On another preset 96 LTF bars is a different length of
+time; only the daily preset is run here.
+
+## How the exits work together
+
+- **With the plan's breakeven move.** Both are candidates on each poll, and `exits.nextStop` takes the more
+  protective one that passes its checks. A swing low above the entry beats breakeven; one below loses to it.
+- **With the technical trail.** One setting, `trailMode`, so only one trail runs.
+- **Time stop and stop moves.** The time stop is checked first. On the poll it fires, no stop is moved; after it is
+  sent, the bracket is finished and no stop is moved again.
+- **Both on.** The structure trail moves the stop until the time stop is due; whichever exit fills first ends the
+  trade.
+- **Legacy exit rules.** `exitRules: "legacy"` with either exit is refused (`exits.assertExitRules`): the legacy
+  paths do not implement them, and a setting that is silently ignored is worse than a refusal.
+- **Both engine paths.** The exits act on the order side only (`TradeManager`), which `TradingLogic` uses.
+  `StrategyEngine` decides entries and validates the settings; it builds the same brackets as `TradingLogic` with
+  each exit on and off (tested).
+
+## The trade log
+
+A time-stop close is reported as **`time_stop`**: its fill carries the `|tstop` label (`src/backtest/tradelog.js`). A
+remainder closed by the flatten after a partial fill reads `market_flatten`, because the last exit fill is the
+flatten's.
+
+A structure-trail exit is reported as **`trail_stop`**, as a technical-trail exit is. The trade log reads only the
+broker ledger and the order calls, and an `editStopOrder` call carries no reason. Within one run there is no
+ambiguity: `trailMode` is a single run setting, so in a `structure` run every `trail_stop` is a structure-trail stop.
+A value of its own would need the trade log to be given the run's config (an edit to `report.js`), and it would drop
+those exits out of the baselines report's warning about moved stops (`baselines.js` counts `breakeven_stop` and
+`trail_stop`). This task changes no harness file other than the trade log's exit reasons.
+
+## Limits
+
+- **Stop trigger price.** Live, Deribit stops trigger on the mark price (`Deribit.placeOrder` sends
+  `trigger: "mark_price"`); the simulated broker triggers on 1-minute trade-price bars. A trailed stop sits closer to
+  price than the planned stop, so this difference matters more for it.
+- **Fills.** In the replay the time-stop close fills at the next 1-minute bar's open with the configured slippage and
+  the taker fee. Live, it is a market order.
+- **Memory only.** The fill time and the best price seen are kept in memory. After a restart the time stop counts
+  from the first poll and the trail counts pivots from then (the late, safe side).
+- **One timeframe.** Pivots and the bar count use the LTF only.
+- **Not swept.** One value of `timeStopBars` and the spec's `pivotLen` are run. Nothing is tuned.
+
+## Pre-registered runs
+
+Fixed on 2026-12-03, before the first real-data run with this code. Nothing here changes after a result is seen.
+
+- **Instrument and data:** BTC-PERPETUAL, the fetched 1-minute bars (`data/deribit/BTC-PERPETUAL/1/manifest.json`) and
+  funding (`data/deribit/BTC-PERPETUAL/funding.csv`).
+- **Range:** 2019-05-01 to 2025-12-01, the research period of the time-series momentum benchmark
+  ([benchmark-tsmom.md](benchmark-tsmom.md)), ending at the holdout boundary. The daily preset's warm-up needs 1-minute
+  data from 2019-01-27 08:00 UTC; the data starts on 2018-08-14, so the warm-up does not move the start.
+- **Preset and costs:** the daily preset (HTF 1D, ITF 60, LTF 15), default broker costs (no `broker` key), funding
+  from the fetched history, 1 BTC starting equity.
+- **Baseline.** No zone-baseline config or trial was on `master` when this was written (issue #61, the as-is baseline
+  report, is still open), so the baseline is "every rule switch at its spec value": the config below with no other
+  key. Family `zone-baseline`.
+- **Exactly four configurations**, run in this order, one trial each:
+
+| Run id | Family | Extra keys |
+|---|---|---|
+| `v08a-baseline` | `zone-baseline` | none (both exits off) |
+| `v08a-structure` | `v08-exit-engineering` | `"trailMode": "structure"` |
+| `v08a-timestop` | `v08-exit-engineering` | `"timeStopBars": 96` |
+| `v08a-both` | `v08-exit-engineering` | `"trailMode": "structure", "timeStopBars": 96` |
+
+The common config:
+
+```json
+{
+  "family": "zone-baseline",
+  "purpose": "V08a paired baseline: every rule switch at its spec value, both V08a exits off",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1
+}
+```
+
+```bash
+node --max-old-space-size=12000 scripts/backtest/run.js --config v08a-baseline.json --run-id v08a-baseline
+node --max-old-space-size=12000 scripts/backtest/report.js runs/v08a-baseline
+```
+
+**What is reported**, side by side for the four runs: the trade count; exits by reason; expectancy in R with its 95%
+weekly block-bootstrap interval; mean winner and mean loser in R; time in trade (mean and median holding minutes);
+and the smallest edge the count can tell from zero (the report's `min_detectable_edge_r`). Three variant runs
+against one baseline are three looks at the same data: a difference that clears one 95% interval by a small margin
+is weaker evidence than it appears. The comparison can show whether an exit changed the trade mix and expectancy on
+this sample; it cannot show that a variant is better out of sample, because the four runs share the same entries,
+period and data.
+
+## Results
+
+Not run yet. This section is filled in from the four trials, unchanged above.

@@ -490,3 +490,21 @@ fill itself can still slip beyond the price checked, which changes the real risk
 undo the change, `git revert <sha>` the T23 squash commit on `master` (find it with
 `git log --oneline -- src/engine/exits.js`). Run configs and hashes made before T23 will not match new ones,
 because the normalised config gained the exit keys. Nothing is deployed, so a revert needs no migration.
+
+### Exit engineering variant V08a (structure trail and time stop)
+
+Two research exits, both off by default, documented in [exit-engineering.md](exit-engineering.md). Neither is a
+course rule.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `trailMode` | `off` | `structure` trails the stop behind the newest swing pivot confirmed on closed LTF bars after the fill (`exits.structureTrailStop`, pivots from `trend.getPivots` with `pivotLen`), plus the stop buffer. A third value of the existing key, so the technical and structure trails cannot run together |
+| `timeStopBars` | not set (0, off) | a position still open this many closed LTF bars after its fill is closed with a reduce_only market order labelled `<uid>|tstop` (`TradeManager.closeAtTimeStop`). Not in `DEFAULT_PARAMS`, so the recorded parameters of a run without it are unchanged. Research default 96 for the daily preset's runs |
+
+`exits.assertExitRules` refuses a `timeStopBars` that is not an integer of 0 or more, and either exit with
+`exitRules: 'legacy'`. In `TradeManager.specUpdateStops` the time stop is checked first for each bracket whose stop
+and target rest; the structure stop is one more candidate for `exits.nextStop`, beside breakeven. A sent time stop
+finishes the bracket; while its close has not filled, the bracket waits in a new state, `closing`, with its
+reduce_only legs resting (`TradeManager.settleTimeStop`): flat, they are cancelled and the instrument is freed;
+still open after `bracketReleaseGraceMs`, the rest is closed with `flattenBracket`. `StrategyEngine` only validates
+the two settings: they act on the order side.
