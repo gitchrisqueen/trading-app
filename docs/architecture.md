@@ -428,20 +428,31 @@ decision), and the zone rescan, which reads only the bars from the newest zone's
 'legacy'` `getLegsOut` also reads from the opposing zone's end. The bar map is still not trimmed
 (`removeFirstBarFromMap` keeps every bar from the oldest zone's leg-in), because of those readers.
 
-**Measured by hand, not reproduced by CI.** Measured on 2026-12-03 at the head of this branch after it was merged with
-T23 and V05a. BTC-PERPETUAL 1-minute Deribit candles, daily preset (1D / 60 / 15), replay 2025-03-01 to 2025-06-01
-(132,480 bars, all before the holdout), everything else at its default (spec zone detection, context rules, freshness,
-sizing and exit rules; no funding). Each scoring mode is one trial in the ledger `eval/trials/t21-odds-enhancers.jsonl`
-(family `zone-baseline`). To reproduce, fetch the data as in the T20 section, then run the same config twice, changing
-only `scoringRules` (`spec` and `legacy`):
+**Measured by hand, not reproduced by CI.** Measured on 2026-12-03 with the code of commit 90b59d0 (this branch merged
+with T23, V05a and E03; the commits after it change only docs and the ledger). BTC-PERPETUAL 1-minute Deribit candles,
+daily preset (1D / 60 / 15), replay 2025-03-01 to 2025-06-01 (132,480 bars, all before the holdout), everything else at
+its default (spec zone detection, context rules, freshness, sizing and exit rules; no funding). Each scoring mode is one
+trial in the ledger `eval/trials/t21-odds-enhancers.jsonl` (family `zone-baseline`). The same two configs were run at
+the earlier commit de60b4e as well and gave the same ledger hashes as at 90b59d0 (the table below), so the later
+changes (a merge, a refactor of the tier code, the `scoreMode` config key) changed no result. To reproduce:
 
 ```bash
-npm run backtest -- --config <config file> --run-id <id>
+# 1. The candles (warm-up starts 93 days before `from`, so fetch from 2024-11-25)
+npm run fetch:deribit -- --resolution 1 --from 2024-11-25 --to 2025-06-01 --out data/deribit/BTC-PERPETUAL/1
+# 2. Check you have the same candles: "data" > "manifest_sha256" of a trial record in the ledger is
+#    6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1; compare it with
+#    `sha256sum data/deribit/BTC-PERPETUAL/1/manifest.json`
+# 3. Run the config twice, changing only scoringRules (spec and legacy). Commit first: the command refuses a dirty tree.
+#    --writer keeps the ledger file separate from this branch's; omit it to write to a file named after your branch
+npm run backtest -- --config <config file> --run-id <id> --writer <name>
 # config: {"family": "zone-baseline", "purpose": "...", "instrument": "BTC-PERPETUAL",
 #          "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
 #          "from": "2025-03-01", "to": "2025-06-01", "timeframes": "daily", "startingEquityBTC": 1,
 #          "scoringRules": "spec"}            (and "legacy")
 ```
+
+`scoreMode` is a config key too (`"scoreMode": "seiden"`; default `threshold`) and is recorded in the config, its hash
+and the trial record. No seiden run is reported here.
 
 | | `legacy` scoring (minimum 7) | `spec` scoring (minimum 8) |
 |---|---|---|
@@ -454,8 +465,8 @@ npm run backtest -- --config <config file> --run-id <id>
 | Expectancy per trade (R), bootstrap 95% interval | -0.316 [-0.569, 0.047] | -0.437 [-0.760, 0.021] |
 | Ledger sha256 | `280c7f71...097f` | `8792df92...b98a` |
 
-The ledger also holds two earlier trials of the same two configs, run before T23 was merged into this branch (the old
-exit rules): 191 and 217 brackets, 100 and 142 fills, positive realised P&L. They are counted and not reported: the exit
+The ledger also holds the earlier trials of the same two configs: two run before T23 was merged into this branch (the
+old exit rules), and two at commit de60b4e (the same results as at 90b59d0). The first two: 191 and 217 brackets, 100 and 142 fills, positive realised P&L. They are counted and not reported: the exit
 rules differ, so the rows are not comparable, and the sign of the P&L is a reminder of how much the exit rules matter.
 
 The distribution of scores comes from a throwaway wrapper (not in the repo, so not reproducible from the repo) that
@@ -490,7 +501,9 @@ not evidence of an edge, and not of its absence either (no baseline, no out-of-s
 run each, and the minimum 8, `strengthBestAtr` and `strengthGoodAtr` are untuned research defaults).
 
 **Rolling back T21.** `scoringRules: 'legacy'` is for backtest comparison only and does not roll back a live engine. To
-undo the change, `git revert <sha>` the T21 squash commit on `master`. Run configs and hashes made before T21 will not
+undo the change, `git revert <sha>` the T21 squash commit on `master` (find it with `git log --oneline --grep T21`).
+Reverting also removes `eval/trials/t21-odds-enhancers.jsonl`, the trial records of the replay above; keep a copy of
+that file if the count of trials must stay complete, and expect conflicts with later tasks that touch the same files. Run configs and hashes made before T21 will not
 match new ones, because the normalised config gained a `scoringRules` key. Nothing is deployed, so a revert needs no
 migration.
 
