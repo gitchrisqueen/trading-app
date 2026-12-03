@@ -129,7 +129,11 @@ Fixed on 2026-12-03, before the first real-data run with this code. Nothing here
   from the fetched history, 1 BTC starting equity.
 - **Baseline.** No zone-baseline config or trial was on `master` when this was written (issue #61, the as-is baseline
   report, is still open), so the baseline is "every rule switch at its spec value": the config below with no other
-  key. Family `zone-baseline`.
+  key. Family `zone-baseline`. Checked again on 2026-12-03 after merging `master` at 3180696, before any run: the
+  ledger now holds `zone-baseline` trials from T21's scoring comparison (`eval/trials/t21-odds-enhancers.jsonl`,
+  2025-03-01 to 2025-06-01, no funding file). Their `scoringRules: "spec"` runs use the same rule settings as this
+  baseline (every switch at its spec value); only the range and the funding file differ. No config for the
+  research period exists, so the baseline below stands.
 - **Exactly four configurations**, run in this order, one trial each:
 
 | Run id | Family | Extra keys |
