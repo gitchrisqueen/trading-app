@@ -2,8 +2,8 @@
 
 The written strategy bets that price turns at a fresh supply or demand zone. The
 [plan](plans/strategy-alignment-plan.md) (section 8, V03) lists the opposite bet on the same zones as "a strong
-diagnostic": when a zone breaks, trade the continuation on the retest of the broken line. Run both on the same zones, same data and same exits, and read the
-pair:
+diagnostic": when a zone breaks, trade the continuation on the retest of the broken line. Run both on the same zones,
+same data and same exits, and read the pair:
 
 | Reversal (the strategy) | Break and retest (this variant) | What it suggests |
 |---|---|---|
@@ -93,7 +93,9 @@ is the order-type table's mention of stop-limit orders for breakouts, which is n
 Live: the mode is engine code and runs wherever the engine runs, so it is not refused outside a backtest. It adds no
 new way to trade: its brackets go through the same queue, placement, sizing, risk limits (T24) and live-trading gate
 as every other bracket, and the only extra order action is cancelling its own unfilled entry, with the same call the
-missed-entry rule uses. Nothing turns it on unless a parameters object or config sets it.
+missed-entry rule uses. Nothing turns it on unless a parameters object or config sets it. The retest window is
+kept in memory only (`TradeManager.breakRetests`): after a restart a resting break entry has no window, and only the
+missed-entry rule would cancel it. Settle that before the mode runs on a live bot.
 
 ## Lookahead
 
@@ -117,16 +119,19 @@ missed-entry rule uses. Nothing turns it on unless a parameters object or config
 - **Small samples.** Break trades need a fresh zone broken by the first bar that reaches it; reversal trades need the
   decision table and the odds-enhancer minimum. Either count can be small. The report gives the smallest edge each
   count can tell from zero; a difference inside both intervals is no evidence either way.
+- **Fills.** A limit at the broken line fills when price trades through it, with no queue-position model. Retests
+  that only touch the line and turn are the ones a real order may miss, so the simulated fills can be kinder than
+  live ones.
 
 ## Real-data runs (fixed before the first run)
 
 Fixed on 2026-12-03, before any run of this variant. Exactly two configurations, run once each, at the same time,
 identical except for the mode:
 
-1. **Reversal**, family `zone-baseline`: the unchanged rules. The settings are the ones open pull requests #159 (V02)
-   and #161 (V08a) pre-registered for their `zone-baseline` runs on the same host (every rule switch at its spec value:
-   no switch set, the `daily` preset, the engine defaults, no `broker` key, funding from the fetched history), so the
-   baselines are comparable. Only `purpose` differs, and it is not in the config hash. This run is on this branch's
+1. **Reversal**, family `zone-baseline`: the unchanged rules. The settings are the ones pull requests #159 (V02, open)
+   and #161 (V08a, merged) pre-registered for their `zone-baseline` runs on the same host (every rule switch at its spec
+   value: no switch set, the `daily` preset, the engine defaults, no `broker` key, funding from the fetched history), so
+   the baselines are comparable. Only `purpose` differs, and it is not in the config hash. This run is on this branch's
    code, with the switch absent.
 2. **Break and retest**, family `v03-zone-break`: the same config plus `"zoneTradeMode": "break_retest"`.
 
@@ -149,22 +154,24 @@ The break config is the same with `"family": "v03-zone-break"`, `"purpose": "V03
 
 - **Instrument and data:** BTC-PERPETUAL, the 1-minute candles and the funding history fetched with
   `--to 2025-12-01` ([benchmark-tsmom.md](benchmark-tsmom.md), "Running it").
-- **Costs:** the simulated broker's defaults (no `broker` key: taker 0.035%, 2 ticks of slippage), with funding from
+- **Costs:** the simulated broker's defaults (no `broker` key: maker 0.015% on limit fills that rested, taker
+  0.035% on stop, market and marketable-on-arrival fills, 2 ticks of slippage on stops and market orders;
+  [backtest-simbroker.md](backtest-simbroker.md)), with funding from
   the fetched history.
 - **Range: 2024-12-01 to 2025-12-01**, the range of the merged breadth run (PR #157). The zone engine loads 93 days
   of history before `from`; the 1-minute data starts in 2018, so the warm-up fits. The range ends at the holdout
   boundary.
 - **Change of range, before any result.** The first commit of this page (1244f0c) named the full research range,
-  2019-05-01 to 2025-12-01, with a 6-hour cap per run and this one-year range as the fallback. Both full-range runs
-  were started on 2026-12-03 and stopped by hand after a few minutes, at 520,000 and 1,080,000 of about 3.4 million
-  bars, before either produced any result: trial `tr_a4f28656f653a916` (reversal, `zone-baseline`) and trial
-  `tr_dbe54542459ee38d` (break and retest, `v03-zone-break`). They stay in the trial ledger as abandoned. The reason
-  is run time alone: the engine's cost per bar grows with the length of the run (issue #134), a full-range zone run
-  was projected at about 5 hours on the host that runs these, and a background command in the tool that drives
-  these runs is stopped after 2 hours (other full-range zone runs on the same host were stopped that way after about
-  2.0 of 3.4 million bars, with no result). A one-year zone run took 159 s there (measured 2026-12-03, not
-  reproduced by CI). The switch was decided on run time, before any result of these configurations existed; nothing
-  else in the configurations changed. The full range is follow-up issue
+  2019-05-01 to 2025-12-01, with a 6-hour cap per run and this one-year range as the fallback. Both full-range runs were
+  started on 2026-12-03 and stopped by hand after a few minutes, at 520,000 and 1,080,000 of about 3.4 million bars,
+  before either produced any result: trial `tr_a4f28656f653a916` (reversal, `zone-baseline`) and trial
+  `tr_dbe54542459ee38d` (break and retest, `v03-zone-break`). They stay in the trial ledger as abandoned. The reason is
+  run time alone: the engine's cost per bar grows with the length of the run (issue #134), a full-range zone run was
+  projected at about 5 hours on the host that runs these, and a background command in the tool that drives these runs is
+  stopped after 2 hours (other full-range zone runs on the same host were stopped that way after about 2.0 of 3.4
+  million bars, with no result). The one-year runs reported below took 98.7 s (reversal) and 39.0 s (break and retest)
+  of wall time (`wall_seconds` in their trial records). The switch was decided on run time, before any result of these
+  configurations existed; nothing else in the configurations changed. The full range is follow-up issue
   [#187](https://github.com/gitchrisqueen/trading-app/issues/187) (V03b, depends on #134).
 - **What is reported for both, side by side,** from `npm run backtest:report` on each run folder: trade count,
   expectancy in R with its 95% weekly block-bootstrap interval, win rate, profit factor, maximum drawdown, results by
@@ -207,10 +214,10 @@ on that ground alone.
 | Smallest edge the count can tell from zero (95%, 80% power) | 0.682 R | 0.563 R |
 
 R is net of fees, funding and slippage against the planned stop ([backtest-metrics.md](backtest-metrics.md)): gross R
-plus the (negative) fees and the funding is net R. The report's own warnings apply to both: each count is under the 100-trade
-floor, and each bootstrap interval rests on fewer than 30 weekly blocks (5 for the reversal run, 22 for the break
-run), so it is probably too narrow. The break run queued 859 break brackets; the retest window, the queue's readiness
-rule, the missed-entry rule, one bracket at a time and the pauses left 91 trades.
+plus the (negative) fees and the funding is net R. The report's own warnings apply to both: each count is under the
+100-trade floor, and each bootstrap interval rests on fewer than 30 weekly blocks (5 for the reversal run, 22 for the
+break run), so it is probably too narrow. The break run queued 859 break brackets; the retest window, the queue's
+readiness rule, the missed-entry rule, one bracket at a time and the pauses left 91 trades.
 
 **Reading.** Only this far:
 
@@ -221,7 +228,7 @@ rule, the missed-entry rule, one bracket at a time and the pauses left 91 trades
   were larger than the gross profit (19.90 R). "Halted later" and "better per trade" are different claims, and the
   two sides cover different periods (about 7 weeks against about 20), so the per-trade figures are not a
   like-for-like comparison of the same market.
-- Of the three readings in the table at the top, the pair supports none of "break wins" or "reversal wins". It is
+- Of the four rows in the table at the top, the pair supports none of "break wins" or "reversal wins". It is
   closest to "neither": the reversal rules lost and the break rules did not make money after costs, on the part of
   one year each was allowed to trade. The evidence is weak: one regime, 35 and 91 trades, different periods, and
   both runs stopped by a halt. The full range is issue #187.
