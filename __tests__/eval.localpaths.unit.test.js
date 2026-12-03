@@ -77,6 +77,28 @@ describe('what counts as a local absolute path', () => {
     });
 });
 
+describe('paths after a separator are found too (a list, a pipe, a close bracket)', () => {
+    test.each([
+        'x;/home/alice/repo/y',
+        'a|/opt/data/x',
+        '(c)/tmp/x/y',
+        'C:\\a;D:\\b',
+        'k=1&/home/a/b',
+        '{a}/home/a/b',
+        'x>/opt/data/x',
+        '#/home/a/b',
+    ])('%s', (text) => {
+        expect(localPathKind(text)).not.toBeNull();
+    });
+
+    test('every path in a list is redacted, and URLs and dates are still left alone', () => {
+        expect(redactLocalPaths('/home/a/x;/home/b/y', '/work/repo')).toBe('<local-path>;<local-path>');
+        expect(redactLocalPaths('C:\\a;D:\\b')).toBe('<local-path>;<local-path>');
+        expect(localPathKind('https://h/a/b')).toBeNull();
+        expect(localPathKind('2019/05/01;2020/01/01')).toBeNull();
+    });
+});
+
 describe('findLocalPaths', () => {
     test('names the field of each path, never the path', () => {
         const record = {

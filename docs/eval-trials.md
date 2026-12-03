@@ -148,6 +148,16 @@ Keep the entries file (in `eval/amendments/`, outside the ledger folder) in the 
 
 **Unknown fields.** A null config hash, commit or parameter hash is allowed only with its reason. An unknown field makes the count a lower-bound-safe over-count, not an under-count: every amended trial counts once as new, whatever is unknown about it, so the true number of runs can be lower than the count but not higher. An amend with an unknown parameter hash adds to the trial totals and to no parameter set; one with an unknown commit adds to the variant count under `unknown`.
 
+**An amend written in error.** A wrong entry, a wrong writer name or a run counted twice still verifies, so the "If the ledger does not verify" table does not apply. What to do depends on how far it got:
+
+- Not committed yet: if the amend created the file, `trash eval/trials/<writer>.jsonl`; if it extended a file that is committed, `git checkout HEAD -- eval/trials/<writer>.jsonl`. Then fix the entries file and run the command again.
+- Committed on a branch, not merged: restore the file from the base branch (`git checkout origin/master -- eval/trials/<writer>.jsonl`, or remove it if the base does not have it), fix the entries file and run the command again.
+- Merged: the line cannot be removed, because `--against` refuses a removed or changed line. The count stays high (it errs on the safe side). Correcting it is the owner's decision, recorded in the PR and the issue, never a rewrite of history. The entry's `source` and `added_by` are the audit trail. A correction that adds a record is a new amend with the right facts and a reason that names the wrong one.
+
+The amend command reads the committed ledger from git `HEAD` to check that no line was cut off. If git cannot be read it prints a warning and goes on without that check; run `npm run eval:trials -- --against origin/master` before you push.
+
+A path is recognised only where it starts a word: after the start of the text, white space, a quote, a bracket, or one of `= , : ; | > & * ! #`. A path glued to letters (`path/home/a/b`) reads as a relative path. A path that holds a space is cut at the space when it is redacted, so keep paths without spaces in free text.
+
 ## Concurrency and merges
 
 Two agents run trials on different branches and both add to the ledger. A single shared hash chain cannot merge: each branch extends the same last line, git merges the two text blocks, and the second block's first `prev` no longer matches the line before it. A `merge` record naming both parents would work, but someone has to write it at every merge, in an order that matters, which is the step most likely to be skipped or done wrongly.

@@ -266,11 +266,12 @@ function validateStarted(rec) {
 
 /** The hash that ties an amend record to what it says (so a changed field is seen), and stops a double entry. */
 function amendEntryHash(rec) {
-    const unknown = Object.keys(rec.unknown || {}).sort().map(k => [k, rec.unknown[k]]);
+    const unknown = Object.keys(rec.unknown).sort().map(k => [k, rec.unknown[k]]);
     return sha256(JSON.stringify([rec.family, rec.config_hash, rec.commit, rec.param_hash, rec.ledger_sha256,
         rec.run_id, rec.run_label, unknown, rec.reason, rec.added_by, rec.source]));
 }
 
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isText = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
 
 /**
@@ -283,7 +284,7 @@ function validateAmend(rec) {
         if (!AMEND_KEYS.includes(key)) return `an amend record may not carry the field ${key}`;
     }
     for (const key of AMEND_KEYS) {
-        if (!(key in rec)) return `an amend record needs the field ${key}`;
+        if (!has(rec, key)) return `an amend record needs the field ${key}`;
     }
     if (typeof rec.family !== 'string' || !FAMILY_RE.test(rec.family)) return 'family is missing or malformed';
     for (const key of Object.keys(AMEND_UNKNOWABLE)) {
@@ -300,7 +301,7 @@ function validateAmend(rec) {
     if (rec.run_label !== null && !isText(rec.run_label, MAX_LABEL)) return 'run_label is malformed';
     if (!isObject(rec.unknown)) return 'unknown is malformed';
     for (const key of Object.keys(rec.unknown)) {
-        if (!(key in AMEND_UNKNOWABLE)) return `unknown names a field that cannot be unknown: ${key}`;
+        if (!has(AMEND_UNKNOWABLE, key)) return `unknown names a field that cannot be unknown: ${key}`;
     }
     for (const key of Object.keys(AMEND_UNKNOWABLE)) {
         if (rec[key] === null && !isText(rec.unknown[key], MAX_UNKNOWN_WHY)) return `${key} is null without a reason`;

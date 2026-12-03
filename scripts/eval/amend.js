@@ -54,6 +54,8 @@ function run(argv, out = console.log, options = {}) {
             reference = args.dir ? null : trials.readRefFiles('HEAD');
         } catch (error) {
             reference = null;
+            out('warning: could not read the committed ledger from git HEAD, so lines cut off the end of a file ' +
+                'are not checked. Run `npm run eval:trials -- --against origin/master` before you push');
         }
     }
     const result = trials.amendTrials(entries, {trialsDir: args.dir, writer: args.writer,

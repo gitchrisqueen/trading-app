@@ -29,7 +29,7 @@ const PATH_START = [
     String.raw`\\\\[\w.$-]+\\[\w.$-]`,
     String.raw`file:\/\/\/?[\w.~-]`,
 ].join('|');
-const BOUNDARY = String.raw`(^|[\s'"(=,:\[{<` + '`' + String.raw`])`;
+const BOUNDARY = String.raw`(^|[\s'"(=,:;|>)\]}&*!#\[{<` + '`' + String.raw`])`;
 const REST = String.raw`[^\s'"` + '`' + String.raw`<>|,;)\]]*`;
 const SOURCE = `${BOUNDARY}(${PATH_START})${REST}`;
 

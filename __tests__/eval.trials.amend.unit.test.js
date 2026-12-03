@@ -184,6 +184,60 @@ describe('what an amend entry must say', () => {
     });
 });
 
+describe('amend records that are malformed on disk', () => {
+    function valid() {
+        const dir = freshDir();
+        amend(dir, [entry({run_label: 'x', run_id: 'r-1', ledger_sha256: hex('e')})]);
+        return dir;
+    }
+
+    test.each([
+        ['family', 5, /family is missing or malformed/],
+        ['config_hash', 5, /config_hash is malformed/],
+        ['commit', 'xyz', /commit is malformed/],
+        ['param_hash', 7, /param_hash is malformed/],
+        ['ledger_sha256', 5, /ledger_sha256 is malformed/],
+        ['run_id', 5, /run_id is malformed/],
+        ['run_label', 5, /run_label is malformed/],
+        ['run_label', '', /run_label is malformed/],
+        ['unknown', 'x', /unknown is malformed/],
+        ['unknown', [], /unknown is malformed/],
+        ['reason', 5, /reason is missing or too long/],
+        ['added_by', 5, /added_by is missing or too long/],
+        ['source', 5, /source is missing or too long/],
+        ['trial_id', 5, /trial_id is malformed/],
+        ['time', 5, /time is not an ISO time/],
+        ['prev', 5, /prev is malformed/],
+        ['seq', 7, /out of sequence/],
+        ['writer', 'other', /writer does not match the file name/],
+    ])('%s set to %j is refused', (field, value, message) => {
+        const dir = valid();
+        rewriteLast(dir, (rec) => {
+            rec[field] = value;
+        });
+        expect(view(dir).error).toMatch(message);
+    });
+
+    test.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+        'an inherited name (%s) is not a field that can be unknown', (name) => {
+            const dir = valid();
+            const all = lines(dir);
+            const rec = JSON.parse(all[0]);
+            const text = JSON.stringify(rec).replace('"unknown":{}', `"unknown":{${JSON.stringify(name)}:"x"}`);
+            fs.writeFileSync(file(dir, 'amend-w'), text + '\n');
+            expect(view(dir).error).toMatch(new RegExp(`cannot be unknown: ${name}`));
+        });
+
+    test('an inherited name does not stand in for a missing field', () => {
+        const dir = valid();
+        const rec = JSON.parse(lines(dir)[0]);
+        delete rec.run_label;
+        rec.__proto__ = {run_label: null};
+        fs.writeFileSync(file(dir, 'amend-w'), JSON.stringify(Object.assign(Object.create(null), rec)) + '\n');
+        expect(view(dir).error).toMatch(/an amend record needs the field run_label/);
+    });
+});
+
 describe('counting amended trials', () => {
     test('an amended trial is a trial that was run: it is in started and in new trials, and is marked amended', () => {
         const dir = freshDir();
@@ -500,6 +554,31 @@ describe('an amend record cannot be used to drop, alter or shadow an existing re
     });
 });
 
+describe('amend edge cases', () => {
+    test('an amend with a known parameter set and an unknown commit counts toward that set', () => {
+        const dir = freshDir();
+        trials.finishTrial(start(dir, {}, {writer: 'w1', time: at(0)}), FINISH, {time: at(1)});
+        amend(dir, [entry({param_hash: input().paramHash, commit: undefined, commit_unknown: 'not noted'})]);
+        const sets = trials.parameterSets(list(dir))['v05-tsmom'];
+        expect(sets[0]).toMatchObject({trials: 2, amended: 1, commits: [COMMIT_A]});
+    });
+
+    test('options are required: no time is an error, and a committed copy that is kept lets the amend through', () => {
+        expect(() => trials.amendTrials([entry()])).toThrow(/time passed in/);
+        const dir = freshDir();
+        amend(dir, [entry({run_label: 'a'})]);
+        const reference = {'amend-w.jsonl': text(dir, 'amend-w')};
+        amend(dir, [entry({run_label: 'b'})], {reference});
+        expect(lines(dir)).toHaveLength(2);
+    });
+
+    test('a preflight with a git state that has no changed-file list still works', () => {
+        const dir = freshDir();
+        const noPaths = {commit: COMMIT_A, dirty: false, dirty_count: 0, dirty_sha256: null};
+        expect(() => start(dir, {}, {git: noPaths})).not.toThrow();
+    });
+});
+
 describe('writers and merging', () => {
     function diverge() {
         const baseDir = freshDir();
@@ -711,7 +790,9 @@ describe('the amend command', () => {
             trialsDir: 'x', records: []}));
         try {
             const f = entriesFile([entry()]);
-            expect(run(['--file', f, '--writer', 'amend-w'], {time: at(1)}).code).toBe(0);
+            const result = run(['--file', f, '--writer', 'amend-w'], {time: at(1)});
+            expect(result.code).toBe(0);
+            expect(result.out[0]).toMatch(/^warning: could not read the committed ledger from git HEAD/);
             expect(git).toHaveBeenCalledWith('HEAD');
             expect(write.mock.calls[0][1].reference).toBeNull();
         } finally {
