@@ -19,6 +19,7 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson} = require('../../src/backtest/runner');
+const {CONTEXT_RULES} = require('../../src/engine/params');
 
 const MINUTE_MS = 60000;
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
@@ -60,7 +61,8 @@ function parseTime(value, label) {
  */
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
-    const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC'];
+    const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
+        'contextRules'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -76,6 +78,10 @@ function normaliseConfig(raw) {
     }
     const equity = raw.startingEquityBTC === undefined ? 1 : raw.startingEquityBTC;
     if (!(typeof equity === 'number' && equity > 0)) throw new Error('Config startingEquityBTC must be above 0');
+    const contextRules = raw.contextRules === undefined ? 'spec' : raw.contextRules;
+    if (!CONTEXT_RULES.includes(contextRules)) {
+        throw new Error(`Config contextRules must be one of ${CONTEXT_RULES.join(', ')}`);
+    }
     return {
         instrument: raw.instrument || 'BTC-PERPETUAL',
         venue: venue,
@@ -85,6 +91,7 @@ function normaliseConfig(raw) {
         timeframes: resolveTimeframes(raw.timeframes || 'daily'),
         broker: broker,
         startingEquityBTC: equity,
+        contextRules: contextRules,
     };
 }
 
@@ -207,6 +214,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     const result = await runBacktest({
         connector: connector,
         timeframes: config.timeframes,
+        params: {contextRules: config.contextRules},
         replayTo: replayTo,
         onBar: ({index}) => {
             state.replayed = index;
@@ -220,6 +228,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
 
     fs.writeFileSync(path.join(dir, 'ledger.json'), JSON.stringify(result.ledger) + '\n');
     fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
+    fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
 
     const replaySeconds = Number(finished - loaded) / 1e9;
     const manifest = {
@@ -230,9 +239,12 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
         data: data,
         git: gitState(),
         ledger_sha256: result.ledgerHash,
+        requests_sha256: hashJson(result.requests),
+        decisions_sha256: hashJson(result.decisions),
         summary: {
             bars_replayed: result.barsReplayed,
             order_requests: result.requests.filter(r => r.method === 'placeOrder').length,
+            decisions: result.decisions.length,
             fills: result.ledger.filter(e => e.type === 'fill').length,
             // Repeat closes the connector accepted without a new order (docs/backtest.md, "Known limits")
             closes_already_pending: result.requests.filter(r => r.method === 'closeOpenPosition' &&
@@ -244,7 +256,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
             replay_seconds: replaySeconds,
             bars_per_second: replaySeconds > 0 ? result.barsReplayed / replaySeconds : null,
         },
-        decisions: 'The engine exposes no decision list; requests.json holds every order call it made.',
+        decisions: 'decisions.json holds the facts of each bracket the engine queued (zone, timeframe, odds ' +
+            'enhancers, curve, trend); requests.json holds every order call it made.',
     };
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     return {dir, manifest, result};

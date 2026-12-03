@@ -115,10 +115,12 @@ class BarSeries extends Map {
         }
         this._irregular -= isRegular(key, super.get(key)) ? 0 : 1;
         const keys = this._keys;
-        if (keys[0] === key) {
+        // findIndex with Object.is finds NaN too, which indexOf would miss (Map treats NaN as one key)
+        const index = keys.findIndex((k) => Object.is(k, key) || k === key);
+        if (index === 0) {
             keys.shift();
         } else {
-            keys.splice(keys.indexOf(key), 1);
+            keys.splice(index, 1);
             this._epoch++;
         }
         return super.delete(key);

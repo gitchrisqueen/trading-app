@@ -125,6 +125,12 @@ describe('range reads match the old code', () => {
         expect(p.series.delete(12345)).toBe(false);
     });
 
+    test('deleting a NaN key removes that key from the order, not the newest one', () => {
+        const series = new BarSeries([[1, {time: 1}], [NaN, {time: NaN}], [2, {time: 2}]]);
+        expect(series.delete(NaN)).toBe(true);
+        expect([...series.range(0, Infinity, Infinity).keys()]).toEqual([1, 2]);
+    });
+
     test('clear empties the series and its order', () => {
         const rnd = mulberry32(3);
         const series = new BarSeries([[T0, bar(0, rnd)], [T0 + MINUTE, bar(1, rnd)]]);
@@ -228,6 +234,39 @@ describe('touch counts match the old code through every kind of change', () => {
         }
         const zone = [p.plain.get(1)];
         expect(seriesTouch(zone, p.series, 100)).toBe(oldTouch(zone, p.plain, 100));
+    });
+});
+
+describe('StrategyEngine.evaluate on a BarSeries', () => {
+    const fx = require('./fixtures/candles');
+    const {HTF, ITF, LTF} = require('./fixtures/harness');
+    const FakeDataConnector = require('../__mocks__/fakeDataConnector');
+    const ORDER_TYPES = new FakeDataConnector().getOrderTypes();
+
+    function evaluate(barsByRole, price, asSeries) {
+        const bars = {};
+        for (const [role, list] of Object.entries(barsByRole)) {
+            bars[role] = asSeries ? new BarSeries(list.map((b) => [b.time, b])) : list;
+        }
+        try {
+            return new StrategyEngine({minOddsEnhancerScore: 0}).evaluate({
+                timeframes: {HTF, ITF, LTF}, bars: bars, prices: {HTF: price, ITF: price, LTF: price},
+                now: fx.NOW, orderTypes: ORDER_TYPES,
+            });
+        } catch (e) {
+            return {error: e.message};
+        }
+    }
+
+    test.each([
+        ['CURVE', 'strongUp', 'DBR', fx.TRADE_PRICE],
+        ['TRADE', 'TRADE', 'TRADE', fx.TRADE_PRICE],
+        ['CURVE', 'down', 'RBD', fx.CURVE_PRICES.high],
+        ['TRADE', 'sideways', 'DBR_FULL_RETEST', fx.CURVE_PRICES.low],
+    ])('HTF %s, ITF %s, LTF %s: the same result as on arrays', (h, i, l, price) => {
+        const pick = (name) => fx[name] || fx.TREND[name];
+        const roles = {HTF: pick(h), ITF: pick(i), LTF: pick(l)};
+        expect(evaluate(roles, price, true)).toEqual(evaluate(roles, price, false));
     });
 });
 

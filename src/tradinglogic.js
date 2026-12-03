@@ -13,7 +13,7 @@ const oddsEnhancers = require('./engine/oddsenhancers');
 const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
-const {createParams} = require('./engine/params');
+const {createParams, assertContextRules} = require('./engine/params');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
 const {BarSeries} = require('./engine/barseries');
@@ -31,15 +31,21 @@ class TradingLogic {
      * @param {Object} [options]
      * @param {{now: function(): number}} [options.clock] - source of "now" in epoch milliseconds. Defaults to the
      *        wall clock. Every time the engine reads goes through it, so a replay controls "now".
+     * @param {function(Object): void} [options.onDecision] - called with the facts of each bracket as it is added to
+     *        the queue (uid, time, zone, timeframe, odds enhancers, curve, trend). A bracket already waiting in the
+     *        queue is not reported again. Reporting only: it changes no decision.
      * @param {number} [options.maxEventQueueLength] - a warning prints when more events than this are waiting
      * @param {number} [options.maxEventDurationMs] - an error line prints at each multiple of this (real time,
      *        default 60000) while one event handler is still running
-     * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js). Each default is
-     *        the value the engine has always used.
+     * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js)
+     * @param {boolean} [options.backtest] - true when this engine replays history. Only a backtest may run with
+     *        `contextRules: 'legacy'`; the constructor and `init` refuse it otherwise.
      */
     constructor(dataConnector, debug = false, options = {}) {
         // One parameters object. The old public fields (minRewardRiskRatio, tickValue, ...) read and write it.
         this.params = createParams(options && options.params);
+        this.isBacktest = !!(options && options.backtest === true);
+        assertContextRules(this.params, this.isBacktest);
         this._debug = debug;
         this.testRan = false;
 
@@ -56,6 +62,11 @@ class TradingLogic {
             throw new TypeError('TradingLogic: options.clock must have a now() method');
         }
         this.clock = clock;
+        // Optional decision callback (backtest trade log): called when a bracket is added to the queue
+        if (options && options.onDecision !== undefined && typeof options.onDecision !== 'function') {
+            throw new TypeError('TradingLogic: options.onDecision must be a function');
+        }
+        this.onDecision = (options && options.onDecision) || null;
 
         // Serial event queue: every external event (bar, order update, start-up step) runs one at a time,
         // in arrival order. See enqueueEvent().
@@ -239,6 +250,8 @@ class TradingLogic {
      * @returns {Promise<void>}
      */
     async init() {
+        // The live start-up refuses the pre-T22 rules, also when they were set after construction
+        assertContextRules(this.params, this.isBacktest);
         this.log('Started');
         await this._DataConnector.init();
 
@@ -963,28 +976,22 @@ class TradingLogic {
     }
 
     determineCurve() {
-
-        let freshSupply = this.getFreshSupplyTimeFrame(this.HTF);
-        if (!freshSupply) {
-            freshSupply = this.getLatestSupplyTimeFrame(this.HTF);
-        }
-
-        let freshDemand = this.getFreshDemandTimeFrame(this.HTF);
-        if (!freshDemand) {
-            freshDemand = this.getLatestDemandTimeFrame(this.HTF);
-        }
-
-        if (freshSupply !== false && freshDemand !== false) {
-            let placed = curve.placeOnCurve(freshSupply, freshDemand, this.getCurrentPrice(this.HTF),
-                this.params.curveDivisions);
+        // 'spec': the nearest fresh supply above and demand below price (src/engine/curve.js). 'legacy': the latest
+        // zones, kept for backtest comparison.
+        let zoneMaps = this.zoneMap.get(this.HTF);
+        let price = zoneMaps ? this.getCurrentPrice(this.HTF) : undefined;
+        // 'spec' reads each fresh zone's leg-out from the HTF bars; none loaded means the engine's zone types stand
+        let htfBars = this.barMap.has(this.HTF) && this.barMap.get(this.HTF).size > 0 ? this.getBars(this.HTF) : [];
+        let placed = curve.determine(zoneMaps, price, this.params, htfBars);
+        if (placed.htfReward !== undefined) {
             this.htfReward = placed.htfReward;
             // Risk - whatever zone is oldest, its |proximal - distal|
             this.htfRisk = placed.htfRisk;
-            this.curve = this.curvePlacements[placed.placement];
         } else {
-            this.log(`Cant determine curve without both supply and demand. Setting to EQUAL`);
-            this.curve = this.curvePlacements.EQUAL;
+            this.log(`Cant determine curve without both supply and demand. Setting to ` +
+                `${this.curvePlacements[placed.placement].text}`);
         }
+        this.curve = this.curvePlacements[placed.placement];
     }
 
     // Note: zone maps are ordered newest last by zones.getLatestZone
@@ -1050,9 +1057,10 @@ class TradingLogic {
             tlUtils.getTimeFrameInMinutes(this.ITF));
         // Find 2 pivot highs and 2 pivot lows
         let allBars = this.getBars(this.ITF);
-        let found = trend.determineTrend(allBars, pivotSize, this.params.pivotCount);
+        let found = trend.determine(allBars, this.params, pivotSize);
 
-        // If we have 2 pivot highs and 2 pivot lows access the trend
+        // If we have 2 pivot highs and 2 pivot lows access the trend ('legacy' keeps the previous trend otherwise;
+        // 'spec' names it Unknown)
         if (found.trend !== null) {
             this.log(`HL = ${found.HL} | HH = ${found.HH} | LL = ${found.LL} | LH = ${found.LH}`);
             this.trend = this.trends[found.trend];
@@ -1079,12 +1087,15 @@ class TradingLogic {
     determineTrades() {
         this.log(`Determining Trades`);
 
-        if (this.curve == this.curvePlacements.UNKOWN) {
-            throw new Error("Curve is not known");
-        }
+        // 'legacy' throws on an unknown curve or trend; 'spec' maps them to Wait (src/engine/matrix.js)
+        if (this.params.contextRules === 'legacy') {
+            if (this.curve == this.curvePlacements.UNKOWN) {
+                throw new Error("Curve is not known");
+            }
 
-        if (this.trend == this.trends.UNKOWN) {
-            throw new Error("Trend is not known");
+            if (this.trend == this.trends.UNKOWN) {
+                throw new Error("Trend is not known");
+            }
         }
 
         let tradeOrders = [], tmpTradeOrder = false;
@@ -1096,16 +1107,19 @@ class TradingLogic {
         };
 
         // Look at curve, then trend, then what type of order based on supply or demand zones (src/engine/matrix.js)
-        let cells = matrix.lookup(this.getPlacementKey(this.curve, this.curvePlacements),
-            this.getPlacementKey(this.trend, this.trends));
+        let curveKey = this.getPlacementKey(this.curve, this.curvePlacements);
+        let trendKey = this.getPlacementKey(this.trend, this.trends);
+        let cells = matrix.lookupFor(curveKey, trendKey, this.params.contextRules);
+        let sources = [];
         for (const cell of cells) {
             let zone = latest[cell.zone][cell.timeframe];
             let timeframe = this[cell.timeframe];
             if (zone && (tmpTradeOrder = this.getTradeOrder(zone, timeframe)) !== false) {
                 tradeOrders.push(tmpTradeOrder);
+                sources.push(cell);
             }
         }
-        for (let tOrder of tradeOrders) {
+        for (let [i, tOrder] of tradeOrders.entries()) {
 
             let targetZoneTimeStampMilli = tOrder['targetZoneTimeStampMilli'];
             let entryZoneTimeStampMilli = tOrder['entryZoneTimeStampMilli'];
@@ -1120,6 +1134,9 @@ class TradingLogic {
 
                 if (oeScoreTotal >= this.minOddsEnhancerScore) {
 
+                    this.reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, {
+                        zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
+                        curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal});
                     this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
 
                 } else {
@@ -1130,6 +1147,27 @@ class TradingLogic {
             }
         }
 
+    }
+
+    /**
+     * Tell `options.onDecision` (the backtest trade log) about a bracket that is about to be added to the queue
+     * (not one already waiting in it). Reads only; the queue, the order and every later decision are the same with
+     * or without a callback. A callback that throws is logged and ignored.
+     */
+    reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, facts) {
+        if (!this.onDecision) {
+            return;
+        }
+        let uid = this.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+        if (this.ordersQueue.has(uid)) {
+            return;
+        }
+        try {
+            this.onDecision(Object.assign({time: this.clock.now(), uid: uid, direction: bracketOrder.direction,
+                oddsEnhancer: Object.assign({}, bracketOrder.oddsEnhancer)}, facts));
+        } catch (e) {
+            this.log(`onDecision callback failed`, e);
+        }
     }
 
     getOddEnhancers(zoneLTF, timeframe) {

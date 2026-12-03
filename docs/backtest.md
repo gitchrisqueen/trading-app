@@ -9,7 +9,9 @@ copy of it. Two pieces make that work:
   broker (`docs/backtest-simbroker.md`). It owns the simulated clock the engine is built with.
 - `src/backtest/runner.js` (`runBacktest`) moves time forward one 1-minute bar at a time.
 
-Backtest only: nothing here talks to an exchange or places a real order. The trading rules are unchanged.
+Backtest only: nothing here talks to an exchange or places a real order. Since T22 the default trading rules
+are `spec`; `contextRules: "legacy"` reproduces the earlier curve, trend and decision-table rules for a
+comparison (see the `contextRules` row below).
 
 ## Run one
 
@@ -43,6 +45,7 @@ Backtest only: nothing here talks to an exchange or places a real order. The tra
    | `timeframes` | `daily` | `daily` (HTF `1D`, ITF 60, LTF 15), `hourly` (60 / 15 / 5), or `{"HTF", "ITF", "LTF"}` with HTF > ITF > LTF |
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
+   | `contextRules` | `spec` | `spec` (curve, trend and decision table as the spec gives them) or `legacy` (the rules before T22, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -58,7 +61,8 @@ Backtest only: nothing here talks to an exchange or places a real order. The tra
 | File | Contents |
 |---|---|
 | `ledger.json` | The broker ledger: every deposit, fill, fee and funding payment, oldest first (`docs/backtest-simbroker.md`, "Account") |
-| `requests.json` | Every order call the engine made (`placeOrder`, `cancelByLabel`, `editStopOrder`, `closeOpenPosition`) with its arguments and the simulated time. The engine exposes no separate decision list, so this is the decision record |
+| `requests.json` | Every order call the engine made (`placeOrder`, `cancelByLabel`, `editStopOrder`, `closeOpenPosition`) with its arguments and the simulated time |
+| `decisions.json` | One record each time the engine added a bracket to its queue: uid, time, direction, zone type, timeframe role and value, odds-enhancer breakdown and score, curve and trend keys, reward-to-risk (`docs/backtest-metrics.md`). Reporting only: it changes no decision |
 | `manifest.json` | The normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit (and whether tracked files were modified), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, account) and timings |
 | `error.json` | Only when the run failed: the error, the simulated time reached and the bars replayed. A failed run writes no ledger and no manifest |
 
@@ -74,8 +78,9 @@ of any hash.
 
 ## Event order
 
-The engine is built with `new TradingLogic(connector, false, {clock: connector.clock})`, its timeframe roles are
-set, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered
+The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true,
+params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'` run; a live engine refuses it), its
+timeframe roles are set, and `init()` runs at the simulated time `from`. Updates for any order placed during `init()` are delivered
 and the engine drained. Then, for each 1-minute bar t in `[from, to)`:
 
 | Step | What happens | Clock | Price the engine reads |
@@ -165,8 +170,9 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   delivery limit stops the run, as the first real-data smoke run did.
 - **One instrument.** The engine sends orders to the most liquid instrument; the connector lists only the replayed
   one, so orders go to it. Every SimBroker bias applies (`docs/backtest-simbroker.md`, "Known biases").
-- **The engine's own decisions** (zones, curve, trend, odds enhancers) are not written out. Only the order calls
-  are (`requests.json`). The trade log and metrics are later tasks.
+- **The engine's own decisions** are written out only when a bracket is queued (`decisions.json`): the zone, curve,
+  trend and odds-enhancer facts of brackets that were queued. Zones and brackets the engine rejected are not recorded.
+  The trade log and metrics are built from the run folder by `npm run backtest:report` (`docs/backtest-metrics.md`).
 - **Speed.** Measured on 2026-12-03 on one machine, not reproduced by CI, with the two-week daily-preset run
   above (BTC-PERPETUAL, 2025-09-01 to 2025-09-15, 20,160 bars). On master 0eeb248, before #123, the replay took
   213.91 s (94 bars per second, from the run manifest's `timing`). Most of the time went to

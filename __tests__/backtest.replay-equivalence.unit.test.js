@@ -8,7 +8,8 @@
  * LTF 5). The ledger hash and the sequence of order calls are pinned. The expected values are computed on
  * unmodified master, with no engine performance work, so a change that is meant to keep every result (bar
  * storage, range reads, freshness counting) must leave them exactly as they are. First pinned on 97308fb;
- * regenerated on 0eeb248, whose fix for #121 (#128) stops a finished bracket from being placed again.
+ * regenerated on 0eeb248, whose fix for #121 (#128) stops a finished bracket from being placed again, and on
+ * 619677e, after the curve and trend rules of T22 (#132).
  *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
@@ -18,15 +19,15 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest, hashJson} = require('../src/backtest/runner');
 const {syntheticReplay} = require('./fixtures/replay-synthetic');
 
-// Computed on unmodified master 0eeb248 (2026-12-03)
+// Computed on unmodified master 619677e (2026-12-03)
 const EXPECTED = Object.freeze({
     barsReplayed: 2880,
-    ledgerEntries: 37,
-    ledgerHash: '9e18ef77628e54ea6052374704c7dd711afc0725dee543918805b3f509fe1ba3',
-    requests: 70,
-    requestsHash: '4b018ce2868f8fe18a81a4c9b4723759015da9a4b44ae2fbe8b2ce05478f52a2',
-    methods: {placeOrder: 33, cancelByLabel: 33, editStopOrder: 4},
-    fills: {entry: 9, stop: 9},
+    ledgerEntries: 33,
+    ledgerHash: 'da571c3542fc94cbf5e4909acffb3e2c9507a7ca8381d0e662089a59fc077b16',
+    requests: 62,
+    requestsHash: '211398d617bfa0601f4c2d25af820dbfdf24ab5442999d395c8d055cd76f8382',
+    methods: {placeOrder: 29, cancelByLabel: 29, editStopOrder: 4},
+    fills: {entry: 8, stop: 8},
 });
 
 function count(items, key) {

@@ -74,10 +74,11 @@ function hashJson(value) {
     return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function defaultEngineFactory(connector) {
+function defaultEngineFactory(connector, params, onDecision) {
     // Required here, not at the top, so a test can run the loop without loading the engine.
     const TradingLogic = require('../tradinglogic');
-    return new TradingLogic(connector, false, {clock: connector.clock});
+    return new TradingLogic(connector, false, {clock: connector.clock, backtest: true, params: params,
+        onDecision: onDecision});
 }
 
 async function settle(connector, engine) {
@@ -93,15 +94,23 @@ async function settle(connector, engine) {
  * @param {HistoricalDataConnector} options.connector
  * @param {{HTF, ITF, LTF}} options.timeframes   Engine timeframe values per role
  * @param {number} [options.replayTo]            Exclusive end of the replay, epoch ms (default: end of data)
- * @param {function(HistoricalDataConnector): Object} [options.engineFactory]  Builds the engine. Default: the real
- *        TradingLogic, constructed with the connector and its clock.
+ * @param {function(HistoricalDataConnector, {onDecision: function(Object): void}): Object} [options.engineFactory]
+ *        Builds the engine. Default: the real TradingLogic, constructed with the connector and its clock, as a
+ *        backtest (the only place the engine accepts `contextRules: 'legacy'`), and the decision callback that fills
+ *        `decisions`. A custom factory may ignore the second argument.
+ * @param {Object} [options.params]  Rule parameter overrides for the default engine, for example
+ *        `{contextRules: 'legacy'}` to compare the pre-T22 rules. Ignored when `engineFactory` is given.
  * @param {function(Object): void} [options.onBar]  Called after each replayed bar (progress reporting)
  * @returns {Promise<{engine: Object, barsReplayed: number, ledger: Array, ledgerHash: string,
- *          requests: Array, account: Object}>}
+ *          requests: Array, decisions: Array, account: Object}>}  `decisions`: one record each time the engine
+ *          added a bracket to its queue, with the facts it had then (TradingLogic `onDecision`,
+ *          docs/backtest-metrics.md)
  */
-async function runBacktest({connector, timeframes, replayTo = Infinity, engineFactory = defaultEngineFactory,
-                               onBar} = {}) {
-    const engine = engineFactory(connector);
+async function runBacktest({connector, timeframes, replayTo = Infinity, engineFactory, params, onBar} = {}) {
+    const decisions = [];
+    const onDecision = (decision) => decisions.push(decision);
+    const engine = engineFactory ? engineFactory(connector, {onDecision: onDecision}) :
+        defaultEngineFactory(connector, params, onDecision);
     // The engine's timeframe roles. TradingLogic has no constructor option for them; app.js sets them through
     // setIncomeLevel(), whose presets do not include these values, so they are set as properties.
     engine.HTF = timeframes.HTF;
@@ -148,6 +157,7 @@ async function runBacktest({connector, timeframes, replayTo = Infinity, engineFa
         ledger: ledger,
         ledgerHash: hashJson(ledger),
         requests: connector.requests.slice(),
+        decisions: decisions,
         account: connector.broker.getAccount(),
     };
 }
