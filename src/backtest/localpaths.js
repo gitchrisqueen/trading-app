@@ -37,15 +37,23 @@ const HOME_ROOTS = new RegExp(String.raw`^(?:\/(?:home|Users|root)${ROOT_END}|~)
 
 /** What kind of path a matched start is: `home-directory`, `windows-path`, `file-url` or `absolute-path`. */
 function kindOf(start) {
-    if (HOME_ROOTS.test(start)) return 'home-directory';
-    if (/^[A-Za-z]:[\\/]/.test(start) || start.startsWith('\\\\')) return 'windows-path';
-    if (start.startsWith('file:')) return 'file-url';
+    if (HOME_ROOTS.test(start)) {
+        return 'home-directory';
+    }
+    if (/^[A-Za-z]:[\\/]/.test(start) || start.startsWith('\\\\')) {
+        return 'windows-path';
+    }
+    if (start.startsWith('file:')) {
+        return 'file-url';
+    }
     return 'absolute-path';
 }
 
 /** The kind of the first local path in `text`, or null when there is none. */
 function localPathKind(text) {
-    if (typeof text !== 'string') return null;
+    if (typeof text !== 'string') {
+        return null;
+    }
     const m = new RegExp(SOURCE).exec(text);
     return m ? kindOf(m[2]) : null;
 }
@@ -60,7 +68,9 @@ function findLocalPaths(value, field = '') {
     const walk = (v, where) => {
         if (typeof v === 'string') {
             const kind = localPathKind(v);
-            if (kind) found.push({field: where || '(value)', kind});
+            if (kind) {
+                found.push({field: where || '(value)', kind});
+            }
         } else if (Array.isArray(v)) {
             v.forEach((item, i) => walk(item, `${where}[${i}]`));
         } else if (v !== null && typeof v === 'object') {
@@ -68,7 +78,9 @@ function findLocalPaths(value, field = '') {
                 const kind = localPathKind(key);
                 const label = kind ? '<key>' : key;                 // a key that is a path is never repeated
                 const at = where ? `${where}.${label}` : label;
-                if (kind) found.push({field: `${at} (key)`, kind});
+                if (kind) {
+                    found.push({field: `${at} (key)`, kind});
+                }
                 walk(v[key], at);
             }
         }
@@ -83,11 +95,15 @@ function findLocalPaths(value, field = '') {
  * lose the record of what happened.
  */
 function redactLocalPaths(text, repoRoot) {
-    if (typeof text !== 'string') return text;
+    if (typeof text !== 'string') {
+        return text;
+    }
     let out = text;
     if (repoRoot) {
         let root = repoRoot;
-        while (root.length > 1 && (root.endsWith('/') || root.endsWith('\\'))) root = root.slice(0, -1);
+        while (root.length > 1 && (root.endsWith('/') || root.endsWith('\\'))) {
+            root = root.slice(0, -1);
+        }
         const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         out = out.replace(new RegExp(`${escaped}(?:[\\\\/]|(?![\\w.-]))`, 'g'), '');
     }

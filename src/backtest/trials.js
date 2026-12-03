@@ -273,47 +273,71 @@ function amendEntryHash(rec) {
 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isText = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
+const isMatch = (re) => (v) => typeof v === 'string' && re.test(v);
+const orNull = (ok) => (v) => v === null || ok(v);
+const textOf = (max) => (v) => isText(v, max);
+
+// What each field of an amend record must be, and what is said when it is not. The order is the order of the checks.
+const AMEND_CHECKS = [
+    ['family', isMatch(FAMILY_RE), 'family is missing or malformed'],
+    ['config_hash', orNull(isMatch(HEX64)), 'config_hash is malformed'],
+    ['commit', orNull(isMatch(HEX40)), 'commit is malformed'],
+    ['param_hash', orNull(isMatch(HEX64)), 'param_hash is malformed'],
+    ['ledger_sha256', orNull(isMatch(HEX64)), 'ledger_sha256 is malformed'],
+    ['run_id', orNull(isMatch(RUN_ID_RE)), 'run_id is malformed'],
+    ['run_label', orNull(textOf(MAX_LABEL)), 'run_label is malformed'],
+    ['unknown', isObject, 'unknown is malformed'],
+    ['reason', textOf(MAX_REASON), 'reason is missing or too long'],
+    ['added_by', textOf(MAX_ADDED_BY), 'added_by is missing or too long'],
+    ['source', textOf(MAX_SOURCE), 'source is missing or too long'],
+];
+const UNKNOWABLE = Object.keys(AMEND_UNKNOWABLE);
+
+/** Thrown by `need` and caught by the validator that called it, which returns the message. */
+class Problem extends Error {}
+
+/** Say what is wrong when `ok` is false. The one branch is here, so each check below is one plain line. */
+const need = (ok, message) => {
+    if (!ok) {
+        throw new Problem(message);
+    }
+};
+
+/** A validator that returns the first problem its checks name (null when there is none) instead of throwing it. */
+const validating = (checks) => (...args) => {
+    try {
+        checks(...args);
+        return null;
+    } catch (error) {
+        return error instanceof Problem ? error.message : rethrow(error);
+    }
+};
+const rethrow = (error) => {
+    throw error;
+};
 
 /**
  * An amend record names a run that happened outside the ledger. It holds only the fields in AMEND_KEYS: there is no
  * field that names another trial, so it cannot replace, end or contradict one, and its id is derived from its own
  * writer and line like every other id. A null config hash, commit or parameter hash must say why in `unknown`.
+ * Returns the first problem, or null.
  */
-function validateAmend(rec) {
-    for (const key of Object.keys(rec)) {
-        if (!AMEND_KEYS.includes(key)) return `an amend record may not carry the field ${key}`;
-    }
-    for (const key of AMEND_KEYS) {
-        if (!has(rec, key)) return `an amend record needs the field ${key}`;
-    }
-    if (typeof rec.family !== 'string' || !FAMILY_RE.test(rec.family)) return 'family is missing or malformed';
-    for (const key of Object.keys(AMEND_UNKNOWABLE)) {
-        if (rec[key] !== null && !(typeof rec[key] === 'string' && AMEND_UNKNOWABLE[key].test(rec[key]))) {
-            return `${key} is malformed`;
-        }
-    }
-    if (rec.ledger_sha256 !== null && !(typeof rec.ledger_sha256 === 'string' && HEX64.test(rec.ledger_sha256))) {
-        return 'ledger_sha256 is malformed';
-    }
-    if (rec.run_id !== null && !(typeof rec.run_id === 'string' && RUN_ID_RE.test(rec.run_id))) {
-        return 'run_id is malformed';
-    }
-    if (rec.run_label !== null && !isText(rec.run_label, MAX_LABEL)) return 'run_label is malformed';
-    if (!isObject(rec.unknown)) return 'unknown is malformed';
-    for (const key of Object.keys(rec.unknown)) {
-        if (!has(AMEND_UNKNOWABLE, key)) return `unknown names a field that cannot be unknown: ${key}`;
-    }
-    for (const key of Object.keys(AMEND_UNKNOWABLE)) {
-        if (rec[key] === null && !isText(rec.unknown[key], MAX_UNKNOWN_WHY)) return `${key} is null without a reason`;
-        if (rec[key] !== null && rec.unknown[key] !== undefined) return `${key} is known but also marked unknown`;
-    }
-    if (!isText(rec.reason, MAX_REASON)) return 'reason is missing or too long';
-    if (!isText(rec.added_by, MAX_ADDED_BY)) return 'added_by is missing or too long';
-    if (!isText(rec.source, MAX_SOURCE)) return 'source is missing or too long';
-    if (rec.entry_sha256 !== amendEntryHash(rec)) return 'entry_sha256 does not match the record';
-    if (amendIdFor(rec) !== rec.trial_id) return 'trial_id does not match its inputs';
-    return null;
-}
+const validateAmend = validating((rec) => {
+    const stray = Object.keys(rec).find(k => !AMEND_KEYS.includes(k));
+    need(stray === undefined, `an amend record may not carry the field ${stray}`);
+    const lacking = AMEND_KEYS.find(k => !has(rec, k));
+    need(lacking === undefined, `an amend record needs the field ${lacking}`);
+    const wrong = AMEND_CHECKS.filter(([key, ok]) => !ok(rec[key])).map(check => check[2]);
+    need(wrong.length === 0, wrong[0]);
+    const cannot = Object.keys(rec.unknown).find(k => !has(AMEND_UNKNOWABLE, k));
+    need(cannot === undefined, `unknown names a field that cannot be unknown: ${cannot}`);
+    const noReason = UNKNOWABLE.find(k => rec[k] === null && !isText(rec.unknown[k], MAX_UNKNOWN_WHY));
+    need(noReason === undefined, `${noReason} is null without a reason`);
+    const both = UNKNOWABLE.find(k => rec[k] !== null && rec.unknown[k] !== undefined);
+    need(both === undefined, `${both} is known but also marked unknown`);
+    need(rec.entry_sha256 === amendEntryHash(rec), 'entry_sha256 does not match the record');
+    need(amendIdFor(rec) === rec.trial_id, 'trial_id does not match its inputs');
+});
 
 /** An amend record has no run of its own, so its id uses its writer, line, time and whatever hashes it knows. */
 function amendIdFor(rec) {
@@ -321,29 +345,54 @@ function amendIdFor(rec) {
         commit: rec.commit || 'unknown', time: rec.time});
 }
 
-function validateRecord(rec, index, writer) {
-    if (!isObject(rec)) return 'not an object';
-    if (rec.v !== VERSION && rec.v !== AMEND_VERSION) return 'unknown record version';
-    if (rec.seq !== index + 1) return 'out of sequence';
-    if (rec.writer !== writer) return 'writer does not match the file name';
-    if (rec.v === AMEND_VERSION && rec.stage !== AMEND_STAGE) return 'unknown record version';
-    if (rec.v === VERSION && !STAGES.includes(rec.stage)) return 'unknown stage';
-    if (typeof rec.trial_id !== 'string' || !ID_RE.test(rec.trial_id)) return 'trial_id is malformed';
-    if (typeof rec.time !== 'string' || !ISO_RE.test(rec.time)) return 'time is not an ISO time';
-    if (typeof rec.prev !== 'string' || !HEX64.test(rec.prev)) return 'prev is malformed';
-    if (rec.stage === AMEND_STAGE) return validateAmend(rec);
-    if (typeof rec.config_hash !== 'string' || !HEX64.test(rec.config_hash)) return 'config_hash is malformed';
-    if (rec.stage === 'started') return validateStarted(rec);
-    if (typeof rec.run_id !== 'string') return 'run_id missing';
-    if (rec.stage === 'finished') {
-        if (!HEX64.test(rec.ledger_sha256)) return 'ledger_sha256 is malformed';
-        if (typeof rec.wall_seconds !== 'number' || !(rec.wall_seconds >= 0)) return 'wall_seconds is malformed';
-        if (rec.metrics !== null && !isObject(rec.metrics)) return 'metrics is malformed';
-        return null;
-    }
-    if (!isObject(rec.error) || typeof rec.error.message !== 'string') return 'error is malformed';
-    return null;
+const isId = isMatch(ID_RE);
+const isIso = isMatch(ISO_RE);
+const isHex64 = isMatch(HEX64);
+const isSeconds = (v) => typeof v === 'number' && v >= 0;
+const isErrorInfo = (v) => isObject(v) && typeof v.message === 'string';
+
+// The stages a record version may hold: version 1 is a trial's own lines, version 2 an amend record
+const STAGES_OF = {[VERSION]: STAGES, [AMEND_VERSION]: [AMEND_STAGE]};
+
+/** What every line that belongs to a trial (not an amend) must hold, whatever its stage. */
+function needTrialLine(rec) {
+    need(isHex64(rec.config_hash), 'config_hash is malformed');
 }
+
+const checkStarted = validating((rec) => {
+    needTrialLine(rec);
+    const problem = validateStarted(rec);
+    need(problem === null, problem);
+});
+
+const checkFinished = validating((rec) => {
+    needTrialLine(rec);
+    need(typeof rec.run_id === 'string', 'run_id missing');
+    need(isHex64(rec.ledger_sha256), 'ledger_sha256 is malformed');
+    need(isSeconds(rec.wall_seconds), 'wall_seconds is malformed');
+    need(orNull(isObject)(rec.metrics), 'metrics is malformed');
+});
+
+const checkFailed = validating((rec) => {
+    needTrialLine(rec);
+    need(typeof rec.run_id === 'string', 'run_id missing');
+    need(isErrorInfo(rec.error), 'error is malformed');
+});
+
+const STAGE_CHECKS = {started: checkStarted, finished: checkFinished, failed: checkFailed, amend: validateAmend};
+
+const validateRecord = validating((rec, index, writer) => {
+    need(isObject(rec), 'not an object');
+    need(has(STAGES_OF, rec.v), 'unknown record version');
+    need(rec.seq === index + 1, 'out of sequence');
+    need(rec.writer === writer, 'writer does not match the file name');
+    need(STAGES_OF[rec.v].includes(rec.stage), rec.v === AMEND_VERSION ? 'unknown record version' : 'unknown stage');
+    need(isId(rec.trial_id), 'trial_id is malformed');
+    need(isIso(rec.time), 'time is not an ISO time');
+    need(isHex64(rec.prev), 'prev is malformed');
+    const problem = STAGE_CHECKS[rec.stage](rec);
+    need(problem === null, problem);
+});
 
 function splitLines(text) {
     if (text === null || text === '') return [];
@@ -406,7 +455,11 @@ function checkChainText(text, writer) {
 function checkAmendsAgainstRuns(byFile) {
     const held = new Map();
     for (const f of byFile) {
-        for (const rec of f.records) if (rec.stage === 'started') held.set(rec.run_id, rec.trial_id);
+        for (const rec of f.records) {
+            if (rec.stage === 'started') {
+                held.set(rec.run_id, rec.trial_id);
+            }
+        }
     }
     const problems = [];
     for (const f of byFile) {
@@ -520,7 +573,9 @@ function buildTrials(view) {
         compareText(a.writer, b.writer) || a.started.seq - b.started.seq);
     const firstFinished = new Map();
     for (const t of trials) {
-        if (t.amended) continue;
+        if (t.amended) {
+            continue;
+        }
         const key = repeatKey(t.started);
         if (firstFinished.has(key)) t.repeat_of = firstFinished.get(key);
         else if (t.status === 'finished') firstFinished.set(key, t.trial_id);
@@ -598,10 +653,14 @@ function parameterSets(trials) {
         // has nothing to show here (an amend record carries no parameters) and is counted only in the totals.
         for (const t of trials.filter(x => x.family === family && x.amended)) {
             const e = sets.get(t.started.param_hash);
-            if (!e) continue;
+            if (!e) {
+                continue;
+            }
             e.trials++;
             e.amended++;
-            if (t.started.commit) e.commits.add(t.started.commit);
+            if (t.started.commit) {
+                e.commits.add(t.started.commit);
+            }
         }
         const list = Array.from(sets.values());
         const keys = new Set();
@@ -792,7 +851,9 @@ function preflight(input, options = {}) {
  */
 function assertNoLocalPaths(value) {
     const found = findLocalPaths(value);
-    if (found.length === 0) return;
+    if (found.length === 0) {
+        return;
+    }
     const list = found.slice(0, 5).map(f => `${f.field} (${f.kind})`).join(', ');
     const more = found.length > 5 ? ` and ${found.length - 5} more` : '';
     throw new TrialError(`A trial record may not hold a local absolute path: ${list}${more}. Store paths ` +
@@ -876,7 +937,9 @@ function endTrial(handle, stage, fields, options) {
 function finishTrial(handle, fields, options = {}) {
     const extra = {ledger_sha256: fields.ledgerSha256, wall_seconds: fields.wallSeconds,
         summary: fields.summary || null, metrics: fields.metrics || null};
-    if (fields.metricsError) extra.metrics_error = redactLocalPaths(String(fields.metricsError), REPO_ROOT);
+    if (fields.metricsError) {
+        extra.metrics_error = redactLocalPaths(String(fields.metricsError), REPO_ROOT);
+    }
     return endTrial(handle, 'finished', extra, options);
 }
 
@@ -894,109 +957,6 @@ function failTrial(handle, fields, options = {}) {
     }, options);
 }
 
-// ------------------------------------------------------------------ amending
-
-function badAmend(index, message) {
-    return new TrialError(`Amend entry ${index + 1}: ${message}`, 'BAD_AMEND');
-}
-
-/**
- * One amend entry as the record fields it makes, before the line position and the time are known. An entry has
- * `family`, `reason`, `added_by` and `source` (where its facts come from, such as an issue or PR), and for each of
- * `config_hash`, `commit` and `param_hash` either the value or `<name>_unknown` saying why it is not known. It may
- * also have `ledger_sha256`, `run_id` (the run folder name, when known) and `run_label` (to tell two otherwise
- * identical runs apart).
- */
-function amendFields(entry, index) {
-    if (!isObject(entry)) throw badAmend(index, 'is not an object');
-    for (const key of Object.keys(entry)) {
-        if (!AMEND_INPUT_KEYS.includes(key)) throw badAmend(index, `unknown field ${key}`);
-    }
-    const unknown = {};
-    const known = {};
-    for (const key of Object.keys(AMEND_UNKNOWABLE)) {
-        const value = entry[key] === undefined ? null : entry[key];
-        const why = entry[`${key}_unknown`];
-        if (value !== null && why !== undefined) throw badAmend(index, `${key} is given and also marked unknown`);
-        if (value === null) {
-            if (typeof why !== 'string' || why.trim() === '') {
-                throw badAmend(index, `give ${key}, or say why it is unknown in ${key}_unknown`);
-            }
-            unknown[key] = why.trim();
-        }
-        known[key] = value;
-    }
-    const text = (v) => (typeof v === 'string' ? v.trim() : v);
-    const orNull = (v) => (v === undefined ? null : text(v));
-    return Object.assign({family: entry.family}, known, {
-        ledger_sha256: orNull(entry.ledger_sha256), run_id: orNull(entry.run_id), run_label: orNull(entry.run_label),
-        unknown, reason: text(entry.reason), added_by: text(entry.added_by), source: text(entry.source),
-    });
-}
-
-/**
- * Add runs that happened outside the ledger, as `amend` records on the writer's own chain. Every entry is an
- * amended trial: it raises the trial count (as a new trial, never a repeat, so the count errs high), has no metrics,
- * and cannot remove, change or end any other record, because an amend record holds no field that names one and the
- * chain is append-only. The records are written together or not at all. `entries` is an array (see amendFields);
- * `options` are {trialsDir, writer, time, reference}. An entry already in the merged ledger (same hash over its
- * fields) is refused, so running the same command twice cannot count a run twice; give two identical runs distinct
- * `run_label` values. Returns {writer, trialsDir, records}.
- */
-function amendTrials(entries, options = {}) {
-    if (!Array.isArray(entries) || entries.length === 0) {
-        throw new TrialError('Give at least one amend entry', 'BAD_AMEND');
-    }
-    const time = toIso(options.time, 'time');
-    const writer = resolveWriter(options);
-    const trialsDir = options.trialsDir || DEFAULT_TRIALS_DIR;
-    const file = path.join(trialsDir, `${writer}${FILE_EXT}`);
-    const fields = entries.map(amendFields);
-    return withLock(file, () => {
-        const view = loadLedgers(trialsDir);
-        if (!view.ok) throw new TrialError(`Trial ledger does not verify: ${view.error}`, 'LEDGER_BROKEN');
-        if (options.reference) {
-            const against = checkAgainst(view.texts, options.reference);
-            if (!against.ok) throw new TrialError(`Trial ledger does not extend the committed copy: ${against.error}`,
-                'LEDGER_BROKEN');
-        }
-        const own = view.files.find(f => f.writer === writer);
-        const held = new Map();
-        for (const rec of view.records) if (rec.stage === AMEND_STAGE) held.set(rec.entry_sha256, rec.trial_id);
-        const runs = new Set(view.records.filter(r => r.stage === 'started').map(r => r.run_id));
-        let seq = own ? own.count : 0;
-        let prev = own ? own.head : GENESIS_PREV;
-        const records = [];
-        const lines = [];
-        fields.forEach((f, index) => {
-            seq++;
-            const record = Object.assign({v: AMEND_VERSION, seq, writer, trial_id: null, stage: AMEND_STAGE, time}, f,
-                {entry_sha256: null, prev});
-            record.entry_sha256 = amendEntryHash(record);
-            record.trial_id = amendIdFor(record);
-            const problem = validateAmend(record);
-            if (problem) throw badAmend(index, problem);
-            assertNoLocalPaths(record);
-            if (held.has(record.entry_sha256)) {
-                throw new TrialError(`Amend entry ${index + 1} is already in the ledger as ` +
-                    `${held.get(record.entry_sha256)}: an amended run is added once. If this is a second identical ` +
-                    'run, give it its own run_label', 'ALREADY_AMENDED');
-            }
-            if (record.run_id !== null && runs.has(record.run_id)) {
-                throw badAmend(index, `run_id ${record.run_id} is already a trial in the ledger: that run is counted`);
-            }
-            held.set(record.entry_sha256, record.trial_id);
-            const line = JSON.stringify(record);
-            records.push(record);
-            lines.push(line);
-            prev = sha256(line);
-        });
-        fs.mkdirSync(path.dirname(file), {recursive: true});
-        fs.appendFileSync(file, `${lines.join('\n')}\n`, 'utf8');
-        return {writer, trialsDir, records};
-    });
-}
-
 /**
  * Records in the view that hold a local absolute path: [{writer, seq, trial_id, fields: [{field, kind}]}]. The
  * writer refuses to make such a record, so this finds the ones made by older code, or by hand. They cannot be
@@ -1007,7 +967,9 @@ function findLocalPathRecords(view) {
     for (const f of view.byFile) {
         for (const rec of f.records) {
             const fields = findLocalPaths(rec);
-            if (fields.length) out.push({writer: rec.writer, seq: rec.seq, trial_id: rec.trial_id, fields});
+            if (fields.length) {
+                out.push({writer: rec.writer, seq: rec.seq, trial_id: rec.trial_id, fields});
+            }
         }
     }
     return out;
@@ -1054,8 +1016,11 @@ function auditRuns(runsDir, view) {
 }
 
 module.exports = {
-    TrialError, startTrial, finishTrial, failTrial, preflight, amendTrials, assertNoLocalPaths, findLocalPathRecords,
+    TrialError, startTrial, finishTrial, failTrial, preflight, assertNoLocalPaths, findLocalPathRecords,
     amendEntryHash, AMEND_STAGE, AMEND_VERSION, AMEND_KEYS,
+    // Primitives for the amend command (scripts/eval/amend.js), which writes the records
+    internals: {withLock, resolveWriter, toIso, isObject, isText, sha256, validateAmend, amendIdFor,
+        AMEND_UNKNOWABLE, AMEND_INPUT_KEYS, MAX_UNKNOWN_WHY},
     loadLedgers, checkChainText, checkAgainst, buildTrials, countTrials, parameterSets, summaryTable, tableToCsv,
     summariseReturns, auditRuns, readGitState, readRefFiles, branchWriter, trialIdFor,
     DEFAULT_TRIALS_DIR, TRIALS_REL, FILE_EXT, TABLE_COLUMNS, STAGES, FAMILY_RE, WRITER_RE,

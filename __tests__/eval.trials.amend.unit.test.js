@@ -61,7 +61,7 @@ function entry(extra = {}) {
         reason: 'run made before the ledger existed', added_by: 'unit test', source: 'example/repo#1'}, extra);
 }
 
-const amend = (dir, entries, opts) => trials.amendTrials(entries, Object.assign({trialsDir: dir,
+const amend = (dir, entries, opts) => amendCli.amendTrials(entries, Object.assign({trialsDir: dir,
     writer: 'amend-w', time: at(10)}, opts));
 
 const file = (dir, writer) => path.join(dir, `${writer}.jsonl`);
@@ -555,6 +555,13 @@ describe('an amend record cannot be used to drop, alter or shadow an existing re
 });
 
 describe('amend edge cases', () => {
+    test('a failure that is not a finding is not hidden: the validator lets it through', () => {
+        const boom = new Proxy({}, {ownKeys() {
+            throw new RangeError('boom');
+        }});
+        expect(() => trials.internals.validateAmend(boom)).toThrow(RangeError);
+    });
+
     test('an amend with a known parameter set and an unknown commit counts toward that set', () => {
         const dir = freshDir();
         trials.finishTrial(start(dir, {}, {writer: 'w1', time: at(0)}), FINISH, {time: at(1)});
@@ -564,7 +571,7 @@ describe('amend edge cases', () => {
     });
 
     test('options are required: no time is an error, and a committed copy that is kept lets the amend through', () => {
-        expect(() => trials.amendTrials([entry()])).toThrow(/time passed in/);
+        expect(() => amendCli.amendTrials([entry()])).toThrow(/time passed in/);
         const dir = freshDir();
         amend(dir, [entry({run_label: 'a'})]);
         const reference = {'amend-w.jsonl': text(dir, 'amend-w')};
@@ -786,7 +793,7 @@ describe('the amend command', () => {
         const git = jest.spyOn(trials, 'readRefFiles').mockImplementation(() => {
             throw new Error('no git');
         });
-        const write = jest.spyOn(trials, 'amendTrials').mockImplementation((entries, o) => ({writer: o.writer,
+        const write = jest.spyOn(amendCli, 'amendTrials').mockImplementation((entries, o) => ({writer: o.writer,
             trialsDir: 'x', records: []}));
         try {
             const f = entriesFile([entry()]);
