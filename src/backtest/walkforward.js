@@ -583,5 +583,5 @@ function renderReport(config, result) {
 module.exports = {
     WalkForwardError, HoldoutError, MAX_CANDIDATES, THIN_TEST_TRADES,
     normaliseConfig, expandCandidates, buildFolds, formatFoldTable, scoreTrades, selectCandidate, runWalkForward,
-    equityCurve, tradesToCsv, equityToCsv, resultJson, renderReport, decay, canonical, configHash,
+    equityCurve, tradesToCsv, equityToCsv, resultJson, renderReport, decay, canonical, configHash, windowPurpose,
 };

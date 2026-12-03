@@ -27,6 +27,7 @@
 'use strict';
 
 const {seededRandom} = require('./metrics');
+const wft = require('./walkforward-trials');
 
 const EULER_GAMMA = 0.5772156649015329;
 const THRESHOLDS = Object.freeze({dsr_min: 0.95, pbo_max: 0.25, spa_p_max: 0.05});
@@ -646,9 +647,36 @@ function superiorPredictiveAbility({differentials, random}, options = {}) {
 
 const hasSeries = (row) => row.weekly_r && Array.isArray(row.weekly_r.values) && row.weekly_r.values.length > 0;
 const sameWeeks = (a, b) => a.week_start === b.week_start && a.values.length === b.values.length;
+const isUsable = (r) => r.status === 'finished' && !r.repeat_of && hasSeries(r);
+
+/** The weekly Sharpe ratios of the rows that have one. */
+function sharpesOf(rows) {
+    return rows.map(r => weeklyMoments(r.weekly_r.values).sharpe).filter(x => x !== null);
+}
 
 /**
- * The three statistics for every family of the trial ledger.
+ * The trial Sharpe ratios whose variance is V (docs/eval-stats.md, "Walk-forward trials"). Two pools are defensible:
+ * every finished non-repeat trial (`all_windows`: each walk-forward window is a trial, as N counts it), and one trial
+ * per parameter set tried (`one_per_set`: the plain trials, plus each walk-forward candidate's widest finished training
+ * window, with no test window and no overlapping window of the same set). The pool with the larger variance is used:
+ * a larger V raises SR0, so this is the reading less likely to pass a lucky strategy.
+ */
+function dispersionPool(rows, walkForwards) {
+    const inWalkForward = new Set();
+    for (const w of walkForwards) for (const r of w.rows) inWalkForward.add(r.trial_id);
+    const all = sharpesOf(rows.filter(isUsable));
+    const onePerSet = sharpesOf(rows.filter(r => isUsable(r) && !inWalkForward.has(r.trial_id))
+        .concat(...walkForwards.map(w => wft.widestTraining(w).filter(isUsable))));
+    const describe = (xs) => ({trials: xs.length, variance: sampleVariance(xs)});
+    const pools = {all_windows: describe(all), one_per_set: describe(onePerSet)};
+    const larger = (pools.one_per_set.variance || 0) > (pools.all_windows.variance || 0) ? 'one_per_set' :
+        'all_windows';
+    return {sharpes: larger === 'one_per_set' ? onePerSet : all, all_windows: pools.all_windows,
+        one_per_set: pools.one_per_set, used: larger};
+}
+
+/**
+ * The three statistics for every family of the trial ledger, and for every walk-forward found in it.
  * @param {Object[]} rows   `trials.summaryTable(...)` rows (what `npm run eval:trials -- --table json` prints)
  * @param {Object} counts   `trials.countTrials(...)`; N is `counts.overall.new_trials`
  * @param {Object} [options]
@@ -657,53 +685,75 @@ const sameWeeks = (a, b) => a.week_start === b.week_start && a.values.length ===
  * @param {number} [options.seed=1]  seeds the SPA bootstrap and any sampled combinations
  * @param {number} [options.reps], [options.blocks], [options.minWeeks], [options.spaMinWeeks],
  *        [options.blockLength]
- * @returns {{trials: Object, effective_trials: Object, thresholds: Object, families: Object}}
+ * @returns {{trials: Object, dispersion: Object, effective_trials: Object, thresholds: Object, families: Object}}
+ *          each family has `dsr`, `pbo`, `spa` over its plain trials and `walk_forwards`, one entry per walk-forward
  */
 function ledgerStatistics(rows, counts, options = {}) {
     const seed = options.seed === undefined ? DEFAULTS.seed : options.seed;
     const benchmarkFor = options.benchmarkFor || (() => null);
     const n = counts.overall.new_trials;
-    const finished = rows.filter(r => r.status === 'finished' && !r.repeat_of && hasSeries(r));
-    const withSharpe = finished.map(r => ({row: r, m: weeklyMoments(r.weekly_r.values)}))
-        .filter(x => x.m.sharpe !== null);
-    const trialSharpes = withSharpe.map(x => x.m.sharpe);
-    const aligned = withSharpe.filter(x => withSharpe.length && sameWeeks(x.row.weekly_r, withSharpe[0].row.weekly_r));
-    const eff = aligned.length === withSharpe.length && n > 0 ?
-        effectiveTrials(aligned.map(x => x.row.weekly_r.values), n) :
+    const walkForwards = wft.groupWalkForwards(rows);
+    const pool = dispersionPool(rows, walkForwards);
+    const trialSharpes = pool.sharpes;
+    const withSharpe = rows.filter(isUsable).filter(r => weeklyMoments(r.weekly_r.values).sharpe !== null);
+    const aligned = withSharpe.filter(r => sameWeeks(r.weekly_r, withSharpe[0].weekly_r));
+    const eff = withSharpe.length && aligned.length === withSharpe.length && n > 0 ?
+        effectiveTrials(aligned.map(r => r.weekly_r.values), n) :
         {value: null, mean_correlation: null, pairs: 0, reason: 'the series do not cover the same weeks'};
     const families = {};
     for (const family of Array.from(new Set(rows.map(r => r.family))).sort()) {
         families[family] = familyStatistics(rows.filter(r => r.family === family), {n, trialSharpes, benchmarkFor,
-            seed, options, counts: counts.families[family]});
+            seed, options, counts: counts.families[family],
+            walkForwards: walkForwards.filter(w => w.family === family)});
     }
     return {
         trials: {n: n, started: counts.overall.started, finished: counts.overall.finished,
             failed: counts.overall.failed, abandoned: counts.overall.abandoned, repeats: counts.overall.repeats,
-            with_sharpe: trialSharpes.length},
+            with_sharpe: withSharpe.length, walk_forwards: walkForwards.length},
+        dispersion: {used: pool.used, all_windows: pool.all_windows, one_per_set: pool.one_per_set},
         effective_trials: eff, thresholds: THRESHOLDS, families: families,
     };
 }
 
-function familyStatistics(rows, {n, trialSharpes, benchmarkFor, seed, options, counts}) {
+/**
+ * The trial-adjusted result of one walk-forward: the entry of `ledgerStatistics(...).families[f].walk_forwards`
+ * whose `id` is `id` (and whose config hash starts with `config12`, when given), or null when there is none.
+ */
+function walkForwardStatistics(rows, counts, id, options = {}) {
+    const all = ledgerStatistics(rows, counts, options);
+    for (const f of Object.values(all.families)) {
+        const hit = f.walk_forwards.find(w => w.id === id && (!options.config12 || w.config12 === options.config12));
+        if (hit) return Object.assign({trials: all.trials, dispersion: all.dispersion}, hit);
+    }
+    return null;
+}
+
+function familyStatistics(rows, {n, trialSharpes, benchmarkFor, seed, options, counts, walkForwards}) {
+    const inWalkForward = new Set();
+    for (const w of walkForwards) for (const r of w.rows) inWalkForward.add(r.trial_id);
+    const plain = rows.filter(r => !inWalkForward.has(r.trial_id));
+    const out = Object.assign({counts: counts, candidate: null},
+        walkForwards.length && !plain.length ? namedForAll('walk_forward_trials_only', 'every trial of this family ' +
+            'is a walk-forward window: the statistics are per walk-forward, under walk_forwards') :
+            plainStatistics(plain, {n, trialSharpes, benchmarkFor, seed, options}));
+    out.walk_forwards = walkForwardsStatistics(walkForwards, {n, trialSharpes, benchmarkFor, seed, options});
+    return out;
+}
+
+const namedForAll = (reason, detail) => ({dsr: cannot(reason, detail), pbo: cannot(reason, detail),
+    spa: cannot(reason, detail)});
+
+function plainStatistics(rows, {n, trialSharpes, benchmarkFor, seed, options}) {
     const finished = rows.filter(r => r.status === 'finished' && !r.repeat_of);
     const usable = finished.filter(hasSeries).map(r => ({row: r, m: weeklyMoments(r.weekly_r.values)}));
     const scored = usable.filter(x => x.m.sharpe !== null);
-    const out = {counts: counts, candidate: null};
-    let why = null;
-    if (!finished.length) {
-        why = ['no_finished_trials', 'the family has no finished trial'];
-    } else if (finished.every(r => r.n_trades === 0)) {
-        why = ['no_r_trades', 'no finished trial has a trade with an R multiple, so its weekly R is all zero ' +
-            '(a benchmark that does not trade in R): see docs/eval-stats.md, "Benchmarks"'];
-    } else if (!scored.length) {
-        why = ['no_weekly_series', 'no finished trial has a weekly R series that varies'];
+    if (!finished.length) return namedForAll('no_finished_trials', 'the family has no finished trial');
+    if (finished.every(r => r.n_trades === 0)) {
+        return namedForAll('no_r_trades', 'no finished trial has a trade with an R multiple, so its weekly R is ' +
+            'all zero (a benchmark that does not trade in R): see docs/eval-stats.md, "Benchmarks"');
     }
-    if (why) {
-        out.dsr = cannot(why[0], why[1]);
-        out.pbo = cannot(why[0], why[1]);
-        out.spa = cannot(why[0], why[1]);
-        return out;
-    }
+    if (!scored.length) return namedForAll('no_weekly_series', 'no finished trial has a weekly R series that varies');
+    const out = {};
     const best = scored.reduce((a, b) => (b.m.sharpe > a.m.sharpe ? b : a));
     out.candidate = {trial_id: best.row.trial_id, run_id: best.row.run_id, param_hash: best.row.param_hash,
         weekly_sharpe: best.m.sharpe, weeks: best.m.weeks};
@@ -715,14 +765,8 @@ function familyStatistics(rows, {n, trialSharpes, benchmarkFor, seed, options, c
     for (const x of usable) if (!firstBySet.has(x.row.param_hash)) firstBySet.set(x.row.param_hash, x.row);
     const sets = Array.from(firstBySet.values());
     const alignedSets = sets.every(r => sameWeeks(r.weekly_r, sets[0].weekly_r));
-    out.pbo = alignedSets ?
-        backtestOverfitting(sets.map(r => r.weekly_r.values), {blocks: options.blocks,
-            random: seededRandom(seed + 1)}) :
+    out.pbo = alignedSets ? pbo(sets.map(r => r.weekly_r.values), seed, options) :
         cannot('misaligned_weeks', 'the parameter sets were run over different weeks', {parameter_sets: sets.length});
-    if (out.pbo.status === 'ok') {
-        out.pbo.logit_summary = summariseLogits(out.pbo.logits);
-        delete out.pbo.logits;                           // summarised, not printed whole
-    }
 
     const missing = [];
     const differentials = [];
@@ -747,10 +791,101 @@ function familyStatistics(rows, {n, trialSharpes, benchmarkFor, seed, options, c
         out.spa = cannot('misaligned_weeks', 'a model and its random-entry series cover different weeks',
             {models: sets.length});
     } else {
-        out.spa = superiorPredictiveAbility({differentials, random: seededRandom(seed)},
-            {reps: options.reps, minWeeks: options.spaMinWeeks, blockLength: options.blockLength});
+        out.spa = spa(differentials, seed, options);
         out.spa.model_runs = sets.map(r => r.run_id);
     }
+    return out;
+}
+
+function pbo(columns, seed, options) {
+    const out = backtestOverfitting(columns, {blocks: options.blocks, random: seededRandom(seed + 1)});
+    if (out.status === 'ok') {
+        out.logit_summary = summariseLogits(out.logits);
+        delete out.logits;                           // summarised, not printed whole
+    }
+    return out;
+}
+
+function spa(differentials, seed, options) {
+    return superiorPredictiveAbility({differentials, random: seededRandom(seed)},
+        {reps: options.reps, minWeeks: options.spaMinWeeks, blockLength: options.blockLength});
+}
+
+/**
+ * The statistics of each walk-forward of one family (docs/eval-stats.md, "Walk-forward trials"):
+ *  - DSR of the stitched out-of-sample series, N = max(the ledger's new_trials, C), V as for every candidate;
+ *  - PBO over the C candidates' training trials of the last fold (the window all of them were run on);
+ *  - SPA of the stitched series against the stitched random-entry series of the same test runs, with every complete
+ *    walk-forward of the family over the same weeks as a model.
+ */
+function walkForwardsStatistics(walkForwards, {n, trialSharpes, benchmarkFor, seed, options}) {
+    const stitched = walkForwards.map(w => wft.stitchedSeries(w));
+    return walkForwards.map((w, i) => {
+        const out = {id: w.id, config12: w.config12, family: w.family, folds: w.folds, candidates: w.candidates,
+            status: w.status, train: w.train, test: w.test, flat_folds: w.flat_folds, not_finished: w.not_finished,
+            duplicates: w.duplicates, trial_ids: w.rows.map(r => r.trial_id)};
+        const series = stitched[i];
+        const trials = Math.max(n, w.candidates);
+        if (series.status !== 'ok') {
+            Object.assign(out, namedForAll(series.reason, series.detail));
+        } else {
+            out.series = {week_start: series.week_start, weeks: series.weeks, test_trials: series.test_trials,
+                flat_folds: series.flat_folds};
+            const m = weeklyMoments(series.values);
+            out.candidate = {weekly_sharpe: m.sharpe, weeks: m.weeks};
+            out.dsr = deflatedSharpe({weekly: series.values, trials, trialSharpes}, {minWeeks: options.minWeeks});
+            out.spa = walkForwardSpa(walkForwards, stitched, series, {benchmarkFor, seed, options});
+        }
+        out.pbo = walkForwardPbo(w, seed, options);
+        return out;
+    });
+}
+
+function walkForwardPbo(w, seed, options) {
+    if (w.status !== 'complete') {
+        return cannot(`walk_forward_${w.status}`, `walk-forward ${w.id} did not run every candidate on every ` +
+            'training window');
+    }
+    const columns = wft.lastFoldTraining(w).filter(hasSeries);
+    if (columns.length < w.candidates) {
+        return cannot('training_series_missing', `${columns.length} of ${w.candidates} candidates have a weekly ` +
+            `series on fold ${w.folds}'s training window`);
+    }
+    const out = pbo(columns.map(r => r.weekly_r.values), seed, options);
+    out.fold = w.folds;
+    out.columns = columns.map(r => r.trial_id);
+    return out;
+}
+
+function walkForwardSpa(walkForwards, stitched, series, {benchmarkFor, seed, options}) {
+    const models = [];
+    for (let j = 0; j < walkForwards.length; j++) {
+        if (stitched[j].status === 'ok' && sameWeeks(stitched[j], series)) models.push(j);
+    }
+    const differentials = [];
+    const missing = [];
+    for (const j of models) {
+        const bench = wft.stitchedSeries(walkForwards[j], benchmarkFor);
+        if (bench.status !== 'ok') {
+            if (bench.reason !== 'test_series_missing') {
+                return cannot(bench.reason, `random-entry series of walk-forward ${walkForwards[j].id}: ` +
+                    bench.detail);
+            }
+            missing.push(...bench.runs);
+            continue;
+        }
+        differentials.push(stitched[j].values.map((v, t) => v - bench.values[t]));
+    }
+    const ids = models.map(j => walkForwards[j].id);
+    if (missing.length) {
+        return cannot('random_entry_series_missing', `no random-entry weekly series for test run(s) ` +
+            `${missing.join(', ')} (make baselines.json in each test run folder with npm run backtest:baselines and ` +
+            'pass --walkforward)', {models: ids.length});
+    }
+    const out = spa(differentials, seed, options);
+    out.model_walk_forwards = ids;
+    out.not_aligned = walkForwards.filter((w, j) => stitched[j].status === 'ok' && !models.includes(j))
+        .map(w => w.id);
     return out;
 }
 
@@ -765,6 +900,6 @@ function summariseLogits(logits) {
 module.exports = {
     normCdf, normInv, weeklyMoments, sampleVariance, expectedMaxSharpe, probabilisticSharpe, deflatedSharpeFromMoments,
     deflatedSharpe, effectiveTrials, backtestOverfitting, combinations, stationaryIndices, bootstrapVariance,
-    superiorPredictiveAbility, ledgerStatistics, summariseLogits, sharpeOf, StatsError,
+    superiorPredictiveAbility, ledgerStatistics, walkForwardStatistics, summariseLogits, sharpeOf, StatsError,
     THRESHOLDS, DEFAULTS, EULER_GAMMA, WEEKS_PER_YEAR,
 };

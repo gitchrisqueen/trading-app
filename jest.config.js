@@ -310,10 +310,17 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Overfitting statistics (issue #85). Measured 100 / 99.56 / 100 / 100.
+        // Overfitting statistics (issue #85). Measured 100 / 99.62 / 100 / 100.
         "**/src/backtest/overfitting.js": {
             "statements": 99,
             "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
+        // Walk-forward trials in the ledger (issue #85). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/walkforward-trials.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
