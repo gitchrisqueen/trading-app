@@ -402,17 +402,17 @@ class ZoneRegistry {
 
     /** Forget the structures with a key at or after `from` that are not in `keep`. */
     deleteFromExcept(from, keep) {
+        // Only the tail from `from` on is touched, so the cost does not grow with the registry
         let start = lowerBoundKeys(this.keys, from);
-        let kept = this.keys.slice(0, start);
-        for (let i = start; i < this.keys.length; i++) {
-            if (keep.has(this.keys[i])) {
-                kept.push(this.keys[i]);
+        let tail = this.keys.splice(start);
+        for (const key of tail) {
+            if (keep.has(key)) {
+                this.keys.push(key);
             } else {
-                this.entries.delete(this.keys[i]);
-                this.pending.delete(this.keys[i]);
+                this.entries.delete(key);
+                this.pending.delete(key);
             }
         }
-        this.keys = kept;
     }
 
     /**
