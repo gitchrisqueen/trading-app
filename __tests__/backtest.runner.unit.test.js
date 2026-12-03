@@ -416,6 +416,19 @@ describe('the real TradingLogic', () => {
         expect(replayFrom - earliest[TIMEFRAMES.LTF]).toBe(ENGINE_WARMUP_DAYS.LTF * DAY);
     });
 
+    test('the default engine is a backtest engine and gets the run\'s params (T19)', async () => {
+        const {store, replayFrom} = scenarioStore();
+        const c = connectorFor(store, replayFrom);
+        const result = await runBacktest({connector: c, timeframes: TIMEFRAMES, replayTo: replayFrom,
+            params: {zoneDetection: 'legacy'}});
+        expect(result.engine.isBacktest).toBe(true);
+        expect(result.engine.params.zoneDetection).toBe('legacy');
+        // The legacy detection ran: its bases are plain bar arrays with no detected type
+        const ltf = [...result.engine.baseMap.get(TIMEFRAMES.LTF).values()];
+        expect(ltf.length).toBeGreaterThan(0);
+        expect(ltf.every((z) => z.zoneType === undefined)).toBe(true);
+    });
+
     test('warm-up data that starts one minute late fails the run with a WarmupError', async () => {
         const s = scenario();
         // The engine asks for HTF bars from exactly 93 days before the replay; the data starts one minute after
@@ -437,14 +450,15 @@ describe('the real TradingLogic', () => {
         const {store, replayFrom} = scenarioStore();
         const {c, result} = await runScenario(store, replayFrom);
         // The uid carries the first-bar times (seconds) of the target zone (supply base, 13 bars before the replay)
-        // and the entry zone (demand base, 5 bars before)
-        const uid = `S:100|E:101|T:107|${(replayFrom - 13 * MINUTE) / 1000}|${(replayFrom - 5 * MINUTE) / 1000}`;
+        // and the entry zone (demand base, 5 bars before). The stop is the demand distal line 99.5, the lowest
+        // wick of the base (bodies 100 to 101, wicks half a point beyond): T19 moved it from the body (100)
+        const uid = `S:99.5|E:101|T:107|${(replayFrom - 13 * MINUTE) / 1000}|${(replayFrom - 5 * MINUTE) / 1000}`;
         const req = result.requests.map(r => [r.time - replayFrom, r.method, ...r.args]);
         expect(req.slice(0, 6)).toEqual([
             // Queued at init, placed after the first replayed bar closes at 102.5 (within a third of the reward)
             [MINUTE, 'placeOrder', INSTRUMENT, 'buy_limit', 10, 101, uid + '|entry', false],
             // The entry filled on bar 3 (low 100.5 trades through 101); legs placed on delivery of the fill
-            [3 * MINUTE, 'placeOrder', INSTRUMENT, 'sell_stop_market', 10, 100, uid + '|stop', true],
+            [3 * MINUTE, 'placeOrder', INSTRUMENT, 'sell_stop_market', 10, 99.5, uid + '|stop', true],
             [3 * MINUTE, 'placeOrder', INSTRUMENT, 'sell_limit', 10, 107, uid + '|target', true],
             // The target filled on bar 4 (high 108); the engine cancels the rest of the bracket
             [4 * MINUTE, 'cancelByLabel', uid + '|stop'],

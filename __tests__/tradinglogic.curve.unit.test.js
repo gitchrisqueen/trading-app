@@ -53,8 +53,10 @@ describe('determineCurve inside the range', () => {
         expect(curveAt(f.CURVE_PRICES.equilibrium).getHTFReward()).toBe(29);
     });
 
-    test('htfRisk is the height (body to body) of the older zone, here the demand', () => {
-        expect(curveAt(f.CURVE_PRICES.equilibrium).getHTFRisk()).toBe(1);
+    test('htfRisk is the height (proximal to distal) of the older zone, here the demand', () => {
+        // T19: the demand distal line is the lowest wick (88), not the lowest body (91), so the height is
+        // 92 - 88 = 4 (it was 1, body to body)
+        expect(curveAt(f.CURVE_PRICES.equilibrium).getHTFRisk()).toBe(4);
     });
 
     test('htfRisk uses the supply when the supply is older', () => {
@@ -106,19 +108,19 @@ describe('determineCurve fallbacks', () => {
 
     test('KNOWN DEFECT (T22): price above the supply proximal is Equal', () => {
         // KNOWN DEFECT (plan section 4, Curve): fixed by T22.
-        // at 125 the supply base reads as demand, both zones are
-        // demand, there is no supply, and the fallback sets Equal.
+        // Since T19 the supply zone stays supply at 125 (its type is fixed when it is found; no close has
+        // invalidated it), but price outside the range still falls to the default, Equal.
         const tl = curveAt(f.CURVE_PRICES.aboveSupply);
         expect(tl.getCurve()).toBe('Equal');
-        expect(tl.zoneMap.get(HTF).supply.size).toBe(0);
+        expect(tl.zoneMap.get(HTF).supply.size).toBe(1);
     });
 
     test('KNOWN DEFECT (T22): price below the demand proximal is Equal', () => {
         // KNOWN DEFECT (plan section 4, Curve): fixed by T22.
-        // mirror of the case above.
+        // mirror of the case above: the demand stays demand at 85 (T19) and the curve is still Equal.
         const tl = curveAt(f.CURVE_PRICES.belowDemand);
         expect(tl.getCurve()).toBe('Equal');
-        expect(tl.zoneMap.get(HTF).demand.size).toBe(0);
+        expect(tl.zoneMap.get(HTF).demand.size).toBe(1);
     });
 
     test('KNOWN DEFECT (T22): price outside the zone lines is Equal', () => {

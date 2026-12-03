@@ -72,9 +72,16 @@ describe('config', () => {
         [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', broker: {foo: 1}}, /broker setting/],
         [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', startingEquityBTC: 0}, /above 0/],
         [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', extra: 1}, /Unknown config key/],
+        [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', zoneDetection: 'old'}, /spec or legacy/],
         [null, /JSON object/],
     ])('refuses %j', (raw, message) => {
         expect(() => normaliseConfig(raw)).toThrow(message);
+    });
+
+    test('zoneDetection (T19) is kept only when set, so older configs keep their hash', () => {
+        const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(base)).not.toHaveProperty('zoneDetection');
+        expect(normaliseConfig(Object.assign({zoneDetection: 'legacy'}, base)).zoneDetection).toBe('legacy');
     });
 
     test('times accept epoch ms', () => {

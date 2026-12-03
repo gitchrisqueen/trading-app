@@ -25,10 +25,11 @@ function useFixedClock() {
  * @param {Object} [options.bars]       timeframe -> array of bars, loaded into barMap
  * @param {number} [options.price]      current price for every timeframe
  * @param {Object} [options.connector]  options passed to FakeDataConnector
+ * @param {Object} [options.params]     rule parameter overrides (src/engine/params.js), e.g. {zoneDetection}
  */
 function makeLogic(options = {}) {
     const connector = new FakeDataConnector(options.connector || {});
-    const tl = new TradingLogic(connector, false);
+    const tl = new TradingLogic(connector, false, options.params ? {params: options.params} : {});
     tl.HTF = HTF;
     tl.ITF = ITF;
     tl.LTF = LTF;

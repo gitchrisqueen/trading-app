@@ -60,7 +60,8 @@ function parseTime(value, label) {
  */
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
-    const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC'];
+    const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
+        'zoneDetection'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -76,7 +77,10 @@ function normaliseConfig(raw) {
     }
     const equity = raw.startingEquityBTC === undefined ? 1 : raw.startingEquityBTC;
     if (!(typeof equity === 'number' && equity > 0)) throw new Error('Config startingEquityBTC must be above 0');
-    return {
+    if (raw.zoneDetection !== undefined && !['spec', 'legacy'].includes(raw.zoneDetection)) {
+        throw new Error('Config zoneDetection must be spec or legacy');
+    }
+    const normalised = {
         instrument: raw.instrument || 'BTC-PERPETUAL',
         venue: venue,
         data: {manifest: raw.data.manifest},
@@ -86,6 +90,11 @@ function normaliseConfig(raw) {
         broker: broker,
         startingEquityBTC: equity,
     };
+    // Added only when set, so a config without it keeps the hash it had before T19
+    if (raw.zoneDetection !== undefined) {
+        normalised.zoneDetection = raw.zoneDetection;
+    }
+    return normalised;
 }
 
 function sha256File(file) {
@@ -208,6 +217,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
         connector: connector,
         timeframes: config.timeframes,
         replayTo: replayTo,
+        params: config.zoneDetection ? {zoneDetection: config.zoneDetection} : undefined,
         onBar: ({index}) => {
             state.replayed = index;
             if (index - lastLog >= 10000) {

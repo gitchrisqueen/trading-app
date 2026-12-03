@@ -130,14 +130,22 @@ class StrategyEngine {
      * @private
      */
     updateBases(barMap, previous, now, p) {
+        if (p.zoneDetection !== zones.DETECTION.LEGACY) {
+            // Spec detection (T19), as TradingLogic.updateSpecZoneMap. Invalidated zones are dropped here; the
+            // engine keeps no history of them.
+            let prev = previous || new Map();
+            let scanStart = zones.getScanStartTime(prev);
+            let bars = getBarsMapped(barMap, scanStart === undefined ? 0 : scanStart, now, now);
+            return zones.updateZoneMap(prev, bars, scanStart, p).zones;
+        }
         if (previous) {
             // An empty previous map has no newest base: start at the first bar, as updateBaseMap's default does
             let newest = zones.getNewestBaseTime(previous);
             let bars = getBarsMapped(barMap, newest === undefined ? 0 : newest, now, now);
-            let found = zones.discoverBasesFromBars(bars, p.baseMinSize, p.excitingBodyFraction);
+            let found = zones.legacyDiscoverBasesFromBars(bars, p.baseMinSize, p.excitingBodyFraction);
             return new Map([...previous, ...found]);
         }
-        return zones.discoverBasesFromBars(getBarsMapped(barMap, 0, now, now), p.baseMinSize,
+        return zones.legacyDiscoverBasesFromBars(getBarsMapped(barMap, 0, now, now), p.baseMinSize,
             p.excitingBodyFraction);
     }
 

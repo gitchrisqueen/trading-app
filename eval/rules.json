@@ -53,32 +53,28 @@
     "section": "4, 5.1",
     "statement": "A demand zone stays demand when price trades inside it without a deep close.",
     "source": "image13, research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "zone.type.fixed.supply_price_inside",
     "section": "4, 5.1",
     "statement": "A supply zone stays supply when price trades inside it without a deep close.",
     "source": "image13, research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "zone.continuation.rbr_off",
     "section": "4, 13",
     "statement": "Rally, Base, Rally is not a zone while allowContinuation is off (the default).",
     "source": "research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "zone.continuation.dbd_off",
     "section": "4, 13",
     "statement": "Drop, Base, Drop is not a zone while allowContinuation is off (the default).",
     "source": "research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "zone.continuation.rbr_on_is_demand",
@@ -99,16 +95,28 @@
     "section": "4, 12 item 2",
     "statement": "A zone needs a leg-in of at least one exciting candle before the base.",
     "source": "image2, research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "zone.legout.required",
     "section": "4, 12 item 2",
     "statement": "A zone needs a leg-out of at least one exciting candle after the base.",
     "source": "image2, research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
+  },
+  {
+    "id": "zone.base.single_candle",
+    "section": "4, 12 item 4",
+    "statement": "One boring candle between a leg-in and a leg-out is a base.",
+    "source": "image2, research default",
+    "implemented": true
+  },
+  {
+    "id": "zone.legout.no_strength_floor",
+    "section": "4, 12 item 5",
+    "statement": "A leg-out has no strength floor: one exciting candle makes the zone; the strength enhancer scores it.",
+    "source": "research default (image2 says explosive with no number)",
+    "implemented": true
   },
   {
     "id": "zone.legout.run_ends_at_first_boring",
@@ -122,24 +130,21 @@
     "section": "5.1",
     "statement": "A close beyond the distal line drops the zone.",
     "source": "research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "zone.invalidation.close_deeper_than_half",
     "section": "5.1",
     "statement": "A close more than 50% of the zone height into the zone drops it.",
     "source": "research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "zone.invalidation.close_at_half_is_valid",
     "section": "5.1",
     "statement": "A close exactly 50% into the zone keeps it (the rule says \"more than\").",
     "source": "research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "zone.invalidation.wick_beyond_distal_is_valid",
@@ -160,32 +165,28 @@
     "section": "4.3",
     "statement": "Demand distal line is the lowest wick of the base and the first leg-out candle.",
     "source": "image1, research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "lines.demand.distal.first_legout_wick",
     "section": "4.3",
     "statement": "The demand distal line reaches the first leg-out candle wick when it is the lowest.",
     "source": "image1, research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "lines.demand.distal.ignores_leg_in_wick",
     "section": "4.3, 12 item 7",
     "statement": "By default the demand distal line ignores leg-in wicks.",
     "source": "research default (image1 reads wider; entire_structure follows image1)",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "lines.demand.distal.entire_structure",
     "section": "4.3, 13",
     "statement": "distal_span = entire_structure: the demand distal is the lowest wick of the whole Drop-Base-Rally.",
     "source": "image1",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "lines.supply.proximal",
@@ -199,32 +200,28 @@
     "section": "4.3",
     "statement": "Supply distal line is the highest wick of the base and the first leg-out candle.",
     "source": "image1 (mirror), research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "lines.supply.distal.first_legout_wick",
     "section": "4.3",
     "statement": "The supply distal line reaches the first leg-out candle wick when it is the highest.",
     "source": "image1 (mirror), research default",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "lines.supply.distal.ignores_leg_in_wick",
     "section": "4.3, 12 item 7",
     "statement": "By default the supply distal line ignores leg-in wicks.",
     "source": "research default (image1 reads wider; entire_structure follows image1)",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "lines.supply.distal.entire_structure",
     "section": "4.3, 13",
     "statement": "distal_span = entire_structure: the supply distal is the highest wick of the whole Rally-Base-Drop.",
     "source": "image1 (mirror)",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "freshness.zero_retracements",
@@ -763,16 +760,14 @@
     "section": "11.2",
     "statement": "With no buffer a buy stop sits on the distal line, as a stop-market order.",
     "source": "image20, image22",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "trade.stop.at_distal_without_buffer.supply",
     "section": "11.2",
     "statement": "With no buffer a sell stop sits on the distal line, as a stop-market order.",
     "source": "image20, image22",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "trade.stop.buffer_beyond_distal.demand",
@@ -780,7 +775,7 @@
     "statement": "The buy stop sits a buffer of max(2 ticks, 0.1 x ATR) below the distal line.",
     "source": "research default",
     "implemented": false,
-    "task": "T19"
+    "task": "T23"
   },
   {
     "id": "trade.stop.buffer_beyond_distal.supply",
@@ -788,7 +783,7 @@
     "statement": "The sell stop sits a buffer of max(2 ticks, 0.1 x ATR) above the distal line.",
     "source": "research default",
     "implemented": false,
-    "task": "T19"
+    "task": "T23"
   },
   {
     "id": "trade.target.opposing_zone",
@@ -903,8 +898,7 @@
     "section": "11.2, 13",
     "statement": "A trade under 3R is skipped.",
     "source": "md",
-    "implemented": false,
-    "task": "T19"
+    "implemented": true
   },
   {
     "id": "rr.plan2_exempt_from_min_3",
@@ -1136,5 +1130,33 @@
     "source": "md, research default",
     "implemented": false,
     "task": "T23"
+  },
+  {
+    "id": "atr.simple.default",
+    "section": "9, 11.2, 12 item 31",
+    "statement": "ATR(14) is the simple mean of the true ranges of the last 14 bars.",
+    "source": "research default (the source does not say how ATR is smoothed)",
+    "implemented": true
+  },
+  {
+    "id": "atr.simple.too_few_bars",
+    "section": "12 item 31",
+    "statement": "With fewer bars than atr_period there is no ATR.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "atr.wilder.option",
+    "section": "12 item 31",
+    "statement": "atr_method = wilder: the mean of the first atr_period true ranges, then (atr x (n - 1) + tr) / n.",
+    "source": "research default",
+    "implemented": true
+  },
+  {
+    "id": "atr.true_range.gap",
+    "section": "12 item 31",
+    "statement": "The true range includes the gap from the previous close.",
+    "source": "research default",
+    "implemented": true
   }
 ]

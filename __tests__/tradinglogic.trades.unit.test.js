@@ -194,8 +194,11 @@ describe('determineTrades', () => {
         return [...tl.getQueuedOrders().entries()].map(([uid, bo]) => [uid, bo.direction]);
     }
 
-    const BUY_LTF = 'S:91|E:92|T:120|1700000160|1700000460';
-    const SELL_LTF = 'S:121|E:120|T:92|1700000460|1700000160';
+    // T19: the stop is the distal line, the extreme wick of the base and the first leg-out candle.
+    // Buy: lows of bars 7-10 and 11 are 88, 89, 88.5, 89, 91, so 88. Sell: highs of bars 2-3 and 4 are 123, 124,
+    // 121, so 124. (Before T19 the stops were the body edges, 91 and 121.)
+    const BUY_LTF = 'S:88|E:92|T:120|1700000160|1700000460';
+    const SELL_LTF = 'S:124|E:120|T:92|1700000460|1700000160';
 
     test('a score below the minimum (5 < 7) queues nothing', () => {
         expect(decide('EQUAL', 'UP', false)).toEqual([]);

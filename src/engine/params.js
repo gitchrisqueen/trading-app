@@ -13,8 +13,27 @@ const DEFAULT_PARAMS = Object.freeze({
     // --- Candles and zones ---
     // A bar is exciting when its body is more than this fraction of its range; otherwise it is boring
     excitingBodyFraction: 0.5,
-    // Fewest boring bars that make a base
+    // Fewest boring bars that make a base (legacy zone detection only)
     baseMinSize: 2,
+    // Zone detection (T19, spec sections 4, 4.3 and 5.1). 'spec' (default) or 'legacy' (the pre-T19 detection,
+    // for backtest comparison only: TradingLogic.init refuses it outside a backtest)
+    zoneDetection: 'spec',
+    // Rally-Base-Rally and Drop-Base-Drop zones (research default: no image shows them)
+    allowContinuation: false,
+    // Fewest exciting candles in a leg-in and in a leg-out (research default, spec section 12 item 2)
+    minLegInCandles: 1,
+    minLegOutCandles: 1,
+    // 'base_plus_first_legout' (research default) or 'entire_structure' (image1 wording), spec section 4.3
+    distalSpan: 'base_plus_first_legout',
+    // The only proximal rule image1 gives: the highest base body (demand), the lowest base body (supply)
+    proximalMode: 'base_body',
+    // A close more than this share of the zone height into the zone invalidates it (research default, 5.1)
+    invalidateDepth: 0.5,
+    // Invalidated zones kept per timeframe for logging (not traded)
+    invalidatedZoneHistory: 50,
+    // Average True Range: bars, and smoothing 'simple' (default, research default) or 'wilder'
+    atrPeriod: 14,
+    atrMethod: 'simple',
 
     // --- Freshness ---
     // A zone stays fresh while price has crossed its edges at most this many times
