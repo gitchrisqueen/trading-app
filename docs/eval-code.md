@@ -75,18 +75,18 @@ Every non-zero line of the summary other than "expected failing" and "passing" n
 
 ## Current counts
 
-Measured on 2026-12-03 from `npm run eval:code` on the branch that added the eval, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table).
+Measured on 2026-12-03 from `npm run eval:code` on the branch that landed T22 (the counts before it were 70 passing and 81 expected failing), not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table).
 
 | | Count |
 |---|---|
 | Rules in the registry | 151 |
 | Fixtures | 153 |
-| Passing (implemented) | 70 |
-| Expected failing | 81 |
+| Passing (implemented) | 85 |
+| Expected failing | 66 |
 | Unexpected pass or fail | 0 |
-| Decision-matrix cells covered | 18 of 18 (16 of 18 pass today; the two that fail, High / Supply / Uptrend and Low / Demand / Downtrend, use the ITF zone in the engine instead of the LTF zone) |
+| Decision-matrix cells covered | 18 of 18, all pass (T22 fixed the two that read the ITF zone: High / Supply / Uptrend and Low / Demand / Downtrend) |
 
-Expected failures by the plan task that fixes them: T18 sizing and raw reward-to-risk (9), T19 zone shape, lines, the stop and the 3R filter that depend on the wick distal line (22), T20 freshness (6: demand and supply), T21 odds enhancers and minimum score (14), T22 curve, trend and matrix (15), T23 exit plans, trail, entry modes and missed entries (15). The odds-enhancer and freshness fixtures exist for both the demand (buy) and the supply (sell) side; the supply fixtures are the demand fixtures mirrored about 200, as the rulebook says for freshness (image29) and the profit zone (image17). Strength (image24) and time (image31) are mirrored by inference: their scoring does not depend on the side of the trade.
+Expected failures by the plan task that fixes them: T18 sizing and raw reward-to-risk (9), T19 zone shape, lines, the stop and the 3R filter that depend on the wick distal line (22), T20 freshness (6: demand and supply), T21 odds enhancers and minimum score (14), T23 exit plans, trail, entry modes and missed entries (15). The odds-enhancer and freshness fixtures exist for both the demand (buy) and the supply (sell) side; the supply fixtures are the demand fixtures mirrored about 200, as the rulebook says for freshness (image29) and the profit zone (image17). Strength (image24) and time (image31) are mirrored by inference: their scoring does not depend on the side of the trade.
 
 ## Not covered
 

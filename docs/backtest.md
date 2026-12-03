@@ -43,6 +43,7 @@ Backtest only: nothing here talks to an exchange or places a real order. The tra
    | `timeframes` | `daily` | `daily` (HTF `1D`, ITF 60, LTF 15), `hourly` (60 / 15 / 5), or `{"HTF", "ITF", "LTF"}` with HTF > ITF > LTF |
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
+| `contextRules` | `spec` | `spec` (curve, trend and decision table as the spec gives them) or `legacy` (the rules before T22, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 

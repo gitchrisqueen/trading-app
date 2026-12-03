@@ -142,11 +142,16 @@ Steps, going right to left:
 3. Take the range between the two proximal lines. That is supply proximal (the lower line of the supply zone) down to demand proximal (the upper line of the demand zone).
 4. Split it into three equal thirds. Top third is **High in the Curve**. Middle third is **Equilibrium**. Bottom third is **Low in the Curve**.
 
-Edge cases (spec defaults, see section 12):
+Edge cases (spec defaults, see section 12). None of these is in a diagram. They are research defaults, untested:
 
 - Price above the supply proximal line counts as High. Price below the demand proximal line counts as Low (reasoned from image14).
 - A price exactly on a third boundary counts as Equilibrium.
-- If no fresh supply or no fresh demand exists, the curve is unknown and the action is Wait.
+- A price exactly on the supply proximal line counts as High, and exactly on the demand proximal line as Low.
+- A price inside a fresh supply zone counts as High, and inside a fresh demand zone as Low (it is at or beyond that zone's proximal line).
+- If no fresh supply or no fresh demand exists, the curve is unknown and the action is Wait. The engine does not fall back to a zone that is not fresh.
+- If the two proximal lines do not leave a positive range (the zones overlap or sit the wrong way round), the curve is unknown.
+- "Nearest" is the zone whose proximal line is closest to price. A zone above price (or holding it) is preferred for supply, and a zone below price (or holding it) for demand. Only when there is none does the curve use a zone that price has already moved past (it stayed fresh because price gapped over it). A tie goes to the newer zone.
+- A zone is supply when price left it downward and demand when price left it upward (the first exciting bar after its base). The engine types zones by their position to price until zone type is fixed at detection, and a zone that price gapped past would flip. A base with no leg-out yet keeps the type the engine gave it.
 
 "Lower Probability Trading Offered in this area" is printed under Equilibrium (image33). It is a source claim and untested.
 
@@ -168,9 +173,12 @@ Steps, right to left (image7, image10):
 
 Spec defaults (research default, low confidence):
 
-- A pivot needs 2 bars on each side (`pivot_len = 2`). The swing in progress is not counted.
-- "Equal" means within `0.25 * ATR(14)`.
-- Higher lows with highs not falling beyond tolerance is Up. Lower highs with lows not rising beyond tolerance is Down. Everything else is Sideways, including a mix of higher lows and lower highs.
+- A pivot needs 2 bars on each side (`pivot_len = 2`), whatever the timeframe preset. The swing in progress is not counted.
+- A pivot high is strictly higher than the bars on its left and not lower than the bars on its right, so a flat top is one pivot, its first bar. A pivot low is the mirror.
+- "Equal" means within `0.25 * ATR(14)`. ATR is the simple mean of the true range of the last 14 bars (the source does not say which smoothing). "Within" includes exactly on the tolerance.
+- Higher lows with highs not falling beyond tolerance is Up. Lower highs with lows not rising beyond tolerance is Down. Everything else is Sideways, including a mix of higher lows and lower highs, a mix of lower lows and higher highs, and a move on one side with the other side level.
+- With fewer than 2 pivot highs or 2 pivot lows the trend is unknown, and the action is Wait. The source does not say whether the engine keeps the previous trend; it does not.
+- There is no separate strong up or strong down trend.
 
 Anticipatory trend analysis is not in the source material. It is not part of this spec.
 
@@ -195,7 +203,9 @@ Reading it:
 
 Store the matrix as a data table in code. Do not rebuild it from a rule.
 
-The flowcharts (images 27, 16, 33) add text such as "Look to SELL in Big Picture Supply Zone" for High with Uptrend, and "Wait for Pullback to smaller timeframe" in other cells. They have no Sideways branch. The matrix does not say which zone timeframe each cell uses. This spec uses the LTF zone for every cell. See section 12.
+The flowcharts (images 27, 16, 33) add text such as "Look to SELL in Big Picture Supply Zone" for High with Uptrend, "Look to BUY in Big Picture Demand Zone" for Low with Downtrend, and "Wait for Pullback to smaller timeframe" in other cells. They have no Sideways branch. Neither the matrix nor the flowcharts say which timeframe "Big Picture" is, and the matrix does not say which zone timeframe each cell uses. This spec uses the LTF zone for every cell, a research default, untested. Before it, the engine read the ITF zone in High with Uptrend and in Low with Downtrend (the two cells the flowcharts call "Big Picture"). Those are the two cells whose timeframe is open. See section 12.
+
+An unknown curve or an unknown trend is Wait in every cell. The source has no such cell; this is a research default. The engine never throws for it.
 
 ---
 
@@ -344,7 +354,7 @@ Each item below is not precise enough to code. The default is a spec choice. It 
 | 10 | When a zone stops being valid | See section 5.1 |
 | 11 | Curve with no fresh zone on one side, price outside the range, price on a boundary | Section 6 |
 | 12 | Pivot length, "equal" tolerance, mixed trend cases | Section 7 |
-| 13 | Zone timeframe in the matrix (image5) versus the flowcharts ("Big Picture" or "smaller timeframe") | LTF zone for every cell |
+| 13 | Zone timeframe in the matrix (image5) versus the flowcharts ("Big Picture" or "smaller timeframe") | LTF zone for every cell. Open: the flowcharts' "Big Picture" zone in High with Uptrend and Low with Downtrend may mean a higher timeframe |
 | 14 | Several zones qualify at once | The nearest to price |
 | 15 | Profit-zone reward endpoint | Opposing fresh zone's proximal line, measured from entry |
 | 16 | Profit zone at exactly 2R | Good (1.5) |
@@ -362,6 +372,10 @@ Each item below is not precise enough to code. The default is a spec choice. It 
 | 28 | Technical trail: "violated" on a close or a touch, which demand zone is "newly formed" | Close beyond the zone. The nearest fresh zone below price |
 | 29 | Short-side trail | Mirror of the long side |
 | 30 | The stop cannot be placed after the entry fills | Close the position at market and raise an alert. Behaviour on a lost connection is not specified here |
+| 31 | How the curve types a zone as supply or demand, and which zone is "nearest" | By the leg-out direction, nearest proximal line, section 6 |
+| 32 | Pivot ties (a flat top) and the trend with fewer than 2 pivots of a side | A flat top is one pivot. Fewer than 2 pivots of a side is unknown, which is Wait. Section 7 |
+| 33 | ATR smoothing (simple or Wilder) | Simple mean of the true range over `atr_period` bars |
+| 34 | An unknown curve or trend in the decision table | Wait, never an error |
 
 ---
 
@@ -393,6 +407,8 @@ Confidence is taken from the alignment plan, section 5, where the plan lists the
 | `pivot_len` | 2 bars each side | integer, 1 or more | low | image7, research default |
 | `equal_tolerance_atr` | 0.25 | number, 0 or more | low | research default |
 | `curve_outside_range` | above supply proximal is High, below demand proximal is Low | fixed | reasoned | image14 |
+| `context_rules` | spec | spec, legacy | decision | `legacy` is the engine's behaviour before this spec was implemented. It is for backtest comparison only, and a live start-up refuses it |
+| `atr_smoothing` | simple | simple | low | research default |
 | `entry_mode` | limit at proximal | limit, confirmation | medium | image21, md |
 | `stop_buffer_ticks` | 2 | integer, 0 or more | low | research default |
 | `stop_buffer_atr` | 0.1 | number, 0 or more | low | research default |
