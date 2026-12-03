@@ -233,6 +233,26 @@ baseline is halted. The gated run is not halted, but its trades stop on 2025-04-
 the year either. Nothing here says whether zones add anything to the time-series momentum benchmark: the benchmark's
 reference run covers 2019-05-01 to 2025-12-01 and has no R. The full range is issue #190.
 
+## Full research range (V02b, issue #190)
+
+Fixed on 2026-12-03, before the gate-on run started. No code and no parameter changes: the two configurations of
+"Real-data runs" above, with only the range changed to the benchmark's research range, 2019-05-01 to 2025-12-01,
+ending at the holdout boundary. `purpose` names the range; it is not in the config hash.
+
+- **Gate on**, family `v02-slow-trend`, run id `v02b-on`: one new run on this branch.
+- **Gate off is not run again.** Its full-range config has the same config hash (`9077656d…`) and parameter hash
+  (`383fcc92…`) as the reversal run of issue #187 and the both-off run of issue #188, computed with master's code at
+  a0bd226. That trial is cited here instead of a third identical run: `tr_a19c7420c61d42a2` (issue #187), on master
+  6da8ac0 plus a documentation commit. The code between 6da8ac0 and a0bd226 is this variant (off by default, its
+  hashes pinned by tests) and issue #168's clock-jump check, which a backtest feeds the simulated clock. The two
+  commits differ, so the pairing rests on that reading of the diff, and the results say so.
+- **Engine.** Both sides run with PR #184 (issue #179), PR #207 (issue #193) and PR #177 (issue #134). The one-year
+  results above were made before #184 and #207, so the two ranges differ in engine too and are not one table.
+- **Run time.** Measured on 2026-12-03 on one machine for the #187 reversal config: about 8 minutes for the full
+  range on master after #177. The 2-hour tool limit no longer applies to a run of that length.
+- **Reported:** the list in "Real-data runs" above, for the full range, beside the one-year result and the
+  benchmark's reference run, and whether the full range changes what the one-year result suggests.
+
 ## Rolling back
 
 1. **Switch it off (no code change).** The gate acts only where a config or parameters object sets
