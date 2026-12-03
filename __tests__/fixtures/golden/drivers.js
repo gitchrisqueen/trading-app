@@ -26,6 +26,8 @@ const DEFAULT_TIMEFRAMES = {HTF: 15, ITF: 5, LTF: 1};
 // Spec parameters (wiki/TradingStrategyDoc_text_only.md section 13) the engine can be told today.
 const SETTERS = {
     min_score: (tl, v) => { tl.minOddsEnhancerScore = v; },
+    // Minimum-score mode (T21): 'threshold' or 'seiden'
+    score_mode: (tl, v) => { tl.params.scoreMode = v; },
     min_reward_risk: (tl, v) => { tl.minRewardRiskRatio = v; },
     tick_size: (tl, v) => { tl.minTickSize = v; },
     size_step: (tl, v) => { tl.contractMultiple = v; },
@@ -49,7 +51,7 @@ const SETTERS = {
 // Spec parameters the engine cannot be told, with the one value its fixed behaviour matches today.
 // A fixture that sets one of these to another value cannot pass, so it is reported as unsupported.
 const ENGINE_FIXED = {
-    score_mode: 'threshold'
+    // The spec parameters the engine can be told are all in SETTERS now (T23, T21)
 };
 
 const CURVE_ENGINE = {high: 'HIGH', equilibrium: 'EQUAL', low: 'LOW', unknown: 'UNKOWN'};
@@ -204,8 +206,10 @@ const KINDS = {
     },
 
     // Zone-level enhancers for the base fx.base
+    // The zone is the one the engine detected, which carries the strength and time measured when it was found (T21)
     enhancer({tl, tf}, fx) {
-        return tl.getOddEnhancers(zoneBars(fx, tf), tf.LTF);
+        tl.assessTimeFrame(tf.LTF);
+        return tl.getOddEnhancers(engineZone(tl, fx, tf), tf.LTF);
     },
 
     // Enhancers carried by the trade the engine builds from the entry zone fx.base
@@ -244,7 +248,11 @@ const KINDS = {
         }
         tl.determineTrades();
         const queued = [...tl.getQueuedOrders().values()].map((o) => o.direction).sort();
-        const result = {queued, entry: queued.length ? 'limit' : 'skip'};
+        // The entry mode is read from the order type: a confirmation entry is a market order (T23), a limit entry
+        // rests at the proximal line
+        const orders = [...tl.getQueuedOrders().values()];
+        const entry = orders.length ? (/_market$/.test(orders[0].entry.orderType) ? 'confirmation' : 'limit') : 'skip';
+        const result = {queued, entry};
         if (fx.zone === 'supply') {
             result.action = queued.includes('sell') ? 'Sell' : 'Wait';
         } else if (fx.zone === 'demand') {

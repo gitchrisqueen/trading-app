@@ -18,7 +18,8 @@ const trend = require('./trend');
 const oddsEnhancers = require('./oddsenhancers');
 const matrix = require('./matrix');
 const tradePlan = require('./tradeplan');
-const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules} = require('./params');
+const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
+    require('./params');
 const exits = require('./exits');
 const slowTrend = require('./slowtrend');
 const candles = require('./candles');
@@ -99,6 +100,44 @@ function getBarsFrom(barMap, from, now) {
 }
 
 /**
+ * The last `count` bars at or before `to`, oldest first. A regular BarSeries answers with a binary search; any other
+ * Map is sorted by time.
+ * @param {Map<number, Object>} barMap
+ * @param {number} to
+ * @param {number} count
+ * @returns {Array<Object>}
+ */
+function getBarsTail(barMap, to, count) {
+    if (barMap.size === 0) {
+        return [];
+    }
+    if (barMap instanceof barseries.BarSeries && barMap.isRegular()) {
+        return barMap.tail(to, count);
+    }
+    let bars = [];
+    for (const bar of barMap.values()) {
+        if (bar.time <= to) {
+            bars.push(bar);
+        }
+    }
+    return bars.sort((a, b) => a.time - b.time).slice(-count);
+}
+
+/**
+ * Where `oddsEnhancers.measureZone` reads bars: those at or after a time up to `now`, and the last few at or before a
+ * time.
+ * @param {Map<number, Object>} barMap
+ * @param {number} now
+ * @returns {{from: function(number): Array<Object>, tail: function(number, number): Array<Object>}}
+ */
+function barSource(barMap, now) {
+    return {
+        from: (time) => getBarsFrom(barMap, time, now),
+        tail: (to, count) => getBarsTail(barMap, Math.min(to, now), count)
+    };
+}
+
+/**
  * Freshness of a zone under `p.freshnessRules`: `{count, fresh, score}` (src/engine/freshness.js). `spec` advances
  * the zone's visit counter in `trackers` over the bars it has not seen; `legacy` is the touch count before T20
  * (`getZoneTouchCount`, so a BarSeries still extends its cached count), with no score (the odds enhancers score the
@@ -145,6 +184,7 @@ class StrategyEngine {
         assertZoneDetection(this.params, this.isBacktest);
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
+        assertScoringRules(this.params, this.isBacktest);
         slowTrend.assertSlowTrendGate(this.params);
     }
 
@@ -181,6 +221,7 @@ class StrategyEngine {
         assertZoneDetection(p, this.isBacktest);
         exits.assertExitRules(p, this.isBacktest);
         assertFreshnessRules(p, this.isBacktest);
+        assertScoringRules(p, this.isBacktest);
         slowTrend.assertSlowTrendGate(p, snapshot.timeframes);
         let now = snapshot.now;
         let result = {
@@ -229,6 +270,14 @@ class StrategyEngine {
      * @private
      */
     updateBases(barMap, previous, now, p) {
+        let found = this.findBases(barMap, previous, now, p);
+        // Measure each new zone once, now that it is detected (T21); later scoring reads the stored measures
+        oddsEnhancers.measureZones(found, previous, barSource(barMap, now), p);
+        return found;
+    }
+
+    /** @private */
+    findBases(barMap, previous, now, p) {
         if (p.zoneDetection !== zones.DETECTION.LEGACY) {
             // Spec detection (T19), as TradingLogic.updateSpecZoneMap. Invalidated zones are dropped here; the
             // engine keeps no history of them.
@@ -301,13 +350,17 @@ class StrategyEngine {
             let bo = tradeOrder.bracketOrder;
             let rr = tradePlan.getBORRratio(bo);
             let score = oddsEnhancers.getTotalScore(bo.oddsEnhancer);
+            let decision = oddsEnhancers.decide(score, p);
             let reason = null;
             // Spec exit rules (T23): the room to the opposing zone, Plan #2 exempt from the 3:1 minimum
             let rrPass = p.exitRules === 'spec' ? exits.rewardRiskCheck(bo, p).pass : rr >= p.minRewardRiskRatio;
             if (!rrPass) {
                 reason = 'RR was too low';
-            } else if (!(score >= p.minOddsEnhancerScore)) {
-                reason = 'Score was too low';
+            } else if (!decision.accepted) {
+                reason = decision.reason;
+            } else if (decision.entryMode === 'confirmation' && p.exitRules !== 'spec') {
+                // The confirmation order is part of the spec exit rules (T23); the legacy exit rules have none
+                reason = 'Confirmation entry needs exitRules spec';
             }
             // Entry filters (variants, off by default) see only a bracket that passed every rule, as in TradingLogic
             let filter = reason === null ? this.entryFilter(bo, barMaps, snapshot, p) : null;
@@ -324,11 +377,54 @@ class StrategyEngine {
                 rewardRisk: rr,
                 score: score,
                 accepted: reason === null,
+                // How the setup is to be entered (T21): 'limit', or 'confirmation' (`scoreMode: 'seiden'` at a score
+                // under the limit score; the bracket's entry is then the confirming bar's close, T23). Null when the
+                // setup is not accepted.
+                entryMode: reason === null ? decision.entryMode : null,
                 reason: reason
             };
             intents.push(filter === null ? intent : Object.assign(intent, {slowTrend: filter.slowTrend}));
         }
         return intents;
+    }
+
+    /**
+     * The four odds-enhancer scores of a setup. `spec` scoring (T21): the ENTRY zone is scored, strength and time from
+     * the measures stored on it, the profit zone from this trade's reward and risk. `legacy`: the opposing zone is
+     * scored as before T21. A zone with no measures yet (built outside the engine's own detection) is measured now.
+     * `market` (tick and ATR, null under the legacy exit rules) gives the planned entry and stop of the trade.
+     * @private
+     */
+    scoreSetup(zone, opposing, entryAndStop, role, result, barMap, snapshot, p, market) {
+        let now = snapshot.now;
+        if (p.scoringRules === 'legacy') {
+            let lastTime = opposing[opposing.length - 1].time;
+            let fresh = assessFreshness(opposing, barMap, now, p, result.freshnessStates[role]);
+            return oddsEnhancers.legacyGetOddEnhancers({
+                touchCount: fresh.count,
+                freshnessScore: fresh.score,
+                legs: oddsEnhancers.getLegsOut(Array.from(getBarsMapped(barMap, lastTime, now, now).values()),
+                    p.excitingBodyFraction),
+                zoneLength: opposing.length,
+                htfReward: result.htfReward,
+                htfRisk: result.htfRisk
+            }, p);
+        }
+        let price = snapshot.prices[role];
+        let fresh = assessFreshness(zone, barMap, now, p, result.freshnessStates[role]);
+        let buy = zones.isDemand(zone, price);
+        let zoneMaps = result.zones[role];
+        let planned = oddsEnhancers.plannedEntryAndStop(entryAndStop, buy, p, market);
+        let reward = oddsEnhancers.nearestOpposingReward(planned.entry, buy,
+            (buy ? zoneMaps.freshsupply : zoneMaps.freshdemand).values(),
+            (other) => zones.getZoneProperties(other, price).proximal);
+        return oddsEnhancers.scoreEntryZone({
+            measures: oddsEnhancers.measureZone(zone, barSource(barMap, now), p),
+            touchCount: fresh.count,
+            freshnessScore: fresh.score,
+            reward: reward,
+            risk: Math.abs(planned.entry - planned.stop)
+        }, p);
     }
 
     /**
@@ -359,31 +455,27 @@ class StrategyEngine {
         if (!opposing) {
             return false;
         }
-        // Scored on the opposing zone (KNOWN DEFECT, fixed by T21)
         let barMap = barMaps[role];
-        let lastTime = opposing[opposing.length - 1].time;
-        let fresh = assessFreshness(opposing, barMap, snapshot.now, p, result.freshnessStates[role]);
-        let enhancers = oddsEnhancers.getOddEnhancers({
-            touchCount: fresh.count,
-            freshnessScore: fresh.score,
-            legs: oddsEnhancers.getLegsOut(Array.from(getBarsMapped(barMap, lastTime, snapshot.now,
-                snapshot.now).values()), p.excitingBodyFraction),
-            zoneLength: opposing.length,
-            htfReward: result.htfReward,
-            htfRisk: result.htfRisk
-        }, p);
-        let blank = tradePlan.getBracketOrderBlank(snapshot.orderTypes, p.contractMultiple);
-        let order = tradePlan.buildTradeOrder(entryAndStop, opposing, price, enhancers, blank, 'pending');
-        if (order && p.exitRules === 'spec') {
-            // Entry mode, stop buffer and exit plan (T23), as TradingLogic.getTradeOrder applies them
+        // What the spec entry and stop need from the market (T23), read once for the score and the plan
+        let market = null;
+        if (p.exitRules === 'spec') {
             let closed = closedBars(barMap, snapshot.timeframes[role], snapshot.now);
             let baseEnd = zone[zone.length - 1].time;
-            let applied = exits.applySpecPlan(order.bracketOrder, p, {
+            market = {
                 tick: snapshot.tickSize > 0 ? snapshot.tickSize : p.minTickSize,
                 atr: candles.getAtr(closed, p.atrPeriod, p.atrSmoothing),
                 barsAfterLegOut: closed.filter((bar) => bar.time > baseEnd).slice(1),
                 orderTypes: snapshot.orderTypes
-            });
+            };
+        }
+        let enhancers = this.scoreSetup(zone, opposing, entryAndStop, role, result, barMap, snapshot, p, market);
+        let blank = tradePlan.getBracketOrderBlank(snapshot.orderTypes, p.contractMultiple);
+        let order = tradePlan.buildTradeOrder(entryAndStop, opposing, price, enhancers, blank, 'pending');
+        if (order && p.exitRules === 'spec') {
+            // Entry mode, stop buffer and exit plan (T23), as TradingLogic.getTradeOrder applies them. The entry
+            // mode of this setup is the global one, or the score's under `scoreMode: 'seiden'` (T21)
+            let applied = exits.applySpecPlan(order.bracketOrder,
+                oddsEnhancers.entryParams(p, oddsEnhancers.getTotalScore(enhancers)), market);
             order = applied ? order : false;
         }
         return order;
@@ -393,6 +485,9 @@ class StrategyEngine {
 StrategyEngine.ROLES = ROLES;
 StrategyEngine.getBarsMapped = getBarsMapped;
 StrategyEngine.getZoneTouchCount = getZoneTouchCount;
+StrategyEngine.getBarsFrom = getBarsFrom;
+StrategyEngine.getBarsTail = getBarsTail;
+StrategyEngine.barSource = barSource;
 StrategyEngine.assessFreshness = assessFreshness;
 StrategyEngine.toBarMap = toBarMap;
 

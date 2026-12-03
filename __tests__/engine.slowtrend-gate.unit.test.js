@@ -312,7 +312,7 @@ describe('StrategyEngine with the gate on', () => {
 
     test('a bracket another rule rejected keeps that reason and is not checked', () => {
         const r = runEngine(barsFor('down', 'CURVE', 'strongUp', 'TRADE'), f.CURVE_PRICES.low,
-            {slowTrendGate: 'on'}, 11);
+            {slowTrendGate: 'on'}, 10);
         expect(r.intents).toHaveLength(1);
         expect(r.intents[0].reason).toBe('Score was too low');
         expect(r.intents[0]).not.toHaveProperty('slowTrend');

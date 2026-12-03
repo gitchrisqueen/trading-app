@@ -1,0 +1,54 @@
+[
+  {
+    "family": "v05-tsmom",
+    "run_label": "smoke-3-month-long-short",
+    "config_hash_unknown": "A three-month smoke run made before the trial ledger reached the benchmark branch. Its config file and hash were not kept and PR #142 does not state them.",
+    "commit_unknown": "PR #142 does not name the commit this smoke run used.",
+    "param_hash": "b591970710d61a0df6e3d2fbac99b0d55ce34c555b7c6d25cc2491ab08f11af1",
+    "reason": "Three-month long-short smoke run of the pre-specified time-series momentum benchmark, made before the trial ledger reached the branch (PR #142, Trials disclosure). The parameter set is the committed long-short trial's, because the PR states that no parameter changed between runs.",
+    "added_by": "Claude Code agent working issue #147",
+    "source": "gitchrisqueen/trading-app#142 (PR body, Trials disclosure; comment 7367947281). Added by issue #147."
+  },
+  {
+    "family": "v05-tsmom",
+    "run_label": "full-long-short-199ac97",
+    "config_hash_unknown": "This run was made outside the ledger and PR #142 does not give its config file or hash, so none is derived here.",
+    "commit": "199ac979a998a19e788853dcf479e70de06d50bc",
+    "param_hash": "b591970710d61a0df6e3d2fbac99b0d55ce34c555b7c6d25cc2491ab08f11af1",
+    "ledger_sha256": "710468c07e631bd7fc1c5e28c5d31f3906b7ae4a0badd1db83e2d45e787007c8",
+    "reason": "Full long-short run at 199ac97, made outside the ledger. PR #142 comment 7367947281 says it gave the same ledger hash (710468c0...) as the committed long-short trial; the full hash and the parameter set are that trial's.",
+    "added_by": "Claude Code agent working issue #147",
+    "source": "gitchrisqueen/trading-app#142 (PR body, Trials disclosure; comment 7367947281). Added by issue #147."
+  },
+  {
+    "family": "v05-tsmom",
+    "run_label": "full-long-only-199ac97",
+    "config_hash_unknown": "This run was made outside the ledger and PR #142 does not give its config file or hash, so none is derived here.",
+    "commit": "199ac979a998a19e788853dcf479e70de06d50bc",
+    "param_hash": "559dd3591175d1589a9b5187553cc81b43ce1ce00942e20912e95d32ddceccab",
+    "ledger_sha256": "b8003121e1bc9b153271154d7763207d3f102fa96b2adea89a68d183d0a8519e",
+    "reason": "Full long-only run at 199ac97, made outside the ledger. PR #142 comment 7367947281 says it gave the same ledger hash (b8003121...) as the committed long-only trial; the full hash and the parameter set are that trial's.",
+    "added_by": "Claude Code agent working issue #147",
+    "source": "gitchrisqueen/trading-app#142 (PR body, Trials disclosure; comment 7367947281). Added by issue #147."
+  },
+  {
+    "family": "v05-tsmom",
+    "run_label": "set-aside-record-1",
+    "config_hash_unknown": "The record held absolute data paths, so its config hash differs from the committed trial's. The record was set aside before commit and not kept.",
+    "commit_unknown": "PR #142 does not name the commit of the set-aside records.",
+    "param_hash_unknown": "PR #142 says the set-aside records were of the two benchmark configurations but not which record was which.",
+    "reason": "One of two runs recorded through the ledger whose records held local data paths. They could not be committed to a public repo and were set aside, and the same configurations were run again with repo-relative paths (the committed trials). PR #142, Trials disclosure.",
+    "added_by": "Claude Code agent working issue #147",
+    "source": "gitchrisqueen/trading-app#142 (PR body, Trials disclosure; comment 7367947281). Added by issue #147."
+  },
+  {
+    "family": "v05-tsmom",
+    "run_label": "set-aside-record-2",
+    "config_hash_unknown": "The record held absolute data paths, so its config hash differs from the committed trial's. The record was set aside before commit and not kept.",
+    "commit_unknown": "PR #142 does not name the commit of the set-aside records.",
+    "param_hash_unknown": "PR #142 says the set-aside records were of the two benchmark configurations but not which record was which.",
+    "reason": "One of two runs recorded through the ledger whose records held local data paths. They could not be committed to a public repo and were set aside, and the same configurations were run again with repo-relative paths (the committed trials). PR #142, Trials disclosure.",
+    "added_by": "Claude Code agent working issue #147",
+    "source": "gitchrisqueen/trading-app#142 (PR body, Trials disclosure; comment 7367947281). Added by issue #147."
+  }
+]

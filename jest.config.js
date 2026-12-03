@@ -110,10 +110,10 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // oddsenhancers: measured 100 / 87.5 / 100 / 100
+        // oddsenhancers: measured 100 / 100 / 100 / 100 (T21)
         "**/src/engine/oddsenhancers.js": {
             "statements": 99,
-            "branches": 87,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
@@ -173,14 +173,27 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // strategyengine: measured 94.89 / 83.33 / 100 / 94.79
+        // strategyengine: measured 97.89 / 90.99 / 100 / 97.82 (T21, merged with T23)
         "**/src/engine/strategyengine.js": {
-            "statements": 94,
-            "branches": 82,
+            "statements": 97,
+            "branches": 90,
             "functions": 99,
-            "lines": 94
+            "lines": 97
         },
         // trademanager: measured 92.06 / 89.79 / 85.29 / 92.27 (issue #121 added the repeat and fill-path tests)
+        // risklimits, livegate (T24, issue #69): measured 99.62 / 97.95 / 100 / 99.61 and 100 / 100 / 100 / 100
+        "**/src/engine/risklimits.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/engine/livegate.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/engine/trademanager.js": {
             "statements": 92,
             "branches": 89,
@@ -295,13 +308,20 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Trial ledger (issue #82). Measured 94.73-94.94 / 85.36-86.44 / 98.59-100 / 98.19 (a local run and the CI
-        // run differ slightly).
+        // Trial ledger (issue #82, amend records and local paths #147). Measured locally with the three trial test
+        // files and the path tests: 96.34 / 90.03 / 100 / 98.86 (a local run and the CI run differ slightly).
         "**/src/backtest/trials.js": {
-            "statements": 94,
-            "branches": 85,
-            "functions": 98,
+            "statements": 95,
+            "branches": 88,
+            "functions": 99,
             "lines": 98
+        },
+        // Local path finder for the trial ledger (issue #147). Measured locally: 100 / 100 / 100 / 100.
+        "**/src/backtest/localpaths.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
         },
         // Baselines (issue #59). Measured locally (statements / branches / functions / lines): 100 / 97.25 / 100 / 100.
         "**/src/backtest/baselines.js": {
@@ -321,6 +341,13 @@ module.exports = {
         "**/src/backtest/instruments.js": {
             "statements": 99,
             "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
+        // Walk-forward (issue #60). Measured 99.37 / 93.07 / 100 / 100.
+        "**/src/backtest/walkforward.js": {
+            "statements": 99,
+            "branches": 92,
             "functions": 99,
             "lines": 99
         },

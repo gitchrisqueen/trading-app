@@ -41,6 +41,10 @@ const exits = require('./exits');
  * @property {function(*): Object} [getZoneMapFor]          zone maps of a timeframe (trail)
  * @property {function(*): Array<Object>} [getInvalidatedZones] zones removed by invalidation, when the zone
  *                                                          detection keeps them (trail)
+ * @property {Object} riskLimits                 the risk limits (src/engine/risklimits.js, T24); without them no
+ *                                               entry is placed
+ * @property {function(): number} [getRiskEquity] equity for the risk limits (realised plus unrealised), or NaN
+ * @property {function(): number} [getRiskShare]  the share of equity one trade risks at most (sizing)
  */
 
 class TradeManager {
@@ -81,6 +85,160 @@ class TradeManager {
         // Spec exit rules (T23): when each bracket uid's entry first filled (or, after a restart, when this process
         // first saw its legs). The technical trail counts only zone violations after it. Memory only.
         this._filledAt = new Map();
+        // Risk limits (T24): loss at the stop of each placed bracket, as a share of equity, until it is released
+        this._openRisk = new Map();
+        // Risk limits (T24): equity when each bracket's legs were first armed, for its result (the loss streak)
+        this._tradeEquity = new Map();
+        // Risk limits (T24): true once the open position was closed for the current halt (flattenOnHalt)
+        this._haltFlattened = false;
+        this._riskRefusalLogged = null;
+    }
+
+    /**
+     * Risk limits (T24): feed the host's current equity to the limits. Never throws.
+     */
+    observeRiskEquity() {
+        let risk = this.host.riskLimits;
+        if (!risk) {
+            return;
+        }
+        let equity = NaN;
+        try {
+            equity = typeof this.host.getRiskEquity === 'function' ? this.host.getRiskEquity() : NaN;
+        } catch (e) {
+            equity = NaN;
+        }
+        risk.observeEquity(equity);
+    }
+
+    /**
+     * Risk limits (T24): ask the broker for a fresh account summary when its equity is older than half of
+     * `maxEquityAgeMs` (only brokers that offer `refreshAccountIfOlderThan`, the exchange connector). Never throws.
+     * @returns {Promise<void>}
+     */
+    async refreshRiskEquity() {
+        if (typeof this.broker.refreshAccountIfOlderThan !== 'function') {
+            return;
+        }
+        try {
+            await this.broker.refreshAccountIfOlderThan(this.params.maxEquityAgeMs / 2);
+        } catch (e) {
+            this.log(`Risk limits: account refresh failed`, e);
+        }
+    }
+
+    /**
+     * Risk limits (T24): open positions for the limit: 1 when a bracket is active or the position is not flat
+     * (an unknown position counts as open), else 0. The engine holds one bracket per instrument.
+     * @returns {number}
+     */
+    openPositionCount() {
+        if (this.activeBracket) {
+            return 1;
+        }
+        return this.readPositionSize() === 0 ? 0 : 1;
+    }
+
+    /**
+     * Risk limits (T24): the loss at the stop of the open trades, as a share of equity. A bracket adopted after a
+     * restart has no recorded figure and counts as the most one trade may risk.
+     * @returns {number}
+     */
+    openRiskFraction() {
+        let total = 0;
+        for (const fraction of this._openRisk.values()) {
+            total += fraction;
+        }
+        if (this.activeBracket && !this._openRisk.has(this.activeBracket.uid)) {
+            total += this.defaultRiskShare();
+        }
+        return total;
+    }
+
+    /** The most one trade may risk, as a share of equity (the sizing budget). */
+    defaultRiskShare() {
+        let share = typeof this.host.getRiskShare === 'function' ? this.host.getRiskShare() : NaN;
+        return Number.isFinite(share) && share > 0 ? share : 0.02;
+    }
+
+    /**
+     * Risk limits (T24): the one choke point every entry passes before it is placed. Returns why this entry may not
+     * be placed, or null when it may. Without risk limits no entry is placed (fail closed).
+     * @param {number} [newRisk] - this entry's loss at the stop as a share of equity (default: the sizing budget)
+     * @returns {string|null}
+     */
+    entryRiskRefusal(newRisk) {
+        let risk = this.host.riskLimits;
+        if (!risk) {
+            return 'no risk limits configured';
+        }
+        this.observeRiskEquity();
+        let fraction = Number.isFinite(newRisk) && newRisk >= 0 ? newRisk : this.defaultRiskShare();
+        return risk.entryRefusal({openPositions: this.openPositionCount(), openRisk: this.openRiskFraction(),
+            newRisk: fraction});
+    }
+
+    /**
+     * Log a refused entry; print it with console.warn once per distinct reason in a row (not once per bar).
+     * @param {string} uid
+     * @param {string} reason
+     */
+    logRiskRefusal(uid, reason) {
+        this.log(`Order UID: ${uid} | Not placed: ${reason}`);
+        if (this._riskRefusalLogged !== reason) {
+            this._riskRefusalLogged = reason;
+            console.warn(`[TradingLogic.js] Entry refused by the risk limits: ${reason}`);
+        }
+    }
+
+    /**
+     * Risk limits (T24), run on every poll once the open orders are known. While a pause or a halt is in force:
+     * the queue is emptied and every resting entry is cancelled (a partial fill keeps its legs). On a halt with
+     * `flattenOnHalt`, the open position is also closed at market, once per halt (a failed close is retried by the
+     * 'unprotected' poll, with backoff). Protective orders are never cancelled here.
+     * @returns {Promise<void>}
+     */
+    async enforceRiskLimits() {
+        let risk = this.host.riskLimits;
+        if (!risk) {
+            return;
+        }
+        let trip = risk.activeTrip();
+        if (!trip) {
+            this._haltFlattened = false;
+            return;
+        }
+        if (this.ordersQueue.size > 0) {
+            this.log(`Risk limits: ${trip}. Removing ${this.ordersQueue.size} queued brackets.`);
+            this.ordersQueue.clear();
+        }
+        for (const uid of this.orders.keys()) {
+            if (!this.orders.get(uid).has('entry') || this._arming.has(uid)) {
+                continue;
+            }
+            if (!risk.closeRetryAllowed()) {
+                this.log(`Risk limits: entry cancel for ${uid} waits (backoff after failed cancels)`);
+                break;
+            }
+            this.log(`Bracket UID: ${uid} | Risk limits: ${trip}. Cancelling the resting entry.`);
+            await this.closeBracket(false, false, uid + '|entry');
+        }
+        if (risk.isHalted() && this.params.flattenOnHalt && !this._haltFlattened) {
+            let size = this.readPositionSize();
+            if (size === null || size === 0) {
+                return;
+            }
+            this._haltFlattened = true;
+            let ab = this.activeBracket;
+            let uid = ab ? ab.uid : 'halt-' + this.host.clock.now();
+            this.alert(`Halt with flattenOnHalt: closing position ${size} at market (bracket ${uid}).`);
+            if (!ab) {
+                this.activeBracket = {uid: uid, direction: size > 0 ? 'buy' : 'sell', tradeSize: Math.abs(size),
+                    state: 'unprotected', idleSince: null};
+                this._bracketSeq++;
+            }
+            await this.serializeForUid(uid, () => this.flattenBracket(uid));
+        }
     }
 
     /** The host's parameters object (one object, shared). */
@@ -122,6 +280,14 @@ class TradeManager {
             return;
         }
 
+        // Risk limits (T24): no new bracket is queued during a pause or a halt
+        let risk = this.host.riskLimits;
+        let trip = risk ? risk.activeTrip() : 'no risk limits configured';
+        if (trip) {
+            this.logRiskRefusal(uid, trip);
+            return;
+        }
+
         // see if order already queued
         if (!this.ordersQueue.has(uid)) {
             this.ordersQueue.set(uid, bracketOrder);
@@ -158,6 +324,10 @@ class TradeManager {
         //TODO: Make these pull from a database
 
         this.log(`Queued Bracket Orders: ${this.ordersQueue.size}`);
+        if (this.ordersQueue.size > 0) {
+            // Risk limits (T24): a fresh equity before any entry is weighed
+            await this.refreshRiskEquity();
+        }
 
         for (let [uid, bracketOrder] of this.ordersQueue) {
             if (this.refuseRepeat(uid)) {
@@ -313,6 +483,15 @@ class TradeManager {
             return false;
         }
 
+        // Risk limits (T24): the choke point. Every entry (queued limit or stop entry, confirmation market entry, a
+        // direct call) passes here before the instrument is reserved and the order goes out.
+        let refusal = this.entryRiskRefusal(sized.riskFraction);
+        if (refusal) {
+            this.logRiskRefusal(uid, refusal);
+            return false;
+        }
+        this._riskRefusalLogged = null;
+
         this.log(`Placing Order. R:R (${Number(rewardRisk).toFixed(2)})| OE: ${oeScore} | UID: ${uid}` +
             ` | Order Size: ${bracketOrder.tradeSize}`);
 
@@ -325,6 +504,8 @@ class TradeManager {
             state: 'placing',
             idleSince: null
         };
+        this._openRisk.set(uid, Number.isFinite(sized.riskFraction) && sized.riskFraction >= 0 ?
+            sized.riskFraction : this.defaultRiskShare());
 
         // Only the entry is placed now. The stop and target are placed (reduce_only) after the entry fills.
         try {
@@ -349,6 +530,18 @@ class TradeManager {
     }
 
     getOrderPromise(order, uid, index, orderSizeUSD, reduceOnly = false) {
+        // Risk limits (T24): the only call to broker.placeOrder in the engine. An order that can open a position
+        // (not reduce_only) is refused here too while a pause or halt is in force, so no path that skips
+        // placeBracketOrder's check can send one. Protective (reduce_only) orders always go out.
+        if (!reduceOnly) {
+            let risk = this.host.riskLimits;
+            this.observeRiskEquity();
+            let blocked = risk ? risk.blockReason() : 'no risk limits configured';
+            if (blocked) {
+                this.logRiskRefusal(uid, blocked);
+                return Promise.reject(`Order ${uid}|${index} | Refused by the risk limits: ${blocked}`);
+            }
+        }
         return new Promise(async (resolve, reject) => {
             await this.broker.placeOrder(this.host.getInstrumentByTimeFrame(this.host.LTF), order.orderType,
                 orderSizeUSD,
@@ -436,6 +629,26 @@ class TradeManager {
             this._bracketSeq++;
         }
         this._armedAmounts.delete(uid);
+        this._openRisk.delete(uid);
+        this.recordTradeResult(uid);
+    }
+
+    /**
+     * Risk limits (T24): a bracket whose legs were armed is finished; its result (the equity change since its
+     * legs were armed, fees included) feeds the loss streak. Unknown equity records nothing.
+     * @param uid
+     */
+    recordTradeResult(uid) {
+        if (!this._tradeEquity.has(uid)) {
+            return;
+        }
+        let start = this._tradeEquity.get(uid);
+        this._tradeEquity.delete(uid);
+        let risk = this.host.riskLimits;
+        this.observeRiskEquity();
+        if (Number.isFinite(risk.equity) && Number.isFinite(start)) {
+            risk.recordTradeResult(risk.equity - start);
+        }
     }
 
     /**
@@ -622,6 +835,11 @@ class TradeManager {
         if (!this._filledAt.has(uid)) {
             this._filledAt.set(uid, this.host.clock.now());
         }
+        if (!this._tradeEquity.has(uid) && this.host.riskLimits) {
+            // Equity before this trade's result: the start of its loss-streak entry
+            this.observeRiskEquity();
+            this._tradeEquity.set(uid, this.host.riskLimits.equity);
+        }
         this._bracketSeq++;
         if (this.activeBracket && this.activeBracket.uid === uid) {
             this.activeBracket.state = 'armed';
@@ -675,6 +893,9 @@ class TradeManager {
             this.log(`Bracket UID: ${uid} | Close position threw`, error);
             closed = false;
         }
+        if (this.host.riskLimits) {
+            this.host.riskLimits.recordCloseResult(closed !== false, `market close of bracket ${uid}`, 'close');
+        }
         await this.refreshPosition();
         let size = this.readPositionSize();
         if (cancelled && closed !== false && size === 0) {
@@ -701,6 +922,12 @@ class TradeManager {
      * @returns {Promise<void>}
      */
     async retryUnprotected(ab) {
+        if (this.host.riskLimits && !this.host.riskLimits.closeRetryAllowed()) {
+            // Risk limits (T24): after a failed close or cancel the next try waits (backoff), so a failing exchange
+            // is not retried on every poll. The instrument stays held.
+            this.log(`UID ${ab.uid} | ${ab.state}: retry waits (backoff after failed closes or cancels)`);
+            return;
+        }
         let size = this.readPositionSize();
         if (size === null) {
             await this.refreshPosition();
@@ -1016,6 +1243,14 @@ class TradeManager {
             await this.refreshPosition();
         }
 
+        // Risk limits (T24): a pause or halt empties the queue and cancels resting entries before anything else
+        await this.refreshRiskEquity();
+        this.observeRiskEquity();
+        await this.enforceRiskLimits()
+            .catch((error) => {
+                this.log(`Error Enforcing Risk Limits While Handling Open Orders`, error);
+            });
+
         await this.reconcileActiveBracket(this.orders, bracketSeq)
             .catch((error) => {
                 this.log(`Error Reconciling Active Bracket While Handling Open Orders`, error);
@@ -1083,6 +1318,10 @@ class TradeManager {
             }
             let direction = stopPrice < entryPrice ? 'buy' : 'sell';
             if (exits.isMissedEntry(direction, entryPrice, targetPrice, currentPrice, this.params)) {
+                if (this.host.riskLimits && !this.host.riskLimits.closeRetryAllowed()) {
+                    // Risk limits (T24): a failed cancel is retried after a backoff, not on every poll
+                    continue;
+                }
                 this.log(`Bracket UID: ${uid} | Price ${currentPrice} is past ${this.params.missedEntryFraction}` +
                     ` of the way to the target without filling the entry. Cancelling the entry.`);
                 await this.closeBracket(false, false, uid + '|entry');
@@ -1193,6 +1432,9 @@ class TradeManager {
                 allClosed = false;
                 this.log(`Error Closing Bracket Order. | Error: ${e.message}`)
             });
+        if (promises.length > 0 && this.host.riskLimits) {
+            this.host.riskLimits.recordCloseResult(allClosed, `cancel ${bracketOrdersClosing.join(', ')}`, 'cancel');
+        }
         return allClosed;
     }
 

@@ -5,7 +5,7 @@
 /*
  * The slow-trend gate in the backtest command (variant V02, docs/variant-slow-trend.md). Off by default: a config
  * without the key, or with "off", gives master's normalised config, config hash and parameter hash, byte for byte.
- * The pins below were computed on master at db4bb88, before the gate existed.
+ * The pins below were computed on master at 3180696, without the gate (re-measured after each merge of master).
  */
 
 const fs = require('fs');
@@ -15,9 +15,9 @@ const path = require('path');
 const {normaliseConfig, runFromConfig, engineParams} = require('../scripts/backtest/run');
 const {hashJson} = require('../src/backtest/runner');
 
-// Master at db4bb88: hashJson(normaliseConfig(BASE)) and the started record's param_hash for BASE
-const PINNED_CONFIG_HASH = 'b9f43f34adba4ef6c8974e35bd97a57763ed9efbd5629738bda3bed5626757e2';
-const PINNED_PARAM_HASH = '23bc83cf79d89d76998111c995c7be953685b6fc98354e77e812be66038da3ac';
+// Master at 3180696: hashJson(normaliseConfig(BASE)) and the started record's param_hash for BASE
+const PINNED_CONFIG_HASH = '2a6c367bda945122f9a0c36ce861560ba3c3f354e27e0792efffc56e06f23c04';
+const PINNED_PARAM_HASH = '383fcc92c8b9249c431c5d34061684007be0275a532dfa6bb05cf633c5cb2558';
 
 const BASE = Object.freeze({
     family: 'zone-baseline',

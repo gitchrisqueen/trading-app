@@ -15,11 +15,14 @@ const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
 const exits = require('./engine/exits');
 const slowTrend = require('./engine/slowtrend');
-const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules} = require('./engine/params');
+const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
+    require('./engine/params');
 const market = require('./engine/market');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
 const {BarSeries} = require('./engine/barseries');
+const riskLimits = require('./engine/risklimits');
+const {assertRiskParams} = riskLimits;
 
 /** The default clock: the wall clock. A backtest passes its own `{now()}` to replay history. */
 const WALL_CLOCK = Object.freeze({now: () => Date.now()});
@@ -42,8 +45,8 @@ class TradingLogic {
      *        default 60000) while one event handler is still running
      * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js)
      * @param {boolean} [options.backtest] - true when this engine replays history. Only a backtest may run with
-     *        `contextRules`, `zoneDetection`, `freshnessRules`, `sizingMode` or `marketSetup` set to 'legacy'; the
-     *        constructor and `init` refuse them otherwise.
+     *        `contextRules`, `zoneDetection`, `freshnessRules`, `scoringRules`, `sizingMode` or `marketSetup` set
+     *        to 'legacy'; the constructor and `init` refuse them otherwise.
      * @param {Object} [options.instrumentSpec] - the instrument facts for sizing (tick size, contract size,
      *        inverse or linear, minimum size, taker fee), see sizing.normalizeSizingSpec. Defaults to the
      *        connector's optional `getInstrumentSpec(instrument)`. With neither, no trade is sized.
@@ -57,6 +60,7 @@ class TradingLogic {
         assertZoneDetection(this.params, this.isBacktest);
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
+        assertScoringRules(this.params, this.isBacktest);
         sizing.validateSizingConfig(this.params, this.runMode);
         // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
         this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
@@ -86,6 +90,27 @@ class TradingLogic {
         this.onDecision = (options && options.onDecision) || null;
         // Uids of brackets an entry filter blocked, so each is reported once (reportBlocked)
         this._blockedReported = new Set();
+
+        // Risk limits (T24, src/engine/risklimits.js): checked before every entry the TradeManager places.
+        // The state (halt, high-water mark, the day's start equity) lives in options.riskStore, else a file at
+        // options.riskStateFile (outside the repository), else in memory (backtests and tests).
+        assertRiskParams(this.params);
+        let persisted = !!(options && (options.riskStore || options.riskStateFile));
+        if (!this.isBacktest && !persisted && dataConnector && typeof dataConnector.getLiveGate === 'function' &&
+            dataConnector.getLiveGate().testnet !== true) {
+            // An exchange connector that is not on the test network: limits kept in memory would reset on a restart
+            throw new Error('TradingLogic: a connector that is not on the test network needs riskStateFile' +
+                ' (or riskStore), so a restart cannot reset a halt or a limit');
+        }
+        let riskStore = (options && options.riskStore) ||
+            (options && options.riskStateFile ? riskLimits.fileStore(options.riskStateFile, {lock: true}) :
+                riskLimits.memoryStore());
+        this.riskLimits = new riskLimits.RiskLimits({
+            clock: clock, params: this.params, store: riskStore, onAlert: (options && options.onAlert) || null,
+            killSwitch: (options && options.killSwitch) || riskLimits.killSwitchCheck({
+                env: (options && options.env) || process.env, file: (options && options.killSwitchFile) || null
+            })
+        });
 
         // Serial event queue: every external event (bar, order update, start-up step) runs one at a time,
         // in arrival order. See enqueueEvent().
@@ -292,6 +317,7 @@ class TradingLogic {
         assertContextRules(this.params, this.isBacktest);
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
+        assertScoringRules(this.params, this.isBacktest);
         // Likewise the pre-T25 market setup, a preset whose bars cannot be supplied, and the timeframes in use
         market.assertTimeframesSupplied({HTF: this.HTF, ITF: this.ITF, LTF: this.LTF}, this.isBacktest);
         market.assertMarketSetup(this.params, this.isBacktest);
@@ -300,6 +326,8 @@ class TradingLogic {
         this.assertZoneDetectionAllowed();
         // Parameters can change after construction: check the sizing configuration again before anything runs
         sizing.validateSizingConfig(this.params, this.runMode);
+        // ... and the risk limits (T24): a limit out of range refuses the start
+        assertRiskParams(this.params);
         await this._DataConnector.init();
 
         // The instrument must be one the connector lists
@@ -492,12 +520,23 @@ class TradingLogic {
             if (typeof stallTimer.unref === 'function') {
                 stallTimer.unref();
             }
+            // Risk limits (T24): a handler still running after maxHandlerStuckMs (real time) halts the engine
+            let stuckTimer = setTimeout(() => {
+                this.riskLimits.recordHandlerStuck(event.type, this.params.maxHandlerStuckMs);
+            }, this.params.maxHandlerStuckMs);
+            if (typeof stuckTimer.unref === 'function') {
+                stuckTimer.unref();
+            }
             try {
+                // Risk limits (T24): the kill switch and the equity limits are checked at every event
+                this.riskTick();
                 await this._eventContext.run(true, () => event.handler());
             } catch (error) {
                 ok = false;
                 this.logError(`Event ${event.type} failed`, error);
+                this.riskLimits.recordHandlerError(event.type);
             } finally {
+                clearTimeout(stuckTimer);
                 clearInterval(stallTimer);
                 this._eventRunningType = null;
                 event.resolve(ok);
@@ -864,6 +903,7 @@ class TradingLogic {
         let bars = this.getBarsMapped(timeframe, scanStart === undefined ? 0 : scanStart);
         let updated = zones.updateZoneMap(previous, bars, scanStart, this.params, removedKeys);
         this.baseMap.set(timeframe, updated.zones);
+        this.measureNewZones(timeframe, updated.zones, previous);
         for (const removed of updated.invalidated) {
             removedKeys.add(removed.key);
             this.recordInvalidatedZone(timeframe, removed);
@@ -878,6 +918,28 @@ class TradingLogic {
                 removedKeys.delete(key);
             }
         }
+    }
+
+    /**
+     * Measure the zones of the timeframe that have no measure yet (T21): the leg-out range, the ATR at the last base
+     * bar and the base candles are stored on each zone when it is detected, so scoring it later reads no old bars.
+     * Nothing is measured under `scoringRules: 'legacy'`.
+     * @param timeframe
+     * @param {Map<number, Array<Object>>} zoneMap - the zones after this update
+     * @param {Map<number, Array<Object>>|undefined} previous - the zones before it
+     */
+    measureNewZones(timeframe, zoneMap, previous) {
+        oddsEnhancers.measureZones(zoneMap, previous, this.getBarSource(timeframe), this.params);
+    }
+
+    /**
+     * Where the odds enhancers read bars for a timeframe: those at or after a time up to now, and the last few at or
+     * before a time (`oddsEnhancers.measureZone`).
+     * @param timeframe
+     * @returns {{from: function(number): Array<Object>, tail: function(number, number): Array<Object>}}
+     */
+    getBarSource(timeframe) {
+        return StrategyEngine.barSource(this.barMap.get(timeframe), this.clock.now());
     }
 
     /**
@@ -944,7 +1006,9 @@ class TradingLogic {
                 this.params.excitingBodyFraction);
         }
 
+        let previousBases = this.baseMap.get(timeframe);
         this.baseMap.set(timeframe, merged);
+        this.measureNewZones(timeframe, merged, previousBases);
         //this.log(`Bases Found: ${merged.length}`);
 
     }
@@ -1255,16 +1319,21 @@ class TradingLogic {
             let opposingZone = this.getOpposingZone(timeframe, zone);
             if (opposingZone) {
                 let currentPrice = this.getCurrentPrice((timeframe));
-                // TODO: Should this be on the opposing zone or the target entry zone
-                let calculatedOddEnhancers = this.getOddEnhancers(opposingZone, timeframe);
+                // Spec scoring (T21) scores the entry zone, the one being entered. The legacy scoring scored the
+                // opposing (target) zone.
+                let scoredZone = this.params.scoringRules === 'legacy' ? opposingZone : zone;
+                // What the spec entry and stop need from the market (T23), read once for the score and the plan
+                let market = this.params.exitRules === 'spec' ? this.getExitMarket(zone, timeframe) : null;
+                let calculatedOddEnhancers = this.getOddEnhancers(scoredZone, timeframe, market);
                 // Buy when the stop is below the target, else sell
                 tradeOrder = tradePlan.buildTradeOrder(entryAndStop, opposingZone, currentPrice,
                     calculatedOddEnhancers, this.getBracketOrderBlank(), this.bracketOrder.BUY.status.pending,
                     (reason) => this.logError(reason));
                 if (tradeOrder && this.params.exitRules === 'spec') {
                     // Entry mode, stop buffer and exit plan (T23, src/engine/exits.js)
-                    let applied = exits.applySpecPlan(tradeOrder.bracketOrder, this.params,
-                        this.getExitMarket(zone, timeframe));
+                    // The entry mode of this setup: the global one, or the score's under `scoreMode: 'seiden'` (T21)
+                    let applied = exits.applySpecPlan(tradeOrder.bracketOrder, oddsEnhancers.entryParams(this.params,
+                        oddsEnhancers.getTotalScore(tradeOrder.bracketOrder.oddsEnhancer)), market);
                     tradeOrder = applied ? tradeOrder : false;
                 }
             }
@@ -1376,16 +1445,25 @@ class TradingLogic {
             let rr = this.getBORRratio(bracketOrder);
             let rrCheck = this.params.exitRules === 'spec' ? exits.rewardRiskCheck(bracketOrder, this.params) :
                 {rr: rr, required: this.minRewardRiskRatio, pass: rr >= this.minRewardRiskRatio};
-            // Determine if the order has acceptable oddEnhancerScore
+            // Determine if the order has acceptable oddEnhancerScore, and how it is to be entered (T21)
             let oeScoreTotal = this.getBracketOrderOddsEnhancerScore(bracketOrder);
+            let decision = oddsEnhancers.decide(oeScoreTotal, this.params);
 
             if (rrCheck.pass) {
 
-                if (oeScoreTotal >= this.minOddsEnhancerScore) {
+                if (decision.accepted && decision.entryMode === 'confirmation' &&
+                    this.params.exitRules !== 'spec') {
+                    // `scoreMode: 'seiden'` asks for a confirmation entry at this score. The confirmation order is
+                    // part of the spec exit rules (T23): under the legacy exit rules there is none, and a limit
+                    // order would be the wrong entry
+                    this.log(`Didnt place order. R:R (${Number(rr).toFixed(2)})| oeScore: ${oeScoreTotal}` +
+                        ` | OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | Confirmation needs exitRules spec`);
+                } else if (decision.accepted) {
 
                     let facts = {
                         zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
-                        curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal};
+                        curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal,
+                        entryMode: decision.entryMode};
                     let filter = this.entryFilter(bracketOrder);
                     if (filter !== null && filter.blocked !== null) {
                         this.reportBlocked(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli,
@@ -1473,17 +1551,48 @@ class TradingLogic {
         }
     }
 
-    getOddEnhancers(zoneLTF, timeframe) {
+    /**
+     * The four odds-enhancer scores of a trade entering `zone`. Under `scoringRules: 'spec'` (T21) strength and time
+     * come from the measures stored on the zone when it was detected (a zone with none, such as plain bars passed
+     * by a test, is measured now), and the profit zone is the reward of this trade, from the zone's own entry to the
+     * nearest fresh opposing zone on the timeframe, in units of the risk, both measured from the planned entry
+     * (the limit entry, and under `exitRules: 'spec'` the stop with its buffer, T23). Under `'legacy'` the zone given
+     * is scored as before T21 (the caller passes the opposing zone) and the profit zone is the HTF number.
+     * @param zoneLTF - the entry zone (spec) or the zone to score (legacy)
+     * @param timeframe
+     * @param {{tick: number, atr: number}|null} [market] - `getExitMarket(zone, timeframe)`, read by the caller that
+     *        also needs it; read here when omitted under `exitRules: 'spec'`
+     * @returns {{freshness: number, strength: number, time: number, profitZone: number}}
+     */
+    getOddEnhancers(zoneLTF, timeframe, market) {
         // Inputs are read in the same order as before T17: touches, legs out, then the HTF reward and risk
         let fresh = this.assessFreshness(zoneLTF, timeframe);
-        let legs = this.getLegsOut(zoneLTF, timeframe);
-        return oddsEnhancers.getOddEnhancers({
+        if (this.params.scoringRules === 'legacy') {
+            return oddsEnhancers.legacyGetOddEnhancers({
+                touchCount: fresh.count,
+                freshnessScore: fresh.score,
+                legs: this.getLegsOut(zoneLTF, timeframe),
+                zoneLength: zoneLTF.length,
+                htfReward: this.getHTFReward(),
+                htfRisk: this.getHTFRisk()
+            }, this.params);
+        }
+        let price = this.getCurrentPrice(timeframe);
+        let entryAndStop = tradePlan.getEntryAndStop(zoneLTF, price);
+        let zoneMaps = this.zoneMap.get(timeframe);
+        let buy = zones.isDemand(zoneLTF, price);
+        let freshOpposing = zoneMaps ? (buy ? zoneMaps.freshsupply : zoneMaps.freshdemand).values() : [];
+        if (market === undefined && this.params.exitRules === 'spec') {
+            market = this.getExitMarket(zoneLTF, timeframe);
+        }
+        let planned = oddsEnhancers.plannedEntryAndStop(entryAndStop, buy, this.params, market);
+        return oddsEnhancers.scoreEntryZone({
+            measures: oddsEnhancers.measureZone(zoneLTF, this.getBarSource(timeframe), this.params),
             touchCount: fresh.count,
             freshnessScore: fresh.score,
-            legs: legs,
-            zoneLength: zoneLTF.length,
-            htfReward: this.getHTFReward(),
-            htfRisk: this.getHTFRisk()
+            reward: oddsEnhancers.nearestOpposingReward(planned.entry, buy, freshOpposing,
+                (other) => zones.getZoneProperties(other, price).proximal),
+            risk: Math.abs(planned.entry - planned.stop)
         }, this.params);
     }
 
@@ -1728,6 +1837,63 @@ class TradingLogic {
         return this.isBacktest ? 'backtest' : 'live';
     }
 
+    /**
+     * Risk limits (T24): check the kill switch and feed the current equity to the limits. Run before every event.
+     * Never throws.
+     */
+    riskTick() {
+        try {
+            this.riskLimits.checkKillSwitch();
+            this.tradeManager.observeRiskEquity();
+        } catch (e) {
+            this.logError('Risk limits check failed', e);
+        }
+    }
+
+    /**
+     * Equity the risk limits measure (T24): the connector's account total in the order instrument's settlement
+     * currency, realised plus unrealised P&L (unlike the sizing balance, which leaves the unrealised part out).
+     * With no instrument spec it reads the BTC total (spec sizing places nothing without a spec, so this only
+     * matters to tests that pin the size). NaN when it is unknown: not logged in, or no total for the currency.
+     * @returns {number}
+     */
+    getRiskEquity() {
+        if (!this._DataConnector.isLoggedIn()) {
+            return NaN;
+        }
+        if (typeof this._DataConnector.getEquitySnapshot === 'function') {
+            // A connector that says what its equity is and when it last heard it (the exchange connector): an
+            // equity older than maxEquityAgeMs is unknown, so every entry is refused until a fresh one arrives
+            let snap = this._DataConnector.getEquitySnapshot();
+            let age = snap && Number.isFinite(snap.time) ? this.clock.now() - snap.time : Infinity;
+            if (!snap || !(age <= this.params.maxEquityAgeMs) || age < -this.params.maxEquityAgeMs) {
+                return NaN;
+            }
+            let snapSpec = null;
+            try {
+                snapSpec = this.getSizingSpec();
+            } catch (e) {
+                return NaN;
+            }
+            if (snapSpec && snapSpec.settlementCurrency !== snap.currency) {
+                // The equity is in another currency than the instrument settles in
+                return NaN;
+            }
+            return Number.isFinite(snap.equity) ? snap.equity : NaN;
+        }
+        let spec = null;
+        try {
+            spec = this.getSizingSpec();
+        } catch (e) {
+            return NaN;
+        }
+        if (!spec || spec.settlementCurrency === 'BTC') {
+            return this._DataConnector.getAccountTotalBTC();
+        }
+        return typeof this._DataConnector.getAccountTotal === 'function' ?
+            this._DataConnector.getAccountTotal(spec.settlementCurrency) : NaN;
+    }
+
     getRiskShare() {
         return this.params.sizingMode === 'legacy' ? this.params.maxAccountRiskPercent :
             Math.min(this.params.riskPct, sizing.MAX_RISK_PCT);
@@ -1809,6 +1975,44 @@ class TradingLogic {
 
     tickSize() {
         return this.tradeManager.tickSize();
+    }
+
+    // Risk limits (T24): the TradeManager's choke point and enforcement, delegated like the methods above
+
+    observeRiskEquity() {
+        return this.tradeManager.observeRiskEquity();
+    }
+
+    refreshRiskEquity() {
+        return this.tradeManager.refreshRiskEquity();
+    }
+
+    openPositionCount() {
+        return this.tradeManager.openPositionCount();
+    }
+
+    openRiskFraction() {
+        return this.tradeManager.openRiskFraction();
+    }
+
+    defaultRiskShare() {
+        return this.tradeManager.defaultRiskShare();
+    }
+
+    entryRiskRefusal(newRisk) {
+        return this.tradeManager.entryRiskRefusal(newRisk);
+    }
+
+    logRiskRefusal(uid, reason) {
+        return this.tradeManager.logRiskRefusal(uid, reason);
+    }
+
+    enforceRiskLimits() {
+        return this.tradeManager.enforceRiskLimits();
+    }
+
+    recordTradeResult(uid) {
+        return this.tradeManager.recordTradeResult(uid);
     }
 
     getBORisk(bo) {
@@ -1963,7 +2167,10 @@ class TradingLogic {
         this.log(`Sizing | Size: ${r.size} | Risk: ${r.riskAmount} | Loss at stop: ${r.lossAtStop}` +
             ` | Notional USD: ${r.notionalUsd} | Leverage: ${r.leverage} | Capped: ${r.capped}` +
             (r.reason ? ` | Skipped: ${r.reason}` : ''));
-        return {size: r.size, reason: r.reason};
+        // The loss at the stop as a share of equity, for the open-risk limit (T24). lossAtStop is in the same money
+        // as equity (coin, inverse form) or equityUsd (tick form).
+        const base = spec.inverse ? equity : equityUsd;
+        return {size: r.size, reason: r.reason, riskFraction: r.size > 0 && base > 0 ? r.lossAtStop / base : NaN};
     }
 
     async handleOrderUpdates(orders) {
