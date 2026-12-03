@@ -261,6 +261,23 @@ function visitsOf(zone, bars, p = DEFAULT_PARAMS, trackers) {
 }
 
 /**
+ * The oldest bar time the spec freshness of a zone reads on its next call (issue #134): its visit counter's last bar,
+ * which `advanceTracker` examines again, or the start of counting when the zone has no counter yet (or one built for
+ * other lines, which `visitsOf` replaces). Bars before it are never read again.
+ * @param {Array<Object>} zone
+ * @param {Object} [p] - parameters
+ * @param {Map<number, Object>} [trackers]
+ * @returns {number}
+ */
+function oldestTimeNeeded(zone, p = DEFAULT_PARAMS, trackers) {
+    let tracker = trackers ? trackers.get(zone[0].time) : undefined;
+    if (tracker && tracker.signature === trackerSignature(zone, p)) {
+        return tracker.lastTime;
+    }
+    return countingStart(zone).after;
+}
+
+/**
  * Freshness score from the visit count (image29): no return is Best, the first retracement Good, the second or
  * later Poor.
  * @param {number} visits
@@ -317,5 +334,5 @@ module.exports = {
     // The names the legacy functions had before T20, which the bar series and its tests still use
     getZoneTouchCount: legacyGetZoneTouchCount, createTouchCounter: legacyCreateTouchCounter, isFresh: legacyIsFresh,
     zoneBounds, countingStart, overlapsZone, createTracker, advanceTracker, countVisits, visitsOf, scoreVisits,
-    isFreshVisits, assess
+    isFreshVisits, assess, oldestTimeNeeded
 };
