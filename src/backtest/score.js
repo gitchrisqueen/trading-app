@@ -597,6 +597,15 @@ function loadTrades(raw, options) {
         'open at the end of the run could not be marked, so the trade list may be incomplete')};
 }
 
+/**
+ * The trade log of a run folder, built exactly as the score builds it, without writing anything. Read-only helper
+ * for the score card writer (docs/eval-leaderboard.md). Returns {trades, check} (check is `bars_loaded`).
+ * @throws {ScoreError} when the run folder cannot be read
+ */
+function runTrades(runDir, options = {}) {
+    return loadTrades(readRaw(runDir), options);
+}
+
 /** Every check on one run folder, and its trade log. `prefix` names the checks of the second run. */
 function inspectRun(runDir, periods, options, prefix) {
     const raw = readRaw(runDir);
@@ -769,4 +778,4 @@ function failureResult(message) {
 }
 
 module.exports = {scoreRun, scoreRunFolder, writeScore, failureResult, splitOutOfSample, measure, resolveConfig,
-    parsePeriod, costsDoubledCheck, ScoreError, DEFAULT_CONFIG, SCORE_VERSION};
+    parsePeriod, costsDoubledCheck, runTrades, ScoreError, DEFAULT_CONFIG, SCORE_VERSION};
