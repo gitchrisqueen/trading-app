@@ -24,6 +24,7 @@ const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 const tsmom = require('../../src/strategies/tsmom');
 const {loadFundingSeries} = require('../../src/backtest/fundinghistory');
+const {writeJsonArray} = require('../../src/backtest/jsonarray');
 
 const MINUTE_MS = 60000;
 // `zones` is the trading engine (TradingLogic); `tsmom` the time-series momentum benchmark (docs/benchmark-tsmom.md)
@@ -288,7 +289,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     }));
     const finished = process.hrtime.bigint();
 
-    fs.writeFileSync(path.join(dir, 'ledger.json'), JSON.stringify(result.ledger) + '\n');
+    // The same bytes as JSON.stringify(ledger) + '\n', written in pieces: a multi-year ledger is too long for one string
+    writeJsonArray(path.join(dir, 'ledger.json'), result.ledger);
     fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
     fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
 

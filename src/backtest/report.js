@@ -20,6 +20,7 @@ const HistoricalDataConnector = require('./historicalconnector');
 const {buildTradeLog, toCsv} = require('./tradelog');
 const {computeMetrics} = require('./metrics');
 const {computeRiskMetrics} = require('./riskmetrics');
+const {hashJsonArray, readJsonArray} = require('./jsonarray');
 
 const MINUTE_MS = 60000;
 // SimBroker's taker rate for a legacy BTC-PERPETUAL config (src/backtest/simbroker.js DEFAULT_TAKER_FEE)
@@ -270,8 +271,14 @@ function generateReport(runDir, options = {}) {
     if (!manifest.config || !manifest.summary) {
         throw new Error(`${runDir} is not a finished run: the manifest has no config or summary`);
     }
-    const ledger = readJson(path.join(runDir, 'ledger.json'), 'the ledger');
-    const ledgerHash = crypto.createHash('sha256').update(JSON.stringify(ledger)).digest('hex');
+    // Read and hashed element by element: a multi-year ledger is too long for one string (src/backtest/jsonarray.js)
+    let ledger;
+    try {
+        ledger = readJsonArray(path.join(runDir, 'ledger.json'));
+    } catch (error) {
+        throw new Error(`Cannot read the ledger (ledger.json): ${error.message}`);
+    }
+    const ledgerHash = hashJsonArray(ledger);
     if (ledgerHash !== manifest.ledger_sha256) {
         throw new Error(`The ledger does not match the manifest: sha256 ${ledgerHash}, manifest ` +
             `${manifest.ledger_sha256}. No report is made from an edited ledger.`);

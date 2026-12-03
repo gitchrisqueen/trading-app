@@ -18,6 +18,7 @@
 
 const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
+const {hashJsonArray} = require('./jsonarray');
 const market = require('../engine/market');
 
 const MINUTE_MS = 60000;
@@ -67,6 +68,10 @@ function warmupStart(replayFrom, timeframes, venue = HistoricalDataConnector.VEN
 
 /** sha256 of a value's JSON text. */
 function hashJson(value) {
+    // An array is hashed element by element (the same bytes): a multi-year ledger is too long for one string
+    if (Array.isArray(value)) {
+        return hashJsonArray(value);
+    }
     return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
