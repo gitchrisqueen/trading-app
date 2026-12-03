@@ -64,6 +64,7 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const MAX_PURPOSE = 500;
 const MAX_DIRTY_PATHS = 50;
 const WEEK_MS = 7 * 24 * 3600 * 1000;
+const EQUITY_BASIS = 'equity_return';
 const LOCK_STALE_MS = 30000;
 
 class TrialError extends Error {
@@ -272,6 +273,11 @@ function amendEntryHash(rec) {
 }
 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+/** The shape of `metrics.weekly_return` in a finished record (summariseEquityReturns). */
+const isWeeklyReturn = (v) => isObject(v) && v.basis === EQUITY_BASIS && typeof v.currency === 'string' &&
+    /^[A-Z]{2,10}$/.test(v.currency) && /^\d{4}-\d{2}-\d{2}$/.test(v.week_start) && Array.isArray(v.values) &&
+    v.values.length > 0 && v.values.every(x => Number.isFinite(x) && x >= -1) && Number.isInteger(v.daily_returns) &&
+    v.daily_returns >= 0;
 const isText = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
 const isMatch = (re) => (v) => typeof v === 'string' && re.test(v);
 const orNull = (ok) => (v) => v === null || ok(v);
@@ -371,6 +377,9 @@ const checkFinished = validating((rec) => {
     need(isHex64(rec.ledger_sha256), 'ledger_sha256 is malformed');
     need(isSeconds(rec.wall_seconds), 'wall_seconds is malformed');
     need(orNull(isObject)(rec.metrics), 'metrics is malformed');
+    // Optional (issue #163): older finished records do not have it, so the record version stays 1
+    need(!rec.metrics || !has(rec.metrics, 'weekly_return') || orNull(isWeeklyReturn)(rec.metrics.weekly_return),
+        'metrics.weekly_return is malformed');
 });
 
 const checkFailed = validating((rec) => {
@@ -687,10 +696,13 @@ const TABLE_COLUMNS = ['trial_id', 'writer', 'family', 'purpose', 'status', 'ame
  * The per-trial summary table for the later statistics task (deflated Sharpe ratio, probability of backtest
  * overfitting): one row per trial, abandoned and failed trials included, with `n_trades`, `mean_r`, `sd_r`,
  * `skew`, `kurtosis` (not excess), `sharpe_per_trade`, `r_sha256` and the weekly R series (`weekly_r`) when the
- * run's report was produced, and null otherwise. An amended trial (a run made outside the ledger) has `status`
- * `amended` and `amended` true, no metrics (so it is left out of the dispersion, as a failed trial is), who added it
- * (`added_by`), where the facts came from (`amend_source`) and the fields it marks unknown (`amend_unknown`). Its
- * `purpose` is the reason and its `started_at` the time the record was written, not the time of the run.
+ * run's report was produced, and null otherwise. `weekly_return` is the weekly return on equity in the settlement
+ * currency (null for a record written before it existed, issue #163, or when the bars could not be read), and
+ * `strategy` the config's strategy (`zones` when the config has none). Neither is a CSV column. An amended trial (a
+ * run made outside the ledger) has `status` `amended` and `amended` true, no metrics (so it is left out of the
+ * dispersion, as a failed trial is), who added it (`added_by`), where the facts came from (`amend_source`) and the
+ * fields it marks unknown (`amend_unknown`). Its `purpose` is the reason and its `started_at` the time the record
+ * was written, not the time of the run.
  */
 function summaryTable(trials) {
     return trials.map((t) => {
@@ -703,7 +715,8 @@ function summaryTable(trials) {
                 param_hash: s.param_hash, instrument: null, timeframe_preset: null, from: null, to: null,
                 run_id: s.run_id, ledger_sha256: s.ledger_sha256, n_trades: null, mean_r: null, sd_r: null,
                 skew: null, kurtosis: null, sharpe_per_trade: null, r_sha256: null, weekly_r: null,
-                metrics_error: null, error: null, added_by: s.added_by, amend_source: s.source,
+                weekly_return: null, strategy: null, metrics_error: null, error: null, added_by: s.added_by,
+                amend_source: s.source,
                 amend_unknown: Object.keys(s.unknown).sort().join(' ') || null,
             };
         }
@@ -720,7 +733,8 @@ function summaryTable(trials) {
             to: s.to, run_id: s.run_id, ledger_sha256: e && e.stage === 'finished' ? e.ledger_sha256 : null,
             n_trades: pick('n_trades'), mean_r: pick('mean_r'), sd_r: pick('sd_r'), skew: pick('skew'),
             kurtosis: pick('kurtosis'), sharpe_per_trade: pick('sharpe_per_trade'), r_sha256: pick('r_sha256'),
-            weekly_r: pick('weekly_r'),
+            weekly_r: pick('weekly_r'), weekly_return: pick('weekly_return'),
+            strategy: s.config && typeof s.config.strategy === 'string' ? s.config.strategy : 'zones',
             metrics_error: e && e.stage === 'finished' && e.metrics_error ? e.metrics_error : null,
             error: e && e.stage === 'failed' ? `${e.error.name || 'Error'}: ${e.error.message}` : null,
         };
@@ -764,22 +778,53 @@ function summariseReturns(trades, window) {
         skew = m3 / Math.pow(m2, 1.5);
         kurtosis = m4 / (m2 * m2);
     }
-    const day = 24 * 3600 * 1000;
-    const dow = (new Date(window.from_ms).getUTCDay() + 6) % 7;                 // Monday = 0
-    const weekStart = Math.floor(window.from_ms / day) * day - dow * day;
-    const weeks = Math.max(1, Math.ceil((window.to_ms - weekStart) / WEEK_MS));
-    const values = new Array(weeks).fill(0);
-    for (const t of used) {
-        const w = Math.min(weeks - 1, Math.max(0, Math.floor((t.exit_ms - weekStart) / WEEK_MS)));
-        values[w] += t.r_multiple;
-    }
+    const grid = weekGrid(window);
+    const values = new Array(grid.weeks).fill(0);
+    for (const t of used) values[grid.index(t.exit_ms)] += t.r_multiple;
     return {
         n_trades: n, mean_r: mean, sd_r: sd, skew, kurtosis,
         sharpe_per_trade: sd > 0 ? mean / sd : null,
         r_sha256: sha256(JSON.stringify(rs)),
-        weekly_r: {week_start: new Date(weekStart).toISOString().slice(0, 10),
-            values: values.map(v => Math.round(v * 1e6) / 1e6)},
+        weekly_r: {week_start: grid.week_start, values: values.map(v => Math.round(v * 1e6) / 1e6)},
     };
+}
+
+/**
+ * The calendar weeks of a run window, as `weekly_r` uses them: weeks start Monday 00:00 UTC, the first on or before
+ * `from_ms`, and run to the week that holds `to_ms`. `index(t)` is the week a time falls in, clamped to the first
+ * and the last week (an event exactly at `to_ms` on a Monday 00:00 is in the last week).
+ */
+function weekGrid(window) {
+    const day = 24 * 3600 * 1000;
+    const dow = (new Date(window.from_ms).getUTCDay() + 6) % 7;                 // Monday = 0
+    const weekStart = Math.floor(window.from_ms / day) * day - dow * day;
+    const weeks = Math.max(1, Math.ceil((window.to_ms - weekStart) / WEEK_MS));
+    return {weeks, week_start: new Date(weekStart).toISOString().slice(0, 10),
+        index: (t) => Math.min(weeks - 1, Math.max(0, Math.floor((t - weekStart) / WEEK_MS)))};
+}
+
+/**
+ * The weekly return on equity (docs/eval-trials.md, "The weekly return series"): the daily returns of the run's
+ * equity (riskmetrics.dailyReturns, the series every risk-based metric uses) compounded into the weeks of `weekly_r`
+ * (weekGrid). A daily return belongs to the week that holds the daily point that ends it, as a trade belongs to the
+ * week of its exit. A week's return is the product of its daily gross returns minus 1, (1 + r1)(1 + r2)... - 1; a
+ * week with no daily return in it is 0, and a partial first or last week holds only the days inside the window, not
+ * scaled up. Rounded to 12 decimals. Pure.
+ * @param {Array<{time: number, r: number}>} daily  oldest first; each r a finite number at or above -1
+ * @param {{from_ms: number, to_ms: number}} window  the run's window, as for summariseReturns
+ * @param {string} currency  the unit of the equity (`BTC` for BTC-PERPETUAL, the settlement currency)
+ * @returns {{basis: string, currency: string, week_start: string, values: number[], daily_returns: number}}
+ */
+function summariseEquityReturns(daily, window, currency) {
+    if (!Array.isArray(daily) || daily.some(d => !isObject(d) || !Number.isFinite(d.time) || !Number.isFinite(d.r) ||
+        d.r < -1)) {
+        throw new TrialError('daily returns must be {time, r} with a finite time and r at or above -1', 'BAD_SERIES');
+    }
+    const grid = weekGrid(window);
+    const gross = new Array(grid.weeks).fill(1);
+    for (const d of daily) gross[grid.index(d.time)] *= 1 + d.r;
+    return {basis: EQUITY_BASIS, currency: currency, week_start: grid.week_start,
+        values: gross.map(g => Math.round((g - 1) * 1e12) / 1e12 + 0), daily_returns: daily.length};
 }
 
 // ------------------------------------------------------------------ writing
@@ -1022,6 +1067,6 @@ module.exports = {
     internals: {withLock, resolveWriter, toIso, isObject, isText, sha256, validateAmend, amendIdFor,
         AMEND_UNKNOWABLE, AMEND_INPUT_KEYS, MAX_UNKNOWN_WHY},
     loadLedgers, checkChainText, checkAgainst, buildTrials, countTrials, parameterSets, summaryTable, tableToCsv,
-    summariseReturns, auditRuns, readGitState, readRefFiles, branchWriter, trialIdFor,
+    summariseReturns, summariseEquityReturns, weekGrid, auditRuns, readGitState, readRefFiles, branchWriter, trialIdFor,
     DEFAULT_TRIALS_DIR, TRIALS_REL, FILE_EXT, TABLE_COLUMNS, STAGES, FAMILY_RE, WRITER_RE,
 };
