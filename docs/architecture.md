@@ -201,13 +201,14 @@ what to check for each:
 | Reason starts with | Check |
 |---|---|
 | `no instrument spec for sizing` | The connector has no `getInstrumentSpec`, or it returned nothing. `Deribit` fills its specs in `retrieveAPIInstruments`, so they are empty before the first load and after a failed load: with debug on, look for `Could not get Instruments Error` in the log |
-| `instrument spec <field> must be ...` | The spec has a missing or bad field; the message names it |
+| `instrument spec must be an object`, `instrument spec <field> must be ...` (for example `tickValue`, `takerFee must be in [0, 1)`, `slippageTicks must be 0 or more`) | The spec is missing or has a bad field; the message names it |
 | `equity is zero, unknown or stale` | Not logged in, no current price, a zero or negative balance, or a position the exchange has not reported yet (size and floating P&L null) |
 | `entry ... and stop ... must be prices above 0`, `the stop fill (...) is not above 0` | Bad bracket prices, or a stop so close to 0 that the slippage reaches it |
 | `stop is ... ticks from the entry: less than one tick` | The stop sits less than one tick from the entry |
 | `size ... is below the minimum size ...` | The risk budget buys less than one contract; `after the Nx leverage cap` means the cap did it |
 | `riskPct ... must be above 0`, `maxLeverage ... must be above 0` | A parameter changed after start-up |
 | `the loss at the stop is not a finite number` | Numeric overflow |
+| `sizingMode must be one of spec, legacy` | `params.sizingMode` was changed to an unknown value after start-up |
 | `sizingMode "legacy" is for backtest comparison only` | `params.sizingMode` was changed to `legacy` on a live engine |
 
 Limits of the risk bound. `riskPct` bounds the loss at the stop price plus the assumed slippage and the taker fee on
@@ -216,7 +217,8 @@ for example 0.0005 of notional: 56,480 USD x 0.0005 / 60000 = 0.00047 BTC, 4.7% 
 600-point example of the sizing tests), a stop that fills through a gap by more than the assumed slippage, or a
 mark-price trigger. The live slippage is `exitSlippageTicks` (2), the simulator's default, not a measured live
 value. Risk is not added up across brackets: the engine opens one bracket per instrument, and a new bracket is sized
-from the realised balance while another position is open elsewhere.
+from the realised balance while another position is open elsewhere. Because the balance leaves out unrealised P\&L,
+an open losing position leaves it above current equity.
 
 `sizingMode: 'legacy'` keeps the pre-T18 calculation in `sizing.legacyBracketSize` (risk capped at one tick, size
 rounded up, a leverage multiplier with an inverted clamp) so a backtest can compare the two. The engine takes the
