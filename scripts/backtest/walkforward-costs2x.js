@@ -125,9 +125,11 @@ async function main(argv, overrides = {}) {
         const p = r.family === family && r.status === 'finished' ? costs2x.parseCosts2xPurpose(r.purpose) : null;
         return p !== null && p.id === wf.id && p.config12 === wf.config12;
     });
-    if (done.length) {
+    // The one re-run the pre-registration allows takes the id `...-a2` (its issue #71 comment is the gate)
+    if (done.length && !/-a2$/.test(args.id)) {
         throw new Error(`Walk-forward ${wf.id} already has ${done.length} finished doubled-cost trial(s) in the ` +
-            `ledger (${done.map(r => r.run_id).join(', ')}): at most one run per fold, so it is not run again`);
+            `ledger (${done.map(r => r.run_id).join(', ')}): at most one run per fold, so it is not run again ` +
+            'except as the one permitted re-run, whose --id ends in -a2');
     }
     const dir = path.join(args.out, args.id);
     const runsDir = path.join(dir, 'runs');

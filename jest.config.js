@@ -369,7 +369,8 @@ module.exports = {
             "lines": 99
         },
         // The doubled-cost re-run's config, checks and output file, and the stitched walk-forward score (issue #173).
-        // Measured by Jest with the eval.stitchedscore, eval.leaderboard, eval.scorecard and eval.score test files: 100 each
+        // Jest measured 100 for each with the eval.stitchedscore, eval.leaderboard, eval.scorecard and eval.score tests;
+        // the floors sit just under that
         // (Codecov's clover report counts a line holding a branch as partial and shows lower patch percentages).
         "**/src/backtest/costs2x.js": {
             "statements": 99,

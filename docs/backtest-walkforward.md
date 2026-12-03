@@ -230,8 +230,10 @@ and, when every fold is done, `costs2x.json`. A run that fails stops it with no 
 folders of the folds done, and their finished trials in the ledger; there is no `costs2x.json`. The ledger is append
 only, so nothing is rolled back, and the output folder blocks its own `--id` (`trash` the folder, or take the next id).
 The command refuses to run a walk-forward that already has a finished doubled-cost trial in the ledger (at most one
-finished run per fold), so a second attempt after a half-finished first one is not possible by itself: it is the
-pre-registration's re-run rule that decides, and only for a cause outside the strategy and the code. Failed and abandoned
+finished run per fold), unless its `--id` ends in `-a2`: the pre-registration's one permitted re-run, which starts from
+fold 1 and is allowed only for a cause outside the strategy and the code, after the coordinator's comment on issue #71
+that section 4 requires (the coordinator decides; the command cannot check the comment). Both attempts' trials count in N,
+and the card names the doubled trial of each fold it uses. Failed and abandoned
 doubled-cost trials do not block a re-run and, like every trial, count in N. A walk-forward whose doubled-cost run
 cannot be completed has no A6 and fails it ("incomplete"); it is not scored on the folds that finished. The command is
 safe to remove: reverting its code changes nothing in the ledger, and no service runs it.

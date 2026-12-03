@@ -181,6 +181,12 @@ describe('the command', () => {
         expect(fs.existsSync(s.out)).toBe(false);
     });
 
+    test('the one permitted re-run, with an id ending in -a2, is not blocked by the first one\'s runs', async () => {
+        const s = setup({costs2x: true});
+        expect(await run([s.wfDir, '--id', 'costs-a2', '--writer', 'w-costs', '--out', s.out], s)).toBe(0);
+        expect(calls).toHaveLength(2);
+    });
+
     test('a failed or abandoned doubled-cost trial does not block the re-run the pre-registration allows', async () => {
         const s = setup();
         fx.writeTrial(s.f.trialsDir, {i: 40, family: 'wf-test-costs2x', key: 'c01', runId: 'f01-test-c01-costs2x',
