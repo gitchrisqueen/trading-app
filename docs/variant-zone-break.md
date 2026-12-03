@@ -192,8 +192,8 @@ read from each run's log (`RISK LIMIT` lines), `tradelog.csv` and `npm run backt
 (`eval/trials/v03-zone-break.jsonl`): `tr_af2ba45e8182ce4e` (reversal, `zone-baseline`) and `tr_f1405eb584e8cbd8`
 (break and retest, `v03-zone-break`), both finished. The two full-range starts named above are abandoned. Both runs
 were made before PR #184 (issue #179) changed how a queued limit entry is handled and before PR #207 (issue #193)
-made the queue keep one bracket per zone pair, so they show the engine without those rules; the full-range runs in
-#187 will use the current engine. A break bracket is queued without an odds-enhancer score, so #207's re-scoring
+made the queue keep one bracket per zone pair, so they show the engine without those rules; the full-range runs of
+#187 (below) used the engine with them. A break bracket is queued without an odds-enhancer score, so #207's re-scoring
 never drops it; its zone pair (the broken zone and the break bar) is its own.
 
 **Both runs were halted by the drawdown limit, so neither covers the year.** The risk limits of PR #145 run in every
@@ -257,6 +257,34 @@ configurations as "Real-data runs" above, with only the range changed back to th
   log lines), its first and last entry, mean R before fees and funding, and how many entries filled as taker
   (issue #179). The two full-range runs are not compared with the one-year runs in one table.
 
+**How the runs were made.** Each config is the JSON in "Real-data runs" above with `"from": "2019-05-01"` and
+`"to": "2025-12-01"`; the break config also has `"zoneTradeMode": "break_retest"` (config hashes `9077656d…` for the
+reversal and `0447fe94…` for the break, in the trial records). From the repo root, with the data fetched under `data/`
+as [benchmark-tsmom.md](benchmark-tsmom.md) ("Running it") describes and the code committed:
+
+```bash
+node --max-old-space-size=12000 scripts/backtest/run.js --config v03b-reversal.json --run-id v03b-reversal \
+  > v03b-reversal.log 2>&1
+node --max-old-space-size=12000 scripts/backtest/run.js --config v03b-break.json --run-id v03b-break \
+  > v03b-break.log 2>&1
+node scripts/backtest/report.js runs/v03b-reversal --seed 1 --reps 10000
+node scripts/backtest/report.js runs/v03b-break --seed 1 --reps 10000
+```
+
+- **Outputs.** Each run writes `runs/<run id>/` (git-ignored: `ledger.json`, `requests.json`, `decisions.json`,
+  `manifest.json`; the report adds `tradelog.csv`, `metrics.json` and `report.md`) and appends its trial to
+  `eval/trials/<branch>.jsonl`, which is committed. The logs are not committed.
+- **Where each figure comes from.** The halt and the pauses: `grep 'RISK LIMIT' <log>`, one line per event, in order
+  (the halt is the `drawdown` line; its time is the exit of the last trade in `tradelog.csv`, the trade whose loss
+  tripped it). First and last entry, exits by reason, gross R, fees and funding: `tradelog.csv` (`entry_time`,
+  `exit_reason`, `r_multiple`, `fees_r`, `funding_r`; gross R is `r_multiple + fees_r - funding_r`). Taker entries:
+  entry fills in `ledger.json` (label ending `|entry`) with `liquidity` `taker`. Everything else: `report.md` and
+  `metrics.json`. The timing probe sampled the log's last `Replayed <n> bars` line once a minute.
+- **The 6-hour cap and a run that dies.** The cap was a watchdog around each run that sends `SIGTERM` to the node
+  process once 6 hours have passed (neither run came near it). A killed run writes nothing after its `started`
+  record, so the ledger counts it as an abandoned trial; keep it, never edit the ledger. The run command refuses an
+  existing run folder ("already exists; pick another --run-id"), so a rerun takes a new run id and is a new trial.
+
 ### Results, full range
 
 Run on 2026-12-03 at commit 45d7464 (master 6da8ac0 plus the documentation commit above; no code change),
@@ -272,8 +300,9 @@ same machine, with other runs sharing it. Before PR #177 a full run was projecte
 
 **Both runs were halted by the drawdown limit in 2019, so neither covers the range.** After its halt a run places no
 entry for the rest of the 6.6 years: every trade of both runs exited in 2019, and the results by year are 2019
-only (2020 to 2025: no trades). Under [the go/no-go pre-registration](go-no-go/preregistration.md) (section 1, item 2)
-a halt in a test window fails a candidate; both configurations would fail on that ground alone.
+only (2020 to 2025: no trades). Under [the go/no-go pre-registration](go-no-go/preregistration.md) (section 1,
+"Risk limits in force during every backtest", item 2) a halt in a test window fails a candidate; both configurations would
+fail on that ground alone.
 
 | | Reversal (`zone-baseline`) | Break and retest (`v03-zone-break`) |
 |---|---|---|
@@ -295,16 +324,19 @@ a halt in a test window fails a candidate; both configurations would fail on tha
 Both counts are under the 100-trade floor, and both intervals rest on fewer than 30 weekly blocks, so the report marks
 them too rough to say whether they exclude zero. No entry filled as taker: since PR #184 a queued limit entry is no
 longer sent as a stop-market order once price is inside its zone (issue #179), so the fees here are maker fees on
-entry and taker fees on stops.
+entry and taker fees on stops. The default fee rates are the venue's commissions read on 2026-12-02, not
+its 2019 schedule ([backtest-simbroker.md](backtest-simbroker.md)); gross R was negative in both runs, so the sign does not depend on
+them.
 
 **Reading.** Only this far:
 
 - Both rule sets lost before costs as well as after: -0.49 R and -0.32 R a trade gross. Costs did not turn a winner
   into a loser in either run.
-- Of the four rows in the table at the top, the pair is closest to "loses, loses": the zones carried no usable
-  information either way round, in the months each run traded. That is weak evidence: one stretch of mid-2019 (about
-  7 weeks of trading for the reversal run and 14 for the break run, different periods), 23 and 45 trades, and both
-  measured means inside the smallest edge their counts can detect.
+- Of the four rows in the table at the top, the pair is closest to "loses, loses". What it shows is no detectable
+  edge either way round in the months each run traded, not that the zones carry no information: a 3R target needs
+  about 25% winners to break even before costs, and both win-rate intervals hold 25%. The evidence is weak: one
+  stretch of mid-2019 (about 7 weeks of trading for the reversal run and 14 for the break run, different periods),
+  23 and 45 trades, and both measured means inside the smallest edge their counts can detect.
 - The full range does not answer the question it was meant to: with the risk limits on, as they always are, neither
   rule set reached 2020. Six of the 6.6 years were not traded. A result over those years needs a run that is not
   halted, which the config cannot ask for.
@@ -316,3 +348,5 @@ entry and taker fees on stops.
 `git revert` the pull request: it adds the module, the switch, the window check and tests; with the switch absent the
 engine and every hash are master's. The trial records stay in `eval/trials/` ([eval-trials.md](eval-trials.md)); a
 revert does not lower the trial count.
+Reverting the V03b pull request (issue #187) removes only its section above, its trial file and the regenerated
+leaderboard; it changed no code. Its trials still count, as above.
