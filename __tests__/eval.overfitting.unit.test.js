@@ -98,14 +98,14 @@ describe('deflated Sharpe ratio: known answers', () => {
     // The numerical example of Bailey and Lopez de Prado (2014), "The deflated Sharpe ratio", section "A numerical
     // example": an annualised Sharpe ratio of 2.5 from 5 years of daily returns (T = 1250, 250 a year), N = 100
     // trials whose annualised Sharpe ratios have variance 1/2, skewness -3 and kurtosis 10. Everything is converted
-    // to the daily basis first: SR = 2.5 / sqrt(250), V = 0.5 / 250. Published: SR0 = 0.1132 (daily) and
-    // DSR = 0.9004; with N = 46 the DSR is 0.9505. (The values were read from a secondary source that quotes the
-    // paper's example; the paper's PDF text could not be extracted here. Each value was also derived independently
-    // with Python's statistics.NormalDist on 2026-12-03 and agrees to the digits shown.)
+    // to the daily basis first: SR = 2.5 / sqrt(250), V = 0.5 / 250. SR0 = 0.1132 (daily) and DSR = 0.9004 are
+    // quoted by a secondary source that cites the paper's example; they were not checked against the paper's own
+    // text. DSR = 0.9505 at N = 46 is derived, not published. All three were derived independently with Python's
+    // statistics.NormalDist on 2026-12-03 (SR0 0.113172, DSR 0.900397, at N = 46 0.950502).
     const sr = 2.5 / Math.sqrt(250);
     const variance = 0.5 / 250;
 
-    test('the published example: SR0 = 0.1132, DSR = 0.9004', () => {
+    test('the paper\'s example, values quoted by a secondary source: SR0 = 0.1132, DSR = 0.9004', () => {
         const d = S.deflatedSharpeFromMoments({sharpe: sr, weeks: 1250, skew: -3, kurtosis: 10, trials: 100,
             variance});
         expect(d.status).toBe('ok');
@@ -113,7 +113,7 @@ describe('deflated Sharpe ratio: known answers', () => {
         expect(d.value).toBeCloseTo(0.9004, 4);
     });
 
-    test('the published example with N = 46: DSR = 0.9505', () => {
+    test('the same example with N = 46, derived independently (0.950502): DSR = 0.9505', () => {
         const d = S.deflatedSharpeFromMoments({sharpe: sr, weeks: 1250, skew: -3, kurtosis: 10, trials: 46,
             variance});
         expect(d.value).toBeCloseTo(0.9505, 4);

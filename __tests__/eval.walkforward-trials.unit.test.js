@@ -21,7 +21,7 @@ const wf = require('../src/backtest/walkforward');
 const wft = require('../src/backtest/walkforward-trials');
 const S = require('../src/backtest/overfitting');
 const {seededRandom} = require('../src/backtest/metrics');
-const {run: runStats, benchmarkReader} = require('../scripts/eval/stats');
+const {run: runStats, benchmarkReader, safeName, inside} = require('../scripts/eval/stats');
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const CLEAN = {commit: 'b'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
@@ -476,5 +476,44 @@ describe('reading a walk-forward run\'s random-entry series', () => {
         expect(benchmarkReader(undefined, dir)(row)).toEqual({week_start: 'w', values: [2]});
         expect(benchmarkReader(dir, undefined)(row)).toBeNull();
         expect(benchmarkReader(undefined, dir)({run_id: 'f01-test-c01', ledger_sha256: 'h'})).toBeNull();
+    });
+
+    test('ledger text cannot point the reader outside its folder', () => {
+        const dir = path.join(root, 'confine');
+        const outsideDir = path.join(root, 'outside');
+        fs.mkdirSync(path.join(dir, 'wf', 'runs'), {recursive: true});
+        fs.mkdirSync(path.join(outsideDir, 'x'), {recursive: true});
+        const body = {run_id: '../outside/x', ledger_sha256: 'h',
+            random_entry: {weekly_mean_r: {week_start: 'w', values: [3]}}};
+        fs.writeFileSync(path.join(outsideDir, 'x', 'baselines.json'), JSON.stringify(body));
+        for (const runId of ['../outside/x', '..', '.', path.join(outsideDir, 'x'), 'a/b', '', null, 7]) {
+            expect(benchmarkReader(dir, dir)({run_id: runId, ledger_sha256: 'h'})).toBeNull();
+            expect(benchmarkReader(dir, dir)({run_id: runId, ledger_sha256: 'h', walk_forward: {id: 'wf'}}))
+                .toBeNull();
+        }
+        for (const id of ['..', '../outside', '.hidden']) {
+            expect(benchmarkReader(dir, root)({run_id: 'x', ledger_sha256: 'h', walk_forward: {id}})).toBeNull();
+        }
+        expect(safeName('f01-test-c01')).toBe(true);
+        expect(safeName('.x')).toBe(false);
+        expect(safeName('a'.repeat(129))).toBe(false);
+        expect(inside(dir, path.join(dir, 'a', 'b'))).toBe(true);
+        expect(inside(dir, path.join(dir, '..', 'outside'))).toBe(false);
+        expect(inside(dir, dir)).toBe(false);
+        expect(inside(dir, '/elsewhere')).toBe(false);
+    });
+
+    test('a purpose that claims more folds or candidates than the runner allows is not read', () => {
+        const big = 'walk-forward w config 0123456789ab: 9999999999 folds x 1 candidates; fold 1/9999999999 train, ' +
+            'candidate c01';
+        expect(wft.parsePurpose(big)).toBeNull();
+        const at = (f, c) => `walk-forward w config 0123456789ab: ${f} folds x ${c} candidates; fold 1/${f} train, ` +
+            'candidate c01';
+        expect(wft.parsePurpose(at(wft.MAX_FOLDS, wf.MAX_CANDIDATES))).not.toBeNull();
+        expect(wft.parsePurpose(at(wft.MAX_FOLDS + 1, 1))).toBeNull();
+        expect(wft.parsePurpose(at(1, wf.MAX_CANDIDATES + 1))).toBeNull();
+        const started = Date.now();
+        expect(wft.groupWalkForwards([{trial_id: 't', family: 'f', status: 'finished', purpose: big}])).toEqual([]);
+        expect(Date.now() - started).toBeLessThan(1000);
     });
 });

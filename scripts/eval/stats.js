@@ -45,19 +45,38 @@ function parseArgs(argv) {
 }
 
 /**
+ * A run id or walk-forward id read from the ledger names one folder: letters, digits, ".", "_" and "-", not starting
+ * with "." (so never "." or ".."), and no separator. Ledger text is input, not trust (docs/eval-stats.md).
+ */
+function safeName(name) {
+    return typeof name === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/.test(name);
+}
+
+/** True when `file` lies inside the folder `dir` (a second check after safeName, in case the rule changes). */
+function inside(dir, file) {
+    const rel = path.relative(path.resolve(dir), path.resolve(file));
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/**
  * The random-entry weekly benchmark of a ledger row, from `<runs>/<run id>/baselines.json` (for a walk-forward window,
  * `<walkforward>/<walk-forward id>/runs/<run id>/baselines.json`), or null when the file is missing, unreadable, made
  * from another run (run id or trade-ledger hash differ) or older than the weekly series.
  */
 function benchmarkReader(runsDir, walkforwardDir) {
     return (row) => {
-        if (!row.run_id) return null;
-        const dir = row.walk_forward ? (walkforwardDir && path.join(walkforwardDir, row.walk_forward.id, 'runs')) :
-            runsDir;
+        if (!safeName(row.run_id)) return null;
+        let dir = runsDir;
+        if (row.walk_forward) {
+            if (!walkforwardDir || !safeName(row.walk_forward.id)) return null;
+            dir = path.join(walkforwardDir, row.walk_forward.id, 'runs');
+        }
         if (!dir) return null;
+        const file = path.resolve(dir, row.run_id, 'baselines.json');
+        if (!inside(dir, file)) return null;
         let b;
         try {
-            b = JSON.parse(fs.readFileSync(path.join(dir, row.run_id, 'baselines.json'), 'utf8'));
+            b = JSON.parse(fs.readFileSync(file, 'utf8'));
         } catch (error) {
             return null;
         }
@@ -161,4 +180,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = {run, parseArgs, benchmarkReader};
+module.exports = {run, parseArgs, benchmarkReader, safeName, inside};

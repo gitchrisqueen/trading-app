@@ -16,16 +16,25 @@
  */
 'use strict';
 
+const {MAX_CANDIDATES} = require('./walkforward');
+
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
+// The most folds a purpose may claim. The runner has no fold cap of its own (the folds come from the research period
+// and the test length), so this is far above any real run: 1,000 monthly folds is 83 years. Ledger text is input,
+// not trust (docs/eval-stats.md): a purpose claiming more is not read as a walk-forward, so a crafted count cannot
+// make the grouping loop for ever.
+const MAX_FOLDS = 1000;
 
 // `walk-forward <id> config <hash12>: <F> folds x <C> candidates; fold <k>/<F> <train|test>, candidate <cNN>[; text]`
 const PURPOSE_RE = new RegExp('^walk-forward ([A-Za-z0-9_-][A-Za-z0-9._-]*) config ([0-9a-f]{12}): ' +
-    '(\\d+) folds x (\\d+) candidates; fold (\\d+)/(\\d+) (train|test), candidate (c\\d{2,})(?:; ([\\s\\S]*))?$');
+    '(\\d{1,6}) folds x (\\d{1,6}) candidates; fold (\\d{1,6})/(\\d{1,6}) (train|test), candidate (c\\d{2,6})' +
+    '(?:; ([\\s\\S]*))?$');
 
 /**
- * Parse a ledger purpose written by the walk-forward runner. Returns null for any other purpose, and for one whose
- * numbers do not hang together (a fold outside 1..F, a total that differs from F, a candidate number above C).
+ * Parse a ledger purpose written by the walk-forward runner. Returns null for any other purpose, for one whose
+ * numbers do not hang together (a fold outside 1..F, a total that differs from F, a candidate number above C), and
+ * for one that claims more than MAX_FOLDS folds or more than the runner's MAX_CANDIDATES candidates.
  * @returns {?{id, config12, folds, candidates, fold, role, candidate, note}}
  */
 function parsePurpose(purpose) {
@@ -35,8 +44,8 @@ function parsePurpose(purpose) {
     const candidates = Number(m[4]);
     const fold = Number(m[5]);
     const candidateNo = Number(m[8].slice(1));
-    if (folds < 1 || candidates < 1 || Number(m[6]) !== folds || fold < 1 || fold > folds || candidateNo < 1 ||
-        candidateNo > candidates) {
+    if (folds < 1 || candidates < 1 || folds > MAX_FOLDS || candidates > MAX_CANDIDATES || Number(m[6]) !== folds ||
+        fold < 1 || fold > folds || candidateNo < 1 || candidateNo > candidates) {
         return null;
     }
     return {id: m[1], config12: m[2], folds, candidates, fold, role: m[7], candidate: m[8],
@@ -243,5 +252,5 @@ function widestTraining(wf) {
 
 module.exports = {
     parsePurpose, groupWalkForwards, stitchedSeries, testWindows, lastFoldTraining, widestTraining, weekStartMs,
-    weekCount, addMonths, PURPOSE_RE,
+    weekCount, addMonths, PURPOSE_RE, MAX_FOLDS,
 };
