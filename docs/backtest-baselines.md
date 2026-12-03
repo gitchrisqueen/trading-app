@@ -27,6 +27,8 @@ npm run backtest -- --config my-config.json --run-id try-1
 npm run backtest:report -- runs/try-1                    # optional: the full report first
 npm run backtest:baselines -- runs/try-1                 # 1,000 seeds, master seed 1
 npm run backtest:baselines -- runs/try-1 --seeds 5000 --seed 7 --risk-fraction 0.005
+# a multi-year run with funding history: the npm script adds no heap flag, so give Node one directly
+node --max-old-space-size=12000 scripts/backtest/baselines.js runs/<id>
 ```
 
 | Option | Default | Meaning |
@@ -57,9 +59,14 @@ funding row on every 1-minute bar, about 2.9 million rows and several hundred me
 one the run wrote, so a run that fits in one string verifies exactly as before. One array of rows is still built: the
 funding rows, nearly all of such a ledger, are cut to the six fields the trade log and the risk metrics read (`type`,
 `time`, `amount`, `equity`, `currency`, `instrument`), and every other row is kept whole. That array needs heap in
-proportion to the row count; give Node the same `--max-old-space-size=12000` the run command takes. The memory and time
-of a full multi-year ledger were not measured for this change (the test suite proves the reader on a ledger made of
-60,000 funding rows and on read sizes down to one byte, and that the whole-file read is never used).
+proportion to the row count, so for a multi-year run use the `node` line above, which gives Node the same
+`--max-old-space-size=12000` the run command takes (`npm run backtest:baselines` passes no heap flag; `NODE_OPTIONS` works
+too). If the heap runs out, Node aborts with "JavaScript heap out of memory" and the command prints no `[baselines]`
+line; nothing has been written by then (the files are written only after the whole computation), so re-run with the flag.
+The memory and time of a full multi-year ledger were not measured for this change (the test suite proves the reader on a
+ledger made of 60,000 funding rows and on read sizes down to one byte, and that the whole-file read is never used).
+`requests.json` and `decisions.json` are still read whole: they hold one record per order and per decision (155 orders and
+2,407 daily decisions for the long-short benchmark reference run in `docs/benchmark-tsmom.md`), not one per bar.
 
 ## The random-entry null model
 
@@ -326,6 +333,9 @@ equity and in the holds alike (`strategy.open_at_end` counts such trades, and a 
 - **The hash check is an integrity check, not authentication.** The hashes sit in the same `manifest.json` that anyone
   who can edit the folder can edit. It catches accidental edits, not a forged run folder.
 - **Two files are written one after the other** (`baselines.json`, then `report.md`). After a crash, run the command again.
+- **A re-run overwrites.** It replaces `baselines.json` and only the part of `report.md` between the baselines markers,
+  with no backup. Everything is derived from the run folder, so a re-run is safe; to keep an earlier `baselines.json`
+  (another seed, say), copy it aside first. The run folder's own files are never changed.
 - **No upper bound on `--seeds`.** A very large value runs for a long time and holds every seed's figures in memory.
 - **Inverse contracts and pessimistic same-bar fills only.** A linear contract (task V01b) or `sameBarMode: ohlc_path` is
   refused.
