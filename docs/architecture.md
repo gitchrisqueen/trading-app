@@ -217,7 +217,7 @@ a normal test.
 Instrument: one instrument serves market data on every timeframe, the zones and every order (decision D1). Instrument
 facts for sizing come from the instrument spec. `marketSetup: 'legacy'` (backtest only) rebuilds the old map: HTF and
 ITF read `instrument`, the LTF and every order use the most liquid listed instrument, and the Daily set is
-1D / 180 / 60. Its `intraday` set (30 / 5 / 1) exists only there.
+1D / 180 / 60. The `intraday` set (30 / 5 / 1) is a custom triple that also starts live (see below).
 
 #### Choosing the preset when running live
 
@@ -228,7 +228,7 @@ refused too, instead of falling back to Daily. There is no environment variable 
 `instrument` parameter, default `BTC-PERPETUAL`.
 
 A refusal (unknown level, a preset whose bars cannot be supplied, an instrument the exchange does not list, `legacy`
-outside a backtest) prints `Cannot start trading: <reason>` and the process exits with code 1. The instrument check
+outside a backtest) prints `Cannot start trading: <reason>` and the process exits with code 1. The container script starts it with `--restart unless-stopped`, so a refusal restarts it in a loop: watch `docker logs` for `Cannot start trading`. The instrument check
 runs in `init`, after the connector has connected, so the connection is already open when it fails.
 
 The live default changed with T25 from Daily / 180 / 60 to Daily / 60 / 15 (spec decision D3). Outside a backtest

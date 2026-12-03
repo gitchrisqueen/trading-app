@@ -154,6 +154,6 @@ Start-up event types:
 
 ## Coverage
 
-`src/tradinglogic.js` has per-file floors in `jest.config.js`. Statement coverage went from 46.48% (bracket test only) to 91.51% with this suite. The lines left uncovered are mainly `getIncomeLevels` and `setIncomeLevel`, the error and retry branches of the bracket-safety code, and debug logging.
+`src/tradinglogic.js` has per-file floors in `jest.config.js`. Statement coverage went from 46.48% (bracket test only) to 91.51% with this suite. The lines left uncovered are mainly the error and retry branches of the bracket-safety code, and debug logging.
 Since T17 each file under `src/engine/` has its own floors too; the bracket-safety code and its uncovered error
 branches are now in `src/engine/trademanager.js`.
