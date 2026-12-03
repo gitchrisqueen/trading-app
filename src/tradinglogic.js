@@ -1873,8 +1873,8 @@ class TradingLogic {
         return this.tradeManager.removeBrokenBracketOrders(bracketOrderMap);
     }
 
-    closeBracket(stop = false, target = false, entry = false) {
-        return this.tradeManager.closeBracket(stop, target, entry);
+    closeBracket(stop = false, target = false, entry = false, partial = false) {
+        return this.tradeManager.closeBracket(stop, target, entry, partial);
     }
 
     getClosePromise(label) {
@@ -1912,6 +1912,35 @@ class TradingLogic {
 
     settleTimeStop(ab) {
         return this.tradeManager.settleTimeStop(ab);
+    }
+
+    // Variant V08b (docs/exit-engineering.md): the partial target
+    partialLabel(uid) {
+        return this.tradeManager.partialLabel(uid);
+    }
+
+    sizeStep() {
+        return this.tradeManager.sizeStep();
+    }
+
+    positionStillOpen() {
+        return this.tradeManager.positionStillOpen();
+    }
+
+    partialLegFor(uid, legs, filledAmount) {
+        return this.tradeManager.partialLegFor(uid, legs, filledAmount);
+    }
+
+    onPartialTargetFill(uid, filledAmount, complete) {
+        return this.tradeManager.onPartialTargetFill(uid, filledAmount, complete);
+    }
+
+    fitStopToPosition(uid) {
+        return this.tradeManager.fitStopToPosition(uid);
+    }
+
+    refitStopIfLarger(uid, stopOrder) {
+        return this.tradeManager.refitStopIfLarger(uid, stopOrder);
     }
 
     specHandleMissedEntries(bracketOrderMap) {

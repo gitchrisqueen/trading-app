@@ -117,8 +117,11 @@ function excursions(bars, long, entryMs, exitMs, entryPrice, exitPrice, riskPric
     return {mae_r: worst / riskPrice, mfe_r: best / riskPrice, excursion_reason: null};
 }
 
-/** Exit reason of a closed trade from its last exit fill and the stop edits the engine sent. */
-function exitReason(lastExit, entryPlanned, edits) {
+/**
+ * Exit reason of a closed trade from its last exit fill and the stop edits the engine sent. A trade with a partial
+ * exit (V08b) has two or more exit fills; it is named by the last one, like every trade.
+ */
+function exitReason(lastExit, entryPlanned, edits, stopPlanned) {
     const role = splitLabel(lastExit.label).role;
     if (lastExit.label === 'close_position') {
         return 'market_flatten';
@@ -130,8 +133,14 @@ function exitReason(lastExit, entryPlanned, edits) {
         // The engine's time stop (variant V08a): a reduce_only market close labelled `<uid>|tstop`
         return 'time_stop';
     }
+    if (role === 'ptgt') {
+        // The engine's partial target leg (variant V08b), when it is the last exit: a reduce_only limit `<uid>|ptgt`
+        return 'partial_target';
+    }
     if (role === 'stop') {
-        const moved = edits.filter(e => e.orderId === lastExit.order_id && e.time <= lastExit.time);
+        // An edit that left the stop at its planned price only cut its size (after a partial exit, V08b): not a move
+        const moved = edits.filter(e => e.orderId === lastExit.order_id && e.time <= lastExit.time &&
+            e.stopPrice !== stopPlanned);
         if (moved.length === 0) {
             return 'stop';
         }
@@ -305,7 +314,7 @@ function buildTradeLog({ledger, requests, decisions = [], spec, bars = null, mar
             exitPrice = averagePrice(exitFills, spec.inverse);
             exitMs = trip.exits[trip.exits.length - 1].fill.time;
             reason = trip.flipped ? 'other' : exitReason(trip.exits[trip.exits.length - 1].fill, planned.entry,
-                read.edits);
+                read.edits, planned.stop);
         } else if (markToMarket) {
             const exited = trip.exits.reduce((a, x) => a + x.amount, 0);
             const remaining = entryAmount - exited;

@@ -16,6 +16,11 @@
 // fill is closed at market). Both are research variants, not course rules, and both are off by default.
 // `timeStopBars` is not in DEFAULT_PARAMS: a missing key means 0 (off), so the recorded parameters of a run without
 // it are unchanged.
+//
+// Exit engineering, variant V08b (docs/exit-engineering.md): `partialTarget` takes part of the position off at an
+// earlier target with a second reduce_only limit leg, then cuts the stop to what is left (and, when the setting says
+// so, moves it to breakeven). A research variant, not a course rule, off by default. Like `timeStopBars` it is not in
+// DEFAULT_PARAMS: missing or null means off.
 
 const {getPivots} = require('./trend');
 
@@ -81,6 +86,124 @@ function assertExitRules(p, isBacktest) {
     if (p.exitRules === 'legacy' && (p.trailMode === 'structure' || timeStopBars(p) > 0)) {
         throw new Error("trailMode 'structure' and timeStopBars need exitRules 'spec'");
     }
+    assertPartialTarget(p);
+}
+
+const PARTIAL_TARGET_KEYS = Object.freeze(['atR', 'fraction', 'breakeven']);
+
+/**
+ * Refuse a malformed `partialTarget` (V08b). Off (missing or null) always passes. On, it is an object with exactly
+ * `atR` (above 0, and below the plan's take-profit level when the plan has one), `fraction` (above 0 and below 1)
+ * and `breakeven` (a boolean), and it needs `exitRules: 'spec'`.
+ * @param {Object} p
+ * @throws {Error}
+ */
+function assertPartialTarget(p) {
+    const pt = partialTarget(p);
+    if (pt === null) {
+        return;
+    }
+    if (typeof pt !== 'object' || Array.isArray(pt)) {
+        throw new Error(`partialTarget must be null (off) or an object; got ${JSON.stringify(pt)}`);
+    }
+    const keys = Object.keys(pt).sort();
+    if (keys.join(',') !== PARTIAL_TARGET_KEYS.slice().sort().join(',')) {
+        throw new Error(`partialTarget needs exactly the keys ${PARTIAL_TARGET_KEYS.join(', ')};` +
+            ` got ${keys.join(', ')}`);
+    }
+    if (!isPositive(pt.atR)) {
+        throw new Error(`partialTarget.atR must be a number above 0; got ${pt.atR}`);
+    }
+    if (!(isPositive(pt.fraction) && pt.fraction < 1)) {
+        throw new Error(`partialTarget.fraction must be above 0 and below 1; got ${pt.fraction}`);
+    }
+    if (typeof pt.breakeven !== 'boolean') {
+        throw new Error(`partialTarget.breakeven must be true or false; got ${pt.breakeven}`);
+    }
+    const takeProfitAtR = planLevels(p).takeProfitAtR;
+    if (takeProfitAtR !== null && !(pt.atR < takeProfitAtR - EPS)) {
+        throw new Error(`partialTarget.atR (${pt.atR}) must be below the plan's take-profit level (${takeProfitAtR}R)`);
+    }
+    if (p.exitRules === 'legacy') {
+        throw new Error("partialTarget needs exitRules 'spec'");
+    }
+}
+
+/**
+ * The partial target setting (V08b): `{atR, fraction, breakeven}`, or null when it is off (missing or null).
+ * @param {Object} p
+ * @returns {{atR: number, fraction: number, breakeven: boolean}|null}
+ */
+function partialTarget(p) {
+    return p.partialTarget === undefined || p.partialTarget === null ? null : p.partialTarget;
+}
+
+/**
+ * The partial target leg for a filled amount (V08b), or null when the trade gets none.
+ *   price:  `atR` x risk from the planned entry, rounded toward the entry to the tick (as planTarget). It must lie
+ *           strictly between the entry and the final target, else null (a `zone_target` plan whose opposing zone is
+ *           nearer than `atR`).
+ *   amount: `fraction` of the filled amount, rounded down to the size step. Null when that is 0 or leaves nothing
+ *           for the final target.
+ *   rest:   filled - amount, the final target's size. amount + rest is the filled amount: never more.
+ * @param {Object} t
+ * @param {'buy'|'sell'} t.direction
+ * @param {number} t.entry - planned entry (the label's)
+ * @param {number} t.stop - planned stop (the label's)
+ * @param {number} t.target - the final target
+ * @param {number} t.filled - the filled amount the legs are placed for
+ * @param {Object} p
+ * @param {number} tick
+ * @param {number} step - the size step (contract size)
+ * @returns {{price: number, amount: number, rest: number}|null}
+ */
+function partialLeg(t, p, tick, step) {
+    const pt = partialTarget(p);
+    const risk = Math.abs(t.entry - t.stop);
+    if (pt === null || !isPositive(risk) || !isPositive(t.filled) || !isPositive(step)) {
+        return null;
+    }
+    const buy = t.direction === 'buy';
+    const price = buy ? roundToTick(t.entry + pt.atR * risk, tick, 'down') :
+        roundToTick(t.entry - pt.atR * risk, tick, 'up');
+    const between = buy ? price > t.entry + EPS && price < t.target - EPS :
+        price < t.entry - EPS && price > t.target + EPS;
+    // Whole steps only; the slack keeps 0.5 x 40 at 20, not 19.999...
+    const amount = Math.floor(pt.fraction * t.filled / step + EPS) * step;
+    const rest = t.filled - amount;
+    if (!between || !(amount > 0) || !(rest > EPS)) {
+        return null;
+    }
+    return {price: price, amount: amount, rest: rest};
+}
+
+/**
+ * The stop price after the partial target filled (V08b). With `breakeven` on, the planned entry, when that moves
+ * the stop toward profit and stays more than 0 and at least `minStopDistanceTicks` away from the current price on the
+ * losing side (the checks of nextStop). Otherwise, and whenever breakeven fails those checks, the current stop.
+ * @param {Object} t
+ * @param {'buy'|'sell'} t.direction
+ * @param {number} t.entry - planned entry (the label's)
+ * @param {number} t.currentStop
+ * @param {number} t.price - current price
+ * @param {Object} p
+ * @param {number} tick
+ * @returns {{stop: number, reason: string}}
+ */
+function stopAfterPartial(t, p, tick) {
+    const pt = partialTarget(p);
+    const keep = {stop: t.currentStop, reason: 'size only'};
+    if (pt === null || !pt.breakeven || !isFinite(t.entry) || !isFinite(t.price)) {
+        return keep;
+    }
+    const buy = t.direction === 'buy';
+    const towardProfit = buy ? t.entry > t.currentStop + EPS : t.entry < t.currentStop - EPS;
+    const gap = buy ? t.price - t.entry : t.entry - t.price;
+    const minGap = isPositive(tick) ? p.minStopDistanceTicks * tick : 0;
+    if (!towardProfit || !(gap > EPS) || gap < minGap - EPS) {
+        return keep;
+    }
+    return {stop: t.entry, reason: 'breakeven after the partial target'};
 }
 
 /**
@@ -508,6 +631,9 @@ module.exports = {
     structureTrailStop,
     timeStopBars,
     timeStopDue,
+    partialTarget,
+    partialLeg,
+    stopAfterPartial,
     isMissedEntry,
     isLimitEntryMissed,
     confirmationEntry
