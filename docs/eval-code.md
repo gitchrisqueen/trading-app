@@ -172,7 +172,7 @@ and the kind of change that produced it. Re-run that one cut (`-t 'cut: <name>'`
 that differs, the harness used something it should not have had at T. If only `shift` or `reflect` differ, a decision
 depends on the size of a later price. The test relies on `connector.store`, `processBar`, the venue's
 `barOffsetsMinutes` and the ledger field names `type`, `time` and `position`; a rename in `src/` shows as a TypeError,
-not as a lookahead message. CI took 26.7 s for this suite with coverage (run 47073137843); each test has a 120 s
+not as a lookahead message. The suite took 26.7 s and 38.6 s in two CI runs on 2026-12-03 (in band, with coverage); each test has a 120 s
 timeout, which is the failure to expect on a very slow runner.
 
 **What it does not cover.**
