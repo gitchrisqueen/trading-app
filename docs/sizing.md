@@ -179,6 +179,76 @@ run halted later" and "the sizing run was better per trade" are different claims
 and a few dozen trades before a halt, the pair can show that the mechanism runs and changes the risk share as
 designed; it cannot show that the sizing improves anything.
 
+## Results of the smoke test (one year, 2024-12-01 to 2025-12-01)
+
+Run on 2026-12-03 at commit e3cad04 of this branch (master f8260d0 merged in, which holds 24e1f15, issue #193, and
+426a942, issue #179), one trial each in `eval/trials/v09-volatility-kelly-sizing.jsonl`, both finished. Reports from
+the run command (seed 1, 10,000 bootstrap draws); risk events from each run's log. Measured on one machine, not
+reproduced by CI. No other run of these configurations was made, and none failed.
+
+**Both runs were halted by the drawdown limit.** The engine's risk limits (task T24) run inside every backtest and
+cannot be switched off. Under the go/no-go rules a halt in a test window fails a candidate
+([go-no-go/preregistration.md](go-no-go/preregistration.md), section 1).
+
+| | Baseline (fixed 1%) | Sizing on (V09 defaults) |
+|---|---|---|
+| Trial | `tr_ad1614900edd1501` | `tr_6cbf36bd523f2318` |
+| Family | `zone-baseline` | `v09-sizing` |
+| Ledger sha256 | `6d7f48c4…` | `d352913a…` |
+| Halt | drawdown 15.33% (limit 15%), equity 1.0204 BTC against a high-water mark of 1.2052, with the last trade's stop exit, 2025-03-22 13:28 UTC | drawdown 15.02%, equity 1.0090 BTC against 1.1873, with the last trade's stop exit, 2025-04-28 23:07 UTC |
+| Pauses before the halt | 5 loss-streak (5 losses in a row, 24 h), no daily-loss pause | 9 loss-streak, no daily-loss pause |
+| First and last entry | 2024-12-20 17:56 to 2025-03-22 11:52 UTC | 2024-12-20 17:56 to 2025-04-28 19:03 UTC |
+| Trades (wins) | 67 (18) | 121 (29) |
+| Weekly blocks | 10 | 16 |
+| Exits by reason | stop 47, target 18, breakeven_stop 2 | stop 84, target 29, breakeven_stop 8 |
+| Expectancy, net, R | -0.117 | -0.216 |
+| 95% block-bootstrap interval | -0.434 to 0.295 (too few weeks to rely on) | -0.463 to 0.044 (too few weeks to rely on) |
+| Mean R before fees and funding | +0.109 | +0.026 |
+| Fees, mean R per trade | 0.226 | 0.242 |
+| Entries filled as taker | 0 of 67 | 0 of 121 |
+| Equity at the end (BTC, the run holds nothing after the halt) | 1.0204 | 1.0090 |
+| Largest drawdown on daily points | 12.85% | 11.03% |
+| Smallest edge the count can tell from zero | 0.649 R | 0.458 R |
+
+The halts are measured on equity at every event; the report's drawdown is on one point a day, so it is smaller.
+
+**The two runs took the same first 67 trades.** The sizing run's first 67 trades have the same zone, entry time and R
+as the baseline's 67, so on those trades the mean R is -0.117 in both: sizing does not change R per trade. The
+loss-streak pauses count trades, not money, so they fired at the same times. What differed is the money at risk.
+The baseline halted on its 67th trade. The sizing run, risking less once the Kelly estimate had warmed up, was 15.02%
+below its high-water mark only on its 121st trade; its 54 extra trades, 2025-03-22 to 2025-04-28, averaged -0.34 R.
+**The sizing run halted later because it risked less, not because it traded better.** It ended with less equity
+(1.0090 against 1.0204 BTC).
+
+**How the risk share moved** (risk in coin at the stop, costs excluded, over equity before the entry; read from the
+trade logs and ledgers, so a little below the configured share, which includes costs):
+
+- Baseline: mean 0.70% of equity, from 0.12% to 0.97%. The 3x leverage cap (`maxLeverage`) bound about 42 of the 67
+  entries (notional at least 2.9 times equity at entry), so the baseline seldom reached its 1% risk.
+- Sizing run, trades 1 to 30 (Kelly warm-up, vol scale only): the size relative to the same trade in the baseline was
+  from 0.97 to 1.17, median 1.00. The vol scale stayed near 1, and where it was above 1 the leverage cap often held the
+  size where it was (24 of these 30 entries were at the cap).
+- Sizing run, trades 31 to 121 (Kelly warmed up): mean 0.37%, from 0.09% to 1.66%. Reconstructed from the trade log's
+  R (an approximation of the R the engine recorded, see Limits), the half-Kelly risk was at the floor (0.25%) for 71 of
+  these 91 trades, at the 2% cap for 14 and between for 6. The first 30 trades averaged -0.055 R, so trade 31
+  (2025-01-24) was sized at the floor. Four of the next six trades were winners near 3R, and the estimate rose to the
+  cap for trade 35 and for trades 37 to 49 (2025-03-02 to 2025-03-09). From trade 52 (2025-03-11) to the halt it sat
+  at the floor.
+
+**What this shows.** The mechanism runs inside a real backtest, is causal by test, leaves the R of the trades it shares
+with the baseline unchanged, moves the risk share between the floor and the cap as designed, and stays inside the
+risk limits. Its effect in this year was to shrink the bets of a signal that was losing, which delayed the drawdown
+halt by five weeks and added 54 trades that averaged -0.34 R. It is a smoke test, **not evidence for any edge**: one
+instrument, one year, one regime, a signal with no promoted entry, and a Kelly estimate from 30 to 50 trades. It also
+shows two things to carry into a later V09 run on a promoted signal: the 3x leverage cap, not the risk share, sets the
+size of most tight-stop zone trades, so upward scaling often does nothing; and a Kelly estimate from 30 to 50 trades
+can jump to the 2% cap after a handful of wins (here, just before a run of losses).
+
+**Not comparable with earlier one-year baselines.** The V08a baseline ([exit-engineering.md](exit-engineering.md))
+was run at 6e24b49, before 24e1f15 (issue #193) and 426a942 (issue #179) changed the engine; it halted on 2025-01-21
+after 35 trades, and 24 of its 35 entries filled as taker. With #179 merged no entry here filled as taker. The two
+baselines must not be read as one series.
+
 ## Limits
 
 - One instrument, one preset, one year, one pair: see above. The baseline lost money in every earlier one-year run

@@ -534,7 +534,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.57973370213e-21
+          "value": 9.11916751564e-21
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -1168,7 +1168,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 5.16064886787e-12
+          "value": 9.04271756264e-12
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -1298,6 +1298,110 @@
         "reason": "no score card is committed for this entry",
         "status": "missing"
       },
+      "family": "v09-sizing",
+      "from": "2024-12-01T00:00:00.000Z",
+      "id": "tr_6cbf36bd523f2318",
+      "kind": "run",
+      "ledger_trades": 121,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "0106b6d8b18440bf115da6d7e54586ea15927998c6fb5f4d1619bc6479f99ec6",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "value 0.000 does not meet the threshold"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_parameter_sets)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "V09 smoke test: the same with riskSizing on, every pre-registered default (docs/sizing.md)",
+      "rank": 13,
+      "repeat_of": null,
+      "run_id": "v09-1y-sizing",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "passes": false,
+          "status": "ok",
+          "value": 2.91027401583e-15
+        },
+        "pbo": {
+          "detail": "1 parameter set(s): ranking needs at least 2",
+          "passes": false,
+          "reason": "too_few_parameter_sets",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) v09-1y-sizing (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-12-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
       "family": "v08-exit-engineering",
       "from": "2024-12-01T00:00:00.000Z",
       "id": "tr_72f4e8cb45d5a088",
@@ -1369,7 +1473,7 @@
         "promoted": false
       },
       "purpose": "V08a structure trail and time stop at 96 LTF bars, pre-registered in docs/exit-engineering.md; one-year range 2024-12-01 to 2025-12-01, fixed before any result (docs/exit-engineering.md)",
-      "rank": 13,
+      "rank": 14,
       "repeat_of": null,
       "run_id": "v08a-1y-both",
       "score": null,
@@ -1475,7 +1579,7 @@
         "promoted": false
       },
       "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 3 of 4: BTC-PERPETUAL hourly]",
-      "rank": 14,
+      "rank": 15,
       "repeat_of": null,
       "run_id": "v01-breadth-2025-03-BTC-PERPETUAL-hourly",
       "score": null,
@@ -1581,7 +1685,7 @@
         "promoted": false
       },
       "purpose": "T21 odds enhancers: scoringRules spec (entry zone, ATR strength, profit zone per trade, minimum 8) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
-      "rank": 15,
+      "rank": 16,
       "repeat_of": null,
       "run_id": "t21-spec-head",
       "score": null,
@@ -1687,7 +1791,7 @@
         "promoted": false
       },
       "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 1 of 4: BTC-PERPETUAL daily]",
-      "rank": 16,
+      "rank": 17,
       "repeat_of": null,
       "run_id": "v01-breadth-2025-01-BTC-PERPETUAL-daily",
       "score": null,
@@ -1778,7 +1882,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "value 0.003 does not meet the threshold"
+            "detail": "value 0.004 does not meet the threshold"
           },
           {
             "condition": "backtest_overfitting",
@@ -1793,7 +1897,7 @@
         "promoted": false
       },
       "purpose": "T16 speed measurement on one year (speed only, not a result): zones-current settings, calendar 2019",
-      "rank": 17,
+      "rank": 18,
       "repeat_of": null,
       "run_id": "t16-speed-2019",
       "score": null,
@@ -1802,7 +1906,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.00344448544386
+          "value": 0.00430169868234
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -1897,7 +2001,7 @@
         "promoted": false
       },
       "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 2 of 4: ETH-PERPETUAL daily]",
-      "rank": 18,
+      "rank": 19,
       "repeat_of": null,
       "run_id": "v01-breadth-2025-02-ETH-PERPETUAL-daily",
       "score": null,
@@ -1906,7 +2010,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.00000158220560231
+          "value": 0.00000225880522644
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -2001,7 +2105,7 @@
         "promoted": false
       },
       "purpose": "Issue 192 check: does an entry still rest for the rest of the run after #184? V02 gate-on config of trial tr_f49dca58d878a4ce, rerun on PR 159 head 8adb303 (contains master 426a942). Diagnostic only, not a variant trial.",
-      "rank": 19,
+      "rank": 20,
       "repeat_of": null,
       "run_id": "v02-gate-on-after184",
       "score": null,
@@ -2010,7 +2114,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.0707588414e-17
+          "value": 2.35511145596e-17
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -2021,6 +2125,112 @@
         },
         "spa": {
           "detail": "no random-entry weekly series for run(s) v02-gate-on-after184 (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-12-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
+      "family": "zone-baseline",
+      "from": "2024-12-01T00:00:00.000Z",
+      "id": "tr_ad1614900edd1501",
+      "kind": "run",
+      "ledger_trades": 67,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "383fcc92c8b9249c431c5d34061684007be0275a532dfa6bb05cf633c5cb2558",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "cannot compute (not_family_candidate)"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (misaligned_weeks)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "V09 smoke test: paired baseline, every rule switch at its spec value, fixed 1% risk",
+      "rank": 21,
+      "repeat_of": null,
+      "run_id": "v09-1y-baseline",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
+          "passes": false,
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "pbo": {
+          "detail": "the parameter sets were run over different weeks",
+          "passes": false,
+          "reason": "misaligned_weeks",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t179-before (make baselines.json with npm run backtest:baselines and pass --runs)",
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -2105,7 +2315,7 @@
         "promoted": false
       },
       "purpose": "V03 pair, reversal: every rule switch at its spec value, BTC-PERPETUAL, daily preset, default costs",
-      "rank": 20,
+      "rank": 22,
       "repeat_of": null,
       "run_id": "v03y-reversal",
       "score": null,
@@ -2211,7 +2421,7 @@
         "promoted": false
       },
       "purpose": "T16 first baseline: the engine at master defaults (every rule switch on spec), whole research period",
-      "rank": 21,
+      "rank": 23,
       "repeat_of": null,
       "run_id": "t16-zones-current-r2",
       "score": null,
@@ -2220,7 +2430,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.69547466484e-28
+          "value": 8.37887332367e-27
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -2315,7 +2525,7 @@
         "promoted": false
       },
       "purpose": "Issue 179 window check, after: PR 184 head 6e16f49 (master 8b6344d plus the 179 rule), spec values, default costs and risk limits, BTC-PERPETUAL daily preset, 2024-12-01 to 2025-02-01; window named in advance (the breadth-run baseline that halted)",
-      "rank": 22,
+      "rank": 24,
       "repeat_of": null,
       "run_id": "window-after",
       "score": null,
@@ -2421,7 +2631,7 @@
         "promoted": false
       },
       "purpose": "Issue 179 window check, before: master 8b6344d, spec values, default costs and risk limits, BTC-PERPETUAL daily preset, 2024-12-01 to 2025-02-01; window named in advance (the breadth-run baseline that halted)",
-      "rank": 23,
+      "rank": 25,
       "repeat_of": null,
       "run_id": "window-before",
       "score": null,
@@ -2527,7 +2737,7 @@
         "promoted": false
       },
       "purpose": "Issue 179 after: master 92743a4 plus the 179 rule, spec values (a queued limit entry inside the zone is missed, not sent), BTC-PERPETUAL daily preset, 2025-09-01 to 2025-12-01, window chosen before any run",
-      "rank": 24,
+      "rank": 26,
       "repeat_of": null,
       "run_id": "t179-after",
       "score": null,
@@ -2633,7 +2843,7 @@
         "promoted": false
       },
       "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 4 of 4: ETH-PERPETUAL hourly]",
-      "rank": 25,
+      "rank": 27,
       "repeat_of": null,
       "run_id": "v01-breadth-2025-04-ETH-PERPETUAL-hourly",
       "score": null,
@@ -2739,7 +2949,7 @@
         "promoted": false
       },
       "purpose": "Issue 193 window check, after: branch t193-one-bracket-per-zone-pair (master 426a942 plus the zone-pair rules), spec values, default costs and risk limits, BTC-PERPETUAL daily preset, 2024-12-01 to 2025-02-01; same window and config as the 179 window check, named in advance (the breadth-run baseline that halted)",
-      "rank": 26,
+      "rank": 28,
       "repeat_of": null,
       "run_id": "window-after",
       "score": null,
@@ -2845,7 +3055,7 @@
         "promoted": false
       },
       "purpose": "Issue 179 before: master 92743a4, spec values (a queued entry inside the zone goes out as a stop-market order), BTC-PERPETUAL daily preset, 2025-09-01 to 2025-12-01, window chosen before any run",
-      "rank": 27,
+      "rank": 29,
       "repeat_of": null,
       "run_id": "t179-before",
       "score": null,
@@ -2951,7 +3161,7 @@
         "promoted": false
       },
       "purpose": "pre-specified time-series momentum benchmark, long-only, default costs, funding history, research period 2019-05-01 to the holdout",
-      "rank": 28,
+      "rank": 30,
       "repeat_of": null,
       "run_id": "v05a-lo-945d378",
       "score": null,
@@ -3057,7 +3267,7 @@
         "promoted": false
       },
       "purpose": "T21 odds enhancers: scoringRules legacy (the scoring and minimum 7 before T21) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
-      "rank": 29,
+      "rank": 31,
       "repeat_of": null,
       "run_id": "t21-legacy-head",
       "score": null,
@@ -3163,7 +3373,7 @@
         "promoted": false
       },
       "purpose": "V03 pair, break and retest: every rule switch at its spec value, BTC-PERPETUAL, daily preset, default costs",
-      "rank": 30,
+      "rank": 32,
       "repeat_of": null,
       "run_id": "v03y-break",
       "score": null,
@@ -3172,7 +3382,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 3.30615190339e-7
+          "value": 4.82436761609e-7
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -3267,7 +3477,7 @@
         "promoted": false
       },
       "purpose": "pre-specified funding-carry benchmark, defaults, default costs",
-      "rank": 31,
+      "rank": 33,
       "repeat_of": null,
       "run_id": "v06-carry-61e05b3",
       "score": null,
@@ -3328,7 +3538,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.0707588414e-17
+          "value": 2.35511145596e-17
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -3376,7 +3586,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.00344448544386
+          "value": 0.00430169868234
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -3448,7 +3658,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.00000158220560231
+          "value": 0.00000225880522644
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -3496,7 +3706,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 3.30615190339e-7
+          "value": 4.82436761609e-7
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -3689,7 +3899,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 5.16064886787e-12
+          "value": 9.04271756264e-12
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -3700,6 +3910,54 @@
         },
         "spa": {
           "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "walk_forwards": 0
+    },
+    {
+      "amended": [],
+      "candidate": "tr_6cbf36bd523f2318",
+      "counts": {
+        "abandoned": 0,
+        "amended": 0,
+        "failed": 0,
+        "finished": 1,
+        "new_trials": 1,
+        "param_sets": 1,
+        "repeats": 0,
+        "started": 1,
+        "variants": 1
+      },
+      "family": "v09-sizing",
+      "parameter_sets": [
+        {
+          "abandoned": 0,
+          "amended": 0,
+          "failed": 0,
+          "finished": 1,
+          "param_hash": "0106b6d8b18440bf115da6d7e54586ea15927998c6fb5f4d1619bc6479f99ec6",
+          "trials": 1
+        }
+      ],
+      "statistics": {
+        "dsr": {
+          "passes": false,
+          "status": "ok",
+          "value": 2.91027401583e-15
+        },
+        "pbo": {
+          "detail": "1 parameter set(s): ranking needs at least 2",
+          "passes": false,
+          "reason": "too_few_parameter_sets",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) v09-1y-sizing (make baselines.json with npm run backtest:baselines and pass --runs)",
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -3773,12 +4031,12 @@
         "abandoned": 2,
         "amended": 0,
         "failed": 0,
-        "finished": 14,
-        "new_trials": 16,
+        "finished": 15,
+        "new_trials": 17,
         "param_sets": 5,
         "repeats": 0,
-        "started": 16,
-        "variants": 16
+        "started": 17,
+        "variants": 17
       },
       "family": "zone-baseline",
       "parameter_sets": [
@@ -3818,9 +4076,9 @@
           "abandoned": 2,
           "amended": 0,
           "failed": 0,
-          "finished": 8,
+          "finished": 9,
           "param_hash": "383fcc92c8b9249c431c5d34061684007be0275a532dfa6bb05cf633c5cb2558",
-          "trials": 10
+          "trials": 11
         }
       ],
       "statistics": {
@@ -3877,7 +4135,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.69547466484e-28
+          "value": 8.37887332367e-27
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -3925,7 +4183,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.57973370213e-21
+          "value": 9.11916751564e-21
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -4014,6 +4272,11 @@
         "file": "v08a-structure-trail-time-stop.jsonl",
         "head": "c20d6a79bcbdae2fed2d8e043f0feb35e5789787c30cbe8e76b8c405b5d1cc61",
         "records": 12
+      },
+      {
+        "file": "v09-volatility-kelly-sizing.jsonl",
+        "head": "e6ffac1e9ab90219fd33ab2db856d765e645f3c4da6ad42185555e1e63b41363",
+        "records": 4
       }
     ]
   },
@@ -4109,12 +4372,12 @@
   "statistics": {
     "dispersion": {
       "all_windows": {
-        "trials": 39,
-        "variance": 0.0778371445827
+        "trials": 41,
+        "variance": 0.0745057902518
       },
       "one_per_set": {
-        "trials": 30,
-        "variance": 0.0717788178691
+        "trials": 32,
+        "variance": 0.0674053912228
       },
       "used": "all_windows"
     },
@@ -4129,7 +4392,7 @@
     }
   },
   "summary": {
-    "entries": 31,
+    "entries": 33,
     "promoted": 0,
     "refused_cards": 0,
     "scored": 0
@@ -4138,13 +4401,13 @@
     "abandoned": 8,
     "amended": 5,
     "failed": 0,
-    "finished": 42,
-    "n": 55,
+    "finished": 44,
+    "n": 57,
     "n_definition": "new_trials over every family of the merged ledger: every trial started (finished, failed, abandoned or amended) minus repeats of a finished trial",
-    "param_sets": 21,
+    "param_sets": 22,
     "repeats": 0,
-    "started": 55,
-    "variants": 41,
+    "started": 57,
+    "variants": 43,
     "walk_forwards": 2
   }
 }
