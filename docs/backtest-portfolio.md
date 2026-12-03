@@ -1,0 +1,175 @@
+# Portfolio runs
+
+A portfolio run replays several **legs** in one command and reads them as one pooled result. A leg is one instrument
+on one timeframe set, for example ETH-PERPETUAL on the hourly preset. This is V01c in section 8 of
+[the strategy alignment plan](plans/strategy-alignment-plan.md).
+
+Why it exists: the plan's "Sample size" paragraph says that a 3R trade has an R spread of about 1.8, so 100 trades
+can only show an edge of about 0.35R, and showing a 0.1R edge takes about 1,250 trades. Breadth (V01) is the
+cheapest way to get more trades without adding a parameter: run the same rules on ETH-PERPETUAL and on the hourly
+timeframe set.
+
+Backtest only: the simulated broker places no real orders and nothing talks to an exchange.
+
+## Run one
+
+```bash
+npm run backtest:portfolio -- --config portfolio.json [--out runs] [--run-id <portfolio id>] [--quiet] \
+    [--writer <name>] [--allow-dirty]
+```
+
+For a multi-month run, give Node more heap: `node --max-old-space-size=12000 scripts/backtest/portfolio.js ...`
+(see "Large ledgers" in [backtest.md](backtest.md)).
+
+```json
+{
+  "family": "v01-breadth",
+  "purpose": "the zone rules on BTC and ETH, daily and hourly",
+  "from": "2024-12-01",
+  "to": "2025-12-01",
+  "portfolio": {
+    "id": "v01-breadth-2025",
+    "legs": [
+      {"instrument": "BTC-PERPETUAL", "timeframes": "daily",
+       "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+       "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv"},
+      {"instrument": "ETH-PERPETUAL", "timeframes": "daily",
+       "instrumentSpec": "data/deribit/ETH-PERPETUAL/instrument.json", "startingEquity": 1,
+       "data": {"manifest": "data/deribit/ETH-PERPETUAL/1/manifest.json"},
+       "fundingHistory": "data/deribit/ETH-PERPETUAL/funding.csv"}
+    ]
+  }
+}
+```
+
+- `portfolio.id` names the run. It may hold letters, digits, `.`, `_` and `-`, and may not start with `.`.
+  `--run-id` replaces it.
+- `portfolio.legs` is the list of legs, at most 99. Each leg is a run config ([backtest.md](backtest.md)) without
+  `family` and `purpose`. Every other top-level key (here `from` and `to`) is shared by every leg. When a leg sets a
+  key, its value replaces the shared one whole: a leg's `broker` replaces the shared `broker`, it is not merged.
+- The timeframes take a preset (`daily`, `hourly`) or explicit `{"HTF", "ITF", "LTF"}`. A leg on `weekly` or
+  `monthly` is refused before anything is written. The message names the missing bars (`HTF: 1W bars are not
+  supplied yet`). Those presets wait for weekly and monthly bars, which the aggregator does not build.
+- An instrument that the venue config does not list (only BTC-PERPETUAL is listed) needs `instrumentSpec`: the
+  `instrument.json` that `npm run fetch:deribit` writes next to the data ([data.md](data.md)). Its contents are
+  loaded into the normalised config, so they are part of the config hash and the trial record. `startingEquity` is
+  that leg's deposit in the spec's settlement currency (default 1). A BTC-PERPETUAL leg without a spec uses
+  `startingEquityBTC`, as a single run does. Only inverse contracts are accepted: the connector marks the open
+  position with the inverse formula. `sizingMode: "legacy"` is refused on a leg that does not settle in BTC, because
+  the old sizing reads the BTC account.
+- The single-run command (`npm run backtest`) accepts `instrumentSpec` and `startingEquity` too, so any leg can be run
+  alone. It refuses a `portfolio` key (`Unknown config key portfolio`). A config without the two new keys normalises
+  exactly as before: the same config, the same config hash and param hash (a test pins both against master), and the
+  same run files.
+
+## What it writes
+
+- One run folder per leg, `<out>/<portfolio id>-<leg number>-<instrument>-<preset>` (for example
+  `runs/v01-breadth-2025-02-ETH-PERPETUAL-daily`). Each has the files of a single run: `manifest.json`,
+  `ledger.json`, `requests.json`, `decisions.json`, `tradelog.csv`, `metrics.json`, `report.md`. The preset part is
+  `custom` for explicit timeframes and `tsmom` for the benchmark.
+- `<out>/<portfolio id>-pooled/` holds `summary.json`, `summary.md` and `weeks.csv`: each leg's result, the pooled
+  result, and the weekly overlap.
+- Run folders are never reused. A folder that already exists stops the portfolio before anything runs.
+
+## The trial ledger
+
+Every leg is its own trial in the ledger ([eval-trials.md](eval-trials.md), "Portfolio runs"). Its record names its
+own instrument, timeframes, costs, instrument spec and data hashes. The purpose gets a suffix such as
+`[portfolio v01-breadth-2025, leg 2 of 4: ETH-PERPETUAL daily]`. The order is fixed:
+
+1. **Check every leg before anything is written.** For each leg: the config normalises, the instrument is listed or
+   has a spec, the trial checks pass (family, writer, a clean tree, the ledger verifies and extends the committed
+   copy), the run folder is free, the holdout guard accepts the whole load range including the warm-up, and the data
+   manifest reaches back to the warm-up start. One failing check refuses the whole portfolio, and no trial is
+   written. So a bad leg 3 cannot leave legs 1 and 2 run and the rest missing.
+2. **Run the legs one after another, in config order.** Each leg goes through the unchanged single-run code
+   (`runFromConfig`): its `started` record is written before its data is read, and a `finished` or `failed` record
+   after it.
+3. **A leg that fails while it runs** (a corrupt data file, a crash in the engine) is recorded as a `failed` trial
+   with its `error.json`, and **the remaining legs still run**. The command then exits 1, and the pooled figures
+   are not computed (`pooled.complete: false`). Running the rest is the choice here because their trials were
+   checked and planned. Stopping would leave planned legs unrun, and the evidence of whether the failure is specific
+   to one leg would be lost. The failed leg stays in the trial count either way.
+
+The same portfolio config gives the same legs in the same order with the same run ids, so it gives the same set of
+trials. Running it again needs a new `--out` or `--run-id`, and the ledger counts each leg as a repeat of the earlier
+finished trial with the same config, code and data.
+
+## Capital model
+
+**Independent accounts per leg.** Each leg has its own simulated broker and its own deposit in its own settlement
+currency: BTC-PERPETUAL settles in BTC and ETH-PERPETUAL in ETH. No balance, margin or position limit is shared.
+There is no combined equity curve in any currency, and no figure here claims one.
+
+## Pooling
+
+The pooled result pools the R multiples of every leg's closed trades, ordered by exit time. R is unitless (net P&L
+over the planned risk, both in the leg's settlement currency), so it can be pooled across currencies. The pooled
+metrics are the same ones a single run reports, computed the same way (`computeMetrics` in
+`src/backtest/metrics.js`): the trade count, the mean R with its 95% block-bootstrap interval (weekly blocks), and the
+smallest edge the count can tell from zero (`min_detectable_edge_r`, 80% power). They are computed only when every
+leg finished. The per-leg figures sit next to the pooled ones in `summary.md`.
+
+What pooling R assumes, and what it does not fix:
+
+- **Equal risk per trade.** Pooling treats one R on one leg as the same bet as one R on another. That holds only
+  when every leg sizes with the same settings (the same `riskPct` of its own equity), as the legs here do.
+- **Correlation is not removed.** BTC and ETH move together, and one instrument on two timeframe sets trades many
+  of the same moves. The pooled count of N trades is not N independent observations. It overstates the evidence,
+  and the interval is too narrow by an unknown amount. The weekly block bootstrap keeps the trades of one week
+  together, but does nothing about dependence across weeks.
+- **The overlap is shown, not corrected.** `weeks.csv` lists, per exit week (Monday 00:00 UTC, the ledger's
+  week), each leg's trade count and R. `summary.md` gives the number of weeks with exits from two or more legs, the
+  share of trades in those weeks, and for each pair of legs the correlation of their weekly R over the weeks both
+  replayed. A high correlation means the legs add less evidence than their trade count suggests.
+
+## Lookahead and determinism
+
+- Each leg is a separate replay with its own connector, clock, data load and holdout check. No leg can read another
+  leg's bars or state. The pooled result reads only the legs' closed trades, after every leg has finished.
+- Tests (`__tests__/backtest.portfolio.unit.test.js`): the same portfolio config run twice gives the same per-leg
+  ledger hashes, the same pooled figures and the same config hashes. Each leg's config, ledger, requests and
+  decisions hashes equal those of the same config run alone through `npm run backtest`. A hand-computed ETH trade
+  checks the fill prices, the maker fees, one funding charge and the P&L in ETH. The trade log, the metrics and the
+  report accept the ETH account.
+
+## Breadth runs, 2024-12-01 to 2025-12-01 (fixed before the first run)
+
+This section was written and committed before any real-data portfolio run.
+
+- **Hypothesis.** The unchanged zone rules have a positive expectancy in R. Breadth adds trades to test it on.
+  Family `v01-breadth` (the plan's V01 row: "Breadth: the same rules on ETH-PERPETUAL and on the Hourly and Weekly
+  timeframe sets"). Weekly is left out because its bars do not exist yet.
+- **Legs, in this order.** 1: BTC-PERPETUAL, daily preset. 2: ETH-PERPETUAL, daily preset. 3: BTC-PERPETUAL,
+  hourly preset. 4: ETH-PERPETUAL, hourly preset. Portfolio id `v01-breadth-2025`.
+- **Rules.** Every rule switch at its spec value: the run-config defaults (`contextRules`, `zoneDetection`,
+  `freshnessRules`, `sizingMode`, `marketSetup`, `exitRules` all `spec`; `exitPlan` `plan1`, `trailMode` `off`,
+  `entryMode` `limit`, `stopBufferTicks` 2, `stopBufferAtr` 0.1). No key is set, so every value is the default
+  `normaliseConfig` writes out. Master does not yet carry a zone-baseline config or trial (issue #61, the as-is
+  baseline report, is still open when this is written), so there was none to copy.
+- **Range.** `from` 2024-12-01, `to` 2025-12-01, the same for every leg. The end is the holdout boundary. The start
+  is chosen for run time, not for results. Issue #134 is open: the engine's bar and base maps grow without bound,
+  and a six-week daily-preset replay already slowed from about 7,900 to about 1,100 bars per second ("Speed" in
+  [backtest.md](backtest.md), "Known limits"). Replay time therefore grows faster than the length of the range, and a
+  multi-year leg would take on the order of a day. One common year keeps the four legs on the same weeks, so their
+  overlap and correlation are measured on the same calendar. ETH-PERPETUAL's later history (1-minute data from
+  2019-03-14, funding from 2019-04-30, against BTC-PERPETUAL's 2018-08-14 and 2019-04-30) does not bind in this
+  window: both instruments have data for the whole warm-up (93 days before 2024-12-01) and range.
+- **Costs.** The defaults: `fillRule` `trade_through`, 2 ticks of penetration and slippage, `pessimistic` same-bar
+  mode, resting limits fill at their own price. Fees are each instrument's own commission: maker 0.00015 and taker
+  0.00035 for both. For ETH-PERPETUAL these come from its `instrument.json`, fetched 2026-12-03, and are today's
+  values applied to the past ([data.md](data.md)). Funding comes from each instrument's fetched `funding.csv`
+  (`fundingHistory`).
+- **Equity.** 1 BTC on the BTC legs (`startingEquityBTC` default) and 1 ETH on the ETH legs (`startingEquity`
+  default). Research default. R does not depend on the deposit except through rounding the size to whole contracts.
+- **Data.** The 1-minute files and funding files fetched once with `--to 2025-12-01`, by their manifests' hashes,
+  which every trial record holds.
+- **What is reported.** For each leg and pooled: the trade count with an R multiple, the mean R with its 95%
+  block-bootstrap interval, and the smallest edge the count can tell from zero. Also the weekly overlap. The result
+  is stated as it is, edge or no edge. Nothing is tuned or re-run with other settings in this task. A failed or
+  repeated run stays in the ledger and is named in the pull request.
+
+### Result
+
+To be filled in from the run.

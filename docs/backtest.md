@@ -60,6 +60,8 @@ and timeframes (see the `marketSetup` row below).
    | `strategy` | `zones` | What is replayed: `zones` (the trading engine) or `tsmom` (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md)). A `zones` config normalises to exactly what it did before this key existed (no `strategy` field), so its config hash and every output are unchanged; a test pins them. `tsmom` refuses `timeframes`, `contextRules`, `zoneDetection`, `freshnessRules`, `sizingMode`, `marketSetup` and the T23 entry and exit keys |
    | `tsmom` | the defaults in [benchmark-tsmom.md](benchmark-tsmom.md) | Overrides of the benchmark's parameters (`strategy: "tsmom"` only). The normalised config records every parameter, so the hash covers them |
    | `fundingHistory` | none | Path of the fetched `funding.csv` ([data.md](data.md)). Its rows inside the replay range become the broker's `fundingSeries` (below, "Funding history"); the manifest records the file's sha256 and the rows used. Either strategy |
+   | `instrumentSpec` | none | Path of the fetched `instrument.json` ([data.md](data.md)) for an instrument the venue config does not list, such as ETH-PERPETUAL (inverse contracts only). The spec is loaded into the normalised config, so its contents are in the config hash and the trial record. A config without it is unchanged ([backtest-portfolio.md](backtest-portfolio.md)) |
+   | `startingEquity` | 1 | With `instrumentSpec` only: the deposit in the spec's settlement currency (ETH for ETH-PERPETUAL). Such a config has no `startingEquityBTC`, and `sizingMode: "legacy"` is refused unless it settles in BTC |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -74,6 +76,9 @@ and timeframes (see the `marketSetup` row below).
    in the config, on a ledger that does not verify, or on a dirty working tree (`--allow-dirty` overrides that and is
    recorded), and it writes the trial's `started` record before any data is read. `--writer <name>` names the ledger
    file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps.
+
+   Several instruments or timeframe sets in one command, with one pooled result: `npm run backtest:portfolio`
+   ([backtest-portfolio.md](backtest-portfolio.md)).
 
 ## Output (`runs/<run id>/`, git-ignored)
 
