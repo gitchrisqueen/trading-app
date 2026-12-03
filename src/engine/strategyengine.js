@@ -20,13 +20,15 @@ const matrix = require('./matrix');
 const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules, assertZoneDetection} = require('./params');
 const tlUtils = require('../utils');
+const barseries = require('./barseries');
 
 const ROLES = Object.freeze(['HTF', 'ITF', 'LTF']);
 
 /**
  * The bars of a bar map between `from` and `to`, clamped to the first and last bar and to `now`, as a Map in the
  * engine's order (`[...entries].sort()` with no comparator). Same result as `TradingLogic.getBarsMapped`, which
- * calls this.
+ * calls this. A BarSeries (src/engine/barseries.js) answers with binary searches; any other Map is copied and
+ * sorted, as before.
  * @param {Map<number, Object>} barMap - bar time -> bar
  * @param {number} from
  * @param {number} to
@@ -34,12 +36,22 @@ const ROLES = Object.freeze(['HTF', 'ITF', 'LTF']);
  * @returns {Map<number, Object>}
  */
 function getBarsMapped(barMap, from, to, now) {
-    let sorted = [...barMap.entries()].sort();
-    let firstBar = sorted.length > 0 ? sorted[0][1] : undefined;
-    let lastBar = sorted.length > 0 ? sorted[sorted.length - 1][1] : undefined;
-    from = Math.min(Math.max(from, firstBar.time), now);
-    to = Math.min(Math.min(to, lastBar.time), now);
-    return new Map(sorted.filter(([, v]) => (from <= v.time && v.time <= to)));
+    return barseries.getRange(barMap, from, to, now);
+}
+
+/**
+ * Touch count of a zone over the bars from its last bar to `now` (freshness.getZoneTouchCount on
+ * `getBarsMapped(barMap, lastZoneBarTime, now, now)`). A BarSeries extends a cached count instead of recounting.
+ * @param {Array<Object>} zone
+ * @param {Map<number, Object>} barMap
+ * @param {number} now
+ * @returns {number}
+ */
+function getZoneTouchCount(zone, barMap, now) {
+    if (barMap instanceof barseries.BarSeries) {
+        return barMap.touchCount(zone, now, now, freshness.createTouchCounter, freshness.getZoneTouchCount);
+    }
+    return freshness.getZoneTouchCount(zone, getBarsMapped(barMap, zone[zone.length - 1].time, now, now));
 }
 
 /**
@@ -161,7 +173,7 @@ class StrategyEngine {
 
     /** @private */
     touchCount(zone, barMap, now) {
-        return freshness.getZoneTouchCount(zone, getBarsMapped(barMap, zone[zone.length - 1].time, now, now));
+        return getZoneTouchCount(zone, barMap, now);
     }
 
     /** @private */
@@ -252,6 +264,7 @@ class StrategyEngine {
 
 StrategyEngine.ROLES = ROLES;
 StrategyEngine.getBarsMapped = getBarsMapped;
+StrategyEngine.getZoneTouchCount = getZoneTouchCount;
 StrategyEngine.toBarMap = toBarMap;
 
 module.exports = StrategyEngine;
