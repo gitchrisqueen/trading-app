@@ -375,10 +375,13 @@ measured on the spot and not stored. Nothing is measured under `legacy`.
 
 **Profit zone per trade.** Reward is the distance from the planned entry to the near (proximal) line of the nearest
 **fresh** opposing zone ahead of the entry in the trade's direction (`nearestOpposingReward`; the fresh zones are
-`freshsupply` for a buy and `freshdemand` for a sell, from the T20 definition). Risk is the distance from the entry to
-the trade plan's own stop, whatever it is (today the distal line, with no buffer: the stop buffer is the exits task, T23,
-which will change the risk this reads automatically). The bracket's target is still the opposing zone that
-`getOpposingZoneFrom` picks, which need not be fresh, so a trade can exist with a profit-zone score of 0.
+`freshsupply` for a buy and `freshdemand` for a sell, from the T20 definition). Risk is the distance from the planned
+entry to the planned stop. The planned entry and stop are the trade plan's own (`plannedEntryAndStop`): under
+`exitRules: 'spec'` (T23) the limit entry (the proximal line plus `entryOffsetTicks`) and the stop beyond the distal
+line by the stop buffer, `max(stopBufferTicks x tick, stopBufferAtr x ATR)`; under the legacy exit rules the zone lines.
+The limit entry stands in for a confirmation entry, which has no price until its confirming bar closes. The bracket's
+target is not what the score reads: the plan's target (3R for Plan #1) is set after scoring, and the opposing zone
+that `getOpposingZoneFrom` picks as the target need not be fresh, so a trade can exist with a profit-zone score of 0.
 
 **Open spec question: no opposing fresh zone.** The spec says only that reward is measured to the opposing fresh zone
 (section 9, section 12 item 15). It is silent when there is none ahead, or when the only opposing zone has been revisited.
@@ -398,24 +401,39 @@ intent (`'limit'`, `'confirmation'`, or null when not accepted) and `TradingLogi
 7.5 and 8.5 occur because freshness and the profit zone score 1.5; the sheet the seiden numbers come from gives whole
 numbers only, so 8.5 as a confirmation entry and 7.5 as a skip are this change's reading (open spec question).
 
-**Seiden confirmation orders are not wired.** The confirmation entry is the exits and entry-modes task (T23, PR #140,
-not merged when T21 was built). Until it merges, `TradingLogic.determineTrades` places no order for a setup whose
-decision is a confirmation entry, and logs `Confirmation entry not wired yet`: a limit order would be the wrong entry.
-`engine.oddsenhancers.unit.test.js` holds a `test.failing` for it that names T23, and the golden rule
-`score.seiden.confirmation_at_8` is retagged to T23. The decision itself is data on the intent and is tested.
+**Seiden mode and the confirmation entry (T23).** Under `scoreMode: 'seiden'` the score picks the entry mode of each
+setup, and the global `entryMode` is not used: `oddsEnhancers.entryParams(params, score)` hands `exits.applySpecPlan` the
+mode (a limit entry at the limit score or more, a confirmation entry under it), so a confirmation setup is built with the
+market entry at the confirming close and waits, as T23's confirmation entry does, until a confirming bar exists. In
+`threshold` mode the global `entryMode` of T23 applies as before. The confirmation order is part of the spec exit rules:
+under `exitRules: 'legacy'` (backtest only) a confirmation decision places nothing and the intent is refused
+(`Confirmation entry needs exitRules spec`).
+
+**Open spec question: seiden's confirmation tier is almost unreachable.** A confirmation entry needs price to have come
+back to the zone (T23 item 38), and the return is a visit, so at the confirming bar the zone's freshness is 1.5, not 3.
+The other three enhancers add up to a whole number or a half: with freshness 1.5 the totals that can occur are
+1.5 plus strength 0 to 2, time 0 to 2 and a profit zone of 0, 1.5 or 3, which gives 8.5 but never exactly 8. So of the
+two scores the table calls a confirmation entry (8 and 8.5), only 8.5 can be reached at a confirming bar, and only with
+strength 2, time 2 and profit zone 3. The thresholds come from a six-factor sheet and do not carry over to these four
+enhancers; the spec owner should rule on them (score before the return, or other thresholds). The mechanism works and
+is tested; with these numbers it would rarely trade.
 
 **Where old bars are still read after this change** (issue #134). Scoring no longer reads old bars: strength and time
-come from the stored measures, freshness from the T20 counter, the profit zone from zone lines. Still reading old bars:
+come from the stored measures (the ATR is read from the fifteen bars before a zone's last base bar, once, at detection),
+freshness from the T20 counter, the profit zone from zone lines and the market's tick and ATR. Still reading old bars:
 the curve's `legOutDirection` (every fresh HTF zone scans the HTF bar array for its first exciting bar after the
-base), `determineTrend` (every ITF bar on every ITF bar), and the zone rescan, which reads only the bars from the newest
-zone's first leg-in. Under `scoringRules: 'legacy'` `getLegsOut` also reads from the opposing zone's end. The bar map is
-still not trimmed (`removeFirstBarFromMap` keeps every bar from the oldest zone's leg-in), because of those readers.
+base), `determineTrend` (every ITF bar on every ITF bar), the exit rules' market (`getExitMarket` and the engine's
+`closedBars`: every closed bar of the zone's timeframe is read for the ATR of the stop buffer, on each trade
+decision), and the zone rescan, which reads only the bars from the newest zone's first leg-in. Under `scoringRules:
+'legacy'` `getLegsOut` also reads from the opposing zone's end. The bar map is still not trimmed
+(`removeFirstBarFromMap` keeps every bar from the oldest zone's leg-in), because of those readers.
 
-**Measured by hand, not reproduced by CI.** Measured on 2026-12-03. BTC-PERPETUAL 1-minute Deribit candles, daily preset
-(1D / 60 / 15), replay 2025-03-01 to 2025-06-01 (132,480 bars, all before the holdout), everything else at its default
-(spec zone detection, context rules, freshness and sizing; no funding). Each scoring mode is one trial in the ledger
-`eval/trials/t21-odds-enhancers.jsonl` (family `zone-baseline`). To reproduce, fetch the data as in the T20 section, then
-run the same config twice, changing only `scoringRules` (`spec` and `legacy`):
+**Measured by hand, not reproduced by CI.** Measured on 2026-12-03 at the head of this branch after it was merged with
+T23 and V05a. BTC-PERPETUAL 1-minute Deribit candles, daily preset (1D / 60 / 15), replay 2025-03-01 to 2025-06-01
+(132,480 bars, all before the holdout), everything else at its default (spec zone detection, context rules, freshness,
+sizing and exit rules; no funding). Each scoring mode is one trial in the ledger `eval/trials/t21-odds-enhancers.jsonl`
+(family `zone-baseline`). To reproduce, fetch the data as in the T20 section, then run the same config twice, changing
+only `scoringRules` (`spec` and `legacy`):
 
 ```bash
 npm run backtest -- --config <config file> --run-id <id>
@@ -427,46 +445,49 @@ npm run backtest -- --config <config file> --run-id <id>
 
 | | `legacy` scoring (minimum 7) | `spec` scoring (minimum 8) |
 |---|---|---|
-| Brackets queued (`decisions.json`) | 191 | 217 |
-| `placeOrder` requests | 161 | 227 |
-| Fills (ledger): entries / stops / targets | 50 / 50 / 0 | 71 / 70 / 1 |
-| Trades in the report | 50 | 71 |
-| Realised P&L, fees (BTC) | 0.1135, 0.0836 | 0.1520, 0.1217 |
-| Expectancy per trade (R), bootstrap 95% interval | 0.287 [-0.150, 1.211] | 0.125 [-0.195, 0.336] |
-| Ledger sha256 | `30228b9e...d04` | `82662776...3e2` |
+| Brackets queued (`decisions.json`) | 432 | 499 |
+| `placeOrder` requests | 274 | 347 |
+| Fills (ledger): entries / stops / targets | 86 / 63 / 23 | 108 / 85 / 23 |
+| Trades in the report | 86 | 108 |
+| Win rate | 26.7% | 21.3% |
+| Realised P&L, fees (BTC) | -0.0384, 0.1250 | -0.1101, 0.1602 |
+| Expectancy per trade (R), bootstrap 95% interval | -0.316 [-0.569, 0.047] | -0.437 [-0.760, 0.021] |
+| Ledger sha256 | `280c7f71...097f` | `8792df92...b98a` |
 
-The `legacy` row is the T20 `spec`-freshness row exactly (191 brackets, 161 `placeOrder`, 100 fills), which is the check
-that the legacy scoring reproduces the pre-T21 behaviour.
+The ledger also holds two earlier trials of the same two configs, run before T23 was merged into this branch (the old
+exit rules): 191 and 217 brackets, 100 and 142 fills, positive realised P&L. They are counted and not reported: the exit
+rules differ, so the rows are not comparable, and the sign of the P&L is a reminder of how much the exit rules matter.
 
 The distribution of scores comes from a throwaway wrapper (not in the repo, so not reproducible from the repo) that
-replays the same config and records the score of every bracket the engine evaluates, once per distinct bracket (direction,
-stop, entry and target prices). Its ledger hashes equal the two trials' `ledger_sha256` above, so it changed no decision.
-It counts distinct brackets, not queue events (217 queue events repeat some prices when a zone pair re-forms). 172
-distinct brackets were evaluated, 106 of them with a reward-to-risk of 3 or more (the same 106 under both scorings).
-The highest score each reached:
+replays the same config and records the score of every bracket the engine evaluates, once per distinct bracket
+(direction, stop, entry and target prices). Its ledger hashes equal the two trials' `ledger_sha256` above, so it changed
+no decision. It counts distinct brackets, not queue events (the 499 and 432 queue events repeat some prices when a zone
+pair re-forms). 1,055 distinct brackets were evaluated; 781 of them pass the reward-to-risk filter of the exit rules
+(the same 781 under both scorings). The highest score each of the 781 reached:
 
-| Score | 2 | 4 | 5 | 5.5 | 6 | 6.5 | 7 | 7.5 | 8 | 8.5 | 9 | 10 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `legacy` | 2 | 4 | 10 | 4 | 8 | 14 | 13 | 0 | 28 | 8 | 0 | 15 |
-| `spec` | 0 | 0 | 3 | 0 | 3 | 7 | 2 | 3 | 28 | 3 | 23 | 34 |
+| Score | 2 | 3 | 3.5 | 4 | 4.5 | 5 | 5.5 | 6 | 6.5 | 7 | 7.5 | 8 | 8.5 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `legacy` | 12 | 0 | 0 | 72 | 0 | 97 | 18 | 91 | 90 | 138 | 0 | 133 | 62 | 0 | 68 |
+| `spec` | 2 | 12 | 13 | 16 | 10 | 35 | 7 | 30 | 87 | 26 | 87 | 84 | 48 | 121 | 203 |
 
-| Brackets with RR of 3 or more reaching at least | 7 | 8 | 9 |
+| Brackets passing the filter and reaching at least | 7 | 8 | 9 |
 |---|---|---|---|
-| `legacy` | 64 | 51 | 15 |
-| `spec` | 93 | 88 | 57 |
+| `legacy` | 401 | 263 | 68 |
+| `spec` | 569 | 456 | 324 |
 
-Under `seiden` the 106 would split into 57 limit entries (9 or more), 31 confirmation entries (8 up to 9) and 18 skipped.
+Under `seiden` the 781 would split into 324 limit entries (9 or more), 132 confirmation entries on the score alone (8
+up to 9: 84 at exactly 8 and 48 at 8.5) and 325 skipped; see the open question above for why the 84 cannot be reached at
+a confirming bar.
 
-What this says: 71 trades in three months under the spec scoring (50 under the legacy scoring) is a low count, and it
-is a finding. At 71 trades the report's own check says the interval is too rough to tell whether it excludes zero; the
-gap between the two expectancies is inside both intervals. The spec scoring sits near the top of its range: 88 of 106
-brackets reach the minimum of 8 and 57 reach 9, so the minimum filters little. Among the 217 queued brackets the mean
-scores are freshness 2.80, strength 1.36, time 1.98 and profit zone 2.98 (of 3, 2, 2 and 3; the legacy scoring's
-means over its 191 are 2.40, 1.16, 1.91 and 2.75). The profit zone is almost always 3 because the 3R gate and the
-profit zone both read reward over risk to an opposing zone, so in practice only freshness and strength separate
-setups. These counts say how often the rules fire; they are not evidence of an edge (no baseline, no out-of-sample
-split, no funding, one window, one run each, and the minimum 8, `strengthBestAtr` and `strengthGoodAtr` are untuned
-research defaults).
+What this says: 108 trades in three months under the spec scoring (86 under the legacy scoring) is a count the report
+itself calls too small to say whether the interval excludes zero, and both expectancies are negative with intervals that
+reach zero. The spec scoring sits near the top of its range: 456 of 781 reach the minimum of 8 and 324 reach 9, so the
+minimum filters little. Among the 499 queued brackets the mean scores are freshness 2.84, strength 1.40, time 1.97 and
+profit zone 2.99 (of 3, 2, 2 and 3; the legacy scoring's means over its 432 are 2.48, 0.99, 1.82 and 2.81). The profit
+zone is almost always 3 because the reward-to-risk filter and the profit zone both read reward over risk to an opposing
+zone, so in practice only freshness and strength separate setups. These counts say how often the rules fire; they are
+not evidence of an edge, and not of its absence either (no baseline, no out-of-sample split, no funding, one window, one
+run each, and the minimum 8, `strengthBestAtr` and `strengthGoodAtr` are untuned research defaults).
 
 **Rolling back T21.** `scoringRules: 'legacy'` is for backtest comparison only and does not roll back a live engine. To
 undo the change, `git revert <sha>` the T21 squash commit on `master`. Run configs and hashes made before T21 will not
