@@ -176,17 +176,21 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Install release tooling from the lockfile
-        # --ignore-scripts: no package lifecycle script (this repo has a postinstall) runs in the
-        # job that holds a write token.
-        run: npm ci --ignore-scripts
+          # The release tooling has its own lockfile; the app lockfile is not used by this job.
+          cache-dependency-path: tools/release/package-lock.json
+      - name: Install release tooling from its own lockfile
+        # tools/release is a separate package (exact pins, no app dependencies). --ignore-scripts:
+        # no package lifecycle script runs in the job that holds a write token.
+        run: npm ci --ignore-scripts --prefix tools/release
       - name: Run semantic-release
         env:
           # The token is on this step only. semantic-release uses it to push the tag and to
           # create the GitHub Release.
           GITHUB_TOKEN: ${{ github.token }}
-        # --no-install: a missing local binary must never fetch from the registry with a write token.
-        run: npx --no-install semantic-release
+        # Run from the repository root so it reads .releaserc.json and the git history. The local
+        # binary is called by path: a missing one must fail, never fetch from the registry with a
+        # write token.
+        run: tools/release/node_modules/.bin/semantic-release
       - name: Read the tag semantic-release created
         id: created
         env:

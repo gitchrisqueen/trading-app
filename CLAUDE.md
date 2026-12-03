@@ -66,6 +66,8 @@ npm run testintdebug      # integration tests only (*.int.test.js)
   commit below it). It then pushes tag `vX.Y.Z`, a GitHub Release
   with generated notes, and Docker image `frostbyte07/btc-trading-app:vX.Y.Z` plus `:latest`. No release
   PR, no commit back to master, no npm publish. This is the only place that publishes the image.
+  semantic-release lives in its own package, `tools/release/` (own `package.json` and lockfile, exact
+  pins), not in the app's `package.json`; it is installed only by the release job.
   Undo a release: roll forward with a `fix:` PR, or fully undo in this order: disable the Release workflow,
   delete the GitHub Release, the tag and the Docker Hub `vX.Y.Z` tag, re-point `latest`, merge the fix,
   re-enable the workflow (details in `docs/releasing.md`).

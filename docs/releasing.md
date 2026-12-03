@@ -57,40 +57,21 @@ a major bump, and release notes quote commit text, so read the squash message be
 
 ## First version
 
-No `v*` tag exists yet and `package.json` says `0.1.1`. semantic-release ignores that field and, with no
-tag, cuts `v1.0.0` from the whole history. The first minute-17 run after the workflow reaches master does
-this on its own if Jest is green, so choose before merging:
+The baseline tag `v0.1.1` already exists on master (commit `3d3962aa893e`), so the first automatic release
+counts from it: a `feat` after it gives `v0.2.0`, a `fix` or `perf` gives `v0.1.2`, and a breaking change
+gives `v1.0.0`. Commits before the tag never release. Nothing else has to be done before merging.
 
-- Accept `v1.0.0`: do nothing.
-- Start lower with a baseline tag. Every `feat`, `fix` or `perf` commit after the tagged commit becomes
-  a release at the next minute-17 run once the workflow is on master, so tag and merge back to back:
-  1. Make sure nothing else is about to merge. Then tag the tip of master and push the tag:
-     `git fetch origin master && git tag v0.1.1 "$(git rev-parse origin/master)" && git push origin v0.1.1`.
-  2. Merge this PR straight away, with no other merge in between. Its squash title starts with `ci:`,
-     which does not release.
-  3. Right after the merge run
-     `git fetch origin master && bash scripts/ci/releasable-commits.sh v0.1.1..origin/master`.
-     Accepted output: `0`. (Before the merge the script is not on master yet; only
-     `git rev-list v0.1.1..origin/master` is available, and it is empty by construction right after step 1.)
-  4. If the count is not 0, disable the Release workflow before minute 17 (Actions, Release, Disable
-     workflow), then decide: accept that release, or fix the tag as in "Undo a baseline tag" below.
-  5. Give the baseline a GitHub Release so the hourly check does not warn about it:
-     `gh release create v0.1.1 --verify-tag --notes baseline`. A baseline has no image. The next release
-     counts from the tag (a `feat` after it gives `v0.2.0`). The baseline Release shows as GitHub's
-     "Latest" until the first real release.
-- Not ready: either (a) do not merge yet, or (b) merge and disable the Release workflow (Actions, Release,
-  Disable workflow, or `gh workflow disable release.yml`) in the same sitting, before minute 17, with no
-  baseline tag pushed. If you want a baseline, follow steps 1 to 5 above instead. Before re-enabling a
-  disabled workflow, choose again between accepting `v1.0.0` and a baseline tag; with no baseline tag the
-  next run cuts `v1.0.0`.
-
-Timing: do not start the baseline steps between minute 10 and minute 17 of an hour, so the merge and the
-count in step 3 finish before the next run. Before merging, check that no commit in the PR carries a
-`BREAKING CHANGE:` line: `git log origin/master..HEAD --format=%B | grep -E '^BREAKING[ -]CHANGE'` must
-print nothing (run it on the PR branch).
-
-Running the workflow by hand with no baseline tag also publishes `v1.0.0`. With a baseline tag and only
-non-releasable commits after it, expect a skipped `release` job and a green run.
+- The baseline has no GitHub Release yet, so each hourly run prints a warning that `v0.1.1` has no Release.
+  Create one to silence it: `gh release create v0.1.1 --verify-tag --notes baseline`. A baseline has no
+  image. The baseline Release shows as GitHub's "Latest" until the first real release.
+- Before merging, check that no commit in the PR carries a `BREAKING CHANGE:` line (it would release
+  `v1.0.0`): `git log origin/master..HEAD --format=%B | grep -E '^BREAKING[ -]CHANGE'` must print nothing
+  (run it on the PR branch).
+- To hold releases after the merge (for example to review the first release by hand), disable the Release
+  workflow (Actions, Release, Disable workflow, or `gh workflow disable release.yml`) and re-enable it when
+  ready.
+- Running the workflow by hand with only non-releasable commits after the tag gives a skipped `release`
+  job and a green run.
 
 ### Undo a baseline tag
 
@@ -112,8 +93,8 @@ semantic-release finds nothing). How a failure behaves depends on when it happen
   while the newest tag has no GitHub Release, but a missing image is not detected. After any red Release run, open it the same day and use the table below.
   GitHub emails only the person who last changed the workflow, so the owner should watch the Actions tab.
 
-After merge, run the workflow once by hand and watch it (with no baseline tag this publishes `v1.0.0`;
-with a baseline tag and only non-releasable commits after it, expect a skipped `release` job and a green run).
+After merge, run the workflow once by hand and watch it (with the `v0.1.1` baseline and only non-releasable
+commits after it, expect a skipped `release` job and a green run).
 To run the recovery path from a terminal:
 `gh workflow run release.yml --ref master -f republish_tag=vX.Y.Z`.
 
@@ -164,8 +145,13 @@ tag list with the GitHub Releases list; any tag without a Release is suspect.
   pushed by hand does not publish an image.
 - Tags created with `GITHUB_TOKEN` do not start other workflows, which is why the image is built
   inside `release.yml`.
-- semantic-release and its plugins are pinned to exact versions in `package.json`; the lockfile
-  carries the integrity hashes. Release config is `.releaserc.json` (commit-analyzer,
-  release-notes-generator and github plugins only).
+- semantic-release and its plugins live in their own package, `tools/release/` (`package.json` with exact
+  pins, plus its own `package-lock.json` that carries the integrity hashes). The app's `package.json` and
+  `package-lock.json` do not list them, so the app install and the Docker image are unaffected. The release job
+  runs `npm ci --ignore-scripts --prefix tools/release` and then
+  `tools/release/node_modules/.bin/semantic-release` from the repository root, which reads `.releaserc.json`.
+  To bump a version, edit `tools/release/package.json`, run `npm install --package-lock-only
+  --ignore-scripts` in that directory, and commit both files. Release config is `.releaserc.json`
+  (commit-analyzer, release-notes-generator and github plugins only).
 - The pre-check lives in `scripts/ci/` and its regex is covered by
   `__tests__/ci.release-classifier.unit.test.js`.
