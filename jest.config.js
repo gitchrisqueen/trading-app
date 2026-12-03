@@ -187,6 +187,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // risksizing (V09, issue #104): measured 100 / 100 / 100 / 100
+        "**/src/engine/risksizing.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/engine/livegate.js": {
             "statements": 99,
             "branches": 99,

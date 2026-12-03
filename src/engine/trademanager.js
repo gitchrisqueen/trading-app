@@ -832,16 +832,20 @@ class TradeManager {
             this._bracketSeq++;
         }
         this._armedAmounts.delete(uid);
+        const riskFraction = this._openRisk.get(uid);
         this._openRisk.delete(uid);
-        this.recordTradeResult(uid);
+        this.recordTradeResult(uid, riskFraction);
     }
 
     /**
      * Risk limits (T24): a bracket whose legs were armed is finished; its result (the equity change since its
-     * legs were armed, fees included) feeds the loss streak. Unknown equity records nothing.
+     * legs were armed, fees included) feeds the loss streak. Unknown equity records nothing. With the share of equity
+     * the trade risked, the result also goes to the host's V09 sizing (recordSizingTrade), which ignores it unless
+     * params.riskSizing is set.
      * @param uid
+     * @param {number} [riskFraction] - the trade's loss at the stop as a share of equity, as recorded at its entry
      */
-    recordTradeResult(uid) {
+    recordTradeResult(uid, riskFraction) {
         if (!this._tradeEquity.has(uid)) {
             return;
         }
@@ -851,6 +855,9 @@ class TradeManager {
         this.observeRiskEquity();
         if (Number.isFinite(risk.equity) && Number.isFinite(start)) {
             risk.recordTradeResult(risk.equity - start);
+            if (typeof this.host.recordSizingTrade === 'function') {
+                this.host.recordSizingTrade({pnl: risk.equity - start, startEquity: start, riskFraction: riskFraction});
+            }
         }
     }
 

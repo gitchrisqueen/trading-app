@@ -23,6 +23,8 @@ const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, SCORING_RULES, SCORE_MOD
 const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
+// V09 (issue #104): volatility target and capped fractional Kelly, written only when set (docs/sizing.md)
+const {resolveRiskSizing} = require('../../src/engine/risksizing');
 const tsmom = require('../../src/strategies/tsmom');
 const carry = require('../../src/strategies/carry');
 const {loadFundingSeries, loadFundingRows} = require('../../src/backtest/fundinghistory');
@@ -43,8 +45,10 @@ const BENCHMARKS = {tsmom: tsmom, carry: carry};
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
 // Exit keys written into the normalised config and the engine parameters only when set and not the default (V08a)
 const OPTIONAL_EXIT_KEYS = ['timeStopBars'];
+// Sizing keys written into the normalised config and the engine parameters only when set (V09)
+const OPTIONAL_SIZING_KEYS = ['riskSizing'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
-    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS);
+    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, OPTIONAL_SIZING_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -97,7 +101,7 @@ function normaliseConfig(raw) {
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
         'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
         'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory',
-        'carry'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS);
+        'carry'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, OPTIONAL_SIZING_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -181,6 +185,16 @@ function normaliseConfig(raw) {
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
+    // riskSizing (V09): every setting written out; a missing key is fixed-fraction sizing and stays out of the hash
+    const sizingParams = {};
+    if (raw.riskSizing !== undefined) {
+        try {
+            sizingParams.riskSizing = resolveRiskSizing(raw.riskSizing);
+        } catch (e) {
+            throw new Error(`Config ${e.message}`);
+        }
+        if (sizingMode !== 'spec') throw new Error("Config riskSizing needs sizingMode 'spec'");
+    }
     return Object.assign(common, {
         timeframes: resolveTimeframes(raw.timeframes || 'daily', marketSetup),
         broker: broker,
@@ -192,7 +206,7 @@ function normaliseConfig(raw) {
         scoreMode: scoreMode,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
-    }, exitParams, funding);
+    }, exitParams, sizingParams, funding);
 }
 
 /**
@@ -299,6 +313,8 @@ function engineParams(config) {
         sizingMode: config.sizingMode, marketSetup: config.marketSetup, instrument: config.instrument,
         ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]])),
         ...Object.fromEntries(OPTIONAL_EXIT_KEYS.filter((key) => config[key] !== undefined)
+            .map((key) => [key, config[key]])),
+        ...Object.fromEntries(OPTIONAL_SIZING_KEYS.filter((key) => config[key] !== undefined)
             .map((key) => [key, config[key]]))};
 }
 
