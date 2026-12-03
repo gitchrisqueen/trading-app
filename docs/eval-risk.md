@@ -68,8 +68,8 @@ The write is atomic (a temp file in the run folder, then a hard link to the fina
 already there and differs is never replaced: the command stops with exit code 1 before it writes anything else.
 
 Order and failures: the command checks the id, reads the run, then writes `judged-daily.json` first, then
-`risk/<id>.json` and `.md`. If a later write fails, `judged-daily.json` stays; running again with the same id is safe, because identical
-bytes are kept ("unchanged") and the rest is written then.
+`risk/<id>.json` and `.md`. If a later write fails, `judged-daily.json` stays; running again with the same id is
+safe, because identical bytes are kept ("unchanged") and the rest is written then.
 
 Exit code 1 for this file has two causes. `already exists and differs`: the file there is not the series this run now
 judges. The run's hashes are verified, so the code that builds the series changed since the file was written. Compare
