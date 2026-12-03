@@ -323,6 +323,7 @@ describe('limit entry missed before it is sent (issue #179, spec section 10)', (
             expect(exits.isLimitEntryMissed('buy', 10000, price)).toBe(false);
             expect(exits.isLimitEntryMissed('sell', 10000, price)).toBe(false);
         }
+        expect(exits.isLimitEntryMissed(undefined, 10000, 9950)).toBe(false);
     });
 });
 

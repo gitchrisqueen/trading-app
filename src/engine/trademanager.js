@@ -373,8 +373,9 @@ class TradeManager {
             // A minimum stop distance or fee filter is not a rule of the spec: the cost-aware variant is issue #180
 
             // LEGACY (exitRules 'legacy', backtest comparison only): if price is between stop and entry, change the
-            // entry to a stop-market order and place it. Under the spec rules this case was handled above
-            if (legacyEntries && tlUtils.btw(currentPrice, bracketOrder.stop.price, bracketOrder.entry.price, false)) {
+            // entry to a stop-market order and place it. Under the spec rules this branch is never taken: a price
+            // between stop and entry is at or past the entry, and that bracket left the queue above (#179)
+            if (tlUtils.btw(currentPrice, bracketOrder.stop.price, bracketOrder.entry.price, false)) {
                 this.log(`Order ${bracketOrder.entry.orderType}| UID: ${uid} | Entry Changed to Stop Market Entry` +
                     ` | Current Price: ${currentPrice}`);
                 if (bracketOrder.entry.orderType.includes("buy")) {
