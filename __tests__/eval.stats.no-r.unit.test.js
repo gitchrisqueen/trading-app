@@ -366,6 +366,14 @@ describe('reading the judged daily series', () => {
             writeJudged(runs(), 'j3', sha256('lj'), points);
             expect(read(row({run_id: 'j3'}))).toBeNull();
         }
+        // The file the risk-bar command of issue #194 writes (src/backtest/riskbar.js) is read as written
+        const {judgedDailyDoc} = require('../src/backtest/riskbar');
+        const returns = Array.from({length: 14}, (_, i) =>
+            ({time: Date.parse(FROM) + (i + 1) * DAY, r: i % 2 ? 0 : 0.01}));
+        fs.mkdirSync(path.join(runs(), 'j4'), {recursive: true});
+        fs.writeFileSync(path.join(runs(), 'j4', 'judged-daily.json'),
+            JSON.stringify(judgedDailyDoc('j4', sha256('lj'), returns), null, 2) + '\n');
+        expect(read(row({run_id: 'j4'})).points).toEqual(returns);
         fs.writeFileSync(path.join(runs(), 'j3', 'judged-daily.json'), 'not json');
         expect(read(row({run_id: 'j3'}))).toBeNull();
         fs.writeFileSync(path.join(runs(), 'j3', 'judged-daily.json'), 'null');
