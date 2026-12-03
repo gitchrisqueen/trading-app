@@ -96,7 +96,7 @@ Every result has `status` (`ok` or `cannot_compute`), `reason`, `value` and, whe
 
 ## Benchmarks
 
-A benchmark run that trades without an R multiple (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md), has no stop, so no R) records `n_trades: 0` and a `weekly_r` of zeros. The three statistics cannot cover it: the command names its family with `no_r_trades`. Scoring benchmarks needs a weekly series on a basis comparable across families, such as the weekly return on equity from the risk-based metrics, in the ledger's `finished` record. That is a change to the ledger record format, which is tracked in its own issue rather than made here.
+A benchmark run that trades without an R multiple (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md), has no stop, so no R) records `n_trades: 0` and a `weekly_r` of zeros. The three statistics cannot cover it: the command names its family with `no_r_trades`. Scoring benchmarks needs a weekly series on a basis comparable across families, such as the weekly return on equity from the risk-based metrics, in the ledger's `finished` record. That is a change to the ledger record format, tracked in issue #163 rather than made here.
 
 ## What these statistics can and cannot tell you
 
