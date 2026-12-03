@@ -58,6 +58,14 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
    logged). It places the entry first and
    the reduce_only stop and target after the fill, keeps one bracket per instrument, and reconciles on every poll.
    It reaches the exchange only through its Broker.
+6. **One trade per zone pair (interim rule, issue #121).** A bracket uid names its stop, entry, target and zone
+   times. Once a bracket finishes (a leg filled, the entry was cancelled or missed, or it was flattened), the
+   TradeManager remembers its uid and never queues or places that uid again in the same process; the first refused
+   repeat prints one `console.warn` line. The set holds the `finishedUidsLimit` most recent uids. The zone and
+   freshness tasks T19 and T20 will define when a zone may be traded again and replace this rule. Independently,
+   every entry fill ends with reduce_only legs placed for the filled amount or the position closed at market: a
+   fill for a finished uid, for a bracket being cleaned up or flattened, or for an untracked uid that no bracket
+   can own is closed at once, and a fill whose arming throws is closed by `flattenIfNotArmed`.
 
 `StrategyEngine.evaluate` runs steps 2 to 4 for all three timeframes in one call, with everything it reads passed
 in the snapshot. `__tests__/engine.strategyengine.unit.test.js` checks it against TradingLogic on 480 fixture
@@ -151,7 +159,7 @@ Every value below is the value the code used before T17, except the sizing rows 
 | `missedEntryCancelFraction` | 2/3 | trade manager: an open entry is cancelled past this share of the reward |
 | `trailStepR` | 1 | trade manager: trail stop step in multiples of the bracket's risk |
 | `bracketReleaseGraceMs` | 15000 | trade manager: wait before freeing a flat bracket |
-| `finishedUidsLimit` | 200 | trade manager: finished bracket uids remembered |
+| `finishedUidsLimit` | 200 | trade manager: finished bracket uids remembered and never queued again (#121) |
 | `uidMaxLength`, `uidSuffixReserve` | 64, 7 | trade plan: the uid length warning |
 | `maxAPIBarInterval` | 5000 | bars: bars per `getBars` request |
 | `historyMinutes` | HTF 133920, ITF 44640, LTF 4320, other 1 | bars: history loaded at start (3 x 31 days, 31 days, 3 days) |
