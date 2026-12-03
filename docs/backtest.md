@@ -48,6 +48,9 @@ comparison (see the `contextRules` row below).
    | `sizingMode` | `spec` | `spec` (size from the stop distance, `riskPct` of the realised balance) or `legacy` (the sizing before T18, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `contextRules` | `spec` | `spec` (curve, trend and decision table as the spec gives them) or `legacy` (the rules before T22, for an A/B comparison; only a backtest may run them). Recorded in the run's config and its hash |
    | `zoneDetection` | `spec` | `spec` (zone detection per the diagrams) or `legacy` (the detection before T19, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
+   | `strategy` | `zones` | What is replayed: `zones` (the trading engine) or `tsmom` (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md)). A `zones` config normalises to exactly what it did before this key existed (no `strategy` field), so its config hash and every output are unchanged; a test pins them. `tsmom` refuses `timeframes`, `contextRules`, `zoneDetection` and `sizingMode` |
+   | `tsmom` | the defaults in [benchmark-tsmom.md](benchmark-tsmom.md) | Overrides of the benchmark's parameters (`strategy: "tsmom"` only). The normalised config records every parameter, so the hash covers them |
+   | `fundingHistory` | none | Path of the fetched `funding.csv` ([data.md](data.md)). Its rows inside the replay range become the broker's `fundingSeries` (below, "Funding history"); the manifest records the file's sha256 and the rows used. Either strategy |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -77,6 +80,19 @@ the same ledger hash**: the connector, the aggregator, the broker and the engine
 decision and use no randomness. Two runs of one config are compared in
 `__tests__/backtest.run-command.unit.test.js`. The timings and `created_at` are wall-clock values and are not part
 of any hash.
+
+## Strategies
+
+The run loop drives an object with `init()` and `drain()` through the connector and the broker; nothing in the loop
+knows which strategy it is. `strategy` in the config picks the object:
+
+- `zones` builds the real `TradingLogic`, as below.
+- `tsmom` builds `TsmomStrategy` (`src/strategies/tsmom.js`). Its `init()` reads the closed daily bars it needs and
+  subscribes to the daily bar; its decisions happen in the awaited bar callback, so `drain()` has nothing left to wait
+  for. It uses the same event order, the same broker, the same order eligibility (an order placed at a daily close
+  fills on the next 1-minute bar at the earliest) and the same lookahead guard. It has no timeframe roles, so
+  `runBacktest` is called without `timeframes`. Its warm-up is its own: `historyDays + 1` days before `from`, moved back
+  to the 08:00 UTC boundary.
 
 ## Event order
 
@@ -140,6 +156,19 @@ reaches into the holdout fails with the guard's `HoldoutError` (`HOLDOUT_LOCKED`
 checked the same way. `HistoricalDataConnector` passes a go/no-go purpose and approval id through to the guard
 only when it loads from disk; no command here does that.
 
+## Funding history
+
+`fundingHistory` points at the `funding.csv` that `npm run fetch:deribit` writes. Each row is one hour of Deribit's
+`public/get_funding_rate_history`. `interest_1h` is the funding that accrued over the hour ending at `time_ms`, and
+`interest_8h` is close to the sum of the last eight `interest_1h` values: on the BTC-PERPETUAL file fetched on
+2026-12-03 (57,755 rows from 2019-04-30) the median absolute difference is about 0.0000001, against a median
+`interest_8h` of about 0.00003. Deribit's API reference only names the fields, so this reading is checked against the
+data, not documented by Deribit. `src/backtest/fundinghistory.js` therefore turns each row into
+`{time_ms: time_ms - 1 hour, rate: 8 x interest_1h}`, and the broker, which charges `rate_8h x bar_ms / 8 h` per
+1-minute bar, charges exactly `interest_1h` of the position over that hour. Only rows whose hour lies inside the replay
+range are used, and the range goes through the holdout guard first. Before the first row (BTC-PERPETUAL funding starts
+on 2019-04-30) the constant `fundingRate8h` applies (default 0), and a gap in the rows keeps the last rate.
+
 ## Warm-up
 
 `init()` loads each timeframe's history ending at the replay start. The windows come from `historyMinutes` in
@@ -166,9 +195,9 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
 
 ## Known limits
 
-- **Funding is not modelled by default.** The command accepts a constant `fundingRate8h`, not the historical
-  series, so a run reports `funding_modelled: false` in its account summary. Deribit funding is usually positive,
-  so a run without it flatters long positions (`docs/backtest-simbroker.md`).
+- **Funding is not modelled by default.** Without `fundingHistory` (or a constant `fundingRate8h`) a run reports
+  `funding_modelled: false` in its account summary. Deribit funding is usually positive, so a run without it flatters
+  long positions (`docs/backtest-simbroker.md`).
 - **Fill timing at the bar open.** Fills in (a) are delivered while the engine's price is still the previous close.
   Live, the engine sees the fill a few milliseconds after it happens, at about the fill price.
 - **No forming-bar updates.** Live, bar callbacks fire on every update of the forming bar; the replay fires once per

@@ -93,7 +93,7 @@ async function settle(connector, engine) {
  * Run one backtest.
  * @param {Object} options
  * @param {HistoricalDataConnector} options.connector
- * @param {{HTF, ITF, LTF}} options.timeframes   Engine timeframe values per role
+ * @param {{HTF, ITF, LTF}} [options.timeframes] Engine timeframe values per role (omit for a strategy without them)
  * @param {number} [options.replayTo]            Exclusive end of the replay, epoch ms (default: end of data)
  * @param {function(HistoricalDataConnector, {onDecision: function(Object): void}): Object} [options.engineFactory]
  *        Builds the engine. Default: the real TradingLogic, constructed with the connector and its clock, as a
@@ -114,10 +114,13 @@ async function runBacktest({connector, timeframes, replayTo = Infinity, engineFa
     const engine = engineFactory ? engineFactory(connector, {onDecision: onDecision}) :
         defaultEngineFactory(connector, params, onDecision);
     // The engine's timeframe roles. TradingLogic has no constructor option for them; app.js sets them through
-    // setIncomeLevel(), whose presets do not include these values, so they are set as properties.
-    engine.HTF = timeframes.HTF;
-    engine.ITF = timeframes.ITF;
-    engine.LTF = timeframes.LTF;
+    // setIncomeLevel(), whose presets do not include these values, so they are set as properties. A strategy
+    // with no timeframe roles (the tsmom benchmark, src/strategies/tsmom.js) is run without `timeframes`.
+    if (timeframes) {
+        engine.HTF = timeframes.HTF;
+        engine.ITF = timeframes.ITF;
+        engine.LTF = timeframes.LTF;
+    }
 
     await engine.init();
     await settle(connector, engine);
