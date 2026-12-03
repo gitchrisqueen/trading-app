@@ -151,12 +151,12 @@ module.exports = {
             "functions": 99,
             "lines": 94
         },
-        // trademanager: measured 88.22 / 85.04 / 81.81 / 88.55
+        // trademanager: measured 92.06 / 89.79 / 85.29 / 92.27 (issue #121 added the repeat and fill-path tests)
         "**/src/engine/trademanager.js": {
-            "statements": 88,
-            "branches": 85,
-            "functions": 81,
-            "lines": 88
+            "statements": 92,
+            "branches": 89,
+            "functions": 85,
+            "lines": 92
         },
         "**/src/utils.js": {
             "statements": 90,
