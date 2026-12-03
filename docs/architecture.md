@@ -127,7 +127,7 @@ Every value below is the value the code used before T17, except the zone-detecti
 |---|---|---|
 | `excitingBodyFraction` | 0.5 | candles: a bar is exciting when its body is more than this share of its range |
 | `baseMinSize` | 2 | zones, legacy detection only: fewest boring bars in a base |
-| `zoneDetection` | `spec` | zones (T19): `spec` (spec sections 4, 4.3, 5.1) or `legacy` (the pre-T19 detection, kept for backtest A/B comparison; `TradingLogic.init` refuses it unless the engine was built with `{backtest: true}`, as the backtest runner does) |
+| `zoneDetection` | `spec` | zones (T19): `spec` (spec sections 4, 4.3, 5.1) or `legacy` (the pre-T19 detection, kept for backtest A/B comparison; `TradingLogic.init` refuses it unless the engine was built with `{backtest: true}`, as the backtest runner does). The wrong-side bracket guard in `tradeplan.js` applies under both |
 | `allowContinuation` | false | zones (T19): also detect Rally-Base-Rally and Drop-Base-Drop. Research default, untested: no image shows them |
 | `minLegInCandles`, `minLegOutCandles` | 1, 1 | zones (T19): fewest exciting candles in each leg. Research default, untested (spec section 12 item 2) |
 | `distalSpan` | `base_plus_first_legout` | zones (T19): the candles the distal wick is taken from; `entire_structure` adds the last leg-in candle (image1, image11). The default is a research default, untested |
