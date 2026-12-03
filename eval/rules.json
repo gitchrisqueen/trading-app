@@ -734,8 +734,7 @@
     "section": "10, 12 item 22",
     "statement": "In confirmation mode, demand enters with a market buy on the LTF close back above the proximal line.",
     "source": "md, research default",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trade.stop.at_distal_without_buffer.demand",
@@ -756,16 +755,14 @@
     "section": "11.2, 12 item 19",
     "statement": "The buy stop sits a buffer of max(2 ticks, 0.1 x ATR) below the distal line.",
     "source": "research default",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trade.stop.buffer_beyond_distal.supply",
     "section": "11.2, 12 item 19",
     "statement": "The sell stop sits a buffer of max(2 ticks, 0.1 x ATR) above the distal line.",
     "source": "research default",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trade.target.opposing_zone",
@@ -779,72 +776,63 @@
     "section": "11.3",
     "statement": "Plan #1 takes profit at 3R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan1.target_3r.sell",
     "section": "11.3",
     "statement": "Plan #1 on a sell takes profit 3R below the entry.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan2.target_2r",
     "section": "11.3",
     "statement": "Plan #2 takes profit at 2R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan1.breakeven_at_2r",
     "section": "11.3",
     "statement": "Plan #1 moves the stop to breakeven (the entry) at +2R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan1.no_move_below_2r",
     "section": "11.3",
     "statement": "Plan #1 leaves the stop alone below +2R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan2.breakeven_at_1r",
     "section": "11.3",
     "statement": "Plan #2 moves the stop to breakeven at +1R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.plan2.no_move_below_1r",
     "section": "11.3",
     "statement": "Plan #2 leaves the stop alone below +1R.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "exit.stop_moves_only_toward_profit",
     "section": "11.2",
     "statement": "A stop is only ever moved toward profit.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "entry.missed.cancel_at_one_third",
     "section": "12 item 25",
     "statement": "An unfilled entry is cancelled once price is 1/3 of the way to the target.",
     "source": "research default",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "entry.missed.keep_before_one_third",
@@ -886,32 +874,28 @@
     "section": "11.3, 12 item 21",
     "statement": "Plan #2 (2R target) is an explicit exception to the 3:1 minimum.",
     "source": "md",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trail.technical.long_moves_after_supply_violated",
     "section": "11.4",
     "statement": "Technical trail: after a close beyond a supply zone, move the stop under a new demand.",
     "source": "image20",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trail.technical.no_move_without_violation",
     "section": "11.4",
     "statement": "Technical trail: with no close beyond a supply zone, the stop does not move.",
     "source": "image20",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "trail.technical.short_mirror",
     "section": "11.4, 12 item 29",
     "statement": "Technical trail, short side: the mirror of the long side.",
     "source": "image20 (mirror)",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "sizing.tick.units",
@@ -1098,8 +1082,7 @@
     "section": "10, 12 item 22",
     "statement": "In confirmation mode, supply enters with a market sell on an LTF close back below proximal.",
     "source": "md, research default",
-    "implemented": false,
-    "task": "T23"
+    "implemented": true
   },
   {
     "id": "atr.simple.default",

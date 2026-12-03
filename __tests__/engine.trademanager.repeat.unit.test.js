@@ -10,6 +10,7 @@
 // TradeManager of a real TradingLogic on an in-memory exchange.
 
 const TradingLogic = require('../src/tradinglogic');
+const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest} = require('../src/backtest/runner');
 const {TIMEFRAMES, INSTRUMENT: BT_INSTRUMENT, PathBuilder, scenario, warmupSentinel, toStore} =
@@ -471,7 +472,7 @@ describe('backtest replay with a repeat signal', () => {
         const c = new HistoricalDataConnector({instrument: BT_INSTRUMENT,
             timeframes: [TIMEFRAMES.HTF, TIMEFRAMES.ITF, TIMEFRAMES.LTF], replayFrom: replayFrom, store: store});
 
-        const result = await runBacktest({connector: c, timeframes: TIMEFRAMES});
+        const result = await runBacktest({connector: c, timeframes: TIMEFRAMES, params: ZONE_LINE_EXITS});
 
         // Stop 99.5: the demand distal line is the lowest wick of the base (T19), not the body (100)
         const uid = `S:99.5|E:101|T:107|${(replayFrom - 13 * 60000) / 1000}|${(replayFrom - 5 * 60000) / 1000}`;

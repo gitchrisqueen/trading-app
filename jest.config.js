@@ -152,6 +152,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // exits (T23): measured 100 / 95.75 / 100 / 100
+        "**/src/engine/exits.js": {
+            "statements": 99,
+            "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
         // barseries (issue #123): measured 100 / 100 / 100 / 100
         "**/src/engine/barseries.js": {
             "statements": 99,

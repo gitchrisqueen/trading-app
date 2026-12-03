@@ -16,7 +16,7 @@ src/app.js
   └─ TradingLogic (src/tradinglogic.js)          orchestrator: same constructor, method names and events
        ├─ params        (src/engine/params.js)   one parameters object: tl.params
        ├─ rule modules  (src/engine/*.js)         pure functions, no I/O, no `this`
-       │    candles · zones · freshness · curve · trend · oddsenhancers · matrix · tradeplan · sizing
+       │    candles · zones · freshness · curve · trend · oddsenhancers · matrix · tradeplan · sizing · exits
        ├─ TradeManager  (src/engine/trademanager.js)   order side, owns the order state
        │    └─ Broker   (src/interfaces/iBroker.js)    orders, position, account
        └─ data connector (src/interfaces/iDataConnector.js)   bars, prices, subscriptions
@@ -39,8 +39,9 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `matrix.js` | The 18-cell decision table of image5 as data (`DECISION_TABLE`); the pre-T22 table as `lookupLegacy` | curve key, trend key | list of `{zone, timeframe}` cells; empty means Wait |
 | `tradeplan.js` | Entry, stop and target; bracket order object (refused when the stop or target is on the wrong side of the entry); uid and label; reward-to-risk | zones, price, odds enhancers, order types | bracket orders, numbers, strings |
 | `sizing.js` | `positionSize` (size from the stop distance, tick form and inverse form, round down, leverage check), config checks, the instrument-spec view, and the legacy sizing kept for backtests | entry, stop, equity, instrument spec, parameters | `{size, reason, ...}`, numbers |
+| `exits.js` | Entries and exits (T23): stop buffer, limit and confirmation entries, the exit plans and their targets, the reward-to-risk filter per plan, the stop moves (breakeven, technical trail), the missed-entry rule, the parameter checks | a bracket, prices, bars, zone lines, parameters | prices, `{stop, reason}` or null, booleans |
 | `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
-| `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, trail stops, broken-bracket clean-up | a Broker and its host (TradingLogic) | orders on the broker |
+| `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, stop moves (spec and legacy), broken-bracket clean-up | a Broker and its host (TradingLogic) | orders on the broker |
 
 ## Data that flows between modules
 
@@ -59,7 +60,8 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 4. **Trade intents.** On the LTF, `determineTrades` asks `matrix.lookupFor` which zones to trade (nothing for an
    unknown curve or trend), builds each trade
    with `tradeplan` (entry and stop from the zone, target from the opposing zone, scores from `oddsenhancers`),
-   filters on reward-to-risk and score, and queues the bracket on the TradeManager.
+   applies the entry mode, stop buffer and exit plan with `exits.applySpecPlan` (T23, under `exitRules: 'spec'`),
+   filters on reward-to-risk (`exits.rewardRiskCheck`) and score, and queues the bracket on the TradeManager.
 5. **Orders out.** The TradeManager places queued brackets when price is ready, sized through the host's
    `getBracketTradeSize` (which calls `sizing.positionSize`; size 0 means the trade is skipped and the reason is
    logged). It places the entry first and
@@ -118,7 +120,7 @@ split, while `__tests__/engine.strategyengine.unit.test.js` only checks that Str
 | T20 (landed) | `freshness.js` | Freshness per spec section 5: visits, incremental counter; the old count stays as `freshnessRules: 'legacy'` |
 | T21 | `oddsenhancers.js` | Scores on the entry zone, ATR strength, profit zone per trade |
 | T22 (landed) | `curve.js`, `trend.js`, `matrix.js` | Nearest fresh zones, price outside the range, sideways tolerance, the spec's table; the old rules stay as `contextRules: 'legacy'` |
-| T23 | `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter |
+| T23 (landed) | `exits.js`, `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter; the old rules stay as `exitRules: 'legacy'` |
 | T24 | `trademanager.js` (risk limits) | Daily loss limit, max open positions, kill switch, live-trading gate |
 | T25 (landed) | `market.js`, `params.js` (`instrument`, `timeframePreset`, `marketSetup`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets; the old map and the Daily / 180 / 60 set stay as `marketSetup: 'legacy'` |
 
@@ -174,8 +176,9 @@ in `src/engine/params.js`).
 | `leverageDefaultMin`, `leverageDefaultMax` | 1, 100 | legacy sizing: defaults of `getLeverage()` |
 | `riskMultiplierDefaultOeScore` | 5 | legacy sizing: default score of `getRiskMultiplier()` |
 | `queuedEntryReadyFraction` | 1/3 | trade manager: a queued limit entry goes out within this share of the reward |
-| `missedEntryCancelFraction` | 2/3 | trade manager: an open entry is cancelled past this share of the reward |
-| `trailStepR` | 1 | trade manager: trail stop step in multiples of the bracket's risk |
+| `missedEntryCancelFraction` | 2/3 | trade manager, `exitRules: 'legacy'` only: an open entry is cancelled past this share of the reward, either way |
+| `trailStepR` | 1 | trade manager, `exitRules: 'legacy'` only: trail stop step in multiples of the bracket's risk |
+| Entries and exits | see below | T23 |
 | `bracketReleaseGraceMs` | 15000 | trade manager: wait before freeing a flat bracket |
 | `finishedUidsLimit` | 200 | trade manager: finished bracket uids remembered and never queued again (#121) |
 | `uidMaxLength`, `uidSuffixReserve` | 64, 7 | trade plan: the uid length warning |
@@ -426,3 +429,64 @@ because the normalised config gained a `freshnessRules` key. Nothing is deployed
 
 `new TradingLogic(connector, debug, {params: {...}})` overrides a default for one engine. Nothing in `src/app.js`
 passes it, so the live engine runs on the defaults above.
+
+### Entries and exits (T23)
+
+T23 changes how the live engine enters and manages a trade. The bot is not deployed. The rules are in
+`src/engine/exits.js` (pure functions); `TradingLogic.getTradeOrder` and `StrategyEngine` apply them when a bracket
+is built, and the TradeManager applies the stop moves and the missed-entry rule on each poll of the open orders.
+A default marked "research default" is a guess the source does not give. It is untested.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `exitRules` | `spec` | `spec`: the rules below. `legacy`: exactly the behaviour before T23 (stop on the distal line, target at the opposing zone, the stop stepped `trailStepR` risk units at a time, the entry cancelled `missedEntryCancelFraction` of the reward away in either direction), kept in `TradeManager.legacyUpdateTrailStops` and `legacyHandleMissedEntries` for backtest comparison only. `TradingLogic` and `StrategyEngine` refuse it unless built with `backtest: true`, and `init` checks again (`exits.assertExitRules`, next to `assertContextRules`). A backtest config selects it with `"exitRules": "legacy"` |
+| `exitPlan` | `plan1` | `plan1`: breakeven at 2R, target 3R. `plan2`: breakeven at 1R, target 2R. `zone_target` (the spec's `opposing_zone`): target at the opposing zone's proximal line, no breakeven (spec section 11.3). Plan #1 is the provisional default (decision D2), untested |
+| `breakevenAtR`, `takeProfitAtR` | null, null | overrides of the plan's levels in R; null keeps the plan's values |
+| `trailMode` | `off` | `technical` turns on the technical trail (image20). Off by default (spec section 11.4) |
+| `entryMode` | `limit` | `limit`: a resting limit at the proximal line plus `entryOffsetTicks`. `confirmation`: a market order on the close of the first LTF bar that closes back across the proximal line after price entered the zone (spec item 22). Research default, untested |
+| `entryOffsetTicks` | 0 | the limit sits this many ticks before the proximal line, toward price (spec item 20). Research default |
+| `stopBufferTicks`, `stopBufferAtr` | 2, 0.1 | the stop sits beyond the distal line by `max(stopBufferTicks x tick, stopBufferAtr x ATR)`, rounded away from the entry to the tick (spec section 11.2, item 19). The ATR is `candles.getAtr` over the closed bars of the zone's timeframe (`atrPeriod`, `atrSmoothing`). Research default, untested |
+| `confirmationMaxSlipR` | 0.25 | a confirmation (market) entry is not sent when price is more than this many R worse than the confirming close, because the size, stop and target were set from that close. Research default, untested |
+| `minStopDistanceTicks` | 2 | a stop is only moved to a price at least this many ticks from the current price, so the exchange accepts it and it does not trigger at once. Research default, untested |
+| `missedEntryFraction` | 1/3 | an unfilled entry is cancelled once price has moved more than this share of the reward from the entry toward the target (spec item 25). Research default, untested |
+
+How they apply:
+
+- **Building the bracket.** The entry, the buffered stop and the plan's target replace the zone lines. Plan targets
+  are rounded toward the entry to the tick. The opposing zone's line is kept on the bracket as `zoneTarget`.
+- **Reward-to-risk filter** (`exits.rewardRiskCheck`). The room is the distance from the entry to the opposing zone
+  over the risk (with the buffer). Plan #1 and the zone target need `minRewardRiskRatio` (3), or the plan's own R
+  target if that is larger. Plan #2 needs only room for its 2R target: the spec's explicit exception (item 21). An
+  opposing zone on the wrong side of the entry is negative room and never passes.
+- **Stop moves** (`TradeManager.specUpdateStops`, once the entry is filled and no entry rests). The R is the label's
+  risk: the stop the trade was planned with. Breakeven is the entry price: the spec states no fee allowance (item
+  26). The best price seen since the fill is kept in memory per bracket uid, so a level reached between two polls
+  still counts. With `trailMode: 'technical'`, each time an opposing zone is violated after the fill (its first LTF
+  close beyond its distal line comes after the fill; a zone already broken before it does not count) the trail stop
+  is the newest fresh zone in the trade's direction that started after the violation, at its distal line plus the
+  buffer (items 28 and 29). The zone list is read only through `getZoneMapFor`,
+  `zones.getZoneProperties` and, for zones the detection has already removed, `getInvalidatedZones`. The move used
+  is the most profitable candidate that is toward profit and at least `minStopDistanceTicks` from price on the
+  losing side; otherwise the stop stays. A stop edit that fails leaves the old stop resting (it still protects) and
+  the next poll retries. No edit runs while legs are being armed or resized, or for a finished bracket.
+- **Confirmation entries.** The bracket carries a market entry (`buy_market` or `sell_market`; `Deribit` sends them
+  without a price). It is single-shot: it is sent on the first queue pass only if the instrument is free, no LTF
+  bar later than the one after the confirming bar has closed, price is at least `minStopDistanceTicks` clear of the
+  stop, at most `confirmationMaxSlipR` worse than the confirming close and short of the missed-entry line. Placed or
+  not, it leaves the queue, so it is never sent later at a worse price. The stop and target follow the fill as for
+  any entry. A connector without market order types cannot take confirmation entries: no bracket is built.
+- **Missed entries** (`TradeManager.specHandleMissedEntries`): only the entry is cancelled; legs placed for a partial
+  fill stay and protect it.
+
+Limits. After a restart the best price starts again from the current price, so a breakeven level reached before
+the restart and given back is not applied until price reaches it again; the stop stays where it rests, which is the
+safe side. Likewise the technical trail counts violations from the first poll after the restart. If legs are
+re-armed from the label (a missed fill update, or legs that disappeared), they go back to the
+planned stop, and the next poll moves the stop toward profit again from the best price seen. A confirmation entry's
+label carries the confirming close as its entry; the send is refused past `confirmationMaxSlipR`, but the market
+fill itself can still slip beyond the price checked, which changes the real risk.
+
+**Rolling back T23.** To compare, run the same backtest config with `"exitRules": "spec"` and with `"legacy"`. To
+undo the change, `git revert <sha>` the T23 squash commit on `master` (find it with
+`git log --oneline -- src/engine/exits.js`). Run configs and hashes made before T23 will not match new ones,
+because the normalised config gained the exit keys. Nothing is deployed, so a revert needs no migration.

@@ -12,6 +12,7 @@ const {runBacktest, resolveTimeframes, warmupStart, ENGINE_WARMUP_DAYS} = requir
 const {LookaheadError} = require('../src/backtest/aggregator');
 const {HoldoutError} = require('../src/backtest/holdout');
 const TradingLogic = require('../src/tradinglogic');
+const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 const {
     MINUTE, TIMEFRAMES, INSTRUMENT, T0, PathBuilder, scenario, warmupSentinel, toStore, scenarioStore,
 } = require('./fixtures/backtest-scenario');
@@ -396,7 +397,7 @@ describe('the real TradingLogic', () => {
         // The scenario was built under the pre-T22 context rules, which it exercises end to end (a sell bracket
         // follows the exit). They are selected here, in a backtest, where they are allowed.
         const result = await runBacktest(Object.assign({connector: c, timeframes: TIMEFRAMES,
-            params: {contextRules: 'legacy'}}, extra));
+            params: Object.assign({contextRules: 'legacy'}, ZONE_LINE_EXITS)}, extra));
         return {c, result};
     }
 
@@ -493,7 +494,7 @@ describe('the real TradingLogic', () => {
     test('A/B: sizingMode legacy runs in a backtest and gives the pre-T18 size of 10', async () => {
         const {store, replayFrom} = scenarioStore();
         const engineFactory = (cn) => new TradingLogic(cn, false,
-            {clock: cn.clock, backtest: true, params: {sizingMode: 'legacy'}});
+            {clock: cn.clock, backtest: true, params: Object.assign({sizingMode: 'legacy'}, ZONE_LINE_EXITS)});
         const {result} = await runScenario(store, replayFrom, {engineFactory});
         // Legacy, by hand: risk 1 point is capped at the 0.5 tick, 0.5 / 10 = 0.05 ticks. 2% of 1 BTC x 102.5 =
         // $2.05. floor(2.05 / (0.05 x 10)) = floor(4.1) = 4, rounded UP to the multiple of 10 = 10. Multiplier 1

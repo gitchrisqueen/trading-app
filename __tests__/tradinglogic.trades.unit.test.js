@@ -8,7 +8,7 @@
 // (bodies 91-92). A buy from the demand has stop 91, entry 92 and target 120.
 
 const f = require('./fixtures/candles');
-const {makeLogic, useFixedClock, LTF, ITF, LEGACY_RULES} = require('./fixtures/harness');
+const {makeLogic, useFixedClock, LTF, ITF, LEGACY_RULES, ZONE_LINE_EXITS} = require('./fixtures/harness');
 
 beforeEach(useFixedClock);
 afterEach(() => jest.useRealTimers());
@@ -16,7 +16,9 @@ afterEach(() => jest.useRealTimers());
 const SUPPLY_BASE = f.TRADE.slice(2, 4);
 const DEMAND_BASE = f.TRADE.slice(7, 11);
 
+// The brackets here sit on the zone lines (ZONE_LINE_EXITS): this file tests trade selection, not the T23 exits
 function tradeLogic(price = f.TRADE_PRICE, logic) {
+    logic = Object.assign({}, logic, {params: Object.assign({}, ZONE_LINE_EXITS, logic && logic.params)});
     const {tl, connector} = makeLogic({bars: {[LTF]: f.TRADE, [ITF]: f.TRADE}, price: price, logic: logic});
     tl.assessTimeFrame(LTF);
     tl.assessTimeFrame(ITF);

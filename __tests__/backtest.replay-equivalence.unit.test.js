@@ -13,9 +13,12 @@
  * 5bfeecc, after the zone detection of T19 (#135). The default seed and length changed then (seed 4, four days;
  * see DEFAULTS in fixtures/replay-synthetic.js), because the first seed placed no orders under T19.
  *
- * T20 (freshness as visits, #65) changed the default. The values above stay pinned under
- * `freshnessRules: 'legacy'` (they are exactly the values of 5bfeecc, so the legacy count is unchanged); the values
- * under the new default, `spec`, were computed on the T20 branch and are pinned beside them.
+ * T20 (freshness as visits, #65) changed the default. The 5bfeecc values stayed pinned under
+ * `freshnessRules: 'legacy'`; the values under the new default, `spec`, were computed on the T20 branch.
+ *
+ * T23 (entries and exits, #68) changed the default exit rules. Both sets were regenerated on master 6beeac9 plus the
+ * T23 change only. Under `exitRules: 'legacy'` and `freshnessRules: 'legacy'` the replay still gives the 5bfeecc
+ * ledger and order calls exactly (PRE_T23, the last test).
  *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
@@ -25,27 +28,34 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest, hashJson} = require('../src/backtest/runner');
 const {syntheticReplay} = require('./fixtures/replay-synthetic');
 
-// Computed on unmodified master 5bfeecc (2026-12-03). Run under freshnessRules 'legacy'.
+// Computed on master 6beeac9 with the T23 change (2026-12-03). Run under freshnessRules 'legacy'.
 const LEGACY = Object.freeze({
     barsReplayed: 5760,
+    ledgerEntries: 43,
+    ledgerHash: '922648c1456718817c6e9d0f88d482bdf2b9da0ffd7c8d7aa0d1e7a0b720eced',
+    requests: 64,
+    requestsHash: '3dce7212f1ab8254637a2836df7f4542087893724ed49b3da16d72aaf3e3abf6',
+    methods: {placeOrder: 33, cancelByLabel: 30, editStopOrder: 1},
+    fills: {entry: 11, target: 2, stop: 8},
+});
+// Before T23, computed on unmodified master 5bfeecc: what `exitRules: 'legacy'` with `freshnessRules: 'legacy'`
+// must still give
+const PRE_T23 = Object.freeze({
     ledgerEntries: 27,
     ledgerHash: 'f688c6ee257b745663c26126f373eff07b38e24a42e683a6cbef9dd54aa98c0f',
-    requests: 47,
     requestsHash: '0080ebc78461b40bb25c9e1e70effeea33b71139736374a2f9d80c88a86585fd',
-    methods: {placeOrder: 25, cancelByLabel: 22},
-    fills: {entry: 7, stop: 6},
 });
 
-// Computed on the T20 branch (2026-12-03). Run under the default freshnessRules 'spec': fewer brackets, because a
-// zone a wick has touched is no longer fresh.
+// Computed on master 6beeac9 with the T23 change (2026-12-03). Run under the default freshnessRules 'spec': fewer
+// brackets, because a zone a wick has touched is no longer fresh.
 const SPEC = Object.freeze({
     barsReplayed: 5760,
-    ledgerEntries: 23,
-    ledgerHash: '96894d6176b4ecff687cd39c648d955ea9747254da2d8bc0d6d94d1c56415c45',
-    requests: 41,
-    requestsHash: '758aceb0296d3bf28e14b50b36d6df248a2fb87d59716dfd2dce9c75a175331b',
-    methods: {placeOrder: 22, cancelByLabel: 19},
-    fills: {entry: 6, stop: 5},
+    ledgerEntries: 31,
+    ledgerHash: '23444356aa6d253ea3858af5bb0773449d6f0c29f91907d95143c07385eeff22',
+    requests: 46,
+    requestsHash: 'caa408407296157dfb1c6f5450d2f4c7935106d0db21612181334a643253e7d5',
+    methods: {placeOrder: 24, cancelByLabel: 21, editStopOrder: 1},
+    fills: {entry: 8, target: 2, stop: 5},
 });
 
 function count(items, key) {
@@ -92,4 +102,24 @@ describe.each([['legacy', LEGACY], ['spec', SPEC]])('replay equivalence, freshne
         expect(count(result.requests, (r) => r.method)).toEqual(EXPECTED.methods);
         expect(hashJson(result.requests.map((r) => [r.time, r.method, r.args]))).toBe(EXPECTED.requestsHash);
     });
+});
+
+describe('replay equivalence, the rules before T23', () => {
+    test('exitRules legacy (T23) reproduces the pre-T23 ledger and order calls exactly', async () => {
+        const s = syntheticReplay();
+        const connector = new HistoricalDataConnector({instrument: s.instrument,
+            timeframes: [s.timeframes.HTF, s.timeframes.ITF, s.timeframes.LTF], replayFrom: s.replayFrom,
+            store: s.store});
+        const spies = ['log', 'error', 'warn'].map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
+        let legacy;
+        try {
+            legacy = await runBacktest({connector: connector, timeframes: s.timeframes,
+                params: {exitRules: 'legacy', freshnessRules: 'legacy'}});
+        } finally {
+            spies.forEach((spy) => spy.mockRestore());
+        }
+        expect(legacy.ledger).toHaveLength(PRE_T23.ledgerEntries);
+        expect(legacy.ledgerHash).toBe(PRE_T23.ledgerHash);
+        expect(hashJson(legacy.requests.map((r) => [r.time, r.method, r.args]))).toBe(PRE_T23.requestsHash);
+    }, 120000);
 });

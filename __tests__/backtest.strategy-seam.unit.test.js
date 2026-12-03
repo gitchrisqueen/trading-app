@@ -75,6 +75,8 @@ function zonesConfig(extra = {}) {
         instrument: 'BTC-PERPETUAL', data: {manifest: 'MANIFEST'},
         from: new Date(s.replayFrom).toISOString(), to: new Date(s.end).toISOString(), timeframes: TIMEFRAMES,
         broker: {fillRule: 'trade_through', slippageTicks: 2}, startingEquityBTC: 1, contextRules: 'legacy',
+        // The scenario was built under the pre-T23 entries and exits
+        exitRules: 'legacy',
     }, extra);
 }
 
@@ -84,10 +86,10 @@ function tsmomConfig(extra = {}) {
 }
 
 describe('selecting zones is byte-identical to before the seam', () => {
-    // Pinned on master 6beeac9, before this change, with the same scenario and config (manifest path 'MANIFEST'
+    // Pinned on master 5e1c321, before this change, with the same scenario and config (manifest path 'MANIFEST'
     // when hashed, as the config hash depends on the path)
     const PINNED = {
-        config: '902f10f24cfb6fdbbd515c74b55fbf7bfdd1ffd660158d3e1b65e0f75186221f',
+        config: '4f7fd25c37cc131d9e2649759d71f046cfa4b2ed02e4889a23de9279401fdbf8',
         ledger: '5053809a5859ae5d09ad8a6c5917b106a0a07b04d50a19ff933908dfa58e8771',
         requests: '2fd8062b531af2db563fbec7d570f78531b145a8c1d89f33c5642c0b51eb0065',
         decisions: 'f9c39260f3ebfc8190d2bb9de6aec7875ad82b1f1b06b78e5ddcdaa95be79b12',
@@ -120,7 +122,7 @@ describe('config', () => {
         expect(cfg).not.toHaveProperty('timeframes');
         expect(normaliseConfig(tsmomConfig({tsmom: {longOnly: true}})).tsmom.longOnly).toBe(true);
         for (const key of ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode',
-            'marketSetup']) {
+            'marketSetup', 'exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr']) {
             expect(() => normaliseConfig(tsmomConfig({[key]: 'daily'}))).toThrow(/zones strategy only/);
         }
         expect(() => normaliseConfig(tsmomConfig({tsmom: {bogus: 1}}))).toThrow(/Unknown tsmom parameter/);

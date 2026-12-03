@@ -19,6 +19,8 @@ const oddsEnhancers = require('./oddsenhancers');
 const matrix = require('./matrix');
 const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules} = require('./params');
+const exits = require('./exits');
+const candles = require('./candles');
 const tlUtils = require('../utils');
 const barseries = require('./barseries');
 
@@ -52,6 +54,23 @@ function getZoneTouchCount(zone, barMap, now) {
         return barMap.touchCount(zone, now, now, freshness.createTouchCounter, freshness.getZoneTouchCount);
     }
     return freshness.getZoneTouchCount(zone, getBarsMapped(barMap, zone[zone.length - 1].time, now, now));
+}
+
+/**
+ * Bars of a bar map that have closed by `now` (a bar opened at t closes at t plus the timeframe), oldest first.
+ * Same result as `TradingLogic.getClosedBars`.
+ * @param {Map<number, Object>} barMap
+ * @param {*} timeframe - minutes or a resolution string
+ * @param {number} now
+ * @returns {Array<Object>}
+ */
+function closedBars(barMap, timeframe, now) {
+    if (!barMap || barMap.size === 0) {
+        return [];
+    }
+    let length = tlUtils.getTimeFrameInMinutes(timeframe) * 60 * 1000;
+    return Array.from(getBarsMapped(barMap, 0, now, now).values()).filter((bar) => bar.time + length <= now)
+        .sort((a, b) => a.time - b.time);
 }
 
 /**
@@ -123,6 +142,7 @@ class StrategyEngine {
         this.isBacktest = !!(options && options.backtest === true);
         assertContextRules(this.params, this.isBacktest);
         assertZoneDetection(this.params, this.isBacktest);
+        exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
     }
 
@@ -145,6 +165,8 @@ class StrategyEngine {
      * @param {string} [snapshot.trend] - previous trend key, kept when too few pivots are found under
      *        `contextRules: 'legacy'` (default unknown). Under 'spec' too few pivots name the trend Unknown.
      * @param {Object} [snapshot.params] - parameter overrides for this call only
+     * @param {number} [snapshot.tickSize] - tick size of the order instrument for the stop buffer and plan targets
+     *        (T23; default: `params.minTickSize`)
      * @returns {{baseMaps: Object, freshnessStates: Object, zones: Object, curve: string, trend: string,
      *          htfReward: number, htfRisk: number, intents: Array<Object>}}
      * @throws {Error} Under `contextRules: 'legacy'` only: "Trend is not known" when the ITF has too few pivots and
@@ -155,6 +177,7 @@ class StrategyEngine {
         let p = snapshot.params ? Object.assign({}, this.params, snapshot.params) : this.params;
         assertContextRules(p, this.isBacktest);
         assertZoneDetection(p, this.isBacktest);
+        exits.assertExitRules(p, this.isBacktest);
         assertFreshnessRules(p, this.isBacktest);
         let now = snapshot.now;
         let result = {
@@ -276,7 +299,9 @@ class StrategyEngine {
             let rr = tradePlan.getBORRratio(bo);
             let score = oddsEnhancers.getTotalScore(bo.oddsEnhancer);
             let reason = null;
-            if (!(rr >= p.minRewardRiskRatio)) {
+            // Spec exit rules (T23): the room to the opposing zone, Plan #2 exempt from the 3:1 minimum
+            let rrPass = p.exitRules === 'spec' ? exits.rewardRiskCheck(bo, p).pass : rr >= p.minRewardRiskRatio;
+            if (!rrPass) {
                 reason = 'RR was too low';
             } else if (!(score >= p.minOddsEnhancerScore)) {
                 reason = 'Score was too low';
@@ -325,7 +350,20 @@ class StrategyEngine {
             htfRisk: result.htfRisk
         }, p);
         let blank = tradePlan.getBracketOrderBlank(snapshot.orderTypes, p.contractMultiple);
-        return tradePlan.buildTradeOrder(entryAndStop, opposing, price, enhancers, blank, 'pending');
+        let order = tradePlan.buildTradeOrder(entryAndStop, opposing, price, enhancers, blank, 'pending');
+        if (order && p.exitRules === 'spec') {
+            // Entry mode, stop buffer and exit plan (T23), as TradingLogic.getTradeOrder applies them
+            let closed = closedBars(barMap, snapshot.timeframes[role], snapshot.now);
+            let baseEnd = zone[zone.length - 1].time;
+            let applied = exits.applySpecPlan(order.bracketOrder, p, {
+                tick: snapshot.tickSize > 0 ? snapshot.tickSize : p.minTickSize,
+                atr: candles.getAtr(closed, p.atrPeriod, p.atrSmoothing),
+                barsAfterLegOut: closed.filter((bar) => bar.time > baseEnd).slice(1),
+                orderTypes: snapshot.orderTypes
+            });
+            order = applied ? order : false;
+        }
+        return order;
     }
 }
 
