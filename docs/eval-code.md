@@ -88,6 +88,103 @@ Measured on 2026-12-03 from `npm run eval:code` on the T21 branch (issue #66) me
 
 No rule is an expected failure now: T18 (9 rules), T19, T20 (6 rules, demand and supply), T21 (14 rules: the entry zone, ATR strength, the profit zone per trade and the minimum score with its two modes) and T23 (17 rules: exit plans, trail, entry modes, missed entries and the stop buffer, including the two stop-buffer rules `trade.stop.buffer_beyond_distal.*` that T19 moved to it) are all implemented. The exit, trail, entry-mode and buffer parameters are `SETTERS` in `drivers.js` (the spec's `exit_plan: 'opposing_zone'` is the engine's `exitPlan: 'zone_target'`), and the `confirmation` and `trail` kinds drive the engine; a `trail` fixture gives the LTF row its entry filled at (`filledBar`), because the trail counts only violations after the fill. The `queue` kind reads the entry mode from the queued order's type (a market order is a confirmation entry), and `score.seiden.confirmation_at_8` adds a confirming candle to its scenario, because a confirmation entry needs one (spec section 10, item 22). Four T22 curve fixtures changed their input bars with T19 (`curve.js`), and the two "price outside the range" fixtures changed again with T20: a bar that reaches into a zone is now a visit, which makes the zone not fresh, so they gap over the zone and run on `zone_detection: 'legacy'`: under the spec zone detection a close beyond a zone's distal line removes the zone (spec 5.1) and a single boring candle is a base, so the two "price outside the range" fixtures close inside the zone at most half deep, the "no fresh demand" retest bar is exciting, and the two "nearest fresh" fixtures run on `zone_detection: 'legacy'`, because a newer demand below an older one can only form after a close that removes the older one. No expected result changed.
 
+## Lookahead test (E06b)
+
+The golden fixtures pin what the engine decides. The lookahead test pins something else: that no run ever uses data
+from after the moment it is acting. The aggregator throws when asked for a future bar, which guards one door. This
+test guards the whole harness from outside. It does not care how a leak would happen, only that it shows.
+
+```bash
+npm run eval:lookahead                  # the whole test, about 40 seconds (measured on 2026-12-03 on a shared host)
+npx jest eval.lookahead --coverage=false -t 'lookahead: carry'   # one strategy
+npx jest eval.lookahead --coverage=false -t 'the test can fail'  # only the negative controls
+```
+
+It is `__tests__/eval.lookahead.unit.test.js` with its helpers in `__tests__/fixtures/lookahead.js`, an ordinary Jest
+suite, so `npm test` and CI run it. It is not part of `npm run eval:code` (that script runs the golden suite only, and
+this one is slower), in the way `npm run eval:costs` is separate.
+
+**What it does.** For each strategy the run command supports it writes synthetic 1-minute bars (and, where the run reads
+funding, hourly funding rows) to a temporary folder and runs the real run command path, `runFromConfig` in
+`scripts/backtest/run.js`: the historical connector, the aggregator, the simulated broker and the strategy, then the
+report's trade log and daily equity points. It runs once on the original data, and once for each of four changes to
+everything from a cut time T on:
+
+| Change | What happens to the data from T on |
+|---|---|
+| `shift` | every price x 1.4 (a large gap at T), volume + 1 |
+| `reflect` | every price mirrored around the last close before T, so every move reverses |
+| `nudge` | one tick up or down by minute parity, volume + 1: the smallest change that is a change |
+| `truncate` | the data, and the replay, end at T (the strongest form) |
+
+The scenarios are `zones` (the real engine, hourly preset, seeded bars), `zones` with `fundingHistory`, `tsmom` and
+`carry` (daily bars and, for carry, funding as the signal). A test fails when a strategy is added to `STRATEGIES` in
+`scripts/backtest/run.js` without a scenario. For the two funding scenarios, funding rows alone are changed in a
+separate run of each cut, so a leak through the funding file shows without a price change to hide behind. Cut times
+sit inside a 5-minute, 15-minute and hourly bar, on every boundary, one minute either side of one, inside the venue's
+daily bar (08:00 UTC), at the day a position flips, and near the start and the end of the replay.
+
+**The "before T" rule.**
+
+- A bar is in the future when its open time is T or later. The 1-minute bar that opens one minute before T closes at T
+  and is the past.
+- A higher-timeframe bar that is still open at T closes after T, so anything decided on its close is dated after T. A
+  mid-day T falls inside a daily bar, a mid-hour T inside an hourly bar.
+- A funding row is in the future when its hour begins at T or later. A row's `time_ms` is the end of its hour, so the
+  row that ends at T is known at T and a decision dated T may read it.
+- The reference is the truncated run, which never sees anything from T on. Every other run must start with exactly its
+  ledger rows, order requests and decisions, in order; its trades that closed before T and its daily equity points dated up to
+  T must be identical, every figure included (MAE, MFE, fees, funding). Comparing against the truncated run is exact where comparing
+  dates is not: an order request dated T can answer a fill on bar T or the bar that closed at T, and only the
+  run that never saw bar T tells which. A record dated before T that the truncated run did not make is also a failure.
+- At the end of its data a run does not close what it holds: a position open at T stays open, and the report marks it at
+  the last close with a pretend exit fee. Trades still open at the end are therefore left out of the comparison, and
+  the activity checks below make sure a position is held across the cut in most cases.
+
+A failure names the first differing record and its time, with both versions, and says how many kinds of record
+differ. Each case first asserts activity before T (orders placed, fills, decisions, and whether a position is held at
+T), so a quiet fixture fails loudly, and that the change reaches the strategy (the future of a changed run differs from
+the original's), so a change that is ignored cannot pass.
+
+**The test can fail.** A property test without a negative control is not evidence. The last block builds three
+deliberately leaky stand-ins, in the test file only (nothing in `src/`, and the run command has no way to select
+one), runs each through the same comparison and asserts it is caught, at the expected record:
+
+- a `tsmom` strategy that reads the close of a later daily bar straight from the connector's store, around the
+  aggregator's guard (the strategy side);
+- a `carry` strategy that takes a funding row's `time_ms`, the end of its hour, for its start, and so reads the hour
+  still running at the decision (the funding signal side);
+- a connector that hands the broker each bar widened by the next bar's range, so resting orders fill one bar early (the
+  broker side).
+
+The comparison's own cases check it names a difference in every kind of record before T (ledger, requests, decisions,
+trade log, equity points) and ignores everything dated after T.
+
+**Known approximation, pinned.** The broker charges the hour in progress at its own funding rate, which the row for that hour (dated
+at its end) has not yet published. A run cut mid-hour therefore charges that hour at the previous rate, and the full
+run at its own: the funding amounts and the running balance in the ledger differ for the hour in progress. This is accounting for a cost, not a
+decision, and the hours before it are identical. A test pins exactly that difference and that order calls, decisions and fills are unaffected
+in that case. The funding perturbation changes hours that begin at or after T, so it does not exercise this hour.
+
+**What it does not cover.**
+
+- A leak through data preparation outside the run loop: how the data files are written and loaded, resampling done
+  before the run, indicator caches built on the full series. The test writes the data it changes itself.
+- Parameters tuned on the full period: a threshold chosen with the whole sample in view leaks in a way no change of
+  later bars shows. The walk-forward runner and the holdout address that, not this test.
+- The holdout: no real market data is read, only synthetic bars.
+- Mark price versus trade price (live stops trigger on mark price, the backtest on trade price), and anything the
+  synthetic data cannot show: a real feed's revisions, late or corrected bars.
+- The funding rate of the hour in progress as an input to sizing: the cuts for the funding scenarios sit on hour
+  boundaries, so the one place a mid-hour decision could size from a not-yet-known funding charge is only pinned
+  (above), not perturbed.
+- Leaks that act only on data shapes the fixtures lack: bars with gaps, a manifest with recorded gaps, a different
+  venue or an instrument with a spec of its own.
+- The portfolio runner and the walk-forward runner. They run every leg and window through the same `runFromConfig`
+  that is covered here, but the pooling and the window selection are not: issue #182.
+- Strategy logic that is correct today and not exercised: the `zones` scenario runs the default parameters, and a leak
+  that only a legacy rule set or a non-default exit plan would show needs its own scenario.
+
 ## Not covered
 
 These spec rules have no fixture yet, with the reason:
