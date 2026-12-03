@@ -36,8 +36,10 @@ stop distance, still rounds down, still has the leverage cap, and a size below t
   `shortBars` and `longBars` **closed** bars of the engine's higher timeframe (HTF: 1D on the daily preset, so bars are
   days there). The bar still forming is left out (`TradingLogic.getClosedBars`).
 - The target is the instrument's own longer-run volatility, so the scale is above 1 when the recent market is calmer
-  than the longer run and below 1 when it is rougher. Over time the scale averages near 1, so the average risk stays
-  near `riskPct`. Both volatilities come from the same bars, so no annualisation is needed.
+  than the longer run and below 1 when it is rougher. The aim is a scale near 1 on average, so that the average risk
+  stays near `riskPct`. That is not guaranteed: when volatility varies, the mean of a ratio of volatilities is above 1
+  (Jensen's inequality), and the cap at `maxScale` cuts the top. The smoke test below measured the scale only on the
+  trades before the Kelly warm-up. Both volatilities come from the same bars, so no annualisation is needed.
 - Why a relative target and not a fixed one (for example 20% a year, as the time-series momentum benchmark uses):
   the go/no-go floors are set at 1% risk per trade ("max drawdown at most 20% at 1% risk", plan section 8). A fixed
   target below BTC's usual volatility would mostly cut the average risk, and a lower drawdown would then come from
@@ -166,6 +168,14 @@ The common config:
 }
 ```
 
+Each config is saved to a file outside the repository and run with the trial ledger (the data under `data/deribit/`
+comes from the repo's fetcher, [data.md](data.md)):
+
+```bash
+npm run backtest -- --config v09-1y-baseline.json --run-id v09-1y-baseline
+npm run backtest -- --config v09-1y-sizing.json --run-id v09-1y-sizing
+```
+
 **What is reported**, for both runs: the halt (which limit, the date, equity) and every pause, from the run's
 `RISK LIMIT` log lines; the first and last entry dates; the trade count; expectancy in R with its weekly
 block-bootstrap interval; mean R before costs and fees in R; entries filled as taker (issue #179); and, for the sizing
@@ -211,6 +221,12 @@ cannot be switched off. Under the go/no-go rules a halt in a test window fails a
 | Smallest edge the count can tell from zero | 0.649 R | 0.458 R |
 
 The halts are measured on equity at every event; the report's drawdown is on one point a day, so it is smaller.
+
+**Why a negative mean R ends with more equity than it started.** The money a trade makes is its R times the coin it
+risked, and the coin risked varies from trade to trade (equity, the stop and the leverage cap all change it). Summed
+over the trade logs, R times the risk in coin gives +0.0204 BTC for the baseline and +0.0090 BTC for the sizing run,
+equal to each run's sum of net P&L and to its equity change. In both runs the winners happened to carry more coin at
+risk than the losers (baseline: 0.0081 against 0.0072 BTC on average), so a total of -7.82 R still left +2.04%.
 
 **The two runs took the same first 67 trades.** The sizing run's first 67 trades have the same zone, entry time and R
 as the baseline's 67, so on those trades the mean R is -0.117 in both: sizing does not change R per trade. The
@@ -260,5 +276,8 @@ baselines must not be read as one series.
   approximation of the trade log's R, not the same number.
 - The two-outcome Kelly model treats every winner as the mean winner and every loser as the mean loser. Partial
   outcomes (breakeven stops, trailed stops) are folded into those means.
+- Stop-based sizing already adapts to volatility in part: a wider stop gives a smaller position. The vol scale acts
+  on top of that, so the two partly overlap, and the volatility of daily returns is not the volatility that sets a
+  15-minute stop. The 90-bar window also contains the 30-bar one, so the two estimates are not independent.
 - Issue #179: many zone entries fill as taker with tight stops, so fees are a large share of R. The sizing does not
   change that; it scales the fee in money with the size.
