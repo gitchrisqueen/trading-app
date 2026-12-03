@@ -147,6 +147,8 @@ A statistic has `status` and `value`. It reports `passes` when `ok`, and `reason
 `walkForwardStatistics(...)` is the same entry as in `families[f].walk_forwards`. It includes `dsr`, `pbo`
 and `spa`, the counts, status and stitched series metadata. A result of `cannot_compute` does not pass.
 
+How the leaderboard uses them (which statistics sit beside which entry, and the promotion rule): [eval-leaderboard.md](eval-leaderboard.md).
+
 ## Benchmarks: two bases
 
 A benchmark that places no stop has no R multiple: the time-series momentum benchmark ([benchmark-tsmom.md](benchmark-tsmom.md)) and the funding-carry benchmark ([benchmark-carry.md](benchmark-carry.md)). Its `weekly_r` is all zeros. The go/no-go pre-registration ([preregistration.md](go-no-go/preregistration.md), section 4B, B1 and B3, and section 4C) judges such a strategy on a weekly return series instead (issue #163). The command picks each family's basis from the `strategy` its trials' configs record in the ledger, never from the files it is given, and prints it on the `basis:` line of the family:

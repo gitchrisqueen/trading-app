@@ -115,6 +115,15 @@ describe('scoring run folders', () => {
         expect(result.trials).toMatchObject({family: 'score-test'});
         expect(result.trials.all_trials.started).toBeGreaterThanOrEqual(2);
         expect(result.trials.note).toMatch(/deflated Sharpe ratio/);
+        // runTrades (issue #86, the score card writer) returns the trade log the score itself scored, and reading
+        // it changes nothing: scoring the same folder again gives a byte-identical result
+        const own = S.runTrades(base, options());
+        expect(own.check).toMatchObject({name: 'bars_loaded', ok: true});
+        const again = S.scoreRun({trades: own.trades, outOfSample: periods});
+        expect(again.sample).toEqual(result.sample);
+        expect(again.expectancy_r).toBe(result.expectancy_r);
+        expect(own.trades.map(t => t.r_multiple)).toEqual([result.expectancy_r]);
+        expect(JSON.stringify(S.scoreRunFolder(base, options({costs2xDir: costed})))).toBe(JSON.stringify(result));
     }, 120000);
 
     test('the command writes score.json and returns 1 for a verified run whose floors fail', async () => {

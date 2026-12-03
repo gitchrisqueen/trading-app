@@ -258,6 +258,8 @@ The statistics task (deflated Sharpe ratio and probability of backtest overfitti
 - **Probability of backtest overfitting.** For one family, `weekly_r` of every parameter set (one row per `param_hash`, taking the first finished trial) forms the matrix of returns by configuration and time that the combinatorially symmetric cross-validation needs.
 - **Provenance.** `commit`, `dirty_sha256`, `data` hashes and `config_hash` say whether two trials are the same experiment.
 
+The leaderboard ([eval-leaderboard.md](eval-leaderboard.md), `npm run eval:leaderboard`) counts every trial of the merged ledger and records the head hash of every ledger file it was built from.
+
 ## What the ledger cannot prevent
 
 This is a guard for honest automation in this repo. It is **not a security boundary**.
