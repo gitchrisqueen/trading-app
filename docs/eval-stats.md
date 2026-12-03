@@ -8,13 +8,13 @@ Agents will run many variants and parameter sets on the same history and keep th
 | Probability of backtest overfitting (PBO) | at most 0.25 | When a family's parameter sets are chosen on one half of the history, how often does the chosen one end up below the median on the other half? |
 | Hansen's SPA test | p at most 0.05 | Does any of the family's parameter sets beat random entry, allowing for having searched over all of them? |
 
-Code: `src/backtest/overfitting.js` (pure functions, no clock, no `Math.random()`). Command: `npm run eval:stats`. Tests: `__tests__/eval.overfitting.unit.test.js`, `__tests__/eval.stats.run.unit.test.js`. Backtest evaluation only: nothing here places an order or talks to an exchange, and nothing reads the holdout.
+Code: `src/backtest/overfitting.js` (pure functions, no clock, no `Math.random()`). Command: `npm run eval:stats`. Tests: `__tests__/eval.overfitting.unit.test.js`, `__tests__/eval.stats.run.unit.test.js`, `__tests__/eval.stats.no-r.unit.test.js` (strategies without R) and `__tests__/eval.weekly-return.unit.test.js` (the weekly return series). Backtest evaluation only: nothing here places an order or talks to an exchange, and nothing reads the holdout.
 
 The go/no-go's risk-based bar (C1 to C4 on daily returns, the carry judged series and D1, issue #194) is a separate command: [eval-risk.md](eval-risk.md).
 
 ## The time basis: net R per week
 
-Every statistic uses one series per trial: `weekly_r` from the ledger, the net R of the trades that exited in each calendar week (weeks start Monday 00:00 UTC, from the run's `from`). Never the per-trade figures: two trials that trade at different rates have per-trade Sharpe ratios that cannot be compared, and the dispersion of the trial Sharpe ratios would mix them.
+For a strategy with R multiples, every statistic uses one series per trial: `weekly_r` from the ledger, the net R of the trades that exited in each calendar week (weeks start Monday 00:00 UTC, from the run's `from`). A strategy without R multiples uses a weekly return series on the same weeks instead: see "Benchmarks: two bases". Never the per-trade figures: two trials that trade at different rates have per-trade Sharpe ratios that cannot be compared, and the dispersion of the trial Sharpe ratios would mix them.
 
 - **Empty weeks are zero R and stay in the series.** A week with no trade is a week in which the strategy earned nothing, and it is part of its return path. Dropping those weeks would raise the Sharpe ratio of a strategy that trades rarely (its mean per active week is higher, its spread rises less) and make sparse and busy trials incomparable. Keeping them is the conservative reading: for a strategy active in a share f of weeks the Sharpe ratio falls by roughly the square root of f, and the extra zeros raise the kurtosis, which lowers the DSR further.
 - **Nothing is annualised inside a formula.** Sharpe ratio, its variance across trials, skewness, kurtosis and T are all per week. The output shows an annualised Sharpe ratio (times the square root of 52) only to be read. Mixing an annualised variance with a weekly Sharpe ratio inflates the expected maximum by the square root of 52; a test pins this.
@@ -115,7 +115,7 @@ and fold for each missing part of a column. A missing or mismatched saved config
 
 ```bash
 npm run eval:stats                       # every family of eval/trials
-npm run eval:stats -- --runs runs        # also read runs/<run id>/baselines.json for the SPA test
+npm run eval:stats -- --runs runs        # also read runs/<run id>/baselines.json for the SPA test, and judged-daily.json for carry
 npm run eval:stats -- --walkforward walkforward   # fold tables for PBO and test baselines for SPA
 npm run eval:stats -- --json             # the full result
 npm run eval:stats -- --dir <folder>     # another trial folder (a fixture)
@@ -133,7 +133,7 @@ For the leaderboard (#86), the functions to call are:
 
 ```js
 const stats = require('./src/backtest/overfitting');
-stats.ledgerStatistics(rows, counts, {benchmarkFor, seed})   // rows = trials.summaryTable(...), counts = trials.countTrials(...)
+stats.ledgerStatistics(rows, counts, {benchmarkFor, judgedFor, seed})   // rows = trials.summaryTable(...), counts = trials.countTrials(...)
 stats.walkForwardStatistics(rows, counts, id, {config12, benchmarkFor, seed})   // one walk-forward, or null
 stats.deflatedSharpe({weekly, trials, trialSharpes}, {minWeeks})
 stats.backtestOverfitting(columns, {blocks, random})
@@ -151,9 +151,29 @@ and `spa`, the counts, status and stitched series metadata. A result of `cannot_
 
 How the leaderboard uses them (which statistics sit beside which entry, and the promotion rule): [eval-leaderboard.md](eval-leaderboard.md).
 
-## Benchmarks
+## Benchmarks: two bases
 
-A benchmark run that trades without an R multiple (the time-series momentum benchmark, [benchmark-tsmom.md](benchmark-tsmom.md), has no stop, so no R) records `n_trades: 0` and a `weekly_r` of zeros. The three statistics cannot cover it: the command names its family with `no_r_trades`. Scoring benchmarks needs a weekly series on a basis comparable across families, such as the weekly return on equity from the risk-based metrics, in the ledger's `finished` record. That is a change to the ledger record format, tracked in issue #163 rather than made here.
+A benchmark that places no stop has no R multiple: the time-series momentum benchmark ([benchmark-tsmom.md](benchmark-tsmom.md)) and the funding-carry benchmark ([benchmark-carry.md](benchmark-carry.md)). Its `weekly_r` is all zeros. The go/no-go pre-registration ([preregistration.md](go-no-go/preregistration.md), section 4B, B1 and B3, and section 4C) judges such a strategy on a weekly return series instead (issue #163). The command picks each family's basis from the `strategy` its trials' configs record in the ledger, never from the files it is given, and prints it on the `basis:` line of the family:
+
+| `basis` | Families | Series per trial | V for the DSR | SPA null |
+|---|---|---|---|---|
+| `weekly_r` | Zone strategies (configs without `strategy`) | `weekly_r`: net R per exit week | The two pools of weekly R Sharpe ratios (above) | Random entry of the same run |
+| `weekly_return_btc` | `strategy: "tsmom"` | `weekly_return`: the weekly return on equity in BTC ([eval-trials.md](eval-trials.md), "The weekly return series") | The two pools of weekly return Sharpe ratios | Zero |
+| `carry_judged_weekly_usd` | `strategy: "carry"` | Its judged daily series (pre-registration 4C) compounded into the same weeks | The two pools of weekly return Sharpe ratios in BTC (the one cross-basis case: see "Never mixed") | Zero |
+
+- **Never mixed, with one exception.** One statistic uses one basis, except the carry DSR. Its SR, skew, kurtosis and T are those of the judged USD series, while its SR0 takes V from the pool of weekly BTC return Sharpe ratios (pre-registration 4B, B1, as decided for P3). The carry B1 is therefore a screen for selection bias, not a like-for-like deflation, and it is never ranked against another family's DSR. The JSON says so on the result (`dsr.basis_note`) and the command prints it. A family whose finished trials hold strategies with and without R is named `mixed_bases`. A zone family whose runs made no trade stays on weekly R and is named `no_r_trades`, as before.
+- **V per basis.** For a strategy without R, V is the larger of the two pools (`all_windows`, `one_per_set`, as above) of **weekly return** Sharpe ratios: every finished, non-repeat trial whose record holds `weekly_return`, R runs included, since every run records it. A trial without the series (a record from before issue #163, or a failed, abandoned or amended one) counts in N and is left out of this pool. Carry's trials enter the pool with their recorded BTC series; only carry's candidate uses the judged series, so its own judged Sharpe ratio is not in the pool it is deflated against (the exception above). N is the same for both bases: every trial of every family. Strategies with R keep the pools of weekly R. The command prints both pools (`dispersion V`, and `dispersion V for strategies without R`; in JSON `dispersion` and `dispersion_weekly_return`).
+- **SPA against zero.** The null: no parameter set of the family has a positive expected weekly return (in BTC; for carry, the judged USD return). The differential is the series itself, the benchmark being 0 (holding the BTC collateral). Everything else is as above: 10,000 resamples, seed 1, mean block length ceil(n^(1/3)) weeks, the consistent p-value, at least 104 weeks. `spa.benchmark` is `zero` or `random_entry`.
+- **Walk-forwards** are scored on weekly R only. A walk-forward of a strategy without R is not supported: its stitched series is weekly R, all zero, so it is named, not scored. The go/no-go pre-registration runs tsmom and carry as single runs (section 2), so P3 needs none.
+- **PBO** is computed over the family's parameter sets on the same basis. The pre-registration's B2 applies to G1 only; the command prints it for every family.
+- **Carry's judged series** is made by the command of issue #194 and read from `<runs>/<run id>/judged-daily.json` (pass `--runs`): `{run_id, ledger_sha256, points: [{time, r}]}`, with `time` the ISO time of the daily point that ends each return and `r` the judged return (the USD return on a day short at both daily points, else 0). It is used only when its run id and trade-ledger hash match the ledger row, every time lies after the run's `from` and at or before its `to`, the times rise strictly and every `r` is a finite number at or above -1. It is compounded exactly as the BTC series is (`trials.summariseEquityReturns`). Every carry run of the family needs one.
+- **Named cases.** `no_weekly_return_series`: every finished trial was recorded before the field existed (the committed `v05-tsmom` records). `judged_series_missing`: a carry run has no usable `judged-daily.json` (the committed `v06-funding-carry` record, until #194 writes one). `judged_series_all_zero`: the judged series is 0 on every day (never short at two consecutive daily points), so its Sharpe ratio is not defined; it is named, never reported as 0 or as a pass. `no_weekly_series`: no series varies.
+
+**What can and cannot be compared.**
+
+- A DSR on weekly R and one on weekly returns have different V and different SR0. They are not ranked against each other: the shared bar across families is the risk-based one (pre-registration section 4C, C1 in BTC).
+- A Sharpe ratio on weekly returns **in BTC** is measured against holding the coin: in a BTC-margined account, doing nothing earns 0 in BTC while BTC moves. B3 against zero passing says that some parameter set beat holding the BTC collateral, not that it made money in USD. Carry's judged series is in USD on hedged days only, so its null is "no carry earned on hedged days".
+- Weekly compounding keeps the week's total return and drops the path inside the week, as `weekly_r` does with the trades inside a week.
 
 ## What these statistics can and cannot tell you
 
@@ -189,3 +209,8 @@ Every reading where the plan is silent, with the reason and how to undo it, is i
 | Walk-forward PBO columns join non-overlapping training windows | B2 fixes these windows for G1 | Pass other columns |
 | Walk-forward SPA: stitched series against the stitched random entry of the same test runs; every aligned complete walk-forward of the family is a model | Same trades' benchmark; allows for trying several walk-forwards | Pass one differential |
 | Statistics require a complete walk-forward | A missing test after finished training is treated as flat | — |
+| Basis from the `strategy` the ledger records (`tsmom`, `carry`: weekly return), not from trade counts or the files given | A file cannot switch a family's basis; a zone family with no trades stays on weekly R | Change `NO_R_STRATEGIES` |
+| V for a strategy without R from the pools of weekly return Sharpe ratios | Pre-registration 4B, B1, as amended with issue #163: like with like | Pass another `trialSharpes` |
+| A daily return in the week of the point that ends it; an empty week is 0; partial weeks are not scaled | As `weekly_r` buckets an exit | Change `summariseEquityReturns` |
+| SPA against zero for a strategy without R | Pre-registration 4B, B3: random entry needs stops and targets in R | Pass other differentials |
+| Every carry run needs its judged series, or the family is named | A family is never scored on part of its trials on another basis | None needed |
