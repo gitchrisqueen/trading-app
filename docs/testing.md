@@ -23,8 +23,9 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 |---|---|
 | `tradinglogic.zones.unit.test.js` | `discoverZones`, `updateBaseMap`, `getZonePropertiesAdvanced`, the `charthelper` zone functions. Since T19 the tests that pin the pre-T19 detection set `zoneDetection: 'legacy'` and say so in their title |
 | `tradinglogic.freshness.unit.test.js` | `getZoneTouchCount`, `isFreshZone` |
-| `tradinglogic.curve.unit.test.js` | `determineCurve`, `getCurve`, including price outside the range |
-| `tradinglogic.trend.unit.test.js` | `determineTrend`, the unknown-trend path |
+| `tradinglogic.curve.unit.test.js` | `determineCurve`, `getCurve`: the spec rules (nearest fresh zones, price outside the range, Unknown) and, in a `legacy` block, the rules before T22 |
+| `tradinglogic.trend.unit.test.js` | `determineTrend`, the unknown-trend path: the spec rules and a `legacy` block |
+| `engine.context.unit.test.js` | T22: the curve, the trend and the decision table on their own, with hand-built zones and candles; all 18 cells; the no-throw property test; the `contextRules` guard |
 | `tradinglogic.trades.unit.test.js` | `determineTrades`, `getTradeOrder`, `getOpposingZone`, `getOddEnhancers`, `getLegsOut`, `getBORRratio` |
 | `tradinglogic.sizing.unit.test.js` | `getRiskInTicks`, `getTradeSize`, `getLeverage`, `getRiskMultiplier`, `getMaxAccountRiskUSD`, `getAccountTotalUSD` |
 | `tradinglogic.orders.unit.test.js` | `queueOrder`, `placeQueuedBracketOrders`, `handleMissedEntries`, `updateTrailStops`, `removeBrokenBracketOrders` |
@@ -34,7 +35,7 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 | `tradinglogic.events.unit.test.js` | The injected clock and the serial event queue (`enqueueEvent`, `drain`). Written for T10, not part of this suite |
 | `engine.strategyengine.unit.test.js` | `StrategyEngine.evaluate` gives TradingLogic's answers on the fixtures. Written for T17, not part of this suite |
 | `engine.modules.unit.test.js`, `iBroker.contract.unit.test.js` | The engine module boundaries, the parameters object and the Broker interface. Written for T17, not part of this suite |
-| `engine.zones.unit.test.js` | The spec zone detection, invalidation, the bar-eviction rule, the ATR helper, the wrong-side bracket guard and the `zoneDetection` switch. Written for T19, not part of this suite |
+| `engine.zones.unit.test.js` | The spec zone detection, invalidation, the bar-eviction rule, the wrong-side bracket guard and the `zoneDetection` switch. Written for T19, not part of this suite |
 
 Since T17 (issue #62) the rules these tests reach through `TradingLogic` live in pure modules under `src/engine/`
 and the order side in `src/engine/trademanager.js`; see [architecture.md](architecture.md) for which module holds
@@ -68,8 +69,8 @@ From the plan, section 4. Each is still present in the code and has at least one
 Fixed by T19 (issue #64) and no longer pinned as defects: legs were not checked (continuation bases counted), the
 type followed the price (a broken zone flipped) and the distal line used the body. The pre-T19 detection is still
 selectable as `zoneDetection: 'legacy'` for backtest comparison, and its tests now say "legacy detection" in their
-titles. `TradingLogic.init` refuses `legacy` unless the engine was built with `{backtest: true}` (the backtest
-runner does this).
+titles. The constructor and `init` refuse `legacy` unless the engine was built with `{backtest: true}` (the
+backtest runner does this): the same guard T22 added for `contextRules`.
 
 | Defect | Test file | Fixed by |
 |---|---|---|
@@ -78,30 +79,25 @@ runner does this).
 | Risk is capped at the tick size, so size ignores stop distance; size rounds up; leverage clamp is inverted (always 1x) | sizing | T18 |
 | `getBORRratio` floors the ratio | trades | T18 |
 | Freshness: wick-only touches are ignored | freshness | T20 |
-| Curve uses the latest zones, not the nearest; price outside the range is Equal | curve | T22 |
-| An unknown trend throws from `determineTrades` (since T10 the event queue catches and logs it, so `init` and the bar callbacks carry on) | trend | T22 |
 | Trail stop steps by 1R; neither preset plan exists | orders | T23 |
 | Zones come from `BTC-PERPETUAL` but orders go to the most liquid dated future | bars | T25 |
 
-Not pinned, because they are already fixed: the unknown-trend crash of `init` and the overlapping `handleOpenOrders` calls (fixed by T10, issue #55; `tradinglogic.bars.unit.test.js` now pins the fixed behaviour), the zone update and bar eviction defects (fixed by T11, issue #56: `updateBaseMap` now calls `pop()`, and `removeFirstBarFromMap` evicts from the bar map of the timeframe, keeping every bar from the oldest known zone onward, so the map is not yet bounded in practice, see the last row of the spec rules table), the bracket safety and `placeBracketOrder` result defects (fixed by T02, PR #77) and the Dockerfile run path (fixed by T01, PR #76). The plan's "any position in profit is closed when no orders remain" rule was replaced in T02 by `reconcileOrphanPosition`, which the bracket test covers. Nothing here pins `src/deribit.js`; the fake connector stands in for it.
+Not pinned, because they are already fixed: the curve, trend and decision-table defects (fixed by T22: the curve used the latest zones and called price outside the range Equal, the trend had no tolerance and an unknown trend threw, and two matrix cells read the ITF zone). The old behaviour is still selectable with `contextRules: 'legacy'`, in a backtest only, and the `legacy` blocks in the curve, trend, trades and bars tests pin it, so an A/B backtest compares against exactly what ran before. The unknown-trend crash of `init` and the overlapping `handleOpenOrders` calls (fixed by T10, issue #55; `tradinglogic.bars.unit.test.js` now pins the fixed behaviour), the zone update and bar eviction defects (fixed by T11, issue #56: `updateBaseMap` now calls `pop()`, and `removeFirstBarFromMap` evicts from the bar map of the timeframe, keeping every bar from the oldest known zone onward, so the map is not yet bounded in practice, see the last row of the spec rules table), the bracket safety and `placeBracketOrder` result defects (fixed by T02, PR #77) and the Dockerfile run path (fixed by T01, PR #76). The plan's "any position in profit is closed when no orders remain" rule was replaced in T02 by `reconcileOrphanPosition`, which the bracket test covers. Nothing here pins `src/deribit.js`; the fake connector stands in for it.
 
 ## Spec rules not implemented yet
 
-22 `test.failing` tests. Spec sections refer to `wiki/TradingStrategyDoc_text_only.md`. The five zone rules
+15 `test.failing` tests. Spec sections refer to `wiki/TradingStrategyDoc_text_only.md`. The five zone rules
 (T19) were implemented by issue #64 and are normal tests now.
 
 | Rule | Spec section | Test file | Task |
 |---|---|---|---|
 | A wick-only retest is a retracement (not fresh, freshness 1.5); one full retest scores 1.5 | 5 | freshness | T20 |
-| Price above supply proximal is High, below demand proximal is Low; nearest fresh zones; no fresh zone means unknown | 6 | curve | T22 |
-| Equal highs and lows within tolerance are Sideways; an unknown trend means Wait, not an error | 7, 8 | trend | T22 |
 | Odds enhancers on the entry zone; profit zone per trade; ATR strength; minimum score 8 | 9 | trades | T21 |
-| Every matrix cell uses the LTF zone | 8 | trades | T22 |
 | R:R is not floored | 1 | trades | T18 |
 | Size from stop distance, rounded down | 11.5 | sizing | T18 |
 | Plan #1: stop to breakeven at 2R, not 1R steps | 11.3 | orders | T23 |
 | Orders go to `BTC-PERPETUAL` (decision D1) | 2 | bars | T25 |
-| The bar map holds its loaded size even while an old zone exists. Today, once a zone sits near the start of the window, eviction is skipped and the map grows by one bar per new bar (about 1440 a day on the 1-minute LTF). `getZoneTouchCount` scans every bar after a zone and `getBarsMapped` copies and sorts the whole map, so both cost more as it grows. Watch the debug log line `Bar map for timeframe <tf> not trimmed ... Bars held: <n>`, which appears on every new bar while this holds. Since T19 an invalidated zone (spec section 5.1) is removed and no longer holds bars, so invalidation is the expiry rule for broken zones; a zone that is never invalidated is still kept, with its bars, so this test still fails. A time-based expiry is not in the source (spec section 12 item 33) and needs the spec owner | 12 item 33 | bars | none yet, needs the spec owner |
+| The bar map holds its loaded size even while an old zone exists. Today, once a zone sits near the start of the window, eviction is skipped and the map grows by one bar per new bar (about 1440 a day on the 1-minute LTF). `getZoneTouchCount` scans every bar after a zone and `getBarsMapped` copies and sorts the whole map, so both cost more as it grows. Watch the debug log line `Bar map for timeframe <tf> not trimmed ... Bars held: <n>`, which appears on every new bar while this holds. Since T19 an invalidated zone (spec section 5.1) is removed and no longer holds bars, so invalidation is the expiry rule for broken zones; a zone that is never invalidated is still kept, with its bars, so this test still fails. A time-based expiry is not in the source (spec section 12 item 36) and needs the spec owner | 12 item 36 | bars | none yet, needs the spec owner |
 
 ## Driving the engine in a test or a replay
 

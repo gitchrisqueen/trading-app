@@ -77,7 +77,7 @@ function hashJson(value) {
 function defaultEngineFactory(connector, params) {
     // Required here, not at the top, so a test can run the loop without loading the engine.
     const TradingLogic = require('../tradinglogic');
-    // backtest: true lets the engine run `zoneDetection: 'legacy'` for A/B comparison; a live start refuses it
+    // backtest: true lets the engine run the legacy rule sets (`contextRules`, `zoneDetection`) for A/B comparison
     return new TradingLogic(connector, false, {clock: connector.clock, backtest: true, params: params});
 }
 
@@ -94,16 +94,18 @@ async function settle(connector, engine) {
  * @param {HistoricalDataConnector} options.connector
  * @param {{HTF, ITF, LTF}} options.timeframes   Engine timeframe values per role
  * @param {number} [options.replayTo]            Exclusive end of the replay, epoch ms (default: end of data)
- * @param {function(HistoricalDataConnector, Object): Object} [options.engineFactory]  Builds the engine. Default:
- *        the real TradingLogic, constructed with the connector, its clock, `backtest: true` and `options.params`.
- * @param {Object} [options.params]  Engine parameter overrides (src/engine/params.js), e.g. `{zoneDetection}`
+ * @param {function(HistoricalDataConnector): Object} [options.engineFactory]  Builds the engine. Default: the real
+ *        TradingLogic, constructed with the connector and its clock, as a backtest (the only place the engine
+ *        accepts `contextRules: 'legacy'` or `zoneDetection: 'legacy'`).
+ * @param {Object} [options.params]  Rule parameter overrides for the default engine, for example
+ *        `{contextRules: 'legacy'}` to compare the pre-T22 rules or `{zoneDetection: 'legacy'}` the pre-T19 zone
+ *        detection. Ignored when `engineFactory` is given.
  * @param {function(Object): void} [options.onBar]  Called after each replayed bar (progress reporting)
  * @returns {Promise<{engine: Object, barsReplayed: number, ledger: Array, ledgerHash: string,
  *          requests: Array, account: Object}>}
  */
-async function runBacktest({connector, timeframes, replayTo = Infinity, engineFactory = defaultEngineFactory,
-                               onBar, params} = {}) {
-    const engine = engineFactory(connector, params);
+async function runBacktest({connector, timeframes, replayTo = Infinity, engineFactory, params, onBar} = {}) {
+    const engine = engineFactory ? engineFactory(connector) : defaultEngineFactory(connector, params);
     // The engine's timeframe roles. TradingLogic has no constructor option for them; app.js sets them through
     // setIncomeLevel(), whose presets do not include these values, so they are set as properties.
     engine.HTF = timeframes.HTF;

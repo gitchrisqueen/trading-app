@@ -3,18 +3,17 @@
  */
 
 // Unit tests for the spec zone detection (task T19, issue #64): src/engine/zones.js (findSpecZones, invalidation,
-// the update and bar-eviction rules), the ATR helper in src/engine/candles.js, the wrong-side bracket guard in
-// src/engine/tradeplan.js, and the `zoneDetection` switch in TradingLogic, StrategyEngine and the backtest runner.
+// the update and bar-eviction rules), the wrong-side bracket guard in src/engine/tradeplan.js, and the
+// `zoneDetection` switch in TradingLogic, StrategyEngine and the backtest runner.
 // Spec: wiki/TradingStrategyDoc_text_only.md sections 4, 4.3, 5.1 and 12. Every candle series is hand-built;
 // rows are bar(index, open, high, low, close). Boring: body <= 0.5 x range. Exciting: body > 0.5 x range.
 
 const zones = require('../src/engine/zones');
-const candles = require('../src/engine/candles');
 const tradePlan = require('../src/engine/tradeplan');
 const StrategyEngine = require('../src/engine/strategyengine');
 const {createParams, DEFAULT_PARAMS} = require('../src/engine/params');
 const f = require('./fixtures/candles');
-const {makeLogic, useFixedClock, LTF} = require('./fixtures/harness');
+const {makeLogic, useFixedClock, LTF, LEGACY_ZONES} = require('./fixtures/harness');
 
 const P = createParams();
 const find = (bars, overrides) => zones.findSpecZones(bars, createParams(overrides));
@@ -241,39 +240,6 @@ describe('the default parameters', () => {
         expect(zones.zoneInvalidation(zone, broken).reason).toBe('close beyond distal');
         expect(zones.pruneInvalidatedZones(new Map([[1, zone]]), broken).zones.size).toBe(0);
         expect(zones.updateZoneMap(new Map(), broken, undefined).invalidated.length).toBe(1);
-        // 14 bars of range 2: ATR(14), simple, is 2
-        const flat = Array.from({length: 14}, (v, i) => f.bar(i, 100, 101, 99, 100));
-        expect(candles.getAverageTrueRange(flat)).toBe(2);
-    });
-});
-
-describe('getAverageTrueRange', () => {
-    const bars = [f.bar(0, 100, 103, 97, 100), f.bar(1, 100, 101.5, 98.5, 100), f.bar(2, 100, 101.5, 98.5, 100),
-        f.bar(3, 100, 101.5, 98.5, 100)]; // true ranges 6, 3, 3, 3
-
-    test('simple is the default: the mean of the last atrPeriod true ranges', () => {
-        expect(DEFAULT_PARAMS).toMatchObject({atrPeriod: 14, atrMethod: 'simple'});
-        expect(candles.getAverageTrueRange(bars, 3)).toBe(3);
-        expect(candles.getAverageTrueRange(bars, 4)).toBe(15 / 4);
-    });
-
-    test('wilder: the mean of the first period, then smoothed', () => {
-        expect(candles.getAverageTrueRange(bars, 3, 'wilder')).toBe(11 / 3);
-        expect(candles.getAverageTrueRange(bars, 4, 'wilder')).toBe(15 / 4);
-    });
-
-    test('too few bars give null; a bad method or period is refused', () => {
-        expect(candles.getAverageTrueRange(bars, 5)).toBeNull();
-        expect(() => candles.getAverageTrueRange(bars, 3, 'ema')).toThrow(/Unknown atrMethod/);
-        expect(() => candles.getAverageTrueRange(bars, 0)).toThrow(/atrPeriod/);
-    });
-
-    test('the true range takes the gap from the previous close', () => {
-        const prev = f.bar(0, 100, 101, 99, 100);
-        expect(candles.getTrueRange(f.bar(1, 105, 106, 104, 105), prev)).toBe(6);
-        expect(candles.getTrueRange(f.bar(1, 95, 96, 94, 95), prev)).toBe(6);
-        expect(candles.getTrueRange(prev)).toBe(2);
-        expect(candles.getAverageTrueRange(f.toBarMap([prev, f.bar(1, 105, 106, 104, 105)]), 1)).toBe(6);
     });
 });
 
@@ -348,22 +314,33 @@ describe('zoneDetection switch', () => {
         const spec = makeLogic({bars: {[LTF]: f.RBR}, price: 120}).tl;
         spec.updateBaseMap(LTF);
         expect(spec.baseMap.get(LTF).size).toBe(0);
-        const legacy = makeLogic({bars: {[LTF]: f.RBR}, price: 120, params: {zoneDetection: 'legacy'}}).tl;
+        const legacy = makeLogic({bars: {[LTF]: f.RBR}, price: 120, logic: LEGACY_ZONES}).tl;
         legacy.updateBaseMap(LTF);
         expect([...legacy.baseMap.get(LTF).keys()].map(idx)).toEqual([1]);
     });
 
-    test('an unknown zoneDetection is refused', () => {
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, params: {zoneDetection: 'other'}});
+    test('an unknown zoneDetection is refused by the constructor, and by updateBaseMap if set later', () => {
+        expect(() => makeLogic({logic: {params: {zoneDetection: 'other'}}}))
+            .toThrow(/zoneDetection must be one of spec, legacy; got other/);
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+        tl.params.zoneDetection = 'other';
         expect(() => tl.updateBaseMap(LTF)).toThrow(/Unknown zoneDetection "other"/);
-        expect(() => tl.assertZoneDetectionAllowed()).toThrow(/Unknown zoneDetection "other"/);
+        expect(() => tl.assertZoneDetectionAllowed()).toThrow(/got other/);
     });
 
-    test('init refuses legacy outside a backtest, before it touches the connector', async () => {
-        const {tl, connector} = makeLogic({params: {zoneDetection: 'legacy'}});
+    test('legacy outside a backtest is refused by the constructor, and by init if set later', async () => {
+        expect(() => makeLogic({logic: {params: {zoneDetection: 'legacy'}}}))
+            .toThrow(/zoneDetection 'legacy' is for backtest comparison only/);
+        const {tl, connector} = makeLogic();
+        tl.params.zoneDetection = 'legacy';
         const init = jest.spyOn(connector, 'init');
         await expect(tl.init()).rejects.toThrow(/legacy' is for backtest comparison only/);
         expect(init).not.toHaveBeenCalled();
+    });
+
+    test('StrategyEngine refuses legacy outside a backtest and accepts it in one', () => {
+        expect(() => new StrategyEngine({zoneDetection: 'legacy'})).toThrow(/backtest comparison only/);
+        expect(() => new StrategyEngine({zoneDetection: 'legacy'}, {backtest: true})).not.toThrow();
     });
 
     test('legacy is allowed in a backtest, and spec everywhere', () => {
@@ -377,7 +354,7 @@ describe('zoneDetection switch', () => {
     });
 
     test('the invalidated-zone history is capped at invalidatedZoneHistory, oldest dropped first', () => {
-        const {tl} = makeLogic({params: {invalidatedZoneHistory: 2}});
+        const {tl} = makeLogic({logic: {params: {invalidatedZoneHistory: 2}}});
         jest.spyOn(tl, 'log').mockImplementation(() => {});
         for (const key of [1, 2, 3]) {
             tl.recordInvalidatedZone(LTF, {key: key, zone: {zoneType: 'demand', pattern: 'DBR', proximal: 2,
@@ -417,6 +394,7 @@ describe('StrategyEngine with each detection', () => {
 
     test('legacy: the pre-T19 base search', () => {
         const p = createParams({zoneDetection: 'legacy'});
+        const engine = new StrategyEngine(undefined, {backtest: true});
         const map = engine.updateBases(f.toBarMap(f.RBR), undefined, f.NOW, p);
         expect([...map.keys()].map(idx)).toEqual([1]);
         expect(engine.updateBases(f.toBarMap(f.RBR), map, f.NOW, p).size).toBe(1);

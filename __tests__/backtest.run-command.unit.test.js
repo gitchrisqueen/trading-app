@@ -50,17 +50,26 @@ function config(extra = {}) {
         timeframes: TIMEFRAMES,
         broker: {fillRule: 'trade_through', slippageTicks: 2},
         startingEquityBTC: 1,
+        // The scenario was built under the pre-T22 context rules (a sell bracket follows the exit)
+        contextRules: 'legacy',
     }, extra);
 }
 
 describe('config', () => {
-    test('defaults: Deribit, BTC-PERPETUAL, the Daily / 60 / 15 preset, 1 BTC', () => {
+    test('defaults: Deribit, BTC-PERPETUAL, Daily / 60 / 15, 1 BTC, the spec context rules and zone detection', () => {
         const c = normaliseConfig({data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'});
         expect(c).toEqual({
             instrument: 'BTC-PERPETUAL', venue: 'deribit', data: {manifest: 'm.json'},
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
+            contextRules: 'spec', zoneDetection: 'spec',
         });
+    });
+
+    test('contextRules accepts spec and legacy and refuses anything else', () => {
+        const base = {data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({contextRules: 'legacy'}, base)).contextRules).toBe('legacy');
+        expect(() => normaliseConfig(Object.assign({contextRules: 'old'}, base))).toThrow(/contextRules/);
     });
 
     test.each([
@@ -72,15 +81,14 @@ describe('config', () => {
         [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', broker: {foo: 1}}, /broker setting/],
         [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', startingEquityBTC: 0}, /above 0/],
         [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', extra: 1}, /Unknown config key/],
-        [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', zoneDetection: 'old'}, /spec or legacy/],
+        [{data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01', zoneDetection: 'old'}, /zoneDetection/],
         [null, /JSON object/],
     ])('refuses %j', (raw, message) => {
         expect(() => normaliseConfig(raw)).toThrow(message);
     });
 
-    test('zoneDetection (T19) is kept only when set, so older configs keep their hash', () => {
+    test('zoneDetection (T19) accepts legacy and is recorded in the config', () => {
         const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01'};
-        expect(normaliseConfig(base)).not.toHaveProperty('zoneDetection');
         expect(normaliseConfig(Object.assign({zoneDetection: 'legacy'}, base)).zoneDetection).toBe('legacy');
     });
 

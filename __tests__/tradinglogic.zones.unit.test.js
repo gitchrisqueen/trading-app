@@ -9,11 +9,10 @@
 // The spec detection itself is tested in engine.zones.unit.test.js.
 
 const f = require('./fixtures/candles');
-const {makeLogic, useFixedClock, LTF} = require('./fixtures/harness');
+const {makeLogic, useFixedClock, LTF, LEGACY_ZONES} = require('./fixtures/harness');
 const ChartHelper = require('../src/charthelper');
 
 const ch = new ChartHelper();
-const LEGACY = {zoneDetection: 'legacy'};
 
 /** Zone keys per zone type, as bar indexes from T0. */
 function zoneIndexes(tl, timeframe) {
@@ -150,7 +149,7 @@ describe('updateBaseMap', () => {
 
     test('legacy detection: a base still forming grows under its own key, then closes at the same length', () => {
         const forming = [f.bar(0, 10, 11, 0, 1), f.bar(1, 1, 3, 0, 1.5), f.bar(2, 1.5, 3, 0, 2)];
-        const {tl} = makeLogic({bars: {[LTF]: forming}, params: LEGACY});
+        const {tl} = makeLogic({bars: {[LTF]: forming}, logic: LEGACY_ZONES});
         tl.updateBaseMap(LTF);
         expect(baseSpans(tl)).toEqual([[1, 2]]);
         addBars(tl, [f.bar(3, 2, 3.5, 0.5, 2.5)]);
@@ -163,7 +162,7 @@ describe('updateBaseMap', () => {
 
     test('legacy detection: a lone boring bar after the newest base joins the next bar as a new base', () => {
         const {tl} = makeLogic({bars: {[LTF]: f.DBR.concat([f.bar(6, 111, 113, 109, 111.5)])}, price: 105,
-            params: LEGACY});
+            logic: LEGACY_ZONES});
         tl.updateBaseMap(LTF);
         expect(baseSpans(tl)).toEqual([[2, 3]]);
         addBars(tl, [NEW_BASE[1]]);
@@ -172,7 +171,7 @@ describe('updateBaseMap', () => {
     });
 
     test('legacy detection: the newest base is chosen by time, not by the text order of its key', () => {
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, params: LEGACY});
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, logic: LEGACY_ZONES});
         tl.updateBaseMap(LTF);
         // keys with different digit counts sort wrongly as text: '9' > '10'
         tl.baseMap.set(LTF, new Map([[9, [{time: 9}]], [10, [{time: 10}]]]));
@@ -211,7 +210,7 @@ describe('discoverZones / assessTimeFrame', () => {
     });
 
     test('legacy detection: a retested zone is mapped but not as fresh', () => {
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR_FULL_RETEST}, price: 110, params: LEGACY});
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR_FULL_RETEST}, price: 110, logic: LEGACY_ZONES});
         tl.assessTimeFrame(LTF);
         expect(zoneIndexes(tl, LTF)).toEqual({supply: [], demand: [2], freshsupply: [], freshdemand: []});
     });
@@ -224,7 +223,7 @@ describe('discoverZones / assessTimeFrame', () => {
     });
 
     test('legacy detection: a base whose proximal line equals price is not mapped', () => {
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 92, params: LEGACY});
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 92, logic: LEGACY_ZONES});
         tl.assessTimeFrame(LTF);
         expect(zoneIndexes(tl, LTF)).toEqual({supply: [], demand: [], freshsupply: [], freshdemand: []});
     });
@@ -238,7 +237,7 @@ describe('discoverZones / assessTimeFrame', () => {
     });
 
     test('legacy detection: price below a DBR maps it as supply', () => {
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 80, params: LEGACY});
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 80, logic: LEGACY_ZONES});
         tl.assessTimeFrame(LTF);
         expect(zoneIndexes(tl, LTF)).toEqual({supply: [2], demand: [], freshsupply: [2], freshdemand: []});
     });

@@ -6,7 +6,7 @@
 // removeFirstBarFromMap, addSubscribedBarToMap), plus init() and the bar callback it subscribes.
 
 const f = require('./fixtures/candles');
-const {makeLogic, useFixedClock, HTF, ITF, LTF, INSTRUMENT} = require('./fixtures/harness');
+const {makeLogic, useFixedClock, HTF, ITF, LTF, INSTRUMENT, LEGACY_RULES, LEGACY_ZONES} = require('./fixtures/harness');
 
 beforeEach(useFixedClock);
 afterEach(() => jest.useRealTimers());
@@ -101,7 +101,7 @@ describe('removeFirstBarFromMap', () => {
     });
 
     test('legacy detection: keeps a bar that a known base still needs', () => {
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105, params: {zoneDetection: 'legacy'}});
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105, logic: LEGACY_ZONES});
         tl.assessTimeFrame(LTF); // one base, first bar 2
         expect(tl.removeFirstBarFromMap(LTF)).toBe(true); // bar 0
         expect(tl.removeFirstBarFromMap(LTF)).toBe(true); // bar 1
@@ -166,8 +166,8 @@ describe('addSubscribedBarToMap', () => {
     });
 
     test('legacy detection: bars a zone needs are kept, so freshness matches a map that never evicts', () => {
-        const live = makeLogic({bars: {[LTF]: f.DBR}, price: 110, params: {zoneDetection: 'legacy'}});
-        const reference = makeLogic({bars: {[LTF]: f.DBR}, price: 110, params: {zoneDetection: 'legacy'}});
+        const live = makeLogic({bars: {[LTF]: f.DBR}, price: 110, logic: LEGACY_ZONES});
+        const reference = makeLogic({bars: {[LTF]: f.DBR}, price: 110, logic: LEGACY_ZONES});
         live.tl.assessTimeFrame(LTF);
         const tail = f.DBR_FULL_RETEST.slice(6).concat([flat(9), flat(10), flat(11), flat(12)]);
         for (const b of tail) {
@@ -232,7 +232,7 @@ describe('bar map helpers', () => {
 describe('init and the subscribed callbacks', () => {
     const DATED = 'BTC-29DEC23';
 
-    function initLogic(itfBars) {
+    function initLogic(itfBars, logic) {
         const bars = {
             [`BTC-PERPETUAL|${HTF}`]: f.CURVE,
             [`BTC-PERPETUAL|${ITF}`]: itfBars,
@@ -242,7 +242,7 @@ describe('init and the subscribed callbacks', () => {
             ['BTC-PERPETUAL', {volume: 1, open_interest: 9}],
             [DATED, {volume: 5, open_interest: 1}]
         ]);
-        const {tl, connector} = makeLogic({connector: {bars: bars, instruments: instruments}});
+        const {tl, connector} = makeLogic({connector: {bars: bars, instruments: instruments}, logic: logic});
         // makeLogic sets a single-instrument map; init builds its own
         tl.insturmentTimeframeMap = new Map();
         connector.setPrice('BTC-PERPETUAL', f.CURVE_PRICES.equilibrium);
@@ -271,11 +271,27 @@ describe('init and the subscribed callbacks', () => {
             .toEqual(['BTC-PERPETUAL', 'BTC-PERPETUAL', DATED]);
     });
 
-    test('an unknown ITF trend no longer stops init: the error is logged and every timeframe subscribes', async () => {
-        // Fixed by T10 (was KNOWN DEFECT: init rejected). determineTrades still throws on an unknown trend
-        // until T22; the event queue now catches it per event and logs it even with debug off.
+    test('an unknown ITF trend is Wait: no error, every timeframe subscribes, new bars are handled', async () => {
+        // Fixed by T22 (before it, determineTrades threw on an unknown trend; see the legacy test below)
         const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
         const {tl, connector} = initLogic(f.TREND.tooShort);
+        await expect(tl.init()).resolves.toBeUndefined();
+        expect(connector.callsTo('subscribeBars').map((c) => c.args[1])).toEqual([HTF, ITF, LTF]);
+        expect(tl.getTrend()).toBe('UNKOWN');
+        await expect(connector.emitBar(DATED, LTF,
+            {status: 'ok', tick: f.T0 + 13 * f.MINUTE, open: 105, high: 106, low: 104, close: 105.5}))
+            .resolves.toBe(true);
+        expect(tl.getQueuedOrders().size).toBe(0);
+        expect(errors).not.toHaveBeenCalled();
+        errors.mockRestore();
+    });
+
+    test('legacy rules: an unknown ITF trend does not stop init: the error is logged and every timeframe ' +
+        'subscribes', async () => {
+        // Fixed by T10 (was KNOWN DEFECT: init rejected). Under the legacy rules determineTrades still throws on
+        // an unknown trend; the event queue catches it per event and logs it even with debug off.
+        const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const {tl, connector} = initLogic(f.TREND.tooShort, LEGACY_RULES);
         await expect(tl.init()).resolves.toBeUndefined();
         expect(connector.callsTo('subscribeBars').map((c) => c.args[1])).toEqual([HTF, ITF, LTF]);
         expect(errors).toHaveBeenCalledTimes(2);
@@ -300,6 +316,12 @@ describe('init and the subscribed callbacks', () => {
         expect(connector.callsTo('getOpenOrders').length).toBe(polls + 3);
         expect(errors).toHaveBeenCalledTimes(3);
         errors.mockRestore();
+    });
+
+    test('init refuses the legacy rules outside a backtest', async () => {
+        const {tl} = initLogic(f.TREND.up);
+        tl.params.contextRules = 'legacy';
+        await expect(tl.init()).rejects.toThrow(/legacy.*backtest/);
     });
 
     test('a new LTF bar is added, queued orders are tried and open orders are polled', async () => {

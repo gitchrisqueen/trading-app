@@ -393,7 +393,10 @@ describe('run loop', () => {
 describe('the real TradingLogic', () => {
     async function runScenario(store, replayFrom, extra = {}) {
         const c = connectorFor(store, replayFrom, {trace: true});
-        const result = await runBacktest(Object.assign({connector: c, timeframes: TIMEFRAMES}, extra));
+        // The scenario was built under the pre-T22 context rules, which it exercises end to end (a sell bracket
+        // follows the exit). They are selected here, in a backtest, where they are allowed.
+        const result = await runBacktest(Object.assign({connector: c, timeframes: TIMEFRAMES,
+            params: {contextRules: 'legacy'}}, extra));
         return {c, result};
     }
 

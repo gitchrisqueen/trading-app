@@ -301,40 +301,35 @@
     "section": "6, 12 item 11",
     "statement": "Price exactly on the lower third line is Equilibrium.",
     "source": "research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "curve.outside.above_supply_proximal",
     "section": "6",
     "statement": "Price above the supply proximal line is High.",
     "source": "image14 (extended), research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "curve.outside.below_demand_proximal",
     "section": "6",
     "statement": "Price below the demand proximal line is Low.",
     "source": "image14 (extended), research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "curve.nearest_fresh.demand",
     "section": "6, 12 item 14",
     "statement": "The curve uses the nearest fresh demand below price, not the newest.",
     "source": "image14, research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "curve.nearest_fresh.supply",
     "section": "6, 12 item 14",
     "statement": "The curve uses the nearest fresh supply above price, not the newest.",
     "source": "image14, research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "curve.retraced_zone_skipped",
@@ -348,16 +343,14 @@
     "section": "6, 12 item 11",
     "statement": "With no fresh supply the curve is unknown.",
     "source": "research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "curve.no_fresh_demand.unknown",
     "section": "6, 12 item 11",
     "statement": "With no fresh demand the curve is unknown.",
     "source": "research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "trend.up.higher_lows_higher_highs",
@@ -378,8 +371,7 @@
     "section": "7, 12 item 12",
     "statement": "Higher lows with highs falling less than 0.25 x ATR is an uptrend.",
     "source": "image35, research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "trend.sideways.higher_lows_lower_highs",
@@ -407,8 +399,7 @@
     "section": "7, 12 item 12",
     "statement": "Lower highs with lows rising less than 0.25 x ATR is a downtrend.",
     "source": "image35, research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "trend.sideways.equal_highs_equal_lows",
@@ -422,8 +413,7 @@
     "section": "7, 12 item 12",
     "statement": "Highs and lows within 0.25 x ATR of each other are equal, so sideways.",
     "source": "image35, research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "trend.sideways.lower_lows_higher_highs",
@@ -444,8 +434,7 @@
     "section": "7, 13",
     "statement": "A pivot has 2 bars on each side whatever the timeframe preset.",
     "source": "image7, research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "matrix.high.supply.down",
@@ -466,8 +455,7 @@
     "section": "8",
     "statement": "High in the Curve, supply zone, uptrend: Sell.",
     "source": "image5",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "matrix.high.demand.down",
@@ -558,8 +546,7 @@
     "section": "8",
     "statement": "Low in the Curve, demand zone, downtrend: Buy.",
     "source": "image5",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "matrix.low.demand.sideways",
@@ -580,16 +567,14 @@
     "section": "6, 8",
     "statement": "An unknown trend means Wait, never an error.",
     "source": "research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "matrix.unknown_curve.wait",
     "section": "6, 8",
     "statement": "An unknown curve means Wait, never an error.",
     "source": "research default",
-    "implemented": false,
-    "task": "T22"
+    "implemented": true
   },
   {
     "id": "score.default_min_8.take_at_8",
@@ -1133,28 +1118,21 @@
   },
   {
     "id": "atr.simple.default",
-    "section": "9, 11.2, 12 item 31",
+    "section": "9, 11.2, 12",
     "statement": "ATR(14) is the simple mean of the true ranges of the last 14 bars.",
     "source": "research default (the source does not say how ATR is smoothed)",
     "implemented": true
   },
   {
     "id": "atr.simple.too_few_bars",
-    "section": "12 item 31",
-    "statement": "With fewer bars than atr_period there is no ATR.",
-    "source": "research default",
-    "implemented": true
-  },
-  {
-    "id": "atr.wilder.option",
-    "section": "12 item 31",
-    "statement": "atr_method = wilder: the mean of the first atr_period true ranges, then (atr x (n - 1) + tr) / n.",
+    "section": "12",
+    "statement": "With fewer bars than atr_period the ATR is the mean of the true ranges of the bars there are.",
     "source": "research default",
     "implemented": true
   },
   {
     "id": "atr.true_range.gap",
-    "section": "12 item 31",
+    "section": "12",
     "statement": "The true range includes the gap from the previous close.",
     "source": "research default",
     "implemented": true

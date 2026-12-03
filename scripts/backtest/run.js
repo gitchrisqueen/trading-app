@@ -19,6 +19,7 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson} = require('../../src/backtest/runner');
+const {CONTEXT_RULES, ZONE_DETECTIONS} = require('../../src/engine/params');
 
 const MINUTE_MS = 60000;
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
@@ -61,7 +62,7 @@ function parseTime(value, label) {
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'zoneDetection'];
+        'contextRules', 'zoneDetection'];
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -77,10 +78,15 @@ function normaliseConfig(raw) {
     }
     const equity = raw.startingEquityBTC === undefined ? 1 : raw.startingEquityBTC;
     if (!(typeof equity === 'number' && equity > 0)) throw new Error('Config startingEquityBTC must be above 0');
-    if (raw.zoneDetection !== undefined && !['spec', 'legacy'].includes(raw.zoneDetection)) {
-        throw new Error('Config zoneDetection must be spec or legacy');
+    const contextRules = raw.contextRules === undefined ? 'spec' : raw.contextRules;
+    if (!CONTEXT_RULES.includes(contextRules)) {
+        throw new Error(`Config contextRules must be one of ${CONTEXT_RULES.join(', ')}`);
     }
-    const normalised = {
+    const zoneDetection = raw.zoneDetection === undefined ? 'spec' : raw.zoneDetection;
+    if (!ZONE_DETECTIONS.includes(zoneDetection)) {
+        throw new Error(`Config zoneDetection must be one of ${ZONE_DETECTIONS.join(', ')}`);
+    }
+    return {
         instrument: raw.instrument || 'BTC-PERPETUAL',
         venue: venue,
         data: {manifest: raw.data.manifest},
@@ -89,12 +95,9 @@ function normaliseConfig(raw) {
         timeframes: resolveTimeframes(raw.timeframes || 'daily'),
         broker: broker,
         startingEquityBTC: equity,
+        contextRules: contextRules,
+        zoneDetection: zoneDetection,
     };
-    // Added only when set, so a config without it keeps the hash it had before T19
-    if (raw.zoneDetection !== undefined) {
-        normalised.zoneDetection = raw.zoneDetection;
-    }
-    return normalised;
 }
 
 function sha256File(file) {
@@ -216,8 +219,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
     const result = await runBacktest({
         connector: connector,
         timeframes: config.timeframes,
+        params: {contextRules: config.contextRules, zoneDetection: config.zoneDetection},
         replayTo: replayTo,
-        params: config.zoneDetection ? {zoneDetection: config.zoneDetection} : undefined,
         onBar: ({index}) => {
             state.replayed = index;
             if (index - lastLog >= 10000) {

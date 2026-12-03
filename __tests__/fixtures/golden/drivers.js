@@ -32,8 +32,9 @@ const SETTERS = {
     // Zone detection (T19)
     allowContinuation: (tl, v) => { tl.params.allowContinuation = v; },
     distal_span: (tl, v) => { tl.params.distalSpan = v; },
+    // Set after construction, as a backtest could: the live start-up refuses 'legacy' (T19)
+    zone_detection: (tl, v) => { tl.params.zoneDetection = v; },
     atr_period: (tl, v) => { tl.params.atrPeriod = v; },
-    atr_method: (tl, v) => { tl.params.atrMethod = v; },
     // Applied together with tick_size after the loop: tick_value = tick_size x multiplier
     multiplier: () => {}
 };
@@ -184,8 +185,8 @@ const KINDS = {
 
     // Average True Range of the LTF bars, ending at the last bar
     atr({tl, tf}, fx) {
-        return {atr: candlesModule.getAverageTrueRange(series(tf.LTF, fx.bars.LTF), tl.params.atrPeriod,
-            tl.params.atrMethod)};
+        return {atr: candlesModule.getAtr(series(tf.LTF, fx.bars.LTF), tl.params.atrPeriod,
+            tl.params.atrSmoothing)};
     },
 
     legOut({tl, tf}, fx) {

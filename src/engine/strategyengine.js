@@ -18,7 +18,7 @@ const trend = require('./trend');
 const oddsEnhancers = require('./oddsenhancers');
 const matrix = require('./matrix');
 const tradePlan = require('./tradeplan');
-const {createParams} = require('./params');
+const {createParams, assertContextRules, assertZoneDetection} = require('./params');
 const tlUtils = require('../utils');
 
 const ROLES = Object.freeze(['HTF', 'ITF', 'LTF']);
@@ -58,9 +58,15 @@ class StrategyEngine {
 
     /**
      * @param {Object} [params] - overrides for the defaults in src/engine/params.js
+     * @param {Object} [options]
+     * @param {boolean} [options.backtest] - true when the engine replays history. Only a backtest may use
+     *        `contextRules: 'legacy'`; this constructor and `evaluate` refuse it otherwise.
      */
-    constructor(params) {
+    constructor(params, options = {}) {
         this.params = createParams(params);
+        this.isBacktest = !!(options && options.backtest === true);
+        assertContextRules(this.params, this.isBacktest);
+        assertZoneDetection(this.params, this.isBacktest);
     }
 
     /**
@@ -76,15 +82,19 @@ class StrategyEngine {
      * @param {{HTF: Map, ITF: Map, LTF: Map}} [snapshot.baseMaps] - bases found so far; new bases are merged in
      * @param {number} [snapshot.htfReward] - kept when the curve cannot be placed (default: params)
      * @param {number} [snapshot.htfRisk] - kept when the curve cannot be placed (default: params)
-     * @param {string} [snapshot.trend] - previous trend key, kept when too few pivots are found (default unknown)
+     * @param {string} [snapshot.trend] - previous trend key, kept when too few pivots are found under
+     *        `contextRules: 'legacy'` (default unknown). Under 'spec' too few pivots name the trend Unknown.
      * @param {Object} [snapshot.params] - parameter overrides for this call only
      * @returns {{baseMaps: Object, zones: Object, curve: string, trend: string, htfReward: number,
      *          htfRisk: number, intents: Array<Object>}}
-     * @throws {Error} "Trend is not known" when the ITF has too few pivots and no previous trend is given, as
-     *         TradingLogic.determineTrades does (KNOWN DEFECT, fixed by T22).
+     * @throws {Error} Under `contextRules: 'legacy'` only: "Trend is not known" when the ITF has too few pivots and
+     *         no previous trend is given, and "Curve is not known", as TradingLogic.determineTrades does. Under
+     *         'spec' an unknown curve or trend means no intents.
      */
     evaluate(snapshot) {
         let p = snapshot.params ? Object.assign({}, this.params, snapshot.params) : this.params;
+        assertContextRules(p, this.isBacktest);
+        assertZoneDetection(p, this.isBacktest);
         let now = snapshot.now;
         let result = {
             baseMaps: {},
@@ -108,12 +118,12 @@ class StrategyEngine {
                 (base) => freshness.isFresh(this.touchCount(base, barMap, now), p.freshMaxTouches));
 
             if (role === 'HTF') {
-                this.placeCurve(result, p, snapshot.prices.HTF);
+                this.placeCurve(result, p, snapshot.prices.HTF, barMap, now);
             } else if (role === 'ITF') {
                 let pivotSize = trend.getPivotSize(tlUtils.getTimeFrameInMinutes(snapshot.timeframes.HTF),
                     tlUtils.getTimeFrameInMinutes(snapshot.timeframes.ITF));
                 let bars = Array.from(getBarsMapped(barMap, 0, now, now).values());
-                let found = trend.determineTrend(bars, pivotSize, p.pivotCount);
+                let found = trend.determine(bars, p, pivotSize);
                 if (found.trend !== null) {
                     result.trend = found.trend;
                 }
@@ -155,11 +165,9 @@ class StrategyEngine {
     }
 
     /** @private */
-    placeCurve(result, p, price) {
-        let zoneMaps = result.zones.HTF;
-        let supply = zones.getLatestZone(zoneMaps.freshsupply) || zones.getLatestZone(zoneMaps.supply);
-        let demand = zones.getLatestZone(zoneMaps.freshdemand) || zones.getLatestZone(zoneMaps.demand);
-        let placed = curve.placeOnCurve(supply, demand, price, p.curveDivisions);
+    placeCurve(result, p, price, barMap, now) {
+        let htfBars = barMap.size > 0 ? Array.from(getBarsMapped(barMap, 0, now, now).values()) : [];
+        let placed = curve.determine(result.zones.HTF, price, p, htfBars);
         result.curve = placed.placement;
         if (placed.htfReward !== undefined) {
             result.htfReward = placed.htfReward;
@@ -169,14 +177,16 @@ class StrategyEngine {
 
     /** @private */
     decideTrades(result, barMaps, snapshot, p) {
-        if (result.curve === curve.CURVE.UNKNOWN) {
-            throw new Error("Curve is not known");
-        }
-        if (result.trend === trend.TREND.UNKNOWN) {
-            throw new Error("Trend is not known");
+        if (p.contextRules === 'legacy') {
+            if (result.curve === curve.CURVE.UNKNOWN) {
+                throw new Error("Curve is not known");
+            }
+            if (result.trend === trend.TREND.UNKNOWN) {
+                throw new Error("Trend is not known");
+            }
         }
         let intents = [];
-        for (const cell of matrix.lookup(result.curve, result.trend)) {
+        for (const cell of matrix.lookupFor(result.curve, result.trend, p.contextRules)) {
             let zone = zones.getLatestZone(result.zones[cell.timeframe][cell.zone]);
             if (!zone) {
                 continue;

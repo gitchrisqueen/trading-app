@@ -19,17 +19,22 @@ function useFixedClock() {
     jest.useFakeTimers({now: NOW, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask']});
 }
 
+/** TradingLogic options for the pre-T22 curve, trend and decision-table rules, allowed in a backtest only. */
+const LEGACY_RULES = Object.freeze({backtest: true, params: Object.freeze({contextRules: 'legacy'})});
+// The pre-T19 zone detection (backtest comparison only, so the engine is built as a backtest)
+const LEGACY_ZONES = Object.freeze({backtest: true, params: Object.freeze({zoneDetection: 'legacy'})});
+
 /**
  * Build a TradingLogic on the fake connector.
  * @param {Object} [options]
  * @param {Object} [options.bars]       timeframe -> array of bars, loaded into barMap
  * @param {number} [options.price]      current price for every timeframe
  * @param {Object} [options.connector]  options passed to FakeDataConnector
- * @param {Object} [options.params]     rule parameter overrides (src/engine/params.js), e.g. {zoneDetection}
+ * @param {Object} [options.logic]      options passed to TradingLogic (for example `LEGACY_RULES`)
  */
 function makeLogic(options = {}) {
     const connector = new FakeDataConnector(options.connector || {});
-    const tl = new TradingLogic(connector, false, options.params ? {params: options.params} : {});
+    const tl = new TradingLogic(connector, false, options.logic);
     tl.HTF = HTF;
     tl.ITF = ITF;
     tl.LTF = LTF;
@@ -44,4 +49,4 @@ function makeLogic(options = {}) {
     return {tl, connector};
 }
 
-module.exports = {HTF, ITF, LTF, INSTRUMENT, useFixedClock, makeLogic};
+module.exports = {HTF, ITF, LTF, INSTRUMENT, LEGACY_RULES, LEGACY_ZONES, useFixedClock, makeLogic};

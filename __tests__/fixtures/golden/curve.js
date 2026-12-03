@@ -8,6 +8,8 @@
 // Price above the supply proximal line is High; below the demand proximal line is Low; exactly on a third
 // boundary is Equilibrium. With no fresh supply or no fresh demand the curve is unknown.
 // The last bar of each series closes at the price of the fixture (the spec reads the last closed bar).
+// Since T19 a close beyond a zone's distal line, or more than half the zone height into it, removes the zone
+// (spec section 5.1), so the fixtures that put price outside the range close inside the zone, at most half deep.
 // Rows are [open, high, low, close].
 
 const {mirror} = require('./bars');
@@ -97,22 +99,27 @@ module.exports = [
     {
         rule: 'curve.outside.above_supply_proximal', name: 'price above the supply proximal line is High',
         kind: 'curve',
-        bars: {HTF: TWO_ZONES.concat([[130, 134, 129, 131]])}, price: 131,
-        // The last bar gaps above the whole supply zone (low 129 > distal 126), so the supply is still fresh.
-        // 131 is above the supply proximal line 122: High (spec section 6)
+        bars: {HTF: TWO_ZONES.concat([[113, 123.5, 112.5, 123]])}, price: 123,
+        // The last bar rallies into the supply zone (122 to 126) and closes at 123: 1 point deep of a height of
+        // 4, so the supply stays valid (spec 5.1) and fresh. 123 is above the supply proximal line 122: High
+        // (spec section 6). Before T19 this fixture closed above the whole zone (131); that close now removes it
         expected: {curve: 'High'}
     },
     {
         rule: 'curve.outside.below_demand_proximal', name: 'price below the demand proximal line is Low',
         kind: 'curve',
-        bars: {HTF: TWO_ZONES.concat([[80, 81, 77, 78]])}, price: 78,
-        // The last bar gaps below the whole demand zone (high 81 < distal 88), so the demand is still fresh.
-        // 78 is below the demand proximal line 92: Low (spec section 6)
+        bars: {HTF: TWO_ZONES.concat([[113, 113.5, 90.5, 91]])}, price: 91,
+        // The last bar drops into the demand zone (88 to 92) and closes at 91: 1 point deep of a height of 4, so
+        // the demand stays valid (spec 5.1) and fresh. 91 is below the demand proximal line 92: Low (spec section
+        // 6). Before T19 this fixture closed below the whole zone (78); that close now removes it
         expected: {curve: 'Low'}
     },
     {
         rule: 'curve.nearest_fresh.demand', name: 'the nearest fresh demand is used, not the newest',
-        kind: 'curve', bars: {HTF: NEAR_FAR}, price: 105,
+        kind: 'curve', bars: {HTF: NEAR_FAR}, price: 105, params: {zone_detection: 'legacy'},
+        // zone_detection legacy (T19): under the spec detection the gap below N (row 7, close 86 below N's
+        // distal 96) removes N (spec 5.1), and a newer demand can only form below an older one after such a
+        // close. So the curve's nearest-zone rule is tested here on the legacy zones, on its own.
         // Nearest fresh demand below 105 is N (proximal 100). Supply proximal 130. Range 30, third 10:
         // Low is 100 to 110, so 105 is Low. (The newest demand F, proximal 87, would give a range of 43,
         // a third of 14.33 and a Low band of 87 to 101.33, which puts 105 in Equilibrium.)
@@ -120,7 +127,8 @@ module.exports = [
     },
     {
         rule: 'curve.nearest_fresh.supply', name: 'the nearest fresh supply is used, not the newest',
-        kind: 'curve', bars: {HTF: mirror(NEAR_FAR, 230)}, price: 230 - 105,
+        kind: 'curve', bars: {HTF: mirror(NEAR_FAR, 230)}, price: 230 - 105, params: {zone_detection: 'legacy'},
+        // zone_detection legacy, as in the demand case above
         // Mirror of the demand case about 230 (p becomes 230 - p): price 125, nearest fresh supply proximal
         // 230 - 100 = 130, demand proximal 230 - 130 = 100. Range 30, third 10: High is 120 to 130, so 125 is High
         expected: {curve: 'High'}
@@ -147,8 +155,12 @@ module.exports = [
         rule: 'curve.no_fresh_demand.unknown', name: 'no fresh demand: the curve is unknown', kind: 'curve',
         bars: {HTF: TWO_ZONES.concat([
             [113, 114, 102, 103],     // 10 exciting: body 10 > 0.5 x 12
-            [91.5, 92, 90, 91],       // 11 gaps down into the demand zone 88 to 92: one retracement
+            [93.5, 94, 90.5, 91],     // 11 gaps down into the demand zone 88 to 92 (exciting: body 2.5 > 0.5 x 3.5)
             [91, 103, 90.5, 102]      // 12 leaves it (exciting: body 11 > 0.5 x 12.5). Closes at 102
+            // Row 11 is one retracement and closes at 91, 1 point deep of a height of 4: the demand stays valid
+            // (spec 5.1) but is no longer fresh. Before T19 row 11 was a boring bar, which the spec detection reads
+            // as a new one-candle demand base (rows 10-12 make a Drop-Base-Rally), so it is exciting here and no
+            // new zone forms
         ])},
         price: 102,
         // The only demand was retraced, so no fresh demand exists: the curve is unknown (spec section 6)
