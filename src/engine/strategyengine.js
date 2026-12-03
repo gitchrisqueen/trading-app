@@ -20,13 +20,15 @@ const matrix = require('./matrix');
 const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules} = require('./params');
 const tlUtils = require('../utils');
+const barseries = require('./barseries');
 
 const ROLES = Object.freeze(['HTF', 'ITF', 'LTF']);
 
 /**
  * The bars of a bar map between `from` and `to`, clamped to the first and last bar and to `now`, as a Map in the
  * engine's order (`[...entries].sort()` with no comparator). Same result as `TradingLogic.getBarsMapped`, which
- * calls this.
+ * calls this. A BarSeries (src/engine/barseries.js) answers with binary searches; any other Map is copied and
+ * sorted, as before.
  * @param {Map<number, Object>} barMap - bar time -> bar
  * @param {number} from
  * @param {number} to
@@ -34,12 +36,66 @@ const ROLES = Object.freeze(['HTF', 'ITF', 'LTF']);
  * @returns {Map<number, Object>}
  */
 function getBarsMapped(barMap, from, to, now) {
-    let sorted = [...barMap.entries()].sort();
-    let firstBar = sorted.length > 0 ? sorted[0][1] : undefined;
-    let lastBar = sorted.length > 0 ? sorted[sorted.length - 1][1] : undefined;
-    from = Math.min(Math.max(from, firstBar.time), now);
-    to = Math.min(Math.min(to, lastBar.time), now);
-    return new Map(sorted.filter(([, v]) => (from <= v.time && v.time <= to)));
+    return barseries.getRange(barMap, from, to, now);
+}
+
+/**
+ * Touch count of a zone over the bars from its last bar to `now` (freshness.getZoneTouchCount on
+ * `getBarsMapped(barMap, lastZoneBarTime, now, now)`). A BarSeries extends a cached count instead of recounting.
+ * @param {Array<Object>} zone
+ * @param {Map<number, Object>} barMap
+ * @param {number} now
+ * @returns {number}
+ */
+function getZoneTouchCount(zone, barMap, now) {
+    if (barMap instanceof barseries.BarSeries) {
+        return barMap.touchCount(zone, now, now, freshness.createTouchCounter, freshness.getZoneTouchCount);
+    }
+    return freshness.getZoneTouchCount(zone, getBarsMapped(barMap, zone[zone.length - 1].time, now, now));
+}
+
+/**
+ * The bars at or after `from` and up to `now`, oldest first, as an array. A BarSeries answers with binary searches;
+ * any other Map is sorted by time. An empty map gives an empty array.
+ * @param {Map<number, Object>} barMap
+ * @param {number} from
+ * @param {number} now
+ * @returns {Array<Object>}
+ */
+function getBarsFrom(barMap, from, now) {
+    if (barMap.size === 0) {
+        return [];
+    }
+    if (barMap instanceof barseries.BarSeries && barMap.isRegular()) {
+        return Array.from(barMap.range(from, now, now).values()).filter((bar) => bar.time >= from);
+    }
+    let bars = [];
+    for (const bar of barMap.values()) {
+        if (bar.time >= from && bar.time <= now) {
+            bars.push(bar);
+        }
+    }
+    return bars.sort((a, b) => a.time - b.time);
+}
+
+/**
+ * Freshness of a zone under `p.freshnessRules`: `{count, fresh, score}` (src/engine/freshness.js). `spec` advances
+ * the zone's visit counter in `trackers` over the bars it has not seen; `legacy` is the touch count before T20
+ * (`getZoneTouchCount`, so a BarSeries still extends its cached count), with no score (the odds enhancers score the
+ * touch count).
+ * @param {Array<Object>} zone
+ * @param {Map<number, Object>} barMap
+ * @param {number} now
+ * @param {Object} p - parameters
+ * @param {Map<number, Object>} [trackers]
+ * @returns {{count: number, fresh: boolean, score: (number|null)}}
+ */
+function assessFreshness(zone, barMap, now, p, trackers) {
+    if (p.freshnessRules === 'legacy') {
+        let count = getZoneTouchCount(zone, barMap, now);
+        return {count: count, fresh: freshness.legacyIsFresh(count, p.freshMaxTouches), score: null};
+    }
+    return freshness.assess(zone, (from) => getBarsFrom(barMap, from, now), p, trackers);
 }
 
 /**
@@ -112,7 +168,6 @@ class StrategyEngine {
             intents: []
         };
         let barMaps = {};
-        let barSeries = {};
 
         for (const role of ROLES) {
             let barMap = toBarMap(snapshot.bars[role]);
@@ -121,11 +176,9 @@ class StrategyEngine {
             result.baseMaps[role] = this.updateBases(barMap, previous, now, p);
 
             let bases = Array.from(result.baseMaps[role].values());
-            let sorted = this.sortedBars(barMap, now);
             let trackers = this.trackersFor(snapshot, result, role, result.baseMaps[role]);
-            barSeries[role] = sorted;
             result.zones[role] = zones.classifyZones(bases, snapshot.prices[role],
-                (base) => freshness.assess(base, sorted, p, trackers).fresh);
+                (base) => assessFreshness(base, barMap, now, p, trackers).fresh);
 
             if (role === 'HTF') {
                 this.placeCurve(result, p, snapshot.prices.HTF, barMap, now);
@@ -138,7 +191,7 @@ class StrategyEngine {
                     result.trend = found.trend;
                 }
             } else {
-                result.intents = this.decideTrades(result, barMaps, barSeries, snapshot, p);
+                result.intents = this.decideTrades(result, barMaps, snapshot, p);
             }
         }
         return result;
@@ -167,11 +220,6 @@ class StrategyEngine {
         }
         return zones.legacyDiscoverBasesFromBars(getBarsMapped(barMap, 0, now, now), p.baseMinSize,
             p.excitingBodyFraction);
-    }
-
-    /** Bars up to `now`, oldest first. @private */
-    sortedBars(barMap, now) {
-        return Array.from(barMap.values()).filter((bar) => bar.time <= now).sort((a, b) => a.time - b.time);
     }
 
     /**
@@ -205,7 +253,7 @@ class StrategyEngine {
     }
 
     /** @private */
-    decideTrades(result, barMaps, barSeries, snapshot, p) {
+    decideTrades(result, barMaps, snapshot, p) {
         if (p.contextRules === 'legacy') {
             if (result.curve === curve.CURVE.UNKNOWN) {
                 throw new Error("Curve is not known");
@@ -220,7 +268,7 @@ class StrategyEngine {
             if (!zone) {
                 continue;
             }
-            let tradeOrder = this.tradeOrder(zone, cell.timeframe, result, barMaps, barSeries, snapshot, p);
+            let tradeOrder = this.tradeOrder(zone, cell.timeframe, result, barMaps, snapshot, p);
             if (tradeOrder === false) {
                 continue;
             }
@@ -250,7 +298,7 @@ class StrategyEngine {
     }
 
     /** Entry zone to trade order (TradingLogic.getTradeOrder). @private */
-    tradeOrder(zone, role, result, barMaps, barSeries, snapshot, p) {
+    tradeOrder(zone, role, result, barMaps, snapshot, p) {
         let price = snapshot.prices[role];
         let entryAndStop = tradePlan.getEntryAndStop(zone, price);
         if (entryAndStop.risk === 0) {
@@ -266,7 +314,7 @@ class StrategyEngine {
         // Scored on the opposing zone (KNOWN DEFECT, fixed by T21)
         let barMap = barMaps[role];
         let lastTime = opposing[opposing.length - 1].time;
-        let fresh = freshness.assess(opposing, barSeries[role], p, result.freshnessStates[role]);
+        let fresh = assessFreshness(opposing, barMap, snapshot.now, p, result.freshnessStates[role]);
         let enhancers = oddsEnhancers.getOddEnhancers({
             touchCount: fresh.count,
             freshnessScore: fresh.score,
@@ -283,6 +331,8 @@ class StrategyEngine {
 
 StrategyEngine.ROLES = ROLES;
 StrategyEngine.getBarsMapped = getBarsMapped;
+StrategyEngine.getZoneTouchCount = getZoneTouchCount;
+StrategyEngine.assessFreshness = assessFreshness;
 StrategyEngine.toBarMap = toBarMap;
 
 module.exports = StrategyEngine;

@@ -14,8 +14,10 @@ const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules} = require('./engine/params');
+const market = require('./engine/market');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
+const {BarSeries} = require('./engine/barseries');
 
 /** The default clock: the wall clock. A backtest passes its own `{now()}` to replay history. */
 const WALL_CLOCK = Object.freeze({now: () => Date.now()});
@@ -38,9 +40,8 @@ class TradingLogic {
      *        default 60000) while one event handler is still running
      * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js)
      * @param {boolean} [options.backtest] - true when this engine replays history. Only a backtest may run with
-     *        `contextRules: 'legacy'`, `zoneDetection: 'legacy'`, `freshnessRules: 'legacy'` or
-     *        `sizingMode: 'legacy'`; the constructor
-     *        and `init` refuse them otherwise.
+     *        `contextRules`, `zoneDetection`, `freshnessRules`, `sizingMode` or `marketSetup` set to 'legacy'; the
+     *        constructor and `init` refuse them otherwise.
      * @param {Object} [options.instrumentSpec] - the instrument facts for sizing (tick size, contract size,
      *        inverse or linear, minimum size, taker fee), see sizing.normalizeSizingSpec. Defaults to the
      *        connector's optional `getInstrumentSpec(instrument)`. With neither, no trade is sized.
@@ -54,6 +55,10 @@ class TradingLogic {
         assertZoneDetection(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
         sizing.validateSizingConfig(this.params, this.runMode);
+        // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
+        this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
+        // Instrument per timeframe, built by init() and read only under marketSetup 'legacy'
+        this.insturmentTimeframeMap = new Map();
         this._debug = debug;
         this.testRan = false;
 
@@ -115,8 +120,6 @@ class TradingLogic {
         // Visit counters per timeframe and zone (spec freshness, T20): each zone remembers its count and the last
         // bar examined, so a new bar only advances them
         this.freshnessTrackers = new Map();
-        // Bars of the timeframe being assessed, sorted once per assessment (see discoverZones)
-        this._assessBars = null;
 
         this.curvePlacements = {
             HIGH:
@@ -194,47 +197,51 @@ class TradingLogic {
      * @param incomeLevel
      */
     setIncomeLevel(incomeLevel) {
-        this.incomeLevel = incomeLevel;
-        let presets = this.params.timeframePresets;
         let preset;
         switch (incomeLevel) {
             case this.incomeLevels.intraday:
-                //  <---- Intraday Income ----> (30, 5, 1 minutes)
-                preset = presets.intraday;
+                //  <---- Intraday Income ----> (30, 5, 1 minutes): not a spec preset, so a custom triple
+                preset = market.LEGACY_TIMEFRAME_PRESETS.intraday;
                 break;
             case this.incomeLevels.hourly:
                 //  <---- Hourly Income ----> (60, 15, 5 minutes)
-                preset = presets.hourly;
+                preset = 'hourly';
+                break;
+            case this.incomeLevels.weekly:
+                //  <---- Weekly Income ----> (Weekly, Daily, 240 or 60 minutes): refused at start-up for now
+                preset = 'weekly';
+                break;
+            case this.incomeLevels.monthly:
+                //  <---- Monthly Income ----> (Monthly, Weekly, Daily): refused at start-up for now
+                preset = 'monthly';
+                break;
+            case undefined:
+            case null:
+            case '':
+            case this.incomeLevels.daily:
+                //  <---- Daily Income ----> (Daily, 60, 15 minutes; legacy: Daily, 180, 60)
+                preset = 'daily';
                 break;
             default:
-            case this.incomeLevels.daily:
-                //  <---- Daily Income ----> ('1D', 180, 60 minutes)
-                preset = presets.daily;
-                break;
-
-            /*
-            // Cant currently do anything larger than 1 day on _DataConnector
-         case this.incomeLevels.weekly:
-             //  <---- Weekly Income ---->
-             this.HTF = '1W'; // in minutes
-             this.ITF = '1D'; // in minutes
-             this.LTF = '60'; // in minutes
-             break;
-         case this.incomeLevels.monthly:
-             //  <---- Monthly Income ---->
-             this.HTF = '1M'; // in minutes
-             this.ITF = '1W'; // in minutes
-             this.LTF = '1D'; // in minutes
-             break;
-
-
-             */
-
-
+                throw new Error(`Unknown income level ${JSON.stringify(incomeLevel)}: use one of ` +
+                    `${Object.values(this.incomeLevels).join(', ')}`);
         }
-        this.HTF = preset.HTF;
-        this.ITF = preset.ITF;
-        this.LTF = preset.LTF;
+        // Refuse a set that cannot be supplied before anything changes
+        let timeframes = market.resolveTimeframes(Object.assign({}, this.params, {timeframePreset: preset}));
+        market.assertTimeframesSupplied(timeframes, this.isBacktest);
+        this.incomeLevel = incomeLevel || this.incomeLevels.daily;
+        this.params.timeframePreset = preset;
+        this._setTimeframes(timeframes);
+    }
+
+    /**
+     * @param {{HTF: (number|string), ITF: (number|string), LTF: (number|string)}} timeframes
+     * @private
+     */
+    _setTimeframes(timeframes) {
+        this.HTF = timeframes.HTF;
+        this.ITF = timeframes.ITF;
+        this.LTF = timeframes.LTF;
     }
 
     /**
@@ -278,23 +285,31 @@ class TradingLogic {
         // The live start-up refuses the pre-T22 rules, also when they were set after construction
         assertContextRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
+        // Likewise the pre-T25 market setup, a preset whose bars cannot be supplied, and the timeframes in use
+        market.assertTimeframesSupplied({HTF: this.HTF, ITF: this.ITF, LTF: this.LTF}, this.isBacktest);
+        market.assertMarketSetup(this.params, this.isBacktest);
         this.log('Started');
         this.assertZoneDetectionAllowed();
         // Parameters can change after construction: check the sizing configuration again before anything runs
         sizing.validateSizingConfig(this.params, this.runMode);
         await this._DataConnector.init();
 
-        // Determine the Dated Contract that is most liquid (highest volume [more important] and open interest)
-        let mostLiquidInstrument = this.getMostLiquidInstrument();
+        // The instrument must be one the connector lists
+        market.assertInstrumentListed(this._DataConnector.getInstruments(), this.params.instrument);
 
-        // Put the instruments in to the map for later use. HTF and ITF use perpetual. LTF uses the most liquid instrument
+        // The instrument orders go to: the one instrument, except under the legacy setup (backtest only), where HTF
+        // and ITF read the instrument and the LTF reads the most liquid contract (highest volume, then open interest)
+        let orderInstrument = this.params.instrument;
         this.insturmentTimeframeMap = new Map();
-        this.insturmentTimeframeMap.set(this.HTF, this.params.zoneInstrument);
-        this.insturmentTimeframeMap.set(this.ITF, this.params.zoneInstrument);
-        this.insturmentTimeframeMap.set(this.LTF, mostLiquidInstrument);
+        if (this.params.marketSetup === 'legacy') {
+            orderInstrument = this.getMostLiquidInstrument();
+            this.insturmentTimeframeMap.set(this.HTF, this.params.instrument);
+            this.insturmentTimeframeMap.set(this.ITF, this.params.instrument);
+            this.insturmentTimeframeMap.set(this.LTF, orderInstrument);
+        }
 
         // Setup the subscriptions for the instrument we will be executing trades on
-        await this._DataConnector.setupPositionSubscriptions(mostLiquidInstrument);
+        await this._DataConnector.setupPositionSubscriptions(orderInstrument);
 
         // Get All Open Orders so they aren't duplicated if system restarts
         await this.trackAllOpenOrders();
@@ -320,7 +335,8 @@ class TradingLogic {
             // loaded bar map. A failed load still stops init, as it did before the queue.
             let loaded = await this.enqueueEvent(`startupLoadBars:${timeframe}`, async () => {
                 // Setup bar map for each time frame
-                this.barMap.set(timeframe, new Map());
+                // A Map kept in time order, so range reads and touch counts do not copy and sort it (issue #123)
+                this.barMap.set(timeframe, new BarSeries());
                 await this.getAPIBars(timeframe);
             });
             if (!loaded) {
@@ -793,15 +809,10 @@ class TradingLogic {
         let currentPrice = this.getCurrentPrice(timeframe);
         let bases = this.getBasesTimeFrame(timeframe);
 
-        // Sort the bars once for every zone's freshness, and forget the visit counters of zones that are gone
-        this._assessBars = {timeframe: timeframe, bars: this.getBarsSorted(timeframe)};
-        try {
-            // Discover each zone (Direction doesnt matter because we map on first base time and sort latter when needed
-            zones.classifyZones(bases, currentPrice, (base) => this.isFreshZone(base, timeframe),
-                this.zoneMap.get(timeframe));
-        } finally {
-            this._assessBars = null;
-        }
+        // Discover each zone (Direction doesnt matter because we map on first base time and sort latter when needed
+        zones.classifyZones(bases, currentPrice, (base) => this.isFreshZone(base, timeframe),
+            this.zoneMap.get(timeframe));
+        // Forget the visit counters of zones that are gone
         let trackers = this.freshnessTrackers.get(timeframe);
         if (trackers) {
             let known = this.baseMap.get(timeframe);
@@ -852,10 +863,7 @@ class TradingLogic {
         // A removed zone can only be found again by a scan that starts at or before its key, from bars still held:
         // forget the keys before the next scan start or before the oldest bar
         let nextScanStart = zones.getScanStartTime(updated.zones);
-        let oldestBar = Infinity;
-        for (const time of this.barMap.get(timeframe).keys()) {
-            oldestBar = Math.min(oldestBar, time);
-        }
+        let oldestBar = this.getOldestBarTime(timeframe);
         let forgetBefore = Math.max(nextScanStart === undefined ? -Infinity : nextScanStart, oldestBar);
         for (const key of removedKeys) {
             if (key < forgetBefore) {
@@ -961,17 +969,25 @@ class TradingLogic {
         // Multiply/Divide by the delta of the next level
 
         //let divisor = 1;
+        // The window of a named preset follows the preset (market.historyDaysFor); a custom set and the legacy setup
+        // use params.historyMinutes
         let historyMinutes = this.params.historyMinutes;
+        if (this.params.marketSetup !== 'legacy') {
+            let days = market.historyDaysFor({HTF: this.HTF, ITF: this.ITF, LTF: this.LTF}, {
+                HTF: historyMinutes.HTF / 1440, ITF: historyMinutes.ITF / 1440, LTF: historyMinutes.LTF / 1440});
+            historyMinutes = {HTF: days.HTF * 1440, ITF: days.ITF * 1440, LTF: days.LTF * 1440,
+                other: historyMinutes.other};
+        }
         timeFrameMinuteMultiplier = historyMinutes.other;
         switch (timeframe) {
             case this.HTF:
-                timeFrameMinuteMultiplier = historyMinutes.HTF; // 3 months
+                timeFrameMinuteMultiplier = historyMinutes.HTF;
                 break;
             case this.ITF:
-                timeFrameMinuteMultiplier = historyMinutes.ITF; // 31 days (1 month)
+                timeFrameMinuteMultiplier = historyMinutes.ITF;
                 break;
             case this.LTF:
-                timeFrameMinuteMultiplier = historyMinutes.LTF; // 3 days
+                timeFrameMinuteMultiplier = historyMinutes.LTF;
                 break;
         }
 
@@ -1025,6 +1041,24 @@ class TradingLogic {
     }
 
     /**
+     * Smallest bar time held for the timeframe (Infinity when none). A regular BarSeries keeps its keys in time
+     * order, so its first key is the smallest (issue #123); any other map is scanned.
+     * @param timeframe
+     * @returns {number}
+     */
+    getOldestBarTime(timeframe) {
+        let barsMapped = this.barMap.get(timeframe);
+        if (barsMapped instanceof BarSeries && barsMapped.isRegular()) {
+            return barsMapped.firstKey();
+        }
+        let oldest = Infinity;
+        for (const time of barsMapped.keys()) {
+            oldest = Math.min(oldest, time);
+        }
+        return oldest;
+    }
+
+    /**
      * Drop the oldest bar of the timeframe, so one new bar replaces one old bar and the map keeps the
      * size it was loaded with. A bar is kept when a known zone still needs it (`zones.getOldestRetainedTime`:
      * from a spec zone's first leg-in bar, or a legacy base's first bar): freshness counts touches on every bar
@@ -1036,10 +1070,7 @@ class TradingLogic {
      */
     removeFirstBarFromMap(timeframe) {
         let barsMapped = this.barMap.get(timeframe);
-        let firstTime = Infinity;
-        for (const time of barsMapped.keys()) {
-            firstTime = Math.min(firstTime, time);
-        }
+        let firstTime = this.getOldestBarTime(timeframe);
 
         let oldestBaseTime = this.baseMap.has(timeframe) ?
             zones.getOldestRetainedTime(this.baseMap.get(timeframe)) : Infinity;
@@ -1080,22 +1111,6 @@ class TradingLogic {
     }
 
     /**
-     * The bars of the timeframe up to now, oldest first, as a new array.
-     * @param timeframe
-     * @returns {Array<Object>}
-     */
-    getBarsSorted(timeframe) {
-        let now = this.clock.now();
-        let bars = [];
-        for (const bar of this.barMap.get(timeframe).values()) {
-            if (bar.time <= now) {
-                bars.push(bar);
-            }
-        }
-        return bars.sort((a, b) => a.time - b.time);
-    }
-
-    /**
      * Freshness of a zone under `params.freshnessRules` (src/engine/freshness.js): its count, whether it is fresh and
      * its score. Under the spec rules the zone's visit counter advances from the last bar it examined.
      * @param zone
@@ -1103,12 +1118,11 @@ class TradingLogic {
      * @returns {{count: number, fresh: boolean, score: (number|null)}}
      */
     assessFreshness(zone, timeframe) {
-        let bars = this._assessBars && this._assessBars.timeframe === timeframe ?
-            this._assessBars.bars : this.getBarsSorted(timeframe);
         if (!this.freshnessTrackers.has(timeframe)) {
             this.freshnessTrackers.set(timeframe, new Map());
         }
-        return freshness.assess(zone, bars, this.params, this.freshnessTrackers.get(timeframe));
+        return StrategyEngine.assessFreshness(zone, this.barMap.get(timeframe), this.clock.now(), this.params,
+            this.freshnessTrackers.get(timeframe));
     }
 
     /**
@@ -1197,9 +1211,18 @@ class TradingLogic {
         return zones.getOpposingZoneFrom(this.zoneMap.get(timeframe).supply, zoneFirstTime);
     }
 
+    /**
+     * The instrument a timeframe reads. One instrument for every timeframe, and for every order, unless
+     * `marketSetup` is 'legacy' (backtest only): then the map built by `init` decides, and `instrument` is the
+     * fallback.
+     * @param {number|string} timeframe
+     * @returns {string}
+     */
     getInstrumentByTimeFrame(timeframe) {
-        return (this.insturmentTimeframeMap.has(timeframe)) ? this.insturmentTimeframeMap.get(timeframe) :
-            this.params.zoneInstrument;
+        if (this.params.marketSetup === 'legacy' && this.insturmentTimeframeMap.has(timeframe)) {
+            return this.insturmentTimeframeMap.get(timeframe);
+        }
+        return this.params.instrument;
     }
 
     determineTrend() {

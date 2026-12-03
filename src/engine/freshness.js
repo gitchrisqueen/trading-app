@@ -23,14 +23,16 @@ const {DEFAULT_PARAMS} = require('./params');
 // ---- Legacy (before T20). Backtest comparison only. ----
 
 /**
- * LEGACY count. Number of times the bars move into or out of the zone (lowest low to highest high of the zone).
- * A bar counts as inside only when all four of its prices are inside, so a wick that pokes in and leaves is missed,
- * and the leg-out itself counts as one crossing.
+ * LEGACY. A touch counter for one zone: feed it the bars after the zone, in time order, one at a time with `add`, and
+ * read the count so far with `count`. It counts how often the bars move into or out of the zone (lowest low to
+ * highest high of the zone). A bar counts as inside only when all four of its prices are inside, so a wick that
+ * pokes in and leaves is missed, and the leg-out itself counts as one crossing. The engine's bar series
+ * (src/engine/barseries.js) keeps one per zone and feeds it only the bars added since its last call (issue #123).
+ * `key` names the zone extremes the count depends on.
  * @param {Array<Object>} zone
- * @param {Iterable<[*, Object]>} barsFromZoneEnd - `[key, bar]` pairs in time order, from the zone's last bar on
- * @returns {number}
+ * @returns {{add: function(Object): void, count: function(): number, key: string}}
  */
-function legacyGetZoneTouchCount(zone, barsFromZoneEnd) {
+function legacyCreateTouchCounter(zone) {
     let zoneMin = candles.getMinBaseLow(zone);
     let zoneMax = candles.getMaxBaseHigh(zone);
 
@@ -41,23 +43,41 @@ function legacyGetZoneTouchCount(zone, barsFromZoneEnd) {
     let crosses = 0;
     let processFirstBar = true;
 
-    for (const [, bar] of barsFromZoneEnd) {
-        currentAbove = Math.max(bar.open, bar.close, bar.low, bar.high) > zoneMax;
-        currentBelow = Math.min(bar.open, bar.close, bar.low, bar.high) < zoneMin;
-        currentInside = !currentAbove && !currentBelow;
-        if (processFirstBar) {
+    return {
+        key: zoneMin + '|' + zoneMax,
+        add(bar) {
+            currentAbove = Math.max(bar.open, bar.close, bar.low, bar.high) > zoneMax;
+            currentBelow = Math.min(bar.open, bar.close, bar.low, bar.high) < zoneMin;
+            currentInside = !currentAbove && !currentBelow;
+            if (processFirstBar) {
+                inside = currentInside;
+                processFirstBar = false;
+            }
+
+            if (currentInside !== inside) {
+                crosses++;
+            }
+
             inside = currentInside;
-            processFirstBar = false;
+        },
+        count() {
+            return crosses;
         }
+    };
+}
 
-        if (currentInside !== inside) {
-            crosses++;
-        }
-
-        inside = currentInside;
+/**
+ * LEGACY count over a whole range.
+ * @param {Array<Object>} zone
+ * @param {Iterable<[*, Object]>} barsFromZoneEnd - `[key, bar]` pairs in time order, from the zone's last bar on
+ * @returns {number}
+ */
+function legacyGetZoneTouchCount(zone, barsFromZoneEnd) {
+    let counter = legacyCreateTouchCounter(zone);
+    for (const [, bar] of barsFromZoneEnd) {
+        counter.add(bar);
     }
-
-    return crosses;
+    return counter.count();
 }
 
 /**
@@ -206,19 +226,23 @@ function advanceTracker(tracker, bars, zone, p = DEFAULT_PARAMS) {
 /**
  * Visits to a zone, counted from scratch over the bars.
  * @param {Array<Object>} zone
- * @param {Array<Object>} bars - bars in time order, from any time at or before the zone's leg-out end
+ * @param {Array<Object>|function(number): Array<Object>} bars - bars in time order, from any time at or before the
+ *        zone's leg-out end; or a function that returns the bars at or after the time it is given (a bar series
+ *        answers it with a binary search)
  * @param {Object} [p] - parameters
  * @returns {number}
  */
 function countVisits(zone, bars, p = DEFAULT_PARAMS) {
-    return advanceTracker(createTracker(zone, p), bars, zone, p).visits;
+    let tracker = createTracker(zone, p);
+    return advanceTracker(tracker, typeof bars === 'function' ? bars(tracker.lastTime) : bars, zone, p).visits;
 }
 
 /**
  * Visits to a zone, advanced from the counter kept in `trackers` (a Map keyed by the zone's first bar time) when
  * one is given and still valid, else counted from scratch.
  * @param {Array<Object>} zone
- * @param {Array<Object>} bars - bars in time order
+ * @param {Array<Object>|function(number): Array<Object>} bars - bars in time order, or a function that returns the
+ *        bars at or after the time it is given (the counter asks for the bars from its last bar on)
  * @param {Object} [p] - parameters
  * @param {Map<number, Object>} [trackers] - changed: the zone's counter is stored in it
  * @returns {number}
@@ -233,7 +257,7 @@ function visitsOf(zone, bars, p = DEFAULT_PARAMS, trackers) {
         tracker = createTracker(zone, p);
         trackers.set(key, tracker);
     }
-    return advanceTracker(tracker, bars, zone, p).visits;
+    return advanceTracker(tracker, typeof bars === 'function' ? bars(tracker.lastTime) : bars, zone, p).visits;
 }
 
 /**
@@ -264,7 +288,8 @@ function isFreshVisits(visits, maxVisits = DEFAULT_PARAMS.freshMaxVisits) {
 /**
  * A zone's freshness under the rules in `p.freshnessRules`.
  * @param {Array<Object>} zone
- * @param {Array<Object>} bars - bars in time order, up to now
+ * @param {Array<Object>|function(number): Array<Object>} bars - bars in time order, up to now; or a function that
+ *        returns the bars at or after the time it is given
  * @param {Object} [p] - parameters
  * @param {Map<number, Object>} [trackers] - visit counters kept between calls (spec rules only)
  * @returns {{count: number, fresh: boolean, score: (number|null)}} `count` is the visit count (spec) or the
@@ -275,7 +300,7 @@ function assess(zone, bars, p = DEFAULT_PARAMS, trackers) {
     if (p.freshnessRules === 'legacy') {
         let from = zone[zone.length - 1].time;
         let pairs = [];
-        for (const bar of bars) {
+        for (const bar of (typeof bars === 'function' ? bars(from) : bars)) {
             if (bar.time >= from) {
                 pairs.push([bar.time, bar]);
             }
@@ -288,7 +313,9 @@ function assess(zone, bars, p = DEFAULT_PARAMS, trackers) {
 }
 
 module.exports = {
-    legacyGetZoneTouchCount, legacyIsFresh,
+    legacyGetZoneTouchCount, legacyCreateTouchCounter, legacyIsFresh,
+    // The names the legacy functions had before T20, which the bar series and its tests still use
+    getZoneTouchCount: legacyGetZoneTouchCount, createTouchCounter: legacyCreateTouchCounter, isFresh: legacyIsFresh,
     zoneBounds, countingStart, overlapsZone, createTracker, advanceTracker, countVisits, visitsOf, scoreVisits,
     isFreshVisits, assess
 };

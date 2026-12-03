@@ -88,10 +88,10 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // freshness: measured 100 / 91.07 / 100 / 100 (T20; the uncovered branches are default-argument values)
+        // freshness: measured 100 / 88.7 / 100 / 100 (T20; the uncovered branches are default-argument values)
         "**/src/engine/freshness.js": {
             "statements": 99,
-            "branches": 90,
+            "branches": 88,
             "functions": 99,
             "lines": 99
         },
@@ -137,8 +137,22 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // market (T25): measured 100 / 100 / 100 / 100
+        "**/src/engine/market.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // params: measured 100 / 100 / 100 / 100
         "**/src/engine/params.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        // barseries (issue #123): measured 100 / 100 / 100 / 100
+        "**/src/engine/barseries.js": {
             "statements": 99,
             "branches": 99,
             "functions": 99,

@@ -143,20 +143,28 @@ const DEFAULT_PARAMS = Object.freeze({
 
     // --- Data and instruments ---
     maxAPIBarInterval: 5000,
+    // History loaded at start for a custom timeframe triple, and under marketSetup 'legacy'. A named preset brings its
+    // own windows (src/engine/market.js, historyDaysFor).
     historyMinutes: Object.freeze({
         HTF: 60 * 24 * 31 * 3, // 3 months
         ITF: 60 * 24 * 31, // 31 days
         LTF: 60 * 24 * 3, // 3 days
         other: 1
     }),
-    // Zones (HTF and ITF) are read from this instrument; it is also the fallback for an unmapped timeframe
-    zoneInstrument: 'BTC-PERPETUAL',
-    // Timeframe presets per income level (minutes, or Deribit resolution strings)
-    timeframePresets: Object.freeze({
-        intraday: Object.freeze({HTF: 30, ITF: 5, LTF: 1}),
-        hourly: Object.freeze({HTF: 60, ITF: 15, LTF: 5}),
-        daily: Object.freeze({HTF: '1D', ITF: 180, LTF: 60})
-    }),
+
+    // --- Market setup (T25; src/engine/market.js) ---
+    // 'spec': one instrument for market data on every timeframe, for zones and for every order (decision D1), and the
+    // timeframe preset below. 'legacy': zones from `instrument`, orders to the most liquid dated future, and the
+    // Daily / 180 / 60 set, for backtest comparison only. A live start-up refuses it (assertMarketSetup).
+    marketSetup: 'spec',
+    // The instrument, which the connector must list
+    instrument: 'BTC-PERPETUAL',
+    // 'daily' (Daily, 60, 15), 'hourly' (60, 15, 5), 'weekly' (Weekly, Daily, weeklyLtfMinutes), 'monthly' (Monthly,
+    // Weekly, Daily), or a custom {HTF, ITF, LTF}. Weekly and monthly are refused at start-up until bars that large
+    // can be supplied.
+    timeframePreset: 'daily',
+    // The weekly preset's LTF in minutes: 240 or 60 (spec parameter weekly_ltf_minutes)
+    weeklyLtfMinutes: 240,
 
     // --- Event queue ---
     maxEventQueueLength: 100,
