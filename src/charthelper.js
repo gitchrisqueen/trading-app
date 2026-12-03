@@ -2,6 +2,11 @@
  * Copyright (c) 2020. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
  */
 
+// The candle and zone rules now live in src/engine/candles.js and src/engine/zones.js (task T17). This class keeps
+// its method names and results for existing callers and delegates to those modules.
+const candles = require('./engine/candles');
+const zones = require('./engine/zones');
+
 class ChartHelper {
 
     /**
@@ -10,7 +15,7 @@ class ChartHelper {
      * @returns {number}
      */
     getMinBaseLow(base) {
-        return parseFloat(base.reduce((min, bar) => Math.min(bar.low, min), base[0].low));
+        return candles.getMinBaseLow(base);
     }
 
     /**
@@ -19,8 +24,7 @@ class ChartHelper {
      * @returns {number}
      */
     getMinBaseBody(base) {
-        //this.log(`getMinBaseBody[base]:`, base);
-        return parseFloat(base.reduce((min, bar) => Math.min(bar.open, bar.close) < min ? Math.min(bar.open, bar.close) : min, Math.min(base[0].open, base[0].close)));
+        return candles.getMinBaseBody(base);
     }
 
     /**
@@ -29,7 +33,7 @@ class ChartHelper {
      * @returns {number}
      */
     getMaxBaseHigh(base) {
-        return parseFloat(base.reduce((max, bar) => Math.max(bar.high, max), base[0].high));
+        return candles.getMaxBaseHigh(base);
     }
 
     /**
@@ -38,7 +42,7 @@ class ChartHelper {
      * @returns {number}
      */
     getMaxBaseBody(base) {
-        return parseFloat(base.reduce((max, bar) => Math.max(bar.open, bar.close) > max ? Math.max(bar.open, bar.close) : max, Math.max(base[0].open, base[0].close)));
+        return candles.getMaxBaseBody(base);
     }
 
     /**
@@ -47,7 +51,7 @@ class ChartHelper {
      * @returns {number}
      */
     getBaseBodyMid(base) {
-        return parseFloat((this.getMaxBaseBody(base) + this.getMinBaseBody(base)) / 2);
+        return candles.getBaseBodyMid(base);
     }
 
     /**
@@ -56,7 +60,7 @@ class ChartHelper {
      * @returns {number}
      */
     getBarBody(bar) {
-        return parseFloat(Math.abs(bar.open - bar.close));
+        return candles.getBarBody(bar);
     }
 
     /**
@@ -65,7 +69,7 @@ class ChartHelper {
      * @returns {number}
      */
     getBarRange(bar) {
-        return parseFloat(Math.abs(bar.high - bar.low));
+        return candles.getBarRange(bar);
     }
 
     /**
@@ -74,8 +78,7 @@ class ChartHelper {
      * @returns {boolean}
      */
     isBoringBar(bar) {
-        // Body <= 50% of the range
-        return this.getBarBody(bar) <= (this.getBarRange(bar) / 2);
+        return candles.isBoringBar(bar);
     }
 
     /**
@@ -84,8 +87,7 @@ class ChartHelper {
      * @returns {boolean}
      */
     isExcitingBar(bar) {
-        // Body > 50% of the range
-        return this.getBarBody(bar) > (this.getBarRange(bar) / 2);
+        return candles.isExcitingBar(bar);
     }
 
     /**
@@ -95,15 +97,7 @@ class ChartHelper {
      * @returns {{distal: number, proximal: number, isDemand: boolean, isSupply: boolean}}
      */
     getZoneProperties(zone, currentPrice) {
-        let min = this.getMinBaseBody(zone);
-        let max = this.getMaxBaseBody(zone);
-        let d1 = Math.abs(currentPrice - min);
-        let d2 = Math.abs(currentPrice - max);
-
-        let prop = (d1 < d2) ? {proximal: min, distal: max} : {proximal: max, distal: min};
-        prop['isSupply'] = prop.proximal > currentPrice;
-        prop['isDemand'] = prop.proximal < currentPrice;
-        return prop;
+        return zones.getZoneProperties(zone, currentPrice);
     }
 
     /**
@@ -113,7 +107,7 @@ class ChartHelper {
      * @returns {boolean}
      */
     isSupply(base, currentPrice) {
-        return this.getZoneProperties(base, currentPrice).isSupply; // Base body (proximal line) is above current price
+        return zones.isSupply(base, currentPrice);
     }
 
     /**
@@ -123,7 +117,7 @@ class ChartHelper {
      * @returns {boolean}
      */
     isDemand(base, currentPrice) {
-        return this.getZoneProperties(base, currentPrice).isDemand; // Base body (proximal line) is below current price
+        return zones.isDemand(base, currentPrice);
     }
 
     /**
@@ -132,8 +126,7 @@ class ChartHelper {
      * @returns {number}
      */
     getZoneTimeStampMilli(zone) {
-        // Return earliest zone time
-        return parseFloat(zone.reduce((min, bar) => Math.min(bar.time, min), zone[0].time));
+        return candles.getZoneTimeStampMilli(zone);
     }
 
     /**
@@ -142,7 +135,7 @@ class ChartHelper {
      * @returns {number}
      */
     getZoneTimeStampSeconds(zone) {
-        return parseInt(this.getZoneTimeStampMilli(zone) / 1000);
+        return candles.getZoneTimeStampSeconds(zone);
     }
 
     /**
@@ -151,7 +144,7 @@ class ChartHelper {
      * @returns {number}
      */
     getZoneTimeStampMinutes(zone) {
-        return parseInt(this.getZoneTimeStampSeconds(zone) / 60);
+        return candles.getZoneTimeStampMinutes(zone);
     }
 
     /**
@@ -161,28 +154,7 @@ class ChartHelper {
      * @returns {Map<any, any>}
      */
     discoverBasesFromBars(bars, baseMinSize = 2) {
-        //this.log(`Bars: `,bars);
-        //this.log(`Bars Entries: `,bars.entries());
-        let bases = new Map();
-        let base = [];
-
-        for (const bar of bars.values()) {
-            //this.log(`Bar: `,bar);
-
-            if (this.isExcitingBar(bar)) {
-                if (base.length >= baseMinSize) {
-                    bases.set(this.getZoneTimeStampMilli(base), base);
-                }
-                base = [];
-            } else {
-                base.push(bar);
-            }
-        }
-
-        if (base.length >= baseMinSize) {
-            bases.set(this.getZoneTimeStampMilli(base), base);
-        }
-        return bases;
+        return zones.discoverBasesFromBars(bars, baseMinSize);
     }
 }
 

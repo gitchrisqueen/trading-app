@@ -4,8 +4,18 @@
 
 const {AsyncLocalStorage} = require('async_hooks');
 const tlUtils = require('./utils');
-const chartHelper = require('./charthelper');
-const ch = new chartHelper();
+const candles = require('./engine/candles');
+const zones = require('./engine/zones');
+const freshness = require('./engine/freshness');
+const curve = require('./engine/curve');
+const trend = require('./engine/trend');
+const oddsEnhancers = require('./engine/oddsenhancers');
+const matrix = require('./engine/matrix');
+const tradePlan = require('./engine/tradeplan');
+const sizing = require('./engine/sizing');
+const {createParams} = require('./engine/params');
+const TradeManager = require('./engine/trademanager');
+const StrategyEngine = require('./engine/strategyengine');
 
 /** The default clock: the wall clock. A backtest passes its own `{now()}` to replay history. */
 const WALL_CLOCK = Object.freeze({now: () => Date.now()});
@@ -23,13 +33,22 @@ class TradingLogic {
      * @param {number} [options.maxEventQueueLength] - a warning prints when more events than this are waiting
      * @param {number} [options.maxEventDurationMs] - an error line prints at each multiple of this (real time,
      *        default 60000) while one event handler is still running
+     * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js). Each default is
+     *        the value the engine has always used.
      */
     constructor(dataConnector, debug = false, options = {}) {
+        // One parameters object. The old public fields (minRewardRiskRatio, tickValue, ...) read and write it.
+        this.params = createParams(options && options.params);
         this._debug = debug;
         this.testRan = false;
 
         this.scriptName = '';
-        this._DataConnector = dataConnector;
+
+        // The order side: queue, bracket state machine, reconcile, trail stops (src/engine/trademanager.js).
+        // Its state (orders, ordersQueue, activeBracket, _bracketSeq, _arming, _armedAmounts, _finishedUids,
+        // _ordersKnown) and the connector (_DataConnector, its broker) are readable and writable here under the
+        // same names, so each exists once; see the accessors below the class.
+        this.tradeManager = new TradeManager(dataConnector, this);
 
         let clock = (options && options.clock) || WALL_CLOCK;
         if (typeof clock.now !== 'function') {
@@ -44,9 +63,13 @@ class TradingLogic {
         this._eventRunningType = null;
         this._idleWaiters = [];
         this._eventContext = new AsyncLocalStorage();
-        this.maxEventQueueLength = (options && options.maxEventQueueLength > 0) ? options.maxEventQueueLength : 100;
+        if (options && options.maxEventQueueLength > 0) {
+            this.maxEventQueueLength = options.maxEventQueueLength;
+        }
         // An error line prints every maxEventDurationMs (real time) while one handler is still running
-        this.maxEventDurationMs = (options && options.maxEventDurationMs > 0) ? options.maxEventDurationMs : 60000;
+        if (options && options.maxEventDurationMs > 0) {
+            this.maxEventDurationMs = options.maxEventDurationMs;
+        }
         this._eventQueueWarned = false;
 
         this.lastAssessmentTime = this.clock.now();
@@ -59,15 +82,12 @@ class TradingLogic {
             monthly: "Monthly"
         };
 
-        this.htfReward = 1;
-        this.htfRisk = 11;
-        this.minRewardRiskRatio = 3;
+        this.htfReward = this.params.initialHtfReward;
+        this.htfRisk = this.params.initialHtfRisk;
 
         this.barMap = new Map();
         this.baseMap = new Map();
         this.zoneMap = new Map();
-
-        this.maxAPIBarInterval = 5000; // TODO: Determine best number of bars to retrieve
 
         this.curvePlacements = {
             HIGH:
@@ -117,33 +137,11 @@ class TradingLogic {
         this.curve = this.curvePlacements.UNKOWN;
         this.trend = this.trends.UNKOWN;
 
-        this.minRiskMultiplier = 1;
-        this.tickValue = 10; // USD
-        this.minTickSize = .5; // USD
-        this.contractMultiple = 10;
-        this.minOddsEnhancerScore = 7; // TODO: Keep stats and pick the lowest score with the highest win %. NOTE: Setting to 5 to see if we only take halfway good trades (Max OEScore is 10)
-        this.minLeverage = 0;
-        this.maxLeverage = 100;
+        // minRiskMultiplier, tickValue, minTickSize, contractMultiple, minOddsEnhancerScore, minLeverage and
+        // maxLeverage are accessors on this.params (see PARAM_FIELDS below the class).
+        // TODO: Keep stats and pick the lowest minOddsEnhancerScore with the highest win % (Max OEScore is 10)
 
         this.bracketOrder = this.getBracketOrderBlank();
-        this.orders = new Map();
-        this.ordersQueue = new Map();
-
-        // Bracket safety (one bracket per instrument):
-        // activeBracket is the bracket this process placed and still owns, or null.
-        // _bracketSeq changes whenever activeBracket is reserved or its entry placement completes,
-        // so a poll that started before the change never clears the lock.
-        // _arming holds the per-uid promise chain that places or resizes the protective legs.
-        this.activeBracket = null;
-        this._bracketSeq = 0;
-        this._arming = new Map();
-        this._armedAmounts = new Map();
-        this.bracketReleaseGraceMs = 15000;
-        // Uids of brackets this process has finished. A late or replayed update for one of them is ignored.
-        this._finishedUids = new Set();
-        this.finishedUidsLimit = 200;
-        // False while the last open-orders fetch failed: the book is unknown, so no new bracket may open
-        this._ordersKnown = true;
     }
 
     /**
@@ -168,25 +166,21 @@ class TradingLogic {
      */
     setIncomeLevel(incomeLevel) {
         this.incomeLevel = incomeLevel;
+        let presets = this.params.timeframePresets;
+        let preset;
         switch (incomeLevel) {
             case this.incomeLevels.intraday:
-                //  <---- Intraday Income ---->
-                this.HTF = 30; // in minutes
-                this.ITF = 5; // in minutes
-                this.LTF = 1; // in minutes
+                //  <---- Intraday Income ----> (30, 5, 1 minutes)
+                preset = presets.intraday;
                 break;
             case this.incomeLevels.hourly:
-                //  <---- Hourly Income ---->
-                this.HTF = 60; // in minutes
-                this.ITF = 15; // in minutes
-                this.LTF = 5; // in minutes
+                //  <---- Hourly Income ----> (60, 15, 5 minutes)
+                preset = presets.hourly;
                 break;
             default:
             case this.incomeLevels.daily:
-                //  <---- Daily Income ---->
-                this.HTF = '1D'; // in minutes
-                this.ITF = 180; // in minutes
-                this.LTF = 60; // in minutes
+                //  <---- Daily Income ----> ('1D', 180, 60 minutes)
+                preset = presets.daily;
                 break;
 
             /*
@@ -209,6 +203,9 @@ class TradingLogic {
 
 
         }
+        this.HTF = preset.HTF;
+        this.ITF = preset.ITF;
+        this.LTF = preset.LTF;
     }
 
     /**
@@ -249,8 +246,8 @@ class TradingLogic {
 
         // Put the instruments in to the map for later use. HTF and ITF use perpetual. LTF uses the most liquid instrument
         this.insturmentTimeframeMap = new Map();
-        this.insturmentTimeframeMap.set(this.HTF, 'BTC-PERPETUAL');
-        this.insturmentTimeframeMap.set(this.ITF, 'BTC-PERPETUAL');
+        this.insturmentTimeframeMap.set(this.HTF, this.params.zoneInstrument);
+        this.insturmentTimeframeMap.set(this.ITF, this.params.zoneInstrument);
         this.insturmentTimeframeMap.set(this.LTF, mostLiquidInstrument);
 
         // Setup the subscriptions for the instrument we will be executing trades on
@@ -641,7 +638,7 @@ class TradingLogic {
      * @returns {{distal, proximal: number}|{distal, proximal}}
      */
     getZonePropertiesAdvanced(zone, timeframe) {
-        let zoneProperties = ch.getZoneProperties(zone, this.getCurrentPrice(timeframe));
+        let zoneProperties = zones.getZoneProperties(zone, this.getCurrentPrice(timeframe));
         zoneProperties['isFresh'] = this.isFreshZone(zone, timeframe);
         return zoneProperties;
     }
@@ -651,28 +648,15 @@ class TradingLogic {
      * @returns {{freshdemand: Map<any, any>, freshsupply: Map<any, any>, supply: Map<any, any>, demand: Map<any, any>}}
      */
     getZoneTypes() {
-        return {
-            supply: new Map(),
-            demand: new Map(),
-            freshsupply: new Map(),
-            freshdemand: new Map()
-        };
+        return zones.getZoneTypes();
     }
 
     /**
      * Call getOpenOrdersAsBracketOrdersMap() to map open orders placed on the market and mapped as brackets (Set, Entry, Target)
      * @returns {Promise<void>}
      */
-    async trackAllOpenOrders() {
-        let orders = await this.getOpenOrdersAsBracketOrdersMap();
-        this._ordersKnown = orders !== null;
-        this.orders = orders !== null ? orders : (this.orders || new Map());
-        this.log(`Total Open Bracket Orders: ${this.orders.size}`);
-        let totalOrders = 0;
-        for (const uid of this.orders.keys()) {
-            totalOrders += this.orders.get(uid).size;
-        }
-        this.log(`Total Open Orders: ${totalOrders}`);
+    trackAllOpenOrders() {
+        return this.tradeManager.trackAllOpenOrders();
     }
 
     /**
@@ -705,6 +689,17 @@ class TradingLogic {
      */
     getTrend() {
         return this.trend.text;
+    }
+
+    /**
+     * Key of a curve placement or trend object in its table, by identity (as the old switch compared them), or
+     * undefined when the object is not in the table.
+     * @param {Object} value - this.curve or this.trend
+     * @param {Object} table - this.curvePlacements or this.trends
+     * @returns {string|undefined}
+     */
+    getPlacementKey(value, table) {
+        return Object.keys(table).find((key) => table[key] === value);
     }
 
     /**
@@ -755,50 +750,9 @@ class TradingLogic {
         let currentPrice = this.getCurrentPrice(timeframe);
         let bases = this.getBasesTimeFrame(timeframe);
 
-        //this.log(`Bases Found: ${bases.length}`);
-        // this.log(`ZoneMap:`,this.zoneMap);
-
         // Discover each zone (Direction doesnt matter because we map on first base time and sort latter when needed
-        for (const base of bases) {
-            //this.log(`Base:`,base);
-
-            let baseTime = base[0].time;
-
-            // Find fresh zone
-            let isFresh = false;
-
-            isFresh = this.isFreshZone(base, timeframe);
-
-            // Remove previous zone mapping
-            //this.zoneMap.get(timeframe).supply.delete(baseTime);
-            //this.zoneMap.get(timeframe).demand.delete(baseTime);
-            //this.zoneMap.get(timeframe).freshdemand.delete(baseTime);
-            //this.zoneMap.get(timeframe).freshsupply.delete(baseTime);
-
-            if (ch.isSupply(base, currentPrice) === true) {
-                //this.log(`Found Supply`);
-
-                this.zoneMap.get(timeframe).supply.set(baseTime, base);
-                //this.zoneMap.get(timeframe).demand.delete(baseTime);
-                if (isFresh) {
-                    //this.log(`Fresh Supply`);
-                    this.zoneMap.get(timeframe).freshsupply.set(baseTime, base);
-                } else {
-                    //this.zoneMap.get(timeframe).freshsupply.delete(baseTime);
-                }
-            } else if (ch.isDemand(base, currentPrice) === true) {
-                //this.log(`Found Demand`);
-
-                this.zoneMap.get(timeframe).demand.set(baseTime, base);
-                //this.zoneMap.get(timeframe).supply.delete(baseTime);
-                if (isFresh) {
-                    //this.log(`Fresh Demand`);
-                    this.zoneMap.get(timeframe).freshdemand.set(baseTime, base);
-                } else {
-                    //this.zoneMap.get(timeframe).freshdemand.delete(baseTime);
-                }
-            }
-        }
+        zones.classifyZones(bases, currentPrice, (base) => this.isFreshZone(base, timeframe),
+            this.zoneMap.get(timeframe));
     }
 
     /**
@@ -814,7 +768,7 @@ class TradingLogic {
             let currentBaseMap = this.baseMap.get(timeframe);
             // Keys are the first bar time of each base. Compare as numbers, not as strings.
             // An empty map gives undefined, and getBarsMapped then starts from the first bar.
-            let lastBaseTime = Array.from(currentBaseMap.keys()).sort((a, b) => a - b).pop();
+            let lastBaseTime = zones.getNewestBaseTime(currentBaseMap);
 
             // Get bars from the first bar of the newest base to now. Starting there re-finds that base,
             // which is still forming when no exciting bar has closed it yet, and the merge below
@@ -822,12 +776,13 @@ class TradingLogic {
             let bars = this.getBarsMapped(timeframe, lastBaseTime);
             //this.log(`Bars Count: ${bars.size}`);
 
-            let newBaseMap = ch.discoverBasesFromBars(bars);
+            let newBaseMap = zones.discoverBasesFromBars(bars, this.params.baseMinSize,
+                this.params.excitingBodyFraction);
             merged = new Map([...currentBaseMap, ...newBaseMap]);
         } else {
             let bars = this.getBarsMapped(timeframe);
             //this.log(`Bars Count: ${bars.size}`);
-            merged = ch.discoverBasesFromBars(bars);
+            merged = zones.discoverBasesFromBars(bars, this.params.baseMinSize, this.params.excitingBodyFraction);
         }
 
         this.baseMap.set(timeframe, merged);
@@ -850,13 +805,7 @@ class TradingLogic {
 
     getBarsMapped(timeframe, from = 0, to = this.clock.now()) {
         let now = this.clock.now();
-        from = Math.min(Math.max(from, this.getFirstBar(timeframe).time), now);
-        to = Math.min(Math.min(to, this.getLastBar(timeframe).time), now);
-
-        let bars = this.barMap.get(timeframe);
-        //this.log(`barMap(${timeframe}) has (${bars.size}) bars.`);
-
-        return new Map([...bars.entries()].sort().filter(([, v]) => (from <= v.time && v.time <= to)));
+        return StrategyEngine.getBarsMapped(this.barMap.get(timeframe), from, to, now);
     }
 
     async getAPIBars(timeframe, from = false, to = false) {
@@ -869,17 +818,17 @@ class TradingLogic {
         // Multiply/Divide by the delta of the next level
 
         //let divisor = 1;
+        let historyMinutes = this.params.historyMinutes;
+        timeFrameMinuteMultiplier = historyMinutes.other;
         switch (timeframe) {
             case this.HTF:
-                //divisor = this.div_mod(this.getTimeFrameInMinutes(this.HTF),this.getTimeFrameInMinutes(this.ITF))[0];
-                timeFrameMinuteMultiplier = (60 * 24 * 31 * 3); // 3 months
+                timeFrameMinuteMultiplier = historyMinutes.HTF; // 3 months
                 break;
             case this.ITF:
-                //divisor = this.div_mod(this.getTimeFrameInMinutes(this.ITF),this.getTimeFrameInMinutes(this.LTF))[0];
-                timeFrameMinuteMultiplier = (60 * 24 * 31); // 31 days (1 month)
+                timeFrameMinuteMultiplier = historyMinutes.ITF; // 31 days (1 month)
                 break;
             case this.LTF:
-                timeFrameMinuteMultiplier = (60 * 24 * 3); // 3 days
+                timeFrameMinuteMultiplier = historyMinutes.LTF; // 3 days
                 break;
         }
 
@@ -992,45 +941,13 @@ class TradingLogic {
     getZoneTouchCount(zone, timeframe) {
         let lastZoneBar = zone[zone.length - 1];
         let lastZoneBarTime = lastZoneBar.time;
-        let zoneMin = ch.getMinBaseLow(zone);
-        let zoneMax = ch.getMaxBaseHigh(zone);
         let searchBars = this.getBarsMapped(timeframe, lastZoneBarTime);
-
-        let inside;
-        let currentInside;
-        let currentAbove;
-        let currentBelow;
-        let crosses = 0;
-        let processFirstBar = true;
-
-        for (const [, bar] of searchBars) {
-            currentAbove = Math.max(bar.open, bar.close, bar.low, bar.high) > zoneMax;
-            currentBelow = Math.min(bar.open, bar.close, bar.low, bar.high) < zoneMin;
-            currentInside = !currentAbove && !currentBelow;
-            if (processFirstBar) {
-                inside = currentInside;
-                processFirstBar = false;
-            }
-
-            if (currentInside !== inside) {
-                crosses++;
-            }
-
-            inside = currentInside;
-        }
-
-        return crosses;
+        return freshness.getZoneTouchCount(zone, searchBars);
     }
 
     isFreshZone(zone, timeframe) {
         let crosses = this.getZoneTouchCount(zone, timeframe);
-        //this.log(`Crosses: ${crosses}`);
-
-        let isFresh = true;
-        if (crosses > 1) {
-            isFresh = false;
-        }
-        return isFresh;
+        return freshness.isFresh(crosses, this.params.freshMaxTouches);
     }
 
     determineCurve() {
@@ -1045,264 +962,103 @@ class TradingLogic {
             freshDemand = this.getLatestDemandTimeFrame(this.HTF);
         }
 
-
         if (freshSupply !== false && freshDemand !== false) {
-            let freshSupplyZoneProperties = ch.getZoneProperties(freshSupply, this.getCurrentPrice(this.HTF));
-            let supplyProximal = freshSupplyZoneProperties['proximal'];
-            let supplyDistal = freshSupplyZoneProperties['distal'];
-            let freshDemandZoneProperties = ch.getZoneProperties(freshDemand, this.getCurrentPrice(this.HTF));
-            let demandProximal = freshDemandZoneProperties['proximal'];
-            let demandDistal = freshDemandZoneProperties['distal'];
-            this.htfReward = Math.abs(supplyProximal - demandProximal);
-            let htfDelta = this.getHTFReward() / 3;
-            let equHigh = supplyProximal - htfDelta;
-            let equLow = demandProximal + htfDelta;
-            //let htfFrom = Math.min(freshSupply[0].time, freshDemand[0].time);
-            //let htfTo = Math.max(freshSupply[freshSupply.length - 1].time, freshDemand[freshDemand.length - 1].time);
-
-            // Determine Risk - whatever zone is oldest there diff (proximal-distal) = risk
-            if (ch.getZoneTimeStampMilli(freshSupply) < ch.getZoneTimeStampMilli(freshDemand)) {
-                this.htfRisk = Math.abs(supplyDistal - supplyProximal);
-            } else {
-                this.htfRisk = Math.abs(demandDistal - demandProximal);
-            }
-
-            let priceArray = [
-                {type: 'currentPrice', price: this.getCurrentPrice(this.HTF)},
-                {type: 'supplyProx', price: supplyProximal},
-                {type: 'equLow', price: equLow},
-                {type: 'equHigh', price: equHigh},
-                {type: 'demandProx', price: demandProximal}
-            ];
-            let priceArraySorted = priceArray.sort((a, b) => (a.price < b.price) ? 1 : -1);
-            let curvePlacementIndex = priceArraySorted.findIndex(item => item.type == "currentPrice");
-
-            //this.log(`[Chart] Price Array Sorted`);
-            //this.log(priceArraySorted);
-            //this.log(`[Chart] Placement: ${placement}`);
-            //this.log(priceArraySorted);
-
-            switch (curvePlacementIndex) {
-                case 1:
-                    this.curve = this.curvePlacements.HIGH;
-                    break;
-                default:
-                // Equilibrium is the default if we cant determine a curve
-                case 2:
-                    this.curve = this.curvePlacements.EQUAL;
-                    break;
-                case 3:
-                    this.curve = this.curvePlacements.LOW;
-                    break;
-            }
+            let placed = curve.placeOnCurve(freshSupply, freshDemand, this.getCurrentPrice(this.HTF),
+                this.params.curveDivisions);
+            this.htfReward = placed.htfReward;
+            // Risk - whatever zone is oldest, its |proximal - distal|
+            this.htfRisk = placed.htfRisk;
+            this.curve = this.curvePlacements[placed.placement];
         } else {
             this.log(`Cant determine curve without both supply and demand. Setting to EQUAL`);
             this.curve = this.curvePlacements.EQUAL;
         }
     }
 
-    // noinspection DuplicatedCode
+    // Note: zone maps are ordered newest last by zones.getLatestZone
     getLatestSupplyTimeFrame(timeframe) {
-        // Note: This is correctly sorting from newest to oldest
         if (!this.zoneMap.has(timeframe)) {
             return false;
         }
-        let mapDesc = new Map([...this.zoneMap.get(timeframe).supply.entries()].sort());
-        let supplyDesc = Array.from(mapDesc.values());
-        let supply = supplyDesc.pop();
-        return (supply) ? supply : false;
+        return zones.getLatestZone(this.zoneMap.get(timeframe).supply);
     }
 
-    // noinspection DuplicatedCode
     getFreshSupplyTimeFrame(timeframe) {
         if (!this.zoneMap.has(timeframe)) {
             return false;
         }
-        // Note: This is correctly sorting from newest to oldest
-        let mapDesc = new Map([...this.zoneMap.get(timeframe).freshsupply.entries()].sort());
-        let supplyDesc = Array.from(mapDesc.values());
-        let freshSupply = supplyDesc.pop();
-        return (freshSupply) ? freshSupply : false;
+        return zones.getLatestZone(this.zoneMap.get(timeframe).freshsupply);
     }
 
-    // noinspection DuplicatedCode
     getLatestDemandTimeFrame(timeframe) {
         if (!this.zoneMap.has(timeframe)) {
             return false;
         }
-        // Note: This is correctly sorting from newest to oldest
-        let mapDesc = new Map([...this.zoneMap.get(timeframe).demand.entries()].sort());
-        let demandDesc = Array.from(mapDesc.values());
-        let demand = demandDesc.pop();
-        return (demand) ? demand : false;
+        return zones.getLatestZone(this.zoneMap.get(timeframe).demand);
     }
 
-    // noinspection DuplicatedCode
     getFreshDemandTimeFrame(timeframe) {
         if (!this.zoneMap.has(timeframe)) {
             return false;
         }
-        // Note: This is correctly sorting from newest to oldest
-        let mapDesc = new Map([...this.zoneMap.get(timeframe).freshdemand.entries()].sort());
-        let demandDesc = Array.from(mapDesc.values());
-        let freshDemand = demandDesc.pop();
-        return (freshDemand) ? freshDemand : false;
-
+        return zones.getLatestZone(this.zoneMap.get(timeframe).freshdemand);
     }
 
     getOpposingZone(timeframe, zone) {
-        if (ch.isDemand(zone, this.getCurrentPrice(timeframe))) {
+        if (zones.isDemand(zone, this.getCurrentPrice(timeframe))) {
             return this.getOpposingSupplyZone(timeframe, zone);
         } else {
             return this.getOpposingDemandZone(timeframe, zone);
         }
     }
 
-    // noinspection DuplicatedCode
     getOpposingDemandZone(timeframe, supplyZone) {
         let zoneFirstTime = supplyZone[0].time;
         if (!this.zoneMap.has(timeframe)) {
             return false;
         }
-        let mapDesc = new Map([...this.zoneMap.get(timeframe).demand.entries()].sort());
-        let demandDesc = Array.from(mapDesc.values());
-        let demand = false;
-        if (demandDesc.length > 0) {
-            do {
-                demand = demandDesc.pop();
-            } while (demandDesc.length > 0 && demand[0].time >= zoneFirstTime);
-            //this.log(`Opposing Demand: ${zoneFirstTime}`, demand);
-        }
-        return demand;
+        return zones.getOpposingZoneFrom(this.zoneMap.get(timeframe).demand, zoneFirstTime);
     }
 
-    // noinspection DuplicatedCode
     getOpposingSupplyZone(timeframe, demandZone) {
         let zoneFirstTime = demandZone[0].time;
         if (!this.zoneMap.has(timeframe)) {
             return false;
         }
-        let mapDesc = new Map([...this.zoneMap.get(timeframe).supply.entries()].sort());
-        let supplyDesc = Array.from(mapDesc.values());
-        let supply = false;
-        if (supplyDesc.length > 0) {
-            do {
-                supply = supplyDesc.pop();
-            } while (supplyDesc.length > 0 && supply[0].time >= zoneFirstTime);
-            //this.log(`Opposing Supply: ${zoneFirstTime}`, supply);
-        }
-        return supply;
-
+        return zones.getOpposingZoneFrom(this.zoneMap.get(timeframe).supply, zoneFirstTime);
     }
 
     getInstrumentByTimeFrame(timeframe) {
-        return (this.insturmentTimeframeMap.has(timeframe)) ? this.insturmentTimeframeMap.get(timeframe) : 'BTC-PERPETUAL';
+        return (this.insturmentTimeframeMap.has(timeframe)) ? this.insturmentTimeframeMap.get(timeframe) :
+            this.params.zoneInstrument;
     }
 
     determineTrend() {
-        let pivotSize = (tlUtils.getTimeFrameInMinutes(this.HTF) / tlUtils.getTimeFrameInMinutes(this.ITF)) - 1;
-        //this.log(`Pivot Size: ${pivotSize}`);
+        let pivotSize = trend.getPivotSize(tlUtils.getTimeFrameInMinutes(this.HTF),
+            tlUtils.getTimeFrameInMinutes(this.ITF));
         // Find 2 pivot highs and 2 pivot lows
-        let pivotHighs = [];
-        let pivotLows = [];
-        let barRange = [];
-        let barRangeMaxLength = (pivotSize * 2) + 1;
-        let barMidRangeIndex = pivotSize;
-
         let allBars = this.getBars(this.ITF);
-
-        for (let i = 0; i < allBars.length; i++) {
-            let rBar = allBars[allBars.length - 1 - i];
-            //this.log(`RBar :`,rBar);
-            barRange.unshift(rBar);
-            if (barRange.length > barRangeMaxLength) {
-                barRange.pop();
-            }
-
-            if (barRange.length === barRangeMaxLength) {
-
-                //this.log(`Bar Range Length: ${barRange.length}`);
-                //this.log(`Bar Mid Range Index: ${barMidRangeIndex}`);
-                //this.log(`Bar Range :`);
-                //this.log(barRange);
-
-                // Is Pivot High
-                let barRangeHigh = ch.getMaxBaseHigh(barRange);
-                if (barRangeHigh === barRange[barMidRangeIndex].high && pivotHighs.length < 2) {
-                    //this.log('Found Pivot High');
-                    pivotHighs.unshift(barRange[barMidRangeIndex]);
-                }
-                // Is Pivot Low
-                let barRangeLow = ch.getMinBaseLow(barRange);
-                if (barRangeLow === barRange[barMidRangeIndex].low && pivotLows.length < 2) {
-                    //this.log('Found Pivot Low');
-                    pivotLows.unshift(barRange[barMidRangeIndex]);
-                }
-            }
-
-            if (pivotHighs.length >= 2 && pivotLows.length >= 2) {
-                break;
-            }
-        }
+        let found = trend.determineTrend(allBars, pivotSize, this.params.pivotCount);
 
         // If we have 2 pivot highs and 2 pivot lows access the trend
-        if (pivotHighs.length >= 2 && pivotLows.length >= 2) {
-            let HL = pivotLows[0].low < pivotLows[1].low;
-            let HH = pivotHighs[0].high < pivotHighs[1].high;
-            let LL = pivotLows[0].low > pivotLows[1].low;
-            let LH = pivotHighs[0].high > pivotHighs[1].high;
-            this.log(`HL = ${HL} | HH = ${HH} | LL = ${LL} | LH = ${LH}`);
-
-            this.trend = this.trends.SIDEWAYS;
-            if (HL) {
-                if (HH) {
-                    this.trend = this.trends.STRONGUP;
-                } else {
-                    this.trend = this.trends.UP;
-                }
-                if (LH) {
-                    this.trend = this.trends.SIDEWAYS;
-                }
-            }
-            if (LH) {
-                if (LL) {
-                    this.trend = this.trends.STRONGDOWN;
-                } else {
-                    this.trend = this.trends.DOWN;
-                }
-                if (HL) {
-                    this.trend = this.trends.SIDEWAYS;
-                }
-            }
+        if (found.trend !== null) {
+            this.log(`HL = ${found.HL} | HH = ${found.HH} | LL = ${found.LL} | LH = ${found.LH}`);
+            this.trend = this.trends[found.trend];
         }
     }
 
     getTradeOrder(zone, timeframe) {
         let tradeOrder = false;
-        let zoneProperties = ch.getZoneProperties(zone, this.getCurrentPrice((timeframe)));
-        let entryZoneTimeStampMilli = ch.getZoneTimeStampMilli(zone);
-        let stop = zoneProperties['distal'];
-        let entry = zoneProperties['proximal'];
-        let risk = Math.abs(entry - stop);
-        if (risk !== 0) {
+        let entryAndStop = tradePlan.getEntryAndStop(zone, this.getCurrentPrice((timeframe)));
+        if (entryAndStop.risk !== 0) {
             let opposingZone = this.getOpposingZone(timeframe, zone);
             if (opposingZone) {
-                let opposingZoneProperties = ch.getZoneProperties(opposingZone, this.getCurrentPrice((timeframe)));
-                let target = opposingZoneProperties['proximal'];
-                let targetZoneTimeStampMilli = ch.getZoneTimeStampMilli(opposingZone);
-                let calculatedOddEnhancers = this.getOddEnhancers(opposingZone, timeframe); // TODO: Should this be on the opposing zone or the target entry zone
-                tradeOrder = {
-                    'entryZoneTimeStampMilli': entryZoneTimeStampMilli,
-                    'targetZoneTimeStampMilli': targetZoneTimeStampMilli
-                };
-                // Determine if buy or sell entry order
-                if(stop<target){
-                    tradeOrder['bracketOrder']=this.createCompleteBracketOrder(this.getBracketOrderBlank().BUY, stop, entry, target, calculatedOddEnhancers);
-                }else{
-                    tradeOrder['bracketOrder']=this.createCompleteBracketOrder(this.getBracketOrderBlank().SELL, stop, entry, target, calculatedOddEnhancers);
-                }
-
-
+                let currentPrice = this.getCurrentPrice((timeframe));
+                // TODO: Should this be on the opposing zone or the target entry zone
+                let calculatedOddEnhancers = this.getOddEnhancers(opposingZone, timeframe);
+                // Buy when the stop is below the target, else sell
+                tradeOrder = tradePlan.buildTradeOrder(entryAndStop, opposingZone, currentPrice,
+                    calculatedOddEnhancers, this.getBracketOrderBlank(), this.bracketOrder.BUY.status.pending);
             }
         }
         return tradeOrder;
@@ -1321,96 +1077,22 @@ class TradingLogic {
 
         let tradeOrders = [], tmpTradeOrder = false;
 
-        // Get Fresh Supply
-        let supplyLTF = this.getLatestSupplyTimeFrame(this.LTF);
-        let supplyITF = this.getLatestSupplyTimeFrame(this.ITF);
-        //this.log(`Latest LTF Supply: `, supplyLTF);
-        //this.log(`Latest ITF Supply: `, supplyITF);
+        // The latest supply and demand on the LTF and the ITF (not only fresh ones)
+        let latest = {
+            supply: {LTF: this.getLatestSupplyTimeFrame(this.LTF), ITF: this.getLatestSupplyTimeFrame(this.ITF)},
+            demand: {LTF: this.getLatestDemandTimeFrame(this.LTF), ITF: this.getLatestDemandTimeFrame(this.ITF)}
+        };
 
-        // Get Fresh Demands
-        let demandLTF = this.getLatestDemandTimeFrame(this.LTF);
-        let demandITF = this.getLatestDemandTimeFrame(this.ITF);
-        //this.log(`Latest LTF Demand: `, demandLTF)
-        // //this.log(`Latest ITF Demand: `, demandITF);
-
-        // Look at curve, then trend, then what type of order based on supply or demand zones
-        switch (this.curve) {
-            case this.curvePlacements.HIGH:
-                // "High On Curve" - Sell in big picture supply or wait for pullback to smaller timeframe supply zone
-
-                // noinspection DuplicatedCode
-                switch (this.trend) {
-                    case this.trends.UP:
-                    case this.trends.STRONGUP:
-                        // Sell in big picture supply
-                        if (supplyITF && (tmpTradeOrder = this.getTradeOrder(supplyITF, this.ITF)) !== false) {
-                            tradeOrders.push(tmpTradeOrder);
-                        }
-                        break;
-                    case this.trends.SIDEWAYS:
-                    case this.trends.DOWN:
-                    case this.trends.STRONGDOWN:
-                        //wait for pullback to smaller timeframe supply zone to sell
-                        if (supplyLTF && (tmpTradeOrder = this.getTradeOrder(supplyLTF, this.LTF)) !== false) {
-                            tradeOrders.push(tmpTradeOrder);
-                        }
-                        break;
-                }
-                break;
-            case this.curvePlacements.EQUAL:
-                // "Equilibrium" - Wait for pull back to smaller timeframe demand to buy or supply to sell
-                // noinspection DuplicatedCode,DuplicatedCode,DuplicatedCode,DuplicatedCode
-                switch (this.trend) {
-                    case this.trends.UP:
-                    case this.trends.STRONGUP:
-                        // Wait for pull back to smaller timeframe  demand to buy
-                        if (demandLTF && (tmpTradeOrder = this.getTradeOrder(demandLTF, this.LTF)) !== false) {
-                            tradeOrders.push(tmpTradeOrder);
-                        }
-                        break;
-                    case this.trends.SIDEWAYS:
-                        // Sell in a LTF Supply or Buy in a LTF Demand
-                        if (demandLTF && (tmpTradeOrder = this.getTradeOrder(demandLTF, this.LTF)) !== false) {
-                            tradeOrders.push(tmpTradeOrder);
-                        }
-                        if (supplyLTF && (tmpTradeOrder = this.getTradeOrder(supplyLTF, this.LTF)) !== false) {
-                            tradeOrders.push(tmpTradeOrder);
-                        }
-                        break;
-                    case this.trends.DOWN:
-                    case this.trends.STRONGDOWN:
-                        //Wait for pull back to smaller timeframe supply to sell
-                        if (supplyLTF && (tmpTradeOrder = this.getTradeOrder(supplyLTF, this.LTF)) !== false) {
-                            tradeOrders.push(tmpTradeOrder);
-                        }
-                }
-                break;
-            case this.curvePlacements.LOW:
-                // "Low On Curve" - Buy in big picture demand or wait for pullback to smaller timeframe demand zone to buy
-                // noinspection DuplicatedCode
-                switch (this.trend) {
-                    case this.trends.UP:
-                    case this.trends.STRONGUP:
-                    case this.trends.SIDEWAYS:
-                        //Wait for pullback to smaller timeframe demand zone to buy
-                        if (demandLTF && (tmpTradeOrder = this.getTradeOrder(demandLTF, this.LTF)) !== false) {
-                            tradeOrders.push(tmpTradeOrder);
-                        }
-                        break;
-                    case this.trends.DOWN:
-                    case this.trends.STRONGDOWN:
-                        //Buy in big picture demand
-                        if (demandITF && (tmpTradeOrder = this.getTradeOrder(demandITF, this.ITF)) !== false) {
-                            tradeOrders.push(tmpTradeOrder);
-                        }
-                        break;
-                }
-                break;
-            default:
-                // do nothing
-                break;
+        // Look at curve, then trend, then what type of order based on supply or demand zones (src/engine/matrix.js)
+        let cells = matrix.lookup(this.getPlacementKey(this.curve, this.curvePlacements),
+            this.getPlacementKey(this.trend, this.trends));
+        for (const cell of cells) {
+            let zone = latest[cell.zone][cell.timeframe];
+            let timeframe = this[cell.timeframe];
+            if (zone && (tmpTradeOrder = this.getTradeOrder(zone, timeframe)) !== false) {
+                tradeOrders.push(tmpTradeOrder);
+            }
         }
-
         for (let tOrder of tradeOrders) {
 
             let targetZoneTimeStampMilli = tOrder['targetZoneTimeStampMilli'];
@@ -1439,300 +1121,60 @@ class TradingLogic {
     }
 
     getOddEnhancers(zoneLTF, timeframe) {
-        //this.log(`[TradingLocig.js] zoneLTF: `, zoneLTF);
-
-        // Calculate Freshness
-        let freshnessCount = this.getZoneTouchCount(zoneLTF, timeframe);
-        let freshnessLTF = (freshnessCount <= 1) ? 3 : ((freshnessCount == 2) ? 1.5 : 0);
-
-        // calculate Strength
+        // Inputs are read in the same order as before T17: touches, legs out, then the HTF reward and risk
+        let touchCount = this.getZoneTouchCount(zoneLTF, timeframe);
         let legs = this.getLegsOut(zoneLTF, timeframe);
-        let strengthLTF = 0;
-        if (legs) {
-
-            //this.log(`[TradingLocig.js] legs: `, legs);
-            let legStart = legs[0];
-            let legEnd = legs[legs.length - 1];
-            let strengthHeight = Math.max(legStart.high, legEnd.low) - Math.min(legStart.low, legEnd.low);
-            let strengthAngle = Math.abs(Math.atan(strengthHeight / (legEnd.time - legStart.time)) * 180 / Math.PI);
-            strengthLTF = !isNaN(strengthAngle) ? ((strengthAngle >= 60) ? 2 : ((strengthAngle >= 45) ? 1 : 0)) : 0;
-        }
-
-        // Calculate Time
-        let zoneCandles = zoneLTF.length;
-        let zoneTimeLTF = (zoneCandles <= 3) ? 2 : ((zoneCandles <= 6) ? 1 : 0);
-
-        // Calculate Profit Zone
-        let htfRR = this.getHTFReward() / this.getHTFRisk();
-        let zoneProfitHTF = (htfRR >= 3) ? 3 : ((htfRR >= 2) ? 1.5 : 0);
-
-        return {
-            freshness: freshnessLTF,
-            strength: strengthLTF,
-            time: zoneTimeLTF,
-            profitZone: zoneProfitHTF
-        };
+        return oddsEnhancers.getOddEnhancers({
+            touchCount: touchCount,
+            legs: legs,
+            zoneLength: zoneLTF.length,
+            htfReward: this.getHTFReward(),
+            htfRisk: this.getHTFRisk()
+        }, this.params);
     }
 
     getLegsOut(zone, timeframe) {
         let lastZoneBar = zone[zone.length - 1];
         let lastZoneBarTime = lastZoneBar.time;
         let allBars = this.getBars(timeframe, lastZoneBarTime);
-        //this.log(`getLegsOut| Timeframe: ${timeframe} | allBars ${allBars.length}`);
-
-        let legs = [];
-        for (let bar of allBars) {
-            if (ch.isExcitingBar(bar)) {
-                legs.push(bar);
-            } else if (legs.length > 0) {
-                break;
-            }
-        }
-        return (legs.length > 0) ? legs : false;
+        return oddsEnhancers.getLegsOut(allBars, this.params.excitingBodyFraction);
     }
 
     getBracketOrderBlank() {
-        return {
-            BUY: {
-                target: {
-                    price: 0,
-                    orderType: this._DataConnector.getOrderTypes().selllimit,
-                    chartText: 'ST',
-
-                },
-                entry: {
-                    price: 0,
-                    orderType: this._DataConnector.getOrderTypes().buylimit,
-                    chartText: 'BE',
-
-
-                },
-                stop: {
-                    price: 0,
-                    orderType: this._DataConnector.getOrderTypes().sellstopmarket,
-                    chartText: 'SS',
-
-
-                },
-                text: "Buy Order Entry",
-                status: {
-                    pending: 'pending',
-                    open: 'open',
-                    closed: 'closed'
-                },
-                direction: "buy",
-                entryPrice: 0,
-                exitPrice: 0,
-                tradeSize: this.contractMultiple,
-                oddsEnhancer: {
-                    freshness: 0,
-                    strength: 0,
-                    time: 0,
-                    profitZone: 0
-                }
-            },
-            SELL: {
-                target: {
-                    price: 0,
-                    orderType: this._DataConnector.getOrderTypes().buylimit,
-                    chartText: 'BT',
-                },
-                entry: {
-                    price: 0,
-                    orderType: this._DataConnector.getOrderTypes().selllimit,
-                    chartText: 'SE',
-                },
-                stop: {
-                    price: 0,
-                    orderType: this._DataConnector.getOrderTypes().buystopmarket,
-                    chartText: 'BS',
-                },
-                text: "Sell Order Entry",
-                status: {
-                    pending: 'pending',
-                    open: 'open',
-                    closed: 'closed'
-                },
-                direction: "sell",
-                entryPrice: 0,
-                exitPrice: 0,
-                tradeSize: this.contractMultiple,
-                oddsEnhancer: {
-                    freshness: 0,
-                    strength: 0,
-                    time: 0,
-                    profitZone: 0
-                }
-            }
-        };
+        return tradePlan.getBracketOrderBlank(this._DataConnector.getOrderTypes(), this.contractMultiple);
     }
 
     getBracketOrderOddsEnhancerScore(brackerOrder) {
-        let score = 0;
-        let oeScores = brackerOrder.oddsEnhancer;
-        for (let index in oeScores) {
-            let sc = oeScores[index];
-            score += sc;
-        }
-        return score;
+        return oddsEnhancers.getTotalScore(brackerOrder.oddsEnhancer);
     }
 
     getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli) {
-        let sp = bracketOrder.stop.price;
-        let ep = bracketOrder.entry.price;
-        let tp = bracketOrder.target.price;
-
-        // Take off the milliseconds of the timestamps
-        let targetZoneTimeStamp = targetZoneTimeStampMilli / 1000;
-        let entryZoneTimeStamp = entryZoneTimeStampMilli / 1000;
-
-        //this.log(`Risk: ${risk}`);
-        // Set the trade size
-        let uid = `S:${sp}|E:${ep}|T:${tp}|${targetZoneTimeStamp}|${entryZoneTimeStamp}`;
-        if (uid.length + 7 > 64) { // Add 7 for the '|' + index concat
+        let uid = tradePlan.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+        if (uid.length + this.params.uidSuffixReserve > this.params.uidMaxLength) { // '|' + index concat
             this.log(`!!! WARNING !!! UID char length (${uid.length}) is greater than 64`)
         }
-        //let uid = `${targetZoneTimeStamp}|${entryZoneTimeStamp}`;
-        //let uid = `${sp}${ep}${tp}${targetZoneTimeStamp}${entryZoneTimeStamp}`;
-
         return uid;
     }
 
     queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli) {
-
-        //TODO: Make these go into and pull from a database
-
-        let uid = this.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
-
-        // see if order already queued
-        if (!this.ordersQueue.has(uid)) {
-            this.ordersQueue.set(uid, bracketOrder);
-        } else {
-            //this.log(`Bracket Order (${uid}) Already Queue'd`);
-        }
+        return this.tradeManager.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
     }
 
-    getQueuedOrders(){
-        return this.ordersQueue;
+    getQueuedOrders() {
+        return this.tradeManager.getQueuedOrders();
     }
 
-    async placeQueuedBracketOrders() {
-        //TODO: Make these pull from a database
-
-        this.log(`Queued Bracket Orders: ${this.ordersQueue.size}`);
-
-        for (let [uid, bracketOrder] of this.ordersQueue) {
-            // One bracket per instrument: wait until the current bracket is finished and the position is flat
-            if (!this.canOpenNewBracket()) {
-                this.log(`Bracket already active or position open. Queued orders wait.`);
-                break;
-            }
-            let currentPrice = this.getCurrentPrice(this.LTF);
-            let reward = this.getBOReward(bracketOrder);
-            let priceDelta = Math.abs(bracketOrder.entry.price - currentPrice);
-            let orderReady = false;
-
-            //TODO: Determine if the potential profit is not wiped out by the fees and if so remove the queued order
-
-            // If price is between stop and entry than change entry to "stop_market type" and place order
-            if (tlUtils.btw(currentPrice, bracketOrder.stop.price, bracketOrder.entry.price, false)) {
-                this.log(`Order ${bracketOrder.entry.orderType}| UID: ${uid} | Entry Changed to Stop Market Entry | Current Price: ${currentPrice}`);
-                if (bracketOrder.entry.orderType.includes("buy")) {
-                    bracketOrder.entry.orderType = this._DataConnector.getOrderTypes().buystopmarket;
-                } else {
-                    bracketOrder.entry.orderType = this._DataConnector.getOrderTypes().sellstopmarket;
-                }
-                orderReady = true;
-
-                // If price is between entry and less than 50% toward target place order
-            } else if (priceDelta <= (reward * (1 / 3))) {
-                this.log(`Order ${bracketOrder.entry.orderType}| UID: ${uid} | Entry Changed to Limit Entry | Current Price: ${currentPrice}`);
-                // Change to proper order type in case it was changed before
-                if (bracketOrder.entry.orderType.includes("buy")) {
-                    bracketOrder.entry.orderType = this._DataConnector.getOrderTypes().buylimit;
-                } else {
-                    bracketOrder.entry.orderType = this._DataConnector.getOrderTypes().selllimit;
-                }
-                orderReady = true;
-            }
-            if (orderReady) {
-                let placed = await this.placeBracketOrder(uid, bracketOrder);
-                if (placed) {
-                    this.log(`Order UID: ${uid} | Removed from Queue`);
-                    this.ordersQueue.delete(uid);
-                }
-            } else {
-                this.log(`Order UID: ${uid} | Not ready to be placed`);
-            }
-        }
+    placeQueuedBracketOrders() {
+        return this.tradeManager.placeQueuedBracketOrders();
     }
 
 
-    async placeBracketOrder(uid, bracketOrder) {
-        let risk = this.getBORisk(bracketOrder);
-        let rewardRisk = this.getBORRratio(bracketOrder);
-        let oeScore = this.getBracketOrderOddsEnhancerScore(bracketOrder);
-
-        // TODO: Determine if using a variable leveraged multiplier makes since of if causing more loss than gain.
-        bracketOrder.tradeSize = this.getTradeSize(this.getRiskInTicks(risk)) * this.getRiskMultiplier(oeScore, this.minLeverage, this.maxLeverage);//Using leveraged multiplier
-        //bracketOrder.tradeSize = this.getTradeSize(this.getRiskInTicks(risk)); // Not using leveraged multiplier
-
-        if (bracketOrder.tradeSize == 0 || !isFinite(bracketOrder.tradeSize)) {
-            this.log(`Will not place order with 0 or infinity +/- value. | Determined Trade Size: ${bracketOrder.tradeSize}`);
-            return false;
-        }
-
-        if (!this.canOpenNewBracket()) {
-            this.log(`Order UID: ${uid} | Not placed. Another bracket is active or a position is open.`);
-            return false;
-        }
-
-        this.log(`Placing Order. R:R (${rewardRisk})| OE: ${oeScore} | UID: ${uid} | Order Size: ${bracketOrder.tradeSize}`);
-
-        // Reserve the instrument for this bracket before the entry goes out
-        this._bracketSeq++;
-        this.activeBracket = {
-            uid: uid,
-            direction: bracketOrder.direction,
-            tradeSize: bracketOrder.tradeSize,
-            state: 'placing',
-            idleSince: null
-        };
-
-        // Only the entry is placed now. The stop and target are placed (reduce_only) after the entry fills.
-        try {
-            await this.getOrderPromise(bracketOrder.entry, uid, 'entry', bracketOrder.tradeSize);
-        } catch (e) {
-            this.log(`Order UID: ${uid} | Entry failed to place. | Error: `, e);
-            // The exchange may have accepted the entry despite the error. Cancel it so nothing is left behind.
-            await this.closeBracket(false, false, uid + '|entry');
-            if (!this._arming.has(uid) && !(this._armedAmounts.get(uid) > 0)) {
-                this.releaseBracket(uid);
-            }
-            return false;
-        }
-
-        if (this.activeBracket && this.activeBracket.uid === uid && this.activeBracket.state === 'placing') {
-            this.activeBracket.state = 'working';
-        }
-        this._bracketSeq++;
-        this.log(`Bracket Entry Placed. R:R (${rewardRisk})| OE: ${oeScore} | UID: ${uid}` +
-            ` | Order Size: ${bracketOrder.tradeSize}`);
-        return true;
+    placeBracketOrder(uid, bracketOrder) {
+        return this.tradeManager.placeBracketOrder(uid, bracketOrder);
     }
 
     getOrderPromise(order, uid, index, orderSizeUSD, reduceOnly = false) {
-        return new Promise(async (resolve, reject) => {
-            await this._DataConnector.placeOrder(this.getInstrumentByTimeFrame(this.LTF), order.orderType, orderSizeUSD,
-                order.price, uid + '|' + index, reduceOnly)
-                .then((result) => {
-                    resolve(`Order ${uid}|${index} | Promised Resolved | ${result}`);
-                })
-                .catch((error) => {
-                    this.log(error.message);
-                    reject('Order ' + uid + '|' + index + ' | Promised Rejected');
-                });
-        });
+        return this.tradeManager.getOrderPromise(order, uid, index, orderSizeUSD, reduceOnly);
     }
 
     /**
@@ -1740,8 +1182,7 @@ class TradingLogic {
      * @returns {number}
      */
     getPositionSize() {
-        let size = this.readPositionSize();
-        return size === null ? 0 : Math.abs(size);
+        return this.tradeManager.getPositionSize();
     }
 
     /**
@@ -1750,25 +1191,15 @@ class TradingLogic {
      * @returns {number|null}
      */
     readPositionSize() {
-        let position = this._DataConnector.getPosition();
-        if (!position || position['size'] === undefined || position['size'] === null || position['size'] === '') {
-            return null;
-        }
-        let size = parseFloat(position['size'] + '');
-        return isFinite(size) ? size : null;
+        return this.tradeManager.readPositionSize();
     }
 
     /**
      * Ask the connector for a fresh position, when it can (used after a market close)
      * @returns {Promise<void>}
      */
-    async refreshPosition() {
-        if (typeof this._DataConnector.getInitialPosition === 'function') {
-            await Promise.resolve(this._DataConnector.getInitialPosition(this.getInstrumentByTimeFrame(this.LTF)))
-                .catch((error) => {
-                    this.log(`Could not refresh position`, error);
-                });
-        }
+    refreshPosition() {
+        return this.tradeManager.refreshPosition();
     }
 
     /**
@@ -1776,13 +1207,7 @@ class TradingLogic {
      * @param message
      */
     alert(message) {
-        let instrument = '';
-        try {
-            instrument = this.getInstrumentByTimeFrame(this.LTF);
-        } catch (e) {
-            instrument = 'unknown';
-        }
-        console.error(`[TradingLogic.js] BRACKET ALERT | ${instrument} | ${message}`);
+        return this.tradeManager.alert(message);
     }
 
     /**
@@ -1791,23 +1216,11 @@ class TradingLogic {
      * @returns {boolean}
      */
     canOpenNewBracket() {
-        if (this.activeBracket) {
-            return false;
-        }
-        if (!this._ordersKnown || (this.orders && this.orders.size > 0)) {
-            return false;
-        }
-        // An unknown position counts as open
-        return this.readPositionSize() === 0;
+        return this.tradeManager.canOpenNewBracket();
     }
 
     releaseBracket(uid) {
-        if (this.activeBracket && this.activeBracket.uid === uid) {
-            this.log(`Bracket UID: ${uid} | Released`);
-            this.activeBracket = null;
-            this._bracketSeq++;
-        }
-        this._armedAmounts.delete(uid);
+        return this.tradeManager.releaseBracket(uid);
     }
 
     /**
@@ -1815,11 +1228,7 @@ class TradingLogic {
      * @param uid
      */
     markBracketFinished(uid) {
-        this._finishedUids.delete(uid);
-        this._finishedUids.add(uid);
-        while (this._finishedUids.size > this.finishedUidsLimit) {
-            this._finishedUids.delete(this._finishedUids.values().next().value);
-        }
+        return this.tradeManager.markBracketFinished(uid);
     }
 
     /**
@@ -1829,20 +1238,8 @@ class TradingLogic {
      * @param fn
      * @returns {Promise<*>}
      */
-    async serializeForUid(uid, fn) {
-        let previous = this._arming.get(uid) || Promise.resolve(true);
-        let next = previous
-            .then(() => fn())
-            .catch((error) => {
-                this.log(`Bracket UID: ${uid} | Error handling bracket update`, error);
-                return false;
-            });
-        this._arming.set(uid, next);
-        let result = await next;
-        if (this._arming.get(uid) === next) {
-            this._arming.delete(uid);
-        }
-        return result;
+    serializeForUid(uid, fn) {
+        return this.tradeManager.serializeForUid(uid, fn);
     }
 
     /**
@@ -1852,32 +1249,7 @@ class TradingLogic {
      * @returns {{stop: {price: number, orderType: string}, target: {price: number, orderType: string}}|false}
      */
     getProtectiveLegs(uid, entryDirection) {
-        let labelInfo;
-        try {
-            labelInfo = this.getBracketOrderLabelAsArray(uid + '|entry');
-        } catch (e) {
-            return false;
-        }
-        let stopPrice = parseFloat(labelInfo.stopPrice);
-        let targetPrice = parseFloat(labelInfo.targetPrice);
-        if (!isFinite(stopPrice) || !isFinite(targetPrice)) {
-            return false;
-        }
-        let orderTypes = this._DataConnector.getOrderTypes();
-        let direction = (entryDirection + '').toLowerCase();
-        if (direction.indexOf('buy') !== -1) {
-            return {
-                stop: {price: stopPrice, orderType: orderTypes.sellstopmarket},
-                target: {price: targetPrice, orderType: orderTypes.selllimit}
-            };
-        }
-        if (direction.indexOf('sell') !== -1) {
-            return {
-                stop: {price: stopPrice, orderType: orderTypes.buystopmarket},
-                target: {price: targetPrice, orderType: orderTypes.buylimit}
-            };
-        }
-        return false;
+        return this.tradeManager.getProtectiveLegs(uid, entryDirection);
     }
 
     /**
@@ -1888,89 +1260,12 @@ class TradingLogic {
      * @param filledAmount - cumulative filled amount of the entry
      * @returns {Promise<boolean>}
      */
-    async armProtectiveLegs(uid, entryDirection, filledAmount) {
-        return await this.serializeForUid(uid, () => this._armProtectiveLegs(uid, entryDirection, filledAmount));
+    armProtectiveLegs(uid, entryDirection, filledAmount) {
+        return this.tradeManager.armProtectiveLegs(uid, entryDirection, filledAmount);
     }
 
-    async _armProtectiveLegs(uid, entryDirection, filledAmount) {
-        if (this._finishedUids.has(uid)) {
-            // A late or replayed update for a bracket that is already finished (OCO, flatten, release)
-            this.log(`Bracket UID: ${uid} | Update for a finished bracket ignored`);
-            return true;
-        }
-        if (this.activeBracket && this.activeBracket.uid !== uid) {
-            // Never arm legs for another bracket's uid: they would act on the active bracket's position
-            this.alert(`Fill update for UID ${uid} ignored: bracket ${this.activeBracket.uid} is active`);
-            return false;
-        }
-        if (this.activeBracket && ['unprotected', 'cleanup'].includes(this.activeBracket.state)) {
-            // The bracket is being flattened or cleaned up; the poll retries
-            return false;
-        }
-        let armed = this._armedAmounts.get(uid) || 0;
-        if (!(filledAmount > armed)) {
-            return true;
-        }
-
-        if (!this.activeBracket) {
-            // A fill for a bracket we do not track (restart). Adopt it only when the position is open
-            // in the entry's direction; otherwise the orphan-position poll handles the position.
-            let size = this.readPositionSize();
-            let direction = (entryDirection + '').toLowerCase();
-            let matches = size !== null && ((size > 0 && direction.indexOf('buy') !== -1) ||
-                (size < 0 && direction.indexOf('sell') !== -1));
-            if (!matches) {
-                this.log(`Bracket UID: ${uid} | Fill for an untracked bracket not adopted (position: ${size})`);
-                return false;
-            }
-            this.activeBracket = {
-                uid: uid, direction: entryDirection, tradeSize: filledAmount, state: 'working', idleSince: null
-            };
-            this._bracketSeq++;
-        }
-        let direction = entryDirection || this.activeBracket.direction;
-        let legs = this.getProtectiveLegs(uid, direction);
-        if (!legs) {
-            this.alert(`UID ${uid} | Cannot build protective legs (direction: ${direction}, filled: ${filledAmount}).` +
-                ` Closing position.`);
-            await this.flattenBracket(uid);
-            return false;
-        }
-
-        if (armed > 0) {
-            // Resize: cancel the legs sized to the earlier fill, then place legs for the full filled amount
-            this.log(`Bracket UID: ${uid} | Resizing protective legs from ${armed} to ${filledAmount}`);
-            let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', false);
-            if (!cancelled) {
-                // The old legs may still rest: placing new ones would stack them. Close the position instead.
-                this.alert(`UID ${uid} | Could not cancel the old legs to resize from ${armed} to ${filledAmount}.` +
-                    ` Closing position.`);
-                await this.flattenBracket(uid);
-                return false;
-            }
-        } else {
-            this.log(`Bracket UID: ${uid} | Entry filled ${filledAmount}. Placing reduce_only stop and target.`);
-        }
-
-        let results = await Promise.allSettled([
-            this.getOrderPromise(legs.stop, uid, 'stop', filledAmount, true),
-            this.getOrderPromise(legs.target, uid, 'target', filledAmount, true)
-        ]);
-
-        if (results.some((r) => r.status === 'rejected')) {
-            this.alert(`UID ${uid} | Protective leg failed to place (filled: ${filledAmount}).` +
-                ` Cancelling bracket and closing position.`);
-            await this.flattenBracket(uid);
-            return false;
-        }
-
-        this._armedAmounts.set(uid, filledAmount);
-        this._bracketSeq++;
-        if (this.activeBracket && this.activeBracket.uid === uid) {
-            this.activeBracket.state = 'armed';
-            this.activeBracket.idleSince = null;
-        }
-        return true;
+    _armProtectiveLegs(uid, entryDirection, filledAmount) {
+        return this.tradeManager._armProtectiveLegs(uid, entryDirection, filledAmount);
     }
 
     /**
@@ -1982,32 +1277,8 @@ class TradingLogic {
      * @param uid
      * @returns {Promise<boolean>} true when the position is flat and the bracket released
      */
-    async flattenBracket(uid) {
-        this.markBracketFinished(uid);
-        let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry');
-        let closed = false;
-        try {
-            closed = await this._DataConnector.closeOpenPosition(this.getInstrumentByTimeFrame(this.LTF));
-        } catch (error) {
-            this.log(`Bracket UID: ${uid} | Close position threw`, error);
-            closed = false;
-        }
-        await this.refreshPosition();
-        let size = this.readPositionSize();
-        if (cancelled && closed !== false && size === 0) {
-            this._armedAmounts.delete(uid);
-            this.releaseBracket(uid);
-            return true;
-        }
-        this.alert(`UID ${uid} | POSITION UNPROTECTED: market close ${closed === false ? 'failed' : 'sent'},` +
-            ` position size ${size}, order cancels ${cancelled ? 'ok' : 'failed'}. Retrying on the next poll.`);
-        if (!this.activeBracket || this.activeBracket.uid === uid) {
-            this.activeBracket = Object.assign({}, this.activeBracket || {uid: uid, direction: '', tradeSize: 0}, {
-                state: 'unprotected', idleSince: null
-            });
-            this._bracketSeq++;
-        }
-        return false;
+    flattenBracket(uid) {
+        return this.tradeManager.flattenBracket(uid);
     }
 
     /**
@@ -2017,27 +1288,8 @@ class TradingLogic {
      * @param ab - the active bracket
      * @returns {Promise<void>}
      */
-    async retryUnprotected(ab) {
-        let size = this.readPositionSize();
-        if (size === null) {
-            await this.refreshPosition();
-            size = this.readPositionSize();
-        }
-        if (size === null) {
-            this.alert(`UID ${ab.uid} | ${ab.state}: position unknown. Holding the instrument.`);
-            return;
-        }
-        if (size !== 0) {
-            await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
-            return;
-        }
-        let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', ab.uid + '|entry');
-        if (!cancelled) {
-            this.alert(`UID ${ab.uid} | ${ab.state}: order cancels failed again. Holding the instrument.`);
-            return;
-        }
-        this._armedAmounts.delete(ab.uid);
-        this.releaseBracket(ab.uid);
+    retryUnprotected(ab) {
+        return this.tradeManager.retryUnprotected(ab);
     }
 
     /**
@@ -2047,17 +1299,7 @@ class TradingLogic {
      * @param cancelled - result of the closeBracket call
      */
     releaseOrHold(uid, cancelled) {
-        if (cancelled) {
-            this.releaseBracket(uid);
-            return;
-        }
-        this.alert(`UID ${uid} | Bracket finished but its order cancels failed. Holding the instrument and retrying.`);
-        if (!this.activeBracket || this.activeBracket.uid === uid) {
-            this.activeBracket = Object.assign({}, this.activeBracket || {uid: uid, direction: '', tradeSize: 0}, {
-                state: 'cleanup', idleSince: null
-            });
-            this._bracketSeq++;
-        }
+        return this.tradeManager.releaseOrHold(uid, cancelled);
     }
 
     /**
@@ -2065,13 +1307,8 @@ class TradingLogic {
      * @param uid
      * @returns {Promise<void>}
      */
-    async flattenIfNotArmed(uid) {
-        let ab = this.activeBracket;
-        if (ab && ab.uid === uid && !['armed', 'unprotected', 'cleanup'].includes(ab.state) &&
-            !(this._armedAmounts.get(uid) > 0)) {
-            this.alert(`UID ${uid} | Legs were not armed for an open position. Closing position.`);
-            await this.serializeForUid(uid, () => this.flattenBracket(uid));
-        }
+    flattenIfNotArmed(uid) {
+        return this.tradeManager.flattenIfNotArmed(uid);
     }
 
     /**
@@ -2081,53 +1318,8 @@ class TradingLogic {
      * @param bracketOrderMap
      * @returns {Promise<void>}
      */
-    async reconcileOrphanPosition(bracketOrderMap) {
-        if (this.activeBracket || this._arming.size > 0) {
-            return;
-        }
-        let size = this.readPositionSize();
-        if (size === null || size === 0) {
-            return;
-        }
-        let positionDirection = size > 0 ? 'buy' : 'sell';
-        let uids = [...bracketOrderMap.keys()];
-        let entryUids = uids.filter((uid) => bracketOrderMap.get(uid).has('entry') &&
-            (bracketOrderMap.get(uid).get('entry').direction + '').toLowerCase() === positionDirection);
-        let armedUids = uids.filter((uid) => bracketOrderMap.get(uid).has('stop') &&
-            bracketOrderMap.get(uid).has('target'));
-
-        if (uids.length === 1 && armedUids.length === 1) {
-            // Legs are resting for the position: adopt the bracket as armed
-            let uid = armedUids[0];
-            this.alert(`Position ${size} adopted by bracket ${uid} (stop and target resting)`);
-            this.activeBracket = {
-                uid: uid, direction: positionDirection, tradeSize: Math.abs(size), state: 'armed', idleSince: null
-            };
-            this._armedAmounts.set(uid, Math.abs(size));
-            this._bracketSeq++;
-            return;
-        }
-        if (uids.length === 1 && entryUids.length === 1 && !this._finishedUids.has(entryUids[0])) {
-            // Its entry fill update was missed: adopt the bracket and protect the position from its label
-            let uid = entryUids[0];
-            this.alert(`Position ${size} adopted by bracket ${uid} (open entry, no legs). Arming legs.`);
-            this.activeBracket = {
-                uid: uid, direction: positionDirection, tradeSize: Math.abs(size), state: 'working', idleSince: null
-            };
-            this._bracketSeq++;
-            await this.armProtectiveLegs(uid, positionDirection, Math.abs(size));
-            await this.flattenIfNotArmed(uid);
-            return;
-        }
-
-        // No single bracket owns it: close it at market
-        let uid = uids.length === 1 ? uids[0] : 'orphan-' + this.clock.now();
-        this.alert(`Position ${size} with no owning bracket (open bracket uids: ${uids.length}). Closing at market.`);
-        this.activeBracket = {
-            uid: uid, direction: positionDirection, tradeSize: Math.abs(size), state: 'unprotected', idleSince: null
-        };
-        this._bracketSeq++;
-        await this.serializeForUid(uid, () => this.flattenBracket(uid));
+    reconcileOrphanPosition(bracketOrderMap) {
+        return this.tradeManager.reconcileOrphanPosition(bracketOrderMap);
     }
 
     /**
@@ -2136,51 +1328,8 @@ class TradingLogic {
      * @param order
      * @returns {Promise<void>}
      */
-    async handleBracketOrderUpdate(order) {
-        if (!order || typeof order['label'] !== 'string') {
-            return;
-        }
-        let labelArray = order['label'].split('|');
-        let orderType = labelArray.pop();
-        let uid = labelArray.join('|');
-        if (!['entry', 'stop', 'target'].includes(orderType)) {
-            return;
-        }
-        let orderState = order['order_state'] + '';
-        let filledAmount = parseFloat(order['filled_amount'] + '');
-        filledAmount = isFinite(filledAmount) ? filledAmount : 0;
-
-        if (this._finishedUids.has(uid)) {
-            this.log(`Bracket UID: ${uid} | ${orderType} ${orderState} update for a finished bracket ignored`);
-            return;
-        }
-
-        if (orderType === 'entry') {
-            if (filledAmount > 0) {
-                await this.armProtectiveLegs(uid, order['direction'], filledAmount);
-            } else if (['cancelled', 'rejected'].includes(orderState)) {
-                // Entry gone without a fill: no protective legs exist, so the instrument is free again
-                await this.serializeForUid(uid, async () => {
-                    if (this.activeBracket && this.activeBracket.uid === uid && !(this._armedAmounts.get(uid) > 0) &&
-                        this.activeBracket.state !== 'unprotected') {
-                        this.log(`Bracket UID: ${uid} | Entry ${orderState} without fill`);
-                        this.markBracketFinished(uid);
-                        this.releaseBracket(uid);
-                    }
-                });
-            }
-        } else if (orderState === 'filled') {
-            // OCO: one protective leg filled. Cancel the other leg and any unfilled entry remainder.
-            // Runs after any resize in progress; the filled leg's label is cancelled too, in case a resize
-            // re-placed it.
-            await this.serializeForUid(uid, async () => {
-                let otherLeg = (orderType === 'stop') ? 'target' : 'stop';
-                this.log(`Bracket UID: ${uid} | ${orderType} filled. Cancelling ${otherLeg} and entry remainder.`);
-                this.markBracketFinished(uid);
-                let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry');
-                this.releaseOrHold(uid, cancelled);
-            });
-        }
+    handleBracketOrderUpdate(order) {
+        return this.tradeManager.handleBracketOrderUpdate(order);
     }
 
     /**
@@ -2188,96 +1337,12 @@ class TradingLogic {
      * @param bracketOrderMap
      * @returns {Promise<void>}
      */
-    async reconcileActiveBracket(bracketOrderMap, seqAtFetch = this._bracketSeq) {
-        let ab = this.activeBracket;
-        if (!ab) {
-            await this.reconcileOrphanPosition(bracketOrderMap);
-            return;
-        }
-        if (ab.state === 'placing' || this._arming.has(ab.uid)) {
-            return;
-        }
-        if (ab.state === 'unprotected' || ab.state === 'cleanup') {
-            await this.retryUnprotected(ab);
-            return;
-        }
-        if (seqAtFetch !== this._bracketSeq) {
-            // The bracket changed after the open orders were fetched. The snapshot is stale; wait for the next poll.
-            return;
-        }
-        if (this.readPositionSize() === null) {
-            // Position unknown: never cancel legs or free the instrument on a guess
-            return;
-        }
-        let open = bracketOrderMap.get(ab.uid);
-        let hasEntry = !!(open && open.has('entry'));
-        let hasLegs = !!(open && (open.has('stop') || open.has('target')));
-        let positionSize = this.getPositionSize();
-        let armed = this._armedAmounts.get(ab.uid) || 0;
-
-        if (hasEntry || (hasLegs && positionSize !== 0)) {
-            ab.idleSince = null;
-            // A fill update can be missed while the entry still rests (a websocket gap). If the position in the
-            // bracket's direction is larger than the protected amount, arm or resize the legs to the position now.
-            let signed = this.readPositionSize();
-            let direction = (ab.direction + '').toLowerCase();
-            let sameDirection = (signed > 0 && direction.indexOf('buy') !== -1) ||
-                (signed < 0 && direction.indexOf('sell') !== -1);
-            if (sameDirection && positionSize > armed) {
-                this.alert(`UID ${ab.uid} | Position ${positionSize} exceeds protected amount ${armed}` +
-                    ` with no fill update. Arming legs from the position.`);
-                if (this._finishedUids.has(ab.uid)) {
-                    await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
-                    return;
-                }
-                await this.armProtectiveLegs(ab.uid, ab.direction, positionSize);
-                await this.flattenIfNotArmed(ab.uid);
-            }
-            return;
-        }
-
-        if (!hasLegs && positionSize !== 0 && ab.direction) {
-            // Entry filled but its update was missed, or the legs disappeared: protect the position now
-            this.log(`Bracket UID: ${ab.uid} | Entry gone and position open without legs. Arming from position size.`);
-            if (armed > 0) {
-                let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false);
-                if (!cancelled) {
-                    // Old legs may still rest: do not stack new ones on top
-                    this.alert(`UID ${ab.uid} | Could not cancel missing legs before re-arming. Closing position.`);
-                    await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
-                    return;
-                }
-                this._armedAmounts.delete(ab.uid);
-            }
-            if (this._finishedUids.has(ab.uid)) {
-                await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
-                return;
-            }
-            await this.armProtectiveLegs(ab.uid, ab.direction, positionSize);
-            await this.flattenIfNotArmed(ab.uid);
-            return;
-        }
-
-        if (positionSize === 0) {
-            // Flat and no entry: the bracket is finished (entry missed or cancelled, or a leg closed the trade).
-            // Wait for the grace period so a late fill or position update can still arrive.
-            if (!ab.idleSince) {
-                ab.idleSince = this.clock.now();
-            }
-            let graceOver = this.clock.now() - ab.idleSince >= this.bracketReleaseGraceMs;
-            if (graceOver && this.activeBracket === ab) {
-                let cancelled = true;
-                if (hasLegs) {
-                    cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false);
-                }
-                this.markBracketFinished(ab.uid);
-                this.releaseOrHold(ab.uid, cancelled);
-            }
-        }
+    reconcileActiveBracket(bracketOrderMap, seqAtFetch = this._bracketSeq) {
+        return this.tradeManager.reconcileActiveBracket(bracketOrderMap, seqAtFetch);
     }
 
-    getMaxAccountRiskUSD(percent = .02) {
-        return Math.max(this.getAccountTotalUSD() * percent, 0);
+    getMaxAccountRiskUSD(percent = this.params.maxAccountRiskPercent) {
+        return sizing.getMaxAccountRiskUSD(this.getAccountTotalUSD(), percent);
     }
 
     getAccountTotalUSD() {
@@ -2285,353 +1350,82 @@ class TradingLogic {
         if (this._DataConnector.isLoggedIn()) {
             let totalBTC = this._DataConnector.getAccountTotalBTC();
             // Convert to USD
-            let price = this.getCurrentPrice(this.LTF);
-            price = isFinite(price) ? price : 0;
-            total = totalBTC * price;
+            total = sizing.getAccountTotalUSD(totalBTC, this.getCurrentPrice(this.LTF));
         }
         return total;
     }
 
     getBracketOrderLabelAsArray(orderLabel) {
-
-        let [sp, ep, tp, targetZoneTimeStamp, entryZoneTimeStamp, ordertype] = orderLabel.split('|');
-        sp = sp.slice(2);
-        ep = ep.slice(2);
-        tp = tp.slice(2);
-
-        return {
-            stopPrice: sp,
-            entryPrice: ep,
-            targetPrice: tp,
-            targetZoneTimeStampMilli: targetZoneTimeStamp * 1000,
-            entryZoneTimeStampMili: entryZoneTimeStamp * 1000,
-            targetZoneTimeStamp: targetZoneTimeStamp,
-            entryZoneTimeStamp: entryZoneTimeStamp,
-            orderType: ordertype
-        };
+        return tradePlan.getBracketOrderLabelAsArray(orderLabel);
     }
 
-    async getOpenOrdersAsBracketOrdersMap() {
-        // Rebuild bracket orders
-        return await this._DataConnector.getOpenOrders(this.getInstrumentByTimeFrame(this.LTF))
-            .then(openData => {
-                if (!openData || !Array.isArray(openData['result'])) {
-                    // A failed fetch is not an empty book
-                    return null;
-                }
-                let bracketOrderMap = new Map();
-                let openOrders = openData['result'];
-                for (let order of openOrders) {
-                    let orderLabel = order['label'];
-                    let orderLabelArray = orderLabel.split('|');
-                    let orderType = orderLabelArray.pop();
-                    let uid = orderLabelArray.join('|');
-                    if (!bracketOrderMap.has(uid)) {
-                        bracketOrderMap.set(uid, new Map());
-                    }
-                    let orderDetails = {
-                        'price': order['price'],
-                        'direction': order['direction'],
-                        'stop_price': order['stop_price'],
-                        'order_id': order['order_id'],
-                        'amount': order['amount'],
-                        'label': orderLabel
-                    };
-                    bracketOrderMap.get(uid).set(orderType, orderDetails);
-                }
-
-                return bracketOrderMap;
-            })
-            .catch((error) => {
-                this.log(`Error Getting Open Orders As BracketOrderMap:`, error);
-                return null;
-            });
-
+    getOpenOrdersAsBracketOrdersMap() {
+        return this.tradeManager.getOpenOrdersAsBracketOrdersMap();
     }
 
-    async handleOpenOrders() {
-        let bracketSeq = this._bracketSeq;
-        let orders = await this.getOpenOrdersAsBracketOrdersMap();
-        if (orders === null) {
-            // The open-orders fetch failed. Do not treat it as an empty book: skip this poll entirely.
-            this._ordersKnown = false;
-            this.log(`Open orders unknown (fetch failed). Skipping this poll.`);
-            return;
-        }
-        this._ordersKnown = true;
-        this.orders = orders;
-        if (this.readPositionSize() === null) {
-            await this.refreshPosition();
-        }
-
-        await this.reconcileActiveBracket(this.orders, bracketSeq)
-            .catch((error) => {
-                this.log(`Error Reconciling Active Bracket While Handling Open Orders`, error);
-            });
-
-        if (this.orders.size == 0 && (this.activeBracket || this._arming.size > 0)) {
-            // A bracket is being placed, armed or released. Do not close its position here.
-            this.log(`No Open Orders. Bracket in progress.`);
-        } else if (this.orders.size == 0) {
-            // A position with no orders and no bracket is closed by reconcileOrphanPosition above,
-            // whatever its profit or loss: it is never left open waiting for a positive profit.
-            this.log(`No Open Orders. Position size: ${this.readPositionSize()}`);
-        } else {
-            this.log(`Handling Open Bracket Orders = ${this.orders.size}`);
-            await this.removeBrokenBracketOrders(this.orders)
-                .catch((error) => {
-                    this.log(`Error Removing Broken Bracket Orders While Handling Open Orders`, error);
-                });
-
-            await this.handleMissedEntries(this.orders)
-                .catch((error) => {
-                    this.log(`Error Handling Missed Entries While Handling Open Orders`, error);
-                });
-            await this.updateTrailStops(this.orders)
-                .catch((error) => {
-                    this.log(`Error Updating Trail Stops While Handling Open Orders`, error);
-                });
-            this.log(`Finished Handling Open Bracket Orders`);
-        }
-
+    handleOpenOrders() {
+        return this.tradeManager.handleOpenOrders();
     }
 
-    async handleMissedEntries(bracketOrderMap) {
-        this.log(`Handling Missed Entries`);
-        let currentPrice = this.getCurrentPrice(this.LTF);
-        for (const uid of bracketOrderMap.keys()) {
-            let currentBracketOrder = bracketOrderMap.get(uid);
-            let stopLabel = (currentBracketOrder.has('stop')) ? uid + '|stop' : false;
-            let targetLabel = currentBracketOrder.has('target') ? uid + '|target' : false;
-            let entryLabel = currentBracketOrder.has('entry') ? uid + '|entry' : false;
-
-            // Dealing with any bracket whose entry is still open. Stop and target exist only for the filled part.
-            if (currentBracketOrder.has('entry')) {
-                let labelInfo = this.getBracketOrderLabelAsArray(uid + '|entry');
-                let entryPrice = parseFloat(labelInfo.entryPrice);
-                //let stopPrice = currentBracketOrder.get('stop')['stop_price'];
-                let targetPrice = parseFloat(labelInfo.targetPrice);
-                if (!isFinite(entryPrice) || !isFinite(targetPrice)) {
-                    continue;
-                }
-
-                //let risk = Math.abs(entryPrice - stopPrice);
-                let reward = Math.abs(entryPrice - targetPrice);
-                //let rr = Math.floor(reward / risk);
-                let priceDelta = Math.abs(entryPrice - currentPrice);
-
-                // Remove bracket order where the reward to risk has now fallen do to moving the trail stops
-                // OR
-                // Remove bracket orders where the price is closer to the target than the entry
-                //if (rr < this.minRewardRiskRatio || priceDelta > (reward / 2)) {
-                if (priceDelta > (reward * (2 / 3))) { // Price is 75% the way to the reward
-                    this.log(`Price has moved (2/3 toward) too close to the target without hitting the entry. Cancelling the bracket orders.`);
-                    // Should be able to cancel the entry and all other get canceled on update from the system
-                    //await this._DataConnector.cancelByLabel(entryLabel);
-                    // Cancel only the entry. Stop and target exist only for a partial fill and must keep protecting it.
-                    await this.closeBracket(false, false, entryLabel);
-                }
-            }
-        }
-        this.log(`Finished Handling Missed Entries`);
+    handleMissedEntries(bracketOrderMap) {
+        return this.tradeManager.handleMissedEntries(bracketOrderMap);
     }
 
-    async removeBrokenBracketOrders(bracketOrderMap) {
-        this.log(`Removing Broken Bracket Orders`);
-        // Broken Criteria:
-        // -- A Stop with out a target
-        // -- A Target without a stop
-        // An entry on its own is not broken: stop and target are placed only after the entry fills.
-        // An entry with exactly one leg is caught by the stop/target rule above.
-
-        for (const uid of bracketOrderMap.keys()) {
-            if (this._arming.has(uid)) {
-                // Legs are being placed or resized right now
-                continue;
-            }
-            let currentBracketOrder = bracketOrderMap.get(uid);
-            if (tlUtils.myXOR(currentBracketOrder.has('stop'), currentBracketOrder.has('target'))) {
-                // Remove lingering trail stops that have no targets and no entries
-                this.log(`Found Broken Bracket Order: Removing it Now!`);
-                let stopLabel = (currentBracketOrder.has('stop')) ? uid + '|stop' : false;
-                let targetLabel = currentBracketOrder.has('target') ? uid + '|target' : false;
-                let entryLabel = currentBracketOrder.has('entry') ? uid + '|entry' : false;
-                await this.closeBracket(stopLabel, targetLabel, entryLabel);
-            }
-        }
-        this.log(`Finished Removing Broken Bracket Orders`);
+    removeBrokenBracketOrders(bracketOrderMap) {
+        return this.tradeManager.removeBrokenBracketOrders(bracketOrderMap);
     }
 
-    async closeBracket(stop = false, target = false, entry = false) {
-        let promises = [];
-        let bracketOrdersClosing = [];
-        if (stop) {
-            promises.push(this.getClosePromise(stop));
-            bracketOrdersClosing.push(stop);
-        }
-        if (target) {
-            promises.push(this.getClosePromise(target));
-            bracketOrdersClosing.push(target);
-        }
-        if (entry) {
-            promises.push(this.getClosePromise(entry));
-            bracketOrdersClosing.push(entry);
-        }
-
-        let allClosed = true;
-        await Promise.allSettled(promises)
-            .then((results) => {
-                results.forEach((result) => this.log(result.status));
-                allClosed = results.every((result) => result.status === 'fulfilled');
-            })
-            .then(() => {
-                this.log(`Brackets Orders Closed: ${JSON.stringify(bracketOrdersClosing)}`);
-            })
-            .catch(async (e) => {
-                allClosed = false;
-                this.log(`Error Closing Bracket Order. | Error: ${e.message}`)
-            });
-        return allClosed;
+    closeBracket(stop = false, target = false, entry = false) {
+        return this.tradeManager.closeBracket(stop, target, entry);
     }
 
     getClosePromise(label) {
-        return new Promise(async (resolve, reject) => {
-            await this._DataConnector.cancelByLabel(label)
-                .then((result) => {
-                    if (result === false) {
-                        // The connector reports a failed cancel as false instead of rejecting
-                        reject(new Error(`Couldn't close ${label}`));
-                        return;
-                    }
-                    resolve(`Closing Order ${label} | Result: ${JSON.stringify(result)}`);
-                })
-                .catch((error) => {
-                    reject(new Error(`Couldn't close ${label} | Error: ${error.message}`));
-                });
-        });
+        return this.tradeManager.getClosePromise(label);
     }
 
-    async updateTrailStops(bracketOrderMap) {
-        this.log(`Updating Trail Stops`);
-        let currentPrice = this.getCurrentPrice(this.LTF);
-
-        // Get all Stop Market Orders where the entry is filled
-        for (const uid of bracketOrderMap.keys()) {
-            let currentBracketOrder = bracketOrderMap.get(uid);
-
-            // If we have a stop and target but no entry then we want to update trail stops accordingly
-            if (currentBracketOrder.has('stop') && currentBracketOrder.has('target') && !currentBracketOrder.has('entry')) {
-
-                // Get the risk delta from the order label
-                let entryOrderLabelArray = this.getBracketOrderLabelAsArray(uid + '|entry');
-                let riskDelta = Math.abs(entryOrderLabelArray.entryPrice - entryOrderLabelArray.stopPrice);
-                let entryPrice = entryOrderLabelArray.entryPrice;
-
-
-                let stopOrder = currentBracketOrder.get('stop');
-                let direction = stopOrder['direction'];
-                let stopPrice = stopOrder['stop_price'];
-                let orderId = stopOrder['order_id'];
-                let tradeSize = stopOrder['amount'];
-                let zoneProperties;
-
-                if (direction.indexOf('sell') !== -1) {
-                    // If sell stop market move the stop price up to the next 1:1 reward point or fresh demand distal line. Whichever is higher
-                    let nextStop = Math.max(stopPrice, entryPrice) + riskDelta;
-
-                    // get freshest demand and move stop price to the distal line (has to be greater than the time entry for the stop
-                    let freshDemand = this.getFreshDemandTimeFrame(this.LTF);
-                    if (freshDemand) {
-                        zoneProperties = ch.getZoneProperties(freshDemand, this.getCurrentPrice(this.LTF));
-                        nextStop = Math.max(nextStop, zoneProperties['distal']);
-                    }
-
-                    if (currentPrice >= nextStop) {
-                        this.log(`^^^ Updating Sell Stop Market Order to ${nextStop} ^^^`);
-                        await this._DataConnector.editStopOrder(orderId, tradeSize, nextStop);
-                    }
-
-
-                } else {
-                    // If buy stop market move the stop price down to the next 1:1 reward point or fresh demand distal line. Whichever is lower
-                    let nextStop = Math.min(stopPrice, entryPrice) - riskDelta;
-
-                    //get freshest supply and move stop price to the distal line (has to be greater than the time entry for the stop
-                    let freshSupply = this.getFreshSupplyTimeFrame(this.LTF);
-                    if (freshSupply) {
-                        zoneProperties = ch.getZoneProperties(freshSupply, this.getCurrentPrice(this.LTF));
-                        nextStop = Math.min(nextStop, zoneProperties['distal']);
-                    }
-
-                    if (currentPrice <= nextStop) {
-                        this.log(`VVV Updating Buy Stop Market Order to ${nextStop} VVV`);
-                        await this._DataConnector.editStopOrder(orderId, tradeSize, nextStop);
-                    }
-                }
-            }
-        }
-        this.log(`Finished Updating Trail Stops`);
+    updateTrailStops(bracketOrderMap) {
+        return this.tradeManager.updateTrailStops(bracketOrderMap);
     }
 
     getBORisk(bo) {
-        return Math.abs(bo.entry.price - bo.stop.price);
+        return tradePlan.getBORisk(bo);
     }
 
     getBOReward(bo) {
-        return Math.abs(bo.entry.price - bo.target.price);
+        return tradePlan.getBOReward(bo);
     }
 
     getBORRratio(bo) {
-        return Math.floor(this.getBOReward(bo) / this.getBORisk(bo));
+        return tradePlan.getBORRratio(bo);
     }
 
-    getLeverage(minDefault = 1, max = 100) {
+    getLeverage(minDefault = this.params.leverageDefaultMin, max = this.params.leverageDefaultMax) {
         let position = this._DataConnector.getPosition();
         this.log(`Position (from API): ${JSON.stringify(position)}`,);
-        let leverage = (position['leverage']) ? (position['leverage'] * .75) : 1; //  _DataConnector allows 100x leverage. We are capping at 75% of current leverage allowed
-        leverage = Math.max(1, Math.min(minDefault, leverage));
-        leverage = Math.min(max, leverage);
-        return leverage;
+        // _DataConnector allows 100x leverage. We are capping at 75% of current leverage allowed
+        return sizing.getLeverage(position, minDefault, max, this.params);
     }
 
-    getRiskMultiplier(oeScore = 5, minLeverage, maxLeverage) {
-        let maxOEScore = 10;
-        let oeScorePercentage = oeScore / maxOEScore;
+    getRiskMultiplier(oeScore = this.params.riskMultiplierDefaultOeScore, minLeverage, maxLeverage) {
         let leverage = this.getLeverage(minLeverage, maxLeverage);
-        let finalMaxLeverage = leverage * oeScorePercentage;
-        let riskMultiplier = Math.max(this.minRiskMultiplier, Math.floor(finalMaxLeverage));
-        this.log(`Risk Multiplier: ${riskMultiplier}| oeScore: ${oeScore} | oeScorePercent: ${oeScorePercentage} | leverage: ${leverage} | maxLeverage: ${finalMaxLeverage}`);
-        return riskMultiplier;
-
+        let m = sizing.getRiskMultiplier(oeScore, leverage, this.params);
+        this.log(`Risk Multiplier: ${m.riskMultiplier}| oeScore: ${oeScore} | oeScorePercent: ${m.oeScorePercentage}` +
+            ` | leverage: ${leverage} | maxLeverage: ${m.finalMaxLeverage}`);
+        return m.riskMultiplier;
     }
 
     createCompleteBracketOrder(buysell, stop, entry, target, calculatedOddEnhancers) {
-        let myOrder = Object.create(buysell);
-
-        myOrder.stop.price = stop;
-        myOrder.entry.price = entry;
-        myOrder.target.price = target;
-        myOrder.status = this.bracketOrder.BUY.status.pending;
-        // Add Odds Enhancer Info
-        myOrder.oddsEnhancer = calculatedOddEnhancers;
-        //myOrder.oddsEnhancer.freshness = calculatedOddEnhancers.freshness;
-        //myOrder.oddsEnhancer.strength = calculatedOddEnhancers.strength;
-        //myOrder.oddsEnhancer.time = calculatedOddEnhancers.time;
-        //myOrder.oddsEnhancer.profitZone = calculatedOddEnhancers.profitZone;
-
-        return myOrder;
+        return tradePlan.createCompleteBracketOrder(buysell, stop, entry, target, calculatedOddEnhancers,
+            this.bracketOrder.BUY.status.pending);
     }
 
     getRiskInTicks(risk) {
-        return Math.min(risk, this.minTickSize) / this.tickValue;
+        return sizing.getRiskInTicks(risk, this.minTickSize, this.tickValue);
     }
 
     getTradeSize(riskInTicks) {
         // Maximum Account Risk (in dollars) / (Trade Risk (in ticks) x Tick Value) = Trade Size
-        let tradeSize = Math.floor(this.getMaxAccountRiskUSD() / (riskInTicks * this.tickValue));
-        let draftTS = isFinite(tradeSize) ? tradeSize : this.contractMultiple;
-        //this.log(`Tradesize: ${finalTS} | Max Account Risk \$${getMaxAccountRiskUSD()} | Trade Risk in Ticks: ${riskInTicks} | Tick Value: ${tickValue}`);
-        return Math.ceil(draftTS / this.contractMultiple) * this.contractMultiple;
+        return sizing.getTradeSize(riskInTicks, this.getMaxAccountRiskUSD(), this.tickValue, this.contractMultiple);
     }
 
     async handleOrderUpdates(orders) {
@@ -2763,6 +1557,55 @@ class TradingLogic {
             tlUtils.log(fileName, message, variable, '#FFDF00');
         }
     }
+}
+
+// Fields that were plain numbers on TradingLogic before task T17. Each now reads and writes the same key of
+// `this.params`, so `tl.minTickSize = x` and `tl.params.minTickSize = x` are the same change.
+const PARAM_FIELDS = [
+    'minRewardRiskRatio', 'minRiskMultiplier', 'tickValue', 'minTickSize', 'contractMultiple', 'minOddsEnhancerScore',
+    'minLeverage', 'maxLeverage', 'maxAPIBarInterval', 'bracketReleaseGraceMs', 'finishedUidsLimit',
+    'maxEventQueueLength', 'maxEventDurationMs'
+];
+for (const name of PARAM_FIELDS) {
+    Object.defineProperty(TradingLogic.prototype, name, {
+        get() {
+            return this.params[name];
+        },
+        set(value) {
+            this.params[name] = value;
+        },
+        enumerable: true,
+        configurable: true
+    });
+}
+TradingLogic.PARAM_FIELDS = PARAM_FIELDS;
+
+// Order-side state now lives on the TradeManager. TradingLogic exposes it under the old names, reading and writing
+// the TradeManager's fields, so there is one copy of each.
+// The connector is the TradeManager's broker: one object, so replacing tl._DataConnector moves the order side
+// too, as it did when the order code read this._DataConnector on every call.
+Object.defineProperty(TradingLogic.prototype, '_DataConnector', {
+    get() {
+        return this.tradeManager.broker;
+    },
+    set(value) {
+        this.tradeManager.broker = value;
+    },
+    enumerable: true,
+    configurable: true
+});
+
+for (const name of TradeManager.STATE_FIELDS) {
+    Object.defineProperty(TradingLogic.prototype, name, {
+        get() {
+            return this.tradeManager[name];
+        },
+        set(value) {
+            this.tradeManager[name] = value;
+        },
+        enumerable: true,
+        configurable: true
+    });
 }
 
 module.exports = TradingLogic;
