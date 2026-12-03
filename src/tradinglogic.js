@@ -14,7 +14,8 @@ const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
 const exits = require('./engine/exits');
-const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules} = require('./engine/params');
+const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
+    require('./engine/params');
 const market = require('./engine/market');
 const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
@@ -41,8 +42,8 @@ class TradingLogic {
      *        default 60000) while one event handler is still running
      * @param {Object} [options.params] - overrides for the rule parameters (src/engine/params.js)
      * @param {boolean} [options.backtest] - true when this engine replays history. Only a backtest may run with
-     *        `contextRules`, `zoneDetection`, `freshnessRules`, `sizingMode` or `marketSetup` set to 'legacy'; the
-     *        constructor and `init` refuse them otherwise.
+     *        `contextRules`, `zoneDetection`, `freshnessRules`, `scoringRules`, `sizingMode` or `marketSetup` set
+     *        to 'legacy'; the constructor and `init` refuse them otherwise.
      * @param {Object} [options.instrumentSpec] - the instrument facts for sizing (tick size, contract size,
      *        inverse or linear, minimum size, taker fee), see sizing.normalizeSizingSpec. Defaults to the
      *        connector's optional `getInstrumentSpec(instrument)`. With neither, no trade is sized.
@@ -56,6 +57,7 @@ class TradingLogic {
         assertZoneDetection(this.params, this.isBacktest);
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
+        assertScoringRules(this.params, this.isBacktest);
         sizing.validateSizingConfig(this.params, this.runMode);
         // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
         this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
@@ -288,6 +290,7 @@ class TradingLogic {
         assertContextRules(this.params, this.isBacktest);
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
+        assertScoringRules(this.params, this.isBacktest);
         // Likewise the pre-T25 market setup, a preset whose bars cannot be supplied, and the timeframes in use
         market.assertTimeframesSupplied({HTF: this.HTF, ITF: this.ITF, LTF: this.LTF}, this.isBacktest);
         market.assertMarketSetup(this.params, this.isBacktest);
@@ -859,6 +862,7 @@ class TradingLogic {
         let bars = this.getBarsMapped(timeframe, scanStart === undefined ? 0 : scanStart);
         let updated = zones.updateZoneMap(previous, bars, scanStart, this.params, removedKeys);
         this.baseMap.set(timeframe, updated.zones);
+        this.measureNewZones(timeframe, updated.zones, previous);
         for (const removed of updated.invalidated) {
             removedKeys.add(removed.key);
             this.recordInvalidatedZone(timeframe, removed);
@@ -873,6 +877,28 @@ class TradingLogic {
                 removedKeys.delete(key);
             }
         }
+    }
+
+    /**
+     * Measure the zones of the timeframe that have no measure yet (T21): the leg-out range, the ATR at the last base
+     * bar and the base candles are stored on each zone when it is detected, so scoring it later reads no old bars.
+     * Nothing is measured under `scoringRules: 'legacy'`.
+     * @param timeframe
+     * @param {Map<number, Array<Object>>} zoneMap - the zones after this update
+     * @param {Map<number, Array<Object>>|undefined} previous - the zones before it
+     */
+    measureNewZones(timeframe, zoneMap, previous) {
+        oddsEnhancers.measureZones(zoneMap, previous, this.getBarSource(timeframe), this.params);
+    }
+
+    /**
+     * Where the odds enhancers read bars for a timeframe: those at or after a time up to now, and the last few at or
+     * before a time (`oddsEnhancers.measureZone`).
+     * @param timeframe
+     * @returns {{from: function(number): Array<Object>, tail: function(number, number): Array<Object>}}
+     */
+    getBarSource(timeframe) {
+        return StrategyEngine.barSource(this.barMap.get(timeframe), this.clock.now());
     }
 
     /**
@@ -939,7 +965,9 @@ class TradingLogic {
                 this.params.excitingBodyFraction);
         }
 
+        let previousBases = this.baseMap.get(timeframe);
         this.baseMap.set(timeframe, merged);
+        this.measureNewZones(timeframe, merged, previousBases);
         //this.log(`Bases Found: ${merged.length}`);
 
     }
@@ -1250,16 +1278,21 @@ class TradingLogic {
             let opposingZone = this.getOpposingZone(timeframe, zone);
             if (opposingZone) {
                 let currentPrice = this.getCurrentPrice((timeframe));
-                // TODO: Should this be on the opposing zone or the target entry zone
-                let calculatedOddEnhancers = this.getOddEnhancers(opposingZone, timeframe);
+                // Spec scoring (T21) scores the entry zone, the one being entered. The legacy scoring scored the
+                // opposing (target) zone.
+                let scoredZone = this.params.scoringRules === 'legacy' ? opposingZone : zone;
+                // What the spec entry and stop need from the market (T23), read once for the score and the plan
+                let market = this.params.exitRules === 'spec' ? this.getExitMarket(zone, timeframe) : null;
+                let calculatedOddEnhancers = this.getOddEnhancers(scoredZone, timeframe, market);
                 // Buy when the stop is below the target, else sell
                 tradeOrder = tradePlan.buildTradeOrder(entryAndStop, opposingZone, currentPrice,
                     calculatedOddEnhancers, this.getBracketOrderBlank(), this.bracketOrder.BUY.status.pending,
                     (reason) => this.logError(reason));
                 if (tradeOrder && this.params.exitRules === 'spec') {
                     // Entry mode, stop buffer and exit plan (T23, src/engine/exits.js)
-                    let applied = exits.applySpecPlan(tradeOrder.bracketOrder, this.params,
-                        this.getExitMarket(zone, timeframe));
+                    // The entry mode of this setup: the global one, or the score's under `scoreMode: 'seiden'` (T21)
+                    let applied = exits.applySpecPlan(tradeOrder.bracketOrder, oddsEnhancers.entryParams(this.params,
+                        oddsEnhancers.getTotalScore(tradeOrder.bracketOrder.oddsEnhancer)), market);
                     tradeOrder = applied ? tradeOrder : false;
                 }
             }
@@ -1371,16 +1404,25 @@ class TradingLogic {
             let rr = this.getBORRratio(bracketOrder);
             let rrCheck = this.params.exitRules === 'spec' ? exits.rewardRiskCheck(bracketOrder, this.params) :
                 {rr: rr, required: this.minRewardRiskRatio, pass: rr >= this.minRewardRiskRatio};
-            // Determine if the order has acceptable oddEnhancerScore
+            // Determine if the order has acceptable oddEnhancerScore, and how it is to be entered (T21)
             let oeScoreTotal = this.getBracketOrderOddsEnhancerScore(bracketOrder);
+            let decision = oddsEnhancers.decide(oeScoreTotal, this.params);
 
             if (rrCheck.pass) {
 
-                if (oeScoreTotal >= this.minOddsEnhancerScore) {
+                if (decision.accepted && decision.entryMode === 'confirmation' &&
+                    this.params.exitRules !== 'spec') {
+                    // `scoreMode: 'seiden'` asks for a confirmation entry at this score. The confirmation order is
+                    // part of the spec exit rules (T23): under the legacy exit rules there is none, and a limit
+                    // order would be the wrong entry
+                    this.log(`Didnt place order. R:R (${Number(rr).toFixed(2)})| oeScore: ${oeScoreTotal}` +
+                        ` | OE: ${JSON.stringify(bracketOrder.oddsEnhancer)} | Confirmation needs exitRules spec`);
+                } else if (decision.accepted) {
 
                     this.reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, {
                         zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
-                        curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal});
+                        curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal,
+                        entryMode: decision.entryMode});
                     this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
 
                 } else {
@@ -1417,17 +1459,48 @@ class TradingLogic {
         }
     }
 
-    getOddEnhancers(zoneLTF, timeframe) {
+    /**
+     * The four odds-enhancer scores of a trade entering `zone`. Under `scoringRules: 'spec'` (T21) strength and time
+     * come from the measures stored on the zone when it was detected (a zone with none, such as plain bars passed
+     * by a test, is measured now), and the profit zone is the reward of this trade, from the zone's own entry to the
+     * nearest fresh opposing zone on the timeframe, in units of the risk, both measured from the planned entry
+     * (the limit entry, and under `exitRules: 'spec'` the stop with its buffer, T23). Under `'legacy'` the zone given
+     * is scored as before T21 (the caller passes the opposing zone) and the profit zone is the HTF number.
+     * @param zoneLTF - the entry zone (spec) or the zone to score (legacy)
+     * @param timeframe
+     * @param {{tick: number, atr: number}|null} [market] - `getExitMarket(zone, timeframe)`, read by the caller that
+     *        also needs it; read here when omitted under `exitRules: 'spec'`
+     * @returns {{freshness: number, strength: number, time: number, profitZone: number}}
+     */
+    getOddEnhancers(zoneLTF, timeframe, market) {
         // Inputs are read in the same order as before T17: touches, legs out, then the HTF reward and risk
         let fresh = this.assessFreshness(zoneLTF, timeframe);
-        let legs = this.getLegsOut(zoneLTF, timeframe);
-        return oddsEnhancers.getOddEnhancers({
+        if (this.params.scoringRules === 'legacy') {
+            return oddsEnhancers.legacyGetOddEnhancers({
+                touchCount: fresh.count,
+                freshnessScore: fresh.score,
+                legs: this.getLegsOut(zoneLTF, timeframe),
+                zoneLength: zoneLTF.length,
+                htfReward: this.getHTFReward(),
+                htfRisk: this.getHTFRisk()
+            }, this.params);
+        }
+        let price = this.getCurrentPrice(timeframe);
+        let entryAndStop = tradePlan.getEntryAndStop(zoneLTF, price);
+        let zoneMaps = this.zoneMap.get(timeframe);
+        let buy = zones.isDemand(zoneLTF, price);
+        let freshOpposing = zoneMaps ? (buy ? zoneMaps.freshsupply : zoneMaps.freshdemand).values() : [];
+        if (market === undefined && this.params.exitRules === 'spec') {
+            market = this.getExitMarket(zoneLTF, timeframe);
+        }
+        let planned = oddsEnhancers.plannedEntryAndStop(entryAndStop, buy, this.params, market);
+        return oddsEnhancers.scoreEntryZone({
+            measures: oddsEnhancers.measureZone(zoneLTF, this.getBarSource(timeframe), this.params),
             touchCount: fresh.count,
             freshnessScore: fresh.score,
-            legs: legs,
-            zoneLength: zoneLTF.length,
-            htfReward: this.getHTFReward(),
-            htfRisk: this.getHTFRisk()
+            reward: oddsEnhancers.nearestOpposingReward(planned.entry, buy, freshOpposing,
+                (other) => zones.getZoneProperties(other, price).proximal),
+            risk: Math.abs(planned.entry - planned.stop)
         }, this.params);
     }
 
