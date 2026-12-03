@@ -23,6 +23,7 @@ const SimBroker = require('../src/backtest/simbroker');
 const {main, parseArgs, normaliseConfig, runFromConfig, resolveCosts} = require('../scripts/backtest/run');
 const {CSV_HEADER} = require('../src/backtest/barstore');
 const {scenario, warmupSentinel, TIMEFRAMES} = require('./fixtures/backtest-scenario');
+const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const CLEAN = {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
@@ -81,7 +82,7 @@ function config(extra = {}) {
         broker: {fillRule: 'trade_through', slippageTicks: 2},
         startingEquityBTC: 1,
         contextRules: 'legacy',
-    }, extra));
+    }, ZONE_LINE_EXITS, extra));
 }
 
 function trial(extra) {
@@ -175,8 +176,9 @@ describe('a run and its trial', () => {
             scoringRules: 'legacy', sizingMode: 'legacy'});
         await run(cfg, {runId: 'sw'});
         const given = runner.runBacktest.mock.calls[0][0].params;
-        expect(Object.keys(given).sort()).toEqual(['contextRules', 'freshnessRules', 'instrument', 'marketSetup',
-            'scoringRules', 'sizingMode', 'zoneDetection']);
+        expect(Object.keys(given).sort()).toEqual(['contextRules', 'entryMode', 'exitPlan', 'exitRules',
+            'freshnessRules', 'instrument', 'marketSetup', 'scoringRules', 'sizingMode', 'stopBufferAtr',
+            'stopBufferTicks', 'trailMode', 'zoneDetection']);
         const rec = records()[0];
         for (const key of Object.keys(given)) expect(rec.params[key]).toBe(given[key]);
         expect(rec.params).toMatchObject({contextRules: 'legacy', zoneDetection: 'legacy', scoringRules: 'legacy',
@@ -248,7 +250,7 @@ describe('what a run refuses', () => {
     test('the command refuses a config without a family, and takes it from the config file', async () => {
         const cfgPath = path.join(dir, `config-${counter}.json`);
         const raw = {instrument: 'BTC-PERPETUAL', data: {manifest: manifestPath}, from: config().from, to: config().to,
-            timeframes: TIMEFRAMES, contextRules: 'legacy'};
+            timeframes: TIMEFRAMES, contextRules: 'legacy', ...ZONE_LINE_EXITS};
         fs.writeFileSync(cfgPath, JSON.stringify(raw));
         await expect(main(['--config', cfgPath, '--out', out, '--quiet'], {trial: {trialsDir: trialsDir, git: CLEAN,
             writer: 'w'}})).rejects.toMatchObject({code: 'NO_FAMILY'});

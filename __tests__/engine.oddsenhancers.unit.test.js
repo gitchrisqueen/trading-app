@@ -347,6 +347,21 @@ function evaluate(params, itf = 'sideways', options = {}) {
 
 const byZone = (result, zone) => result.intents.find((i) => i.zone === zone);
 
+// The TRADE series plus a boring bar that dips into the demand zone (low 90, zone 88 to 92) and closes at 93.5, back
+// above the proximal line 92: a confirming bar (spec section 10, item 22). It is a visit to the zone (the leg-out ended
+// at bar 12), so the freshness score is 1.5: 1.5 + strength 2 + time 1 + profit zone 3 = 7.5.
+const CONFIRMING = f.TRADE.concat([f.bar(13, 93, 95, 90, 93.5)]);
+
+function evaluateConfirming(params, options = {}) {
+    return new StrategyEngine(params, options).evaluate({
+        timeframes: {HTF: HTF, ITF: ITF, LTF: LTF},
+        bars: {HTF: f.CURVE, ITF: f.TREND.strongUp, LTF: CONFIRMING},
+        prices: {HTF: 93.5, ITF: 93.5, LTF: 93.5},
+        now: f.NOW,
+        orderTypes: ORDER_TYPES
+    });
+}
+
 describe('the entry zone is scored (StrategyEngine)', () => {
     test('a buy from the demand carries the demand zone scores, not the supply it targets', () => {
         // Demand: 4-candle base (time 1), leg-out 15 over ATR 8 (strength 2), no visit (3), reward 28 over risk 4 (3).
@@ -391,7 +406,8 @@ describe('the entry zone is scored (StrategyEngine)', () => {
             params: {minOddsEnhancerScore: 0}
         });
         const demand = byZone(result, 'demand');
-        expect(demand.bracketOrder.target.price).toBe(120);
+        // The plan's target is 3R (plan1); the opposing zone's line is kept as the zone target
+        expect(demand.bracketOrder.zoneTarget).toBe(120);
         expect(demand.bracketOrder.oddsEnhancer.profitZone).toBe(0);
     });
 });
@@ -410,8 +426,38 @@ describe('score modes (StrategyEngine intents carry the decision)', () => {
     });
 
     test('seiden mode: under the limit score and at or above the confirmation score is a confirmation entry', () => {
-        const d = byZone(evaluate({scoreMode: 'seiden', seidenLimitMinScore: 10, seidenConfirmMinScore: 9}), 'demand');
-        expect([d.score, d.accepted, d.entryMode]).toEqual([9, true, 'confirmation']);
+        // The bracket is built with the confirmation entry (T23): a market buy at the confirming close, 93.5
+        const d = byZone(evaluateConfirming({scoreMode: 'seiden', seidenLimitMinScore: 9, seidenConfirmMinScore: 7}),
+            'demand');
+        expect([d.score, d.accepted, d.entryMode]).toEqual([7.5, true, 'confirmation']);
+        expect([d.bracketOrder.entry.orderType, d.bracketOrder.entry.price]).toEqual(['buy_market', 93.5]);
+    });
+
+    test('seiden mode: a setup scoring 9 gets a limit entry even when the global entry mode is confirmation', () => {
+        const d = byZone(evaluate({scoreMode: 'seiden', entryMode: 'confirmation'}), 'demand');
+        expect([d.score, d.entryMode, d.bracketOrder.entry.orderType]).toEqual([9, 'limit', 'buy_limit']);
+    });
+
+    test('seiden mode: no confirming bar yet means no bracket and no intent, whatever the score', () => {
+        const result = evaluate({scoreMode: 'seiden', seidenLimitMinScore: 10, seidenConfirmMinScore: 9});
+        expect(byZone(result, 'demand')).toBeUndefined();
+    });
+
+    test('threshold mode keeps the global entry mode of T23', () => {
+        const d = byZone(evaluateConfirming({entryMode: 'confirmation', minOddsEnhancerScore: 7}), 'demand');
+        expect([d.score, d.entryMode, d.bracketOrder.entry.orderType]).toEqual([7.5, 'limit', 'buy_market']);
+    });
+
+    test('seiden mode: the default thresholds skip the 7.5 of a confirming setup', () => {
+        const d = byZone(evaluateConfirming({scoreMode: 'seiden'}), 'demand');
+        expect([d.score, d.accepted, d.entryMode, d.reason]).toEqual([7.5, false, null, 'Score was too low']);
+    });
+
+    test('seiden mode needs the spec exit rules for a confirmation entry', () => {
+        // exitRules legacy has no confirmation order: the bracket is a limit entry and the intent is refused
+        const params = {scoreMode: 'seiden', seidenLimitMinScore: 9, seidenConfirmMinScore: 7, exitRules: 'legacy'};
+        const d = byZone(evaluateConfirming(params, {backtest: true}), 'demand');
+        expect([d.accepted, d.entryMode, d.reason]).toEqual([false, null, 'Confirmation entry needs exitRules spec']);
     });
 
     test('seiden mode: a score below the confirmation score is skipped', () => {
@@ -493,21 +539,41 @@ describe('TradingLogic', () => {
         expect(tl.getQueuedOrders().size).toBe(1);
     });
 
-    test('seiden mode with a score for a confirmation entry places no limit order (T23 adds the confirmation)', () => {
-        const tl = ready({scoreMode: 'seiden', seidenLimitMinScore: 10, seidenConfirmMinScore: 9});
+    function readyConfirming(params, backtest = false) {
+        const {tl} = makeLogic({bars: {[LTF]: CONFIRMING, [ITF]: f.TRADE}, price: 93.5,
+            logic: {backtest: backtest, params: params}});
+        tl.assessTimeFrame(LTF);
+        tl.assessTimeFrame(ITF);
+        tl.curve = tl.curvePlacements.LOW;
+        tl.trend = tl.trends.UP;
+        return tl;
+    }
+
+    test('seiden mode with a confirmation score queues a market entry at the confirming close (T23)', () => {
+        const tl = readyConfirming({scoreMode: 'seiden', seidenLimitMinScore: 9, seidenConfirmMinScore: 7});
         const seen = [];
         tl.onDecision = (d) => seen.push(d);
         tl.determineTrades();
-        expect(tl.getQueuedOrders().size).toBe(0);
-        expect(seen).toEqual([]);
+        const queued = [...tl.getQueuedOrders().values()];
+        expect(queued).toHaveLength(1);
+        expect([queued[0].entry.orderType, queued[0].entry.price]).toEqual(['buy_market', 93.5]);
+        expect(queued[0].oddsEnhancer).toEqual({freshness: 1.5, strength: 2, time: 1, profitZone: 3});
+        expect(seen[0]).toMatchObject({oddsEnhancerScore: 7.5, entryMode: 'confirmation'});
     });
 
-    // The confirmation entry itself is the exits and entry-modes task (T23): until it merges, seiden mode cannot
-    // place the order for a score of exactly 8
-    test.failing('seiden mode places a confirmation entry for a score under the limit score (needs T23)', () => {
+    test('seiden mode with a confirmation score and no confirming bar yet queues nothing', () => {
         const tl = ready({scoreMode: 'seiden', seidenLimitMinScore: 10, seidenConfirmMinScore: 9});
         tl.determineTrades();
-        expect(tl.getQueuedOrders().size).toBe(1);
+        expect(tl.getQueuedOrders().size).toBe(0);
+    });
+
+    test('seiden mode with a confirmation score under the legacy exit rules places nothing and says why', () => {
+        const params = {scoreMode: 'seiden', seidenLimitMinScore: 9, seidenConfirmMinScore: 7, exitRules: 'legacy'};
+        const tl = readyConfirming(params, true);
+        const log = jest.spyOn(tl, 'log').mockImplementation(() => {});
+        tl.determineTrades();
+        expect(tl.getQueuedOrders().size).toBe(0);
+        expect(log.mock.calls.some((call) => /Confirmation needs exitRules spec/.test(call[0]))).toBe(true);
     });
 
     test('the decision callback reports the entry mode', () => {
@@ -568,5 +634,41 @@ describe('the legacy scoring functions (backtest comparison only)', () => {
         expect(oe.scoreProfitZoneR(9, 3)).toBe(3);
         expect(oe.scoreEntryZone({measures: {strengthAtr: 0, baseCandles: 2}, touchCount: 0, freshnessScore: 3,
             reward: null, risk: 1}).time).toBe(2);
+    });
+});
+
+describe('the profit zone reads the trade plan (T23 entry and stop)', () => {
+    const {supplyDemand} = require('./fixtures/golden/scenarios');
+    const {series} = require('./fixtures/golden/bars');
+    const {ZONE_LINE_EXITS} = require('./fixtures/harness');
+
+    // The golden scenario with the supply at 104: the demand zone has proximal 92 and distal 88, the reward to the
+    // supply is 12. On the zone lines the risk is 4 (3R: score 3); with the stop buffer of 2 ticks (1.0, larger than
+    // 0.1 x ATR here) the stop is 87, the risk 5 and the ratio 2.4 (score 1.5)
+    function profitZone(params) {
+        const {tl} = makeLogic({bars: {[LTF]: series(LTF, supplyDemand(104))}, price: 96, logic: {params: params}});
+        tl.assessTimeFrame(LTF);
+        const order = tl.getTradeOrder(zones.getLatestZone(tl.zoneMap.get(LTF).demand), LTF);
+        return [order.bracketOrder.stop.price, order.bracketOrder.oddsEnhancer.profitZone];
+    }
+
+    test('the buffered stop sets the risk', () => {
+        expect(profitZone({})).toEqual([87, 1.5]);
+    });
+
+    test('with no buffer the risk is the zone height', () => {
+        expect(profitZone(ZONE_LINE_EXITS)).toEqual([88, 3]);
+    });
+
+    test('plannedEntryAndStop: limit entry and buffered stop under the spec exits, zone lines otherwise', () => {
+        const lines = {entry: 92, stop: 88};
+        const market = {tick: 0.5, atr: 20};
+        // buffer = max(2 ticks = 1, 0.1 x 20 = 2) = 2 beyond the distal line, away from the entry
+        expect(oe.plannedEntryAndStop(lines, true, DEFAULT_PARAMS, market)).toEqual({entry: 92, stop: 86});
+        expect(oe.plannedEntryAndStop({entry: 108, stop: 111}, false, DEFAULT_PARAMS, market))
+            .toEqual({entry: 108, stop: 113});
+        expect(oe.plannedEntryAndStop(lines, true, createParams({entryOffsetTicks: 2}), market).entry).toBe(93);
+        expect(oe.plannedEntryAndStop(lines, true, createParams({exitRules: 'legacy'}), market)).toEqual(lines);
+        expect(oe.plannedEntryAndStop(lines, true, DEFAULT_PARAMS, null)).toEqual(lines);
     });
 });

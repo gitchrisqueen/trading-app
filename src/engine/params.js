@@ -157,12 +157,43 @@ const DEFAULT_PARAMS = Object.freeze({
     leverageDefaultMax: 100,
     riskMultiplierDefaultOeScore: 5, // getRiskMultiplier() called without a score
 
+    // --- Entries and exits (T23, src/engine/exits.js; spec sections 10, 11.2 to 11.4) ---
+    // 'spec': the rules below. 'legacy': the behaviour before T23 (stop on the distal line, target at the opposing
+    // zone, stop stepped by trailStepR, entry cancelled at missedEntryCancelFraction), kept for backtest comparison
+    // only. A live start-up refuses it (assertExitRules in src/engine/exits.js).
+    exitRules: 'spec',
+    // 'plan1' (breakeven at 2R, target 3R), 'plan2' (breakeven at 1R, target 2R) or 'zone_target' (the spec's
+    // `opposing_zone`: target at the opposing zone's proximal line, no breakeven). Plan #1 is the provisional default
+    // (decision D2); the choice is untested.
+    exitPlan: 'plan1',
+    // Overrides of the plan's breakeven and take-profit levels in R; null keeps the plan's values
+    breakevenAtR: null,
+    takeProfitAtR: null,
+    // 'off' or 'technical' (image20). Off by default (spec section 11.4)
+    trailMode: 'off',
+    // 'limit' (a resting limit at the proximal line) or 'confirmation' (a market order on the close of the first LTF
+    // bar that closes back across the proximal line). Limit is a research default, untested
+    entryMode: 'limit',
+    // A confirmation (market) entry is not sent when price is more than this many R worse than the confirming
+    // close: the size, stop and target were set from that close (research default, untested)
+    confirmationMaxSlipR: 0.25,
+    // The limit sits this many ticks before the proximal line, toward price (research default 0, untested)
+    entryOffsetTicks: 0,
+    // Stop beyond the distal line by max(stopBufferTicks x tick, stopBufferAtr x ATR) (research default, untested)
+    stopBufferTicks: 2,
+    stopBufferAtr: 0.1,
+    // A stop is only moved to a price at least this many ticks from the current price (research default, untested)
+    minStopDistanceTicks: 2,
+    // An unfilled entry is cancelled once price has moved this share of the reward toward the target (spec item 25,
+    // research default, untested)
+    missedEntryFraction: 1 / 3,
+
     // --- Order management ---
     // A queued limit entry is placed once price is within this share of the reward from the entry
     queuedEntryReadyFraction: 1 / 3,
-    // An open entry is cancelled once price has moved this share of the reward toward the target
+    // Legacy exit rules only: an open entry is cancelled once price has moved this share of the reward either way
     missedEntryCancelFraction: 2 / 3,
-    // Trail stop step, in multiples of the bracket's risk
+    // Legacy exit rules only: trail stop step, in multiples of the bracket's risk
     trailStepR: 1,
     bracketReleaseGraceMs: 15000,
     finishedUidsLimit: 200,

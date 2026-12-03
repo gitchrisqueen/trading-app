@@ -232,17 +232,17 @@ The odds enhancers score the quality of a setup. The score filters trades that t
 | Time | How long did price spend at the zone? | 2 | 1 | 0 | image31 |
 | Profit zone | How far is the opposing fresh zone? | 3 | 1.5 | 0 | image17 |
 
-Maximum score is 3 + 2 + 2 + 3 = 10. Freshness, strength and time are scored on the entry zone (LTF), the zone the trade enters, never the opposing (target) zone. Profit zone is scored per trade. Strength and time are measured once, when the zone is detected, and kept on the zone (section 12 items 37 and 38).
+Maximum score is 3 + 2 + 2 + 3 = 10. Freshness, strength and time are scored on the entry zone (LTF), the zone the trade enters, never the opposing (target) zone. Profit zone is scored per trade. Strength and time are measured once, when the zone is detected, and kept on the zone (section 12 items 41 and 42).
 
-**Strength.** Image24 shows candle pictures and no numbers. The md gives degrees: Best is 60 degrees or higher, Good is 45 to 60, Poor is below 45. An angle depends on chart scale, so code cannot use it. Default (research default, medium confidence): leg-out range of at least 1.5 x ATR(14) scores 2. At least 1.0 x ATR scores 1. Below that scores 0. The leg-out range is the highest high minus the lowest low of the leg-out candles that move away from the zone, and the ATR is read at the zone's last base candle (section 12 items 37 and 38).
+**Strength.** Image24 shows candle pictures and no numbers. The md gives degrees: Best is 60 degrees or higher, Good is 45 to 60, Poor is below 45. An angle depends on chart scale, so code cannot use it. Default (research default, medium confidence): leg-out range of at least 1.5 x ATR(14) scores 2. At least 1.0 x ATR scores 1. Below that scores 0. The leg-out range is the highest high minus the lowest low of the leg-out candles that move away from the zone, and the ATR is read at the zone's last base candle (section 12 items 41 and 42).
 
 **Time.** Count the base candles. 3 or fewer scores 2. 4 to 6 scores 1. More than 6 scores 0 (md). Image31 draws 2 to 3, about 5 and about 9 candles.
 
-**Profit zone.** Risk is 1. Reward is measured in units of risk. 3 or more scores 3. At least 2 scores 1.5. Below 2 scores 0 (image17). Image17 prints "at most 2" for Poor, so exactly 2 sits in both Good and Poor. This spec scores exactly 2 as Good. Reward is measured from entry to the opposing fresh zone's proximal line (spec default, see section 12), the nearest one ahead of the entry in the trade's direction. Risk is the distance from the entry to the trade plan's stop, whatever the stop is. With no opposing fresh zone ahead, the score is 0 (section 12 item 39).
+**Profit zone.** Risk is 1. Reward is measured in units of risk. 3 or more scores 3. At least 2 scores 1.5. Below 2 scores 0 (image17). Image17 prints "at most 2" for Poor, so exactly 2 sits in both Good and Poor. This spec scores exactly 2 as Good. Reward is measured from entry to the opposing fresh zone's proximal line (spec default, see section 12), the nearest one ahead of the entry in the trade's direction. Risk is the distance from the entry to the trade plan's stop, whatever the stop is. With no opposing fresh zone ahead, the score is 0 (section 12 item 43).
 
 The md names five enhancer types: Level Structure, Curve Location, Key Conditions, Asset-Class Specific and All Asset Classes. Only the four above have diagrams. The other three are not defined anywhere in the source. They are not implemented.
 
-**Minimum score.** The md says you choose the minimum. It gives no number. Default is 8 (research default, medium confidence). Option `score_mode = "seiden"`: 9 or more takes a limit entry, 8 takes a confirmation entry, 7 or less is skipped. That option comes from a six-factor sheet, so its thresholds do not map exactly onto the four-factor maximum of 10. Both are untested. The scores 7.5 and 8.5 occur (freshness and the profit zone score 1.5) and the sheet gives whole numbers only: this spec reads a score of 8 or more and under 9 as a confirmation entry and a score under 8 as skipped (section 12 item 40). The engine records the decision (limit, confirmation or skip) on each trade intent. The confirmation order itself belongs to section 10 and its task; until it exists a confirmation decision places no order.
+**Minimum score.** The md says you choose the minimum. It gives no number. Default is 8 (research default, medium confidence). Option `score_mode = "seiden"`: 9 or more takes a limit entry, 8 takes a confirmation entry, 7 or less is skipped. That option comes from a six-factor sheet, so its thresholds do not map exactly onto the four-factor maximum of 10. Both are untested. The scores 7.5 and 8.5 occur (freshness and the profit zone score 1.5) and the sheet gives whole numbers only: this spec reads a score of 8 or more and under 9 as a confirmation entry and a score under 8 as skipped (section 12 item 44). The engine records the decision (limit, confirmation or skip) on each trade intent. The confirmation order itself belongs to section 10 and its task; until it exists a confirmation decision places no order.
 
 Source claim, untested: strength, time and profit zone each raise the odds that price turns. The source gives no data.
 
@@ -390,10 +390,14 @@ Each item below is not precise enough to code. The default is a spec choice. It 
 | 34 | An unknown curve or trend in the decision table | Wait, never an error |
 | 35 | Minimum number of base candles | 1. A single boring candle is a base |
 | 36 | How long a zone, and the bars behind it, are kept | Until it is invalidated (section 5.1). No time-based expiry |
-| 37 | Strength: which part of the leg-out is measured, and what a reversal does | The exciting candles from the first leg-out candle, cut at the first candle that closes against the first one. Highest high minus lowest low. Price returning toward the zone is not moving away. Research default, untested (image24 shows no reversal) |
-| 38 | Strength: which ATR | ATR(`atr_period`) read at the zone's last base candle, over that candle and the ones before it: a value known before the leg-out starts. Measured once when the zone is detected and kept on the zone |
-| 39 | Profit zone with no opposing fresh zone ahead of the entry (none exists, or the only one has been revisited) | Scores 0. The conservative reading: image17 shows a reward in units of risk, not unlimited room. Open question for the spec owner |
-| 40 | Seiden mode with a score between its whole-number steps (7.5, 8.5) | 8 or more and under 9 is a confirmation entry, under 8 is skipped. Open question: the six-factor sheet gives whole numbers only |
+| 37 | How close to the current price a moved stop may be | At least `min_stop_distance_ticks` (2) from price, on the losing side. A move that would put the stop closer, on price or past it waits for a later poll. The source does not say |
+| 38 | Confirmation entry: which close counts, and for how long | The first LTF close back across the proximal line after the leg-out, after price reached the proximal line or closed inside the zone. Only while it is the last closed bar; a close beyond the distal line before it ends the zone. The market order goes out on the next pass or never: not if another trade is open, a later bar has closed, or price is by then within `min_stop_distance_ticks` of the stop, more than `confirmation_max_slip_r` worse than the confirming close, or past the missed-entry line |
+| 39 | Reward-to-risk with a plan target | The room to the opposing zone over the risk with the buffer. Plan #1 and the opposing-zone target need `min_reward_risk`, or the plan's take-profit level if higher. Plan #2 needs its 2R (item 21) |
+| 40 | Technical trail: which violations count, and a violated zone that the zone detection has already removed | Only a zone's first close beyond its distal line after the entry fills; a zone broken before the fill does not count. A removed zone is read from the invalidated-zone record |
+| 41 | Strength: which part of the leg-out is measured, and what a reversal does | The exciting candles from the first leg-out candle, cut at the first candle that closes against the first one. Highest high minus lowest low. Price returning toward the zone is not moving away. Research default, untested (image24 shows no reversal) |
+| 42 | Strength: which ATR | ATR(`atr_period`) read at the zone's last base candle, over that candle and the ones before it: a value known before the leg-out starts. Measured once when the zone is detected and kept on the zone |
+| 43 | Profit zone with no opposing fresh zone ahead of the entry (none exists, or the only one has been revisited) | Scores 0. The conservative reading: image17 shows a reward in units of risk, not unlimited room. Open question for the spec owner |
+| 44 | Seiden mode with a score between its whole-number steps (7.5, 8.5) | 8 or more and under 9 is a confirmation entry, under 8 is skipped. Open question: the six-factor sheet gives whole numbers only |
 
 ---
 
@@ -436,12 +440,16 @@ Confidence is taken from the alignment plan, section 5, where the plan lists the
 | `stop_buffer_ticks` | 2 | integer, 0 or more | low | research default |
 | `stop_buffer_atr` | 0.1 | number, 0 or more | low | research default |
 | `tick_size` | 0.5 (USD) | instrument value | stated by plan | decision D1 |
-| `exit_plan` | plan1 | plan1, plan2, opposing_zone | decision D2 | md |
+| `exit_plan` | plan1 | plan1, plan2, opposing_zone | decision D2 | md. The engine names `opposing_zone` `zone_target` (parameter `exitPlan`) |
 | `breakeven_at_r` | 2.0 (Plan #1), 1.0 (Plan #2) | number | stated | md |
 | `take_profit_at_r` | 3.0 (Plan #1), 2.0 (Plan #2) | number | stated | md |
 | `min_reward_risk` | 3.0 | number, 1 or more | stated | md |
 | `trail_mode` | off | off, technical | low | image20 |
-| `missed_entry_fraction` | 0.333 (1/3 of the way to target) | 0 to 1 | low | research default (current code uses 2/3) |
+| `missed_entry_fraction` | 0.333 (1/3 of the way to target) | above 0, up to 1 | low | research default (the code before T23 used 2/3) |
+| `min_stop_distance_ticks` | 2 | number, 0 or more | low | research default (item 37) |
+| `confirmation_max_slip_r` | 0.25 | number, 0 or more | low | research default (item 38) |
+| `entry_offset_ticks` | 0 | number, 0 or more | low | research default (item 20) |
+| `exit_rules` | spec | spec, legacy | decision | `legacy` is the engine's entry and exit behaviour before T23. It is for backtest comparison only, and a live start-up refuses it |
 | `risk_pct` | 0.01 | 0 to 0.02 | low | md caps it at 2%. The default is a research default |
 | `max_leverage` | 3 | number above 0 | low | implementation guard, not in the source: notional over equity never above this; a larger size is cut to it (engine parameter `maxLeverage`) |
 | `include_costs_in_risk` | on | on, off | low | implementation choice, not in the source: the loss at the stop includes the taker fee on the stop fill and the stop slippage (engine parameter `includeCostsInRisk`) |

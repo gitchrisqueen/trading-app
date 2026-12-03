@@ -9,12 +9,14 @@
 // - `spec` (default): the four scores of the ENTRY zone. Strength (leg-out range over ATR) and time (base candles) are
 //   measured once, when the zone is detected, and stored on the zone as `zone.measures` (`measureZone`), so scoring
 //   later reads no old bars. The profit zone is scored per trade: reward to the nearest opposing fresh zone, in
-//   units of the trade's own risk (`scoreProfitZoneR`). The minimum score is `decide`.
+//   units of the trade's own risk, from the planned entry to the planned stop (`scoreProfitZoneR`). The minimum
+//   score is `decide`.
 // - `legacy`: exactly the scoring before T21, in the functions named `legacy*` below: the opposing zone was scored, the
 //   strength was an angle (price divided by milliseconds, so always about 0), the profit zone was the one HTF number,
 //   and the minimum was a fixed 7. Backtest comparison only: the engine refuses it outside a backtest.
 
 const candles = require('./candles');
+const exits = require('./exits');
 const {DEFAULT_PARAMS} = require('./params');
 
 // Floating-point slack for a ratio that is exactly on a threshold (0.3 / 0.1 is 2.9999999999999996 in floating point)
@@ -211,6 +213,29 @@ function nearestOpposingReward(entry, buy, freshOpposing, proximalOf) {
 }
 
 /**
+ * The entry and stop the trade plan will use, for the profit zone: under `exitRules: 'spec'` (T23) the limit entry
+ * (the proximal line plus `entryOffsetTicks`) and the stop beyond the distal line by the buffer; under the legacy
+ * exit rules the zone lines themselves. The limit entry stands in for a confirmation entry too: a confirmation entry
+ * has no price until its confirming bar closes, and `scoreMode: 'seiden'` needs the score to choose the entry mode.
+ * @param {{entry: number, stop: number}} entryAndStop - the zone lines (`tradePlan.getEntryAndStop`)
+ * @param {boolean} buy - true for a buy (entry zone is demand)
+ * @param {Object} p - parameters
+ * @param {{tick: number, atr: number}|null} market - the tick size and ATR of the zone's timeframe (src/engine/
+ *        exits.js `applySpecPlan` reads the same), or null for the zone lines
+ * @returns {{entry: number, stop: number}}
+ */
+function plannedEntryAndStop(entryAndStop, buy, p, market) {
+    if (p.exitRules !== 'spec' || !market) {
+        return {entry: entryAndStop.entry, stop: entryAndStop.stop};
+    }
+    const direction = buy ? 'buy' : 'sell';
+    return {
+        entry: exits.limitEntry(direction, entryAndStop.entry, p, market.tick),
+        stop: exits.bufferedStop(direction, entryAndStop.stop, p, market.tick, market.atr)
+    };
+}
+
+/**
  * The four scores of a trade entering a zone, under the spec scoring.
  * @param {{measures: Object, touchCount: number, freshnessScore: (number|null|undefined), reward: (number|null),
  *          risk: number}} input - `measures` from `measureZone` of the ENTRY zone; `freshnessScore` is the score from
@@ -272,6 +297,22 @@ function decide(score, p = DEFAULT_PARAMS) {
         {accepted: false, entryMode: null, reason: 'Score was too low'};
 }
 
+/**
+ * The parameters the exits module (src/engine/exits.js `applySpecPlan`) reads for ONE setup. The entry mode is the
+ * global `entryMode` (limit or confirmation, T23) except in `scoreMode: 'seiden'` under the spec scoring, where the
+ * score picks it: a limit entry at the limit score or more, a confirmation entry under it. A skipped setup gets the
+ * limit entry (it is not traded).
+ * @param {Object} p - parameters
+ * @param {number} score - the setup's total score
+ * @returns {Object} `p` itself, or a copy with `entryMode` set from the score
+ */
+function entryParams(p, score) {
+    if (p.scoringRules === 'legacy' || p.scoreMode !== 'seiden') {
+        return p;
+    }
+    return Object.assign({}, p, {entryMode: decide(score, p).entryMode || 'limit'});
+}
+
 // ---- Legacy scoring (before T21). Backtest comparison only. ----
 
 /**
@@ -328,6 +369,7 @@ function legacyGetOddEnhancers(input, p = DEFAULT_PARAMS) {
 
 module.exports = {
     getLegsOut, scoreFreshness, scoreTime, computeMeasures, measureZone, measureZones, scoreStrengthAtr,
-    scoreProfitZoneR, nearestOpposingReward, scoreEntryZone, getTotalScore, decide,
+    scoreProfitZoneR, nearestOpposingReward, plannedEntryAndStop, scoreEntryZone, getTotalScore, decide,
+    entryParams,
     legacyScoreStrength, legacyScoreProfitZone, legacyGetOddEnhancers
 };

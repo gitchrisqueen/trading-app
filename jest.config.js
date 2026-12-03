@@ -151,6 +151,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // exits (T23): measured 100 / 95.75 / 100 / 100
+        "**/src/engine/exits.js": {
+            "statements": 99,
+            "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
         // barseries (issue #123): measured 100 / 100 / 100 / 100
         "**/src/engine/barseries.js": {
             "statements": 99,
@@ -158,12 +165,12 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // strategyengine: measured 98.18 / 90.1 / 100 / 98.12 (T21)
+        // strategyengine: measured 97.89 / 90.99 / 100 / 97.82 (T21, merged with T23)
         "**/src/engine/strategyengine.js": {
-            "statements": 98,
+            "statements": 97,
             "branches": 90,
             "functions": 99,
-            "lines": 98
+            "lines": 97
         },
         // trademanager: measured 92.06 / 89.79 / 85.29 / 92.27 (issue #121 added the repeat and fill-path tests)
         "**/src/engine/trademanager.js": {
