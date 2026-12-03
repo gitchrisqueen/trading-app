@@ -197,4 +197,5 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   manifest and profile summary are posted on the pull request that added this file.
 - **Engine defects show up in results.** The smoke run hit a defect where a finished bracket is re-placed and its
   fill is never protected (issue #121, fixed: a finished uid is no longer queued again), and the zone-type defect
-  pinned for T19. A backtest of today's engine measures the defects still open.
+  that T19 fixed (issue #64: the type followed the price, so a broken zone flipped). A backtest of today's engine
+  measures the defects still open: see the pinned-defect list in [testing.md](testing.md).

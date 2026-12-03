@@ -3,8 +3,9 @@
  */
 
 // One parameters object for the strategy and the order side. Every number or switch the rules used to hard-code
-// is named here. Each default is the value the code used before the engine was split into modules (task T17),
-// not the value the spec asks for: later tasks change defaults, this file only names them.
+// is named here. T17 named each with the value the code used before the engine was split into modules; the rule
+// tasks since (T18, T19, T22, ...) changed or added the defaults they own, each labelled where it comes from (a
+// diagram, the md, or a research default, untested). docs/architecture.md lists them.
 //
 // TradingLogic keeps one mutable copy (`tl.params`). Its old public fields (`tl.minRewardRiskRatio`,
 // `tl.tickValue`, ...) read and write that copy, so there is one source of truth.

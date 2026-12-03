@@ -258,5 +258,21 @@ there is no `-m` flag; find the sha with `git log --oneline -- src/engine/matrix
 configs and hashes made before T22 will not match new ones, because the normalised config gained a
 `contextRules` key. Nothing is deployed, so a revert needs no migration.
 
+**Rolling back T19.** `zoneDetection: 'legacy'` is for backtest comparison only: the constructors and `init`
+refuse it unless the engine was built with `{backtest: true}`, so it does not roll back a live engine. To undo the
+change, `git revert <sha>` the T19 squash commit on `master` (the repo squash-merges, so there is no `-m` flag;
+find the sha with `git log --oneline -- src/engine/zones.js`). The revert also removes the wrong-side bracket guard
+in `tradeplan.js`, which applies under both detections. Run configs and hashes made before T19 will not match new
+ones, because the normalised config gained a `zoneDetection` key. Nothing is deployed, so a revert needs no
+migration.
+
+**What to watch under the spec detection (T19).** Two log lines show what the zone rules did: `Zone invalidated on
+timeframe <tf>: ...` (debug log; a zone removed by a close beyond its distal line or past `invalidateDepth`) and
+`[TradingLogic.js] ERROR buy bracket refused: ...` or `sell bracket refused: ...` (always printed; the wrong-side
+guard refused a bracket). `tl.getInvalidatedZones(timeframe)` lists the last 50 removals per timeframe. Zero orders
+for a long stretch is not by itself a fault: when the HTF holds no fresh supply above price or no fresh demand
+below it, the curve is Unknown and the decision table says Wait (the two-week replay on the T19 pull request,
+2025-09-01 to 2025-09-15, placed no order for this reason).
+
 `new TradingLogic(connector, debug, {params: {...}})` overrides a default for one engine. Nothing in `src/app.js`
 passes it, so the live engine runs on the defaults above.
