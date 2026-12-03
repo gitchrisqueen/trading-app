@@ -240,6 +240,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Trial ledger (issue #82). Measured 94.73 / 85.36 / 98.59 / 98.19.
+        "**/src/backtest/trials.js": {
+            "statements": 94,
+            "branches": 85,
+            "functions": 98,
+            "lines": 98
+        },
         // Measured 100 / 97.77 / 100 / 100.
         "**/src/backtest/instruments.js": {
             "statements": 99,
