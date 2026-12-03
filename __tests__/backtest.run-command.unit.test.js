@@ -63,7 +63,7 @@ describe('config', () => {
             instrument: 'BTC-PERPETUAL', venue: 'deribit', data: {manifest: 'm.json'},
             from: '2024-01-01T00:00:00.000Z', to: '2024-02-01T00:00:00.000Z',
             timeframes: {HTF: '1D', ITF: 60, LTF: 15}, broker: {}, startingEquityBTC: 1,
-            contextRules: 'spec', zoneDetection: 'spec', sizingMode: 'spec',
+            contextRules: 'spec', zoneDetection: 'spec', sizingMode: 'spec', marketSetup: 'spec',
             // T23 entry and exit defaults
             exitRules: 'spec', exitPlan: 'plan1', trailMode: 'off', entryMode: 'limit', stopBufferTicks: 2,
             stopBufferAtr: 0.1,
@@ -79,6 +79,14 @@ describe('config', () => {
         expect(() => normaliseConfig(Object.assign({exitRules: 'old'}, base))).toThrow(/Config exitRules/);
         expect(() => normaliseConfig(Object.assign({exitPlan: 'plan3'}, base))).toThrow(/Config exitPlan/);
         expect(() => normaliseConfig(Object.assign({stopBufferTicks: -1}, base))).toThrow(/stopBufferTicks/);
+    });
+
+    test('marketSetup accepts spec and legacy; legacy Daily is 1D / 180 / 60; weekly is refused with a reason', () => {
+        const base = {data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01'};
+        expect(normaliseConfig(Object.assign({marketSetup: 'legacy'}, base)).timeframes)
+            .toEqual({HTF: '1D', ITF: 180, LTF: 60});
+        expect(() => normaliseConfig(Object.assign({marketSetup: 'old'}, base))).toThrow(/marketSetup/);
+        expect(() => normaliseConfig(Object.assign({timeframes: 'weekly'}, base))).toThrow(/not supplied yet/);
     });
 
     test('sizingMode accepts spec and legacy and refuses anything else', () => {

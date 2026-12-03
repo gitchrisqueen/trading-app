@@ -21,6 +21,7 @@ const HistoricalDataConnector = require('../../src/backtest/historicalconnector'
 const {runBacktest, resolveTimeframes, warmupStart, hashJson} = require('../../src/backtest/runner');
 const {CONTEXT_RULES, ZONE_DETECTIONS, DEFAULT_PARAMS} = require('../../src/engine/params');
 const exits = require('../../src/engine/exits');
+const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
 
 const MINUTE_MS = 60000;
@@ -66,7 +67,7 @@ function parseTime(value, label) {
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'sizingMode'].concat(EXIT_KEYS);
+        'contextRules', 'zoneDetection', 'sizingMode', 'marketSetup'].concat(EXIT_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -94,6 +95,10 @@ function normaliseConfig(raw) {
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
     }
+    const marketSetup = raw.marketSetup === undefined ? 'spec' : raw.marketSetup;
+    if (!MARKET_SETUPS.includes(marketSetup)) {
+        throw new Error(`Config marketSetup must be one of ${MARKET_SETUPS.join(', ')}`);
+    }
     const exitParams = {};
     for (const key of EXIT_KEYS) {
         exitParams[key] = raw[key] === undefined ? DEFAULT_PARAMS[key] : raw[key];
@@ -109,12 +114,13 @@ function normaliseConfig(raw) {
         data: {manifest: raw.data.manifest},
         from: new Date(from).toISOString(),
         to: new Date(to).toISOString(),
-        timeframes: resolveTimeframes(raw.timeframes || 'daily'),
+        timeframes: resolveTimeframes(raw.timeframes || 'daily', marketSetup),
         broker: broker,
         startingEquityBTC: equity,
         contextRules: contextRules,
         zoneDetection: zoneDetection,
         sizingMode: sizingMode,
+        marketSetup: marketSetup,
     }, exitParams);
 }
 
@@ -238,7 +244,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir}) {
         connector: connector,
         timeframes: config.timeframes,
         params: Object.assign({contextRules: config.contextRules, zoneDetection: config.zoneDetection,
-            sizingMode: config.sizingMode}, ...EXIT_KEYS.map((key) => ({[key]: config[key]}))),
+            sizingMode: config.sizingMode, marketSetup: config.marketSetup,
+            instrument: config.instrument}, ...EXIT_KEYS.map((key) => ({[key]: config[key]}))),
         replayTo: replayTo,
         onBar: ({index}) => {
             state.replayed = index;

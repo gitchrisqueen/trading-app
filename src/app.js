@@ -29,16 +29,26 @@ function startDeribitLogic(app) {
             debug: debug
         });
         let deribitApi = new Deribit(dbvws, debug);
+        // A start-up refusal (unknown income level, a preset whose bars cannot be supplied, an instrument the exchange
+        // does not list) prints its message and ends the process with exit code 1, instead of an unhandled rejection
+        const refuseStart = (error) => {
+            utils.log(`Cannot start trading: ${error && error.message ? error.message : error}`);
+            process.exit(1);
+        };
         let tradingLogic = new TradingLogic(deribitApi, debug);
         let incomeLevel = (process.env.INCOMELEVEL) ? process.env.INCOMELEVEL : tradingLogic.getIncomeLevels().daily;
-        tradingLogic.setIncomeLevel(incomeLevel);
+        try {
+            tradingLogic.setIncomeLevel(incomeLevel);
+        } catch (error) {
+            refuseStart(error);
+        }
 
         // Start TradingLogic
         (async () => {
             utils.log(`Starting ${tradingLogic.getIncomeLevel()} Trading`);
             //await tradingLogic.init();
             return tradingLogic.init();
-        })();
+        })().catch(refuseStart);
 
 
 // TODO: Return Queued orders as json for tradingview chart to draw
