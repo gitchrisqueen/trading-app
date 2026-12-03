@@ -13,6 +13,7 @@ Backtest only: nothing here talks to an exchange or places a real order. Since T
 are `spec`; `contextRules: "legacy"` reproduces the earlier curve, trend and decision-table rules for a
 comparison (see the `contextRules` row below). Since T25, `marketSetup: "legacy"` does the same for the instrument
 and timeframes (see the `marketSetup` row below).
+Choosing parameters on one window and testing them on the next, unseen one is [backtest-walkforward.md](backtest-walkforward.md).
 
 ## Run one
 
@@ -50,6 +51,8 @@ and timeframes (see the `marketSetup` row below).
    | `broker` | SimBroker defaults | `fillRule`, `penetrateTicks`, `slippageTicks`, `sameBarMode`, `restingGapFill`, `makerFee`, `takerFee`, `fundingRate8h` |
    | `startingEquityBTC` | 1 | Starting deposit |
    | `freshnessRules` | `spec` | `spec` (freshness as visits to the zone, spec section 5) or `legacy` (the count before T20, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
+   | `scoreMode` | `threshold` | `threshold` (a score of `minOddsEnhancerScore` or more takes a limit entry) or `seiden` (9 or more a limit entry, 8 up to 9 a confirmation entry through the T23 entry rules, under 8 skipped). Recorded in the run's config and its hash |
+   | `scoringRules` | `spec` | `spec` (the odds enhancers score the entry zone, strength is the leg-out range in ATRs, the profit zone is the reward of the trade, the minimum score is 8) or `legacy` (the scoring before T21, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `sizingMode` | `spec` | `spec` (size from the stop distance, `riskPct` of the realised balance) or `legacy` (the sizing before T18, for an A/B comparison; only a backtest may run it). Recorded in the run's config and its hash |
    | `family` | required | Names the strategy variant for the trial ledger (`docs/eval-trials.md`). A label, not an engine setting: it is not in the normalised config or its hash |
    | `purpose` | empty | Free text for the trial ledger: why this run was made |
@@ -74,7 +77,9 @@ and timeframes (see the `marketSetup` row below).
    Every run is a trial in the trial ledger (`docs/eval-trials.md`): the command refuses to start without a `family`
    in the config, on a ledger that does not verify, or on a dirty working tree (`--allow-dirty` overrides that and is
    recorded), and it writes the trial's `started` record before any data is read. `--writer <name>` names the ledger
-   file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps.
+   file (default: the branch name); `--no-report` skips the metrics summary the ledger keeps. A record never holds a
+   local absolute path: the config's data paths are stored relative, and the command refuses a label that holds one
+   (`docs/eval-trials.md`, "Local paths").
 
 ## Output (`runs/<run id>/`, git-ignored)
 
@@ -118,7 +123,8 @@ knows which strategy it is. `strategy` in the config picks the object:
 
 The engine is built with `new TradingLogic(connector, false, {clock: connector.clock, backtest: true,
 params: ...})` (`backtest: true` is what lets `contextRules: 'legacy'`, `zoneDetection: 'legacy'`,
-`sizingMode: 'legacy'`, `marketSetup: 'legacy'` and `exitRules: 'legacy'` run; a live engine refuses all five). The runner fills in the
+`sizingMode: 'legacy'`, `marketSetup: 'legacy'`, `exitRules: 'legacy'`, `freshnessRules: 'legacy'` and
+`scoringRules: 'legacy'` run; a live engine refuses all seven). The runner fills in the
 engine's `instrument` (the connector's) and `timeframePreset` (the run's timeframes) parameters, so a backtest and
 a live run read the same ones. Going back to the pre-T18 sizing in a live run means reverting the T18 PR. To
 compare the two sizings,

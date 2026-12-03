@@ -91,8 +91,9 @@ describe('config', () => {
     });
 
     test('zone-only keys and a tsmom block are refused on carry; a carry block is refused on zones and tsmom', () => {
-        for (const key of ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode',
-            'marketSetup', 'exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr']) {
+        for (const key of ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules',
+            'scoreMode', 'sizingMode', 'marketSetup', 'exitRules', 'exitPlan', 'trailMode', 'entryMode',
+            'stopBufferTicks', 'stopBufferAtr']) {
             expect(() => normaliseConfig(carryConfig({[key]: 'daily'}))).toThrow(/zones strategy only/);
         }
         expect(() => normaliseConfig(carryConfig({tsmom: {}}))).toThrow(/tsmom strategy only/);
@@ -104,7 +105,7 @@ describe('config', () => {
 });
 
 describe('default-off: zones and tsmom hash exactly as on master', () => {
-    test('a zones config keeps its param_hash (recorded on master db4bb88 before this change)', () => {
+    test('a zones config keeps its param_hash (recorded on master 3180696, without this change)', () => {
         const s = scenario();
         const manifest = writeStore('zones', [warmupSentinel(s.replayFrom)].concat(s.bars));
         const cfg = normaliseConfig({instrument: 'BTC-PERPETUAL', data: {manifest},
@@ -112,7 +113,7 @@ describe('default-off: zones and tsmom hash exactly as on master', () => {
             broker: {fillRule: 'trade_through', slippageTicks: 2}, startingEquityBTC: 1, contextRules: 'legacy',
             exitRules: 'legacy'});
         const input = trialInput(cfg, hashJson(cfg), 'z', {family: 'x', purpose: 'y'});
-        expect(input.paramHash).toBe('616aafe9dab6b3f0c54fbc809d51c6565afaf77cdd5b426b303a3d2f7a7f6dcc');
+        expect(input.paramHash).toBe('7248bcc873e639f5f90ef9f65a169db95d957aaae39c3f2024b2352708b4786e');
     });
 
     test('the tsmom reference config still hashes to the value docs/benchmark-tsmom.md records', () => {

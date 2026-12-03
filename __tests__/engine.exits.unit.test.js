@@ -909,7 +909,9 @@ describe('synthetic backtest replay (the runner scenario)', () => {
     test.each([
         ['legacy', {exitRules: 'legacy'}],
         ['plan1', Object.assign({exitPlan: 'plan1'}, NO_BUFFER)],
-        ['plan2', {exitPlan: 'plan2'}],
+        // Plan #2 needs 2R, so the buffer is no obstacle, but the entry-zone score is 7.5 here (strength 1, the
+        // profit zone's reward of 6 over a risk of 2.5 is 1.5): the minimum score of 7 lets it trade (T21)
+        ['plan2', {exitPlan: 'plan2', minOddsEnhancerScore: 7}],
         ['zone_target with the technical trail', Object.assign({exitPlan: 'zone_target', trailMode: 'technical'},
             NO_BUFFER)]
     ])('%s: every entry fill gets its stop, and no position is left unprotected', async (name, params) => {

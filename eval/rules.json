@@ -585,8 +585,7 @@
     "section": "9, 13",
     "statement": "With the default minimum score of 8, a setup scoring 7.5 is skipped.",
     "source": "research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "score.min_score_param.raise",
@@ -614,24 +613,21 @@
     "section": "9, 13",
     "statement": "In seiden mode a score of 9 or more is a limit entry.",
     "source": "research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "score.seiden.confirmation_at_8",
     "section": "9, 13",
     "statement": "In seiden mode a score of 8 is a confirmation entry.",
     "source": "research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "score.seiden.skip_at_7",
     "section": "9, 13",
     "statement": "In seiden mode a score of 7 or less is skipped.",
     "source": "research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.time.best",
@@ -659,16 +655,14 @@
     "section": "9",
     "statement": "A leg-out range of at least 1.5 x ATR(14) scores 2 for strength.",
     "source": "image24, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.strength.good",
     "section": "9",
     "statement": "A leg-out range of at least 1.0 x ATR(14) and under 1.5 x ATR scores 1.",
     "source": "image24, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.strength.poor",
@@ -682,24 +676,21 @@
     "section": "9",
     "statement": "A reward of 3R or more to the opposing fresh zone scores 3 for profit zone.",
     "source": "image17",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.just_below_best",
     "section": "9",
     "statement": "A reward just under 3R (2.975R) scores 1.5.",
     "source": "image17",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.good_at_exactly_2r",
     "section": "9, 12 item 16",
     "statement": "A reward of exactly 2R scores 1.5 (Good), not 0.",
     "source": "image17, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.just_below_good",
@@ -713,6 +704,13 @@
     "section": "9",
     "statement": "A reward under 2R scores 0 for profit zone.",
     "source": "image17",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.profit.no_fresh_opposing",
+    "section": "9, 12 item 15",
+    "statement": "A trade with no opposing fresh zone in its direction scores 0 for profit zone.",
+    "source": "research default",
     "implemented": true
   },
   {
@@ -1021,16 +1019,14 @@
     "section": "9",
     "statement": "Supply side: a leg-out range of at least 1.5 x ATR(14) scores 2 for strength.",
     "source": "image24, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.strength.good.supply",
     "section": "9",
     "statement": "Supply side: a leg-out range of at least 1.0 x ATR(14) and under 1.5 x ATR scores 1.",
     "source": "image24, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.strength.poor.supply",
@@ -1044,24 +1040,21 @@
     "section": "9",
     "statement": "Supply side: a reward of 3R or more to the opposing fresh zone scores 3 for profit zone.",
     "source": "image17",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.just_below_best.supply",
     "section": "9",
     "statement": "Supply side: a reward just under 3R (2.975R) scores 1.5.",
     "source": "image17",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.good_at_exactly_2r.supply",
     "section": "9, 12 item 16",
     "statement": "Supply side: a reward of exactly 2R scores 1.5 (Good), not 0.",
     "source": "image17, research default",
-    "implemented": false,
-    "task": "T21"
+    "implemented": true
   },
   {
     "id": "enhancer.profit.just_below_good.supply",
@@ -1075,6 +1068,13 @@
     "section": "9",
     "statement": "Supply side: a reward under 2R scores 0 for profit zone.",
     "source": "image17",
+    "implemented": true
+  },
+  {
+    "id": "enhancer.profit.no_fresh_opposing.supply",
+    "section": "9, 12 item 15",
+    "statement": "Supply side: a trade with no opposing fresh zone in its direction scores 0 for profit zone.",
+    "source": "research default",
     "implemented": true
   },
   {

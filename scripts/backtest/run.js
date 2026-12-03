@@ -19,8 +19,8 @@ const {execFileSync} = require('child_process');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
-const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, createParams, DEFAULT_PARAMS} =
-    require('../../src/engine/params');
+const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, SCORING_RULES, SCORE_MODES, createParams,
+    DEFAULT_PARAMS} = require('../../src/engine/params');
 const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
@@ -30,6 +30,7 @@ const {loadFundingSeries, loadFundingRows} = require('../../src/backtest/funding
 const {writeJsonArray} = require('../../src/backtest/jsonarray');
 const trials = require('../../src/backtest/trials');
 
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MINUTE_MS = 60000;
 // `zones` is the trading engine (TradingLogic); `tsmom` the time-series momentum benchmark (docs/benchmark-tsmom.md)
 // `carry` the funding-carry benchmark (docs/benchmark-carry.md)
@@ -38,8 +39,8 @@ const STRATEGIES = ['zones', 'tsmom', 'carry'];
 const BENCHMARKS = {tsmom: tsmom, carry: carry};
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
-const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode',
-    'marketSetup'].concat(EXIT_KEYS);
+const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
+    'sizingMode', 'marketSetup'].concat(EXIT_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -89,8 +90,8 @@ function normaliseConfig(raw) {
     // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
     // settings, so they are accepted here and left out of the normalised config and its hash.
     const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'freshnessRules', 'sizingMode', 'marketSetup', 'family', 'purpose', 'strategy',
-        'tsmom', 'fundingHistory',
+        'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
+        'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory',
         'carry'].concat(EXIT_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
@@ -146,6 +147,14 @@ function normaliseConfig(raw) {
     if (!FRESHNESS_RULES.includes(freshnessRules)) {
         throw new Error(`Config freshnessRules must be one of ${FRESHNESS_RULES.join(', ')}`);
     }
+    const scoringRules = raw.scoringRules === undefined ? 'spec' : raw.scoringRules;
+    if (!SCORING_RULES.includes(scoringRules)) {
+        throw new Error(`Config scoringRules must be one of ${SCORING_RULES.join(', ')}`);
+    }
+    const scoreMode = raw.scoreMode === undefined ? 'threshold' : raw.scoreMode;
+    if (!SCORE_MODES.includes(scoreMode)) {
+        throw new Error(`Config scoreMode must be one of ${SCORE_MODES.join(', ')}`);
+    }
     const sizingMode = raw.sizingMode === undefined ? 'spec' : raw.sizingMode;
     if (!SIZING_MODES.includes(sizingMode)) {
         throw new Error(`Config sizingMode must be one of ${SIZING_MODES.join(', ')}`);
@@ -170,6 +179,8 @@ function normaliseConfig(raw) {
         contextRules: contextRules,
         zoneDetection: zoneDetection,
         freshnessRules: freshnessRules,
+        scoringRules: scoringRules,
+        scoreMode: scoreMode,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
     }, exitParams, funding);
@@ -250,8 +261,8 @@ function createRunDir(out, id) {
  */
 function engineParams(config) {
     return {contextRules: config.contextRules, zoneDetection: config.zoneDetection,
-        freshnessRules: config.freshnessRules, sizingMode: config.sizingMode,
-        marketSetup: config.marketSetup, instrument: config.instrument,
+        freshnessRules: config.freshnessRules, scoringRules: config.scoringRules, scoreMode: config.scoreMode,
+        sizingMode: config.sizingMode, marketSetup: config.marketSetup, instrument: config.instrument,
         ...Object.fromEntries(EXIT_KEYS.map((key) => [key, config[key]]))};
 }
 
@@ -282,6 +293,49 @@ function timeframePreset(timeframes) {
     return 'custom';
 }
 
+const posixRelative = (from, to) => path.relative(from, to).split(path.sep).join('/');
+const isInside = (root, file) => {
+    const rel = path.relative(root, file);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+/** The deepest folder that holds every file in `files` (all absolute); null when there are none. */
+function commonFolder(files) {
+    if (files.length === 0) return null;
+    const parts = files.map(f => path.dirname(f).split(path.sep));
+    let n = parts[0].length;
+    for (const p of parts) {
+        let i = 0;
+        while (i < n && i < p.length && p[i] === parts[0][i]) i++;
+        n = i;
+    }
+    return parts[0].slice(0, n).join(path.sep) || path.sep;
+}
+
+/**
+ * The config as the trial record stores it: the two path settings (`data.manifest`, `fundingHistory`) made relative,
+ * so a record never carries the folder layout of the machine that wrote it. A relative path is kept as it is. An
+ * absolute path inside the repo becomes relative to the repo. Any other absolute path becomes relative to the data
+ * root: `dataRoot` when given, else the deepest folder that holds every such file (so a manifest and its funding
+ * file keep their places next to each other). A path that is outside the data root stays absolute, and the ledger
+ * then refuses the record. The hash is of the config as it was run, so for a run given absolute paths it is not the
+ * hash of this copy; the manifest and funding hashes in the record are what identify the data.
+ */
+function portableConfig(config, dataRoot) {
+    const files = [config.data.manifest, config.fundingHistory].filter(p => typeof p === 'string');
+    const outside = files.filter(p => path.isAbsolute(p) && !isInside(REPO_ROOT, p));
+    const root = dataRoot ? path.resolve(dataRoot) : commonFolder(outside);
+    const portable = (p) => {
+        if (typeof p !== 'string' || !path.isAbsolute(p)) return p;
+        if (isInside(REPO_ROOT, p)) return posixRelative(REPO_ROOT, p);
+        return root && isInside(root, p) ? posixRelative(root, p) : p;
+    };
+    const data = Object.assign({}, config.data, {manifest: portable(config.data.manifest)});
+    const out = Object.assign({}, config, {data: data});
+    if (config.fundingHistory !== undefined) out.fundingHistory = portable(config.fundingHistory);
+    return out;
+}
+
 /** What the `started` trial record carries about a run (docs/eval-trials.md). Reads the data manifest only. */
 function trialInput(config, configHash, runId, meta) {
     const manifestText = fs.readFileSync(config.data.manifest);
@@ -296,7 +350,8 @@ function trialInput(config, configHash, runId, meta) {
     const timeframes = isBench ? {decision: bench.TIMEFRAME} : config.timeframes;
     const costs = resolveCosts(config);
     return {
-        family: meta.family, purpose: meta.purpose, runId: runId, config: config, configHash: configHash,
+        family: meta.family, purpose: meta.purpose, runId: runId, config: portableConfig(config, meta.dataRoot),
+        configHash: configHash,
         paramHash: hashJson({instrument: config.instrument, venue: config.venue, timeframes: timeframes,
             params: params, costs: costs}),
         params: params, instrument: config.instrument, venue: config.venue, from: config.from, to: config.to,
@@ -541,4 +596,4 @@ if (require.main === module) {
 }
 
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
-    STRATEGIES, trialInput};
+    portableConfig, STRATEGIES, trialInput};
