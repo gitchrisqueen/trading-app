@@ -845,6 +845,144 @@ describe('fill updates missed while the entry still rests', () => {
     });
 });
 
+describe('resting entries of finished or non-active brackets (issue #153)', () => {
+    // Same prices as UID (price 10000 sits on the entry, so no missed-entry rule fires), another time stamp
+    const OTHER = 'S:9900|E:10000|T:10300|1600000000|1600000100';
+    let errorSpy;
+    beforeEach(() => {
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => {
+        errorSpy.mockRestore();
+    });
+
+    function restEntry(c, uid) {
+        c.live.set(uid + '|entry', {label: uid + '|entry', price: 10000, direction: 'buy', amount: 30, order_id: uid});
+    }
+
+    function cancelled(c) {
+        return c.cancelByLabel.mock.calls.map((call) => call[0]);
+    }
+
+    async function polls(tl, n) {
+        for (let i = 0; i < n; i++) {
+            await tl.handleOpenOrders();
+        }
+    }
+
+    test('an entry of a finished bracket is cancelled with no bracket active, and the instrument frees', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        tl._finishedUids.add(OTHER);
+        restEntry(c, OTHER);
+
+        await polls(tl, 3);
+
+        expect(cancelled(c)).toEqual([OTHER + '|entry']);
+        expect(c.live.has(OTHER + '|entry')).toBe(false);
+        expect(tl.canOpenNewBracket()).toBe(true);
+    });
+
+    test('an entry of another uid is cancelled while a bracket is active; the active entry stays', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(UID, buyBracket(tl));
+        restEntry(c, OTHER);
+
+        await polls(tl, 3);
+
+        expect(cancelled(c)).toEqual([OTHER + '|entry']);
+        expect(c.live.has(UID + '|entry')).toBe(true);
+        expect(tl.activeBracket).toMatchObject({uid: UID, state: 'working'});
+    });
+
+    test('only the entry of a finished bracket is cancelled, never its stop or target leg', async () => {
+        const {c, tl} = await armedBuyBracket();
+        tl._finishedUids.add(OTHER);
+        restEntry(c, OTHER);
+        c.live.set(OTHER + '|stop', {label: OTHER + '|stop', direction: 'sell', amount: 30, order_id: 's'});
+        c.live.set(OTHER + '|target', {label: OTHER + '|target', direction: 'sell', amount: 30, order_id: 't'});
+
+        await polls(tl, 2);
+
+        expect(cancelled(c)).toEqual([OTHER + '|entry']);
+        expect(c.live.has(OTHER + '|stop')).toBe(true);
+        expect(c.live.has(OTHER + '|target')).toBe(true);
+    });
+
+    test('an entry whose uid is arming is never cancelled', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(UID, buyBracket(tl));
+        tl._finishedUids.add(OTHER);
+        restEntry(c, OTHER);
+        tl._arming.set(OTHER, new Promise(() => {}));
+
+        await polls(tl, 2);
+
+        expect(cancelled(c)).toEqual([]);
+        expect(c.live.has(OTHER + '|entry')).toBe(true);
+    });
+
+    test('an entry adopted by reconcileOrphanPosition is not cancelled in the same poll or later', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        c.position.size = 10;
+        restEntry(c, UID);
+
+        await polls(tl, 3);
+
+        expect(tl.activeBracket).toMatchObject({uid: UID, state: 'armed'});
+        expect(cancelled(c)).not.toContain(UID + '|entry');
+        expect(c.live.has(UID + '|entry')).toBe(true);
+    });
+
+    test('a failed cancel is alerted, keeps the instrument held and is retried on the next poll', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        tl._finishedUids.add(OTHER);
+        restEntry(c, OTHER);
+        const base = c.cancelByLabel.getMockImplementation();
+        c.cancelByLabel.mockImplementation(() => Promise.resolve(false));
+
+        await tl.handleOpenOrders();
+
+        expect(cancelled(c)).toEqual([OTHER + '|entry']);
+        expect(errorSpy.mock.calls.some((args) => (args[0] + '').includes(OTHER))).toBe(true);
+        expect(tl.canOpenNewBracket()).toBe(false);
+
+        c.cancelByLabel.mockImplementation(base);
+        await polls(tl, 2);
+
+        expect(cancelled(c)).toEqual([OTHER + '|entry', OTHER + '|entry']);
+        expect(tl.canOpenNewBracket()).toBe(true);
+    });
+
+    test('a failed placement whose entry cancel fails keeps the bracket held until a poll cancels it', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        // The exchange accepted the entry but the call errored, and the first cancel fails
+        c.placeOrder.mockImplementation((instrument, orderType, amount, price, label) => {
+            restEntry(c, label.slice(0, -'|entry'.length));
+            return Promise.reject(new Error('timeout'));
+        });
+        const base = c.cancelByLabel.getMockImplementation();
+        c.cancelByLabel.mockImplementation(() => Promise.resolve(false));
+
+        await expect(tl.placeBracketOrder(UID, buyBracket(tl))).resolves.toBe(false);
+
+        expect(c.live.has(UID + '|entry')).toBe(true);
+        expect(tl.activeBracket).toMatchObject({uid: UID, state: 'cleanup'});
+
+        c.cancelByLabel.mockImplementation(base);
+        await polls(tl, 2);
+
+        expect(c.live.has(UID + '|entry')).toBe(false);
+        expect(tl.activeBracket).toBeNull();
+        expect(tl.canOpenNewBracket()).toBe(true);
+    });
+});
+
 describe('Deribit.placeOrder reduce_only', () => {
     let mc, dbit;
 
