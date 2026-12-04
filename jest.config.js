@@ -379,6 +379,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // CSV cell guard shared by the backtest CSV writers (issue #227). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/csvcell.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Trial ledger (issue #82, amend records and local paths #147). Measured locally with the three trial test
         // files and the path tests: 96.34 / 90.03 / 100 / 98.86 (a local run and the CI run differ slightly).
         "**/src/backtest/trials.js": {

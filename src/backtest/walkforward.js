@@ -21,6 +21,7 @@ const crypto = require('crypto');
 const {assertRangeAllowed, loadConfig: loadHoldoutConfig, HoldoutError} = require('./holdout');
 const {computeMetrics} = require('./metrics');
 const {CSV_COLUMNS} = require('./tradelog');
+const {csvCell} = require('./csvcell');
 const HistoricalDataConnector = require('./historicalconnector');
 const {measure: measureProfit, resolveConfig: resolveProfitConfig} = require('./score');
 
@@ -509,12 +510,6 @@ function warnings(config, folds, metrics, fundingFlags) {
 }
 
 // ------------------------------------------------------------------ writing
-
-function csvCell(value) {
-    if (value === null || value === undefined) return '';
-    const text = String(value);
-    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
 
 /** The stitched trade log as CSV: the trade log's columns, then fold and candidate, then the trade's id in its run. */
 function tradesToCsv(trades) {

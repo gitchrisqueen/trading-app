@@ -19,6 +19,8 @@
  * non-finite planned risk gives `r_multiple: null` and a reason, never 0.
  */
 
+const {csvCell} = require('./csvcell');
+
 const MINUTE_MS = 60000;
 const EPS = 1e-9;
 const UID_PATTERN = /^S:([^|]+)\|E:([^|]+)\|T:([^|]+)\|/;
@@ -443,14 +445,6 @@ const CSV_COLUMNS = Object.freeze([
     'zf_fvg_present', 'zf_fvg_size_ratio', 'zf_order_block', 'zf_sweep', 'zf_legout_volume_ratio',
     'zf_base_volume_ratio', 'zf_nested',
 ]);
-
-function csvCell(value) {
-    if (value === null || value === undefined) {
-        return '';
-    }
-    const text = String(value);
-    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
 
 /** The trade rows as CSV text: a header, then one line per trade. Empty cells are null. */
 function toCsv(trades) {
