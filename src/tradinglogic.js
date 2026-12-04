@@ -19,6 +19,7 @@ const slowTrend = require('./engine/slowtrend');
 const zoneBreak = require('./engine/zonebreak');
 const zoneFeatures = require('./engine/zonefeatures');
 const minRiskCost = require('./engine/minriskcost');
+const metaLabel = require('./engine/metalabel');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./engine/params');
 const market = require('./engine/market');
@@ -121,6 +122,9 @@ class TradingLogic {
         // Funding history for the funding-decile filter (V04); none live, so the filter on without it is refused
         this.fundingRows = (options && options.fundingRows) || null;
         fundingFilter.assertFundingFilter(this.params, this.fundingRows);
+        // The run's closed zone trades for the meta-label filter (V07); only the backtest runner supplies them
+        this.metaLabelTrades = (options && options.metaLabelTrades) || null;
+        metaLabel.assertMetaLabel(this.params, this.metaLabelTrades, this.onDecision, this.isBacktest);
         // Uids of brackets an entry filter blocked, so each is reported once (reportBlocked)
         this._blockedReported = new Set();
 
@@ -380,6 +384,7 @@ class TradingLogic {
         minRiskCost.assertMinRiskCost(this.params);
         slowTrend.assertSlowTrendGate(this.params, {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF});
         fundingFilter.assertFundingFilter(this.params, this.fundingRows);
+        metaLabel.assertMetaLabel(this.params, this.metaLabelTrades, this.onDecision, this.isBacktest);
         this.log('Started');
         this.assertZoneDetectionAllowed();
         zoneBreak.assertZoneTradeMode(this.params);
@@ -1953,7 +1958,7 @@ class TradingLogic {
                         zoneFeatures: this.zoneFeaturesFor(entryZones[i].zone, entryZones[i].timeframe)};
                     // Entry filters (variants, off by default) see only a bracket that passed every rule. A blocked
                     // bracket is not queued, so it replaces no queued bracket of its zone pair either
-                    let filter = this.entryFilter(bracketOrder);
+                    let filter = this.entryFilter(bracketOrder, facts.zoneFeatures);
                     if (filter !== null && filter.blocked !== null) {
                         this.reportBlocked(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli,
                             Object.assign(facts, filter));
@@ -1996,11 +2001,14 @@ class TradingLogic {
      * can only stop a bracket from being queued. The filters: the slow-trend gate (V02, src/engine/slowtrend.js) and
      * the funding-decile filter (V04, src/engine/fundingfilter.js) and the cost-aware minimum risk (V13,
      * src/engine/minriskcost.js). With several on, the first that blocks gives the reason (slow trend, then funding,
-     * then minimum risk) and the facts of all are kept. StrategyEngine.entryFilter applies the same.
+     * then minimum risk, then the meta-label) and the facts of all are kept. StrategyEngine.entryFilter applies the
+     * same, except the meta-label filter (V07, src/engine/metalabel.js), which StrategyEngine refuses: it reads the
+     * zone features and the run's closed trades, which only a TradingLogic backtest has.
      * @param {Object} bracketOrder
+     * @param {Object|null} [zoneFeatures] - the zone features of the bracket's entry zone (V07 reads them)
      * @returns {{blocked: (string|null)}|null}
      */
-    entryFilter(bracketOrder) {
+    entryFilter(bracketOrder, zoneFeatures) {
         let results = [];
         if (slowTrend.isOn(this.params)) {
             let timeframes = {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF};
@@ -2017,6 +2025,11 @@ class TradingLogic {
         if (minRiskCost.isOn(this.params)) {
             results.push(minRiskCost.filterBracket(bracketOrder, this._DataConnector.getOrderTypes(),
                 this.getTickSize(), this.params));
+        }
+        if (metaLabel.isOn(this.params)) {
+            // Throws when the filter was turned on after construction without its backtest sources
+            metaLabel.assertMetaLabel(this.params, this.metaLabelTrades, this.onDecision, this.isBacktest);
+            results.push(metaLabel.decide(zoneFeatures || null, this.metaLabelTrades(), this.clock.now()));
         }
         return StrategyEngine.combineFilters(results);
     }
