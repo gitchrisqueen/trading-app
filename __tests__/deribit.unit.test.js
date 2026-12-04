@@ -386,3 +386,57 @@ describe('instrument specs for sizing (T18)', () => {
         expect(d.getInstrumentSpec('BAD')).toBeUndefined();
     });
 });
+
+describe('editStopOrder reports whether the exchange took the edit (issue #151)', () => {
+    let api, d, logSpy;
+
+    beforeEach(() => {
+        api = new Connection();
+        d = new Deribit(api, false);
+        logSpy = jest.spyOn(d, 'log');
+    });
+
+    test('a rejected request resolves false and the log names the stop edit', async () => {
+        api.editOrder = jest.fn(() => Promise.reject(new Error('connection lost')));
+        await expect(d.editStopOrder('ord-1', 30, 10000)).resolves.toBe(false);
+        expect(api.editOrder).toHaveBeenCalledWith('ord-1', 30, false, 10000);
+        expect(logSpy.mock.calls[0][0]).toMatch(/Could Not Edit Stop Order: ord-1/);
+    });
+
+    test('an error response that the client resolves counts as a failure', async () => {
+        api.editOrder = jest.fn(() => Promise.resolve({error: {code: 10010, message: 'already_closed'}}));
+        await expect(d.editStopOrder('ord-1', 30, 10000)).resolves.toBe(false);
+        expect(logSpy.mock.calls[0][0]).toMatch(/Could Not Edit Stop Order: ord-1/);
+    });
+
+    test('an accepted edit resolves true', async () => {
+        api.editOrder = jest.fn(() => Promise.resolve({result: {order: {order_id: 'ord-1'}}}));
+        await expect(d.editStopOrder('ord-1', 30, 10000)).resolves.toBe(true);
+        expect(logSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('placeOrder rejects an order type it does not know (issue #156)', () => {
+    let api, d;
+
+    beforeEach(() => {
+        api = new Connection();
+        api.WSdomain = 'test.deribit.com';
+        api.buy = jest.fn(() => Promise.resolve({result: {}}));
+        api.sell = jest.fn(() => Promise.resolve({result: {}}));
+        d = new Deribit(api, false);
+    });
+
+    test.each(['buy_stop_limit', 'sell_take_profit', undefined])('%s rejects, names the type and sends nothing',
+        async (orderType) => {
+            await expect(d.placeOrder('BTC-PERPETUAL', orderType, 100, 99, 'x|entry', false))
+                .rejects.toThrow(`unsupported order type ${orderType}`);
+            expect(api.buy).not.toHaveBeenCalled();
+            expect(api.sell).not.toHaveBeenCalled();
+        });
+
+    test('a known type still reaches the exchange', async () => {
+        await expect(d.placeOrder('BTC-PERPETUAL', 'buy_limit', 100, 99, 'x|entry', false)).resolves.toBeUndefined();
+        expect(api.buy).toHaveBeenCalledTimes(1);
+    });
+});

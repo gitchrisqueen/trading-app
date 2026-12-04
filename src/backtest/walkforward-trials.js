@@ -16,8 +16,6 @@
  */
 'use strict';
 
-const {MAX_CANDIDATES} = require('./walkforward');
-
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 // The most folds a purpose may claim. The runner has no fold cap of its own (the folds come from the research period
@@ -40,6 +38,8 @@ const PURPOSE_RE = new RegExp('^walk-forward ([A-Za-z0-9_-][A-Za-z0-9._-]*) conf
 function parsePurpose(purpose) {
     const m = typeof purpose === 'string' ? PURPOSE_RE.exec(purpose) : null;
     if (!m) return null;
+    // The runner also uses the trial ledger. Load its limit only after module initialization.
+    const {MAX_CANDIDATES} = require('./walkforward');
     const folds = Number(m[3]);
     const candidates = Number(m[4]);
     const fold = Number(m[5]);
@@ -240,12 +240,13 @@ function lastFoldTraining(wf) {
  * Per candidate, its finished training trial on the latest fold it reached: one trial per parameter set, with no
  * overlapping windows of the same set. The dispersion of trial Sharpe ratios reads these (docs/eval-stats.md).
  */
-function widestTraining(wf) {
+function widestTraining(wf, configurationOf = () => null) {
     const best = new Map();
     for (const r of wf.rows) {
         if (r.walk_forward.role !== 'train' || r.status !== 'finished') continue;
-        const prev = best.get(r.walk_forward.candidate);
-        if (!prev || r.walk_forward.fold > prev.walk_forward.fold) best.set(r.walk_forward.candidate, r);
+        const key = JSON.stringify([r.walk_forward.candidate, configurationOf(r)]);
+        const prev = best.get(key);
+        if (!prev || r.walk_forward.fold > prev.walk_forward.fold) best.set(key, r);
     }
     return Array.from(best.values());
 }

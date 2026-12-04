@@ -450,7 +450,8 @@ class SimBroker extends iDataConnector {
 
     /**
      * Change size and trigger price of a resting stop order. Takes effect from the next bar.
-     * Resolves false when the order is not a resting stop (the live connector logs and swallows that error).
+     * Resolves true when the edit took, false when the order is not a resting stop or the size or price is off the
+     * grid (the live connector resolves false when the exchange refuses the edit).
      */
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
         // `orderSizeUSD`: USD for an inverse contract, base units for a linear one (see placeOrder).
@@ -1115,5 +1116,7 @@ class SimBroker extends iDataConnector {
 
 SimBroker.DEFAULT_INSTRUMENT = DEFAULT_INSTRUMENT;
 SimBroker.ORDER_TYPES = ORDER_TYPES;
+// The fees charged on an instrument that carries none (a legacy config); the V13 cost filter's run params read them
+SimBroker.DEFAULT_FEES = Object.freeze({makerFee: DEFAULT_MAKER_FEE, takerFee: DEFAULT_TAKER_FEE});
 
 module.exports = SimBroker;

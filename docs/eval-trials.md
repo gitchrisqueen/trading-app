@@ -46,6 +46,8 @@ one timeframe set. The rule for the ledger:
 
 - Lower case letters, digits, `.`, `_` and `-`, starting with a letter or digit, at most 64 characters.
 - One family per hypothesis, named after the plan's variant id and a short slug: `zone-baseline`, `v02-slow-trend`, `v03-zone-break`, `v05-tsmom`. All the parameter sets you try for that hypothesis share the family; a new hypothesis gets a new family.
+- Every candidate in a walk-forward uses the strategy from its base config. A different strategy is a separate
+  hypothesis and gets its own family. [Walk-forward candidate keys](backtest-walkforward.md#candidate-keys)
 - Do not rename a family to make its count smaller, and do not split one hypothesis across families so each looks small. The overall count across families is recorded too, and the statistics use it.
 - `purpose` is free text (at most 500 characters): why this trial was run.
 
@@ -182,11 +184,21 @@ Keep the entries file (in `eval/amendments/`, outside the ledger folder) in the 
 - is not version 2, or a version 2 line is not an `amend`,
 - names a `run_id` that the merged ledger already holds as a trial (it would claim the same run twice). A run that would take a run id an amend record names is refused too.
 
-**What it counts as.** An amended trial is a trial that was run, so it is in `started`, in `new_trials` and in its family's counts, and is counted separately as `amended`. Those counts feed the deflated Sharpe ratio, so an amended run raises the number of trials it deflates by. It has no metrics, so it is left out of the dispersion of the Sharpe ratios, as a failed trial is.
+**What it counts as.** Every amend enters `started`, `amended` and the historical raw tally `new_trials`.
+Amends lack metrics and supply no observation to Sharpe dispersion or column to PBO or SPA.
 
-**Repeats: the count errs high.** An amended trial is never a repeat, even when its config hash and commit match a finished trial. A real repeat of that trial would not raise `new_trials`, but an amend cannot prove the data was the same (it holds no data hash), so it is counted as new. It is also never the earlier run that a later real run repeats: a later real run is a repeat of an earlier real finished trial only. Two writers who amend the same run both count it (the merged ledger holds both); the count is higher than the number of runs, never lower. The per-trial table marks the later one: `amend_duplicate_of` holds the trial id of the earlier amend record with the same family, hashes, run id and run label (a likely duplicate; null otherwise). Records that differ only in `reason`, `added_by` or `source` match. The marker changes no count.
+An amend adds zero configurations when its known `config_hash` or `run_id` matches a recorded
+trial in its family. Each other amend adds one, including a match on `param_hash` alone.
+Ledger validation separately rejects an amend that names a recorded run ID.
 
-**Unknown fields.** A null config hash, commit or parameter hash is allowed only with its reason. An unknown field makes the count a lower-bound-safe over-count, not an under-count: every amended trial counts once as new, whatever is unknown about it, so the true number of runs can be lower than the count but not higher. An amend with an unknown parameter hash adds to the trial totals and to no parameter set; one with an unknown commit adds to the variant count under `unknown`.
+**Repeats.** An amended run never has `repeat_of` and never serves as the earlier run for a repeat.
+The table marks likely duplicate amends using `amend_duplicate_of`, the earlier amend with the same
+family, hashes, run id and run label. Differences in `reason`, `added_by` or `source` do not affect
+the marker. The raw tally still includes both records.
+
+**Unknown fields.** A null config hash, commit or parameter hash requires a reason. An unknown
+parameter hash adds to the trial totals and to no parameter set. An unknown commit adds to the variant
+count under `unknown` when the parameter hash is known.
 
 **An amend written in error.** A wrong entry, a wrong writer name or a run counted twice still verifies, so the "If the ledger does not verify" table does not apply. What to do depends on how far it got:
 
@@ -245,7 +257,10 @@ The last column is `amend_duplicate_of`: for an amended row whose facts equal th
 
 `eval:trials` exits 1 when any chain does not verify, when a file does not extend its reference copy, when a run folder has a result the ledger does not know, or when a record holds a local path (older code made them; it names the line).
 
-The counts are: `started` (every trial, amended ones included), `finished`, `failed`, `abandoned` (a `started` with nothing after it), `amended` (runs added by an amend record; shown on the line only when there is one), `repeats` (same config and code as an earlier finished trial), `new_trials` (the rest, every amended trial included), `param_sets` (distinct `param_hash` values) and `variants` (distinct parameter sets on distinct code). `started` is `finished` + `failed` + `abandoned` + `amended`.
+The ledger's status counts are `started` (the total of `finished`, `failed`, `abandoned` and `amended`),
+`repeats` and `new_trials` (the raw tally of `started` minus `repeats`). The ledger also counts
+`param_sets` (distinct `param_hash` values) and `variants` (distinct parameter sets on distinct code).
+See below for the configuration counts reported by stats and the leaderboard.
 
 `__tests__/eval.trials.unit.test.js` ("the committed ledger verifies") is the CI check: the files committed under `eval/trials/` must verify as chains. It runs with the rest of the test suite, and no workflow was changed.
 
@@ -255,11 +270,33 @@ A hash chain cannot see lines cut off the end of a file, or a whole file removed
 
 The statistics task (deflated Sharpe ratio and probability of backtest overfitting) reads `npm run eval:trials -- --table json` (built: [eval-stats.md](eval-stats.md), `npm run eval:stats`, which states the conventions it chose for each point below):
 
-- **What is missing from a row.** An amended trial, a failed trial, an abandoned trial (including one whose results exist in a run folder because the process died before `finished` was written) and a finished trial whose report could not be built have no `sharpe_per_trade`, `skew`, `kurtosis` or `weekly_r`. They count in the number of trials and are left out of the dispersion of the Sharpe ratios. To give a lost result a row, run the trial again (that run is a repeat of nothing, since the first never finished, and is counted as a new trial, so the count errs high), or, for a run that happened outside the ledger, amend it (see above): an amended trial has a row with `amended` true and no metrics. Trades with no R multiple or no exit time, and a position still open at the end of the run, are not in the R series or the weekly series; the run's `metrics.json` lists them.
+- **What is missing from a row.** Amended, failed, abandoned and metric-less trials lack Sharpe and
+  weekly metrics and stay out of V. The next usable record of the same configuration can supply its series.
 - **Per trade and per week.** `sharpe_per_trade`, `skew` and `kurtosis` are per trade, so trials with different trade frequencies are not comparable on them. `weekly_r` is the series to compute a weekly Sharpe ratio, skew and kurtosis from, when the statistics need a common time basis.
-- **Number of trials.** `new_trials` overall is the count of distinct things tried; the deflated Sharpe ratio's expected maximum over N trials uses it, not the count of runs that happened to finish. Amended, abandoned and failed trials are included (an amended trial is never left out as a repeat, so the count errs high; where a field of an amend is unknown the count is an over-count, never an under-count): a trial that crashed after showing a bad number is exactly the one the correction exists for. The independent-trial count is lower than N when parameter sets are correlated; `weekly_r` gives the return series needed to estimate it from the correlation between trials.
-- **Variance of the Sharpe ratios.** `sharpe_per_trade` for every finished trial gives the dispersion across trials; `n_trades`, `skew` and `kurtosis` are the other inputs of the deflated Sharpe ratio formula.
-- **Probability of backtest overfitting.** For one family, `weekly_r` of every parameter set (one row per `param_hash`, taking the first finished trial) forms the matrix of returns by configuration and time that the combinatorially symmetric cross-validation needs.
+- **Number of trials.** B1 uses `distinct_configurations` across all families, with a floor at the
+  candidate's parameter-set count (C for a walk-forward).
+  The base key uses family, strategy (default `zones`), and `param_hash`. It includes the started record's
+  `from` and `to` for plain runs. Walk-forward train and test windows share a key
+  for the same parameter set and code revision (commit and dirty diff).
+
+  For plain runs with the same key, a ledger repeat can retain its configuration when its config,
+  commit, dirty diff and data manifest match. Other later runs collapse only on proof of equivalence
+  to the earliest record in merged start order. Both records must have finished and have matching
+  result hashes. Use `r_sha256` when both have nonempty trade R, otherwise use `ledger_sha256`.
+  Walk-forward windows on a new revision also need matching results to collapse across revisions.
+  Separate failed and abandoned runs count, including those on later commits. Diagnostic runs count
+  under the same rules.
+  Stats and leaderboard also show `new_trials` and `duplicate_records` (raw minus distinct).
+  A ledger repeat can cross family or window boundaries, so the raw tally can be below the distinct count.
+- **Variance of the Sharpe ratios.** Each V pool takes one weekly Sharpe ratio per configuration from its earliest
+  eligible record in merged start order with a varying series. The `all_windows` pool allows plain runs and all
+  walk-forward windows. The `one_per_set` pool allows plain runs and each walk-forward candidate's
+  widest usable training window per configuration. Use the larger sample variance. Stats rejects
+  a pool with more configurations than N with `TRIALS_UNDERCOUNTED`.
+- **PBO and SPA.** For a family's plain trials, select one column per distinct configuration from the
+  earliest finished record in merged start order with a usable weekly series. When an earlier record lacks
+  such a series, use the next one that has it. Both statistics report the number of extra usable candidate
+  records omitted. Walk-forward statistics use the windows defined in [eval-stats.md](eval-stats.md).
 - **Provenance.** `commit`, `dirty_sha256`, `data` hashes and `config_hash` say whether two trials are the same experiment.
 
 The leaderboard ([eval-leaderboard.md](eval-leaderboard.md), `npm run eval:leaderboard`) counts every trial of the merged ledger and records the head hash of every ledger file it was built from.

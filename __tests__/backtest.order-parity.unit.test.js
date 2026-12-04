@@ -271,28 +271,23 @@ describe('order parity, the two brokers directly (what the engine runs do not re
         expect(exchange.wire.pop().params.reduce_only).toBe(true);
     });
 
-    test('a rejected edit and a cancel with no match: neither path throws, the engine reads neither', async () => {
+    test('a rejected edit and a cancel with no match: neither path throws, both report the same result', async () => {
         const {adapter, replay} = adapterOnFakeExchange();
-        // Normalised: Deribit resolves undefined and logs, SimBroker resolves false; both never throw. TradeManager
-        // awaits editStopOrder and ignores its value (src/engine/trademanager.js, the three call sites).
-        await expect(adapter.editStopOrder('no-such-order', 10, 100)).resolves.toBeUndefined();
+        // Both resolve false for a refused edit and never throw (issue #151); TradeManager.moveStop alerts on false.
+        await expect(adapter.editStopOrder('no-such-order', 10, 100)).resolves.toBe(false);
         await expect(replay.broker.editStopOrder('no-such-order', 10, 100)).resolves.toBe(false);
         await expect(adapter.cancelByLabel('no-such-label')).resolves.toBe(true);
         await expect(replay.broker.cancelByLabel('no-such-label')).resolves.toBe(true);
     });
 
-    test('KNOWN DEFECT (E06d): the Deribit adapter resolves without sending an order of an unknown type', async () => {
-        // When #156 is fixed this test fails on purpose: replace it with a test that the adapter rejects an unknown
-        // type the way SimBroker does (`rejects.toThrow`), and delete the KNOWN DEFECT row in docs/testing.md.
-        // KNOWN DEFECT (live adapter, issue #156): `Deribit.placeOrder` has no default branch in its switch, so an
-        // order type outside its six strings resolves with nothing sent and nothing logged as an error, and the
-        // engine records the order as placed. SimBroker rejects the same call. The engine takes its order types from
-        // `getOrderTypes()`, so it cannot send one today; the gap matters when a new order type is added.
+    test('an order of an unknown type is rejected by both brokers, naming the type (issue #156)', async () => {
+        // Formerly KNOWN DEFECT (E06d): `Deribit.placeOrder` had no default branch in its switch, so an unknown order
+        // type resolved with nothing sent and the engine recorded the order as placed. Both brokers now reject it.
         const {adapter, exchange, replay} = adapterOnFakeExchange();
         await expect(adapter.placeOrder('BTC-PERPETUAL', 'buy_stop_limit', 100, 99, 'x|entry', false))
-            .resolves.toBeUndefined();
+            .rejects.toThrow('unsupported order type buy_stop_limit');
         expect(exchange.wire.filter((w) => w.method === 'private/buy')).toEqual([]);
         await expect(replay.broker.placeOrder('BTC-PERPETUAL', 'buy_stop_limit', 100, 99, 'x|entry', false))
-            .rejects.toThrow('unsupported order type');
+            .rejects.toThrow('unsupported order type buy_stop_limit');
     });
 });

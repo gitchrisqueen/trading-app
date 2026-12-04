@@ -233,6 +233,175 @@ baseline is halted. The gated run is not halted, but its trades stop on 2025-04-
 the year either. Nothing here says whether zones add anything to the time-series momentum benchmark: the benchmark's
 reference run covers 2019-05-01 to 2025-12-01 and has no R. The full range is issue #190.
 
+## Full research range (V02b, issue #190)
+
+Fixed on 2026-12-03, before the gate-on run started. No code and no parameter changes: the two configurations of
+"Real-data runs" above, with only the range changed to the benchmark's research range, 2019-05-01 to 2025-12-01,
+ending at the holdout boundary. `purpose` names the range; it is not in the config hash.
+
+- **Gate on**, family `v02-slow-trend`, run id `v02b-on`: one new run on this branch.
+- **Gate off is not run again.** Its full-range config has the same config hash (`9077656d…`) and parameter hash
+  (`383fcc92…`) as the reversal run of issue #187 and the both-off run of issue #188, computed with master's code at
+  a0bd226. That trial is cited here instead of a third identical run: `tr_a19c7420c61d42a2` (issue #187), on master
+  6da8ac0 plus a documentation commit. The code between 6da8ac0 and a0bd226 is this variant (off by default, its
+  hashes pinned by tests) and issue #168's clock-jump check, which a backtest feeds the simulated clock. The two
+  commits differ, so the pairing rests on that reading of the diff, and the results say so.
+- **Engine.** Both sides run with PR #184 (issue #179), PR #207 (issue #193) and PR #177 (issue #134). The one-year
+  results above were made before #184 and #207, so the two ranges differ in engine too and are not one table.
+- **Run time.** Measured on 2026-12-03 on one machine for the #187 reversal config: about 8 minutes for the full
+  range on master after #177. The 2-hour tool limit no longer applies to a run of that length.
+- **Reported:** the list in "Real-data runs" above, for the full range, beside the one-year result and the
+  benchmark's reference run, and whether the full range changes what the one-year result suggests.
+
+**How the run was made.** The gate-on config, `$CFG/v02b-on.json`, exactly as run:
+
+```json
+{
+  "family": "v02-slow-trend",
+  "purpose": "V02b pair, gate on: every rule switch at its spec value plus the slow-trend gate, BTC-PERPETUAL, daily preset, default costs; full research range 2019-05-01 to 2025-12-01 (issue #190)",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1,
+  "slowTrendGate": "on"
+}
+```
+
+Its config hash is `9511504d4e3cb42975864d4e64a786603ede54e76435850096c463b4628181c1` (`family` and `purpose` are
+not in it); a rerun writes it as `config_hash` in the trial's `started` record. The gate-off side is the reversal
+config of [variant-zone-break.md](variant-zone-break.md), "Full research range (V03b, issue #187)" (the JSON in that
+page's "Real-data runs" with the same `from` and `to`), config hash
+`9077656dde795d43cf890c12c403986145402a154349aa107597cdad82d12856`; its trial `tr_a19c7420c61d42a2` ran on commit
+45d7464 (master 6da8ac0 plus that page's documentation commit), and that page gives its command.
+
+The config file and the log live in a folder outside the repo (`$CFG`), because the run command refuses a working
+tree with changes or untracked files that are not git-ignored (the trial ledger aside) unless `--allow-dirty` is
+given, which this run did not use. From the repo root, with the data fetched under `data/`
+([benchmark-tsmom.md](benchmark-tsmom.md), "Running it"):
+
+```bash
+node --max-old-space-size=12000 scripts/backtest/run.js --config "$CFG/v02b-on.json" --run-id v02b-on \
+  > "$CFG/v02b-on.log" 2>&1
+node scripts/backtest/report.js runs/v02b-on --seed 1 --reps 10000
+```
+
+The halt and pauses are the log's `RISK LIMIT` lines (the log is not committed); trades, R, fees and funding come from
+`tradelog.csv` (gross R is `r_multiple + fees_r - funding_r`); taker entries are the entry fills in `ledger.json` with
+`liquidity` `taker`; blocked brackets, removed trades and the slow trend come from `decisions.json` (`blockedUid` and
+`slowTrend`) matched by bracket uid against the gate-off run's `tradelog.csv`. The run had a watchdog that sends
+`SIGTERM` after 6 hours; it took 451 s.
+
+The comparison figures below come from this script, saved as `$CFG/compare.js` and run with the two run folders
+(`node "$CFG/compare.js" runs/v03b-reversal runs/v02b-on`). `$CFG` is any folder outside the repo
+(`export CFG=<folder>`). `runs/` is git-ignored, so the gate-off folder `runs/v03b-reversal` must first be made with
+the #187 reversal command in [variant-zone-break.md](variant-zone-break.md). The script splits `tradelog.csv` on
+commas, which holds for these files (no field is quoted).
+
+```js
+const fs = require('fs');
+const [off, on] = process.argv.slice(2);
+const csv = (d) => {
+    const [head, ...rows] = fs.readFileSync(`${d}/tradelog.csv`, 'utf8').trim().split('\n').map(l => l.split(','));
+    return rows.map(r => Object.fromEntries(head.map((h, i) => [h, r[i]]))).filter(t => t.r_multiple !== '');
+};
+const mean = (ts, f) => (ts.reduce((a, t) => a + f(t), 0) / ts.length).toFixed(3);
+const net = t => +t.r_multiple;
+const gross = t => +t.r_multiple + +t.fees_r - +t.funding_r;
+const [a, b] = [csv(off), csv(on)];
+const dec = JSON.parse(fs.readFileSync(`${on}/decisions.json`, 'utf8'));
+const blocked = new Map();
+dec.filter(d => d.blockedUid).forEach(d => { if (!blocked.has(d.blockedUid)) blocked.set(d.blockedUid, d.time); });
+const offHalt = Date.parse(a[a.length - 1].exit_time);
+const onLast = Date.parse(b[b.length - 1].entry_time);
+const times = [...blocked.values()];
+console.log('brackets blocked', blocked.size, 'before gate-off halt', times.filter(t => t <= offHalt).length,
+    'before gate-on last entry', times.filter(t => t <= onLast).length);
+const removed = a.filter(t => blocked.has(t.uid));
+console.log('removed', removed.length, 'shorts', removed.filter(t => t.side === 'short').length,
+    'mean R', mean(removed, net));
+const inA = new Set(a.map(t => t.uid));
+const only = b.filter(t => !inA.has(t.uid));
+console.log('in both', b.length - only.length, 'gate-on only', only.length, 'mean R', mean(only, net));
+const same = b.filter(t => Date.parse(t.entry_time) <= offHalt);
+console.log('same period', same.length, 'long', same.filter(t => t.side === 'long').length,
+    'wins', same.filter(t => net(t) > 0).length, 'net', mean(same, net), 'gross', mean(same, gross));
+const days = new Map();
+dec.forEach((d) => {
+    if (d.slowTrend && d.slowTrend.barTime !== null) days.set(d.slowTrend.barTime, d.slowTrend.direction);
+});
+const dirs = [...days.entries()].sort((x, y) => x[0] - y[0]).map(e => e[1]);
+console.log('daily bars', dirs.length, 'sign changes', dirs.filter((d, i) => i > 0 && d !== dirs[i - 1]).length);
+```
+
+Its output on the two run folders:
+
+```text
+brackets blocked 20721 before gate-off halt 360 before gate-on last entry 1320
+removed 15 shorts 15 mean R -0.321
+in both 8 gate-on only 74 mean R -0.374
+same period 8 long 8 wins 0 net -1.103 gross -1.017
+daily bars 1212 sign changes 68
+```
+
+### Results, full range
+
+Gate on: trial `tr_34560fef56a79846` (`eval/trials/v02b-slow-trend-full-range.jsonl`), finished with a clean tree at
+commit 6e7f5ee (master a0bd226 plus the documentation commit above), all 3,464,640 bars replayed. Gate off: trial
+`tr_a19c7420c61d42a2` (issue #187, `eval/trials/v03b-zone-break-full-range.jsonl`, merged in PR #240), at commit
+45d7464 (master 6da8ac0 plus a documentation commit), not run again (above). Reports from `npm run backtest:report`
+(seed 1, 10,000 draws). Measured on one machine, not reproduced by CI.
+
+**Both runs were halted by the drawdown limit in 2019, so neither covers the range.** No trade happened after
+2019-12-08: the results by year are 2019 only (2020 to 2025: no trades). Under
+[go-no-go/preregistration.md](go-no-go/preregistration.md) (section 1, "Risk limits in force during every backtest",
+item 2) a halt in a test window fails a candidate; both configurations would fail on that ground alone.
+
+| | Gate off (`zone-baseline`) | Gate on (`v02-slow-trend`) |
+|---|---|---|
+| Trial | `tr_a19c7420c61d42a2` | `tr_34560fef56a79846` |
+| Halt | drawdown 15.23% (limit 15%), equity 0.8716 BTC against a high-water mark of 1.0281, with the last trade's exit, 2019-07-22 17:04 UTC | drawdown 15.17%, equity 0.8524 against 1.0049, with the last trade's exit, 2019-12-08 09:02 UTC |
+| Pauses before the halt | 1 daily-loss (3%), 2 loss-streak (5 losses in a row) | 7 loss-streak |
+| First and last entry | 2019-06-04 13:05 to 2019-07-22 16:31 UTC | 2019-07-16 05:01 to 2019-12-08 09:00 UTC |
+| Trades (long / short), wins | 23 (8 / 15), 3 | 82 (27 / 55), 16 |
+| Exits by reason | stop 20, target 3 | stop 62, target 16, breakeven_stop 4 |
+| Mean R before fees and funding | -0.49 | -0.21 |
+| Fees, mean R | 0.10 | 0.23 |
+| Expectancy, net mean R (95% weekly block bootstrap) | -0.593 (-0.954 to -0.039; 7 weekly blocks, too few to rely on) | -0.445 (-0.808 to 0.008; 20 weekly blocks, too few to rely on) |
+| Win rate (95% Wilson) | 13.0% (4.5% to 32.1%) | 19.5% (12.4% to 29.4%) |
+| Smallest detectable edge, R | 0.85 | 0.59 |
+| Entries filled as taker | 0 of 23 | 0 of 82 |
+| Equity at the end, BTC; Sharpe in BTC over 2,407 daily returns | 0.8716; -0.89 | 0.8524; -0.52 |
+
+**The trades the gate removed.** The gate-on run blocked 20,721 distinct brackets over the whole replay (the engine
+keeps queuing and scoring after a halt): 360 before the gate-off run's halt and 1,320 before its own last entry. 15 of
+the gate-off run's 23 trades were brackets the gate blocked, all shorts, with a mean of -0.321 R. 8 trades are in both
+runs; 74 are in the gate-on run only, with a mean of -0.374 R. One bracket is open at a time, so the gated run is not
+the baseline minus some trades.
+
+**The same period.** Up to the gate-off run's halt (2019-07-22 17:04 UTC) the gate-on run made 8 trades, all long,
+none winning: -1.103 R a trade net, -1.017 R before costs. Over the same weeks the gate-off run lost -0.593 R a trade
+in 23 trades. 8 and 23 trades are far too few to tell apart.
+
+**The slow trend**, from the gate's decision records (1,212 daily bars with a record, none unknown): up from 2019-05-05
+to 2019-08-15, then nine sign changes in short phases to 2019-09-18, then down from 2019-09-18 to 2020-01-12. The
+gate-on run's trading period (2019-07-16 to 2019-12-08) holds the end of an up phase, a turn and most of a down
+phase; over the whole replay the sign changed 68 times.
+
+**What this shows.** Both rule sets lost money before and after costs over the part of 2019 each traded, and both
+were halted, the gated run about four and a half months later than the ungated one. That is all the pair shows.
+"Halted later" and "better per trade" are different claims: the two runs cover different periods (about 7 weeks
+against about 21), the matched slice is 8 against 23 trades, and the per-trade difference (0.15 R net) is far inside
+the smallest edge either count can detect. **Against the one-year result:** the one-year pair (2024-12 to 2025-11, on
+an engine without PRs #184 and #207) was also halted (gate off) or stopped early (gate on, issue #192). The full range
+does not change what it suggested, and does not add the years it was meant to add: with the risk limits on, as they
+always are, neither run reached 2020. **Against the benchmark:** the time-series momentum reference run covers the whole
+range, 1 BTC to 3.33 BTC long-short with a Sharpe of 0.95 in BTC ([benchmark-tsmom.md](benchmark-tsmom.md), "Reference
+run", commit 945d378); the gated zone run traded five months of it and lost 14.8% of equity. The two are not a
+like-for-like comparison: different periods traded, different engines, and the benchmark has no R.
+
 ## Rolling back
 
 1. **Switch it off (no code change).** The gate acts only where a config or parameters object sets

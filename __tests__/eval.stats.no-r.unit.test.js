@@ -61,7 +61,7 @@ const weeklyReturn = (values) => ({basis: 'equity_return', currency: 'BTC', week
  */
 function writeTrial(dir, t) {
     counter++;
-    const config = Object.assign({instrument: 'BTC-PERPETUAL', key: t.key, i: counter},
+    const config = Object.assign({instrument: 'BTC-PERPETUAL', key: t.key, i: t.configVersion ?? counter},
         t.strategy ? {strategy: t.strategy} : {});
     const params = {key: t.key};
     const runId = `run-${counter}`;
@@ -187,6 +187,8 @@ describe('B1 and B3 for a strategy without R: weekly return on equity in BTC', (
             expect(f[k]).toMatchObject({status: 'cannot_compute', reason: 'no_weekly_return_series', value: null});
         }
         expect(f.dsr.detail).toMatch(/recorded before the ledger held a weekly return series \(issue #163\)/);
+        expect(f.pbo.duplicate_records).toBe(0);
+        expect(f.spa.duplicate_records).toBe(0);
         expect(f.spa.benchmark).toBe('zero');
         expect(result.trials.n).toBe(7);
         expect(result.dispersion_weekly_return.all_windows.trials).toBe(5);
@@ -196,8 +198,9 @@ describe('B1 and B3 for a strategy without R: weekly return on equity in BTC', (
         const out = [];
         expect(run(['--dir', dir], (m) => out.push(m))).toBe(0);
         const text = out.join('\n');
-        expect(text).toMatch(/\ndispersion V: every window/);
-        expect(text).toMatch(/dispersion V for strategies without R \(weekly return on equity in BTC\): every window/);
+        expect(text).toMatch(/\ndispersion V: all windows eligible/);
+        expect(text).toContain(
+            'dispersion V for strategies without R (weekly return on equity in BTC): all windows eligible');
         expect(text).toMatch(/family bench-tsmom:\n {2}basis: weekly return on equity in BTC \(no R multiple\)/);
         expect(text).toMatch(/family zone-x:\n {2}basis: net R per week/);
         expect(text).toMatch(/family bench-tsmom:[^]*?SPA test against zero \(holding the BTC collateral\): p \d/);
@@ -226,13 +229,14 @@ describe('families that cannot be judged on one basis', () => {
     test('one parameter set run twice is one column: the first finished trial, as for weekly R', () => {
         const dir = path.join(root, 'twice');
         const first = series(46, 0.004, 0.02);
-        writeTrial(dir, {family: 'twice', key: 'a', strategy: 'tsmom', weeklyReturn: weeklyReturn(first)});
-        writeTrial(dir, {family: 'twice', key: 'a', strategy: 'tsmom',
+        writeTrial(dir, {family: 'twice', key: 'a', strategy: 'tsmom', configVersion: 1,
+            weeklyReturn: weeklyReturn(first)});
+        writeTrial(dir, {family: 'twice', key: 'a', strategy: 'tsmom', configVersion: 1,
             weeklyReturn: weeklyReturn(series(47, 0.004, 0.02))});
         const {rows, counts} = load(dir);
         const f = stats.ledgerStatistics(rows, counts, {reps: 99}).families.twice;
-        expect(f.pbo).toMatchObject({status: 'cannot_compute', reason: 'too_few_parameter_sets'});
-        expect(f.spa.models).toBe(1);
+        expect(f.pbo).toMatchObject({status: 'cannot_compute', reason: 'too_few_parameter_sets', duplicate_records: 1});
+        expect(f.spa).toMatchObject({models: 1, duplicate_records: 1});
         expect(f.spa.model_runs).toEqual([rows[0].run_id]);
         expect(f.spa.value).toBe(stats.superiorPredictiveAbility({differentials: [first], random: seededRandom(1)},
             {reps: 99}).p_consistent);
@@ -280,7 +284,7 @@ describe('the funding-carry benchmark: its judged daily series, compounded by we
             weeklyReturn: weeklyReturn(series(51, 0.004, 0.02))});
         writeTrial(dir, {family: 'zone-x', key: 'z', nTrades: 40, weeklyR: series(52, 0, 1),
             weeklyReturn: weeklyReturn(series(53, 0, 0.02))});
-        const carry = writeTrial(dir, {family: 'bench-carry', key: 'c', strategy: 'carry',
+        const carry = writeTrial(dir, {family: 'bench-carry', key: 'c', strategy: 'carry', configVersion: 1,
             weeklyReturn: weeklyReturn(series(54, -0.001, 0.03))});
         if (r) writeJudged(runs, carry.runId, carry.ledgerSha256, judgedPoints(r));
         return {dir, runs, carry, tsmom};
@@ -335,6 +339,18 @@ describe('the funding-carry benchmark: its judged daily series, compounded by we
         expect(f.dsr).toMatchObject({status: 'cannot_compute', reason: 'judged_series_missing'});
         expect(f.dsr.detail).toContain(carry.runId);
         expect(f.spa.benchmark).toBe('zero');
+    });
+
+    test('a carry configuration can take its judged series from the next finished run', () => {
+        const {dir, runs} = carryLedger('carry-fallback', null);
+        const rerun = writeTrial(dir, {family: 'bench-carry', key: 'c', strategy: 'carry', configVersion: 1});
+        writeJudged(runs, rerun.runId, rerun.ledgerSha256, judgedPoints(i => i % 11 === 0 ? 0.001 : -0.0001));
+        const {rows, counts} = load(dir);
+        const f = stats.ledgerStatistics(rows, counts, {reps: 99, judgedFor: judgedReader(runs)})
+            .families['bench-carry'];
+        expect(f.counts).toMatchObject({distinct_configurations: 1, new_trials: 1});
+        expect(f.pbo).toMatchObject({parameter_sets: 1, duplicate_records: 0});
+        expect(f.spa).toMatchObject({status: 'ok', model_runs: [rerun.runId], duplicate_records: 0});
     });
 });
 

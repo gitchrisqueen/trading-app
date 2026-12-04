@@ -918,6 +918,40 @@ describe('the committed ledger', () => {
         expect(trials.findLocalPathRecords(trials.loadLedgers(trials.DEFAULT_TRIALS_DIR))).toEqual([]);
     });
 
+    test('t134 collapses matching results within each window and retains distinct results', () => {
+        // Deltas, not totals: later ledger files must not break this test
+        const view = trials.loadLedgers(trials.DEFAULT_TRIALS_DIR);
+        const list = trials.buildTrials(view);
+        const withoutT134 = list.filter(t => !t.writer.startsWith('t134-bounded-bars'));
+        expect(list.length - withoutT134.length).toBe(42);
+        const all = trials.countTrials(list).overall;
+        const rest = trials.countTrials(withoutT134).overall;
+        expect(all.distinct_configurations - rest.distinct_configurations).toBe(19);
+        expect(all.new_trials - rest.new_trials).toBe(41);
+        expect(all.duplicate_records).toBe(all.new_trials - all.distinct_configurations);
+        expect(all.distinct_configurations).toBeLessThan(all.new_trials);
+        const rows = trials.summaryTable(list.filter(trial => trial.writer.startsWith('t134-bounded-bars')));
+        const keys = trials.configurationKeys(rows);
+        const first = rows.findIndex(row => row.purpose.includes('six-week'));
+        const sameWindow = row => row.param_hash === rows[first].param_hash && row.from === rows[first].from &&
+            row.to === rows[first].to;
+        const identical = rows.findIndex((row, i) => i > first && sameWindow(row) &&
+            row.commit !== rows[first].commit && row.r_sha256 === rows[first].r_sha256);
+        const different = rows.findIndex((row, i) => i > first && sameWindow(row) &&
+            row.commit !== rows[first].commit && row.r_sha256 !== rows[first].r_sha256);
+        expect(identical).toBeGreaterThan(first);
+        expect(different).toBeGreaterThan(first);
+        expect(keys[identical]).toBe(keys[first]);
+        expect(keys[different]).not.toBe(keys[first]);
+        const key = row => JSON.stringify([row.family, row.strategy, row.param_hash]);
+        const earlier = new Set(trials.summaryTable(withoutT134).filter(row => !row.amended).map(key));
+        const added = new Set(trials.summaryTable(list).filter(row => !row.amended).map(key)
+            .filter(config => !earlier.has(config)));
+        const hash = 'cbe724c664978ae0977e32c8faf061c5a1034742f181dcc09d023a5b67346aef';
+        expect(added).toEqual(new Set([key({family: 'zone-baseline', strategy: 'zones', param_hash: hash})]));
+        expect(earlier.has(key({family: 'v03-zone-break', strategy: 'zones', param_hash: hash}))).toBe(true);
+    });
+
     test('the benchmark trials committed with PR #142 are unchanged, and are not amend records', () => {
         const view = trials.loadLedgers(trials.DEFAULT_TRIALS_DIR);
         const own = view.records.filter(r => r.writer === 'v05a-tsmom-benchmark');

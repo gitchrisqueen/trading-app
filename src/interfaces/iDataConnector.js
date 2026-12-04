@@ -236,11 +236,11 @@ class iDataConnector {
     }
 
     /**
-     * Change size and stop price of an existing stop order.
+     * Change size and stop price of an existing stop order. Must not throw for an exchange refusal.
      * @param {string} orderId
      * @param {number} orderSizeUSD
      * @param {number} stopPrice
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>}  true when the exchange accepted the edit, false when it failed
      */
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
         throw notImplemented(this, 'editStopOrder');
