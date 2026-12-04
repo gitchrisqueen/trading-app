@@ -481,6 +481,17 @@ describe('getAccountTotal(currency) for coins other than BTC (issue #154)', () =
         expect(d.getAccountTotalBTC()).toBe(2);
     });
 
+    test('the total is the equity alone, as for BTC: total_pl is not added on top', async () => {
+        summaries.ETH = {currency: 'ETH', equity: 30, total_pl: 4};
+        summaries.BTC = {currency: 'BTC', equity: 2, total_pl: 0.25};
+        const d = connector(['ETH']);
+        await d.init();
+        expect(d.getAccountTotal('ETH')).toBe(30);
+        expect(d.getAccountTotal('BTC')).toBe(2);
+        handlers['user.portfolio.eth']({currency: 'ETH', equity: 32, total_pl: 6});
+        expect(d.getAccountTotal('ETH')).toBe(32);
+    });
+
     test('a currency that was never fetched is NaN, never 0', async () => {
         const d = connector(['ETH']);
         expect(d.getAccountTotal('ETH')).toBeNaN();

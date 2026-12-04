@@ -84,8 +84,10 @@ currency, with the meaning of `getAccountTotalBTC`: the equity, which already in
 `getAccountTotal('BTC')` equals `getAccountTotalBTC()`. The engine calls it only for an instrument that does not
 settle in BTC. `Deribit` keeps one portfolio per currency named in its `accountCurrencies` constructor option, each
 filled by `get_account_summary(<currency>)` and the `user.portfolio.<currency>` channel after BTC is set up. A
-currency it was not asked to track, or that has not reported a finite equity, is `NaN`, never 0. A failed summary or
-subscription for one currency is printed with `console.error` and leaves that currency `NaN`; BTC is not affected.
+currency it was not asked to track, or that has not reported a finite equity, is `NaN`, never 0. BTC is unchanged:
+it reads `getAccountTotalBTC()`, whose starting portfolio holds an equity of 0 until the first BTC summary. A failed
+summary or subscription for one currency is printed with `console.error` and leaves that currency `NaN`; BTC is not
+affected.
 The client resolves an exchange error as `{error}` rather than rejecting, so a rejection, an `{error}` reply, a summary
 without a finite equity, and a subscribe reply that does not list the channel all count as failures. After a failed
 subscription no listener is added. Limit: a currency other than BTC records no receive time and has no refresh, so a
