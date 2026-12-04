@@ -79,9 +79,11 @@ One pair, at most, to show that the wiring runs end to end. It is not a result a
   holdout boundary, is read), default costs, every other setting at its default.
 - Two configurations: the filter off (no key) and the filter on. No other runs.
 - Expected before running: the filter-on run cannot reach the minimum training size, because the baseline halted
-  after 35 trades (on an earlier master), well under the 140 or more closed trades it needs. If so, both runs take
+  after 35 trades (on an earlier master), well under the 140 closed trades it needs at best (70 wins and 70 losses;
+  about 280 at a 25% win rate). If so, both runs take
   the same trades, and the pair shows only that a config with the filter on runs and takes every trade while
-  untrained. The pair is reported as it comes out, with each run's halt reason and date.
+  untrained. The trade set the model reads is the one fixed under Limits (selection feedback). The pair is reported
+  as it comes out, with each run's halt reason and date.
 
 ## Limits
 
@@ -90,6 +92,14 @@ One pair, at most, to show that the wiring runs end to end. It is not a result a
   total.
 - The features are correlated, and the ridge penalty shrinks correlated weights together; individual weights are not
   read as effects.
+- **Selection feedback (censoring).** A skipped trade never opens, so it never has an outcome. Once the filter has
+  skipped a trade, the training set holds only the trades the filter let through, and the model refits on data its
+  own earlier decisions chose. That biases the fitted chance of a win and the break-even rate, and it can keep
+  blocking a region of the features it never sees again (the reject-inference problem). Fixed now for V07b: the
+  trades passed to the model are the run's own closed zone trades, which with the filter on are the taken trades
+  only; no outcome is invented for a skipped trade. Every result with the filter on carries this caveat.
+- An expanding window that refits on every earlier trade assumes the chance of a win does not drift over time; a
+  regime change is averaged in, not detected.
 - The training trades are the run's own earlier trades. Their outcomes depend on the same risk limits, costs and exit
   rules as the candidate's; a change to any of those changes the training set.
 - Closed trades overlap in time with each other, so the trades are not independent draws; the events-per-feature
