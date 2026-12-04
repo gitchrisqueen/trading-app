@@ -16,12 +16,13 @@ const MARKET_SETUPS = Object.freeze(['spec', 'legacy']);
 const MINUTE = 1;
 const DAY = 24 * 60 * MINUTE;
 const WEEK = 7 * DAY;
-const MONTH = 30 * DAY; // nominal; a month varies, and monthly bars are not supplied yet
+const MONTH = 30 * DAY; // nominal; a month bar is a calendar month (issue #155), 28 to 31 days
 
 /**
  * How many days of history init() loads for each timeframe role. The rule of thumb is enough bars for several zones
  * on each role. The daily and hourly values are the ones the engine used before T25 (3 months, 31 days, 3 days).
- * The weekly and monthly values are research defaults, untested: those presets cannot start yet.
+ * The weekly and monthly values are research defaults, untested in a run (issue #155): 52 weeks and 24 months of HTF
+ * bars.
  */
 const HISTORY_DAYS_DEFAULT = Object.freeze({HTF: 93, ITF: 31, LTF: 3});
 
@@ -63,6 +64,8 @@ function timeframeMinutes(timeframe) {
 /**
  * Why a timeframe cannot be supplied, or null when it can. Live, Deribit's history and chart subscription must offer
  * the resolution. In a backtest the aggregator builds any whole number of minutes up to one day from 1-minute bars.
+ * Above one day only one week ('1W') and one calendar month ('1M') are supplied (issue #155): the aggregator builds
+ * them, and the Deribit connector builds them from its daily bars.
  * @param {number|string} timeframe
  * @param {boolean} isBacktest
  * @returns {string|null}
@@ -73,8 +76,11 @@ function supplyProblem(timeframe, isBacktest) {
         return `timeframe ${JSON.stringify(timeframe)} is not minutes or a number followed by H, D, W or M`;
     }
     if (minutes > DAY) {
-        return `${timeframe} bars are not supplied yet: Deribit's chart data has no resolution above 1D and the ` +
-            'backtest aggregator builds none above one day';
+        if (/^1[WM]$/.test(String(timeframe).trim().toUpperCase())) {
+            return null;
+        }
+        return `${timeframe} bars are not supplied: above one day only 1W and 1M are built (from Deribit's 1D bars ` +
+            'live, by the aggregator in a backtest)';
     }
     if (!isBacktest && !DERIBIT_MINUTES.includes(minutes)) {
         return `Deribit has no ${timeframe} resolution (it offers ${DERIBIT_MINUTES.join(', ')} minutes) and the ` +
@@ -134,15 +140,17 @@ function assertTimeframesSupplied(timeframes, isBacktest) {
 }
 
 /**
- * Days of history init() loads per role. A set equal to a named preset uses that preset's windows; any other set
- * (a custom triple) uses `fallbackDays`.
+ * Days of history init() loads per role. A set equal to a named preset (the weekly one with either LTF) uses that
+ * preset's windows; any other set (a custom triple) uses `fallbackDays`.
  * @param {{HTF, ITF, LTF}} timeframes
  * @param {{HTF: number, ITF: number, LTF: number}} [fallbackDays]
  * @returns {{HTF: number, ITF: number, LTF: number}}
  */
 function historyDaysFor(timeframes, fallbackDays = HISTORY_DAYS_DEFAULT) {
     const same = (preset) => ROLES.every(r => timeframeMinutes(preset[r]) === timeframeMinutes(timeframes[r]));
-    const match = Object.values(TIMEFRAME_PRESETS).find(same);
+    // The weekly preset with `weeklyLtfMinutes: 60` is still the weekly preset (issue #155)
+    const presets = Object.values(TIMEFRAME_PRESETS).concat([Object.assign({}, TIMEFRAME_PRESETS.weekly, {LTF: 60})]);
+    const match = presets.find(same);
     return match ? match.historyDays : fallbackDays;
 }
 

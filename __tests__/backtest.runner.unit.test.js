@@ -83,9 +83,10 @@ describe('timeframe presets and warm-up arithmetic', () => {
         expect(resolveTimeframes({HTF: 15, ITF: 5, LTF: 1})).toEqual({HTF: 15, ITF: 5, LTF: 1});
     });
 
-    test.each([['weekly'], [{HTF: 5, ITF: 15, LTF: 1}], [{HTF: 15, ITF: 5}]])('refuses %j', (tf) => {
-        expect(() => resolveTimeframes(tf)).toThrow();
-    });
+    test.each([[{HTF: '2W', ITF: '1D', LTF: 60}], [{HTF: 5, ITF: 15, LTF: 1}], [{HTF: 15, ITF: 5}]])('refuses %j',
+        (tf) => {
+            expect(() => resolveTimeframes(tf)).toThrow();
+        });
 
     test('timeframe values map to minutes; one week and one calendar month are accepted (#155)', () => {
         const m = HistoricalDataConnector.timeframeMinutes;

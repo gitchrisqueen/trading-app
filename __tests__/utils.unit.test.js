@@ -107,7 +107,8 @@ describe(`removePriceOption() Test`, () => {
     });
 });
 
-let daysInMonth = ut.daysInMonth(new Date().getMonth() + 1, new Date().getFullYear());
+// Issue #155: a month is its nominal 30 days, whatever the wall clock's month (it used to read today's month)
+const daysInMonth = 30;
 
 describe.each([
     [1, 1],

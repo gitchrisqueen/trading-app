@@ -89,12 +89,14 @@ describe('config', () => {
         expect(() => normaliseConfig(Object.assign({stopBufferTicks: -1}, base))).toThrow(/stopBufferTicks/);
     });
 
-    test('marketSetup accepts spec and legacy; legacy Daily is 1D / 180 / 60; weekly is refused with a reason', () => {
+    test('marketSetup accepts spec and legacy; legacy Daily is 1D / 180 / 60; 2W is refused with a reason', () => {
         const base = {data: {manifest: 'm'}, from: '2024-01-01', to: '2024-02-01'};
         expect(normaliseConfig(Object.assign({marketSetup: 'legacy'}, base)).timeframes)
             .toEqual({HTF: '1D', ITF: 180, LTF: 60});
         expect(() => normaliseConfig(Object.assign({marketSetup: 'old'}, base))).toThrow(/marketSetup/);
-        expect(() => normaliseConfig(Object.assign({timeframes: 'weekly'}, base))).toThrow(/not supplied yet/);
+        // Weekly and monthly run since #155; above one day only 1W and 1M are supplied
+        expect(() => normaliseConfig(Object.assign({timeframes: {HTF: '2W', ITF: '1D', LTF: 60}}, base)))
+            .toThrow(/not supplied/);
     });
 
     test('sizingMode accepts spec and legacy and refuses anything else', () => {

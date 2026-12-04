@@ -47,11 +47,10 @@ For a multi-month run, give Node more heap: `node --max-old-space-size=12000 scr
 - `portfolio.legs` is the list of legs, at most 99. Each leg is a run config ([backtest.md](backtest.md)) without
   `family` and `purpose`. Every other top-level key (here `from` and `to`) is shared by every leg. When a leg sets a
   key, its value replaces the shared one whole: a leg's `broker` replaces the shared `broker`, it is not merged.
-- The timeframes take a preset (`daily`, `hourly`) or explicit `{"HTF", "ITF", "LTF"}`. A leg on `weekly` or
-  `monthly` is refused before anything is written. The message names the missing bars (`HTF: 1W bars are not
-  supplied yet`). The backtest aggregator builds `1W` and `1M` bars ([backtest-data.md](backtest-data.md), issue
-  #155), but the engine's start-up check still refuses the two presets until the live connector builds them too (the
-  second PR of #155).
+- The timeframes take a preset (`daily`, `hourly`, and since issue #155 `weekly` and `monthly`, whose `1W` and `1M`
+  bars the aggregator builds: [backtest-data.md](backtest-data.md)) or explicit `{"HTF", "ITF", "LTF"}`. A leg whose
+  bars cannot be supplied (above one day, anything but `1W` and `1M`) is refused before anything is written, and the
+  message names the role and the reason.
 - An instrument that the venue config does not list (only BTC-PERPETUAL is listed) needs `instrumentSpec`: the
   `instrument.json` that `npm run fetch:deribit` writes next to the data ([data.md](data.md)). Its contents are
   loaded into the normalised config, so they are part of the config hash and the trial record. `startingEquity` is

@@ -239,9 +239,10 @@ describe('planLegs and run ids', () => {
 
 describe('every leg is checked before the first replay', () => {
     test.each([
-        ['weekly', {timeframes: 'weekly'}, /Leg 2: Timeframe set .*HTF: 1W bars are not supplied yet/],
-        ['monthly', {timeframes: 'monthly'}, /Leg 2: Timeframe set .*HTF: 1M bars are not supplied yet/],
-    ])('the %s preset is refused, naming the missing bars, and nothing is written', async (_, extra, message) => {
+        // The weekly and monthly presets run since #155; above one day only 1W and 1M are supplied
+        ['2W', {timeframes: {HTF: '2W', ITF: '1D', LTF: 60}}, /Leg 2: Timeframe set .*HTF: 2W bars are not supplied/],
+        ['3M', {timeframes: {HTF: '3M', ITF: '1W', LTF: '1D'}}, /Leg 2: Timeframe set .*HTF: 3M bars are not supplied/],
+    ])('a %s HTF is refused, naming the missing bars, and nothing is written', async (_, extra, message) => {
         const box = sandbox();
         await expect(portfolioCmd.runPortfolio(portfolioConfig([btcLeg(), btcLeg(extra)]),
             Object.assign({out: box.out, trial: box.trial}, quiet))).rejects.toThrow(message);

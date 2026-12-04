@@ -1810,8 +1810,7 @@ class TradingLogic {
             return [];
         }
         let now = this.clock.now();
-        let length = tlUtils.getTimeFrameInMinutes(timeframe) * 60 * 1000;
-        return this.getBars(timeframe).filter((bar) => bar.time + length <= now)
+        return this.getBars(timeframe).filter((bar) => tlUtils.getBarCloseTime(timeframe, bar.time) <= now)
             .sort((a, b) => a.time - b.time);
     }
 

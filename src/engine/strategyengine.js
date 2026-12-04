@@ -74,9 +74,8 @@ function closedBars(barMap, timeframe, now) {
     if (!barMap || barMap.size === 0) {
         return [];
     }
-    let length = tlUtils.getTimeFrameInMinutes(timeframe) * 60 * 1000;
-    return Array.from(getBarsMapped(barMap, 0, now, now).values()).filter((bar) => bar.time + length <= now)
-        .sort((a, b) => a.time - b.time);
+    return Array.from(getBarsMapped(barMap, 0, now, now).values())
+        .filter((bar) => tlUtils.getBarCloseTime(timeframe, bar.time) <= now).sort((a, b) => a.time - b.time);
 }
 
 /**
