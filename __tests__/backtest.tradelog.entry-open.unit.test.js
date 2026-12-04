@@ -80,7 +80,7 @@ describe('entry_open_at_end anomaly', () => {
     });
 
     test('two resting entries are two anomalies in request order, after the ledger anomalies', () => {
-        const flip = [fill(1, `${UID}|entry`, 'buy', 100, 2, 0, 2), fill(2, 'manual|entry', 'sell', 110, 5, 20, -3)];
+        const flip = [fill(1, `${UID}|entry`, 'buy', 100, 2, 0, 2), fill(2, 'manual|flip', 'sell', 110, 5, 20, -3)];
         const requests = [entryRequest(0, UID), entryRequest(3, OTHER), entryRequest(4, LATE)];
         const {anomalies} = buildTradeLog({ledger: flip, requests, spec: LINEAR,
             markToMarket: {time: at(10), price: 100, takerFeeRate: 0.001}});

@@ -1437,6 +1437,138 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
     });
 });
 
+describe('#284: the risk equity per settlement currency on Deribit', () => {
+    const ETH_SPEC = {name: 'ETH-PERPETUAL', inverse: true, tickSize: 0.05, contractSize: 1,
+        settlementCurrency: 'ETH', takerFee: 0.0005};
+    const BTC_SPEC = {name: 'BTC-PERPETUAL', inverse: true, tickSize: 0.5, contractSize: 10,
+        settlementCurrency: 'BTC', takerFee: 0.0005};
+    let api, handlers, summaries, now;
+
+    beforeEach(() => {
+        now = T;
+        jest.spyOn(Date, 'now').mockImplementation(() => now);
+        handlers = {};
+        summaries = {BTC: {currency: 'BTC', equity: 2}, ETH: {currency: 'ETH', equity: 30}};
+        api = new Connection();
+        api.WSdomain = 'test.deribit.com';
+        api.authenticated = true;
+        api.connect = jest.fn(() => Promise.resolve());
+        api.disable_cancel_on_disconnect = jest.fn(() => Promise.resolve());
+        api.get_instruments = jest.fn(() => Promise.resolve({result: []}));
+        api.get_account_summary = jest.fn((currency) => Promise.resolve({result: summaries[currency]}));
+        api.subscribe = jest.fn(() => Promise.resolve());
+        api.on = jest.fn((channel, callback) => {
+            handlers[channel] = callback;
+        });
+    });
+
+    async function connector(currencies) {
+        const d = new Deribit(api, false, {env: {}, accountCurrencies: currencies});
+        await d.init();
+        return d;
+    }
+
+    const riskEngine = (d, spec) => new TradingLogic(d, false, {instrumentSpec: spec, killSwitch: () => null,
+        riskStore: rl.memoryStore(), clock: {now: () => now}});
+
+    test('a Deribit tracking ETH gives the ETH equity for an ETH-settled spec, NaN once older than maxEquityAgeMs',
+        async () => {
+            const d = await connector(['ETH']);
+            const tl = riskEngine(d, ETH_SPEC);
+            expect(tl.getRiskEquity()).toBe(30);
+            now = T + 60000;
+            expect(tl.getRiskEquity()).toBe(30);
+            now = T + 60001;
+            expect(tl.getRiskEquity()).toBeNaN();
+            // A push on the ETH channel is stamped, so the equity is fresh again
+            handlers['user.portfolio.eth']({currency: 'ETH', equity: 31});
+            expect(tl.getRiskEquity()).toBe(31);
+        });
+
+    test('the BTC risk equity is unchanged when ETH is tracked', async () => {
+        const d = await connector(['ETH']);
+        expect(riskEngine(d, BTC_SPEC).getRiskEquity()).toBe(2);
+        expect(d.getEquitySnapshot()).toEqual({equity: 2, currency: 'BTC', time: T});
+    });
+
+    test('a currency that is not tracked is NaN, never 0 and never the BTC figure', async () => {
+        const d = await connector([]);
+        expect(riskEngine(d, ETH_SPEC).getRiskEquity()).toBeNaN();
+        expect(d.getEquitySnapshot('ETH')).toEqual({equity: NaN, currency: 'ETH', time: null});
+        expect(d.getEquitySnapshot('BTC')).toEqual({equity: 2, currency: 'BTC', time: T});
+    });
+
+    test('each snapshot carries its own currency and receive time; the code is case-blind', async () => {
+        const d = await connector(['ETH']);
+        now = T + 5000;
+        handlers['user.portfolio.btc']({currency: 'BTC', equity: 2.5});
+        expect(d.getEquitySnapshot('eth')).toEqual({equity: 30, currency: 'ETH', time: T});
+        expect(d.getEquitySnapshot('BTC')).toEqual({equity: 2.5, currency: 'BTC', time: T + 5000});
+        handlers['user.portfolio.eth']({currency: 'ETH'});
+        expect(d.getEquitySnapshot('ETH')).toEqual({equity: NaN, currency: 'ETH', time: T + 5000});
+    });
+
+    test('an ETH summary that failed leaves no time, and a failed ETH subscription drops the snapshot', async () => {
+        summaries.ETH = undefined;
+        let d = await connector(['ETH']);
+        expect(d.getEquitySnapshot('ETH')).toEqual({equity: NaN, currency: 'ETH', time: null});
+        summaries.ETH = {currency: 'ETH', equity: 30};
+        // Its channel is subscribed, so the refresh fills it
+        await d.refreshAccountIfOlderThan(1000);
+        expect(d.getEquitySnapshot('ETH')).toEqual({equity: 30, currency: 'ETH', time: T});
+        api.subscribe = jest.fn((scope, channel) => Promise.resolve(channel === 'user.portfolio.eth' ?
+            {error: {message: 'refused'}} : {}));
+        d = await connector(['ETH']);
+        expect(d.getEquitySnapshot('ETH')).toEqual({equity: NaN, currency: 'ETH', time: null});
+        expect(riskEngine(d, ETH_SPEC).getRiskEquity()).toBeNaN();
+    });
+
+    test('the refresh re-reads each tracked currency that is older than the age, and only those', async () => {
+        const d = await connector(['ETH']);
+        api.get_account_summary.mockClear();
+        now = T + 1000;
+        await d.refreshAccountIfOlderThan(1000);
+        expect(api.get_account_summary).not.toHaveBeenCalled();
+        now = T + 1001;
+        summaries.ETH = {currency: 'ETH', equity: 33};
+        await d.refreshAccountIfOlderThan(1000);
+        expect(api.get_account_summary.mock.calls).toEqual([['BTC', true], ['ETH', true]]);
+        expect(d.getEquitySnapshot('ETH')).toEqual({equity: 33, currency: 'ETH', time: T + 1001});
+        // Only ETH is old: BTC was just pushed
+        now = T + 3000;
+        handlers['user.portfolio.btc']({currency: 'BTC', equity: 2});
+        api.get_account_summary.mockClear();
+        await d.refreshAccountIfOlderThan(1000);
+        expect(api.get_account_summary.mock.calls).toEqual([['ETH', true]]);
+    });
+
+    test('a failed refresh never rejects and keeps the old time, so the stale equity stays NaN', async () => {
+        const d = await connector(['ETH']);
+        const tl = riskEngine(d, ETH_SPEC);
+        now = T + 60001;
+        summaries.ETH = {currency: 'ETH', equity: null};
+        await expect(d.refreshAccountIfOlderThan(30000)).resolves.toBeUndefined();
+        api.get_account_summary = jest.fn((currency) => (currency === 'ETH' ?
+            Promise.reject(new Error('down')) : Promise.resolve({result: summaries[currency]})));
+        await expect(d.refreshAccountIfOlderThan(30000)).resolves.toBeUndefined();
+        api.get_account_summary = jest.fn(() => Promise.resolve({error: {message: 'too many requests'}}));
+        await expect(d.refreshAccountIfOlderThan(30000)).resolves.toBeUndefined();
+        expect(d.getEquitySnapshot('ETH')).toEqual({equity: 30, currency: 'ETH', time: T});
+        expect(tl.getRiskEquity()).toBeNaN();
+    });
+
+    test('a currency whose subscription failed is not re-read', async () => {
+        api.subscribe = jest.fn((scope, channel) => (channel === 'user.portfolio.eth' ?
+            Promise.reject(new Error('refused')) : Promise.resolve()));
+        const d = await connector(['ETH']);
+        api.get_account_summary.mockClear();
+        now = T + 60001;
+        await d.refreshAccountIfOlderThan(1000);
+        expect(api.get_account_summary.mock.calls).toEqual([['BTC', true]]);
+        expect(d.getEquitySnapshot('ETH').equity).toBeNaN();
+    });
+});
+
 describe('round 2 fixes: clearing a clock-skew halt, releasing the lock on exit', () => {
     test('clearing a clock-skew halt starts the trading day again and keeps the high-water mark', () => {
         const file = path.join(tmpDir(), 'risk-state.json');
