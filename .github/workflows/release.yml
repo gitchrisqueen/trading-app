@@ -2,7 +2,8 @@
 #
 # Once an hour (and on demand) this workflow cuts a release only when BOTH hold:
 #   1. master has a releasable commit (feat, fix, perf, or a breaking change) since the newest v* tag.
-#   2. the newest "TradingApp Workflow CI" push run on master HEAD succeeded.
+#   2. the newest "TradingApp Workflow CI" push run on master HEAD succeeded. A run that is still
+#      going is waited for, up to 20 minutes (scripts/ci/wait-for-tested.sh); otherwise the hour skips.
 # A release is: tag vX.Y.Z, a GitHub Release with generated notes, and the Docker image
 # frostbyte07/btc-trading-app:vX.Y.Z plus :latest. No release PR, no commit back to master.
 #
@@ -47,7 +48,8 @@ jobs:
     name: Is a release due
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Up to 20 minutes waiting for HEAD's Jest run, plus checkout and the checks.
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -132,18 +134,22 @@ jobs:
           fi
 
           # (b) Jest passed on this commit, or for a docs-only HEAD on the newest tested commit
-          # below it (scripts/ci/tested-state.sh prints "<sha> <status>:<conclusion>").
-          TESTED=$(bash scripts/ci/tested-state.sh "$HEAD_SHA")
-          TESTED_SHA=${TESTED%% *}
-          STATE=${TESTED#* }
-          if [ -z "$TESTED" ]; then STATE=""; fi
-          if [ "$STATE" != "completed:success" ]; then
-            echo "::notice::$COUNT releasable commit(s), but Jest on master is '${STATE:-missing}' for ${TESTED_SHA:-HEAD $HEAD_SHA}, not completed:success. The next run tries again."
+          # below it. A run that is still going is waited for (30 s polls, 20 min at most), and a
+          # HEAD that moves restarts the wait once. scripts/ci/wait-for-tested.sh prints
+          # "go <sha> <state> <head>" or "skip <sha> <reason>".
+          VERDICT=$(bash scripts/ci/wait-for-tested.sh "$HEAD_SHA")
+          read -r DECISION JUDGED_SHA STATE FINAL_HEAD <<<"$VERDICT"
+          if [ "$DECISION" != "go" ]; then
+            echo "::notice::$COUNT releasable commit(s), but not releasing: Jest on master is '${STATE:-missing}' for ${JUDGED_SHA:-HEAD $HEAD_SHA}. The next run tries again."
             echo "go=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          echo "::notice::$COUNT releasable commit(s) and Jest is green on $TESTED_SHA (HEAD is $HEAD_SHA). Releasing."
+          # master may have moved during the wait. Release the HEAD that was judged (a later
+          # source_sha line overrides the earlier one); the release job checks again that master
+          # is still that commit.
+          echo "source_sha=$FINAL_HEAD" >> "$GITHUB_OUTPUT"
+          echo "::notice::$COUNT releasable commit(s) and Jest is green on $JUDGED_SHA (HEAD is $FINAL_HEAD). Releasing."
           echo "go=true" >> "$GITHUB_OUTPUT"
 
   release:
