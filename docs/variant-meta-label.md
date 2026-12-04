@@ -107,6 +107,37 @@ One pair, at most, to show that the wiring runs end to end. It is not a result a
   untrained. The trade set the model reads is the one fixed under Limits (selection feedback). The pair is reported
   as it comes out, with each run's halt reason and date.
 
+## Smoke test result (run 2026-12-04 on commit 5007caa, master 5c097c7 plus V07b)
+
+Trials `tr_59a3801abc6a2e08` (off, family `zone-baseline`) and `tr_c147098c370e5101` (on, family `v07-meta-label`),
+both finished, in `eval/trials/v07b-meta-label-filter.jsonl`. No other run was made.
+
+**The two runs are the same run.** Ledger sha256 `6d7f48c400287ce8...` and order-call sha256 `657d43ea1ad6672f...` are
+equal; the 1,528 decision records are equal once the filter-on records' `metaLabel` facts and `blocked: null` are
+removed; no bracket was blocked. The model never trained: at the last decision 66 trades had closed before it, 18 of
+them wins and 48 losses, both under the 70 it needs. As fixed before the run, the pair shows only that the filter
+runs end to end and takes every trade while untrained. It says nothing about whether the zone features predict
+anything.
+
+| | Filter off | Filter on |
+|---|---|---|
+| How the run ended | **Halted by the drawdown limit**: 15.33% against 15%, equity 1.0204 BTC against a high-water mark of 1.2052, with the last trade's stop exit, 2025-03-22 13:28 UTC. No entry after that | the same |
+| Pauses | five loss-streak pauses (5 losses in a row), to 2025-01-06, 2025-03-06, 2025-03-11, 2025-03-16 and 2025-03-22 | the same |
+| Period the trades cover | first entry 2024-12-20 17:56 UTC, last entry 2025-03-22 11:52 UTC | the same |
+| Trades | 67, all closed, 18 wins | the same |
+| Mean net R | -0.117 | the same |
+| Mean fees, in R | 0.226 | the same |
+| Mean R before fees and funding | 0.109 | the same |
+| Entries filled as taker | 0 of 67 | the same |
+
+The halt is the drawdown limit, not the clock check. Under the go/no-go rules a halt in a test window fails a
+candidate, so neither configuration is a candidate. The trade count (67) differs from the 35 of the earlier-master
+baseline the expectation above was based on. The engine has changed since that baseline (for example issues #179 and
+#193), so the two counts are not comparable; both runs of this pair ran on the same commit. Since issue #179 a limit
+entry is no longer re-sent as a stop-market order, which is why no entry filled as taker. Fees (0.226R a trade) are
+about twice the mean R before costs (0.109R). One year, one market and one regime (the trades end in March 2025) can
+show nothing about a model that has not trained.
+
 ## Limits
 
 - No sample this program has can train the model meaningfully. A trained model on a few hundred trades would still
