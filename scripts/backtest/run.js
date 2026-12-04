@@ -598,6 +598,7 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
             summary: {bars_replayed: summary.bars_replayed, fills: summary.fills,
                 order_requests: summary.order_requests},
             metrics: metrics, metricsError: report ? metricsError : 'report skipped (--no-report)',
+            halt: result.result.halt,
         }, {time: now()});
         return Object.assign(result, {trades: trades || null});
     } catch (error) {

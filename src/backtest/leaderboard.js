@@ -686,7 +686,8 @@ function buildLeaderboard({view, cards, holdoutStartMs, holdoutStart}) {
             const isCandidate = !f.candidate || f.candidate.trial_id === r.trial_id;
             entries.push({id: r.trial_id, kind: 'run', family, out_of_sample: OOS_DECLARED, run_id: r.run_id,
                 param_hash: r.param_hash, repeat_of: r.repeat_of, purpose: r.purpose, from: r.from, to: r.to,
-                ledger_trades: r.n_trades, card: cardStatus(r.trial_id, verified, refusedByKey),
+                ledger_trades: r.n_trades, ...(r.halt ? {halt: r.halt} : {}),
+                card: cardStatus(r.trial_id, verified, refusedByKey),
                 score: v ? scoreSummary(v.scored) : null,
                 statistics: {dsr: isCandidate ? statSummary(f.dsr) : {status: 'cannot_compute',
                     reason: 'not_family_candidate', detail: 'the deflated Sharpe ratio is computed for the ' +
@@ -753,6 +754,11 @@ function runNote(row, verified) {
     if (verified && verified.randomEntry) {
         notes.push(`random-entry baseline does not apply (${verified.randomEntry.reason_code}): ` +
             `${verified.randomEntry.reason} The random_entry_baseline floor fails`);
+    }
+    if (row.halt) {
+        // Display only (issue #245): the halt is in the finished record, and no score or promotion rule reads it
+        notes.push(`halted by the ${row.halt.limit} limit at ${row.halt.at}` + (row.halt.drawdown_pct === null ? '' :
+            `, drawdown ${row.halt.drawdown_pct}%`));
     }
     return notes.length ? notes.join('; ') : null;
 }
@@ -929,6 +935,6 @@ module.exports = {
     buildLeaderboard, renderMarkdown, promotionDecision, promotionTable, verifyCard, compareEntries, escapeMd,
     stableStringify, canonical, sortKeys, cardHash, cmp, walkForwardCardId, CardRefused,
     LEADERBOARD_VERSION, CARD_VERSION, CARD_NAME_RE, SCORE_FLOORS, SCORE_MIN_EXCLUSIVE, REQUIRED_WRITER_CHECKS,
-    WF_REQUIRED_WRITER_CHECKS,
+    WF_REQUIRED_WRITER_CHECKS, runNote,
     PROMOTION_MEANING, OOS_STITCHED, OOS_DECLARED,
 };

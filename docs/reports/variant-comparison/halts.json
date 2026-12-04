@@ -1,5 +1,5 @@
 {
-  "about": "Risk-limit halts of finished trials, copied from the committed result docs named in each source (read from the run logs' RISK LIMIT lines by the PR that ran the trial). The ledger does not hold halts. Read by npm run report:variants; a halt of null means the source says the run was not halted. A trial missing here is shown as 'not recorded'.",
+  "about": "Risk-limit halts of finished trials, copied from the committed result docs named in each source (read from the run logs' RISK LIMIT lines by the PR that ran the trial). The fallback for finished records written before issue #245, which have no halt field of their own (a record that has one is read from the ledger instead). Read by npm run report:variants; a halt of null means the source says the run was not halted. A trial missing here is shown as 'not recorded'.",
   "trials": {
     "tr_01cfa89dbde3ec67": {
       "run_id": "v13-n10-2025-m193-01-BTC-PERPETUAL-daily",
