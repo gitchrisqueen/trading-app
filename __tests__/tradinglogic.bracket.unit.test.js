@@ -1020,6 +1020,138 @@ describe('resting entries of finished or non-active brackets (issue #153)', () =
     });
 });
 
+describe('a resting entry with no owning bracket after a restart (issue #277)', () => {
+    // A uid this process never placed: not finished, not active (the restart fixture)
+    const ORPHAN = 'S:9900|E:10000|T:10300|1600000000|1600000100';
+    const NEXT = 'S:9900|E:10000|T:10300|1800000000|1800000100';
+    let errorSpy;
+    beforeEach(() => {
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => {
+        errorSpy.mockRestore();
+    });
+
+    function rest(c, uid, leg, direction = 'buy') {
+        c.live.set(uid + '|' + leg, {label: uid + '|' + leg, price: 10000, direction: direction, amount: 30,
+            order_id: uid + leg});
+    }
+
+    function cancelled(c) {
+        return c.cancelByLabel.mock.calls.map((call) => call[0]);
+    }
+
+    function alerts() {
+        return errorSpy.mock.calls.map((args) => args[0] + '');
+    }
+
+    async function polls(tl, n) {
+        for (let i = 0; i < n; i++) {
+            await tl.handleOpenOrders();
+        }
+    }
+
+    test('flat, no bracket: the entry is cancelled on the first poll, with one alert line naming it', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        rest(c, ORPHAN, 'entry');
+
+        await tl.handleOpenOrders();
+
+        expect(cancelled(c)).toEqual([ORPHAN + '|entry']);
+        expect(c.live.has(ORPHAN + '|entry')).toBe(false);
+        const lines = alerts().filter((m) => m.includes('no owning bracket'));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain(ORPHAN + '|entry');
+
+        await tl.handleOpenOrders();
+        expect(tl.canOpenNewBracket()).toBe(true);
+        await expect(tl.placeBracketOrder(NEXT, buyBracket(tl))).resolves.toBe(true);
+    });
+
+    test('only the entry is cancelled: stop and target legs are left alone', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        rest(c, ORPHAN, 'entry');
+        rest(c, ORPHAN, 'stop', 'sell');
+        rest(c, ORPHAN, 'target', 'sell');
+        rest(c, NEXT, 'stop', 'sell');
+        rest(c, NEXT, 'target', 'sell');
+
+        await polls(tl, 2);
+
+        expect(cancelled(c)).toEqual([ORPHAN + '|entry']);
+        for (const label of [ORPHAN + '|stop', ORPHAN + '|target', NEXT + '|stop', NEXT + '|target']) {
+            expect(c.live.has(label)).toBe(true);
+        }
+    });
+
+    test('an entry reconcileOrphanPosition adopts in the same poll is left alone', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        // Part of the entry filled before the restart: the position is open and the entry still rests
+        c.position.size = 10;
+        rest(c, ORPHAN, 'entry');
+
+        await polls(tl, 3);
+
+        expect(tl.activeBracket).toMatchObject({uid: ORPHAN, state: 'armed'});
+        expect(cancelled(c)).not.toContain(ORPHAN + '|entry');
+        expect(c.live.has(ORPHAN + '|entry')).toBe(true);
+        expect(alerts().some((m) => m.includes('no owning bracket'))).toBe(false);
+    });
+
+    test('a failed cancel is alerted and retried on the next poll; the instrument stays held meanwhile', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        rest(c, ORPHAN, 'entry');
+        const base = c.cancelByLabel.getMockImplementation();
+        c.cancelByLabel.mockImplementation(() => Promise.resolve(false));
+
+        await tl.handleOpenOrders();
+
+        expect(cancelled(c)).toEqual([ORPHAN + '|entry']);
+        expect(alerts().some((m) => m.includes(ORPHAN + '|entry') && m.includes('failed'))).toBe(true);
+        expect(tl.canOpenNewBracket()).toBe(false);
+        await expect(tl.placeBracketOrder(NEXT, buyBracket(tl))).resolves.toBe(false);
+
+        c.cancelByLabel.mockImplementation(base);
+        await polls(tl, 2);
+
+        expect(cancelled(c)).toEqual([ORPHAN + '|entry', ORPHAN + '|entry']);
+        expect(c.live.has(ORPHAN + '|entry')).toBe(false);
+        expect(tl.canOpenNewBracket()).toBe(true);
+    });
+
+    test('while the position is unknown the entry is not cancelled', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        rest(c, ORPHAN, 'entry');
+        c.getPosition.mockReturnValue(null);
+        jest.spyOn(tl.tradeManager, 'readPositionSize').mockReturnValue(null);
+
+        await polls(tl, 2);
+
+        expect(cancelled(c)).toEqual([]);
+        expect(tl.canOpenNewBracket()).toBe(false);
+    });
+
+    test('scope: once this process has opened a bracket, the start-up sweep no longer runs', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(NEXT, buyBracket(tl));
+        await tl.handleBracketOrderUpdate({label: NEXT + '|entry', order_state: 'cancelled', filled_amount: 0,
+            amount: 30, direction: 'buy'});
+        expect(tl.activeBracket).toBeNull();
+        rest(c, ORPHAN, 'entry');
+
+        await polls(tl, 2);
+
+        expect(cancelled(c)).not.toContain(ORPHAN + '|entry');
+        expect(c.live.has(ORPHAN + '|entry')).toBe(true);
+    });
+});
+
 describe('Deribit.placeOrder reduce_only', () => {
     let mc, dbit;
 
