@@ -279,6 +279,14 @@ const isWeeklyReturn = (v) => isObject(v) && v.basis === EQUITY_BASIS && typeof 
     /^[A-Z]{2,10}$/.test(v.currency) && /^\d{4}-\d{2}-\d{2}$/.test(v.week_start) && Array.isArray(v.values) &&
     v.values.length > 0 && v.values.every(x => Number.isFinite(x) && x >= -1) && Number.isInteger(v.daily_returns) &&
     v.daily_returns >= 0;
+const HALT_KINDS = ['drawdown', 'daily-loss', 'clock-check', 'other'];
+const isFiniteOrNull = (v) => v === null || (typeof v === 'number' && Number.isFinite(v));
+const isTextOrNull = (v) => v === null || typeof v === 'string';
+/** The shape of `halt` in a finished record (issue #245, docs/eval-trials.md): an object, never a bare string. */
+const isHalt = (v) => isObject(v) && HALT_KINDS.includes(v.kind) && typeof v.limit === 'string' &&
+    isMatch(ISO_RE)(v.at) && (v.last_fill_at === null || isMatch(ISO_RE)(v.last_fill_at)) &&
+    ['equity', 'high_water', 'drawdown_pct'].every(k => isFiniteOrNull(v[k])) &&
+    ['currency', 'measured', 'threshold', 'reason'].every(k => isTextOrNull(v[k]));
 const isText = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
 const isMatch = (re) => (v) => typeof v === 'string' && re.test(v);
 const orNull = (ok) => (v) => v === null || ok(v);
@@ -381,6 +389,8 @@ const checkFinished = validating((rec) => {
     // Optional (issue #163): older finished records do not have it, so the record version stays 1
     need(!rec.metrics || !has(rec.metrics, 'weekly_return') || orNull(isWeeklyReturn)(rec.metrics.weekly_return),
         'metrics.weekly_return is malformed');
+    // Optional (issue #245): older finished records do not have it, so the record version stays 1
+    need(!has(rec, 'halt') || orNull(isHalt)(rec.halt), 'halt is malformed');
 });
 
 const checkFailed = validating((rec) => {
@@ -814,7 +824,7 @@ function summaryTable(trials) {
                 param_hash: s.param_hash, instrument: null, timeframe_preset: null, from: null, to: null,
                 run_id: s.run_id, ledger_sha256: s.ledger_sha256, n_trades: null, mean_r: null, sd_r: null,
                 skew: null, kurtosis: null, sharpe_per_trade: null, r_sha256: null, weekly_r: null,
-                weekly_return: null, fills: null, strategy: null, metrics_error: null, error: null,
+                weekly_return: null, fills: null, halt: null, strategy: null, metrics_error: null, error: null,
                 added_by: s.added_by, amend_source: s.source,
                 amend_unknown: Object.keys(s.unknown).sort().join(' ') || null,
                 amend_duplicate_of: t.amend_duplicate_of,
@@ -836,6 +846,7 @@ function summaryTable(trials) {
             kurtosis: pick('kurtosis'), sharpe_per_trade: pick('sharpe_per_trade'), r_sha256: pick('r_sha256'),
             weekly_r: pick('weekly_r'), weekly_return: pick('weekly_return'),
             fills: e && e.stage === 'finished' && e.summary && e.summary.fills !== undefined ? e.summary.fills : null,
+            halt: e && e.stage === 'finished' && e.halt ? e.halt : null,
             strategy: strategyOf(s.config),
             metrics_error: e && e.stage === 'finished' && e.metrics_error ? e.metrics_error : null,
             error: e && e.stage === 'failed' ? `${e.error.name || 'Error'}: ${e.error.message}` : null,
@@ -1091,9 +1102,26 @@ function endTrial(handle, stage, fields, options) {
  * Write the `finished` record: {ledgerSha256, wallSeconds, metrics (an object from summariseReturns, or null),
  * metricsError (text, optional), summary (optional counts)}.
  */
+/** A halt record with local paths removed from its engine-written text fields (`measured`, `threshold`, `reason`). */
+function redactHaltText(halt) {
+    const out = Object.assign({}, halt);
+    for (const key of ['measured', 'threshold', 'reason']) {
+        if (typeof out[key] === 'string') {
+            out[key] = redactLocalPaths(out[key], REPO_ROOT);
+        }
+    }
+    return out;
+}
+
 function finishTrial(handle, fields, options = {}) {
     const extra = {ledger_sha256: fields.ledgerSha256, wall_seconds: fields.wallSeconds,
         summary: fields.summary || null, metrics: fields.metrics || null};
+    // `halt`: the risk-limit halt record, or null for a run that was not halted. Left out when the caller gives none.
+    // Its free text comes from the engine (a state-file error message can name a file), so local paths are redacted
+    // as for `error`, rather than letting assertNoLocalPaths refuse the whole record.
+    if (fields.halt !== undefined) {
+        extra.halt = fields.halt === null ? null : redactHaltText(fields.halt);
+    }
     if (fields.metricsError) {
         extra.metrics_error = redactLocalPaths(String(fields.metricsError), REPO_ROOT);
     }
@@ -1174,7 +1202,7 @@ function auditRuns(runsDir, view) {
 
 module.exports = {
     TrialError, startTrial, finishTrial, failTrial, preflight, assertNoLocalPaths, findLocalPathRecords,
-    amendEntryHash, AMEND_STAGE, AMEND_VERSION, AMEND_KEYS,
+    amendEntryHash, AMEND_STAGE, AMEND_VERSION, AMEND_KEYS, HALT_KINDS,
     // Primitives for the amend command (scripts/eval/amend.js), which writes the records
     internals: {withLock, resolveWriter, toIso, isObject, isText, sha256, validateAmend, amendIdFor,
         AMEND_UNKNOWABLE, AMEND_INPUT_KEYS, MAX_UNKNOWN_WHY},

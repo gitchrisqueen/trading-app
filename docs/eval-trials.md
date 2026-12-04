@@ -101,6 +101,26 @@ Every line is one JSON object ending with `prev`, the sha256 of the previous lin
 
 `finished`: the same `trial_id`, `config_hash`, `run_id`, `ledger_sha256` (the broker ledger of the run), `wall_seconds`, a small `summary` (bars, fills, order requests) and `metrics`, the inputs the later statistics need from the run's trade log: `n_trades`, `mean_r`, `sd_r` (sample), `skew`, `kurtosis` (not excess), `sharpe_per_trade`, `r_sha256` (a hash of the R series) and `weekly_r` (net R by exit week, weeks starting Monday, from `week_start`), and, for a record written since issue #163, `weekly_return` (the weekly return on equity, below). `metrics` is `null` with a `metrics_error` when the report could not be built.
 
+### The halt record
+
+Since issue #245, a `finished` record holds `halt`: why the engine's risk limits stopped the run, or `null` when they did not. It comes from the run result (`runBacktest` returns it), which takes it from the engine's own risk limits at the moment they halt, not from the run log. A pause (the daily-loss pause, the loss-streak pause) is not a halt and is not recorded; the first halt of the run is.
+
+| Field | Meaning |
+|---|---|
+| `kind` | `drawdown`, `clock-check` (the clock-jump and trading-day checks, engine limit `clock-skew`) or `other`. `daily-loss` is reserved: the daily-loss limit pauses and never halts today, so no record carries it |
+| `limit` | The engine's own name for the limit that tripped (`drawdown`, `clock-skew`, `kill-switch`, `handler-errors`, `stuck-handler`, `failed-closes`, `state-file`), so an `other` halt still says which |
+| `at` | The simulated time the halt was raised: the close of the bar in which the engine saw it |
+| `last_fill_at` | The time of the last fill at or before `at`, from the broker ledger (the open time of its bar); `null` when nothing had filled |
+| `equity`, `high_water`, `currency` | The equity the limits last observed, their high-water mark, and the settlement currency of both |
+| `drawdown_pct` | `(high_water - equity) / high_water` in percent, from those two numbers; `null` when either is unknown |
+| `measured`, `threshold`, `reason` | What the engine reported: the measured value and the limit as text, and its reason (`null` when it gave none). Local paths in them are redacted as in `error` |
+
+- **Not halted.** A run that was not halted, a benchmark (`tsmom`, `carry`: they have no risk limits) and a run whose engine reported no halt have `"halt": null`.
+- **Record version.** `halt` is an optional field of a `finished` record, like `metrics.weekly_return`, so the record stays version 1 and the hash chain is unchanged: a record is chained by the hash of its line, and a line with the field is one more line. Verification refuses a malformed halt (`halt is malformed`).
+- **Older records.** A `finished` record written before issue #245 has no `halt` field, still verifies, is never rewritten, and reads as not recorded (the table's `halt` is `null`). The variant report (`npm run report:variants`, [variant-comparison.md](variant-comparison.md)) takes the halt of such a trial from `docs/reports/variant-comparison/halts.json`.
+- **Display only.** The leaderboard run entry carries `halt` and its note says it only when the record has one. No count, score floor, statistic or promotion rule reads it: N, the distinct configurations, DSR, PBO, SPA and the promotion rule are the same with or without the field. The go/no-go pre-registration decides how a halt counts against a candidate.
+- **In the table.** The JSON rows of `npm run eval:trials -- --table json` carry `halt` (the record, or `null`). It is not a CSV column.
+
 `failed`: the same identifiers, `error` (`name`, `message`) and `bars_replayed`.
 
 ### The weekly return series
