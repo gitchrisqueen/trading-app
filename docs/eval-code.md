@@ -233,22 +233,27 @@ runs in seconds. It changes no code in `src/` or `scripts/`.
   a window runner that reads past its window.
 - **Negative controls added by issue #296.** (1) Pooled step: the same wrapper rescales every trade's R by the mean
   absolute R of all trades of both legs, future trades included. The pooled figures from pre-T trades then change when
-  leg 2's bars change from T on, so the check fails, while the same wrapper without the rescale passes. This is a
-  stand-in for a leak in `summarise`; the real `summarise` is not changed. (2) Walk-forward selection through the real
+  leg 2's bars change from T on, so the check fails, while the same wrapper without the rescale passes. This shows
+  only that the comparison would catch a pooled step that normalises with future trades. The wrapper hands the real
+  `summarise` pre-T trades only, so it never sees a future trade: a real leak inside `summarise` over its input trades
+  is masked by this setup and is not controlled, and the first pooled test passes close to by construction. (2) Walk-forward selection through the real
   path: `runWalkForward`, `scoreTrades`, `selectCandidate` and `checkWindowTrades` run unchanged over the real window
   runner and engine, and a hook after the window runner adds to each training trade's R the next month's price move,
-  signed by a lookback-day momentum signal and weighted by the lookback. After a change of bars from the end of the
-  training window, the leaky run's candidate scores or selected candidate differ and the check fails, while the same
+  signed by a lookback-day momentum signal and weighted by the lookback. After a `reflect` change of bars from the end of
+  the training window, the leaky run's candidate scores or selected candidate differ and the check fails, while the same
   path without the hook passes. A `tsmom` base takes no tunable override (they are zones keys), so the three
   candidates run the same engine replay and differ only through that hook: the engine side of candidate parameters is
   not exercised. (3) A training window widened into its test window is rejected by `runWalkForward` with
   `OUTSIDE_WINDOW`; that is the runner's own guard, not the lookahead comparison. Still without a negative control: a
-  leak inside `selectCandidate` or `scoreTrades` themselves (the hook sits in the window runner's result, not in them),
+  leak inside `summarise` (above), `selectCandidate` or `scoreTrades` themselves (the hook sits in the window runner's result, not in them),
   a leak in the real window runner or `windowConfig` that keeps trades inside the window, a stitching error, and
   `planLegs`.
 - **Running it.** `npx jest eval.lookahead.runners --coverage=false` (about 5 s for the 14 tests, measured locally on 2026-12-04 on a busy host, not
-  reproduced by CI), or `-t 'portfolio lookahead'`, `-t 'pooled summary'` and `-t 'walk-forward lookahead'`. A failure prints a short message
-  such as `leg 1 ledger hash differs` or `fold 1 candidate scores differ`, with the kind of change in the test title.
+  reproduced by CI; the file sets a 120 s Jest timeout, like the single-run test), or `-t 'portfolio lookahead'`,
+  `-t 'pooled summary'` and `-t 'walk-forward lookahead'`. A failure prints a short message such as
+  `leg 1 ledger hash differs`, `fold 1 candidate scores differ` or `pooled figures differ`, with the kind of change in
+  the test title. A control that fails to catch its leak fails the same way: its assertion expects one of those
+  messages and receives null.
 
 ## Determinism test (E06c)
 

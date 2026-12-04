@@ -21,6 +21,9 @@ const iso = ms => new Date(ms).toISOString();
 const json = JSON.stringify;
 const quiet = () => {};
 
+// Each test replays several real runs. A loaded runner must fail on a lookahead message, not on Jest's default 5 s.
+jest.setTimeout(120000);
+
 // Alternate trends often enough to close trades in both halves of each replay.
 const barsA = dailyBars(Array.from({length: 24}, (_, i) => pathFrom(20000, 10,
     i % 2 ? [0.97, 0.98, 1.005] : [1.026, 1.014, 0.994])).flat());
@@ -241,7 +244,7 @@ describe.each(['real windows', 'several candidates'])('walk-forward lookahead wi
     }
 });
 
-describe('portfolio pooled summary lookahead', () => {
+describe('portfolio pooled summary of pre-cut trades lookahead', () => {
     let clock;
     let manifests;
     let original;
@@ -276,7 +279,10 @@ describe('portfolio pooled summary lookahead', () => {
             summariseSpy.mockRestore();
         }
     }
-    const pooled = ({summary}) => json({pooled: summary.pooled, overlap: summary.overlap});
+    const pooledDifference = (a, b) => {
+        if (json(a.summary.pooled) !== json(b.summary.pooled)) return 'pooled figures differ';
+        return json(a.summary.overlap) === json(b.summary.overlap) ? null : 'pooled overlap weeks differ';
+    };
 
     beforeAll(async () => {
         const startTrial = trials.startTrial;
@@ -294,7 +300,7 @@ describe('portfolio pooled summary lookahead', () => {
         for (const kind of ['shift', 'reflect', 'nudge']) {
             const changed = await pooledBeforeCut([manifests[0], store(changeBars(barsB, T, kind))]);
             expect(ledger(changed.legs[1])).not.toBe(ledger(original.legs[1]));
-            expect(pooled(changed)).toBe(pooled(original));
+            expect(pooledDifference(original, changed)).toBeNull();
         }
     });
 
@@ -302,9 +308,9 @@ describe('portfolio pooled summary lookahead', () => {
         const changedManifests = [manifests[0], store(changeBars(barsB, T, 'reflect'))];
         const leaky = await pooledBeforeCut(manifests, true);
         const leakyChanged = await pooledBeforeCut(changedManifests, true);
-        expect(pooled(leakyChanged)).not.toBe(pooled(leaky));
+        expect(pooledDifference(leaky, leakyChanged)).toMatch(/^pooled (figures|overlap weeks) differ$/);
         // The same wrapper without the leak passes, so the difference comes from the leak alone
-        expect(pooled(await pooledBeforeCut(changedManifests))).toBe(pooled(original));
+        expect(pooledDifference(original, await pooledBeforeCut(changedManifests))).toBeNull();
     });
 });
 
