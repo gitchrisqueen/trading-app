@@ -26,7 +26,11 @@ const {SIZING_MODES} = require('../../src/engine/sizing');
 // V09 (issue #104): volatility target and capped fractional Kelly, written only when set (docs/sizing.md)
 const {resolveRiskSizing} = require('../../src/engine/risksizing');
 const tsmom = require('../../src/strategies/tsmom');
+const fundingFilter = require('../../src/engine/fundingfilter');
+const slowTrend = require('../../src/engine/slowtrend');
 const zoneBreak = require('../../src/engine/zonebreak');
+const minRiskCost = require('../../src/engine/minriskcost');
+const SimBroker = require('../../src/backtest/simbroker');
 const carry = require('../../src/strategies/carry');
 const {loadFundingSeries, loadFundingRows} = require('../../src/backtest/fundinghistory');
 const {writeJsonArray} = require('../../src/backtest/jsonarray');
@@ -45,11 +49,16 @@ const BENCHMARKS = {tsmom: tsmom, carry: carry};
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
 // Exit keys written into the normalised config and the engine parameters only when set and not the default (V08a)
-const OPTIONAL_EXIT_KEYS = ['timeStopBars'];
+const OPTIONAL_EXIT_KEYS = ['timeStopBars', 'partialTarget'];
+// The value of each optional exit key that means off, the same as a missing key (V08a, V08b)
+const OPTIONAL_EXIT_OFF = {timeStopBars: 0, partialTarget: null};
+// Entry filters (variants, each off by default and absent from the normalised config when off)
+const GATE_KEYS = ['slowTrendGate', 'fundingFilter', 'minRiskCostMultiple'];
 // Sizing keys written into the normalised config and the engine parameters only when set (V09)
 const OPTIONAL_SIZING_KEYS = ['riskSizing'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
-    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, OPTIONAL_SIZING_KEYS);
+    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS,
+    OPTIONAL_SIZING_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 
@@ -103,7 +112,7 @@ function normaliseConfig(raw) {
         'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
         'zoneTradeMode',
         'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory',
-        'carry'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, OPTIONAL_SIZING_KEYS);
+        'carry'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS, OPTIONAL_SIZING_KEYS);
     for (const key of Object.keys(raw)) {
         if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
@@ -182,8 +191,9 @@ function normaliseConfig(raw) {
         exitParams[key] = raw[key] === undefined ? DEFAULT_PARAMS[key] : raw[key];
     }
     // timeStopBars 0 is off, the same as a missing key: left out, so the config hash does not change
+    // (partialTarget null likewise)
     for (const key of OPTIONAL_EXIT_KEYS) {
-        if (raw[key] !== undefined && raw[key] !== 0) exitParams[key] = raw[key];
+        if (raw[key] !== undefined && raw[key] !== OPTIONAL_EXIT_OFF[key]) exitParams[key] = raw[key];
     }
     try {
         exits.assertExitRules(Object.assign({}, DEFAULT_PARAMS, exitParams), true);
@@ -209,8 +219,16 @@ function normaliseConfig(raw) {
         }
         if (sizingMode !== 'spec') throw new Error("Config riskSizing needs sizingMode 'spec'");
     }
+    const timeframes = resolveTimeframes(raw.timeframes || 'daily', marketSetup);
+    // The slow-trend gate (docs/variant-slow-trend.md) is written only when on, so an 'off' config hashes as master
+    try {
+        slowTrend.assertSlowTrendGate({slowTrendGate: raw.slowTrendGate}, timeframes);
+    } catch (e) {
+        throw new Error(`Config ${e.message}`);
+    }
+    const gate = slowTrend.isOn(raw) ? {slowTrendGate: 'on'} : {};
     return Object.assign(common, {
-        timeframes: resolveTimeframes(raw.timeframes || 'daily', marketSetup),
+        timeframes: timeframes,
         broker: broker,
         startingEquityBTC: equity,
         contextRules: contextRules,
@@ -220,7 +238,50 @@ function normaliseConfig(raw) {
         scoreMode: scoreMode,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
-    }, exitParams, sizingParams, funding, zoneMode);
+    }, exitParams, sizingParams, funding, zoneMode,
+    gate,
+    normaliseFundingFilter(raw),
+    normaliseMinRiskCost(raw));
+}
+
+/**
+ * The funding-decile filter (docs/variant-funding-decile.md): `{fundingFilter: 'on'}` when on, else nothing, so an
+ * absent or 'off' filter hashes as before. It reads `fundingHistory`, so it is refused without one.
+ */
+function normaliseFundingFilter(raw) {
+    try {
+        fundingFilter.assertMode(raw);
+    } catch (e) {
+        throw new Error(`Config ${e.message}`);
+    }
+    if (!fundingFilter.isOn(raw)) return {};
+    if (raw.fundingHistory === undefined) {
+        throw new Error("Config fundingFilter 'on' needs fundingHistory: the filter reads the funding file");
+    }
+    // The filter vetoes the reversal entries of determineTrades; break_retest (V03) takes none, so it would never act
+    if (zoneBreak.isOn(raw)) {
+        throw new Error("Config fundingFilter 'on' applies to the reversal zone entries; zoneTradeMode break_retest " +
+            'has none');
+    }
+    return {fundingFilter: 'on'};
+}
+
+/**
+ * The cost-aware minimum risk (V13, docs/variant-min-risk-cost.md): `{minRiskCostMultiple: N}` when on, else nothing,
+ * so an absent or null setting hashes as before.
+ */
+function normaliseMinRiskCost(raw) {
+    const n = raw.minRiskCostMultiple;
+    if (n === undefined || n === null) return {};
+    if (!(typeof n === 'number' && Number.isFinite(n) && n > 0)) {
+        throw new Error('Config minRiskCostMultiple must be null (off) or a number above 0');
+    }
+    // The filter sits on the reversal trades (TradingLogic.determineTrades); V03's break trades would pass unfiltered
+    if (raw.zoneTradeMode === 'break_retest') {
+        throw new Error('Config minRiskCostMultiple filters the reversal trades only: not with zoneTradeMode ' +
+            "'break_retest'");
+    }
+    return {minRiskCostMultiple: n};
 }
 
 /**
@@ -329,8 +390,22 @@ function engineParams(config) {
         ...Object.fromEntries(OPTIONAL_EXIT_KEYS.filter((key) => config[key] !== undefined)
             .map((key) => [key, config[key]])),
         ...zoneBreak.configEntry(config.zoneTradeMode),
+        ...(config.slowTrendGate ? {slowTrendGate: config.slowTrendGate} : {}),
+        ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {}),
         ...Object.fromEntries(OPTIONAL_SIZING_KEYS.filter((key) => config[key] !== undefined)
-            .map((key) => [key, config[key]]))};
+            .map((key) => [key, config[key]])),
+        ...minRiskCostParams(config)};
+}
+
+/**
+ * V13: N and the fees and slippage the simulated broker will charge, from the same resolved settings
+ * (`resolveCosts`), so the filter and the broker cannot disagree. Nothing when the setting is off.
+ */
+function minRiskCostParams(config) {
+    if (config.minRiskCostMultiple === undefined) return {};
+    const costs = resolveCosts(config);
+    return minRiskCost.runParams(config.minRiskCostMultiple, costs.broker, costs.instrument_spec,
+        SimBroker.DEFAULT_FEES);
 }
 
 /** The SimBroker settings a config resolves to, written out so the trial record does not rely on defaults. */
@@ -586,6 +661,9 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     // The carry benchmark reads funding as its signal: the raw rows from its look-back on, through the same guard
     const signalRows = config.strategy === 'carry' ? loadFundingRows({file: config.fundingHistory,
         from: carry.fundingFrom(replayFrom, config.carry), to: replayTo, evalDir}) : null;
+    // The funding-decile filter (V04) reads the raw rows from its window back, through the same guard
+    const filterRows = config.fundingFilter ? loadFundingRows({file: config.fundingHistory,
+        from: fundingFilter.fundingFrom(replayFrom), to: replayTo, evalDir}) : null;
     const connector = new HistoricalDataConnector({
         instrument: config.instrument,
         instrumentSpec: config.instrumentSpec,
@@ -614,7 +692,9 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         first: funding.first_ms === null ? null : new Date(funding.first_ms).toISOString(),
         end: funding.last_ms === null ? null : new Date(funding.last_ms).toISOString(),
         ...(signalRows ? {signal_rows: signalRows.length, signal_from: new Date(carry.fundingFrom(replayFrom,
-            config.carry)).toISOString()} : {})}} : {});
+            config.carry)).toISOString()} : {}),
+        ...(filterRows ? {filter_rows: filterRows.length, filter_from: new Date(fundingFilter.fundingFrom(replayFrom))
+            .toISOString()} : {})}} : {});
     const loaded = process.hrtime.bigint();
     log(`Loaded ${connector.store.length} 1-minute bars (warm-up from ${new Date(loadFrom).toISOString()})`);
 
@@ -627,6 +707,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     } : {
         timeframes: config.timeframes,
         params: engineParams(config),
+        ...(filterRows ? {fundingRows: filterRows} : {}),
     };
     const result = await runBacktest(Object.assign(strategyOptions, {
         connector: connector,
@@ -721,6 +802,6 @@ if (require.main === module) {
 }
 
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
-    portableConfig, STRATEGIES, trialInput};
+    portableConfig, STRATEGIES, trialInput, replay, createRunDir};
 module.exports.checkRun = checkRun;
 module.exports.summariseRun = summariseRun;

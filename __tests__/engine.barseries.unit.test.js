@@ -92,6 +92,8 @@ describe('range reads match the old code', () => {
             [t(10), t(20), t(5)], [t(10), t(20), t(-10)]];
         for (const [from, to, now] of cases) {
             expect(entries(getRange(p.series, from, to, now))).toEqual(entries(sortedRange(p.plain, from, to, now)));
+            // rangeValues (#134) is the same bars without the Map
+            expect(p.series.rangeValues(from, to, now)).toEqual(Array.from(p.series.range(from, to, now).values()));
         }
     });
 
@@ -275,7 +277,9 @@ describe('TradingLogic eviction on a BarSeries', () => {
         const TradingLogic = require('../src/tradinglogic');
         const FakeDataConnector = require('../__mocks__/fakeDataConnector');
         const rnd = mulberry32(6);
-        const tl = new TradingLogic(new FakeDataConnector(), false);
+        // The eviction rule before #134 (every bar from the oldest zone on), which a legacy rule set keeps; the spec
+        // rules keep every bar until a first zone is found (engine.boundedbars.unit.test.js)
+        const tl = new TradingLogic(new FakeDataConnector(), false, {backtest: true, params: {scoringRules: 'legacy'}});
         const series = new BarSeries();
         const plain = new Map();
         for (const i of [3, 1, 2, 0]) {

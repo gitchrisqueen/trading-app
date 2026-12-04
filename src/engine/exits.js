@@ -16,6 +16,11 @@
 // fill is closed at market). Both are research variants, not course rules, and both are off by default.
 // `timeStopBars` is not in DEFAULT_PARAMS: a missing key means 0 (off), so the recorded parameters of a run without
 // it are unchanged.
+//
+// Exit engineering, variant V08b (docs/exit-engineering.md): `partialTarget` takes part of the position off at an
+// earlier target with a second reduce_only limit leg, then cuts the stop to what is left (and, when the setting says
+// so, moves it to breakeven). A research variant, not a course rule, off by default. Like `timeStopBars` it is not in
+// DEFAULT_PARAMS: missing or null means off.
 
 const {getPivots} = require('./trend');
 
@@ -81,6 +86,124 @@ function assertExitRules(p, isBacktest) {
     if (p.exitRules === 'legacy' && (p.trailMode === 'structure' || timeStopBars(p) > 0)) {
         throw new Error("trailMode 'structure' and timeStopBars need exitRules 'spec'");
     }
+    assertPartialTarget(p);
+}
+
+const PARTIAL_TARGET_KEYS = Object.freeze(['atR', 'fraction', 'breakeven']);
+
+/**
+ * Refuse a malformed `partialTarget` (V08b). Off (missing or null) always passes. On, it is an object with exactly
+ * `atR` (above 0, and below the plan's take-profit level when the plan has one), `fraction` (above 0 and below 1)
+ * and `breakeven` (a boolean), and it needs `exitRules: 'spec'`.
+ * @param {Object} p
+ * @throws {Error}
+ */
+function assertPartialTarget(p) {
+    const pt = partialTarget(p);
+    if (pt === null) {
+        return;
+    }
+    if (typeof pt !== 'object' || Array.isArray(pt)) {
+        throw new Error(`partialTarget must be null (off) or an object; got ${JSON.stringify(pt)}`);
+    }
+    const keys = Object.keys(pt).sort();
+    if (keys.join(',') !== PARTIAL_TARGET_KEYS.slice().sort().join(',')) {
+        throw new Error(`partialTarget needs exactly the keys ${PARTIAL_TARGET_KEYS.join(', ')};` +
+            ` got ${keys.join(', ')}`);
+    }
+    if (!isPositive(pt.atR)) {
+        throw new Error(`partialTarget.atR must be a number above 0; got ${pt.atR}`);
+    }
+    if (!(isPositive(pt.fraction) && pt.fraction < 1)) {
+        throw new Error(`partialTarget.fraction must be above 0 and below 1; got ${pt.fraction}`);
+    }
+    if (typeof pt.breakeven !== 'boolean') {
+        throw new Error(`partialTarget.breakeven must be true or false; got ${pt.breakeven}`);
+    }
+    const takeProfitAtR = planLevels(p).takeProfitAtR;
+    if (takeProfitAtR !== null && !(pt.atR < takeProfitAtR - EPS)) {
+        throw new Error(`partialTarget.atR (${pt.atR}) must be below the plan's take-profit level (${takeProfitAtR}R)`);
+    }
+    if (p.exitRules === 'legacy') {
+        throw new Error("partialTarget needs exitRules 'spec'");
+    }
+}
+
+/**
+ * The partial target setting (V08b): `{atR, fraction, breakeven}`, or null when it is off (missing or null).
+ * @param {Object} p
+ * @returns {{atR: number, fraction: number, breakeven: boolean}|null}
+ */
+function partialTarget(p) {
+    return p.partialTarget === undefined || p.partialTarget === null ? null : p.partialTarget;
+}
+
+/**
+ * The partial target leg for a filled amount (V08b), or null when the trade gets none.
+ *   price:  `atR` x risk from the planned entry, rounded toward the entry to the tick (as planTarget). It must lie
+ *           strictly between the entry and the final target, else null (a `zone_target` plan whose opposing zone is
+ *           nearer than `atR`).
+ *   amount: `fraction` of the filled amount, rounded down to the size step. Null when that is 0 or leaves nothing
+ *           for the final target.
+ *   rest:   filled - amount, the final target's size. amount + rest is the filled amount: never more.
+ * @param {Object} t
+ * @param {'buy'|'sell'} t.direction
+ * @param {number} t.entry - planned entry (the label's)
+ * @param {number} t.stop - planned stop (the label's)
+ * @param {number} t.target - the final target
+ * @param {number} t.filled - the filled amount the legs are placed for
+ * @param {Object} p
+ * @param {number} tick
+ * @param {number} step - the size step (contract size)
+ * @returns {{price: number, amount: number, rest: number}|null}
+ */
+function partialLeg(t, p, tick, step) {
+    const pt = partialTarget(p);
+    const risk = Math.abs(t.entry - t.stop);
+    if (pt === null || !isPositive(risk) || !isPositive(t.filled) || !isPositive(step)) {
+        return null;
+    }
+    const buy = t.direction === 'buy';
+    const price = buy ? roundToTick(t.entry + pt.atR * risk, tick, 'down') :
+        roundToTick(t.entry - pt.atR * risk, tick, 'up');
+    const between = buy ? price > t.entry + EPS && price < t.target - EPS :
+        price < t.entry - EPS && price > t.target + EPS;
+    // Whole steps only; the slack keeps 0.5 x 40 at 20, not 19.999...
+    const amount = Math.floor(pt.fraction * t.filled / step + EPS) * step;
+    const rest = t.filled - amount;
+    if (!between || !(amount > 0) || !(rest > EPS)) {
+        return null;
+    }
+    return {price: price, amount: amount, rest: rest};
+}
+
+/**
+ * The stop price after the partial target filled (V08b). With `breakeven` on, the planned entry, when that moves
+ * the stop toward profit and stays more than 0 and at least `minStopDistanceTicks` away from the current price on the
+ * losing side (the checks of nextStop). Otherwise, and whenever breakeven fails those checks, the current stop.
+ * @param {Object} t
+ * @param {'buy'|'sell'} t.direction
+ * @param {number} t.entry - planned entry (the label's)
+ * @param {number} t.currentStop
+ * @param {number} t.price - current price
+ * @param {Object} p
+ * @param {number} tick
+ * @returns {{stop: number, reason: string}}
+ */
+function stopAfterPartial(t, p, tick) {
+    const pt = partialTarget(p);
+    const keep = {stop: t.currentStop, reason: 'size only'};
+    if (pt === null || !pt.breakeven || !isFinite(t.entry) || !isFinite(t.price)) {
+        return keep;
+    }
+    const buy = t.direction === 'buy';
+    const towardProfit = buy ? t.entry > t.currentStop + EPS : t.entry < t.currentStop - EPS;
+    const gap = buy ? t.price - t.entry : t.entry - t.price;
+    const minGap = isPositive(tick) ? p.minStopDistanceTicks * tick : 0;
+    if (!towardProfit || !(gap > EPS) || gap < minGap - EPS) {
+        return keep;
+    }
+    return {stop: t.entry, reason: 'breakeven after the partial target'};
 }
 
 /**
@@ -205,6 +328,9 @@ function planTarget(direction, entry, stop, zoneTarget, p, tick) {
  * @param {number} market.tick - tick size
  * @param {number} market.atr - ATR of the zone's timeframe (0 when unknown)
  * @param {Array<Object>} [market.barsAfterLegOut] - closed bars after the zone's first leg-out bar (confirmation)
+ * @param {function(string, number, number): ({price: number, time: number}|null)} [market.confirmEntry] - when
+ *        given, used instead of `confirmationEntry(direction, proximal, distal, market.barsAfterLegOut)`; it must give
+ *        the same answer (TradingLogic passes a confirmation tracker, issue #134)
  * @param {{buymarket: string, sellmarket: string}} [market.orderTypes] - order-type strings (confirmation)
  * @returns {Object|false} bo, or false when a confirmation entry has no confirming bar
  */
@@ -213,7 +339,9 @@ function applySpecPlan(bo, p, market) {
     const zoneTarget = bo.target.price;
     let entry;
     if (p.entryMode === 'confirmation') {
-        const confirmed = confirmationEntry(direction, bo.entry.price, bo.stop.price, market.barsAfterLegOut);
+        const confirmed = typeof market.confirmEntry === 'function' ?
+            market.confirmEntry(direction, bo.entry.price, bo.stop.price) :
+            confirmationEntry(direction, bo.entry.price, bo.stop.price, market.barsAfterLegOut);
         const types = market.orderTypes || {};
         const marketType = direction === 'buy' ? types.buymarket : types.sellmarket;
         if (confirmed === null || !marketType) {
@@ -465,27 +593,98 @@ function confirmationEntry(direction, proximal, distal, bars) {
     if (!bars || bars.length === 0) {
         return null;
     }
-    const buy = direction === 'buy';
-    const confirms = (i) => {
-        const bar = bars[i];
-        const prev = i > 0 ? bars[i - 1] : null;
-        const closedBack = buy ? bar.close > proximal : bar.close < proximal;
-        const prevInside = prev !== null && (buy ? prev.close <= proximal && prev.close >= distal :
-            prev.close >= proximal && prev.close <= distal);
-        return closedBack && (prevInside || (buy ? bar.low <= proximal : bar.high >= proximal));
-    };
     for (let i = 0; i < bars.length; i++) {
         // A close beyond the distal line breaks the zone: no confirmation after it
-        if (buy ? bars[i].close < distal : bars[i].close > distal) {
+        if (breaksDistal(direction, distal, bars[i])) {
             return null;
         }
-        if (confirms(i)) {
+        if (confirmsBar(direction, proximal, distal, bars[i], i > 0 ? bars[i - 1] : null)) {
             // Only the first confirming bar is a signal, and only while it is the last closed bar
             const last = bars[bars.length - 1];
             return i === bars.length - 1 ? {price: last.close, time: last.time} : null;
         }
     }
     return null;
+}
+
+/** True when the bar closes beyond the distal line (confirmationEntry). @private */
+function breaksDistal(direction, distal, bar) {
+    return direction === 'buy' ? bar.close < distal : bar.close > distal;
+}
+
+/** True when the bar confirms the entry, given the bar before it or null (confirmationEntry). @private */
+function confirmsBar(direction, proximal, distal, bar, prev) {
+    const buy = direction === 'buy';
+    const closedBack = buy ? bar.close > proximal : bar.close < proximal;
+    const prevInside = prev !== null && (buy ? prev.close <= proximal && prev.close >= distal :
+        prev.close >= proximal && prev.close <= distal);
+    return closedBack && (prevInside || (buy ? bar.low <= proximal : bar.high >= proximal));
+}
+
+/**
+ * A confirmation tracker (issue #134): `confirmationEntry` for one zone, carried forward bar by bar so it never reads a
+ * bar twice and needs no bar older than the last one it examined. Every bar but the newest closed one can only end
+ * the search (a break, or a confirming bar that is no longer the last), so the tracker keeps just whether that has
+ * happened and the bar before the newest. It assumes, as the freshness counter does (T20), that a closed bar does not
+ * change and that closed bars arrive in time order.
+ * @param {'buy'|'sell'} direction
+ * @param {number} proximal
+ * @param {number} distal
+ * @param {number} baseEnd - time of the zone's last base bar
+ * @returns {Object}
+ */
+function createConfirmationTracker(direction, proximal, distal, baseEnd) {
+    return {direction: direction, proximal: proximal, distal: distal,
+        // Time of the last bar taken in; the first bar after the base (the first leg-out bar) is skipped
+        lastTime: baseEnd, skipped: false, prev: null, done: false};
+}
+
+/**
+ * Take in the closed bars after the tracker's last bar, except the newest one, which stays open for
+ * `confirmationFromTracker`. Changes the tracker.
+ * @param {Object} tracker - from `createConfirmationTracker`
+ * @param {Array<Object>} closed - closed bars of the zone's timeframe, oldest first: every one after the tracker's
+ *        last bar, and any number before it
+ * @returns {Object} the same tracker
+ */
+function advanceConfirmationTracker(tracker, closed) {
+    for (let i = 0; i < closed.length - 1; i++) {
+        const bar = closed[i];
+        if (bar.time <= tracker.lastTime) {
+            continue;
+        }
+        tracker.lastTime = bar.time;
+        if (!tracker.skipped) {
+            tracker.skipped = true;
+            continue;
+        }
+        if (!tracker.done && (breaksDistal(tracker.direction, tracker.distal, bar) ||
+            confirmsBar(tracker.direction, tracker.proximal, tracker.distal, bar, tracker.prev))) {
+            tracker.done = true;
+        }
+        tracker.prev = bar;
+    }
+    return tracker;
+}
+
+/**
+ * `confirmationEntry(direction, proximal, distal, barsAfterLegOut)` from a tracker: the same answer, reading only the
+ * bars after the tracker's last bar. Advances the tracker.
+ * @param {Object} tracker
+ * @param {Array<Object>} closed - as in `advanceConfirmationTracker`
+ * @returns {{price: number, time: number}|null}
+ */
+function confirmationFromTracker(tracker, closed) {
+    advanceConfirmationTracker(tracker, closed);
+    const last = closed.length > 0 ? closed[closed.length - 1] : null;
+    if (tracker.done || !tracker.skipped || last === null || !(last.time > tracker.lastTime)) {
+        return null;
+    }
+    if (breaksDistal(tracker.direction, tracker.distal, last) ||
+        !confirmsBar(tracker.direction, tracker.proximal, tracker.distal, last, tracker.prev)) {
+        return null;
+    }
+    return {price: last.close, time: last.time};
 }
 
 module.exports = {
@@ -508,7 +707,13 @@ module.exports = {
     structureTrailStop,
     timeStopBars,
     timeStopDue,
+    partialTarget,
+    partialLeg,
+    stopAfterPartial,
     isMissedEntry,
     isLimitEntryMissed,
-    confirmationEntry
+    confirmationEntry,
+    createConfirmationTracker,
+    advanceConfirmationTracker,
+    confirmationFromTracker
 };

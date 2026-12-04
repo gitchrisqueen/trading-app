@@ -90,12 +90,14 @@ describe('selecting zones is byte-identical to before the seam', () => {
     // when hashed, as the config hash depends on the path). T21 changed two of the four values and kept the other
     // two, which is what it should do under `scoringRules: 'legacy'`: the normalised config gained the
     // `scoringRules` key (new config hash), and every decision record gained `entryMode` (new decisions hash). The
-    // ledger and the order calls are exactly the old ones.
+    // ledger and the order calls are exactly the old ones. V10a (#238) moved the decisions hash again, and only it:
+    // each reversal decision record gained `zoneFeatures` (docs/zone-features.md). Config, ledger and order calls are
+    // the values pinned before it.
     const PINNED = {
         config: '0603245f992f73686906d94f036adb1481198d543952f116d16a943a3a529ea4',
         ledger: '5053809a5859ae5d09ad8a6c5917b106a0a07b04d50a19ff933908dfa58e8771',
         requests: '2fd8062b531af2db563fbec7d570f78531b145a8c1d89f33c5642c0b51eb0065',
-        decisions: '411588d6750a536336dc0c09b04df8379cf3ee0a3a4163f7e1118109ddfb323e',
+        decisions: '56694b54ce7e3a72b7a0082d64002f85d023ddb2c2f91feeba1f6defec450bad',
     };
 
     test.each([['no strategy key', {}], ['strategy "zones"', {strategy: 'zones'}]])('%s', async (_, extra) => {

@@ -14,7 +14,11 @@ const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
 const exits = require('./engine/exits');
+const fundingFilter = require('./engine/fundingfilter');
+const slowTrend = require('./engine/slowtrend');
 const zoneBreak = require('./engine/zonebreak');
+const zoneFeatures = require('./engine/zonefeatures');
+const minRiskCost = require('./engine/minriskcost');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./engine/params');
 const market = require('./engine/market');
@@ -25,6 +29,21 @@ const riskLimits = require('./engine/risklimits');
 // Variant V09 (issue #104): volatility target and capped fractional Kelly, off unless params.riskSizing is set
 const riskSizing = require('./engine/risksizing');
 const {assertRiskParams} = riskLimits;
+
+/** First index in sorted `times` whose time is >= `t` (binary search). */
+function lowerBoundTime(times, t) {
+    let lo = 0;
+    let hi = times.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (times[mid] < t) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
 
 /** The default clock: the wall clock. A backtest passes its own `{now()}` to replay history. */
 const WALL_CLOCK = Object.freeze({now: () => Date.now()});
@@ -52,6 +71,9 @@ class TradingLogic {
      * @param {Object} [options.instrumentSpec] - the instrument facts for sizing (tick size, contract size,
      *        inverse or linear, minimum size, taker fee), see sizing.normalizeSizingSpec. Defaults to the
      *        connector's optional `getInstrumentSpec(instrument)`. With neither, no trade is sized.
+     * @param {Array<{time_ms: number, interest_1h: number}>} [options.fundingRows] - hourly funding history for the
+     *        funding-decile filter (variant V04, src/engine/fundingfilter.js); a backtest passes it. With
+     *        `fundingFilter: 'on'` and no rows the constructor and `init` refuse to start.
      */
     constructor(dataConnector, debug = false, options = {}) {
         // One parameters object. The old public fields (minRewardRiskRatio, tickValue, ...) read and write it.
@@ -70,6 +92,9 @@ class TradingLogic {
         this._sizingTradeRs = [];
         // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
         this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
+        // Cost-aware minimum risk (V13): on without its cost figures, the engine refuses to start
+        minRiskCost.assertMinRiskCost(this.params);
+        slowTrend.assertSlowTrendGate(this.params, {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF});
         // Instrument per timeframe, built by init() and read only under marketSetup 'legacy'
         this.insturmentTimeframeMap = new Map();
         this._debug = debug;
@@ -93,6 +118,11 @@ class TradingLogic {
             throw new TypeError('TradingLogic: options.onDecision must be a function');
         }
         this.onDecision = (options && options.onDecision) || null;
+        // Funding history for the funding-decile filter (V04); none live, so the filter on without it is refused
+        this.fundingRows = (options && options.fundingRows) || null;
+        fundingFilter.assertFundingFilter(this.params, this.fundingRows);
+        // Uids of brackets an entry filter blocked, so each is reported once (reportBlocked)
+        this._blockedReported = new Set();
 
         // Risk limits (T24, src/engine/risklimits.js): checked before every entry the TradeManager places.
         // The state (halt, high-water mark, the day's start equity) lives in options.riskStore, else a file at
@@ -108,8 +138,12 @@ class TradingLogic {
         let riskStore = (options && options.riskStore) ||
             (options && options.riskStateFile ? riskLimits.fileStore(options.riskStateFile, {lock: true}) :
                 riskLimits.memoryStore());
+        // The clock-jump check (#168) compares `clock` with a monotonic clock: performance.now() by default. A
+        // backtest's simulated clock is its own monotonic clock (bars jump hours at a time); anything else may pass
+        // options.monotonicClock
         this.riskLimits = new riskLimits.RiskLimits({
             clock: clock, params: this.params, store: riskStore, onAlert: (options && options.onAlert) || null,
+            monotonicClock: (options && options.monotonicClock) || (this.isBacktest ? clock : undefined),
             killSwitch: (options && options.killSwitch) || riskLimits.killSwitchCheck({
                 env: (options && options.env) || process.env, file: (options && options.killSwitchFile) || null
             })
@@ -156,6 +190,23 @@ class TradingLogic {
         // Visit counters per timeframe and zone (spec freshness, T20): each zone remembers its count and the last
         // bar examined, so a new bar only advances them
         this.freshnessTrackers = new Map();
+        // Bounded bar maps (issue #134). The size of each bar map when init loaded it: eviction never goes below it.
+        this.barMapFloor = new Map();
+        // Time of the newest bar evicted per timeframe, so a reader can tell whether the bars it needs are still held,
+        // and of the first (the first bar the timeframe held)
+        this.evictedThrough = new Map();
+        this.firstEvicted = new Map();
+        // Per timeframe: every zone structure found, and the newest scan start used (the bars from it on are held)
+        this.zoneRegistries = new Map();
+        this.scanCuts = new Map();
+        // Confirmation trackers per timeframe and zone (exits.createConfirmationTracker)
+        this.confirmationTrackers = new Map();
+        // Oldest ITF bar time the spec trend can read on its next call (trend.specRetainFromIndex); until the trend has
+        // been named once, every bar
+        this.trendRetainFrom = -Infinity;
+        // TEST ONLY. True keeps every bar (no eviction), the reference a test compares the bounded maps with. Not a
+        // parameter: no configuration can set it
+        this.retainAllBars = false;
 
         this.curvePlacements = {
             HIGH:
@@ -326,6 +377,9 @@ class TradingLogic {
         // Likewise the pre-T25 market setup, a preset whose bars cannot be supplied, and the timeframes in use
         market.assertTimeframesSupplied({HTF: this.HTF, ITF: this.ITF, LTF: this.LTF}, this.isBacktest);
         market.assertMarketSetup(this.params, this.isBacktest);
+        minRiskCost.assertMinRiskCost(this.params);
+        slowTrend.assertSlowTrendGate(this.params, {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF});
+        fundingFilter.assertFundingFilter(this.params, this.fundingRows);
         this.log('Started');
         this.assertZoneDetectionAllowed();
         zoneBreak.assertZoneTradeMode(this.params);
@@ -380,6 +434,8 @@ class TradingLogic {
                 // A Map kept in time order, so range reads and touch counts do not copy and sort it (issue #123)
                 this.barMap.set(timeframe, new BarSeries());
                 await this.getAPIBars(timeframe);
+                // The loaded size is the floor of the bar map (issue #134)
+                this.barMapFloor.set(timeframe, this.barMap.get(timeframe).size);
             });
             if (!loaded) {
                 throw new Error(`Loading bars for timeframe ${timeframe} failed`);
@@ -718,6 +774,8 @@ class TradingLogic {
         this.log(`Discovering all Zones for Timeframe: ${timeframe}`);
         this.discoverZones(timeframe);
 
+        // Carry the confirmation trackers forward over the new bars (issue #134)
+        this.advanceConfirmationTrackers(timeframe);
     }
 
     /**
@@ -908,6 +966,9 @@ class TradingLogic {
         }
         let removedKeys = this.removedZoneKeys.get(timeframe);
         let scanStart = zones.getScanStartTime(previous);
+        if (this.usesBoundedBars()) {
+            return this.updateSpecZoneMapBounded(timeframe, previous, removedKeys, scanStart);
+        }
         let bars = this.getBarsMapped(timeframe, scanStart === undefined ? 0 : scanStart);
         let updated = zones.updateZoneMap(previous, bars, scanStart, this.params, removedKeys);
         this.baseMap.set(timeframe, updated.zones);
@@ -930,6 +991,58 @@ class TradingLogic {
     }
 
     /**
+     * `updateSpecZoneMap` with bounded bar maps (issue #134). The scan cannot start below the timeframe's scan cut (the
+     * newest scan start used so far; the bars from it on are held): when the zone that starts the scan is older, the
+     * zone registry supplies the part below the cut (`zones.updateZoneMapBounded`), with the same result as a scan of
+     * every bar from the scan start.
+     * @private
+     */
+    updateSpecZoneMapBounded(timeframe, previous, removedKeys, scanStart) {
+        if (!this.zoneRegistries.has(timeframe)) {
+            this.zoneRegistries.set(timeframe, new zones.ZoneRegistry());
+        }
+        let cut = this.scanCuts.has(timeframe) ? this.scanCuts.get(timeframe) : -Infinity;
+        let from = Math.max(scanStart === undefined ? -Infinity : scanStart, cut);
+        let bars = this.getBarsMapped(timeframe, from === -Infinity ? 0 : from);
+        let updated = zones.updateZoneMapBounded(previous, bars, scanStart, cut, this.zoneRegistries.get(timeframe),
+            this.params, removedKeys);
+        this.baseMap.set(timeframe, updated.zones);
+        this.measureNewZones(timeframe, updated.zones, previous);
+        // Measure the structures found but not kept too, while their bars are held: the registry may give one back
+        // after its bars are evicted (a removed zone whose key is forgotten and that turns out valid)
+        this.measureNewZones(timeframe, updated.found, previous);
+        for (const removed of updated.invalidated) {
+            removedKeys.add(removed.key);
+            this.recordInvalidatedZone(timeframe, removed);
+        }
+        this.lastInvalidated.set(timeframe, updated.invalidated);
+        let nextScanStart = zones.getScanStartTime(updated.zones);
+        // The next cut: the next scan start, or with no zone left a structure boundary in the bars just scanned
+        let nextCut = nextScanStart !== undefined ? nextScanStart :
+            zones.getStructureBoundary(Array.from(bars.values()), this.params);
+        if (nextCut !== undefined && nextCut > cut) {
+            this.scanCuts.set(timeframe, nextCut);
+        }
+        // As updateSpecZoneMap, with every bar counted as held: the keys before the next scan start, or (no zone left)
+        // before the first bar the timeframe ever held
+        let forgetBefore = nextScanStart !== undefined ? nextScanStart : this.getFirstBarTime(timeframe);
+        for (const key of removedKeys) {
+            if (key < forgetBefore) {
+                removedKeys.delete(key);
+            }
+        }
+    }
+
+    /**
+     * Time of the first bar the timeframe ever held: the first one evicted, else the oldest held.
+     * @param timeframe
+     * @returns {number}
+     */
+    getFirstBarTime(timeframe) {
+        return this.firstEvicted.has(timeframe) ? this.firstEvicted.get(timeframe) : this.getOldestBarTime(timeframe);
+    }
+
+    /**
      * Measure the zones of the timeframe that have no measure yet (T21): the leg-out range, the ATR at the last base
      * bar and the base candles are stored on each zone when it is detected, so scoring it later reads no old bars.
      * Nothing is measured under `scoringRules: 'legacy'`.
@@ -939,6 +1052,12 @@ class TradingLogic {
      */
     measureNewZones(timeframe, zoneMap, previous) {
         oddsEnhancers.measureZones(zoneMap, previous, this.getBarSource(timeframe), this.params);
+        if (this.onDecision) {
+            // V10: zone features for the decision record (docs/zone-features.md); nothing reads them, so a run
+            // without a decision callback skips them
+            zoneFeatures.featureZones(zoneMap, this.getBarSource(timeframe),
+                tlUtils.getTimeFrameInMinutes(timeframe) * 60 * 1000, this.clock.now());
+        }
     }
 
     /**
@@ -1153,16 +1272,198 @@ class TradingLogic {
         let barsMapped = this.barMap.get(timeframe);
         let firstTime = this.getOldestBarTime(timeframe);
 
-        let oldestBaseTime = this.baseMap.has(timeframe) ?
-            zones.getOldestRetainedTime(this.baseMap.get(timeframe)) : Infinity;
-
-        if (firstTime >= oldestBaseTime) {
-            this.log(`Bar map for timeframe ${timeframe} not trimmed: a known zone starts at its oldest bar. ` +
+        if (firstTime >= this.getRetainedFromTime(timeframe)) {
+            this.log(`Bar map for timeframe ${timeframe} not trimmed: a reader still needs its oldest bar. ` +
                 `Bars held: ${barsMapped.size}`);
             return false;
         }
         //this.log(`Removing Bar: ${firstTime}`);
-        return barsMapped.delete(firstTime);
+        return this.evictBar(timeframe, firstTime);
+    }
+
+    /** Delete one bar and remember the newest time evicted. @private */
+    evictBar(timeframe, time) {
+        let evicted = this.evictedThrough.has(timeframe) ? this.evictedThrough.get(timeframe) : -Infinity;
+        this.evictedThrough.set(timeframe, Math.max(evicted, time));
+        if (!this.firstEvicted.has(timeframe)) {
+            this.firstEvicted.set(timeframe, time);
+        }
+        return this.barMap.get(timeframe).delete(time);
+    }
+
+    /**
+     * After a new bar: drop the oldest bar (one in, one out, so the map keeps the size it was loaded with), then, with
+     * bounded bar maps, any further old bar no reader needs while the map is above its loaded size, so a map that grew
+     * while a reader needed old bars shrinks back (issue #134).
+     * @param timeframe
+     */
+    trimBarMap(timeframe) {
+        this.removeFirstBarFromMap(timeframe);
+        if (!this.barMapFloor.has(timeframe) || !this.usesBoundedBars()) {
+            return;
+        }
+        let series = this.barMap.get(timeframe);
+        let floor = this.barMapFloor.get(timeframe);
+        if (series.size <= floor) {
+            return;
+        }
+        let retainFrom = this.getRetainedFromTime(timeframe);
+        while (series.size > floor) {
+            let firstTime = this.getOldestBarTime(timeframe);
+            if (!(firstTime < retainFrom)) {
+                break;
+            }
+            this.evictBar(timeframe, firstTime);
+        }
+    }
+
+    /**
+     * Bar-retention rule: the time of the oldest bar a reader may still read; bars before it may be evicted.
+     *
+     * With bounded bar maps (`usesBoundedBars`, issue #134) it is the oldest of what each reader of old bars needs,
+     * none of which grows with the length of the run:
+     * - the zone rescan: from the newest zone's first leg-in bar (`zones.getScanStartTime`), plus the `atrPeriod` + 1
+     *   bars before it, which the ATR of a zone found by the next scan reads (oddsenhancers.computeMeasures);
+     * - spec freshness: each zone's visit counter, from its last bar (`freshness.oldestTimeNeeded`);
+     * - the ATR of the exits and the trend: the newest `atrPeriod` + 2 bars (one may still be open);
+     * - the ITF trend: from the left bars of the third newest pivot of each side (`trend.specRetainFromIndex`);
+     * - the technical trail (LTF): the bars since the fill of each open position. A zone still in the map has no
+     *   closed bar beyond its distal line among the bars evicted (the zone update would have invalidated it), and an
+     *   invalidated zone counts only if its first such bar came after the fill;
+     * - confirmation entries (LTF, ITF, while entries may be confirmed): each zone's confirmation tracker, from its
+     *   last bar.
+     * The curve reads no bar (see determineCurve) and the zone scores are measured when a zone is found (T21).
+     * Before the first update of the timeframe, or while it has no zone, no zone constrains it, as before.
+     *
+     * Under a legacy rule set it is the first bar of the oldest known zone (`zones.getOldestRetainedTime`), as before
+     * #134. `retainAllBars` (tests only) keeps every bar.
+     * @param timeframe
+     * @returns {number} a bar time, Infinity when nothing needs a bar, -Infinity when every bar is needed
+     */
+    getRetainedFromTime(timeframe) {
+        if (this.retainAllBars) {
+            return -Infinity;
+        }
+        let baseMap = this.baseMap.get(timeframe);
+        if (!this.usesBoundedBars()) {
+            return baseMap ? zones.getOldestRetainedTime(baseMap) : Infinity;
+        }
+        let times = this.getSortedBarTimes(timeframe);
+        if (times.length === 0) {
+            return Infinity;
+        }
+        let atrBars = Math.floor(this.params.atrPeriod) + 1;
+        // The zone scan: from the scan cut, which stays at the newest scan start used so far (below it the zone
+        // registry answers, see updateSpecZoneMapBounded); every bar until a first zone is found
+        if (!this.scanCuts.has(timeframe)) {
+            return -Infinity;
+        }
+        let scanFrom = times[Math.max(0, lowerBoundTime(times, this.scanCuts.get(timeframe)) - atrBars)];
+        // The ATR of the exits and the trend
+        let atrFrom = times[Math.max(0, times.length - (atrBars + 1))];
+        return Math.min(scanFrom, atrFrom, this.retainedForZones(timeframe, baseMap),
+            this.retainedForRegistry(timeframe), this.retainedForTrend(timeframe),
+            this.retainedForFills(timeframe, times), this.retainedForBreaks(timeframe, baseMap));
+    }
+
+    /**
+     * Retention for variant V03 (`zoneTradeMode: 'break_retest'`): when a zone breaks, its visits are counted from
+     * scratch on the bars before the break (zoneBreak.freshBeforeBreak, read by determineBreakTrades), which reads the
+     * bars from the start of counting (`freshness.countingStart`). So the LTF keeps each held zone's bars from there:
+     * under this variant the LTF map is bounded by its oldest zone, as before #134. Nothing under the reversal rules.
+     * @private
+     */
+    retainedForBreaks(timeframe, baseMap) {
+        let from = Infinity;
+        if (!zoneBreak.isOn(this.params) || timeframe != this.LTF || !baseMap) {
+            return from;
+        }
+        for (const zone of baseMap.values()) {
+            from = Math.min(from, freshness.countingStart(zone).after);
+        }
+        return from;
+    }
+
+    /**
+     * Retention for the zones held: each zone's visit counter from its last bar and, while entries may be confirmed
+     * (LTF, ITF), each zone's confirmation tracker from its last bar. @private
+     */
+    retainedForZones(timeframe, baseMap) {
+        let from = Infinity;
+        if (!baseMap) {
+            return from;
+        }
+        let trackers = this.freshnessTrackers.get(timeframe);
+        let confirmations = this.confirmationTrackers.get(timeframe);
+        let confirming = this.mayConfirmEntries() && (timeframe == this.LTF || timeframe == this.ITF);
+        for (const zone of baseMap.values()) {
+            from = Math.min(from, freshness.oldestTimeNeeded(zone, this.params, trackers));
+            if (confirming) {
+                let tracker = confirmations ? confirmations.get(zone[0].time) : undefined;
+                from = Math.min(from, tracker ? tracker.lastTime : zone[zone.length - 1].time);
+            }
+        }
+        return from;
+    }
+
+    /**
+     * Retention for a removed zone whose invalidation rested on a bar that then changed: it is valid again, outside
+     * the map, and a later scan can give it back; then its freshness counts from its leg-out and its confirmation
+     * from its base. Only a bar still in progress can do this: it does not happen in a replay. @private
+     */
+    retainedForRegistry(timeframe) {
+        let from = Infinity;
+        let registry = this.zoneRegistries.get(timeframe);
+        let pending = registry ? Array.from(registry.pending) : [];
+        for (const key of pending) {
+            let entry = registry.get(key);
+            if (entry.invalidation === null) {
+                from = Math.min(from, freshness.countingStart(entry.zone).after,
+                    entry.zone[entry.zone.length - 1].time);
+            }
+        }
+        return from;
+    }
+
+    /** Retention for the ITF trend: until the trend has been named once, it reads every bar. @private */
+    retainedForTrend(timeframe) {
+        let from = Infinity;
+        if (timeframe == this.ITF) {
+            from = this.trendRetainFrom;
+        }
+        return from;
+    }
+
+    /**
+     * Retention for the exits of an open position (LTF): the technical trail and the time stop read the bars since
+     * the fill, the structure trail (V08a) the bars from `pivotLen` bars before the first bar after it. @private
+     */
+    retainedForFills(timeframe, times) {
+        let from = Infinity;
+        let len = this.params.pivotLen >= 1 ? Math.floor(this.params.pivotLen) : 1;
+        let fills = timeframe == this.LTF ? Array.from(this.tradeManager._filledAt.values()) : [];
+        for (const filledAt of fills) {
+            let index = Number.isFinite(filledAt) ? Math.max(0, lowerBoundTime(times, filledAt) - len) : times.length;
+            from = index < times.length ? Math.min(from, times[index], filledAt) : from;
+        }
+        return from;
+    }
+
+    /**
+     * Bar times of the timeframe, oldest first. A regular BarSeries has them in order already; any other map is
+     * sorted.
+     * @param timeframe
+     * @returns {Array<number>}
+     */
+    getSortedBarTimes(timeframe) {
+        let series = this.barMap.get(timeframe);
+        if (!series) {
+            return [];
+        }
+        if (series instanceof BarSeries && series.isRegular()) {
+            return series._keys;
+        }
+        return Array.from(series.keys()).sort((a, b) => a - b);
     }
 
     /**
@@ -1184,8 +1485,8 @@ class TradingLogic {
             };
             let newBarAdded = this.addBarToMap(timeframe, bar);
             if (newBarAdded) {
-                // If we add a bar then remove a bar
-                this.removeFirstBarFromMap(timeframe);
+                // If we add a bar then remove a bar (and, with bounded bar maps, any other one no reader needs)
+                this.trimBarMap(timeframe);
             }
             return newBarAdded;
         }
@@ -1225,8 +1526,14 @@ class TradingLogic {
         // zones, kept for backtest comparison.
         let zoneMaps = this.zoneMap.get(this.HTF);
         let price = zoneMaps ? this.getCurrentPrice(this.HTF) : undefined;
-        // 'spec' reads each fresh zone's leg-out from the HTF bars; none loaded means the engine's zone types stand
-        let htfBars = this.barMap.has(this.HTF) && this.barMap.get(this.HTF).size > 0 ? this.getBars(this.HTF) : [];
+        // 'spec' reads each fresh zone's leg-out from the HTF bars; none loaded means the engine's zone types stand.
+        // With bounded bar maps (issue #134) every zone is a spec zone whose type the curve takes as it stands: the
+        // type was fixed from the first leg-out bar when the zone was last found, and that bar is the first exciting
+        // bar after the base, which is what the bars would give. The newest zone was found again by the update just
+        // before this (determineByTimeFrame runs after assessTimeFrame), and an older zone was last found when a newer
+        // zone already followed its leg-out, so that leg-out bar was final. The old leg-out bars may be evicted.
+        let htfBars = !this.usesBoundedBars() && this.barMap.has(this.HTF) && this.barMap.get(this.HTF).size > 0 ?
+            this.getBars(this.HTF) : [];
         let placed = curve.determine(zoneMaps, price, this.params, htfBars);
         if (placed.htfReward !== undefined) {
             this.htfReward = placed.htfReward;
@@ -1312,6 +1619,10 @@ class TradingLogic {
         // Find 2 pivot highs and 2 pivot lows
         let allBars = this.getBars(this.ITF);
         let found = trend.determine(allBars, this.params, pivotSize);
+        if (this.usesBoundedBars() && allBars.length > 0) {
+            // The bars the next call can read start here (issue #134)
+            this.trendRetainFrom = allBars[trend.specRetainFromIndex(allBars, this.params)].time;
+        }
 
         // If we have 2 pivot highs and 2 pivot lows access the trend ('legacy' keeps the previous trend otherwise;
         // 'spec' names it Unknown)
@@ -1361,12 +1672,124 @@ class TradingLogic {
         let closed = this.getClosedBars(timeframe);
         let baseEnd = zone[zone.length - 1].time;
         let afterBase = closed.filter((bar) => bar.time > baseEnd);
-        return {
+        let result = {
             tick: this.getTickSize(),
             atr: candles.getAtr(closed, this.params.atrPeriod, this.params.atrSmoothing),
             barsAfterLegOut: afterBase.slice(1),
             orderTypes: this._DataConnector.getOrderTypes()
         };
+        if (this.usesBoundedBars()) {
+            // The bars after an old zone's leg-out may be evicted: the zone's confirmation tracker answers instead
+            result.confirmEntry = (direction, proximal, distal) =>
+                this.confirmEntry(zone, timeframe, closed, direction, proximal, distal);
+        }
+        return result;
+    }
+
+    /**
+     * True when the rules in force have bounded readers of old bars (issue #134): zone detection, freshness, scoring,
+     * context and exit rules all 'spec'. The legacy rule sets (backtest comparison only) read bars back to the oldest
+     * zone, so under any of them the bar map keeps every bar from the oldest known zone onward, as before.
+     * @returns {boolean}
+     */
+    usesBoundedBars() {
+        let p = this.params;
+        // The test-only reference keeps every bar and reads them as before #134
+        return !this.retainAllBars && p.zoneDetection === zones.DETECTION.SPEC && p.freshnessRules === 'spec' &&
+            p.scoringRules === 'spec' && p.contextRules === 'spec' && p.exitRules === 'spec';
+    }
+
+    /**
+     * True when a setup may be entered by confirmation (`entryMode: 'confirmation'`, or `scoreMode: 'seiden'`, which
+     * picks the entry mode by score), so the confirmation trackers must be kept.
+     * @returns {boolean}
+     */
+    mayConfirmEntries() {
+        return this.params.entryMode === 'confirmation' || this.params.scoreMode === 'seiden';
+    }
+
+    /**
+     * The confirmation tracker of a zone (exits.createConfirmationTracker) for the lines and direction given, or null
+     * when it has none for them.
+     * @private
+     */
+    getConfirmationTracker(timeframe, zone, direction, proximal, distal) {
+        let trackers = this.confirmationTrackers.get(timeframe);
+        let tracker = trackers ? trackers.get(zone[0].time) : undefined;
+        if (tracker && tracker.direction === direction && tracker.proximal === proximal &&
+            tracker.distal === distal && tracker.baseEnd === zone[zone.length - 1].time) {
+            return tracker;
+        }
+        return null;
+    }
+
+    /**
+     * A new confirmation tracker for a zone, stored for the timeframe. It needs every closed bar after the zone's base:
+     * throws when one of them was evicted (a defect: the trackers are kept for every zone while entries may be
+     * confirmed, see advanceConfirmationTrackers).
+     * @private
+     */
+    newConfirmationTracker(timeframe, zone, direction, proximal, distal) {
+        let baseEnd = zone[zone.length - 1].time;
+        let evicted = this.evictedThrough.has(timeframe) ? this.evictedThrough.get(timeframe) : -Infinity;
+        if (evicted > baseEnd) {
+            throw new Error(`Confirmation of the zone at ${zone[0].time} on timeframe ${timeframe} needs bars ` +
+                `that were evicted (through ${evicted})`);
+        }
+        if (!this.confirmationTrackers.has(timeframe)) {
+            this.confirmationTrackers.set(timeframe, new Map());
+        }
+        let tracker = exits.createConfirmationTracker(direction, proximal, distal, baseEnd);
+        tracker.baseEnd = baseEnd;
+        this.confirmationTrackers.get(timeframe).set(zone[0].time, tracker);
+        return tracker;
+    }
+
+    /**
+     * `exits.confirmationEntry` for a zone from its confirmation tracker (issue #134): the same answer as over the
+     * closed bars after its first leg-out bar, without reading bars before the tracker's last one.
+     * @param {Array<Object>} zone
+     * @param timeframe
+     * @param {Array<Object>} closed - the closed bars of the timeframe, oldest first
+     * @param {'buy'|'sell'} direction
+     * @param {number} proximal
+     * @param {number} distal
+     * @returns {{price: number, time: number}|null}
+     */
+    confirmEntry(zone, timeframe, closed, direction, proximal, distal) {
+        let tracker = this.getConfirmationTracker(timeframe, zone, direction, proximal, distal) ||
+            this.newConfirmationTracker(timeframe, zone, direction, proximal, distal);
+        return exits.confirmationFromTracker(tracker, closed);
+    }
+
+    /**
+     * Carry the confirmation trackers of the timeframe forward over the new closed bars, one per zone (its direction
+     * and lines are fixed when it is found), and forget those of zones that are gone. Only while entries may be
+     * confirmed and the bar maps are bounded. A zone that is traded later finds its tracker up to date, so no old bar
+     * is read.
+     * @param timeframe
+     */
+    advanceConfirmationTrackers(timeframe) {
+        if (!this.usesBoundedBars() || !this.mayConfirmEntries() || !this.baseMap.has(timeframe)) {
+            return;
+        }
+        let baseMap = this.baseMap.get(timeframe);
+        let closed = null;
+        for (const zone of baseMap.values()) {
+            let direction = zone.zoneType === zones.ZONE_TYPE.DEMAND ? 'buy' : 'sell';
+            let tracker = this.getConfirmationTracker(timeframe, zone, direction, zone.proximal, zone.distal) ||
+                this.newConfirmationTracker(timeframe, zone, direction, zone.proximal, zone.distal);
+            closed = closed || this.getClosedBars(timeframe);
+            exits.advanceConfirmationTracker(tracker, closed);
+        }
+        let trackers = this.confirmationTrackers.get(timeframe);
+        if (trackers) {
+            for (const key of trackers.keys()) {
+                if (!baseMap.has(key)) {
+                    trackers.delete(key);
+                }
+            }
+        }
     }
 
     /**
@@ -1526,7 +1949,20 @@ class TradingLogic {
                     let facts = {
                         zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
                         curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal,
-                        entryMode: decision.entryMode};
+                        entryMode: decision.entryMode,
+                        zoneFeatures: entryZones[i].zone.features || null};
+                    // Entry filters (variants, off by default) see only a bracket that passed every rule. A blocked
+                    // bracket is not queued, so it replaces no queued bracket of its zone pair either
+                    let filter = this.entryFilter(bracketOrder);
+                    if (filter !== null && filter.blocked !== null) {
+                        this.reportBlocked(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli,
+                            Object.assign(facts, filter));
+                        this.log(`Didnt place order. ${filter.blocked}`);
+                        continue;
+                    }
+                    if (filter !== null) {
+                        Object.assign(facts, filter);
+                    }
                     if (this.params.exitRules === 'legacy') {
                         this.reportDecision(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, facts);
                         this.queueOrder(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
@@ -1552,6 +1988,60 @@ class TradingLogic {
             }
         }
 
+    }
+
+    /**
+     * The entry filters (variants, each off by default) for a bracket that passed every rule of the strategy: null
+     * when none is on, else `{blocked, ...facts}` where `blocked` is the reason it may not be queued, or null. A filter
+     * can only stop a bracket from being queued. The filters: the slow-trend gate (V02, src/engine/slowtrend.js) and
+     * the funding-decile filter (V04, src/engine/fundingfilter.js) and the cost-aware minimum risk (V13,
+     * src/engine/minriskcost.js). With several on, the first that blocks gives the reason (slow trend, then funding,
+     * then minimum risk) and the facts of all are kept. StrategyEngine.entryFilter applies the same.
+     * @param {Object} bracketOrder
+     * @returns {{blocked: (string|null)}|null}
+     */
+    entryFilter(bracketOrder) {
+        let results = [];
+        if (slowTrend.isOn(this.params)) {
+            let timeframes = {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF};
+            // Throws when no timeframe is the daily bar (the constructor and init refuse such a set already)
+            slowTrend.assertSlowTrendGate(this.params, timeframes);
+            results.push(slowTrend.check(this.params, bracketOrder.direction,
+                this.getClosedBars(this[slowTrend.dailyRole(timeframes)]), this.clock.now()));
+        }
+        if (fundingFilter.isOn(this.params)) {
+            // Throws when the filter was turned on after construction without a funding source
+            fundingFilter.assertFundingFilter(this.params, this.fundingRows);
+            results.push(fundingFilter.check(bracketOrder.direction, this.fundingRows, this.clock.now()));
+        }
+        if (minRiskCost.isOn(this.params)) {
+            results.push(minRiskCost.filterBracket(bracketOrder, this._DataConnector.getOrderTypes(),
+                this.getTickSize(), this.params));
+        }
+        return StrategyEngine.combineFilters(results);
+    }
+
+    /**
+     * Tell `options.onDecision` about a bracket an entry filter kept out of the queue, the first time only. The
+     * record has `uid: null` (so the trade log never joins it to an order) and the bracket's uid as `blockedUid`.
+     * Reporting only, like reportDecision.
+     */
+    reportBlocked(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli, facts) {
+        if (!this.onDecision) {
+            return;
+        }
+        let uid = this.getBOUID(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli);
+        if (this.ordersQueue.has(uid) || this._blockedReported.has(uid)) {
+            return;
+        }
+        this._blockedReported.add(uid);
+        try {
+            this.onDecision(Object.assign({time: this.clock.now(), uid: null, blockedUid: uid,
+                direction: bracketOrder.direction, oddsEnhancer: Object.assign({}, bracketOrder.oddsEnhancer)},
+            facts));
+        } catch (e) {
+            this.log(`onDecision callback failed`, e);
+        }
     }
 
     /**
@@ -2066,8 +2556,8 @@ class TradingLogic {
         return this.tradeManager.removeBrokenBracketOrders(bracketOrderMap);
     }
 
-    closeBracket(stop = false, target = false, entry = false) {
-        return this.tradeManager.closeBracket(stop, target, entry);
+    closeBracket(stop = false, target = false, entry = false, partial = false) {
+        return this.tradeManager.closeBracket(stop, target, entry, partial);
     }
 
     getClosePromise(label) {
@@ -2105,6 +2595,35 @@ class TradingLogic {
 
     settleTimeStop(ab) {
         return this.tradeManager.settleTimeStop(ab);
+    }
+
+    // Variant V08b (docs/exit-engineering.md): the partial target
+    partialLabel(uid) {
+        return this.tradeManager.partialLabel(uid);
+    }
+
+    sizeStep() {
+        return this.tradeManager.sizeStep();
+    }
+
+    positionStillOpen() {
+        return this.tradeManager.positionStillOpen();
+    }
+
+    partialLegFor(uid, legs, filledAmount) {
+        return this.tradeManager.partialLegFor(uid, legs, filledAmount);
+    }
+
+    onPartialTargetFill(uid, filledAmount, complete) {
+        return this.tradeManager.onPartialTargetFill(uid, filledAmount, complete);
+    }
+
+    fitStopToPosition(uid) {
+        return this.tradeManager.fitStopToPosition(uid);
+    }
+
+    refitStopIfLarger(uid, stopOrder) {
+        return this.tradeManager.refitStopIfLarger(uid, stopOrder);
     }
 
     specHandleMissedEntries(bracketOrderMap) {

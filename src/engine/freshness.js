@@ -138,8 +138,30 @@ function overlapsZone(bar, bounds, touch) {
     return low <= bounds.high && high >= bounds.low;
 }
 
+// The last signature built for each spec zone, with the values it was built from (issue #134: building the string for
+// every zone on every bar was a tenth of a long replay). Reused only while those values are the same.
+const SIGNATURES = new WeakMap();
+
 /** What makes a tracker's earlier answer invalid: the zone, the start of counting or a setting changed. @private */
 function trackerSignature(zone, p) {
+    let spec = Number.isFinite(zone.proximal) && Number.isFinite(zone.distal) && Number.isFinite(zone.legOutEndTime);
+    if (spec) {
+        let memo = SIGNATURES.get(zone);
+        if (memo && memo.proximal === zone.proximal && memo.distal === zone.distal &&
+            memo.legOutEndTime === zone.legOutEndTime && memo.touch === p.freshnessTouch &&
+            memo.fraction === p.excitingBodyFraction) {
+            return memo.signature;
+        }
+        let signature = buildSignature(zone, p);
+        SIGNATURES.set(zone, {proximal: zone.proximal, distal: zone.distal, legOutEndTime: zone.legOutEndTime,
+            touch: p.freshnessTouch, fraction: p.excitingBodyFraction, signature: signature});
+        return signature;
+    }
+    return buildSignature(zone, p);
+}
+
+/** @private */
+function buildSignature(zone, p) {
     let bounds = zoneBounds(zone);
     let start = countingStart(zone);
     return [start.after, start.skipLegOut, bounds.low, bounds.high, p.freshnessTouch, p.excitingBodyFraction].join('|');
@@ -261,6 +283,23 @@ function visitsOf(zone, bars, p = DEFAULT_PARAMS, trackers) {
 }
 
 /**
+ * The oldest bar time the spec freshness of a zone reads on its next call (issue #134): its visit counter's last bar,
+ * which `advanceTracker` examines again, or the start of counting when the zone has no counter yet (or one built for
+ * other lines, which `visitsOf` replaces). Bars before it are never read again.
+ * @param {Array<Object>} zone
+ * @param {Object} [p] - parameters
+ * @param {Map<number, Object>} [trackers]
+ * @returns {number}
+ */
+function oldestTimeNeeded(zone, p = DEFAULT_PARAMS, trackers) {
+    let tracker = trackers ? trackers.get(zone[0].time) : undefined;
+    if (tracker && tracker.signature === trackerSignature(zone, p)) {
+        return tracker.lastTime;
+    }
+    return countingStart(zone).after;
+}
+
+/**
  * Freshness score from the visit count (image29): no return is Best, the first retracement Good, the second or
  * later Poor.
  * @param {number} visits
@@ -317,5 +356,5 @@ module.exports = {
     // The names the legacy functions had before T20, which the bar series and its tests still use
     getZoneTouchCount: legacyGetZoneTouchCount, createTouchCounter: legacyCreateTouchCounter, isFresh: legacyIsFresh,
     zoneBounds, countingStart, overlapsZone, createTracker, advanceTracker, countVisits, visitsOf, scoreVisits,
-    isFreshVisits, assess
+    isFreshVisits, assess, oldestTimeNeeded
 };
