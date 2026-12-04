@@ -401,6 +401,19 @@ describe('the statistics of a walk-forward', () => {
         for (const k of ['dsr', 'pbo', 'spa']) expect(q[k].status).toBe('cannot_compute');
     });
 
+    test('B2 names a walk-forward with too many folds and rethrows every other reader error', () => {
+        const {rows, counts} = full;
+        const tooMany = Object.assign(new S.StatsError('TOO_MANY_FOLDS', 'x'), {folds: 101});
+        const w = S.walkForwardStatistics(rows, counts, 'wf-main', {trainingFoldsFor: () => {
+            throw tooMany;
+        }});
+        expect(w.pbo).toMatchObject({status: 'cannot_compute', reason: 'too_many_folds', folds: 101,
+            max_folds: 100});
+        expect(() => S.walkForwardStatistics(rows, counts, 'wf-main', {trainingFoldsFor: () => {
+            throw new Error('boom');
+        }})).toThrow('boom');
+    });
+
     test('walkForwardStatistics returns one walk-forward\'s trial-adjusted result, or null', () => {
         const {rows, counts} = full;
         const w = S.walkForwardStatistics(rows, counts, 'wf-main');
