@@ -3,9 +3,12 @@
  */
 
 // Task E06f-a (issue #262): the curve rules that engine.context.unit.test.js leaves unpinned, found by mutation
-// testing (docs/eval-mutation.md). Three groups: which zone is "nearest" to price (spec section 6, image14: the
-// nearest fresh supply above and the nearest fresh demand below), the leg-out reading that types a zone, and the
-// legacy curve (before T22), which only the backtest comparison runs. Hand-built bars and zones, no engine.
+// testing (docs/eval-mutation.md). Three groups: which zone is "nearest" to price, the leg-out reading that types a
+// zone, and the legacy curve (before T22), which only the backtest comparison runs. Hand-built bars and zones.
+// What comes from a diagram: image14 gives the nearest fresh supply above price, the nearest fresh demand below it,
+// and thirds on the proximal lines. Everything else here is a research default of src/engine/curve.js, pinned so a
+// change is deliberate: the fallback to a zone price has moved past, the newer zone on a tie, a zone that holds the
+// price coming first, and the typing of a zone by its leg-out.
 
 const curve = require('../src/engine/curve');
 const {DEFAULT_PARAMS} = require('../src/engine/params');
@@ -33,7 +36,7 @@ const supplyNear = (price, ...supplies) => curve.nearestFreshZones(
 const demandNear = (price, ...demands) => curve.nearestFreshZones(
     {freshsupply: new Map(), freshdemand: zoneMap(...demands)}, price).demand;
 
-describe('nearestFreshZones: the nearest fresh supply (image14)', () => {
+describe('nearestFreshZones: the nearest fresh supply (research defaults beyond image14)', () => {
     test.each([
         ['the nearer supply above price wins, whichever order the zones were stored in',
             base(0, 110, 111), base(10, 150, 151)],
@@ -84,7 +87,7 @@ describe('nearestFreshZones: the nearest fresh supply (image14)', () => {
     });
 });
 
-describe('nearestFreshZones: the nearest fresh demand (image14)', () => {
+describe('nearestFreshZones: the nearest fresh demand (research defaults beyond image14)', () => {
     test('the nearer demand below price wins, whichever order the zones were stored in', () => {
         const near = base(0, 90, 91);
         const far = base(10, 50, 51);
@@ -190,7 +193,7 @@ describe('determine (curve), spec rules, with zones', () => {
         expect(curve.determine(maps, 115, {contextRules: 'spec', curveDivisions: 5}).placement).toBe('HIGH');
     });
 
-    test('the bars type the zones: a zone price left upward is a demand, even from the supply map', () => {
+    test('the bars type the zones: a zone price left downward is a supply, even from the demand map', () => {
         const bars = [...demand, bar(2, 90, 105, 89, 104), ...supply, bar(12, 121, 122, 105, 106)];
         // the spec supply is stored in the engine's demand map, as it would be when price is above it
         const swapped = {freshsupply: new Map(), freshdemand: zoneMap(demand, supply)};
@@ -281,8 +284,9 @@ describe('the legacy curve (contextRules legacy, backtest comparison only)', () 
 
         test('reward is the range between the proximal lines', () => {
             expect(at(105).htfReward).toBe(30);
-            // the same zones read with the price on the other side of the demand: its proximal line is the nearer edge
-            expect(at(105, 3).placement).toBe('EQUAL');
+            // known defect: price below the demand makes its nearer body edge (80) the proximal line, so the reward
+            // becomes 120 - 80 = 40 and not 30
+            expect(at(70).htfReward).toBe(40);
         });
 
         test('risk is proximal to distal of whichever zone is older', () => {
