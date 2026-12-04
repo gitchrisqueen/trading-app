@@ -187,8 +187,8 @@ async function settle(connector, engine) {
  *        default engine's funding-decile filter (variant V04; `loadFundingRows`, read through the holdout guard).
  *        Data, not a parameter, so the parameters stay plain values for the trial ledger.
  * @returns {Promise<{engine: Object, barsReplayed: number, ledger: Array, ledgerHash: string,
- *          halt: (Object|null), requests: Array, rejections: Array, decisions: Array, account: Object}>}  `halt`: the risk-limit halt
- *          record, or null (`haltRecord`); `decisions`: one record each time the engine
+ *          halt: (Object|null), requests: Array, rejections: Array, decisions: Array, account: Object}>}
+ *          `halt`: the risk-limit halt record, or null (`haltRecord`); `decisions`: one record each time the engine
  *          added a bracket to its queue, with the facts it had then (TradingLogic `onDecision`,
  *          docs/backtest-metrics.md)
  */
