@@ -345,19 +345,31 @@ describe('every entry fill ends with legs placed or the position closed', () => 
         expect(c.closeOpenPosition).not.toHaveBeenCalled();
     });
 
-    test.each([
-        ['unknown', null],
-        ['open against the entry', -30]
-    ])('untracked uid, position %s: closed at market by the update itself', async (name, size) => {
+    test('untracked uid, position open against the entry: closed at market by the update itself', async () => {
         const c = makeConnector();
         const tl = makeLogic(c);
-        c.position.size = size;
+        c.position.size = -30;
 
         await tl.handleBracketOrderUpdate(entryUpdate('filled', 30));
 
         expect(legCalls(c)).toHaveLength(0);
         expect(c.closeOpenPosition).toHaveBeenCalledWith(INSTRUMENT);
     });
+
+    test('untracked uid, position unknown: not adopted and not closed on a guess; an alert, the poll decides',
+        async () => {
+            // Issue #152: before, an unknown size was closed at market by the update itself
+            const c = makeConnector();
+            const tl = makeLogic(c);
+            c.position.size = null;
+
+            await tl.handleBracketOrderUpdate(entryUpdate('filled', 30));
+
+            expect(c.placeOrder).not.toHaveBeenCalled();
+            expect(c.closeOpenPosition).not.toHaveBeenCalled();
+            expect(tl.activeBracket).toBeNull();
+            expect(alerts().some((m) => m.includes('position unknown'))).toBe(true);
+        });
 
     test('legs that cannot be built (unknown direction) close the position', async () => {
         const c = makeConnector();
@@ -386,6 +398,102 @@ describe('every entry fill ends with legs placed or the position closed', () => 
         expect(legCalls(c)).toHaveLength(0);
         expect(c.closeOpenPosition).toHaveBeenCalledWith(INSTRUMENT);
         expect(tl.activeBracket).toBeNull();
+    });
+});
+
+// Issue #152: the connector's position is a cache (REST read plus a subscription), and an order update can arrive
+// before the position update. `getInitialPosition` here copies the exchange's position (`server`) into the cache, as
+// Deribit's does, or marks the size unknown when the read fails.
+function withServer(c, size) {
+    c.server = {size: size, leverage: 1, floating_profit_loss: 0};
+    c.readFails = false;
+    c.getInitialPosition = jest.fn(() => {
+        c.position = c.readFails ? Object.assign({}, c.position, {size: null}) : Object.assign({}, c.server);
+        return Promise.resolve();
+    });
+    c.closeOpenPosition.mockImplementation(() => {
+        c.server.size = 0;
+        c.position.size = 0;
+        return Promise.resolve(true);
+    });
+}
+
+describe('a fill that acts on the position size reads it fresh first (issue #152)', () => {
+    test('untracked uid, stale flat cache, position open: adopted and protected for the filled amount', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        withServer(c, 30);
+
+        await tl.handleBracketOrderUpdate(entryUpdate('filled', 30));
+
+        expect(c.getInitialPosition).toHaveBeenCalledWith(INSTRUMENT);
+        expect(c.closeOpenPosition).not.toHaveBeenCalled();
+        expect(tl.activeBracket).toMatchObject({uid: UID, state: 'armed'});
+        expectProtected(c);
+    });
+
+    test('finished uid, stale flat cache, position open: closed at market by the update itself', async () => {
+        const {c, tl} = await finishedBracket();
+        withServer(c, 30);
+
+        await tl.handleOrderUpdates([entryUpdate('filled', 30)]);
+
+        expect(c.getInitialPosition).toHaveBeenCalledWith(INSTRUMENT);
+        expect(legCalls(c)).toHaveLength(0);
+        expect(c.closeOpenPosition).toHaveBeenCalledWith(INSTRUMENT);
+        expect(c.position.size).toBe(0);
+        expect(tl.activeBracket).toBeNull();
+    });
+
+    test('untracked uid, the refresh fails: no guess, an alert, and the next poll closes the orphan', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        withServer(c, 30);
+        c.readFails = true;
+
+        await tl.handleBracketOrderUpdate(entryUpdate('filled', 30));
+
+        expect(c.placeOrder).not.toHaveBeenCalled();
+        expect(c.closeOpenPosition).not.toHaveBeenCalled();
+        expect(tl.activeBracket).toBeNull();
+        expect(alerts().some((m) => m.includes(UID) && m.includes('position unknown'))).toBe(true);
+
+        c.readFails = false;
+        await tl.tradeManager.handleOpenOrders();
+
+        expect(c.closeOpenPosition).toHaveBeenCalledWith(INSTRUMENT);
+        expect(c.position.size).toBe(0);
+    });
+
+    test('finished uid, the refresh fails: no guess, an alert, and the next poll closes the position', async () => {
+        const {c, tl} = await finishedBracket();
+        withServer(c, 30);
+        c.readFails = true;
+
+        await tl.handleOrderUpdates([entryUpdate('filled', 30)]);
+
+        expect(c.closeOpenPosition).not.toHaveBeenCalled();
+        expect(alerts().some((m) => m.includes(UID) && m.includes('position unknown'))).toBe(true);
+
+        c.readFails = false;
+        await tl.tradeManager.handleOpenOrders();
+
+        expect(legCalls(c)).toHaveLength(0);
+        expect(c.closeOpenPosition).toHaveBeenCalledWith(INSTRUMENT);
+        expect(c.position.size).toBe(0);
+    });
+
+    test('a tracked fill sizes its legs from the fill and does not refresh the position', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        await tl.placeBracketOrder(UID, buyBracket(tl));
+        withServer(c, 30);
+        c.position.size = 30;
+
+        await tl.handleBracketOrderUpdate(entryUpdate('filled', 30));
+
+        expect(c.getInitialPosition).not.toHaveBeenCalled();
+        expectProtected(c);
     });
 });
 

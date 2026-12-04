@@ -45,6 +45,7 @@
     "backtest:walkforward": "node scripts/backtest/walkforward.js",
     "backtest:walkforward-costs2x": "node scripts/backtest/walkforward-costs2x.js",
     "backtest:portfolio": "node scripts/backtest/portfolio.js",
+    "report:variants": "node scripts/backtest/variant-report.js",
     "bench:replay": "node scripts/backtest/bench-replay.js",
     "killall": "killall -v -9 node && killall -v -9 jest",
     "startdebug": "node --watch -r dotenv/config --trace-warnings --expose-gc --max_old_space_size=4096 ./src/app.js $npm_package_config_logicType",

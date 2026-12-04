@@ -161,13 +161,15 @@ function verdict(r) {
 function render(result, out) {
     const t = result.trials;
     const th = result.thresholds;
-    out(`trials: N = ${t.n} (started ${t.started}, finished ${t.finished}, failed ${t.failed}, abandoned ` +
-        `${t.abandoned}, amended ${t.amended}, repeats ${t.repeats}); finished with a weekly Sharpe ratio ` +
+    out(`trials: N = ${t.n} distinct configurations; ${t.new_trials} raw records, ${t.duplicate_records} duplicate ` +
+        `records (started ${t.started}, finished ${t.finished}, failed ${t.failed}, abandoned ${t.abandoned}, ` +
+        `amended ${t.amended}, repeats ${t.repeats}); finished with a weekly Sharpe ratio ` +
         `${t.with_sharpe}; walk-forwards ${t.walk_forwards}`);
     const v = result.dispersion;
-    const pool = (label, d) => out(`${label}: ${d.used === 'one_per_set' ? 'one trial per parameter set' :
-        'every window'} (the larger): every window ${fix(d.all_windows.variance, 6)} over ${d.all_windows.trials}, ` +
-        `one per parameter set ${fix(d.one_per_set.variance, 6)} over ${d.one_per_set.trials}`);
+    const pool = (label, d) => out(`${label}: ${d.used === 'one_per_set' ? 'plain runs and training windows' :
+        'all windows eligible'} (larger variance, one observation per configuration): ` +
+        `all windows ${fix(d.all_windows.variance, 6)} over ${d.all_windows.trials}, ` +
+        `training windows ${fix(d.one_per_set.variance, 6)} over ${d.one_per_set.trials}`);
     pool('dispersion V', v);
     pool('dispersion V for strategies without R (weekly return on equity in BTC)', result.dispersion_weekly_return);
     const e = result.effective_trials;
@@ -177,6 +179,8 @@ function render(result, out) {
     for (const [family, f] of Object.entries(result.families)) {
         out(`family ${family}:`);
         out(`  basis: ${BASIS_TEXT[f.basis] || f.basis}`);
+        out(`  ${f.counts.distinct_configurations} distinct configurations; ${f.counts.new_trials} raw records, ` +
+            `${f.counts.duplicate_records} duplicate records`);
         if (f.candidate) {
             out(`  candidate ${f.candidate.trial_id} (run ${f.candidate.run_id}): weekly Sharpe ` +
                 `${fix(f.candidate.weekly_sharpe, 4)} over ${f.candidate.weeks} weeks`);
@@ -213,14 +217,17 @@ function renderStatistics(f, out, indent) {
         `${p.weeks_dropped}), blocks S ${p.blocks} of ${p.block_weeks} weeks, combinations ${p.combinations}` +
         `${p.enumerated ? '' : ` sampled of ${p.combinations_possible}`}, median logit ` +
         `${fix(p.logit_summary.median)}` : '') +
-        (p.training_folds ? `; training folds ${p.training_folds.join(', ')}` : ''));
+        (p.training_folds ? `; training folds ${p.training_folds.join(', ')}` : '') + candidateDuplicates(p));
     const s = f.spa;
     const against = s.benchmark === 'zero' ? 'zero (holding the BTC collateral)' : 'random entry';
     out(`${indent}SPA test against ${against}: p ${fix(s.value)} ${verdict(s)}` + (s.status === 'ok' ?
         `; models ${s.models_used} of ${s.models}, weeks ${s.weeks}, block length ${s.block_length}, ` +
         `p lower ${fix(s.p_lower)}, consistent ${fix(s.p_consistent)}, upper ${fix(s.p_upper)}, resamples ` +
-        `${s.reps}` : ''));
+        `${s.reps}` : '') + candidateDuplicates(s));
 }
+
+const candidateDuplicates = stat => stat.duplicate_records === undefined ? '' :
+    `; ${stat.duplicate_records} duplicate candidate record(s)`;
 
 /**
  * @param {string[]} argv

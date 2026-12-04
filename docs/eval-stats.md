@@ -12,7 +12,9 @@ Code: `src/backtest/overfitting.js` (pure functions, no clock, no `Math.random()
 
 ## The time basis: net R per week
 
-Every statistic uses one series per trial: `weekly_r` from the ledger, the net R of the trades that exited in each calendar week (weeks start Monday 00:00 UTC, from the run's `from`). Never the per-trade figures: two trials that trade at different rates have per-trade Sharpe ratios that cannot be compared, and the dispersion of the trial Sharpe ratios would mix them.
+The R-based statistics use `weekly_r`, the net R of trades that exited in each calendar week. Weeks start
+Monday at 00:00 UTC, beginning with the run's `from` week. Weekly Sharpe ratios allow comparison across
+trials that trade at different rates.
 
 - **Empty weeks are zero R and stay in the series.** A week with no trade is a week in which the strategy earned nothing, and it is part of its return path. Dropping those weeks would raise the Sharpe ratio of a strategy that trades rarely (its mean per active week is higher, its spread rises less) and make sparse and busy trials incomparable. Keeping them is the conservative reading: for a strategy active in a share f of weeks the Sharpe ratio falls by roughly the square root of f, and the extra zeros raise the kurtosis, which lowers the DSR further.
 - **Nothing is annualised inside a formula.** Sharpe ratio, its variance across trials, skewness, kurtosis and T are all per week. The output shows an annualised Sharpe ratio (times the square root of 52) only to be read. Mixing an annualised variance with a weekly Sharpe ratio inflates the expected maximum by the square root of 52; a test pins this.
@@ -27,9 +29,31 @@ SR0 = sqrt(V) [ (1 - g) Phi^-1(1 - 1/N) + g Phi^-1(1 - 1/(N e)) ]          g = 0
 DSR = Phi( (SR - SR0) sqrt(T - 1) / sqrt(1 - skew SR + (kurtosis - 1)/4 SR^2) )
 ```
 
-- **SR, T, skew, kurtosis**: the candidate's weekly series. The candidate is the family's finished trial with the highest weekly Sharpe ratio, the one a leaderboard would pick, among the trials that are not walk-forward windows (a walk-forward's candidate is its stitched out-of-sample series: see "Walk-forward trials"). `deflatedSharpe` takes any candidate, so the leaderboard can score the one it promotes.
-- **N** is the ledger's `new_trials` over **all families**: every trial started, finished, failed or abandoned, minus repeats of a finished trial. A crashed trial counts, because a trial that crashed after showing a bad number is exactly what the correction is for. Amended trials (a run made outside the ledger and recorded afterwards, issue #147) count the same way: they are not `finished`, so they stay out of V. N may not be smaller than the number of finished trials used for V; a call that tries is refused (`TRIALS_UNDERCOUNTED`).
-- **V** is the sample variance of the weekly Sharpe ratios of a pool of finished, non-repeat trials with a weekly series that varies, over all families. Two pools are computed and **the one with the larger variance is used** (a larger V raises SR0): `all_windows`, every such trial, and `one_per_set`, one trial per parameter set tried (each walk-forward candidate counted once, on its widest training window; see "Walk-forward trials"). The command prints both. Failed, abandoned and metric-less trials have no Sharpe ratio and are left out of V while counting in N.
+- **SR, T, skew, kurtosis** come from the candidate's weekly series. For a plain family, take the earliest
+  usable record of each distinct configuration (the same record PBO and SPA use as that configuration's column),
+  then pick the one with the highest weekly Sharpe ratio. A later run of a configuration never supplies the
+  candidate. For a walk-forward, use its stitched out-of-sample series. `deflatedSharpe` can also score a
+  supplied candidate series.
+- **N** starts at `distinct_configurations` across the merged ledger. B1 floors N at the candidate's
+  parameter-set count (C for a walk-forward).
+  The base key uses family, strategy (default `zones`), and `param_hash`. It includes the started record's
+  `from` and `to` for plain runs. Walk-forward train and test windows share a key
+  for the same parameter set and code revision (commit and dirty diff).
+
+  For plain runs with the same key, a ledger repeat can retain its configuration when its config,
+  commit, dirty diff and data manifest match. Other later runs collapse only on proof of equivalence
+  to the earliest record in merged start order. Both records must have finished and have matching
+  result hashes. Use `r_sha256` when both have nonempty trade R, otherwise use `ledger_sha256`.
+  Walk-forward windows on a new revision also need matching results to collapse across revisions.
+  Separate failed and abandoned runs count, including those on later commits. Diagnostic runs count
+  under the same rules.
+- **Reported counts.** Text and JSON show distinct configurations, the historical raw tally `new_trials`
+  (started trials and amends, minus ledger repeats), and `duplicate_records` (raw minus distinct).
+- **V.** Each V pool takes one weekly Sharpe ratio per configuration from its earliest
+  eligible record in merged start order with a varying series. The `all_windows` pool allows plain runs and all
+  walk-forward windows. The `one_per_set` pool allows plain runs and each walk-forward candidate's
+  widest usable training window per configuration. Use the larger sample variance. Stats rejects
+  a pool with more configurations than N with `TRIALS_UNDERCOUNTED`. Trials without a weekly Sharpe ratio stay out of V.
 - **One-sided.** A candidate below SR0 gives a DSR below one half. The statistic is never folded into an absolute value.
 - **Effective number of trials.** Parameter sets of one family are correlated, so the number of independent tries is smaller than N. The command reports rho + (1 - rho) N, with rho the mean pairwise correlation of the weekly series (1 when every trial is the same, N when they are uncorrelated), and **does not use it**: a smaller N raises the DSR, and the count must err toward more trials. Using it would be a separate, reviewed change to the eval.
 - **Degenerate cases**, each a named result, never a number: `too_few_weeks` (fewer than 30 weekly values, the same floor `metrics.js` uses for a weekly bootstrap), `zero_return_variance` (the candidate's weekly R does not vary), `too_few_finished_trials` (N above 1 but fewer than two finished trials with a Sharpe ratio, so V cannot be estimated), `zero_trial_variance` (every finished trial has the same Sharpe ratio) and `degenerate_moments` (the estimate's variance is zero for those moments). With **one trial** nothing was selected: SR0 is 0, the DSR is the probabilistic Sharpe ratio against zero, and the result carries `note: single_trial`.
@@ -40,7 +64,10 @@ Self-tests: the paper's numerical example (an annualised Sharpe ratio of 2.5 ove
 
 Bailey, Borwein, Lopez de Prado and Zhu, "The probability of backtest overfitting", Journal of Computational Finance 20(4), 2017, section 2 (combinatorially symmetric cross-validation, CSCV).
 
-1. M is the matrix of weeks by parameter sets of **one family**: one column per `param_hash`, its first finished trial, as [eval-trials.md](eval-trials.md) says, over the trials that are not walk-forward windows (a walk-forward has its own matrix: see "Walk-forward trials"). All columns must cover the same weeks.
+1. M is the matrix of weeks by distinct configuration of **one family**. Each column uses the earliest
+   finished record with a usable weekly series in merged ledger start order. If the first record failed,
+   was abandoned or has no series, the next usable record supplies the column. Walk-forward windows
+   have their own matrix. All columns must cover the same weeks.
 2. The weeks are cut into **S = 16** contiguous blocks of equal length (the value of the paper's worked example), each at least 4 weeks, so at least 64 weeks are needed. When S does not divide the weeks, the oldest `T mod S` weeks are dropped and reported (`weeks_dropped`).
 3. For each of the C(16, 8) = 12,870 ways to pick half the blocks: the chosen blocks, in time order, are in-sample; the rest are out-of-sample. All combinations are used. Above 100,000 combinations (only possible with a larger S passed in) a seeded sample of that many distinct combinations is drawn and `enumerated` is false.
 4. The performance of a column on a set of weeks is its weekly Sharpe ratio (mean / sample sd). A column that does not vary has a Sharpe ratio of plus or minus infinity by the sign of its mean (0 at a zero mean), so a riskless gain ranks first.
@@ -56,9 +83,14 @@ Self-tests: two hand-worked 2-by-8 matrices (PBO 1 and PBO 0, logits ln 0.5 and 
 
 Hansen, "A test for superior predictive ability", Journal of Business and Economic Statistics 23(4), 2005. The stationary bootstrap is from Politis and Romano, "The stationary bootstrap", Journal of the American Statistical Association 89(428), 1994.
 
-**The null, in plain words:** none of the family's parameter sets earns more net R per week, on average, than random entry with the same trades' stops, targets, side mix and costs. A small p-value says at least one of them does, after allowing for having looked at all of them.
+**The null hypothesis.** None of the family's configurations earns more net R per week on average than random
+entry with the same trades' stops, targets, side mix and costs. The test accounts for the number of models.
 
-- **Models and benchmark.** Each parameter set of the family (the same columns as the PBO) is a model. Its benchmark is the random-entry baseline of its own run: `baselines.json` now carries `random_entry.weekly_mean_r`, the mean over the seeds of net R per exit week, bucketed exactly as the ledger buckets the run's `weekly_r` (trades still open at the end left out, as there). It is read from `<runs>/<run id>/baselines.json` and used only if its `run_id` and `ledger_sha256` match the ledger row. This field is the only change to the baselines code, and it is eval code.
+- **Models and benchmark.** Each distinct configuration supplies the same column as in PBO. The benchmark
+  is that record's own random-entry weekly mean R from `baselines.json`. The reader uses it only when
+  `run_id` and `ledger_sha256` match the ledger row. A missing benchmark is reported for the selected run.
+  No-R strategies use weekly return on equity (carry uses its judged series) and zero as the benchmark.
+  PBO and SPA report `duplicate_records` for extra usable candidate records omitted from their columns.
 - **Relative performance** d_k,t = R_k,t - B_k,t, the model's weekly R minus its benchmark's (Hansen's loss is minus the return).
 - **Statistic.** T = max(0, max_k sqrt(n) mean(d_k) / w_k), with w_k² the stationary-bootstrap variance gamma_0 + 2 sum k(n, i) gamma_i, k(n, i) = ((n - i)/n)(1 - q)^i + (i/n)(1 - q)^(n - i).
 - **Bootstrap.** 10,000 resamples. One stationary-bootstrap index series per resample is shared by every model, which keeps the dependence between models. **Mean block length: ceil(n^(1/3)) weeks** (8 for 344 weeks), the usual rate for block bootstraps of a mean; dependence in weekly R comes from trades that span weeks and from regimes, and a fixed short block would ignore the second. The random source is injected and seeded (seed 1 by default, `--seed` to change).
@@ -81,7 +113,7 @@ planned fold and candidate counts from each trial's purpose, training and test t
 and every trial that did not finish. A walk-forward is `complete` when all training and test trials finished,
 `incomplete` when trials failed or the run stopped partway, and `ambiguous` when a window has duplicate trials.
 The statistics require a complete walk-forward. PBO also checks training series for its selected windows.
-Every trial still counts in N. The ledger treats a fold with all training trials finished and no test trial as flat,
+Every distinct configuration tried counts in N. A fold with all training trials finished and no test trial is flat,
 including a last fold where the run may have stopped before testing. The stitched series scores flat weeks as
 zero. Check `flat_folds` before relying on the result. The committed example in
 `eval/trials/t15-walk-forward.jsonl` records 13 trials. Its `demo-1` is incomplete with 4 of 6 training trials
@@ -89,7 +121,9 @@ and no tests. Its `demo-2` is complete with 6 of 6 training trials and 3 tests.
 
 **The candidate's series: the stitched out-of-sample series.** One calendar of weeks from the first test window's start to the last one's end, with each test trial's `weekly_r` added at its weeks (the week that holds a fold edge gets the exits of both folds) and zeros for a flat fold, which the walk-forward scores flat, not skipped. Fold k's test window starts at its training trials' `to` and ends at fold k + 1's (consecutive test windows touch); the last fold's end is its test trial's `to`, or, when it was flat, its start plus the test length in months read from two folds. A test trial whose dates or series disagree with that window is named `window_mismatch`. A test checks that this series equals the weekly series of the walk-forward's own stitched trade log (`trials.summariseReturns(result.trades, result.window)`), in anchored and rolling mode with a flat fold in the middle and at the end. On `demo-2` it covers 14 weeks from 2025-02-24 and holds the 115 test trades of the demonstration (37, 29 and 49). It is shorter than the 30 weeks the DSR needs, so every statistic of `demo-2` is named, not computed.
 
-**DSR.** SR, T, skew and kurtosis are the stitched series'. N = the larger of the ledger's `new_trials` (every window of every walk-forward, with every other trial) and C, so it never falls below the number of candidates tried and errs high: the F x C training windows and the test windows all count, although the windows of one candidate overlap. V is the pool above; walk-forward windows enter it either all (`all_windows`) or as each candidate's widest finished training window (`one_per_set`); test windows enter only `all_windows`; the stitched series never does.
+**DSR.** SR, T, skew and kurtosis come from the stitched series. N = max(ledger distinct configurations, C).
+Each pool uses at most one observation per configuration, as described above. Only the stitched test
+series supplies the walk-forward candidate's own Sharpe ratio.
 
 **PBO (B2).** With `--walkforward`, the command rebuilds each fold table from the matching
 `<walkforward>/<id>/config.json`, saved by the runner before the first trial. It takes fold 1, then the first
@@ -107,7 +141,9 @@ and fold for each missing part of a column. A missing or mismatched saved config
 
 **The ledger is input, not trust.** The hash chain proves that records were not changed, not who wrote them: anyone who can add to `eval/trials/` can write any purpose or run id. The command therefore reads only purposes whose fold and candidate counts are within the runner's own limits (at most 1,000 folds and 32 candidates) and only run ids that name one folder inside `--runs` or `--walkforward`.
 
-**Amended trials.** An amend record (issue #147, `npm run eval:amend`, [eval-trials.md](eval-trials.md)) adds a run made outside the ledger. It is a trial that was run and has no metrics: it counts in N (as a new trial, never a repeat) and stays out of V. The command prints the count (`amended`). A test writes amend records with the ledger's own amend writer and checks both. The committed ledger holds 5, the benchmark runs amended in #147. A walk-forward window with a status the counts above do not list is seen and not finished, so its walk-forward is incomplete.
+**Amended trials.** An amend adds zero configurations when its known `config_hash` or `run_id` matches a recorded
+trial in its family. Each other amend adds one, including a match on `param_hash` alone.
+Amends enter the raw tally and supply no observation to V or column to PBO or SPA. See [eval-trials.md](eval-trials.md).
 
 ## The command
 
@@ -125,7 +161,10 @@ Run the pre-registration's B statistics with both output folders:
 npm run eval:stats -- --runs runs --walkforward walkforward --json
 ```
 
-It reads the merged ledger through the ledger's own functions (the same view as `npm run eval:trials -- --table json`), prints N and its parts, the two pools of V and the one used, the effective number of trials, the thresholds, and for each family the candidate and the three statistics with their inputs (N, finished trials used, weeks, block count, combinations, block length, resamples) and `pass`, `FAIL` or `CANNOT COMPUTE (<reason>: <detail>)`. **It exits 0 whatever the statistics say**, and 1 only on an error (a ledger that does not verify, a bad argument).
+The command reads the merged ledger and prints distinct configurations, raw and duplicate records, both pools
+of V, the effective number of trials and the thresholds. Each family shows its candidate, statistics and
+inputs, with `pass`, `FAIL` or `CANNOT COMPUTE (<reason>: <detail>)`. The command exits 0 for statistical
+results and 1 for errors such as a malformed ledger or an invalid argument.
 
 For the leaderboard (#86), the functions to call are:
 
@@ -170,19 +209,19 @@ Every reading where the plan is silent, with the reason and how to undo it, is i
 |---|---|---|
 | Weekly net R (`weekly_r`) for every statistic, not per trade | Trials that trade at different rates are only comparable on a common time basis | Pass per-trade series to the pure functions; the ledger keeps both |
 | Empty weeks are 0 R and kept | Part of the return path; dropping them flatters rare traders | Filter zeros before `weeklyMoments` |
-| N = overall `new_trials` (all families), not the family's | More trials is the conservative direction; families can be split to look small | Pass `counts.families[f].new_trials` as `trials` |
-| V over every family's finished trials | The selection was over all of them | Pass one family's Sharpe ratios as `trialSharpes` |
+| N starts at overall `distinct_configurations` | Counts configurations across all families | Use a different ledger |
+| V over eligible configurations in all families | The search spans all families | Limit `trialSharpes` |
 | Effective N reported, not used | A smaller N raises the DSR | Pass `effective_trials.value` as `trials` (rounded up) |
 | DSR needs 30 weeks | The floor `metrics.js` uses for a weekly bootstrap | `minWeeks` option |
 | One trial: PSR against 0 (`single_trial`) | Nothing was selected, so there is nothing to deflate | None needed |
 | S = 16, blocks of at least 4 weeks, oldest weeks dropped | The S of the paper's example; the newest weeks are the most relevant and are kept | `blocks`, `minBlockWeeks` options |
 | In-sample tie: the worse out-of-sample set; out-of-sample tie counts against it; logit 0 counts as overfit | Each tie resolved toward overfitting | Change the comparisons in `backtestOverfitting` |
-| SPA models = every parameter set of the family, benchmark = each run's own random-entry weekly mean | The test exists to allow for the search over the sets; each set's random entry matches its own trades | Pass one differential |
+| SPA uses one model per configuration | The selected run supplies its own random-entry series | Pass one model |
 | SPA mean block length ceil(n^(1/3)) weeks, minimum 104 weeks | Standard rate; measured size above nominal in shorter samples | `blockLength`, `spaMinWeeks` options |
 | SPA p counts ties against the model, plus one | Never 0, never flattering | Change the count in `superiorPredictiveAbility` |
 | Pass on the consistent SPA p-value | Hansen's recommended p-value | Read `p_upper` (stricter) instead |
 | Walk-forward candidate = the stitched out-of-sample series from its test trials | The test windows are the only out-of-sample part; a training window is in-sample by construction | Score a training trial with `deflatedSharpe` directly |
-| Walk-forward N = max(ledger `new_trials`, C) | Every window was run and counts; never below the candidates tried | Pass another `trials` to `deflatedSharpe` |
+| Walk-forward N = max(distinct configurations, C) | N covers at least the candidates tried | Use a different ledger |
 | V = the larger of the two pools (`all_windows`, `one_per_set`) | Both are defensible; the larger V raises SR0 | Pass one pool as `trialSharpes` |
 | Walk-forward PBO columns join non-overlapping training windows | B2 fixes these windows for G1 | Pass other columns |
 | Walk-forward SPA: stitched series against the stitched random entry of the same test runs; every aligned complete walk-forward of the family is a model | Same trades' benchmark; allows for trying several walk-forwards | Pass one differential |

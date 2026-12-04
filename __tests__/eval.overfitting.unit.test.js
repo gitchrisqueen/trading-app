@@ -167,10 +167,10 @@ describe('deflated Sharpe ratio: mutation checks', () => {
         expect(below.z).toBeLessThan(0);
     });
 
-    test('N must count every trial: a count below the finished trials is refused', () => {
+    test('N must cover every configuration in the dispersion pool', () => {
         const weekly = noise(gauss(3), 100, 0.2);
         expect(() => S.deflatedSharpe({weekly, trials: 2, trialSharpes: [0.1, 0.2, 0.3]}))
-            .toThrow(/every trial run/);
+            .toThrow(expect.objectContaining({code: 'TRIALS_UNDERCOUNTED'}));
     });
 
     test('mixing an annualised variance with a weekly Sharpe ratio is visible: SR0 grows by sqrt(52)', () => {
@@ -644,7 +644,8 @@ describe('from the ledger table to the statistics', () => {
         const tally = (rs) => ({started: rs.length, finished: rs.filter(r => r.status === 'finished').length,
             failed: rs.filter(r => r.status === 'failed').length,
             abandoned: rs.filter(r => r.status === 'abandoned').length,
-            repeats: rs.filter(r => r.repeat_of).length, new_trials: rs.filter(r => !r.repeat_of).length});
+            repeats: rs.filter(r => r.repeat_of).length, new_trials: rs.filter(r => !r.repeat_of).length,
+            distinct_configurations: new Set(rs.map(r => r.param_hash)).size});
         const families = {};
         for (const f of new Set(rows.map(r => r.family))) families[f] = tally(rows.filter(r => r.family === f));
         return {overall: tally(rows), families};
@@ -680,17 +681,26 @@ describe('from the ledger table to the statistics', () => {
     test('a repeat is not a new trial and is not in the dispersion', () => {
         const g = gauss(52);
         const a = row('fam', noise(g, WEEKS, 0.2));
-        const rows = [a, row('fam', noise(g, WEEKS)), row('fam', a.weekly_r.values, {repeat_of: a.trial_id})];
+        const replay = row('fam', a.weekly_r.values, {repeat_of: a.trial_id, param_hash: a.param_hash});
+        const rows = [a, row('fam', noise(g, WEEKS)), replay];
         const out = S.ledgerStatistics(rows, counts(rows));
         expect(out.trials.n).toBe(2);
         expect(out.families.fam.dsr.finished_trials).toBe(2);
+    });
+
+    test('a dispersion pool with more configurations than ledger N is rejected', () => {
+        const g = gauss(235);
+        const rows = [row('fam', noise(g, WEEKS)), row('fam', noise(g, WEEKS))];
+        const tally = counts(rows);
+        tally.overall.distinct_configurations = 1;
+        expect(() => S.ledgerStatistics(rows, tally)).toThrow(expect.objectContaining({code: 'TRIALS_UNDERCOUNTED'}));
     });
 
     test('PBO takes one column per parameter set, its first finished trial', () => {
         const g = gauss(53);
         const rows = [];
         for (let k = 0; k < 4; k++) rows.push(row('fam', noise(g, WEEKS), {param_hash: `set${k}`}));
-        rows.push(row('fam', noise(g, WEEKS, 5), {param_hash: 'set0'}));     // a later trial of set0: not used
+        rows.push(row('fam', noise(g, WEEKS, 5), {param_hash: 'set0', repeat_of: rows[0].trial_id}));
         const out = S.ledgerStatistics(rows, counts(rows));
         expect(out.families.fam.pbo.parameter_sets).toBe(4);
         const direct = S.backtestOverfitting(rows.slice(0, 4).map(r => r.weekly_r.values));
