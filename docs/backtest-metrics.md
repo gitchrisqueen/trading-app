@@ -54,8 +54,13 @@ replay"); otherwise it is the last time in the ledger or the requests ("last rec
 the rest. `report.md` lists it under "Ledger anomalies" with its order type, price, rest time (to a tenth of a minute) and
 `rest_basis`. This is the same
 set as the `unfilled_brackets` rows that were not cancelled, with a rest time added; trades, R and equity do not
-change. One limit: a broker rejection of the order is not recorded in the run files, so this anomaly means "sent, no
-fill, no cancel", and the files cannot say whether the order rested or was refused (its `note` says so).
+change. A run since issue #299 also records each refused `placeOrder` in `rejections.json`. An unfilled entry with a rejection
+(same label, same simulated time, each rejection used once) is an `entry_rejected` anomaly instead, with `uid`,
+`order_type`, `amount`, `price`, `placed_time`, `rejected_time` and the broker's `reason`; its `unfilled` row says
+"rejected by the broker". It is listed also when the engine cancelled the entry afterwards. The rest are still
+`entry_open_at_end`, and their `note` says no rejection was recorded. A run with no `rejections.json` (older runs)
+cannot tell the two apart, and its `note` says so. Trades, R and equity do not change. Live, `Deribit.getRejections()`
+returns the same fields (wall-clock `time`, last 1000).
 
 **Small samples are called small.** Fewer than 30 trades: "very small sample". Fewer than 100: below the go/no-go
 floor. Fewer than 30 weekly blocks: the bootstrap interval is probably too narrow. A measured expectancy no larger than

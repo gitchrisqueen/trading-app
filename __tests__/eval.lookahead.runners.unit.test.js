@@ -21,6 +21,9 @@ const iso = ms => new Date(ms).toISOString();
 const json = JSON.stringify;
 const quiet = () => {};
 
+// Each test replays several real runs. A loaded runner must fail on a lookahead message, not on Jest's default 5 s.
+jest.setTimeout(120000);
+
 // Alternate trends often enough to close trades in both halves of each replay.
 const barsA = dailyBars(Array.from({length: 24}, (_, i) => pathFrom(20000, 10,
     i % 2 ? [0.97, 0.98, 1.005] : [1.026, 1.014, 0.994])).flat());
@@ -143,15 +146,21 @@ function windowDifference(original, changed, fold, role) {
     return null;
 }
 
-function realWalk(config) {
+// A tsmom base takes no tunable override (they are zones keys), so a candidate's overrides are not passed to the
+// engine: every candidate runs the same tsmom replay and only the id (and a control's hook) tells them apart.
+const plainCandidate = req => ({...req, candidate: {...req.candidate, overrides: {}}});
+
+// `trainHook(req, result)` (controls only) may change what a training window returns, after the real window runner.
+function realWalk(config, trainHook = null) {
     const replay = makeWindowRunner(config, {runsDir: ws.folder('runs'), trial: trial(), log: quiet,
         runFromConfig: runModule.runFromConfig, generateReport});
     const runWindow = async req => {
-        const result = await replay(req);
+        const result = await replay(plainCandidate(req));
         if (req.role === 'test') return result;
         // Tsmom has no stop-based R. Score real closed training trades using a fixed BTC risk unit.
-        return {...result, trades: result.trades.map(t => t.open_at_end ? t :
+        const scored = {...result, trades: result.trades.map(t => t.open_at_end ? t :
             {...t, r_multiple: t.net_pnl_ccy / 0.01})};
+        return trainHook ? trainHook(req, scored) : scored;
     };
     return runWalkForward(config, {runWindow, id: 'lookahead'});
 }
@@ -233,4 +242,133 @@ describe.each(['real windows', 'several candidates'])('walk-forward lookahead wi
                 .toMatch(/^fold 1 (candidate scores differ|selected candidate differs)$/);
         });
     }
+});
+
+describe('portfolio pooled summary of pre-cut trades lookahead', () => {
+    let clock;
+    let manifests;
+    let original;
+    // Tsmom trades carry no R multiple, so the pooled figures would be empty. Give each closed trade its own net PnL
+    // over a fixed risk unit: a function of that trade alone.
+    const withR = trades => trades.map(t => t.open_at_end ? t : {...t, r_multiple: t.net_pnl_ccy / 0.01});
+    const meanAbsR = legs => {
+        const all = legs.flatMap(leg => leg.trades.filter(t => Number.isFinite(t.r_multiple)));
+        return all.reduce((a, t) => a + Math.abs(t.r_multiple), 0) / all.length;
+    };
+
+    // The real runPortfolio, with its own pooled step (portfolio.summarise) fed only the trades closed before T.
+    // `leak` rescales R by a mean taken over every trade of every leg, the future ones included.
+    async function pooledBeforeCut(legManifests, leak = false) {
+        const realRun = runModule.runFromConfig;
+        const realSummarise = portfolio.summarise;
+        const runSpy = jest.spyOn(runModule, 'runFromConfig').mockImplementation(async (config, options) => {
+            const result = await realRun(config, options);
+            return {...result, trades: withR(result.trades)};
+        });
+        const summariseSpy = jest.spyOn(portfolio, 'summarise').mockImplementation(input => {
+            const scale = leak ? 1 / meanAbsR(input.legs) : 1;
+            return realSummarise({...input, legs: input.legs.map(l => ({...l, trades: l.trades &&
+                closedBefore(l.trades).map(t => ({...t, r_multiple: t.r_multiple * scale}))}))});
+        });
+        try {
+            const result = await replayPortfolio(legManifests);
+            expect(summariseSpy).toHaveBeenCalledTimes(1);
+            return result;
+        } finally {
+            runSpy.mockRestore();
+            summariseSpy.mockRestore();
+        }
+    }
+    const pooledDifference = (a, b) => {
+        if (json(a.summary.pooled) !== json(b.summary.pooled)) return 'pooled figures differ';
+        return json(a.summary.overlap) === json(b.summary.overlap) ? null : 'pooled overlap weeks differ';
+    };
+
+    beforeAll(async () => {
+        const startTrial = trials.startTrial;
+        clock = jest.spyOn(trials, 'startTrial').mockImplementation((input, options) =>
+            startTrial(input, {...options, time: new Date(D0)}));
+        manifests = [store(barsA), store(barsB)];
+        original = await pooledBeforeCut(manifests);
+    });
+    afterAll(() => clock.mockRestore());
+
+    test('the pooled figures from trades closed before T do not change when leg 2 changes from T on', async () => {
+        // Not vacuous: the pooled step has R multiples to pool and overlap weeks to report
+        expect(original.summary.pooled.trades_with_r).toBeGreaterThan(0);
+        expect(original.summary.overlap.weeks.length).toBeGreaterThan(0);
+        for (const kind of ['shift', 'reflect', 'nudge']) {
+            const changed = await pooledBeforeCut([manifests[0], store(changeBars(barsB, T, kind))]);
+            expect(ledger(changed.legs[1])).not.toBe(ledger(original.legs[1]));
+            expect(pooledDifference(original, changed)).toBeNull();
+        }
+    });
+
+    test('a pooled step that normalises with the full sample of both legs is caught', async () => {
+        const changedManifests = [manifests[0], store(changeBars(barsB, T, 'reflect'))];
+        const leaky = await pooledBeforeCut(manifests, true);
+        const leakyChanged = await pooledBeforeCut(changedManifests, true);
+        expect(pooledDifference(leaky, leakyChanged)).toMatch(/^pooled (figures|overlap weeks) differ$/);
+        // The same wrapper without the leak passes, so the difference comes from the leak alone
+        expect(pooledDifference(original, await pooledBeforeCut(changedManifests))).toBeNull();
+    });
+});
+
+describe('walk-forward lookahead through the real selection path', () => {
+    const candidates = [2, 4, 6].map(timeStopBars => ({timeStopBars}));
+    let first;
+    let original;
+
+    // A candidate-scoring hook that reads the next window: each training trade's R gets the `lookback`-day momentum
+    // signal times the move of the NEXT month's daily closes (weighted by the lookback so the three candidates
+    // score differently), taken from `bars`. It runs after the real window
+    // runner, so the real runWalkForward, scoreTrades, selectCandidate and checkWindowTrades see its result.
+    const peekAtNextWindow = (bars, testMonths) => (req, result) => {
+        const lookback = req.candidate.overrides.timeStopBars;
+        const edge = new Date(req.to_ms);
+        edge.setUTCMonth(edge.getUTCMonth() + testMonths);
+        const closes = bars.filter(b => (b.time + MINUTE - D0) % DAY === 0);
+        let bonus = 0;
+        for (let j = Math.max(lookback, closes.findIndex(b => b.time >= req.to_ms)); j + 1 < closes.length &&
+            closes[j + 1].time < edge.getTime(); j++) {
+            bonus += Math.sign(closes[j].close - closes[j - lookback].close) * lookback *
+                (closes[j + 1].close / closes[j].close - 1);
+        }
+        return {...result, trades: result.trades.map(t => t.open_at_end ? t :
+            {...t, r_multiple: t.r_multiple + bonus})};
+    };
+    const replay = (bars, leak) => {
+        const config = walkConfig(store(bars), candidates);
+        return realWalk(config, leak ? peekAtNextWindow(bars, config.testMonths) : null);
+    };
+
+    beforeAll(async () => {
+        [first] = buildFolds(walkConfig(store(barsA), candidates));
+        original = await replay(barsA, false);
+        expect(original.folds).toHaveLength(2);
+        // Every candidate really trades in training, so a leak in the score has trades to act on
+        expect(original.folds.every(f => f.candidates.length === 3 && f.candidates.every(c => c.n_trades > 0)))
+            .toBe(true);
+    });
+
+    test('a scorer that reads the next window is caught, and the clean path passes', async () => {
+        const changed = changeBars(barsA, first.train_to_ms, 'reflect');
+        expect(windowDifference(original, await replay(changed, false), first.fold, 'train')).toBeNull();
+        const leaky = await replay(barsA, true);
+        const leakyChanged = await replay(changed, true);
+        // The leak must reach selection, or the check below tests nothing
+        expect(leaky.folds.some(f => new Set(f.candidates.map(c => c.score)).size > 1)).toBe(true);
+        expect(windowDifference(leaky, leakyChanged, first.fold, 'train'))
+            .toMatch(/^fold 1 (candidate scores differ|selected candidate differs)$/);
+    });
+
+    test('a training window widened into the test window is rejected by the runner', async () => {
+        const config = walkConfig(store(barsA), candidates);
+        const inner = makeWindowRunner(config, {runsDir: ws.folder('runs'), trial: trial(), log: quiet,
+            runFromConfig: runModule.runFromConfig, generateReport});
+        const widen = req => inner(plainCandidate(req.role !== 'train' ? req :
+            {...req, to: first.test_to, to_ms: first.test_to_ms}));
+        await expect(runWalkForward(config, {runWindow: widen, id: 'lookahead'}))
+            .rejects.toMatchObject({code: 'OUTSIDE_WINDOW'});
+    });
 });

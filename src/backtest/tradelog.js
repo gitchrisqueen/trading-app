@@ -273,9 +273,10 @@ function segment(ledger) {
  * One `entry_open_at_end` anomaly for each entry order that was sent and has neither a fill nor a cancel (issue #215).
  * The rest is measured from the order's placement to the end of the replay (the mark's time), or, with no mark, to the
  * last time in the ledger or the requests, and the anomaly says which. The run files do not record a broker
- * rejection, so the note says that this entry cannot be told from one here.
+ * rejection, so the note says that this entry cannot be told from one here. When the run recorded rejections
+ * (`rejected` is an array, issue #299) the entries it names are not listed here and the note says none was recorded.
  */
-function restingEntryAnomalies(entries, ledger, requests, markToMarket) {
+function restingEntryAnomalies(entries, ledger, requests, markToMarket, rejected = null) {
     if (entries.length === 0) {
         return [];
     }
@@ -305,9 +306,41 @@ function restingEntryAnomalies(entries, ledger, requests, markToMarket) {
         rested_minutes: Math.max(0, (end - e.time) / MINUTE_MS),
         rest_ends: iso(end),
         rest_basis: basis,
-        note: 'sent, no fill and no cancel recorded; a broker rejection is not recorded, so the run files cannot ' +
+        note: rejected ? 'sent, no fill and no cancel recorded, and no broker rejection was recorded for it' :
+            'sent, no fill and no cancel recorded; a broker rejection is not recorded, so the run files cannot ' +
             'rule one out',
     }));
+}
+
+/**
+ * One `entry_rejected` anomaly for each entry request the broker refused (issue #299). A rejection belongs to one
+ * request: the entry with its label placed at the rejection's time. Each rejection is used once.
+ * @returns {Map<Object, Object>} entry request -> rejection
+ */
+function matchRejections(entries, rejections) {
+    const free = (rejections || []).slice();
+    const matched = new Map();
+    for (const e of entries) {
+        const i = free.findIndex(r => r.label === e.label && r.time === e.time);
+        if (i >= 0) {
+            matched.set(e, free.splice(i, 1)[0]);
+        }
+    }
+    return matched;
+}
+
+function rejectedEntryAnomaly(e, rejection) {
+    return {
+        type: 'entry_rejected',
+        time: e.time,
+        uid: e.uid,
+        order_type: e.orderType,
+        amount: e.amount,
+        price: e.price,
+        placed_time: iso(e.time),
+        rejected_time: iso(rejection.time),
+        reason: rejection.reason,
+    };
 }
 
 /**
@@ -315,6 +348,8 @@ function restingEntryAnomalies(entries, ledger, requests, markToMarket) {
  * @param {Object} input
  * @param {Array} input.ledger         ledger.json
  * @param {Array} input.requests       requests.json (every order call the engine made)
+ * @param {Array} [input.rejections]   rejections.json (every refused placeOrder: {time, uid, label, order_type,
+ *        reason}); null for a run that predates the record, whose unfilled entries cannot be told from a refusal
  * @param {Array} [input.decisions]    decisions.json (facts at decision time); missing facts become null
  * @param {Object} input.spec          {inverse: boolean, settlementCurrency: string, name?: string}
  * @param {Object} [input.bars]        1-minute bar columns {time, high, low} covering the run, for MAE and MFE
@@ -323,7 +358,7 @@ function restingEntryAnomalies(entries, ledger, requests, markToMarket) {
  *        for a pretend exit fee. Without it such a trade has no exit and no R.
  * @returns {{trades: Array, unfilled: Array, anomalies: Array}}
  */
-function buildTradeLog({ledger, requests, decisions = [], spec, bars = null, markToMarket = null}) {
+function buildTradeLog({ledger, requests, rejections = null, decisions = [], spec, bars = null, markToMarket = null}) {
     if (!spec || typeof spec.inverse !== 'boolean' || !spec.settlementCurrency) {
         throw new Error('buildTradeLog: spec needs inverse (boolean) and settlementCurrency');
     }
@@ -475,10 +510,14 @@ function buildTradeLog({ledger, requests, decisions = [], spec, bars = null, mar
     const wasCancelled = (e) => read.cancels.some(c => c.label === e.label && c.time >= e.time &&
         c.time <= e.windowEnd);
     const unmatched = read.entries.filter(e => !matched.has(e));
-    anomalies.push(...restingEntryAnomalies(unmatched.filter(e => !wasCancelled(e)), ledger, requests, markToMarket));
+    const refused = matchRejections(unmatched, rejections);
+    anomalies.push(...[...refused].map(([e, r]) => rejectedEntryAnomaly(e, r)));
+    anomalies.push(...restingEntryAnomalies(unmatched.filter(e => !wasCancelled(e) && !refused.has(e)), ledger,
+        requests, markToMarket, rejections));
 
     const unfilled = unmatched.map(e => {
         const cancelled = wasCancelled(e);
+        const rejection = refused.get(e);
         const decision = decisions.filter(d => d.uid === e.uid && d.time <= e.time).pop();
         return {
             uid: e.uid,
@@ -486,7 +525,10 @@ function buildTradeLog({ledger, requests, decisions = [], spec, bars = null, mar
             order_type: e.orderType,
             amount: e.amount,
             price: e.price,
-            reason: cancelled ? 'cancelled by the engine before it filled' :
+            reason: rejection ? `rejected by the broker: ${rejection.reason}` :
+                cancelled ? 'cancelled by the engine before it filled' :
+                rejections ? 'no fill and no cancel recorded: still resting at the end of the run (no broker ' +
+                'rejection was recorded)' :
                 'no fill and no cancel recorded: still resting at the end of the run, or rejected by the broker ' +
                 '(rejections are not recorded)',
             zone: decision ? decision.zone : null,
