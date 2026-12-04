@@ -34,6 +34,10 @@ class Deribit extends iDataConnector {
         this._accountCurrencies = [...new Set(((options && options.accountCurrencies) || [])
             .map((c) => String(c).toUpperCase()))].filter((c) => c !== 'BTC');
         this._portfolios = new Map();
+        // When each of those portfolios was last received (wall clock ms), and the currencies whose portfolio channel
+        // is subscribed: only those are re-read by refreshAccountIfOlderThan (issue #284)
+        this._portfolioTimes = new Map();
+        this._trackedCurrencies = new Set();
 
         if (this._debug) {
             process.on("unhandledRejection", function (reason, promise) {
@@ -241,7 +245,7 @@ class Deribit extends iDataConnector {
         try {
             const data = await this._deribitApi.get_account_summary(currency, true);
             if (data && data['result'] && Number.isFinite(data['result'].equity)) {
-                this._portfolios.set(currency, data['result']);
+                this._storePortfolio(currency, data['result']);
             } else {
                 alert(`Could not get ${currency} account summary`, why(data && data.error ? data.error : data));
             }
@@ -262,12 +266,40 @@ class Deribit extends iDataConnector {
         }
         if (failure) {
             this._portfolios.delete(currency);
+            this._portfolioTimes.delete(currency);
             alert(`Could Not Subscribe Channel: ${channel}`, why(failure));
             return;
         }
+        this._trackedCurrencies.add(currency);
         this._deribitApi.on(channel, (data) => {
-            this._portfolios.set(currency, data);
+            this._storePortfolio(currency, data);
         });
+    }
+
+    /** Keep one non-BTC currency's portfolio with the time it was received (issue #284). */
+    _storePortfolio(currency, data) {
+        this._portfolios.set(currency, data);
+        this._portfolioTimes.set(currency, Date.now());
+    }
+
+    /**
+     * Re-read one tracked non-BTC currency's account summary (issue #284). A rejection, an `{error}` reply or a
+     * summary without a finite equity keeps the old portfolio and its old time, so a stale equity stays stale.
+     * Never rejects.
+     * @param {string} currency  upper case, not BTC
+     * @returns {Promise<void>}
+     */
+    async refreshAccountCurrency(currency) {
+        try {
+            const data = await this._deribitApi.get_account_summary(currency, true);
+            if (data && data['result'] && Number.isFinite(data['result'].equity)) {
+                this._storePortfolio(currency, data['result']);
+            } else {
+                this.log(`Could not refresh ${currency} account summary:`, data && data.error ? data.error : data);
+            }
+        } catch (error) {
+            this.log(`Could not refresh ${currency} account summary:`, error);
+        }
     }
 
     /**
@@ -275,25 +307,42 @@ class Deribit extends iDataConnector {
      * defines as the cash balance plus futures session UPL and RPL plus the options mark value
      * (https://docs.deribit.com/api-reference/account-management/private-get_account_summary),
      * so it already holds the open P&L. `time` is when the portfolio was last received (wall clock ms), or null
-     * before the first one.
+     * before the first one. One currency per call (issue #284): BTC by default, unchanged; any other currency is
+     * its own portfolio from `options.accountCurrencies`, with its own time. A currency that is not tracked, or has
+     * not reported, gives NaN and a null time, never 0 and never another currency's figure.
+     * @param {string} [currency='BTC']
      * @returns {{equity: number, currency: string, time: (number|null)}}
      */
-    getEquitySnapshot() {
-        return {equity: this.portfolio ? this.portfolio.equity : NaN, currency: 'BTC',
-            time: this._portfolioUpdatedAt || null};
+    getEquitySnapshot(currency = 'BTC') {
+        const code = String(currency).toUpperCase();
+        if (code === 'BTC') {
+            return {equity: this.portfolio ? this.portfolio.equity : NaN, currency: 'BTC',
+                time: this._portfolioUpdatedAt || null};
+        }
+        const portfolio = this._portfolios.get(code);
+        return {equity: portfolio && Number.isFinite(portfolio.equity) ? portfolio.equity : NaN, currency: code,
+            time: this._portfolioTimes.get(code) || null};
     }
 
     /**
      * Ask the exchange for the account summary when the portfolio is older than `maxAgeMs` (the portfolio channel
-     * may only push on a change), so the risk limits keep a fresh equity. Never rejects.
+     * may only push on a change), so the risk limits keep a fresh equity. BTC as before; then each other currency
+     * whose portfolio channel is subscribed, by its own age (issue #284). Never rejects.
      * @param {number} maxAgeMs
      * @returns {Promise<void>}
      */
     async refreshAccountIfOlderThan(maxAgeMs) {
-        let time = this._portfolioUpdatedAt || 0;
-        if (Date.now() - time > maxAgeMs) {
-            await this.retrieveAccountSummary();
+        const old = (time) => Date.now() - (time || 0) > maxAgeMs;
+        const work = [];
+        if (old(this._portfolioUpdatedAt)) {
+            work.push(this.retrieveAccountSummary());
         }
+        for (const currency of this._trackedCurrencies) {
+            if (old(this._portfolioTimes.get(currency))) {
+                work.push(this.refreshAccountCurrency(currency));
+            }
+        }
+        await Promise.all(work);
     }
 
     /**

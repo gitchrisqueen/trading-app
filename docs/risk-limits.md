@@ -15,7 +15,8 @@ Every default below is a **research default, untested**. None has been tuned on 
 
 Equity, for every limit here, is the account equity in the order instrument's settlement currency (BTC for
 `BTC-PERPETUAL`), realised plus unrealised P&L (`TradingLogic.getRiskEquity`). On Deribit it is the `equity` field of
-the account summary and the `user.portfolio.btc` channel alone, which Deribit defines as the cash balance plus futures
+the account summary and the `user.portfolio.<currency>` channel alone (BTC, or a coin named in the connector's
+`accountCurrencies` option, each with its own receive time), which Deribit defines as the cash balance plus futures
 session UPL and RPL plus the options mark value (`private/get_account_summary` in Deribit's API reference), so it
 already holds the open P&L. On Deribit the connector's `getAccountTotalBTC` returns the same `equity` figure, without
 adding `total_pl` on top, and the sizing reads that one. The risk limits differ from the sizing balance in that the
@@ -23,10 +24,11 @@ sizing leaves the open position's unrealised P&L out (`docs/architecture.md`, Si
 is the simulated account total.
 
 The limits read it before every event, on every poll of the open orders and before every entry. An equity that is
-unknown (not logged in, zero, not a number) refuses every entry until a known one arrives. So does a stale one: the
-exchange equity carries the time it was received, and one older than `maxEquityAgeMs` (default 60 s) counts as
-unknown. Before weighing queued entries and on every poll the engine asks the exchange for the account summary once
-the equity is older than half that age, because the portfolio channel may only push on a change.
+unknown (not logged in, zero, not a number, or in a coin the connector does not track) refuses every entry until a
+known one arrives. So does a stale one: the exchange equity carries the time it was received, and one older than
+`maxEquityAgeMs` (default 60 s) counts as unknown. Another currency's figure is never used in its place. Before weighing queued entries and on every poll the engine asks the exchange for the account summary of
+each tracked currency once that currency's equity is older than half that age, because the portfolio channel may
+only push on a change.
 
 | Limit | Parameter | Default | Response | Why this default |
 |---|---|---|---|---|
