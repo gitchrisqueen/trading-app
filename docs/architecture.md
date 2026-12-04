@@ -319,6 +319,14 @@ construction and in `init`, and `getBracketTradeSize` returns no size if the mod
 hashes made before T18 will not match new ones, because the normalised run config gained a `sizingMode` key. To
 undo T18, `git revert` its squash commit on `master`; nothing is deployed, so a revert needs no migration.
 
+### Risk sizing (V09, issue #104)
+
+An optional engine parameter, `riskSizing`, replaces the fixed `riskPct` with a risk share from a volatility target
+(closed HTF bars only) and a capped fractional Kelly estimate (closed trades only), never above the 2% hard cap. It is
+not in `DEFAULT_PARAMS`, so a run without it is unchanged, and the engine refuses it outside a backtest and with
+`sizingMode: 'legacy'`. The TradeManager hands each closed trade's equity change and recorded risk share to
+`TradingLogic.recordSizingTrade`. Rules, defaults and pre-registered runs: [sizing.md](sizing.md).
+
 ### Context rules (T22)
 
 These are new in T22. `contextRules` changes when the live engine decides to buy, sell or wait. Every value that no
@@ -715,6 +723,23 @@ finishes the bracket; while its close has not filled, the bracket waits in a new
 reduce_only legs resting (`TradeManager.settleTimeStop`): flat, they are cancelled and the instrument is freed;
 still open after `bracketReleaseGraceMs`, the rest is closed with `flattenBracket`. `StrategyEngine` only validates
 the two settings: they act on the order side.
+
+### Exit engineering variant V08b (partial target)
+
+A research exit, off by default, documented in [exit-engineering.md](exit-engineering.md), "Part 2". Not a course
+rule.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `partialTarget` | not set (`null`, off) | `{atR, fraction, breakeven}`: a third reduce_only leg, a limit labelled `<uid>|ptgt` for `fraction` of the fill (whole size steps) at `atR` x risk, placed between the stop and the final target, which is cut to the rest (`TradeManager.partialLegFor`, `exits.partialLeg`). Its fill cuts the stop to the position and, with `breakeven`, moves it to the entry in one `editStopOrder` (`TradeManager.fitStopToPosition`, `exits.stopAfterPartial`). Not in `DEFAULT_PARAMS`, so the recorded parameters of a run without it are unchanged. Research default `{atR: 1, fraction: 0.5, breakeven: true}` |
+
+`exits.assertExitRules` refuses a malformed group, an `atR` at or above the plan's take-profit level, and the setting
+with `exitRules: 'legacy'`. `TradeManager.closeBracket` takes the partial leg's label as a fourth argument, and every
+cancel of a bracket passes `partialLabel(uid)`, which is `false` when the setting is off, so the order calls of a run
+without it are unchanged. A final target fill that leaves a position open (the partial leg never filled) closes the
+rest with `flattenBracket`. Each poll's `specUpdateStops` first cuts a stop larger than the position
+(`refitStopIfLarger`); one still larger after an edit to that size was sent closes the rest. `StrategyEngine` only
+validates the setting: it acts on the order side.
 
 ### Bounded bar maps (#134)
 

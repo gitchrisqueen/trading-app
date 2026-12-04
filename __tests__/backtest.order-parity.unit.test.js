@@ -271,11 +271,10 @@ describe('order parity, the two brokers directly (what the engine runs do not re
         expect(exchange.wire.pop().params.reduce_only).toBe(true);
     });
 
-    test('a rejected edit and a cancel with no match: neither path throws, the engine reads neither', async () => {
+    test('a rejected edit and a cancel with no match: neither path throws, both report the same result', async () => {
         const {adapter, replay} = adapterOnFakeExchange();
-        // Normalised: Deribit resolves undefined and logs, SimBroker resolves false; both never throw. TradeManager
-        // awaits editStopOrder and ignores its value (src/engine/trademanager.js, the three call sites).
-        await expect(adapter.editStopOrder('no-such-order', 10, 100)).resolves.toBeUndefined();
+        // Both resolve false for a refused edit and never throw (issue #151); TradeManager.moveStop alerts on false.
+        await expect(adapter.editStopOrder('no-such-order', 10, 100)).resolves.toBe(false);
         await expect(replay.broker.editStopOrder('no-such-order', 10, 100)).resolves.toBe(false);
         await expect(adapter.cancelByLabel('no-such-label')).resolves.toBe(true);
         await expect(replay.broker.cancelByLabel('no-such-label')).resolves.toBe(true);

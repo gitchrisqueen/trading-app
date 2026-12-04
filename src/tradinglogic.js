@@ -17,6 +17,7 @@ const exits = require('./engine/exits');
 const fundingFilter = require('./engine/fundingfilter');
 const slowTrend = require('./engine/slowtrend');
 const zoneBreak = require('./engine/zonebreak');
+const zoneFeatures = require('./engine/zonefeatures');
 const minRiskCost = require('./engine/minriskcost');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./engine/params');
@@ -25,6 +26,8 @@ const TradeManager = require('./engine/trademanager');
 const StrategyEngine = require('./engine/strategyengine');
 const {BarSeries} = require('./engine/barseries');
 const riskLimits = require('./engine/risklimits');
+// Variant V09 (issue #104): volatility target and capped fractional Kelly, off unless params.riskSizing is set
+const riskSizing = require('./engine/risksizing');
 const {assertRiskParams} = riskLimits;
 
 /** First index in sorted `times` whose time is >= `t` (binary search). */
@@ -84,6 +87,9 @@ class TradingLogic {
         assertScoringRules(this.params, this.isBacktest);
         zoneBreak.assertZoneTradeMode(this.params);
         sizing.validateSizingConfig(this.params, this.runMode);
+        riskSizing.assertRiskSizing(this.params, this.isBacktest);
+        // R multiples of closed trades for the V09 Kelly estimate; filled only when params.riskSizing is set
+        this._sizingTradeRs = [];
         // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
         this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
         // Cost-aware minimum risk (V13): on without its cost figures, the engine refuses to start
@@ -379,6 +385,7 @@ class TradingLogic {
         zoneBreak.assertZoneTradeMode(this.params);
         // Parameters can change after construction: check the sizing configuration again before anything runs
         sizing.validateSizingConfig(this.params, this.runMode);
+        riskSizing.assertRiskSizing(this.params, this.isBacktest);
         // ... and the risk limits (T24): a limit out of range refuses the start
         assertRiskParams(this.params);
         await this._DataConnector.init();
@@ -1045,6 +1052,12 @@ class TradingLogic {
      */
     measureNewZones(timeframe, zoneMap, previous) {
         oddsEnhancers.measureZones(zoneMap, previous, this.getBarSource(timeframe), this.params);
+        if (this.onDecision) {
+            // V10: zone features for the decision record (docs/zone-features.md); nothing reads them, so a run
+            // without a decision callback skips them
+            zoneFeatures.featureZones(zoneMap, this.getBarSource(timeframe),
+                tlUtils.getTimeFrameInMinutes(timeframe) * 60 * 1000, this.clock.now());
+        }
     }
 
     /**
@@ -1936,7 +1949,8 @@ class TradingLogic {
                     let facts = {
                         zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
                         curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal,
-                        entryMode: decision.entryMode};
+                        entryMode: decision.entryMode,
+                        zoneFeatures: this.zoneFeaturesFor(entryZones[i].zone, entryZones[i].timeframe)};
                     // Entry filters (variants, off by default) see only a bracket that passed every rule. A blocked
                     // bracket is not queued, so it replaces no queued bracket of its zone pair either
                     let filter = this.entryFilter(bracketOrder);
@@ -2005,6 +2019,21 @@ class TradingLogic {
                 this.getTickSize(), this.params));
         }
         return StrategyEngine.combineFilters(results);
+    }
+
+    /**
+     * The zone features (V10) of a zone for the decision record: those stored when it was detected, plus its nesting
+     * in the zones the higher timeframes hold now. Null when the zone has none, and without a decision callback.
+     * @returns {Object|null}
+     */
+    zoneFeaturesFor(zone, timeframe) {
+        if (!this.onDecision || !zone.features) {
+            return null;
+        }
+        let minutes = tlUtils.getTimeFrameInMinutes(timeframe);
+        let higher = [this.HTF, this.ITF, this.LTF].filter((tf) => tlUtils.getTimeFrameInMinutes(tf) > minutes);
+        return Object.assign({}, zone.features, {nested: zoneFeatures.isNested(zone,
+            higher.length === 0 ? null : [].concat(...higher.map((tf) => this.getBasesTimeFrame(tf))))});
     }
 
     /**
@@ -2471,8 +2500,45 @@ class TradingLogic {
     }
 
     getRiskShare() {
+        if (this.params.sizingMode !== 'legacy' && this.params.riskSizing !== undefined) {
+            // V09 can size up to the hard cap: an open trade with no recorded risk counts as the most it could be
+            return sizing.MAX_RISK_PCT;
+        }
         return this.params.sizingMode === 'legacy' ? this.params.maxAccountRiskPercent :
             Math.min(this.params.riskPct, sizing.MAX_RISK_PCT);
+    }
+
+    /**
+     * V09 (issue #104): the risk share for the next trade from params.riskSizing, read from CLOSED HTF bars and the
+     * trades closed so far only. Called only when the key is set.
+     * @returns {{riskPct: number, base: number, kelly: (Object|null), vol: (Object|null)}}
+     */
+    getRiskSizingFraction() {
+        const config = riskSizing.resolveRiskSizing(this.params.riskSizing);
+        return riskSizing.riskFraction({
+            baseRiskPct: Math.min(this.params.riskPct, sizing.MAX_RISK_PCT), config: config,
+            closedBars: config.volTarget ? this.getClosedBars(this.HTF) : [], tradeRs: this._sizingTradeRs
+        });
+    }
+
+    /**
+     * V09 (issue #104): remember a closed trade's R multiple for the Kelly estimate. The TradeManager calls it when a
+     * bracket whose entry filled is released. Does nothing unless params.riskSizing sets kelly.
+     * @param {{pnl: number, startEquity: number, riskFraction: number}} result
+     */
+    recordSizingTrade(result) {
+        if (this.params.riskSizing === undefined || !this.params.riskSizing.kelly) {
+            return;
+        }
+        const r = riskSizing.tradeR(result);
+        if (!Number.isFinite(r)) {
+            return;
+        }
+        const keep = riskSizing.resolveRiskSizing(this.params.riskSizing).kelly.lookbackTrades;
+        this._sizingTradeRs.push(r);
+        if (this._sizingTradeRs.length > keep) {
+            this._sizingTradeRs.splice(0, this._sizingTradeRs.length - keep);
+        }
     }
 
     getAccountTotalUSD() {
@@ -2505,8 +2571,8 @@ class TradingLogic {
         return this.tradeManager.removeBrokenBracketOrders(bracketOrderMap);
     }
 
-    closeBracket(stop = false, target = false, entry = false) {
-        return this.tradeManager.closeBracket(stop, target, entry);
+    closeBracket(stop = false, target = false, entry = false, partial = false) {
+        return this.tradeManager.closeBracket(stop, target, entry, partial);
     }
 
     getClosePromise(label) {
@@ -2523,6 +2589,10 @@ class TradingLogic {
 
     legacyUpdateTrailStops(bracketOrderMap) {
         return this.tradeManager.legacyUpdateTrailStops(bracketOrderMap);
+    }
+
+    moveStop(uid, orderId, amount, fromStop, toStop) {
+        return this.tradeManager.moveStop(uid, orderId, amount, fromStop, toStop);
     }
 
     technicalTrailStop(direction, sinceTime, price, tick) {
@@ -2544,6 +2614,35 @@ class TradingLogic {
 
     settleTimeStop(ab) {
         return this.tradeManager.settleTimeStop(ab);
+    }
+
+    // Variant V08b (docs/exit-engineering.md): the partial target
+    partialLabel(uid) {
+        return this.tradeManager.partialLabel(uid);
+    }
+
+    sizeStep() {
+        return this.tradeManager.sizeStep();
+    }
+
+    positionStillOpen() {
+        return this.tradeManager.positionStillOpen();
+    }
+
+    partialLegFor(uid, legs, filledAmount) {
+        return this.tradeManager.partialLegFor(uid, legs, filledAmount);
+    }
+
+    onPartialTargetFill(uid, filledAmount, complete) {
+        return this.tradeManager.onPartialTargetFill(uid, filledAmount, complete);
+    }
+
+    fitStopToPosition(uid) {
+        return this.tradeManager.fitStopToPosition(uid);
+    }
+
+    refitStopIfLarger(uid, stopOrder) {
+        return this.tradeManager.refitStopIfLarger(uid, stopOrder);
     }
 
     specHandleMissedEntries(bracketOrderMap) {
@@ -2761,9 +2860,18 @@ class TradingLogic {
         }
         const price = this.getCurrentPrice(this.LTF);
         const {equity, equityUsd} = this.getSizingEquity(spec, price);
+        let sizeParams = p;
+        if (p.riskSizing !== undefined) {
+            // V09: the risk share from the volatility target and the Kelly estimate, never above the hard cap
+            const v = this.getRiskSizingFraction();
+            sizeParams = Object.assign({}, p, {riskPct: v.riskPct});
+            this.log(`Risk sizing | Risk share: ${v.riskPct} | Base: ${v.base}` +
+                (v.kelly ? ` | Kelly: ${v.kelly.riskPct} from ${v.kelly.trades} trades` : '') +
+                (v.vol ? ` | Vol scale: ${v.vol.scale} (ready: ${v.vol.ready})` : ''));
+        }
         const r = sizing.positionSize({
             spec: spec, entry: bracketOrder.entry.price, stop: bracketOrder.stop.price, equity: equity,
-            equityUsd: equityUsd, params: p
+            equityUsd: equityUsd, params: sizeParams
         });
         this.log(`Sizing | Size: ${r.size} | Risk: ${r.riskAmount} | Loss at stop: ${r.lossAtStop}` +
             ` | Notional USD: ${r.notionalUsd} | Leverage: ${r.leverage} | Capped: ${r.capped}` +

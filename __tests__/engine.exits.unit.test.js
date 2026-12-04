@@ -506,6 +506,7 @@ function exchange() {
         position: {size: 0, leverage: 1, floating_profit_loss: 0},
         live: new Map(),
         failEdit: false,
+        refuseEdit: false,
         failCancel: new Set(),
         failPlace: new Set(),
         getOrderTypes: jest.fn(() => ORDER_TYPES),
@@ -533,6 +534,9 @@ function exchange() {
         editStopOrder: jest.fn((orderId, amount, stopPrice) => {
             if (x.failEdit) {
                 return Promise.reject(new Error('edit rejected'));
+            }
+            if (x.refuseEdit) {
+                return Promise.resolve(false);
             }
             const o = x.live.get(orderId);
             if (o) {
@@ -633,6 +637,74 @@ describe('stop moves on the live order flow', () => {
         x.failEdit = false;
         await poll(tl, x, 10200);
         expect(stopOf(x)).toBe(10000);
+    });
+
+    describe('a failed stop edit is reported (issue #151)', () => {
+        let errorSpy;
+        const alerts = () => errorSpy.mock.calls.map((c) => c[0] + '').filter((m) => m.includes('BRACKET ALERT'));
+
+        beforeEach(() => {
+            errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        });
+
+        afterEach(() => {
+            errorSpy.mockRestore();
+        });
+
+        test.each([['refused (false)', 'refuseEdit', 'refused'], ['thrown', 'failEdit', 'edit rejected']])(
+            'an edit %s prints one alert naming the uid, the old stop and the wanted stop; a later edit moves it',
+            async (name, mode, reason) => {
+                const x = exchange();
+                const tl = engine(x);
+                await filled(tl, x);
+                x[mode] = true;
+                await poll(tl, x, 10200);
+                expect(stopOf(x)).toBe(9900);
+                expect(alerts()).toEqual([expect.stringContaining(
+                    `UID ${UID} | Stop edit 9900 -> 10000 failed: ${reason} (1 in a row).`)]);
+                expect(x.closeOpenPosition).not.toHaveBeenCalled();
+                x[mode] = false;
+                await poll(tl, x, 10200);
+                expect(stopOf(x)).toBe(10000);
+                expect(alerts()).toHaveLength(1);
+            });
+
+        test('no cap: every poll retries, the alert counts the failures in a row, and a success resets it',
+            async () => {
+                const x = exchange();
+                const tl = engine(x);
+                await filled(tl, x);
+                x.refuseEdit = true;
+                for (let i = 0; i < 3; i++) {
+                    await poll(tl, x, 10200);
+                }
+                expect(x.editStopOrder).toHaveBeenCalledTimes(3);
+                expect(alerts().map((m) => m.match(/\((\d+) in a row\)/)[1])).toEqual(['1', '2', '3']);
+                x.refuseEdit = false;
+                await poll(tl, x, 10200);
+                expect(stopOf(x)).toBe(10000);
+                expect(alerts()).toHaveLength(3);
+                expect(tl.tradeManager._stopEditFailures.has(UID)).toBe(false);
+            });
+
+        test('a rejection without an Error object is still reported with its value', async () => {
+            const x = exchange();
+            const tl = engine(x);
+            x.editStopOrder.mockImplementationOnce(() => Promise.reject('timeout'));
+            await expect(tl.moveStop(UID, 'ord-1', 30, 9900, 10000)).resolves.toBe(false);
+            expect(alerts()).toEqual([expect.stringContaining('Stop edit 9900 -> 10000 failed: timeout (1 in a row)')]);
+        });
+
+        test('the failure count is dropped when the bracket finishes', async () => {
+            const x = exchange();
+            const tl = engine(x);
+            await filled(tl, x);
+            x.refuseEdit = true;
+            await poll(tl, x, 10200);
+            expect(tl.tradeManager._stopEditFailures.get(UID)).toBe(1);
+            tl.markBracketFinished(UID);
+            expect(tl.tradeManager._stopEditFailures.has(UID)).toBe(false);
+        });
     });
 
     test('partial fill: no stop move while the entry rests; the missed-entry cancel takes only the entry', async () => {

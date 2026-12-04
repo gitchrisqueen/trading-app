@@ -96,6 +96,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // zonefeatures (V10a, issue #238): measured 100 / 100 / 100 / 100
+        "**/src/engine/zonefeatures.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // zonebreak (V03, issue #98): measured 100 / 100 / 100 / 100
         "**/src/engine/zonebreak.js": {
             "statements": 99,
@@ -173,7 +180,8 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // exits (T23): measured 100 / 95.75 / 100 / 100; V08a (issue #103): 100 / 96.51 / 100 / 100
+        // exits (T23): measured 100 / 95.75 / 100 / 100; V08a (issue #103): 100 / 96.51 / 100 / 100;
+        // V08b (issue #148): 100 / 96.99 / 100 / 100
         "**/src/engine/exits.js": {
             "statements": 99,
             "branches": 96,
@@ -215,6 +223,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // risksizing (V09, issue #104): measured 100 / 100 / 100 / 100
+        "**/src/engine/risksizing.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/engine/livegate.js": {
             "statements": 99,
             "branches": 99,
@@ -222,12 +237,13 @@ module.exports = {
             "lines": 99
         },
         // trademanager: measured 92.06 / 89.79 / 85.29 / 92.27 (issue #121 added the repeat and fill-path tests);
-        // V08a (issue #103): 94.92 / 91.66 / 87.95 / 95.11; with T24 merged: 95.77 / 92.35 / 89.36 / 95.94
+        // V08a (issue #103): 94.92 / 91.66 / 87.95 / 95.11; with T24 merged: 95.77 / 92.35 / 89.36 / 95.94;
+        // V08b (issue #148), with #193 merged: 96.88 / 93.32 / 91.07 / 96.93
         "**/src/engine/trademanager.js": {
-            "statements": 95,
-            "branches": 92,
-            "functions": 89,
-            "lines": 95
+            "statements": 96,
+            "branches": 93,
+            "functions": 91,
+            "lines": 96
         },
         "**/src/utils.js": {
             "statements": 90,
@@ -293,6 +309,7 @@ module.exports = {
         // Trade log, metrics and report (issue #58). Measured (statements / branches / functions / lines):
         // tradelog 99.54 / 96.69 / 96.77 / 100, metrics 100 / 97.41 / 100 / 100, report 100 / 89.55 / 100 / 100
         // locally (report branches are 90.29 in CI). V08a (issue #103): tradelog 99.55 / 97.19 / 96.77 / 100.
+        // V08b (issue #148): tradelog 100 / 97.23 / 100 / 100.
         "**/src/backtest/tradelog.js": {
             "statements": 99,
             "branches": 97,

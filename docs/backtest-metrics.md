@@ -88,6 +88,7 @@ the trade log uses the latest report at or before the entry order. A run made be
 | `r_multiple`, `r_null_reason`, `fees_r`, `funding_r` | R and its parts; the reason when R is empty |
 | `holding_minutes`, `bars_in_position` | Exit minus entry; the same plus the bar the exit happened in |
 | `mae_r`, `mfe_r`, `excursion_reason` | Worst and best excursion in R; the reason when empty |
+| `zf_fvg_present`, `zf_fvg_size_ratio`, `zf_order_block`, `zf_sweep`, `zf_legout_volume_ratio`, `zf_base_volume_ratio`, `zf_nested` | Zone features of the entry zone (V10, [zone-features.md](zone-features.md)). Empty for a run without them and for a decision with none |
 
 Times are 1-minute bar open times: a fill is dated to the bar it happened in.
 
@@ -95,8 +96,12 @@ Times are 1-minute bar open times: a fill is dated to the bar it happened in.
 engine moved the stop with `editStopOrder`, the last move put it exactly at the planned entry price, then it filled),
 `trail_stop` (moved to any other price, then filled), `market_flatten` (the engine's `closeOpenPosition`, label
 `close_position`), `time_stop` (the V08a time stop's reduce_only market close, label `<uid>|tstop`;
-[exit-engineering.md](exit-engineering.md)), `end_of_run`, `other` (an exit label this log does not know, or a
-flip).
+[exit-engineering.md](exit-engineering.md)), `partial_target` (the V08b partial leg, label `<uid>|ptgt`, when it is
+the trade's last exit fill; a trade that took the partial and left on another leg is named by that leg), `end_of_run`,
+`other` (an exit label this log does not know, or a flip). A stop edit that left the stop at its planned price (it
+only cut the size, after a partial exit) is not a move: that stop's exit reads `stop`. A trade with several exit fills
+is one row; its R, fees and excursions are computed as in [exit-engineering.md](exit-engineering.md), "The trade log
+with two exits".
 
 ### R multiple
 
