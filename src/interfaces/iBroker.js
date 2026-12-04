@@ -17,7 +17,9 @@
  * `__tests__/iBroker.contract.unit.test.js` checks all three, method by method, with the same arity.
  *
  * Optional: `getInitialPosition(instrument)`. When a broker has it, the TradeManager calls it to refresh the
- * position after a market close or when the position reads unknown. `Deribit` has it; the others do not need it.
+ * position after a market close, before a fill for an untracked or finished bracket acts on the position size, or
+ * when the position reads unknown. A failed read must leave the size unknown (null), never a stale value. `Deribit`
+ * has it; the others do not need it.
  *
  * Plain JS with JSDoc, like iDataConnector: the base methods throw so a missing override fails loudly.
  */
