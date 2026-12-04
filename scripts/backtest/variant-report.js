@@ -164,7 +164,10 @@ function write(date, dirs = {}) {
     const rows = trials.summaryTable(trials.buildTrials(trials.loadLedgers(d.trialsDir)));
     for (const r of rows) if (!r.amended && vc.rangeOf(r)) commits.add(r.commit);
     snapshot.epochs = epochsFromGit([...commits].sort(), d.cwd);
-    if (!snapshot.epochs) throw new Error('Writing a report needs the full git history (git fetch --unshallow)');
+    if (!snapshot.epochs) {
+        throw new Error('Writing a report needs the full git history and every trial commit (git fetch --unshallow; ' +
+            'a squash-merged branch commit comes from its PR head, git fetch origin pull/<n>/head)');
+    }
     const problems = vc.validateHalts(readHalts(d), rows);
     if (problems.length) throw new Error(`halts.json: ${problems.join('; ')}`);
     const file = path.join(d.reportsDir, `${date}${SUFFIX}`);

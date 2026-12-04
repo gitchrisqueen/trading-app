@@ -42,7 +42,7 @@ promotion rule therefore changes the regenerated report, and its check then fail
 | The trial ledger (`eval/trials/`), pinned | Every started trial: family, run id, commit, market, range, status; for finished trials the trade count, mean R, standard deviation of R, R series hash and weekly R |
 | The leaderboard, rebuilt from the pinned ledger and cards | Promoted or not, the failed promotion conditions, N, the holdout start, a row's note |
 | `docs/reports/variant-comparison/halts.json` | The risk-limit halt of a trial (limit, date, drawdown at the halt), copied from the committed result doc named in its `source`. The ledger does not hold halts: they come from each run's log, which is not committed |
-| git history, when writing | Which epoch boundaries each commit contains (`git merge-base --is-ancestor`). Pinned in the report; the check compares the pin with git whenever the full history is there (a shallow CI checkout has none, so CI checks the rest) |
+| git history, when writing | Which epoch boundaries each commit contains (`git merge-base --is-ancestor`). Every trial commit must be present: a squash-merged branch commit is fetched from its PR head (`git fetch origin pull/<n>/head`). Pinned in the report; the check compares the pin with git whenever the full history is there (a shallow CI checkout has none, so CI checks the rest) |
 
 A halt record must name a finished trial with the same run id, and a halt date must lie in the trial's range, or both
 the command and the check refuse. A trial with no record shows `not recorded`.
