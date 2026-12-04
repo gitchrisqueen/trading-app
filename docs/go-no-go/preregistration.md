@@ -241,9 +241,9 @@ The statistics of [eval-stats.md](../eval-stats.md) with its thresholds, compute
 
 | # | Statistic | Threshold | Inputs fixed here |
 |---|---|---|---|
-| B1 | Deflated Sharpe ratio | at least 0.95 | Weekly net R of the stitched OOS trades (no-R strategies: weekly return on equity, prerequisite P3). **N** = the ledger's `new_trials` over all families at the results PR's head commit (every trial of every family: demonstrations, benchmarks, every `gng-` trial, abandoned and failed ones), and never less than the candidate's own parameter-set count; the effective number of trials is reported and not used. **V** = the larger of the two pools of eval-stats, each pool taken from the trials on the strategy's own basis (weekly R for R strategies; weekly BTC return on equity for strategies without R) |
-| B2 | Probability of backtest overfitting | at most 0.25 | G1 only (the one candidate that selects among parameter sets). The matrix: one column per G1 parameter set, made of its training trials on the six non-overlapping windows of folds 1, 5, 9, 13, 17 and 21 (2019-05-01 to 2025-05-01), joined in time order; S = 16 blocks. The eval-stats default for a walk-forward (the last fold's 52-week training window alone) cannot be computed, because it needs at least 64 weeks; it is not used. **Exception:** for a candidate with one parameter set nothing was selected inside its family, so B2 does not apply and is reported as "not applicable", not as a failure |
-| B3 | Hansen's SPA test, consistent p-value | at most 0.05 | R strategies: against the random-entry weekly series of the same test runs. No-R strategies: against zero (holding the BTC collateral), on the weekly return on equity of P3. 10,000 resamples, seed 1, mean block length ceil(n^(1/3)) weeks |
+| B1 | Deflated Sharpe ratio | at least 0.95 | Weekly net R of the stitched OOS trades (no-R strategies: weekly return on equity, prerequisite P3). **N** = the number of distinct configurations in the ledger at the results PR's head commit, over all families (every configuration of every family: demonstrations, benchmarks, every `gng-` trial, diagnostic runs, abandoned and failed ones). A configuration is identified by `(family, strategy, parameter-set hash)` and, for a run that is not a walk-forward window, also by the run's `from` and `to` dates; the train and test windows of one walk-forward parameter set (one code revision) are one configuration. The same parameters over another research window, or under another strategy or family, count separately. A later run of a configuration collapses into the earliest run of it only when both finished and their result hashes are identical (`r_sha256` when both hold trade R, otherwise `ledger_sha256`), which proves they are equivalent; a ledger repeat of the same code, config, dirty diff and data manifest also collapses. A run on another code commit with different results, and any failed or abandoned run without a matching earlier result, counts as its own configuration. An amend adds nothing only when its known `config_hash` equals a recorded trial's in that family or its `run_id` matches one; every other amend, including a match on the parameter-set hash alone, adds one. N therefore errs high, and is never less than the candidate's own parameter-set count. Stats rejects a variance pool with more configurations than N (`TRIALS_UNDERCOUNTED`). The raw record count (`new_trials`) is reported beside it and not used; the effective number of trials is reported and not used. **V** = the larger of the two pools of eval-stats, each pool holding one Sharpe ratio per configuration (its earliest eligible record) and taken from the trials on the strategy's own basis (weekly R for R strategies; weekly BTC return on equity for strategies without R) |
+| B2 | Probability of backtest overfitting | at most 0.25 | G1 only (the one candidate that selects among parameter sets). The matrix: one column per G1 parameter set, made of its training trials on the six non-overlapping windows of folds 1, 5, 9, 13, 17 and 21 (2019-05-01 to 2025-05-01), joined in time order; S = 16 blocks. The eval-stats default for a walk-forward (the last fold's 52-week training window alone) cannot be computed, because it needs at least 64 weeks; it is not used. Where a candidate set is instead built from a family's trials, it has one column per distinct configuration, taken from the series of the earliest finished record of it that has a usable weekly series, and the number of duplicate records is reported. **Exception:** for a candidate with one parameter set nothing was selected inside its family, so B2 does not apply and is reported as "not applicable", not as a failure |
+| B3 | Hansen's SPA test, consistent p-value | at most 0.05 | R strategies: against the random-entry weekly series of the same test runs. No-R strategies: against zero (holding the BTC collateral), on the weekly return on equity of P3. 10,000 resamples, seed 1, mean block length ceil(n^(1/3)) weeks. Where the candidate set is built from a family's trials, it has one column per distinct configuration, taken from the series of the earliest finished record of it that has a usable weekly series, and the number of duplicate records is reported |
 
 ### C. Risk-based bar (every strategy, the comparable bar)
 
@@ -313,6 +313,7 @@ this document before the freeze, while no `gng-` trial exists.
 | P3 | A weekly return-on-equity series for runs without R (issue #163), in BTC, and for carry the weekly compounding of its judged daily series, so B1 and B3 can be computed for them | B for benchmarks |
 | P4 | The B2 matrix from the six non-overlapping training windows | B2 for G1 |
 | P5 | The go/no-go command of section 5: one holdout read for both finalists, the holdout figures of section 5 | Section 5 |
+| P6 | Trials counted as distinct configurations, not runs (issue #235): N, and the PBO and SPA candidate sets, in the leaderboard and eval-stats | B1, B2, B3 |
 
 The freeze also follows the leaderboard (#86) and the first baseline report (#61), as issue #172 says.
 
@@ -515,7 +516,7 @@ touches only the freeze block, those configs and that `.gitignore` line. Every `
 - Freeze date (UTC): (unfilled)
 - Final candidate list (G1, the included G2 candidates with their merge PRs, the not-tested ones): (unfilled)
 - Conditional candidate configs added (file names under `backtests/go-no-go/`): (unfilled)
-- Prerequisites P1 to P5 and their merge commits: (unfilled)
+- Prerequisites P1 to P6 and their merge commits: (unfilled)
 - Data manifest sha256 and funding file sha256 (BTC-PERPETUAL; ETH-PERPETUAL if the portfolio runner is included):
   (unfilled)
 - Machine (CPU model, vCPUs, memory, Node version): (unfilled)
@@ -649,4 +650,4 @@ freeze block is filled, it also fails if any file under `backtests/go-no-go/` ha
 <!-- gng-facts:end -->
 
 The doubled-cost runs are their own families (`gng-g2-tsmom-costs2x`, `gng-g2-carry-costs2x`), so they never become
-columns of a benchmark family's statistics; they still count in N.
+columns of a benchmark family's statistics; they are distinct configurations, so they still count in N.

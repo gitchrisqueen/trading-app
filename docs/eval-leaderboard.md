@@ -194,9 +194,36 @@ followed or opened as a path built from its content.
 
 ## Entries and the same scoring for every entry
 
-Every trial of the merged ledger is counted: the file carries the totals the statistics use (N = `new_trials` over every
-family, and how it is counted), the per-family counts (finished, failed, abandoned, amended, repeats, parameter sets),
-the amended trials with their reasons, and the ledger head hashes it was built from.
+The leaderboard reports `distinct_configurations` across the merged ledger, the historical raw tally
+`new_trials` (starts and amends minus ledger repeats), and `duplicate_records` (raw minus distinct).
+The family table reports the same counts per family. B1 floors N at the candidate's parameter-set
+count (C for a walk-forward). The effective number of trials is reported separately.
+
+The base key uses family, strategy (default `zones`), and `param_hash`. It includes the
+started record's `from` and `to` for plain runs. Walk-forward train and test windows share a key
+for the same parameter set and code revision (commit and dirty diff).
+
+For plain runs with the same key, a ledger repeat can retain its configuration when its config,
+commit, dirty diff and data manifest match. Other later runs collapse only on proof of equivalence
+to the earliest record in merged start order. Both records must have finished and have matching
+result hashes. Use `r_sha256` when both have nonempty trade R, otherwise use `ledger_sha256`.
+Walk-forward windows on a new revision also need matching results to collapse across revisions.
+Separate failed and abandoned runs count, including those on later commits. Diagnostic runs count
+under the same rules.
+
+An amend adds zero configurations when its known `config_hash` or `run_id` matches a recorded
+trial in its family. Each other amend adds one, including a match on `param_hash` alone.
+Amends enter the raw tally and supply no observation to V or column to PBO or SPA.
+
+Each V pool takes one weekly Sharpe ratio per configuration from its earliest eligible record
+in merged start order with a varying series. The `all_windows` pool allows plain runs and all
+walk-forward windows. The `one_per_set` pool allows plain runs and each walk-forward candidate's
+widest usable training window per configuration. Use the larger sample variance. Stats rejects
+a pool with more configurations than N with `TRIALS_UNDERCOUNTED`.
+
+The family's plain-trial PBO and SPA use the earliest finished record with a usable weekly series for each
+configuration in merged start order. Later usable records of the same configuration are counted in the
+family table's duplicate candidate records and in each statistic's JSON `duplicate_records`.
 
 The rows ("entries") are of two kinds, and every row says which it is (`out_of_sample`):
 
@@ -205,9 +232,9 @@ The rows ("entries") are of two kinds, and every row says which it is (`out_of_s
 | A walk-forward (one per id and config hash) | `stitched_test_windows`: the stitched test windows are out-of-sample by construction (the parameters were chosen on the training windows only) | The walk-forward's own (`walkForwardStatistics`): DSR of the stitched series, PBO over the candidates' last-fold training windows, SPA against random entry; its status (`complete`, `incomplete`, `ambiguous`) and `flat_folds` |
 | A finished trial that is not a walk-forward window (every one, repeats included) | `declared_not_proven`: the run's periods are the caller's word; nothing records which data a parameter was tuned on | The family's (`ledgerStatistics`): PBO and SPA over the family's plain trials; DSR for the family's best weekly Sharpe ratio only (other rows say `not_family_candidate`) |
 
-Failed, abandoned and amended trials have no metrics: they appear as counts (and amended ones by reason), and they count
-in N. A benchmark with no R trades (the time-series momentum runs) is a row with its ledger trade count of 0 and the note
-that the score and the statistics cannot cover it until issue #163 gives it a weekly series.
+Failed, abandoned and amended trials have no metrics. The leaderboard reports their counts and amend reasons.
+A benchmark with no R trades has a ledger trade count of 0. Older records without weekly return on equity
+cannot be scored on that basis.
 
 Every scored entry is scored by the same function, `scoreRun` in `src/backtest/score.js`, at `DEFAULT_CONFIG`: the rank
 key is the profit score, the lower bound of the weekly block bootstrap of out-of-sample expectancy in R, net of costs.
