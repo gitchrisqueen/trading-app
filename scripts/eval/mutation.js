@@ -5,8 +5,10 @@
  *
  *   npm run eval:mutation -- <module|all>        e.g. npm run eval:mutation -- sizing
  *
- * Measured by hand, never run by CI. A module's own tests must kill its mutants, so the test set is narrow.
- * Writes reports/mutation/<module>.json (gitignored).
+ * Measured by hand, never run by CI. The test set is narrow: the module's own suites plus the direct consumers
+ * that reach it, so a score credits those suites too. Writes reports/mutation/<module>.json and index.html
+ * (gitignored). Exit codes: 0 all modules at 70% or more, 1 a module is under 70% or its run crashed (a crash
+ * prints "no report written" and leaves no <module>.json), 2 usage.
  */
 'use strict';
 
@@ -50,20 +52,25 @@ function run(name) {
     const args = [
         'stryker', 'run',
         '--mutate', `src/engine/${name}.js`,
-        '--reporters', 'clear-text,json',
+        '--reporters', 'clear-text,json,html',
     ];
     const env = { ...process.env, STRYKER_PARSE_ONLY: '1', MUTATION_TESTS: testsFor(name) };
-    const status = spawnSync('npx', args, { cwd: ROOT, env, stdio: 'inherit' }).status;
     const report = path.join(ROOT, 'reports', 'mutation', 'mutation.json');
-    if (fs.existsSync(report)) {
-        fs.copyFileSync(report, path.join(ROOT, 'reports', 'mutation', `${name}.json`));
+    // A crash before Stryker writes a report must not leave the previous module's report to be copied.
+    fs.rmSync(report, { force: true });
+    fs.rmSync(path.join(ROOT, 'reports', 'mutation', `${name}.json`), { force: true });
+    const status = spawnSync('npx', args, { cwd: ROOT, env, stdio: 'inherit' }).status;
+    if (!fs.existsSync(report)) {
+        console.error(`== ${name}: no report written, the run crashed (exit ${status})`);
+        return status || 1;
     }
+    fs.copyFileSync(report, path.join(ROOT, 'reports', 'mutation', `${name}.json`));
     return status;
 }
 
 function main(argv) {
     const target = argv[0];
-    if (target !== 'all' && !MODULES[target]) {
+    if (target !== 'all' && !Object.hasOwn(MODULES, target)) {
         console.error(`usage: eval:mutation -- <${Object.keys(MODULES).join('|')}|all>`);
         return 2;
     }
