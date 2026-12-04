@@ -58,6 +58,7 @@ const FIXED_KEYS = Object.freeze({
     startingEquity: 'base sets starting account equity',
     marketSetup: 'base sets the market setup',
     sizingMode: 'sizing changes account risk and fee drag in R',
+    riskSizing: 'V09 sizing changes account risk and fee drag in R',
     strategy: 'all candidates must test the same hypothesis with the same strategy',
     tsmom: 'benchmark parameters include account risk settings (maxLeverage and targetVol)',
     carry: 'base fixes the carry benchmark parameters',
