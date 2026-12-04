@@ -265,6 +265,48 @@ ending at the holdout boundary. `purpose` names the range; it is not in the conf
   #207, so the two ranges differ in engine too and are not one table.
 - **Reported:** the list in "Real-data runs" above, plus each run's halt (limit, date, equity) and pauses.
 
+**How the run was made.** The filter-on config is the JSON in "Real-data runs" above with `"from": "2019-05-01"`,
+`"to": "2025-12-01"` and `"fundingFilter": "on"` (config hash `81380231…`). The config file and the log live in a
+folder outside the repo (`$CFG`), because the run command refuses a working tree with changes or untracked files
+that are not git-ignored (the trial ledger aside) unless `--allow-dirty` is given, which this run did not use. From
+the repo root, with the data fetched under `data/` ([benchmark-tsmom.md](benchmark-tsmom.md), "Running it"):
+
+```bash
+node --max-old-space-size=12000 scripts/backtest/run.js --config "$CFG/v04b-on.json" --run-id v04b-on \
+  > "$CFG/v04b-on.log" 2>&1
+node scripts/backtest/report.js runs/v04b-on --seed 1 --reps 10000
+```
+
+The halt is the log's `RISK LIMIT` lines (the log is not committed); vetoes are the records in `decisions.json`
+with a `blockedUid` (reason `Funding in its top decile`). The run had a watchdog that sends `SIGTERM` after 6
+hours; it took 208 s.
+
+### Results, full range
+
+Filter on: trial `tr_7318a8664b9eee24` (`eval/trials/v04b-funding-decile-full-range.jsonl`), finished with a clean
+tree at commit 930a53a (master 06b2f61 plus the documentation commit above), all 3,464,640 bars replayed. Filter
+off: trial `tr_a19c7420c61d42a2` (issue #187), not run again (above). Measured on one machine, not reproduced by CI.
+
+**The two runs are the same run.** The filter-on broker ledger is byte-identical to the filter-off one (sha256
+`8919bd1c…` in both trial records), so every figure is the same: 23 trades, 3 wins, -0.593 R net per trade (95%
+weekly block bootstrap -0.954 to -0.039, 7 weekly blocks, too few to rely on), -0.49 R before fees and funding, 0
+of 23 entries filled as taker, smallest detectable edge 0.849 R. Both were **halted by the drawdown limit**: the log
+line is `RISK LIMIT | drawdown | measured: 15.23% | threshold: 15.00%`, equity 0.8716 BTC against a high-water mark
+of 1.0281, with the last trade's exit on **2019-07-22 17:04 UTC**, after 1 daily-loss pause and 2 loss-streak
+pauses. No trade happened after that. Under [go-no-go/preregistration.md](go-no-go/preregistration.md) (section 1,
+"Risk limits in force during every backtest", item 2) a halt in a test window fails a candidate.
+
+**The filter never acted while the run could trade.** Every decision before the halt carries the record reason
+`too little funding history` (fewer than 7,884 measures). The first veto is at 2020-06-02 01:00 UTC, ten months after
+the halt; the run vetoed 1,530 brackets in all (the engine keeps queuing after a halt), none of them before the halt.
+So the filter removed no trade, there are no removed or kept baseline trades to compare, and no trade appears only
+in the filter-on run.
+
+**What this shows.** Nothing about the hypothesis. As in the one-year run (where the 14 vetoes before the halt fell in
+a loss-streak pause), the risk limits ended trading before the filter could change a trade. A test of the filter
+needs a run that trades in the years it can act, which the config cannot ask for. The identical ledgers also show
+that, for this config, master at 06b2f61 replays exactly as 6da8ac0 did.
+
 ## Rolling back
 
 `git revert` the pull request: it adds the module, the switch and tests; with the switch absent the engine and every
