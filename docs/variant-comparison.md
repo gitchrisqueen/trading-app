@@ -50,15 +50,18 @@ the command and the check refuse. A trial with no record shows `not recorded`.
 ## Grouping: like with like
 
 - **Range.** Two ranges are compared: one year (2024-12-01 to 2025-12-01) and the full research range (2019-05-01 to
-  2025-12-01). A trial on any other range, and every amended trial, is only counted, by family, under "Not compared
-  here".
+  2025-12-01). A full-range trial may start later, up to 2019-07-01, when its market's history is too short for the
+  warm-up before 2019-05-01 (the ETH legs of #204 start on 2019-06-17); its start is printed after the market. A trial
+  on any other range, and every amended trial, is only counted, by family, under "Not compared here".
 - **Engine epoch.** These merged PRs change which trades the zone engine takes, so trials on either side of one are not
   comparable: #149 (T21 odds-enhancer scoring), #145 (T24 risk limits in every backtest), #184 (#179, no entry sent
   once price is inside the zone) and #207 (#193, one bracket per zone pair). Each range has one table per epoch,
   headed with the boundaries its commits contain and lack. No table mixes epochs.
 - **Paired baseline.** Within a table, a variant row names the one `zone-baseline` trial on the same commit, market and
-  range, and says `identical R series` when the two R series hashes and trade counts are equal (the setting changed no
-  trade). With none, or more than one, it says so.
+  range. With none on that commit, it names the first (by trial id) `zone-baseline` trial of the same epoch, market and
+  range, marked `another commit, same epoch`, but only when every such baseline has the same R series; otherwise it
+  says the baselines differ, or that there is none. It says `identical R series` when the two R series hashes and trade
+  counts are equal: the setting changed no trade.
 
 ## Columns
 

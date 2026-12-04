@@ -79,17 +79,23 @@ describe('renderReport', () => {
             .toContain(`**Promoted: 1 of 1 leaderboard entries.** Promoted: ${rows[0].trial_id}.`);
     });
 
-    test('says plainly when every full-range zone trial halted in 2019, and counts when not', () => {
+    test('says plainly how many full-range zone trials halted, how many in 2019, and the latest halt', () => {
         const a = row(FULL);
-        const b = row(Object.assign({family: 'v02-slow-trend'}, FULL));
+        const b = row(Object.assign({family: 'v02-slow-trend'}, FULL, {from: '2019-06-17T00:00:00.000Z'}));
         const halt = date => ({run_id: 'x', source: 's', halt: {limit: 'drawdown', date, drawdown_pct: 15.2}});
         const both = {trials: {[a.trial_id]: halt('2019-06-03'), [b.trial_id]: halt('2019-07-01')}};
-        expect(render([a, b], {halts: both})).toContain('2 of 2 finished full-range zone trials halted on the ' +
-            'drawdown limit during 2019: every zone configuration with a finished full-range trial in this snapshot ' +
-            'halted in 2019.');
-        const one = {trials: {[a.trial_id]: halt('2019-06-03'), [b.trial_id]: halt('2021-01-04')}};
-        expect(render([a, b], {halts: one}))
-            .toContain('1 of 2 finished full-range zone trials halted on the drawdown limit during 2019.\n');
+        expect(render([a, b], {halts: both})).toContain('**Full range:** 2 of 2 finished full-range zone trials ' +
+            'halted on the drawdown limit (every one in this snapshot): 2 during 2019, the latest on 2019-07-01.');
+        const late = {trials: {[a.trial_id]: halt('2019-06-03'), [b.trial_id]: halt('2021-01-04')}};
+        expect(render([a, b], {halts: late})).toContain('(every one in this snapshot): 1 during 2019, the latest on ' +
+            '2021-01-04.');
+        const one = {trials: {[a.trial_id]: halt('2019-06-03')}};
+        expect(render([a, b], {halts: one})).toContain('1 of 2 finished full-range zone trials halted on the ' +
+            'drawdown limit: 1 during 2019, the latest on 2019-06-03.');
+        expect(render([a])).toContain('0 of 1 finished full-range zone trials halted on the drawdown limit.');
+        expect(render([a, b])).toContain('| `BTC-PERPETUAL` `daily` from 2019-06-17 |');
+        expect(render([row(Object.assign({}, FULL, {from: '2019-07-02T00:00:00.000Z'}))]))
+            .toContain('1 trials ran on other ranges');
         expect(render([row()])).toContain('no zone configuration has a finished full-range trial');
     });
 
@@ -101,8 +107,15 @@ describe('renderReport', () => {
         const text = render([base, same, diff, other], {epochs: {['c'.repeat(40)]: ALL, ['d'.repeat(40)]: ALL}});
         expect(text).toContain(`\`${base.trial_id}\`, identical R series |`);
         expect(text).toMatch(new RegExp(`\\| \`${base.trial_id}\` \\| no \\(A\\) \\|`));
-        expect(text).toContain('| none on this commit |');
+        expect(text).toContain(`| \`${base.trial_id}\`, identical R series (another commit, same epoch; 1 with ` +
+            'this R series) |');
         expect(render([base, row(), row({family: 'v02-slow-trend'})])).toContain('| 2 baselines on this commit |');
+        const before = {149: true, 145: true, 184: true, 207: false};
+        expect(render([base, other], {epochs: {['c'.repeat(40)]: ALL, ['d'.repeat(40)]: before}}))
+            .toContain('| none in this epoch |');
+        const base2 = row({commit: 'e'.repeat(40), r_sha256: 'z'});
+        expect(render([base, base2, other], {epochs: {['c'.repeat(40)]: ALL, ['d'.repeat(40)]: ALL,
+            ['e'.repeat(40)]: ALL}})).toContain('| 2 baselines in this epoch differ |');
     });
 
     test('marks small samples, rows with no R trades, halts and missing halt records', () => {

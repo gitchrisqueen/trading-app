@@ -6,6 +6,15 @@
       "halt": null,
       "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
     },
+    "tr_029aafaf505ae2d5": {
+      "run_id": "v13-n5-full-01-BTC-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-08-17",
+        "drawdown_pct": 15.03
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results, full range (issue #204)\", Per leg"
+    },
     "tr_0de27b061c779981": {
       "run_id": "v08a-1y-baseline",
       "halt": {
@@ -51,6 +60,15 @@
       },
       "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
     },
+    "tr_1dc8f7dfaeeaa9b7": {
+      "run_id": "v08c-baseline",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-07-22",
+        "drawdown_pct": 15.23
+      },
+      "source": "docs/exit-engineering.md, V08c full-range results table (\"Halt\")"
+    },
     "tr_2c66c17e7d3a6c64": {
       "run_id": "v08b-1y-partial-m24e1f15",
       "halt": {
@@ -59,6 +77,43 @@
         "drawdown_pct": 15.29
       },
       "source": "docs/exit-engineering.md, V08b results table (\"Halt\")"
+    },
+    "tr_34560fef56a79846": {
+      "run_id": "v02b-on",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-12-08",
+        "drawdown_pct": 15.17
+      },
+      "source": "docs/variant-slow-trend.md, full-range results table (\"Halt\")"
+    },
+    "tr_37fa96b7c938ee84": {
+      "run_id": "v08c-both",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-08-20",
+        "drawdown_pct": 15.26,
+        "note": "ledger byte-identical to the structure trail"
+      },
+      "source": "docs/exit-engineering.md, V08c full-range results table (\"Halt\") (\"as structure trail\")"
+    },
+    "tr_3974006b7406cbd4": {
+      "run_id": "v13-n20-full-01-BTC-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2021-02-23",
+        "drawdown_pct": 15.01
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results, full range (issue #204)\", Per leg"
+    },
+    "tr_3eeee86dd5765216": {
+      "run_id": "v08d-partial",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-09-02",
+        "drawdown_pct": 15.37
+      },
+      "source": "docs/exit-engineering.md, V08d full-range results table (\"Halt\")"
     },
     "tr_470803881dd1e3c9": {
       "run_id": "v05a-ls-945d378",
@@ -85,6 +140,15 @@
       },
       "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
     },
+    "tr_519a3dd0bd0d4adb": {
+      "run_id": "v13-off-full-02-ETH-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-09-15",
+        "drawdown_pct": 15.06
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results, full range (issue #204)\", Per leg"
+    },
     "tr_53cbd44384f194be": {
       "run_id": "v08a-1y-timestop",
       "halt": {
@@ -103,6 +167,15 @@
       },
       "source": "docs/exit-engineering.md, V08a results table (\"Halt\")"
     },
+    "tr_6cbf36bd523f2318": {
+      "run_id": "v09-1y-sizing",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-04-28",
+        "drawdown_pct": 15.02
+      },
+      "source": "docs/sizing.md, \"Results of the smoke test\" table (\"Halt\")"
+    },
     "tr_72f4e8cb45d5a088": {
       "run_id": "v08a-1y-both",
       "halt": {
@@ -111,6 +184,16 @@
         "drawdown_pct": 15.12
       },
       "source": "docs/exit-engineering.md, V08a results table (\"Halt\") (\"as structure trail\")"
+    },
+    "tr_7318a8664b9eee24": {
+      "run_id": "v04b-on",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-07-22",
+        "drawdown_pct": 15.23,
+        "note": "broker ledger byte-identical to the filter-off run"
+      },
+      "source": "docs/variant-funding-decile.md, \"Results, full range\" (both runs halted)"
     },
     "tr_76001e718f2759a4": {
       "run_id": "v01-breadth-2025-03-BTC-PERPETUAL-hourly",
@@ -127,6 +210,15 @@
         "note": "2025-06-04 or 05, a trade open"
       },
       "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
+    },
+    "tr_856b739d3b83360a": {
+      "run_id": "v13-n10-full-02-ETH-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2021-03-01",
+        "drawdown_pct": 15.02
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results, full range (issue #204)\", Per leg"
     },
     "tr_881a58a77645e177": {
       "run_id": "v13-off-2025-m193-02-ETH-PERPETUAL-daily",
@@ -172,6 +264,15 @@
       "halt": null,
       "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
     },
+    "tr_ad1614900edd1501": {
+      "run_id": "v09-1y-baseline",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-03-22",
+        "drawdown_pct": 15.33
+      },
+      "source": "docs/sizing.md, \"Results of the smoke test\" table (\"Halt\")"
+    },
     "tr_af2ba45e8182ce4e": {
       "run_id": "v03y-reversal",
       "halt": {
@@ -190,6 +291,24 @@
       },
       "source": "docs/variant-slow-trend.md, Results table (\"How the run ended\")"
     },
+    "tr_b8bd394ddc893346": {
+      "run_id": "v13-n20-full-02-ETH-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2021-06-25",
+        "drawdown_pct": 15.1
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results, full range (issue #204)\", Per leg"
+    },
+    "tr_baec7d5e16f5933b": {
+      "run_id": "v13-n5-full-02-ETH-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2020-02-14",
+        "drawdown_pct": 15.44
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results, full range (issue #204)\", Per leg"
+    },
     "tr_be13efe4bebb9d0b": {
       "run_id": "v08b-1y-baseline-m24e1f15",
       "halt": {
@@ -198,6 +317,16 @@
         "drawdown_pct": 15.33
       },
       "source": "docs/exit-engineering.md, V08b results table (\"Halt\")"
+    },
+    "tr_d4a737169736071e": {
+      "run_id": "v08c-timestop",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-07-22",
+        "drawdown_pct": 15.23,
+        "note": "ledger byte-identical to the baseline"
+      },
+      "source": "docs/exit-engineering.md, V08c full-range results table (\"Halt\") (\"as baseline\")"
     },
     "tr_d61f6e526babe1ca": {
       "run_id": "v08b-1y-baseline",
@@ -247,6 +376,15 @@
       },
       "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
     },
+    "tr_ead4868f33a908ac": {
+      "run_id": "v08c-structure",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-08-20",
+        "drawdown_pct": 15.26
+      },
+      "source": "docs/exit-engineering.md, V08c full-range results table (\"Halt\")"
+    },
     "tr_f1405eb584e8cbd8": {
       "run_id": "v03y-break",
       "halt": {
@@ -276,10 +414,28 @@
       },
       "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
     },
+    "tr_fb22cd9e85e8ec29": {
+      "run_id": "v13-off-full-01-BTC-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-07-22",
+        "drawdown_pct": 15.23
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results, full range (issue #204)\", Per leg"
+    },
     "tr_fbafd0f3fd03351b": {
       "run_id": "v13-n20-2025-01-BTC-PERPETUAL-daily",
       "halt": null,
       "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
+    },
+    "tr_fc351ae84fa4b0db": {
+      "run_id": "v13-n10-full-01-BTC-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-11-22",
+        "drawdown_pct": 15.7
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results, full range (issue #204)\", Per leg"
     },
     "tr_fd53cee813757e70": {
       "run_id": "v13-n20-2025-02-ETH-PERPETUAL-daily",

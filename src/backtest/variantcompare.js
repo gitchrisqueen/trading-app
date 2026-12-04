@@ -8,12 +8,16 @@
 const {tCritical} = require('./metrics');
 const {escapeMd, cmp} = require('./leaderboard');
 
-/** The two ranges the report compares. A trial on any other range is counted, not compared. */
+/**
+ * The two ranges the report compares. A trial on any other range is counted, not compared. A full-range trial may
+ * start later, up to `latestFrom`, when its market's history is too short for the warm-up (the ETH legs start
+ * 2019-06-17); the start is then shown with the market.
+ */
 const RANGES = Object.freeze([
     {key: 'one_year', title: 'One year, 2024-12-01 to 2025-12-01', from: '2024-12-01T00:00:00.000Z',
-        to: '2025-12-01T00:00:00.000Z'},
+        latestFrom: '2024-12-01T00:00:00.000Z', to: '2025-12-01T00:00:00.000Z'},
     {key: 'full', title: 'Full research range, 2019-05-01 to 2025-12-01', from: '2019-05-01T00:00:00.000Z',
-        to: '2025-12-01T00:00:00.000Z'},
+        latestFrom: '2019-07-01T00:00:00.000Z', to: '2025-12-01T00:00:00.000Z'},
 ]);
 
 /** Merged PRs that change which trades the zone engine takes. Trials on either side of one are not comparable. */
@@ -64,7 +68,8 @@ function weeklyDrawdownR(weekly) {
 }
 
 function rangeOf(row) {
-    return RANGES.find(r => row.from === r.from && row.to === r.to) || null;
+    return RANGES.find(r => row.to === r.to && typeof row.from === 'string' && row.from >= r.from &&
+        row.from <= r.latestFrom) || null;
 }
 
 /**
@@ -114,15 +119,26 @@ function promotionText(entry, codes) {
     return `no (${codes.get(conditions(entry))})`;
 }
 
-function pairedBaseline(row, rows) {
+/**
+ * The baseline a variant row is read against: the one `zone-baseline` trial on the same commit, market and range;
+ * else, when every baseline of the same epoch, market and range has one R series, the first of them by trial id.
+ */
+function pairedBaseline(row, rows, epochs) {
     if (row.family === BASELINE_FAMILY) return 'is a baseline';
-    const same = rows.filter(b => b.family === BASELINE_FAMILY && b.status === 'finished' && b.commit === row.commit &&
+    const like = rows.filter(b => b.family === BASELINE_FAMILY && b.status === 'finished' &&
         b.instrument === row.instrument && b.timeframe_preset === row.timeframe_preset && b.from === row.from &&
         b.to === row.to);
-    if (same.length !== 1) return same.length ? `${same.length} baselines on this commit` : 'none on this commit';
-    const b = same[0];
-    const identical = b.r_sha256 === row.r_sha256 && b.n_trades === row.n_trades;
-    return `${code(b.trial_id)}${identical ? ', identical R series' : ''}`;
+    const same = like.filter(b => b.commit === row.commit);
+    const label = b => `${code(b.trial_id)}${b.r_sha256 === row.r_sha256 && b.n_trades === row.n_trades ?
+        ', identical R series' : ''}`;
+    if (same.length === 1) return label(same[0]);
+    if (same.length > 1) return `${same.length} baselines on this commit`;
+    const key = epochLabel(epochs[row.commit]);
+    const epoch = like.filter(b => epochs[b.commit] && epochLabel(epochs[b.commit]) === key)
+        .sort((a, b) => cmp(a.trial_id, b.trial_id));
+    if (!epoch.length) return 'none in this epoch';
+    if (new Set(epoch.map(b => b.r_sha256)).size > 1) return `${epoch.length} baselines in this epoch differ`;
+    return `${label(epoch[0])} (another commit, same epoch; ${epoch.length} with this R series)`;
 }
 
 function tableFor(rows, all, ctx) {
@@ -136,9 +152,10 @@ function tableFor(rows, all, ctx) {
         const small = !noR && r.n_trades < SMALL ? ' (small)' : '';
         const mean = noR ? 'n/a (no R trades)' : `${fmt(r.mean_r)} [${fmt(iv.low)} to ${fmt(iv.high)}]${small}`;
         lines.push(`| ${code(r.trial_id)} | ${code(r.family)} | ${code(r.run_id)} | ${r.commit.slice(0, 7)} | ` +
-            `${code(r.instrument)} ${code(r.timeframe_preset)} | ${r.n_trades} | ${mean} | ${fmt(iv.mde)}${small} | ` +
+            `${code(r.instrument)} ${code(r.timeframe_preset)}${r.from === rangeOf(r).from ? '' :
+                ` from ${day(r.from)}`} | ${r.n_trades} | ${mean} | ${fmt(iv.mde)}${small} | ` +
             `${noR ? 'n/a' : fmt(weeklyDrawdownR(r.weekly_r))} | ${haltText(ctx.halts[r.trial_id])} | ` +
-            `${pairedBaseline(r, all)} | ${promotionText(ctx.entries.get(r.trial_id), ctx.codes)} |`);
+            `${pairedBaseline(r, all, ctx.epochs)} | ${promotionText(ctx.entries.get(r.trial_id), ctx.codes)} |`);
     }
     return lines;
 }
@@ -157,7 +174,7 @@ function renderReport({rows, board, halts, epochs, snapshot, date}) {
     const entries = new Map(board.entries.map(e => [e.id, e]));
     const inRange = rows.filter(r => !r.amended && rangeOf(r));
     const codes = reasonCodes(inRange.map(r => entries.get(r.trial_id)).filter(Boolean));
-    const ctx = {entries, codes, halts: halts.trials || {}};
+    const ctx = {entries, codes, halts: halts.trials || {}, epochs};
     for (const r of inRange) {
         if (!epochs[r.commit]) throw new Error(`No engine epoch for commit ${r.commit} (trial ${r.trial_id})`);
     }
@@ -175,12 +192,13 @@ function renderReport({rows, board, halts, epochs, snapshot, date}) {
         `(${day(board.inputs.holdout_start)}); nothing here reads the holdout. The go/no-go run decides.`, '');
     const fullZone = inRange.filter(r => rangeOf(r).key === 'full' && r.status === 'finished' &&
         r.strategy === 'zones');
-    const in2019 = fullZone.filter(r => ctx.halts[r.trial_id] && ctx.halts[r.trial_id].halt &&
-        ctx.halts[r.trial_id].halt.limit === 'drawdown' && ctx.halts[r.trial_id].halt.date < '2020-01-01');
+    const halted = fullZone.map(r => ctx.halts[r.trial_id]).filter(h => h && h.halt && h.halt.limit === 'drawdown')
+        .map(h => h.halt.date).sort(cmp);
+    const in2019 = halted.filter(d => d < '2020-01-01').length;
     out.push(fullZone.length === 0 ? '**Full range:** no zone configuration has a finished full-range trial in this ' +
-        'snapshot.' : `**Full range:** ${in2019.length} of ${fullZone.length} finished full-range zone trials ` +
-        'halted on the drawdown limit during 2019' + (in2019.length === fullZone.length ?
-        ': every zone configuration with a finished full-range trial in this snapshot halted in 2019.' : '.'), '');
+        'snapshot.' : `**Full range:** ${halted.length} of ${fullZone.length} finished full-range zone trials halted ` +
+        `on the drawdown limit${halted.length === fullZone.length ? ' (every one in this snapshot)' : ''}` +
+        (halted.length ? `: ${in2019} during 2019, the latest on ${halted[halted.length - 1]}.` : '.'), '');
     for (const range of RANGES) {
         out.push(`## ${range.title}`, '');
         const here = inRange.filter(r => rangeOf(r) === range);
