@@ -2591,6 +2591,10 @@ class TradingLogic {
         return this.tradeManager.legacyUpdateTrailStops(bracketOrderMap);
     }
 
+    moveStop(uid, orderId, amount, fromStop, toStop) {
+        return this.tradeManager.moveStop(uid, orderId, amount, fromStop, toStop);
+    }
+
     technicalTrailStop(direction, sinceTime, price, tick) {
         return this.tradeManager.technicalTrailStop(direction, sinceTime, price, tick);
     }

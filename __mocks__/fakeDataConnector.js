@@ -146,8 +146,10 @@ class FakeDataConnector extends iDataConnector {
         this._record('cancelByLabel', arguments);
     }
 
+    /** Resolves true: the fake accepts every edit (iDataConnector: false would mean the edit failed). */
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
         this._record('editStopOrder', arguments);
+        return true;
     }
 
     async closeOpenPosition(instrument) {

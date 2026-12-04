@@ -602,10 +602,26 @@ class Deribit extends iDataConnector {
             });
     }
 
+    /**
+     * Change size and trigger price of a resting stop order
+     * @param orderId
+     * @param orderSizeUSD
+     * @param stopPrice
+     * @returns {Promise<boolean>} true when the exchange accepted the edit, false on error
+     */
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
-        await this._deribitApi.editOrder(orderId, orderSizeUSD, false, stopPrice)
+        return await this._deribitApi.editOrder(orderId, orderSizeUSD, false, stopPrice)
+            .then((data) => {
+                // The client resolves JSON-RPC errors instead of rejecting them
+                if (data && data['error']) {
+                    this.log(`Could Not Edit Stop Order: ${orderId}`, data['error']);
+                    return false;
+                }
+                return true;
+            })
             .catch((error) => {
-                this.log(`getStopOrders Error:`, error);
+                this.log(`Could Not Edit Stop Order: ${orderId}`, error);
+                return false;
             });
     }
 
@@ -658,6 +674,10 @@ class Deribit extends iDataConnector {
         if (!this._liveGate.allowed) {
             // Live gate (T24): refuse before anything reaches the exchange
             throw new Error(this._liveGate.message);
+        }
+        if (!Object.values(this.orderTypes).includes(orderType)) {
+            // Reject before anything is sent, as SimBroker does, so the caller never records an order that is not there
+            throw new Error(`Deribit: unsupported order type ${orderType}`);
         }
 
         let orderLabelArray = label.split('|');
