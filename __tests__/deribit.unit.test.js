@@ -631,20 +631,21 @@ describe('getAccountTotal(currency) for coins other than BTC (issue #154)', () =
     test.each([
         ['an exchange error', {error: {code: 11050, message: 'bad_request'}}],
         ['a reply that does not list the channel', {result: []}],
-    ])('a subscription resolved as %s is alerted and clears the currency, and its handler is still registered (issue #317)', async (label, reply) => {
-        api.subscribe = jest.fn((scope, channel) => Promise.resolve(channel === 'user.portfolio.eth' ? reply :
-            {result: [channel]}));
-        const d = connector(['ETH', 'USDC']);
-        await d.init();
-        expect(d.getAccountTotal('ETH')).toBeNaN();
-        expect(d.getAccountTotal('USDC')).toBe(5000);
-        expect(d.getAccountTotalBTC()).toBe(2);
-        // Issue #317: the handler is registered whatever the subscribe result
-        expect(handlers['user.portfolio.eth']).toBeDefined();
-        expect(handlers['user.portfolio.usdc']).toBeDefined();
-        expect(errorSpy).toHaveBeenCalledTimes(1);
-        expect(errorSpy.mock.calls[0][0]).toMatch(/user\.portfolio\.eth.*ETH account total is unknown/);
-    });
+    ])('a subscription resolved as %s is alerted and clears the currency, handler still registered (#317)',
+        async (label, reply) => {
+            api.subscribe = jest.fn((scope, channel) => Promise.resolve(channel === 'user.portfolio.eth' ? reply :
+                {result: [channel]}));
+            const d = connector(['ETH', 'USDC']);
+            await d.init();
+            expect(d.getAccountTotal('ETH')).toBeNaN();
+            expect(d.getAccountTotal('USDC')).toBe(5000);
+            expect(d.getAccountTotalBTC()).toBe(2);
+            // Issue #317: the handler is registered whatever the subscribe result
+            expect(handlers['user.portfolio.eth']).toBeDefined();
+            expect(handlers['user.portfolio.usdc']).toBeDefined();
+            expect(errorSpy).toHaveBeenCalledTimes(1);
+            expect(errorSpy.mock.calls[0][0]).toMatch(/user\.portfolio\.eth.*ETH account total is unknown/);
+        });
 
     test('currency names are matched without regard to case', async () => {
         const d = connector(['eth']);
