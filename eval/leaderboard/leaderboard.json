@@ -1595,7 +1595,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "cannot compute (not_family_candidate)"
+            "detail": "value 0.001 does not meet the threshold"
           },
           {
             "condition": "backtest_overfitting",
@@ -1617,11 +1617,10 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
           "passes": false,
-          "reason": "not_family_candidate",
-          "status": "cannot_compute",
-          "value": null
+          "status": "ok",
+          "trials": 36,
+          "value": 0.00075032980805
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -10012,7 +10011,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "value 0.001 does not meet the threshold"
+            "detail": "cannot compute (not_family_candidate)"
           },
           {
             "condition": "backtest_overfitting",
@@ -10034,10 +10033,11 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
           "passes": false,
-          "status": "ok",
-          "trials": 36,
-          "value": 0.000619365688006
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -11533,7 +11533,7 @@
     },
     {
       "amended": [],
-      "candidate": "tr_f27f80b4be7b182b",
+      "candidate": "tr_1a1325c6dbdc5663",
       "counts": {
         "abandoned": 0,
         "amended": 0,
@@ -11603,7 +11603,7 @@
           "passes": false,
           "status": "ok",
           "trials": 36,
-          "value": 0.000619365688006
+          "value": 0.00075032980805
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",

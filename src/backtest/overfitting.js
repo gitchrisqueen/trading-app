@@ -806,7 +806,7 @@ function plainStatistics(rows, {n, trialSharpes, benchmarkFor, seed, options, eq
             'weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, "Benchmarks"'),
         sets, duplicateRecords);
     }
-    const best = bestSharpe(usable);
+    const best = bestSharpe(sets);
     if (!best) return reportCandidates(namedForAll('no_weekly_series',
         'no finished trial has a weekly R series that varies'), sets, duplicateRecords);
     const out = {};
@@ -906,7 +906,7 @@ function returnStatistics(finished, strategy, {n, equitySharpes, judgedFor, seed
             sets, duplicateRecords);
         }
     }
-    const best = bestSharpe(usable);
+    const best = bestSharpe(sets);
     if (!best) return reportCandidates(named('no_weekly_series',
         'no finished trial has a weekly return series that varies'), sets, duplicateRecords);
     const out = {basis};

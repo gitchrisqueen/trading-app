@@ -29,9 +29,10 @@ SR0 = sqrt(V) [ (1 - g) Phi^-1(1 - 1/N) + g Phi^-1(1 - 1/(N e)) ]          g = 0
 DSR = Phi( (SR - SR0) sqrt(T - 1) / sqrt(1 - skew SR + (kurtosis - 1)/4 SR^2) )
 ```
 
-- **SR, T, skew, kurtosis** come from the candidate's weekly series. For a plain family, pick the finished
-  non-repeat trial with the highest weekly Sharpe ratio. If only repeats have a Sharpe ratio, pick the best
-  of those. For a walk-forward, use its stitched out-of-sample series. `deflatedSharpe` can also score a
+- **SR, T, skew, kurtosis** come from the candidate's weekly series. For a plain family, take the earliest
+  usable record of each distinct configuration (the same record PBO and SPA use as that configuration's column),
+  then pick the one with the highest weekly Sharpe ratio. A later run of a configuration never supplies the
+  candidate. For a walk-forward, use its stitched out-of-sample series. `deflatedSharpe` can also score a
   supplied candidate series.
 - **N** starts at `distinct_configurations` over all families in the merged ledger. The key is
   `(family, strategy, param_hash)`, using the strategy on the started record and defaulting to `zones`.

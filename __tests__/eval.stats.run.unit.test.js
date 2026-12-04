@@ -106,6 +106,11 @@ test('text and JSON report both counts and the earliest usable PBO and SPA colum
     expect(result.trials).toMatchObject({n: 3, distinct_configurations: 3, new_trials: 5, duplicate_records: 2});
     const {dsr, pbo, spa} = result.families['zone-test'];
     expect(dsr).toMatchObject({trials: 3, finished_trials: 4});
+    // The later run of configuration a has a higher Sharpe ratio (its series is shifted up); the candidate must
+    // still come from the earliest record of each configuration, as the PBO and SPA columns do
+    const candidate = result.families['zone-test'].candidate;
+    expect(candidate.run_id).not.toBe('run-3');
+    expect(['run-2', 'run-4', 'run-5']).toContain(candidate.run_id);
     const directPbo = stats.backtestOverfitting(weekly);
     expect(pbo).toMatchObject({parameter_sets: 3, duplicate_records: 1, value: directPbo.value});
     expect(pbo.logit_summary).toEqual(stats.summariseLogits(directPbo.logits));
