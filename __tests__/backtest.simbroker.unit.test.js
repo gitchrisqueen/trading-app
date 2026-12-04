@@ -97,9 +97,9 @@ describe('construction and interface', () => {
 
     test.each([
         ['buy_limit', 15, 10000, /multiple of 10/],
-        ['buy_limit', 0, 10000, /multiple of 10/],
+        ['buy_limit', 0, 10000, /invalid order size 0/],
         ['buy_limit', 30, 10000.25, /multiple of tick/],
-        ['sell_stop_market', 30, 0, /multiple of tick/],
+        ['sell_stop_market', 30, 0, /invalid order price 0/],
         ['buy_take_limit', 30, 10000, /unsupported order type/],
     ])('placeOrder rejects %s amount %d price %d', async (type, amount, price, message) => {
         await expect(broker().placeOrder(I, type, amount, price, 'x|entry')).rejects.toThrow(message);

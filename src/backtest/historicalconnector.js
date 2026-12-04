@@ -20,7 +20,7 @@
 
 const iDataConnector = require('../interfaces/iDataConnector');
 const SimBroker = require('./simbroker');
-const {Aggregator} = require('./aggregator');
+const {Aggregator, MONTH_MINUTES} = require('./aggregator');
 const {loadBars} = require('./barstore');
 const holdout = require('./holdout');
 const {validateSpec} = require('./instruments');
@@ -31,11 +31,14 @@ const MINUTE_MS = 60000;
  * Venue settings the replay must match. `barOffsetsMinutes` shifts the bucket start of a timeframe
  * (minutes) so a higher bar covers the same span as the venue's own candle. Deribit's daily candle
  * opens at 08:00 UTC (docs/backtest-data.md, "Live boundary check"), so 1440 has an offset of 480.
+ * Deribit has no weekly or monthly candle (issue #155), so those are built from whole Deribit days: a week opens on
+ * Monday at 08:00 UTC (ISO 8601 weeks start on Monday; the epoch was a Thursday, so the offset is 4 days and 8 hours,
+ * 6240 minutes), and a calendar month (`1M`, key 43200) opens on the 1st at 08:00 UTC (480 minutes after midnight).
  */
 const VENUES = Object.freeze({
     deribit: Object.freeze({
         name: 'deribit',
-        barOffsetsMinutes: Object.freeze({1440: 480}),
+        barOffsetsMinutes: Object.freeze({1440: 480, 10080: 6240, 43200: 480}),
         instruments: Object.freeze([
             Object.freeze({name: 'BTC-PERPETUAL', tickSize: 0.5, contractSize: 10, leverage: 50}),
         ]),
@@ -67,19 +70,25 @@ class WarmupError extends Error {
 }
 
 /**
- * Minutes in an engine timeframe value: a number of minutes (15, 60) or a string such as '15', '1H', '1D'.
- * Months and weeks are refused: their length is not fixed.
+ * Minutes in an engine timeframe value: a number of minutes (15, 60) or a string such as '15', '1H', '1D', '1W' or
+ * '1M'. '1M' gives 43200, the aggregator's key for a calendar month (`isCalendarMonth`), whose length varies. Only one
+ * week or one month: '2W' and '3M' are refused.
  * @param {number|string} timeframe
  * @returns {number}
  */
 function timeframeMinutes(timeframe) {
     const text = String(timeframe).trim().toUpperCase();
-    const m = /^(\d+)([HD]?)$/.exec(text);
-    if (!m || Number(m[1]) <= 0) {
-        throw new RangeError(`Unsupported timeframe ${timeframe}: use minutes, or a number followed by H or D`);
+    const m = /^(\d+)([HDWM]?)$/.exec(text);
+    if (!m || Number(m[1]) <= 0 || ((m[2] === 'W' || m[2] === 'M') && m[1] !== '1')) {
+        throw new RangeError(`Unsupported timeframe ${timeframe}: use minutes, a number followed by H or D, 1W or 1M`);
     }
     const n = Number(m[1]);
-    return m[2] === 'D' ? n * 1440 : (m[2] === 'H' ? n * 60 : n);
+    return {'': n, H: n * 60, D: n * 1440, W: 10080, M: MONTH_MINUTES}[m[2]];
+}
+
+/** True when the timeframe value is a calendar month ('1M'). */
+function isCalendarMonth(timeframe) {
+    return /^1M$/.test(String(timeframe).trim().toUpperCase());
 }
 
 /**
@@ -144,6 +153,12 @@ class HistoricalDataConnector extends iDataConnector {
             this._tfMinutes.set(tf, timeframeMinutes(tf));
         }
         const minutes = [...new Set(this._tfMinutes.values())];
+        const calendarMonth = options.timeframes.some(isCalendarMonth);
+        if (calendarMonth && options.timeframes.some(tf => !isCalendarMonth(tf) && this._tfMinutes.get(tf) ===
+            MONTH_MINUTES)) {
+            throw new Error(`HistoricalDataConnector: 1M and a ${MONTH_MINUTES}-minute timeframe cannot be replayed ` +
+                'together (one is a calendar month, the other 30 days)');
+        }
         const offsets = {};
         for (const m of minutes) {
             const offset = venue.barOffsetsMinutes && venue.barOffsetsMinutes[m];
@@ -151,7 +166,7 @@ class HistoricalDataConnector extends iDataConnector {
                 offsets[m] = offset;
             }
         }
-        this._aggregator = new Aggregator({timeframes: minutes, offsets: offsets});
+        this._aggregator = new Aggregator({timeframes: minutes, offsets: offsets, calendarMonth: calendarMonth});
 
         let store;
         if (options.data) {
@@ -254,7 +269,7 @@ class HistoricalDataConnector extends iDataConnector {
     async fireClosedBars(closed) {
         const ordered = closed.slice().sort((a, b) => b.tf - a.tf);
         for (const {tf, bar} of ordered) {
-            if (bar.time + tf * MINUTE_MS > this._now) {
+            if (this._aggregator.closeTime(tf, bar.time) > this._now) {
                 throw new Error(`HistoricalDataConnector: bar ${bar.time} (${tf}m) is not closed at ${this._now}`);
             }
             for (const {timeframe, callback} of this._barCallbacks.get(tf) || []) {
@@ -464,6 +479,7 @@ class HistoricalDataConnector extends iDataConnector {
 HistoricalDataConnector.VENUES = VENUES;
 HistoricalDataConnector.WarmupError = WarmupError;
 HistoricalDataConnector.timeframeMinutes = timeframeMinutes;
+HistoricalDataConnector.isCalendarMonth = isCalendarMonth;
 HistoricalDataConnector.loadHistory = loadHistory;
 
 module.exports = HistoricalDataConnector;

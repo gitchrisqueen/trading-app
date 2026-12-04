@@ -49,7 +49,9 @@ For a multi-month run, give Node more heap: `node --max-old-space-size=12000 scr
   key, its value replaces the shared one whole: a leg's `broker` replaces the shared `broker`, it is not merged.
 - The timeframes take a preset (`daily`, `hourly`) or explicit `{"HTF", "ITF", "LTF"}`. A leg on `weekly` or
   `monthly` is refused before anything is written. The message names the missing bars (`HTF: 1W bars are not
-  supplied yet`). Those presets wait for weekly and monthly bars, which the aggregator does not build.
+  supplied yet`). The backtest aggregator builds `1W` and `1M` bars ([backtest-data.md](backtest-data.md), issue
+  #155), but the engine's start-up check still refuses the two presets until the live connector builds them too (the
+  second PR of #155).
 - An instrument that the venue config does not list (only BTC-PERPETUAL is listed) needs `instrumentSpec`: the
   `instrument.json` that `npm run fetch:deribit` writes next to the data ([data.md](data.md)). Its contents are
   loaded into the normalised config, so they are part of the config hash and the trial record. `startingEquity` is
@@ -143,7 +145,7 @@ This section was written and committed before any real-data portfolio run.
 
 - **Hypothesis.** The unchanged zone rules have a positive expectancy in R. Breadth adds trades to test it on.
   Family `v01-breadth` (the plan's V01 row: "Breadth: the same rules on ETH-PERPETUAL and on the Hourly and Weekly
-  timeframe sets"). Weekly is left out because its bars do not exist yet.
+  timeframe sets"). Weekly is left out because its bars did not exist when this run was made.
 - **Legs, in this order.** 1: BTC-PERPETUAL, daily preset. 2: ETH-PERPETUAL, daily preset. 3: BTC-PERPETUAL,
   hourly preset. 4: ETH-PERPETUAL, hourly preset. Portfolio id `v01-breadth-2025`.
 - **Rules.** Every rule switch at its spec value: the run-config defaults (`contextRules`, `zoneDetection`,

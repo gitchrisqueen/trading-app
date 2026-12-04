@@ -18,6 +18,7 @@
 
 const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
+const {bucketBounds} = require('./aggregator');
 const {hashJsonArray} = require('./jsonarray');
 const market = require('../engine/market');
 
@@ -58,10 +59,10 @@ function warmupStart(replayFrom, timeframes, venue = HistoricalDataConnector.VEN
     const days = market.historyDaysFor(timeframes);
     for (const role of ['HTF', 'ITF', 'LTF']) {
         const minutes = HistoricalDataConnector.timeframeMinutes(timeframes[role]);
-        const tfMs = minutes * MINUTE_MS;
-        const offsetMs = ((venue.barOffsetsMinutes && venue.barOffsetsMinutes[minutes]) || 0) * MINUTE_MS;
+        const offsetMinutes = (venue.barOffsetsMinutes && venue.barOffsetsMinutes[minutes]) || 0;
         const from = replayFrom - days[role] * DAY_MS;
-        start = Math.min(start, Math.floor((from - offsetMs) / tfMs) * tfMs + offsetMs);
+        start = Math.min(start, bucketBounds(from, {minutes: minutes, offsetMinutes: offsetMinutes,
+            month: HistoricalDataConnector.isCalendarMonth(timeframes[role])}).open);
     }
     return start;
 }

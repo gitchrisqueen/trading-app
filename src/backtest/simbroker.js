@@ -23,6 +23,7 @@
  */
 
 const iDataConnector = require('../interfaces/iDataConnector');
+const {validateOrderArgs} = require('../interfaces/orderargs');
 const {validateSpec} = require('./instruments');
 
 const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
@@ -382,6 +383,8 @@ class SimBroker extends iDataConnector {
         // connector interface's); it must be a positive multiple of the instrument's contract size.
         const cfg = this._instrument(instrument);
         const kind = this._parseOrderType(orderType);
+        // Same checks, same messages as Deribit.placeOrder (issue #258)
+        validateOrderArgs('SimBroker', orderType, orderSizeUSD, price, label);
         const amount = parseFloat(orderSizeUSD);
         if (!(amount > 0) || !isOnGrid(amount, cfg.contractSize)) {
             throw new Error(`SimBroker: amount ${orderSizeUSD} must be a positive multiple of ${cfg.contractSize}`);
