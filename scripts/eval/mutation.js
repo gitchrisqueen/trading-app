@@ -21,15 +21,15 @@ const MAX_LOAD = 12;
 // module -> unit suites that reach it (its own tests and the direct consumers that exercise it)
 const MODULES = {
     candles: ['engine.modules', 'engine.exits', 'engine.oddsenhancers', 'engine.context'],
-    zones: ['engine.zones', 'engine.modules', 'engine.oddsenhancers'],
+    zones: ['engine.zones', 'engine.zonebreak', 'engine.boundedbars', 'engine.modules', 'engine.oddsenhancers'],
     freshness: ['engine.freshness', 'engine.modules', 'engine.barseries'],
     curve: ['engine.context', 'engine.modules'],
-    trend: ['engine.context', 'engine.modules'],
+    trend: ['engine.context', 'engine.boundedbars', 'engine.modules'],
     matrix: ['engine.modules', 'engine.context'],
     oddsenhancers: ['engine.oddsenhancers', 'engine.modules'],
     sizing: ['engine.sizing', 'engine.modules'],
     exits: ['engine.exits', 'engine.exits.v08a'],
-    tradeplan: ['engine.modules', 'engine.zones'],
+    tradeplan: ['engine.modules', 'engine.zones', 'engine.zonebreak', 'engine.trademanager.zonepair'],
 };
 
 /** Test file paths for a module, as the jest.mutation.config.js MUTATION_TESTS value. */

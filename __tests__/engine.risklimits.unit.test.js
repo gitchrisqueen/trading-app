@@ -29,10 +29,12 @@ function clockAt(t = T) {
     return {t: t, now() { return this.t; }};
 }
 
+// The fake clock is also the monotonic clock unless a test gives one: moving it is time passing, not a jump (#168)
 function limits(overrides = {}, o = {}) {
     const clock = o.clock || clockAt();
     const r = new rl.RiskLimits({clock: clock, params: createParams(overrides), store: o.store,
-        killSwitch: o.killSwitch, onAlert: o.onAlert});
+        killSwitch: o.killSwitch, onAlert: o.onAlert, monotonicClock: o.monotonicClock || clock,
+        maxClockJumpMs: o.maxClockJumpMs});
     return {r, clock};
 }
 
@@ -50,6 +52,9 @@ afterEach(() => {
 });
 
 const riskLines = () => errorSpy.mock.calls.map((c) => c[0] + '').filter((m) => m.includes('RISK LIMIT'));
+
+// The content of a lock that fileStore wrote for `pid`: the pid and a token unique to that store
+const lockToken = (pid) => new RegExp(`^${pid}:${pid}\\.\\d+\\.[a-z0-9]*$`);
 
 function tmpDir() {
     return fs.mkdtempSync(path.join(os.tmpdir(), 't24-risk-'));
@@ -1299,11 +1304,11 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
     test('the lock: a live holder refuses, a dead holder is taken over, release removes it', () => {
         const file = path.join(tmpDir(), 'risk-state.json');
         const first = rl.fileStore(file, {lock: true, pid: 111, isAlive: () => true, heldLocks: new Set()});
-        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('111');
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toMatch(lockToken(111));
         expect(() => rl.fileStore(file, {lock: true, pid: 222, isAlive: () => true, heldLocks: new Set()}))
             .toThrow(/process 111/);
         const taker = rl.fileStore(file, {lock: true, pid: 222, isAlive: () => false, heldLocks: new Set()});
-        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('222');
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toMatch(lockToken(222));
         taker.release();
         taker.release();
         expect(fs.existsSync(file + '.lock')).toBe(false);
@@ -1315,7 +1320,7 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
         // the same pid): taken over
         fs.writeFileSync(file + '.lock', String(process.pid));
         const again = rl.fileStore(file, {lock: true});
-        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe(String(process.pid));
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toMatch(lockToken(process.pid));
         again.release();
         expect(fs.existsSync(file + '.lock')).toBe(false);
         const io = {lock: true, fs: Object.assign({}, fs, {writeFileSync: () => { throw new Error('EROFS'); }})};
@@ -1407,8 +1412,8 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
         // Fresh: no second request
         await d.refreshAccountIfOlderThan(60000);
         expect(api.get_account_summary).toHaveBeenCalledTimes(1);
-        // The sizing total still adds total_pl (unchanged by this task)
-        expect(d.getAccountTotalBTC()).toBeCloseTo(1.4, 10);
+        // The sizing total uses equity alone (equity already includes total_pl)
+        expect(d.getAccountTotalBTC()).toBeCloseTo(1.2, 10);
         d.portfolio = null;
         expect(d.getEquitySnapshot().equity).toBeNaN();
         // A portfolio pushed on the channel is stamped too
@@ -1487,5 +1492,626 @@ describe('TradeManager host contract', () => {
             expect(typeof TradeManager.prototype[name]).toBe('function');
             expect(typeof TradingLogic.prototype[name]).toBe('function');
         }
+    });
+});
+
+describe('in-process forward clock jump detection (#168)', () => {
+    test('halts with clock-skew when wall clock jumps forward relative to monotonic clock across a day boundary',
+        () => {
+        let wall = T;
+        let mono = 1000;
+        const clock = {now: () => wall};
+        const monotonicClock = {now: () => mono};
+        const r = new rl.RiskLimits({clock, monotonicClock,
+            params: {dayStartHourUtc: 8, maxDailyLossPct: 0.03, maxDrawdownPct: 0.15}, store: rl.memoryStore()});
+        r.observeEquity(100);
+        r.observeEquity(96); // triggers 3% daily loss pause
+        expect(r.state.dailyPausedDay).not.toBeNull();
+        // Host wall clock jumps forward by 12 hours while only 5 seconds elapsed monotonically
+        wall += 12 * 3600 * 1000;
+        mono += 5000;
+        r.observeEquity(96);
+        expect(r.state.halt).not.toBeNull();
+        expect(r.state.halt.limit).toBe('clock-skew');
+    });
+
+    test('does not halt when wall clock and monotonic clock advance together', () => {
+        let wall = T;
+        let mono = 1000;
+        const clock = {now: () => wall};
+        const monotonicClock = {now: () => mono};
+        const r = new rl.RiskLimits({clock, monotonicClock,
+            params: {dayStartHourUtc: 8, maxDailyLossPct: 0.03, maxDrawdownPct: 0.15}, store: rl.memoryStore()});
+        r.observeEquity(100);
+        wall += 24 * 3600 * 1000;
+        mono += 24 * 3600 * 1000;
+        r.observeEquity(100);
+        expect(r.state.halt).toBeNull();
+    });
+});
+
+describe('clock jumps inside a running process (#168)', () => {
+    const MIN = 60 * 1000;
+
+    // A wall clock and a monotonic clock the test moves apart; the alerts are collected
+    function jumpLimits(overrides = {}, o = {}) {
+        const clock = clockAt();
+        const mono = {t: 5000, now() { return this.t; }};
+        const alerts = [];
+        const {r} = limits(overrides, Object.assign({clock, monotonicClock: mono, onAlert: (a) => alerts.push(a)}, o));
+        const pass = (ms) => { clock.t += ms; mono.t += ms; };
+        return {r, clock, mono, alerts, pass};
+    }
+
+    test('on by default: built with only a clock and params, a wall jump of 2 h halts with clock-skew', () => {
+        const clock = clockAt();
+        const r = new rl.RiskLimits({clock, params: createParams()});
+        expect(r.monotonicClock).toBe(rl.MONOTONIC_CLOCK);
+        expect(r.maxClockJumpMs).toBe(HOUR);
+        r.observeEquity(100);
+        expect(r.isHalted()).toBe(false);
+        clock.t += 2 * HOUR;
+        r.observeEquity(100);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+    });
+
+    test('the live construction site gets the default monotonic clock; a backtest uses its simulated clock', () => {
+        const live = new TradingLogic(exchange(), false, {params: {}, killSwitch: () => null});
+        expect(live.riskLimits.monotonicClock).toBe(rl.MONOTONIC_CLOCK);
+        const clock = clockAt();
+        const backtest = new TradingLogic(exchange(), false, {params: {}, killSwitch: () => null, clock,
+            backtest: true});
+        expect(backtest.riskLimits.monotonicClock).toBe(clock);
+    });
+
+    test('a jump forward across the day boundary halts and does not start the next day or end the pause', () => {
+        const {r, clock, mono} = jumpLimits();
+        r.observeEquity(100);
+        r.observeEquity(96);
+        const day = r.getState().dayStart;
+        expect(r.entryRefusal(OPEN)).toMatch(/daily loss/);
+        clock.t += 21 * HOUR;
+        mono.t += 5000;
+        r.observeEquity(96);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+        expect(r.getState().dayStart).toBe(day);
+        expect(r.entryRefusal(OPEN)).toMatch(/halted \(clock-skew/);
+    });
+
+    test('a jump back of 20 h across the day boundary halts; the pause holds and the day is unchanged', () => {
+        const {r, clock, mono} = jumpLimits();
+        r.observeEquity(100);
+        r.observeEquity(96);
+        const day = r.getState().dayStart;
+        clock.t -= 20 * HOUR;
+        mono.t += 5000;
+        r.observeEquity(96);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+        expect(r.getHalt().reason).toMatch(/moved back/);
+        expect(r.getState()).toMatchObject({dayStart: day, dailyPausedDay: day});
+        expect(r.entryRefusal(OPEN)).not.toBeNull();
+    });
+
+    test('a suspended host (the wall clock moves 3 h, the monotonic clock does not) halts', () => {
+        const {r, clock} = jumpLimits();
+        r.observeEquity(100);
+        clock.t += 3 * HOUR;
+        r.observeEquity(100);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+    });
+
+    test('a forward jump during a loss-streak pause halts at the next check; the pause does not end early', () => {
+        const {r, clock} = jumpLimits({maxDailyLossPct: 0.2});
+        r.observeEquity(1);
+        for (let i = 0; i < 5; i++) {
+            r.recordTradeResult(-1);
+        }
+        clock.t += DEFAULT_PARAMS.lossStreakPauseMs;
+        expect(r.activeTrip()).toMatch(/halted \(clock-skew/);
+    });
+
+    test('a jump of exactly maxClockJumpMs does not halt; 1 ms more does, either way', () => {
+        for (const sign of [1, -1]) {
+            const under = jumpLimits({}, {maxClockJumpMs: 10 * MIN});
+            under.r.observeEquity(100);
+            under.clock.t += sign * 10 * MIN;
+            under.r.observeEquity(100);
+            expect(under.r.isHalted()).toBe(false);
+            const over = jumpLimits({}, {maxClockJumpMs: 10 * MIN});
+            over.r.observeEquity(100);
+            over.clock.t += sign * (10 * MIN + 1);
+            over.r.observeEquity(100);
+            expect(over.r.getHalt()).toMatchObject({limit: 'clock-skew'});
+        }
+    });
+
+    test('both clocks moving together for days never halts, and the trading day still rolls', () => {
+        const {r, pass} = jumpLimits();
+        r.observeEquity(100);
+        const day = r.getState().dayStart;
+        for (let i = 0; i < 3 * 24; i++) {
+            pass(HOUR);
+            r.observeEquity(100);
+            r.activeTrip();
+        }
+        expect(r.isHalted()).toBe(false);
+        expect(r.getState().dayStart).toBe(day + 3 * DAY);
+    });
+
+    test('drift is measured between checks only: 59 min a check, 10 checks, no halt', () => {
+        const {r, clock, mono} = jumpLimits();
+        r.observeEquity(100);
+        for (let i = 0; i < 10; i++) {
+            clock.t += 2 * HOUR;
+            mono.t += HOUR + MIN;
+            r.observeEquity(100);
+        }
+        expect(r.isHalted()).toBe(false);
+    });
+
+    test('a halt in force is kept: a clock jump neither replaces it nor alerts again', () => {
+        const {r, clock, alerts} = jumpLimits();
+        r.observeEquity(100);
+        r.observeEquity(80);
+        expect(r.getHalt()).toMatchObject({limit: 'drawdown'});
+        const count = alerts.length;
+        clock.t += 5 * HOUR;
+        r.observeEquity(80);
+        r.activeTrip();
+        expect(r.getHalt()).toMatchObject({limit: 'drawdown'});
+        expect(alerts).toHaveLength(count);
+    });
+
+    test('after a clock-skew halt the anchor moves: equity is tracked again and nothing alerts again', () => {
+        const {r, clock, alerts, pass} = jumpLimits();
+        r.observeEquity(100);
+        clock.t += 2 * HOUR;
+        r.observeEquity(100);
+        expect(alerts.filter((a) => a.limit === 'clock-skew')).toHaveLength(1);
+        pass(HOUR);
+        r.observeEquity(120);
+        r.activeTrip();
+        // The check passed (both clocks moved together), so the reading reached the high-water mark
+        expect(r.getState().highWater).toBe(120);
+        expect(alerts.filter((a) => a.limit === 'clock-skew')).toHaveLength(1);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+    });
+
+    test('a clock-skew halt cleared with the clear-halt script does not trip again after the restart', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        const clock = clockAt();
+        const mono = {t: 5000, now() { return this.t; }};
+        const r = new rl.RiskLimits({clock, monotonicClock: mono, params: createParams(), store: rl.fileStore(file)});
+        r.observeEquity(100);
+        clock.t += 2 * HOUR;
+        r.observeEquity(100);
+        expect(r.getHalt()).toMatchObject({limit: 'clock-skew'});
+        expect(clearHaltScript.main(['--state', file, '--clear', '--by', 'Owner', '--confirm', 'clock-skew'],
+            {now: () => clock.t, print: () => {}})).toBe(0);
+        // The restart: a new process, so a new monotonic clock that starts again
+        const mono2 = {t: 0, now() { return this.t; }};
+        const r2 = new rl.RiskLimits({clock, monotonicClock: mono2, params: createParams(),
+            store: rl.fileStore(file)});
+        r2.observeEquity(100);
+        for (let i = 0; i < 48; i++) {
+            clock.t += HOUR;
+            mono2.t += HOUR;
+            r2.observeEquity(100);
+        }
+        expect(r2.isHalted()).toBe(false);
+    });
+
+    test.each([
+        ['NaN', NaN], ['null', null], ['a string', '3600000'], ['0', 0], ['a negative number', -1],
+        ['more than a day', DAY + 1], ['Infinity', Infinity]
+    ])('maxClockJumpMs of %s is refused', (name, value) => {
+        expect(() => new rl.RiskLimits({clock: clockAt(), params: createParams(), maxClockJumpMs: value}))
+            .toThrow(/maxClockJumpMs/);
+    });
+
+    test.each([
+        ['null', null], ['an object without now()', {}], ['a now() that returns NaN', {now: () => NaN}],
+        ['a now() that returns a string', {now: () => '5'}], ['a now() that returns a bigint', {now: () => 5n}]
+    ])('a monotonicClock of %s is refused', (name, value) => {
+        expect(() => new rl.RiskLimits({clock: clockAt(), params: createParams(), monotonicClock: value}))
+            .toThrow(/monotonicClock/);
+    });
+
+    test.each([
+        ['returns NaN', (m) => { m.now = () => NaN; }],
+        ['returns Infinity', (m) => { m.now = () => Infinity; }],
+        ['throws', (m) => { m.now = () => { throw new Error('clock gone'); }; }]
+    ])('a monotonic reading that later %s halts (fail closed)', (name, breakIt) => {
+        const {r, mono} = jumpLimits();
+        r.observeEquity(100);
+        breakIt(mono);
+        expect(r.activeTrip()).toMatch(/halted \(clock-skew: a clock reading is not a finite number/);
+    });
+
+    test('a wall reading that is not a finite number halts (fail closed)', () => {
+        const {r, clock} = jumpLimits();
+        r.observeEquity(100);
+        clock.t = NaN;
+        expect(r.activeTrip()).toMatch(/halted \(clock-skew/);
+    });
+});
+
+describe('atomic stale-lock takeover (#167)', () => {
+    function makeMemFs(initial = {}) {
+        const files = new Map(Object.entries(initial));
+        return {
+            files,
+            existsSync: (f) => files.has(f),
+            readFileSync: (f) => {
+                if (!files.has(f)) {
+                    const err = new Error(`ENOENT: ${f}`);
+                    err.code = 'ENOENT';
+                    throw err;
+                }
+                return files.get(f);
+            },
+            writeFileSync: (f, data, opts = {}) => {
+                if (opts && opts.flag === 'wx' && files.has(f)) {
+                    const err = new Error(`EEXIST: ${f}`);
+                    err.code = 'EEXIST';
+                    throw err;
+                }
+                files.set(f, String(data));
+            },
+            linkSync: (from, to) => {
+                if (!files.has(from)) {
+                    const err = new Error(`ENOENT: ${from}`);
+                    err.code = 'ENOENT';
+                    throw err;
+                }
+                if (files.has(to)) {
+                    const err = new Error(`EEXIST: ${to}`);
+                    err.code = 'EEXIST';
+                    throw err;
+                }
+                files.set(to, files.get(from));
+            },
+            renameSync: (from, to) => {
+                if (!files.has(from)) {
+                    const err = new Error(`ENOENT: ${from}`);
+                    err.code = 'ENOENT';
+                    throw err;
+                }
+                files.set(to, files.get(from));
+                files.delete(from);
+            },
+            unlinkSync: (f) => {
+                if (!files.has(f)) {
+                    const err = new Error(`ENOENT: ${f}`);
+                    err.code = 'ENOENT';
+                    throw err;
+                }
+                files.delete(f);
+            }
+        };
+    }
+
+    test('concurrent stale-lock takeover allows only one winner', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        const lockPath = `${file}.lock`;
+        const memFs = makeMemFs({[lockPath]: '99999'});
+        let reads = 0;
+        const origRead = memFs.readFileSync;
+        memFs.readFileSync = (f, enc) => {
+            const val = origRead(f, enc);
+            reads += 1;
+            // Interleave: right after process A reads the stale pid, process B completes its takeover
+            if (reads === 1) {
+                rl.fileStore(file, {
+                    lock: true,
+                    pid: 222,
+                    isAlive: (p) => p === 222,
+                    heldLocks: new Set(),
+                    fs: memFs,
+                    wait: () => {}
+                });
+            }
+            return val;
+        };
+        // Process A saw the stale pid before process B took over; A must not overwrite B's live lock
+        expect(() => rl.fileStore(file, {
+            lock: true,
+            pid: 111,
+            isAlive: (p) => p === 222,
+            heldLocks: new Set(),
+            fs: memFs,
+            wait: () => {}
+        })).toThrow(/in use|already/i);
+        expect(memFs.files.get(lockPath)).toMatch(lockToken(222));
+    });
+
+    test('an initially empty lock file populated by a live creator during bounded re-reads refuses takeover', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        const lockPath = `${file}.lock`;
+        const memFs = makeMemFs({[lockPath]: ''});
+        let waits = 0;
+        expect(() => rl.fileStore(file, {
+            lock: true,
+            pid: 333,
+            isAlive: (p) => p === 444,
+            heldLocks: new Set(),
+            fs: memFs,
+            wait: () => {
+                waits += 1;
+                if (waits === 2) {
+                    memFs.files.set(lockPath, '444');
+                }
+            }
+        })).toThrow(/in use by process 444/);
+        expect(waits).toBeGreaterThanOrEqual(2);
+        expect(memFs.files.get(lockPath)).toBe('444');
+    });
+
+    test('an empty lock file that stays empty after bounded re-reads is taken over atomically', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        const lockPath = `${file}.lock`;
+        const memFs = makeMemFs({[lockPath]: ''});
+        let waits = 0;
+        const store = rl.fileStore(file, {
+            lock: true,
+            pid: 555,
+            isAlive: () => false,
+            heldLocks: new Set(),
+            fs: memFs,
+            wait: () => { waits += 1; }
+        });
+        expect(waits).toBeGreaterThan(0);
+        expect(memFs.files.get(lockPath)).toMatch(lockToken(555));
+        store.release();
+    });
+
+    // A copy of `fsys` that runs `preempt` just before its `at`-th file system call (another process running then)
+    function preemptAt(fsys, at, preempt) {
+        let calls = 0;
+        const hooked = {};
+        Object.keys(fsys).filter((k) => typeof fsys[k] === 'function').forEach((k) => {
+            hooked[k] = (...args) => {
+                calls += 1;
+                if (calls === at) {
+                    preempt();
+                }
+                return fsys[k](...args);
+            };
+        });
+        return hooked;
+    }
+
+    test('every nested interleaving of three stores taking over one stale lock leaves exactly one holder', () => {
+        const file = '/state/risk-state.json';
+        const lockPath = `${file}.lock`;
+        const live = (p) => [111, 222, 333].includes(p);
+        const failures = [];
+        // Store 111 starts; store 222 starts just before 111's k-th file system call; store 333 starts just before
+        // 222's j-th call and runs whole. So 111 is preempted by 222, and 222 by 333, at every pair of points: each
+        // loop stops only once its preemption point is past the preempted store's last call.
+        let runs = 0;
+        for (let k = 1, kFired = true; kFired; k += 1) {
+            kFired = false;
+            for (let j = 1, jFired = true; jFired; j += 1) {
+                jFired = false;
+                runs += 1;
+                const memFs = makeMemFs({[lockPath]: '99999'});
+                const holders = [];
+                const errors = [];
+                const run = (pid, fsys) => {
+                    try {
+                        rl.fileStore(file, {lock: true, pid, isAlive: live, heldLocks: new Set(), fs: fsys,
+                            wait: () => {}});
+                        holders.push(pid);
+                    } catch (e) {
+                        errors.push(e.message);
+                    }
+                };
+                const fs222 = preemptAt(memFs, j, () => {
+                    jFired = true;
+                    run(333, memFs);
+                });
+                run(111, preemptAt(memFs, k, () => {
+                    kFired = true;
+                    run(222, fs222);
+                }));
+                const ok = holders.length === 1 && parseInt(memFs.files.get(lockPath), 10) === holders[0] &&
+                    memFs.files.size === 1 && errors.every((m) => /in use by process|takeover is in progress/.test(m));
+                if (!ok) {
+                    failures.push({k, j, holders, files: [...memFs.files.entries()], errors});
+                }
+            }
+        }
+        expect(failures).toEqual([]);
+        expect(runs).toBeGreaterThan(50);
+    });
+
+    test('a store started with the pid of a stale lock keeps its lock when a paused taker resumes', () => {
+        // The stale lock names pid 99999. Store A (pid 111) judges it stale; before A goes on, store C starts with pid
+        // 99999 (a container restarted with the same pid), runs whole and takes the lock. Then A resumes. A must not
+        // remove C's lock. Pause point 0 is right after A's liveness check; n > 0 is just before A's n-th call, up to
+        // the first point past A's last call.
+        const file = '/state/risk-state.json';
+        const lockPath = `${file}.lock`;
+        const failures = [];
+        let fired = true;
+        let at = 0;
+        for (; fired; at += 1) {
+            fired = false;
+            const memFs = makeMemFs({[lockPath]: '99999'});
+            const running = new Set([111]);
+            const holders = [];
+            const errors = [];
+            let cLock = null;
+            const runC = () => {
+                fired = true;
+                running.add(99999);
+                try {
+                    rl.fileStore(file, {lock: true, pid: 99999, isAlive: (p) => running.has(p), heldLocks: new Set(),
+                        fs: memFs, wait: () => {}});
+                    holders.push(99999);
+                    cLock = memFs.files.get(lockPath);
+                } catch (e) {
+                    errors.push(e.message);
+                }
+            };
+            const aliveForA = (p) => {
+                const alive = running.has(p);
+                if (at === 0 && p === 99999 && !running.has(99999)) {
+                    runC(); // A has its answer (not alive); C starts before A acts on it
+                }
+                return alive;
+            };
+            try {
+                rl.fileStore(file, {lock: true, pid: 111, isAlive: aliveForA, heldLocks: new Set(), wait: () => {},
+                    fs: at === 0 ? memFs : preemptAt(memFs, at, runC)});
+                holders.push(111);
+            } catch (e) {
+                errors.push(e.message);
+            }
+            const lock = memFs.files.get(lockPath);
+            const ok = holders.length === 1 && parseInt(lock, 10) === holders[0] && memFs.files.size === 1 &&
+                (holders[0] !== 99999 || lock === cLock) &&
+                errors.every((m) => /in use by process|takeover is in progress/.test(m));
+            if (!ok) {
+                failures.push({at, holders, files: [...memFs.files.entries()], errors});
+            }
+        }
+        expect(failures).toEqual([]);
+        expect(at).toBeGreaterThan(6);
+    });
+
+    test('an interrupted takeover refuses the start until its file is removed by hand', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        fs.writeFileSync(file + '.lock', '99999');
+        fs.writeFileSync(file + '.lock.takeover', '777');
+        let waits = 0;
+        const io = {lock: true, pid: 222, isAlive: () => false, heldLocks: new Set(), wait: () => { waits += 1; }};
+        expect(() => rl.fileStore(file, io)).toThrow(/takeover is in progress or was interrupted .*process 777/);
+        expect(waits).toBe(4);
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toBe('99999');
+        fs.unlinkSync(file + '.lock.takeover');
+        const store = rl.fileStore(file, io);
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toMatch(lockToken(222));
+        expect(fs.readdirSync(path.dirname(file)).sort()).toEqual(['risk-state.json.lock']);
+        store.release();
+    });
+
+    test('a lock released between the failed create and the read is created again', () => {
+        const file = '/state/risk-state.json';
+        const lockPath = `${file}.lock`;
+        const memFs = makeMemFs({[lockPath]: '111'});
+        const read = memFs.readFileSync;
+        memFs.readFileSync = (f, enc) => {
+            memFs.files.delete(lockPath); // the holder stops cleanly
+            return read(f, enc);
+        };
+        rl.fileStore(file, {lock: true, pid: 222, isAlive: () => true, heldLocks: new Set(), fs: memFs});
+        expect(memFs.files.get(lockPath)).toMatch(lockToken(222));
+    });
+
+    test('a lock whose content keeps changing is refused after a bounded number of attempts', () => {
+        const file = '/state/risk-state.json';
+        const lockPath = `${file}.lock`;
+        const memFs = makeMemFs({[lockPath]: '90000'});
+        let n = 90000;
+        const read = memFs.readFileSync;
+        memFs.readFileSync = (f, enc) => {
+            const val = read(f, enc);
+            if (f === lockPath) {
+                n += 1;
+                memFs.files.set(lockPath, String(n)); // another dead pid each time
+            }
+            return val;
+        };
+        expect(() => rl.fileStore(file, {lock: true, pid: 222, isAlive: () => false, heldLocks: new Set(),
+            fs: memFs})).toThrow(/could not take the lock .*; try again$/);
+        expect([...memFs.files.keys()]).toEqual([lockPath]);
+    });
+
+    test('a file system without hard links, or an unreadable lock, refuses the start and leaves no lock', () => {
+        const file = '/state/risk-state.json';
+        const lockPath = `${file}.lock`;
+        const noLinks = makeMemFs();
+        noLinks.linkSync = () => {
+            const err = new Error('EPERM: operation not permitted, link');
+            err.code = 'EPERM';
+            throw err;
+        };
+        expect(() => rl.fileStore(file, {lock: true, pid: 222, heldLocks: new Set(), fs: noLinks})).toThrow(/EPERM/);
+        expect(noLinks.files.size).toBe(0);
+        const unreadable = makeMemFs({[lockPath]: '111'});
+        unreadable.readFileSync = () => {
+            const err = new Error('EACCES: permission denied');
+            err.code = 'EACCES';
+            throw err;
+        };
+        expect(() => rl.fileStore(file, {lock: true, pid: 222, heldLocks: new Set(), fs: unreadable}))
+            .toThrow(/EACCES/);
+        expect([...unreadable.files.keys()]).toEqual([lockPath]);
+    });
+
+    test('release removes the lock only while it holds this store\'s token', () => {
+        const file = '/state/risk-state.json';
+        const lockPath = `${file}.lock`;
+        const memFs = makeMemFs();
+        const store = rl.fileStore(file, {lock: true, pid: 111, heldLocks: new Set(), fs: memFs});
+        memFs.files.set(lockPath, '111:111.0.other'); // another store with the same pid took it over meanwhile
+        store.release();
+        expect(memFs.files.get(lockPath)).toBe('111:111.0.other');
+        const unreadable = makeMemFs();
+        const held = rl.fileStore(file, {lock: true, pid: 222, heldLocks: new Set(), fs: unreadable});
+        unreadable.readFileSync = () => {
+            const err = new Error('EACCES: permission denied');
+            err.code = 'EACCES';
+            throw err;
+        };
+        held.release();
+        expect(unreadable.files.get(lockPath)).toMatch(lockToken(222));
+        const own = rl.fileStore(file, {lock: true, pid: 333, heldLocks: new Set(), fs: makeMemFs()});
+        own.release();
+        own.release();
+    });
+
+    test('a takeover file that cannot be removed is logged, and the lock is still taken', () => {
+        const file = '/state/risk-state.json';
+        const lockPath = `${file}.lock`;
+        const memFs = makeMemFs({[lockPath]: '99999'});
+        const unlink = memFs.unlinkSync;
+        memFs.unlinkSync = (f) => {
+            if (f === `${lockPath}.takeover`) {
+                const err = new Error('EIO: i/o error, unlink');
+                err.code = 'EIO';
+                throw err;
+            }
+            return unlink(f);
+        };
+        rl.fileStore(file, {lock: true, pid: 222, isAlive: () => false, heldLocks: new Set(), fs: memFs});
+        expect(memFs.files.get(lockPath)).toMatch(lockToken(222));
+        expect(errorSpy.mock.calls.map((c) => c[0] + '')).toContainEqual(expect.stringMatching(
+            /could not remove the takeover file .*risk-state\.json\.lock\.takeover: EIO/));
+    });
+
+    test('a temporary lock file whose write fails is removed', () => {
+        const file = '/state/risk-state.json';
+        const memFs = makeMemFs();
+        memFs.writeFileSync = (f) => {
+            memFs.files.set(f, '2'); // a partial write, then the disk is full
+            const err = new Error('ENOSPC: no space left on device, write');
+            err.code = 'ENOSPC';
+            throw err;
+        };
+        expect(() => rl.fileStore(file, {lock: true, pid: 222, heldLocks: new Set(), fs: memFs})).toThrow(/ENOSPC/);
+        expect(memFs.files.size).toBe(0);
+    });
+
+    test('an empty lock is re-read after a real bounded wait before it is taken over', () => {
+        const file = path.join(tmpDir(), 'risk-state.json');
+        fs.writeFileSync(file + '.lock', '');
+        const started = Date.now();
+        const store = rl.fileStore(file, {lock: true, pid: 222, isAlive: () => false, heldLocks: new Set()});
+        expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+        expect(fs.readFileSync(file + '.lock', 'utf8')).toMatch(lockToken(222));
+        store.release();
     });
 });

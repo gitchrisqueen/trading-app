@@ -182,6 +182,56 @@ function determineTrendSpec(bars, params = DEFAULT_PARAMS) {
 }
 
 /**
+ * The oldest bar the spec trend can read on its next call, as an index into `bars` (issue #134), so a caller that
+ * evicts old bars keeps every bar from it on and gets exactly the trend it would get with every bar.
+ *
+ * `getPivots` reads, from the newest bar back, the bars of the two newest pivots of each side and the `len` bars left
+ * of the older one; the ATR reads the newest `atrPeriod` + 1 bars. On the next call the bars before the newest are
+ * final (as the freshness counter assumes, T20), so every pivot found now stays a pivot, except the newest pivot of
+ * a side, whose right-hand bars may include the newest bar. New bars only add newer pivots. So the next call's two
+ * newest pivots of a side are at or after the third newest found now, and reading from that pivot's left bars on is
+ * enough. With fewer than three pivots of a side, every bar may be read: the answer is 0.
+ * @param {Array<Object>} bars - ITF bars, oldest first (the bars `determineTrendSpec` was given)
+ * @param {Object} [params] - `pivotLen`, `atrPeriod`
+ * @returns {number} an index from 0 to `bars.length`
+ */
+function specRetainFromIndex(bars, params = DEFAULT_PARAMS) {
+    if (!Array.isArray(bars) || bars.length === 0) {
+        return 0;
+    }
+    let len = params.pivotLen >= 1 ? Math.floor(params.pivotLen) : DEFAULT_PARAMS.pivotLen;
+    let oldest = bars.length;
+    for (const side of ['high', 'low']) {
+        let index = -1;
+        let found = 0;
+        for (let i = bars.length - 1 - len; i >= len && found < 3; i--) {
+            if (isPivotAt(bars, i, len, side)) {
+                found++;
+                index = i;
+            }
+        }
+        if (found < 3) {
+            return 0;
+        }
+        oldest = Math.min(oldest, index - len);
+    }
+    let atrPeriod = params.atrPeriod >= 1 ? Math.floor(params.atrPeriod) : DEFAULT_PARAMS.atrPeriod;
+    return Math.max(0, Math.min(oldest, bars.length - (atrPeriod + 1)));
+}
+
+/** True when bars[i] is a pivot of the side, as `getPivots` decides it. @private */
+function isPivotAt(bars, i, len, side) {
+    let value = bars[i][side];
+    for (let k = 1; k <= len; k++) {
+        if (side === 'high' ? !(bars[i - k].high < value && bars[i + k].high <= value) :
+            !(bars[i - k].low > value && bars[i + k].low >= value)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
  * Name the trend by the `contextRules` parameter. 'spec' never returns a null trend; 'legacy' returns null when
  * there are too few pivots (the caller keeps its previous trend), as before T22.
  * @param {Array<Object>} bars - ITF bars, oldest first
@@ -196,4 +246,5 @@ function determine(bars, params = DEFAULT_PARAMS, legacyPivotSize) {
     return determineTrendSpec(bars, params);
 }
 
-module.exports = {TREND, getPivotSize, getPivots, determine, determineTrendSpec, determineTrendLegacy};
+module.exports = {TREND, getPivotSize, getPivots, determine, determineTrendSpec, determineTrendLegacy,
+    specRetainFromIndex};

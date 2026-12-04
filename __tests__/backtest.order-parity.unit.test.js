@@ -30,7 +30,12 @@ const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 // Each scenario: engine parameters and, for the last one, an existing position seeded into both exchanges
 const SCENARIOS = Object.freeze([
     {name: 'spec rules, limit entries', replay: {}, params: {}},
-    {name: 'plan 2 exits with the technical trail', replay: {}, params: {exitPlan: 'plan2', trailMode: 'technical'}},
+    // Since #193 the default seed's only plan 2 trade is dropped before it is placed: its zone was visited while it
+    // waited in the queue, and its score with the lower freshness is under the minimum. The first candidate seed
+    // whose run places a protective stop (so an entry filled) is used.
+    {name: 'plan 2 exits with the technical trail', replay: {}, params: {exitPlan: 'plan2', trailMode: 'technical'},
+        seeds: [4, ...Array.from({length: 40}, (_, i) => i + 1)],
+        wants: (actions) => actions.some((a) => a.action === 'place' && a.type === 'stop_market')},
     {name: 'zone-target exit plan with the technical trail', replay: {},
         params: {exitPlan: 'zone_target', trailMode: 'technical'}},
     {name: 'legacy exit rules (backtest-only rule set)', replay: {},

@@ -37,6 +37,14 @@ Reading a floor as a threshold with a reason: if you think one is wrong, the cha
 - The random-entry baseline needs at least 1,000 seeds and master seed 1 (the defaults of `npm run backtest:baselines`). A baseline with fewer seeds has a noisy 95th percentile, and a chosen master seed would let a caller shop for an easy one.
 - The score is compared with the 95th percentile itself, not the top of its Monte Carlo interval. The interval is in `score.json` (`threshold_ci95`) for a reader to judge a close call.
 
+### The doubled-cost run and the random entry of a walk-forward
+
+A walk-forward is scored by its own commands, not by `npm run eval:score`: its doubled-cost run doubles fees and
+slippage and leaves funding alone, re-runs only each fold's selected parameter set, and its random entry is stitched by
+seed across the test runs for both entry models (primary and entry-cost bound). See
+[eval-leaderboard.md](eval-leaderboard.md), "The stitched score", and `docs/backtest-walkforward.md`, "The doubled-cost
+run". The floors are the ones above; only their inputs are made differently.
+
 ### The doubled-cost run
 
 `--costs2x` names a second run folder: the same configuration with fees, slippage and funding doubled. The score checks that it really is that: every config field except `broker` is identical (same window, data, timeframes, engine settings), and `makerFee`, `takerFee`, `slippageTicks` and `fundingRate8h` are exactly twice the first run's resolved values, with the fill rules unchanged. A cheaper second run is refused. Its trades are held to the same out-of-sample periods and scored the same way.
@@ -106,13 +114,13 @@ The command prints the summary and each floor, and writes `score.json` into the 
 
 ## What the score does not protect against yet
 
-- **Selection among many variants.** The best of many tries looks good by luck, and the score is not adjusted for it. The ledger counts the tries and `score.json` reports the count. The correction (deflated Sharpe ratio, probability of backtest overfitting, the SPA test) is computed separately per family by `npm run eval:stats` ([eval-stats.md](eval-stats.md)); combining it with the score is the leaderboard's promotion rule (E05). Until then, a high score from a family with hundreds of trials is weaker evidence than the same score from a family with ten.
+- **Selection among many variants.** The best of many tries looks good by luck, and the score is not adjusted for it. The ledger counts the tries and `score.json` reports the count. The correction (deflated Sharpe ratio, probability of backtest overfitting, the SPA test) is computed separately per family by `npm run eval:stats` ([eval-stats.md](eval-stats.md)); combining it with the score is the leaderboard's promotion rule ([eval-leaderboard.md](eval-leaderboard.md)). A high score from a family with hundreds of trials is weaker evidence than the same score from a family with ten.
 - **The out-of-sample claim.** The score takes the caller's word on which data was not used for tuning. It checks the periods against the run window and the holdout, and the baseline check forces the periods to be the whole run, but nothing records which data a parameter was tuned on. The walk-forward task (later) runs the folds itself.
 - **Choosing the window.** The ledger records each run's window, so trying many windows shows up as many trials. It is not yet penalised.
 - **Regime change.** A lower bound over the past says nothing about a market that changes. The year floor limits the damage from one regime, no more.
 - **The simulated broker's known biases.** Stops trigger on trade price, not mark price; there is no queue model, partial fill, margin or liquidation; funding is zero unless the config sets it, which flatters longs when funding is positive; fees are assumptions until the instrument record is checked. The doubled-cost floor is the guard, and it is a blunt one.
 - **Dependence beyond a week.** Weekly blocks assume trades more than a week apart are independent. A strategy with serial dependence over months gets an interval that is too narrow.
 - **Tail concentration.** A few huge winners can carry a result. `metrics.json` reports the share of total R from the best 5% of trades; there is no floor on it.
-- **A hand-edited `baselines.json`.** The scorer binds it to the run by run id, config hash and ledger hash, and records its sha256, but does not recompute the random-entry 95th percentile or the seed count. Regenerating it in CI is the control (the leaderboard task). The same holds for the run folder itself: the hashes prove the files agree with each other, not that the engine produced them.
-- **Only `scoreRunFolder` is the verified path.** The pure `scoreRun` trusts the checks it is given; a leaderboard counts `score.json` from the command only.
-- **A hand-edited `score.json`.** It is an output, not a proof. The leaderboard task regenerates it in CI from the run folders.
+- **A hand-edited `baselines.json`.** The scorer binds it to the run by run id, config hash and ledger hash, and records its sha256, but does not recompute the random-entry 95th percentile or the seed count. The leaderboard does not recompute them either: it trusts a score card's copy of these figures ([eval-leaderboard.md](eval-leaderboard.md), "Inputs"). The same holds for the run folder itself: the hashes prove the files agree with each other, not that the engine produced them.
+- **Only `scoreRunFolder` is the verified path.** The pure `scoreRun` trusts the checks it is given; the leaderboard never reads `score.json`: it recomputes the score with `scoreRun` from a score card's trades, which it checks against the ledger's R hash.
+- **A hand-edited `score.json`.** It is an output, not a proof. The score card writer copies only its periods, run ids and check results from it; the leaderboard re-derives the periods' bounds and trusts the check results ([eval-leaderboard.md](eval-leaderboard.md)).

@@ -215,21 +215,49 @@ function baselineFloor(own, baselines, cfg) {
             `${own.n} trades with expectancy ${fix(own.expectancy_r)} R. Run the backtest over the out-of-sample ` +
             'window itself and make the baselines from that run'}));
     }
+    const seedProblem = seedDetail(random, cfg, '');
+    if (seedProblem) {
+        return floor('random_entry_baseline', false, Object.assign(base, {detail: seedProblem}));
+    }
+    // A walk-forward's baselines also carry the entry-cost bound (pre-registration A7: both entry models must be
+    // beaten). A single run's baselines do not carry it: its card never reaches promotion and checks the primary
+    // model only.
+    const bound = baselines.entry_cost_bound;
+    if (bound === undefined) {
+        return floor('random_entry_baseline', own.expectancy_r > p95, base);
+    }
+    const boundDist = bound && bound.expectancy_r && bound.expectancy_r.distribution;
+    const boundP95 = boundDist ? boundDist.p95 : null;
+    if (!finite(boundP95)) {
+        return floor('random_entry_baseline', false, Object.assign(base,
+            {detail: 'the baselines hold no entry-cost-bound 95th percentile'}));
+    }
+    base.threshold_entry_cost_bound = boundP95;
+    base.threshold_entry_cost_bound_ci95 = boundDist.p95_ci95 || null;
+    const boundProblem = seedDetail(bound, cfg, 'entry-cost bound: ');
+    if (boundProblem) {
+        return floor('random_entry_baseline', false, Object.assign(base, {detail: boundProblem}));
+    }
+    base.detail = `beats the primary market-entry model (${fix(p95)} R): ${own.expectancy_r > p95}; beats the ` +
+        `entry-cost bound (${fix(boundP95)} R): ${own.expectancy_r > boundP95}`;
+    return floor('random_entry_baseline', own.expectancy_r > p95 && own.expectancy_r > boundP95, base);
+}
+
+/** Why a random-entry model's seeds are not accepted (too few, or a chosen master seed), or null. */
+function seedDetail(random, cfg, label) {
     if (!(random.seeds_count >= cfg.baselineMinSeeds)) {
-        return floor('random_entry_baseline', false, Object.assign(base, {detail: `the baselines use ` +
-            `${random.seeds_count} random seeds; at least ${cfg.baselineMinSeeds} are needed for a steady 95th ` +
-            'percentile'}));
+        return `${label}the baselines use ${random.seeds_count} random seeds; at least ${cfg.baselineMinSeeds} are ` +
+            'needed for a steady 95th percentile';
     }
     if (cfg.baselineMasterSeed !== null && random.master_seed !== cfg.baselineMasterSeed) {
-        return floor('random_entry_baseline', false, Object.assign(base, {detail: `the baselines use master seed ` +
-            `${random.master_seed}; the score accepts seed ${cfg.baselineMasterSeed} only, so the seed cannot be ` +
-            'picked to flatter the strategy'}));
+        return `${label}the baselines use master seed ${random.master_seed}; the score accepts seed ` +
+            `${cfg.baselineMasterSeed} only, so the seed cannot be picked to flatter the strategy`;
     }
-    return floor('random_entry_baseline', own.expectancy_r > p95, base);
+    return null;
 }
 
 /** The six floors, each with its measured value and threshold. */
-function buildFloors(own, costed, baselines, cfg) {
+function buildFloors(own, costed, baselines, cfg, halts) {
     const mde = own.min_detectable_edge_r;
     const mdeText = finite(mde) ? ` (${fix(mde)} R is the smallest edge ${own.n} trades can reliably detect)` : '';
     const floors = [];
@@ -240,10 +268,18 @@ function buildFloors(own, costed, baselines, cfg) {
     floors.push(floor('min_weekly_blocks', blocks >= cfg.minWeeklyBlocks, {value: blocks,
         threshold: cfg.minWeeklyBlocks, comparison: '>=', detail: `${blocks} weekly blocks hold the trades`,
         guards_against: 'many trades bunched into a few weeks, which makes the bootstrap interval far too narrow'}));
-    const ddPass = finite(own.max_drawdown_pct) && own.max_drawdown_pct <= cfg.maxDrawdownPct && own.ruined === false;
+    // A halt in a test window means the trades after it are missing (pre-registration section 1): the floor fails
+    const halted = halts.length > 0;
+    const ddPass = finite(own.max_drawdown_pct) && own.max_drawdown_pct <= cfg.maxDrawdownPct && own.ruined === false &&
+        !halted;
+    let ddDetail = `max drawdown at ${cfg.riskFraction * 100}% risk per trade`;
+    if (halted) {
+        ddDetail = `halted by ${halts.map(h => `${h.limit} (fold ${h.fold})`).join(', ')}`;
+    } else if (own.ruined) {
+        ddDetail = 'the account is ruined';
+    }
     floors.push(floor('max_drawdown', ddPass, {value: own.max_drawdown_pct, threshold: cfg.maxDrawdownPct,
-        comparison: '<= (percent)', risk_fraction: cfg.riskFraction, detail: own.ruined ? 'the account is ruined' :
-            `max drawdown at ${cfg.riskFraction * 100}% risk per trade`,
+        comparison: '<= (percent)', risk_fraction: cfg.riskFraction, detail: ddDetail,
         guards_against: 'a profit that needs a drawdown no one would sit through'}));
     const share = own.best_year_share;
     let yearDetail = `year ${own.best_year} carries the largest share`;
@@ -281,6 +317,8 @@ const check = (name, ok, detail) => ({name: name, ok: ok === true, detail: detai
  * @param {Object} [input.metrics]    the run's metrics.json: if given, it must match the trade log
  * @param {Object} input.baselines    the run's baselines.json (docs/backtest-baselines.md)
  * @param {{trades: Array}} [input.costs2x]  the trade log of the same configuration at doubled costs
+ * @param {Array<{fold, limit}>} [input.halts]  risk-limit halts in test windows (a walk-forward): any fails
+ *        the max_drawdown floor
  * @param {{checks: Array}} [input.verification]  checks made on the run's inputs: [{name, ok, detail}]
  * @param {Object} [input.config]     overrides of DEFAULT_CONFIG (a run scored with any is not eligible)
  * @returns {Object} the verdict (score.json content)
@@ -330,7 +368,8 @@ function scoreRun(input) {
             {used: input.costs2x.trades.slice(), counts: null};
         costed = measure(costedSplit.used, cfg);
     }
-    const floors = buildFloors(own, costed, input.baselines || null, cfg);
+    const halts = Array.isArray(input.halts) ? input.halts : [];
+    const floors = buildFloors(own, costed, input.baselines || null, cfg, halts);
 
     const failedFloors = floors.filter(f => !f.pass);
     const failedChecks = checks.filter(c => !c.ok);
@@ -597,6 +636,15 @@ function loadTrades(raw, options) {
         'open at the end of the run could not be marked, so the trade list may be incomplete')};
 }
 
+/**
+ * The trade log of a run folder, built exactly as the score builds it, without writing anything. Read-only helper
+ * for the score card writer (docs/eval-leaderboard.md). Returns {trades, check} (check is `bars_loaded`).
+ * @throws {ScoreError} when the run folder cannot be read
+ */
+function runTrades(runDir, options = {}) {
+    return loadTrades(readRaw(runDir), options);
+}
+
 /** Every check on one run folder, and its trade log. `prefix` names the checks of the second run. */
 function inspectRun(runDir, periods, options, prefix) {
     const raw = readRaw(runDir);
@@ -623,8 +671,13 @@ function inspectRun(runDir, periods, options, prefix) {
 
 const closeTo = (a, b) => finite(a) && finite(b) && Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a), Math.abs(b));
 
-/** The second run must be the first with the fees, slippage and funding multiplied, and nothing else changed. */
-function costsDoubledCheck(base, second, multiplier) {
+/**
+ * The second run must be the first with the fees, slippage and funding multiplied, and nothing else changed.
+ * `fundingMultiplier` is the factor for the constant funding rate (default: the same as the costs). A walk-forward's
+ * doubled-cost run passes 1: its funding comes from a history series that is not scaled (pre-registration, "The
+ * doubled-cost run").
+ */
+function costsDoubledCheck(base, second, multiplier, fundingMultiplier = multiplier) {
     const strip = (c) => {
         const rest = Object.assign({}, c);
         delete rest.broker;
@@ -644,8 +697,9 @@ function costsDoubledCheck(base, second, multiplier) {
     }
     const problems = [];
     for (const key of ['makerFee', 'takerFee', 'slippageTicks', 'fundingRate8h']) {
-        if (!closeTo(b[key], a[key] * multiplier)) {
-            problems.push(`${key} is ${b[key]}, expected ${a[key] * multiplier} (${multiplier} x ${a[key]})`);
+        const times = key === 'fundingRate8h' ? fundingMultiplier : multiplier;
+        if (!closeTo(b[key], a[key] * times)) {
+            problems.push(`${key} is ${b[key]}, expected ${a[key] * times} (${times} x ${a[key]})`);
         }
     }
     for (const key of ['fillRule', 'penetrateTicks', 'restingGapFill', 'sameBarMode']) {
@@ -769,4 +823,4 @@ function failureResult(message) {
 }
 
 module.exports = {scoreRun, scoreRunFolder, writeScore, failureResult, splitOutOfSample, measure, resolveConfig,
-    parsePeriod, costsDoubledCheck, ScoreError, DEFAULT_CONFIG, SCORE_VERSION};
+    parsePeriod, costsDoubledCheck, runTrades, inspectRun, ScoreError, DEFAULT_CONFIG, SCORE_VERSION};

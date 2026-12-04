@@ -134,15 +134,27 @@ function maxDrawdown(equities) {
 }
 
 /**
- * Return metrics of an equity series (any unit, the series only has to be positive at its start).
+ * The daily returns of an equity series: for each point after the first, {time: that point's time, r: equity over
+ * the previous point's equity minus 1}, floored at -1, and -1 when the previous equity is not above 0. Every risk-based
+ * figure and the trial ledger's weekly return series (docs/eval-trials.md) are built from these.
  * @param {Array<{time: number, equity: number}>} points  oldest first
+ * @returns {Array<{time: number, r: number}>}
  */
-function seriesMetrics(points) {
+function dailyReturns(points) {
     const returns = [];
     for (let k = 1; k < points.length; k++) {
         const prev = points[k - 1].equity;
         returns.push({time: points[k].time, r: prev > 0 ? Math.max(points[k].equity / prev - 1, -1) : -1});
     }
+    return returns;
+}
+
+/**
+ * Return metrics of an equity series (any unit, the series only has to be positive at its start).
+ * @param {Array<{time: number, equity: number}>} points  oldest first
+ */
+function seriesMetrics(points) {
+    const returns = dailyReturns(points);
     const n = returns.length;
     const rs = returns.map(x => x.r);
     const start = points[0].equity;
@@ -286,5 +298,5 @@ function usdView(input) {
     return out;
 }
 
-module.exports = {computeRiskMetrics, seriesMetrics, equityPoints, dailyPoints, maxDrawdown, lastClosedBar, usdView,
-    YEAR_DAYS, DAY_MS};
+module.exports = {computeRiskMetrics, seriesMetrics, equityPoints, dailyPoints, dailyReturns, maxDrawdown,
+    lastClosedBar, usdView, YEAR_DAYS, DAY_MS};

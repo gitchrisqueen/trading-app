@@ -44,7 +44,7 @@ The registry checks fail the suite when: a registry rule has no fixture; a fixtu
 ## Adding a rule and a fixture
 
 1. Add the rule to `eval/rules.json`: a stable id such as `lines.demand.distal` (lower-case letters, digits, `_` and `.`, at least two dot-separated parts), the spec `section` (required, non-empty), a one-line `statement`, the `source`, `"implemented": false` and the `task` that will make the engine meet it, written like `T19` (`/^[TV][0-9]+[a-z]?$/`), or `"implemented": true` with no `task` if the engine already does.
-2. Add a fixture to the matching file in `__tests__/fixtures/golden/` (or a new file listed in `golden/index.js`). Keep the candles few. Write the expected result in spec terms and put a comment on every number that shows how the spec gives it. Use a `kind` that already exists in `drivers.js` (`candle`, `zones`, `lines`, `legOut`, `freshness`, `enhancer`, `tradeEnhancer`, `scoreTotal`, `curve`, `trend`, `queue`, `trade`, `bracket`, `manage`, `missed`, `place`, `size`, `confirmation`, `trail`), or add one.
+2. Add a fixture to the matching file in `__tests__/fixtures/golden/` (or a new file listed in `golden/index.js`). Keep the candles few. Write the expected result in spec terms and put a comment on every number that shows how the spec gives it. Use a `kind` that already exists in `drivers.js` (`candle`, `zones`, `lines`, `legOut`, `freshness`, `enhancer`, `tradeEnhancer`, `scoreTotal`, `curve`, `trend`, `queue`, `trade`, `bracket`, `manage`, `missed`, `place`, `zonePair`, `size`, `confirmation`, `trail`), or add one.
 3. If the spec is silent, do not invent an answer. Leave the rule out and raise it as an open spec question in the PR.
 4. Run `npm run eval:code`. A new `implemented: false` rule must show as expected failing. A new `implemented: true` rule must show as passing.
 
@@ -75,13 +75,13 @@ Every non-zero line of the summary other than "expected failing" and "passing" n
 
 ## Current counts
 
-Measured on 2026-12-03 from `npm run eval:code` on the #179 branch, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Issue #179 added 3 rules and 6 fixtures for a queued limit entry once price reaches the zone (the `place` kind runs one placement pass); before it the counts were 158 rules, 160 fixtures, 158 passing. Earlier: measured on the T21 branch (issue #66) merged with T23, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Before T21 the counts were 156 rules, 158 fixtures, 142 passing and 14 expected failing, all 14 owned by T21; T21 implemented all 14 and added 2 rules with one fixture each (`enhancer.profit.no_fresh_opposing` and its supply twin). Before T23 the counts were 125 passing and 31 expected failing; before T20, 156 rules, 158 fixtures, 119 passing and 37 expected failing.
+Measured on 2026-12-03 from `npm run eval:code` on the #193 branch, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Issue #193 added 3 rules and 5 fixtures for one zone pair over several bars (the `zonePair` kind runs decisions, added bars, placement passes and a finished trade in order); before it the counts were 161 rules, 166 fixtures, 161 passing. Issue #179 added 3 rules and 6 fixtures for a queued limit entry once price reaches the zone (the `place` kind runs one placement pass); before it the counts were 158 rules, 160 fixtures, 158 passing. Earlier: measured on the T21 branch (issue #66) merged with T23, not reproduced by CI (CI runs the same suite inside `npm test` and does not print this table). Before T21 the counts were 156 rules, 158 fixtures, 142 passing and 14 expected failing, all 14 owned by T21; T21 implemented all 14 and added 2 rules with one fixture each (`enhancer.profit.no_fresh_opposing` and its supply twin). Before T23 the counts were 125 passing and 31 expected failing; before T20, 156 rules, 158 fixtures, 119 passing and 37 expected failing.
 
 | | Count |
 |---|---|
-| Rules in the registry | 161 |
-| Fixtures | 166 |
-| Passing (implemented) | 161 |
+| Rules in the registry | 164 |
+| Fixtures | 171 |
+| Passing (implemented) | 164 |
 | Expected failing | 0 |
 | Unexpected pass or fail | 0 |
 | Decision-matrix cells covered | 18 of 18, all pass (T22 fixed the two that read the ITF zone: High / Supply / Uptrend and Low / Demand / Downtrend) |
@@ -196,6 +196,64 @@ timeout, which is the failure to expect on a very slow runner.
   that is covered here, but the pooling and the window selection are not: issue #182.
 - Strategy logic that is correct today and not exercised: the `zones` scenario runs the default parameters, and a leak
   that only a legacy rule set or a non-default exit plan would show needs its own scenario.
+
+## Determinism test (E06c)
+
+```bash
+npm run eval:determinism
+npm run eval:determinism -- -t 'walk-forward'   # walk-forward, doubled costs and stitched score
+npm run eval:determinism -- -t 'comparison catches'   # clock and randomness negative controls
+```
+
+The suite took 5.977 s in CI (run 47230032702, 2026-12-03, with coverage) and 3.3 s in a local run without
+coverage (Jest time, 2026-12-03, not reproduced by CI). It needs Node 22 and `npm ci`, like the rest of the suite. It runs
+`__tests__/eval.determinism.unit.test.js`, an ordinary Jest suite included in `npm test` and CI. Run it separately
+from the golden-fixture command, `npm run eval:code`.
+
+**What it does.** It replays fixed synthetic data with the real run command for `zones`, `tsmom`, and `carry`.
+Each case must place orders, fill them and record decisions. A roster check requires a case for every name in
+`STRATEGIES`. It compares the full manifest, including the config, ledger, request and decision hashes, and the
+replay files, trade log, report, metrics and trial records. The two-fold zones walk-forward compares both
+training and test runs, `folds.json`, the stitched trades, equity and metrics, `costs2x.json` and its replays,
+and the stitched scorer's `score.json` and `stitched-baselines.json`. Both cost levels must produce a finite
+score. The small sample fails the trade-count floor.
+
+The baseline test exercises `runRandomEntry` through the baseline writer for broker fills and the maker-entry
+cost bound. It compares whole files at master seed 17, then uses seed 23 and requires both expectancy
+distributions to change. It checks that the remaining baseline fields, the rest of the report and all replay
+files stay equal. Each same-seed pair changes the host `Date` and the ambient `Math.random()` stream while
+keeping the simulated clock and configured inputs fixed. Two test-only strategy stubs record either
+`Date.now()` or `Math.random()` during a replay. The same file comparison must catch each in `decisions.json`.
+
+**What is held fixed.** Each pair shares the input files and explicit run, walk-forward, costs and score IDs.
+The trial writer, synthetic Git provenance and injected trial time are fixed so trial IDs and references can
+be compared as written. Each pass has its own temporary output root and trial ledger. The test captures the
+actual fold and risk-limit lines for the scorer's log input, omitting command banners with output paths.
+The workspace is removed after each test.
+
+**What is normalised.** The comparison replaces only the run manifest's `created_at`, `timing.load_seconds`,
+`timing.replay_seconds` and `timing.bars_per_second`, and the trial ledger's `wall_seconds` and `prev` links.
+The ledger chain is validated first because its links hash records that include wall time. The test retains
+the byte order of the rest of every file, including keys, rows, whitespace, market timestamps, numeric
+precision and hashes. Outputs are compared by relative filename so separate output roots can be used.
+
+**Reading a failure.** A byte mismatch names the file and first differing offset and shows nearby text from
+each run. Start with `decisions.json`, `requests.json` or `ledger.json` to trace differences in signals, orders
+or fills. For differences in folds, metrics or scores, follow the fold, trial and hash references back to
+the producing run. A roster or activity failure means a case is missing or no longer exercises its intended
+path. If a negative control fails, check that its injected decision reaches the file comparator.
+
+**Limits.** The pairs run in one Jest process on one host. The suite does not establish reproducibility
+across Node versions, operating systems, machines or input datasets. It exercises the scorer on a small
+research fixture and does not run leaderboard generation, the locked holdout or the live exchange.
+
+The ambient perturbation is narrow: the faked clock differs between passes only by the day of the month, and it
+is frozen inside a run, so elapsed-time deltas, month or year logic, `crypto.randomUUID`, `randomBytes` and a
+`Math.random` reference captured at import time are not perturbed. Object key order, directory listing order and
+input file order are the same in both passes, and only two passes are compared, so a rare ordering effect can
+pass. The negative controls cover the `tsmom` replay and its `decisions.json` byte comparison only. The go/no-go
+path, which defaults to the current time, is not run. A hard kill of Jest (out of memory, SIGKILL) leaves its
+temporary folders in the system temp directory; they are safe to delete.
 
 ## Not covered
 
