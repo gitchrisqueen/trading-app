@@ -326,10 +326,10 @@ halt in a test window fails the candidate.
 | 4 ETH hourly | 39 (7) | 4 | 2019-06-16 to 2019-07-03 | 2019-07-03, 15.17%, equity 0.882 ETH of a 1.040 peak | 4 loss-streak, 2 daily-loss | -0.367 | 0.227 | -0.586 | -1.254 to -0.151 | 0.807 |
 | Pooled | 157 | 19 | 2019-05-02 to 2019-09-15 | every leg halted | | | | -0.544 | -0.829 to -0.259 | 0.409 |
 
-Mean R is net of fees and funding: net = gross - fees + funding, and mean funding was under 0.008 R a trade on
-every leg (single trades reached 0.084 R either way). Results by year are 2019 only on every leg. No entry filled as taker (0 of 157 entry fills; PR #184). Leg 1 is the
-shared baseline's configuration and its broker ledger is byte-identical to `tr_a19c7420c61d42a2` (`8919bd1c…`); leg
-2's is byte-identical to the issue #204 off run's ETH leg (`02bd46af…`).
+Mean R is net of fees and funding: net = gross - fees + funding, and mean funding was under 0.008 R a trade on every leg
+(single trades reached 0.084 R either way). Results by year are 2019 only on every leg. No entry filled as taker (0 of
+157 entry fills; PR #184). Leg 1 is the shared baseline's configuration and its broker ledger is byte-identical to
+`tr_a19c7420c61d42a2` (`8919bd1c…`); leg 2's is byte-identical to the issue #204 off run's ETH leg (`02bd46af…`).
 
 **Refused brackets.** The log has `ERROR buy bracket refused: target X is not above entry Y` (or the sell form) lines:
 1,549, 1,785, 3,432 and 3,618 on legs 1 to 4, from 432, 532, 1,060 and 1,165 distinct target and entry pairs (the engine
