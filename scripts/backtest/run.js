@@ -751,6 +751,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     // The bytes of JSON.stringify(ledger) + '\n', written in pieces: a multi-year ledger is too long for one string
     writeJsonArray(path.join(dir, 'ledger.json'), result.ledger);
     fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
+    fs.writeFileSync(path.join(dir, 'rejections.json'), JSON.stringify(result.rejections) + '\n');
     fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
 
     const replaySeconds = Number(finished - loaded) / 1e9;
@@ -764,6 +765,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         git: git,
         ledger_sha256: result.ledgerHash,
         requests_sha256: hashJson(result.requests),
+        rejections_sha256: hashJson(result.rejections),
         decisions_sha256: hashJson(result.decisions),
         summary: {
             bars_replayed: result.barsReplayed,

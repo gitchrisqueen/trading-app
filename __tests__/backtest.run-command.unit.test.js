@@ -183,6 +183,10 @@ describe('a run', () => {
         expect(onDisk.ledger_sha256).toBe(manifest.ledger_sha256);
         const requests = JSON.parse(fs.readFileSync(path.join(runDir, 'requests.json'), 'utf8'));
         expect(requests[0].method).toBe('placeOrder');
+        // Issue #299: the refused orders sit in their own file, with their own hash; requests.json is unchanged
+        const rejections = JSON.parse(fs.readFileSync(path.join(runDir, 'rejections.json'), 'utf8'));
+        expect(rejections).toEqual([]);
+        expect(manifest.rejections_sha256).toBe(sha256(JSON.stringify(rejections)));
     });
 
     test('the same config and data give the same ledger hash', async () => {
