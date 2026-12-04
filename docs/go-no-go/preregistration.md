@@ -517,7 +517,7 @@ touches only the freeze block, those configs and that `.gitignore` line. Every `
 - Freeze date (UTC): (unfilled)
 - Final candidate list (G1, the included G2 candidates with their merge PRs, the not-tested ones): (unfilled)
 - Conditional candidate configs added (file names under `backtests/go-no-go/`): (unfilled)
-- Prerequisites P1 to P6 and their merge commits: (unfilled)
+- Prerequisites P1 to P7 and their merge commits: (unfilled)
 - Data manifest sha256 and funding file sha256 (BTC-PERPETUAL; ETH-PERPETUAL if the portfolio runner is included):
   (unfilled)
 - Machine (CPU model, vCPUs, memory, Node version): (unfilled)
