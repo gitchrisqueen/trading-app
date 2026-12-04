@@ -584,3 +584,20 @@ b48190c, on `master` 426a942, before PR #207 changed which entries the engine ta
 run id `v08b-1y-baseline`) and `tr_1049ccf71dbdf1bc` (partial target, `v08b-1y-partial`). Both finished; they stay in
 the ledger. Both halted on 2025-03-21 after the same trade; the variant's mean net R was -0.31 against the baseline's
 -0.06, the same direction as above. They are named here so the ledger's four V08b trials are all accounted for.
+
+### Full research range (V08d, issue #209)
+
+Fixed on 2026-12-04, before the partial-target run started. No code and no parameter changes: the two V08b
+configurations above, with only the range changed to 2019-05-01 to 2025-12-01, the holdout boundary. `purpose` names
+the range; it is not in the config hash.
+
+- **Partial target on**, family `v08-exit-engineering`, run id `v08d-partial`: one new run on this branch, master
+  e36300c plus this documentation commit.
+- **Partial target off is not run again.** Its full-range config has the same config hash (`9077656d…`) and
+  parameter hash (`383fcc92…`) on e36300c as the reversal run of issue #187 (`tr_a19c7420c61d42a2`, on master
+  6da8ac0 plus a documentation commit), which is cited instead. The code between the two commits adds variants that
+  are off unless set (V02, V04, V13, V08b, each pinned by tests), issue #168's clock-jump check (fed the simulated
+  clock in a backtest), and V10a's zone features, which add fields to the decision records and the trade log but no
+  rule reads them. The two commits differ, so the pairing rests on that reading of the diff, and the results say so.
+- **Engine.** Both sides run with PRs #177, #184 and #207, like the one-year rerun above (made at 24e1f15).
+- **Reported:** the list in "What is reported" above, plus results by year.
