@@ -37,6 +37,17 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Trial ledger stays append-only
+        # Fails when a committed ledger line is removed or changed. It compares eval/trials/ with the copy in
+        # the PR's base commit (the one the merge ref was built from, so a re-run after other PRs merge compares
+        # like with like). That one commit is enough: a depth-1 fetch, no full history. The fetch is
+        # unauthenticated (persist-credentials is false), which works while the repo is public.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+          npm run eval:trials -- --against "${BASE_SHA}"
       - run: npm run build
       # Jest's Babel transform cache (coverage instrumentation included). Jest keys each entry by file
       # content and config, so a stale entry is never used; the key only decides which cache to restore.
@@ -62,3 +73,14 @@ jobs:
           flags: unittests
           name: codecov-umbrella
           fail_ci_if_error: false
+      # The board is generated and git-ignored, so it is built here from the committed ledger and cards.
+      # It runs after Jest, so a red test run publishes nothing.
+      - name: Generate the leaderboard
+        run: npm run eval:leaderboard
+      - name: Upload the leaderboard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: leaderboard
+          path: eval/leaderboard/
+          if-no-files-found: error
+          retention-days: 7
