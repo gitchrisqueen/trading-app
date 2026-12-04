@@ -11,9 +11,9 @@ Split under the four-hour PR rule: V10a (#238) was the plumbing plus the fair va
 ## Where they are logged
 
 - The engine computes them (all but `nested`, below) when a zone is detected and stores them on the zone as
-  `zone.features`   (`zonefeatures.featureZones`, next to the odds-enhancer measures), only when a decision callback
-  is attached (a   backtest), so a live run does no extra work. The decision record of a reversal trade carries them
-  as `zoneFeatures`   (`decisions.json`), `null` when the zone has none (a legacy-detection zone).
+  `zone.features` (`zonefeatures.featureZones`, next to the odds-enhancer measures), only when a decision callback
+  is attached (a backtest), so a live run does no extra work. The decision record of a reversal trade carries them
+  as `zoneFeatures` (`decisions.json`), `null` when the zone has none (a legacy-detection zone).
 - The trade log (`tradelog.csv`, [backtest-metrics.md](backtest-metrics.md)) has the columns below, appended after the
   old ones. An old run folder or a decision without `zoneFeatures` gives empty cells.
 - A break-and-retest trade (V03) has no `zoneFeatures` in this version: it trades a zone that has already broken.
@@ -57,16 +57,18 @@ for a supply zone. A doji is not one. An opposite-coloured candle earlier in the
 for. Reads: the last base bar only. No candle lies between the last base candle and the leg-out, because the base is
 the run of boring candles that ends where the leg-out begins.
 
-**Liquidity sweep.** The standard stop-run test. Let N = 10 (`LOOKBACK`). For each bar from the leg-in's first bar to
-the first leg-out candle, take the lowest low (demand) or highest high (supply) of the N bars before it. The bar
-sweeps when it pierces that level (low below it, or high above it) and closes back on the zone's side of it (close
-above it for demand, below for supply); touching the level is not piercing and closing on it is not closing back.
-`sweep` is true when any bar of the formation sweeps. It is empty when no bar of the formation has N bars before it.
-The leg-in bars themselves rarely qualify, because an exciting leg-in candle closes beyond the level; the wick of a
-base candle or of the first leg-out candle is what usually does. N is a research default, chosen as a short swing
-window shorter than the engine's default bar retention below the zone scan (15 bars; `atrPeriod` + 1), so a run that
-evicts old bars logs what a run that keeps them logs. With `atrPeriod` under 9 the engine keeps fewer bars than N:
-`engine.zonefeatures` runs a replay with `atrPeriod: 3` to check it, but it is not proven for every period.
+**Liquidity sweep.** A simple stop-run proxy (not a swing-pivot definition), with N untuned; a pivot-based variant is
+a later option. Let N = 10 (`LOOKBACK`). For each bar from the leg-in's first bar to the first leg-out candle, take
+the lowest low (demand) or highest high (supply) of the N bars before it. The bar sweeps when it pierces that level
+(low below it, or high above it) and closes back on the zone's side of it (close above it for demand, below for
+supply); touching the level is not piercing and closing on it is not closing back. `sweep` is true when any bar of the
+formation sweeps. The N bars before a formation bar include the earlier leg-in and base bars, so a base wick under the
+leg-in's low counts. It is empty when no bar of the formation has N bars before it. The leg-in bars themselves rarely
+qualify, because an exciting leg-in candle closes beyond the level; the wick of a base candle or of the first leg-out
+candle is what usually does. N is a research default, chosen as a short swing window shorter than the engine's default
+bar retention below the zone scan (15 bars; `atrPeriod` + 1), so a run that evicts old bars logs what a run that keeps
+them logs. With `atrPeriod` under 9 the engine keeps fewer bars than N: `engine.zonefeatures` runs a replay with
+`atrPeriod: 3` to check it, but it is not proven for every period.
 
 **Volume ratios.** The baseline is the mean volume of the N bars before the leg-in. `legOutVolumeRatio` is the mean
 volume of the closed leg-out bars over the baseline, and `baseVolumeRatio` the mean volume of the base bars over it.
@@ -81,3 +83,9 @@ then: detected from closed bars only, and not yet invalidated, so a zone broken 
 (Reading it at detection would make it depend on when a bounded run hands back a zone it had set aside, and a run that
 evicts old bars would log what a run that keeps them does not.) A zone on the highest timeframe has no value (empty).
 Reads: the proximal and distal lines and the type of each zone, no bars.
+
+**Limits for later use.** A zone whose features came out empty when it stopped being the newest zone keeps them empty;
+the newest zone is recomputed on each bar. The volume baseline is a plain mean with no time-of-day adjustment.
+`nested` is the value at the decision and cannot be rebuilt from the stored zone alone, so V07 should use the logged
+value. The features are correlated and several are logged at once: V07 should fix its feature set beforehand and
+correct for the number tested, as the plan's multiple-testing rules require.

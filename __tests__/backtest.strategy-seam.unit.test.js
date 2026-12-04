@@ -92,7 +92,7 @@ describe('selecting zones is byte-identical to before the seam', () => {
     // `scoringRules` key (new config hash), and every decision record gained `entryMode` (new decisions hash). The
     // ledger and the order calls are exactly the old ones. V10a (#238) moved the decisions hash again, and only it:
     // each reversal decision record gained `zoneFeatures` (docs/zone-features.md), and V10b (#239) moved it once more
-    // with five more features in it. Config, ledger and order calls are the values pinned before V10a.
+    // with four more features in it. Config, ledger and order calls are the values pinned before V10a.
     const PINNED = {
         config: '0603245f992f73686906d94f036adb1481198d543952f116d16a943a3a529ea4',
         ledger: '5053809a5859ae5d09ad8a6c5917b106a0a07b04d50a19ff933908dfa58e8771',
