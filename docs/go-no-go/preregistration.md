@@ -512,23 +512,154 @@ touches only the freeze block, those configs and that `.gitignore` line. Every `
 `--allow-dirty`).
 
 <!-- freeze:start -->
-**FREEZE BLOCK — NOT YET FILLED. No go/no-go run may start until the freeze PR fills it.**
+**FREEZE BLOCK — filled by the freeze PR (T26, issue #71).** Every value below was read on 2026-12-04 from the command
+or artifact named beside it.
 
-- Frozen commit (master SHA the freeze PR branches from): (unfilled)
-- Freeze date (UTC): (unfilled)
-- Final candidate list (G1, the included G2 candidates with their merge PRs, the not-tested ones): (unfilled)
-- Conditional candidate configs added (file names under `backtests/go-no-go/`): (unfilled)
-- Prerequisites P1 to P8 and their merge commits: (unfilled)
-- Data manifest sha256 and funding file sha256 (BTC-PERPETUAL; ETH-PERPETUAL if the portfolio runner is included):
-  (unfilled)
-- Machine (CPU model, vCPUs, memory, Node version): (unfilled)
+- Frozen commit (master SHA the freeze PR branches from): `3535ad4ed26c331efa1e044aadb749d32beca27c`
+  (`git rev-parse origin/master` when the freeze branch was created, 2026-12-04 04:28 UTC; the merge of PR #268).
+- Freeze date (UTC): 2026-12-04
+- Final candidate list (G1, the included G2 candidates with their merge PRs, the not-tested ones):
+  - G1: `g1-zones-spec.walkforward.json`, 18 parameter sets. Reference only, not a candidate:
+    `g1-zones-legacy-reference.walkforward.json`.
+  - G2, in the tie-break order of section 2:
+    1. Time-series momentum, long-short, #100 (PR #142, merge `81ef24b`): `g2-tsmom-long-short.run.json`. Included.
+    2. Time-series momentum, long-only, #100 (PR #142, merge `81ef24b`): `g2-tsmom-long-only.run.json`. Included.
+    3. Funding-carry benchmark, #101 (PR #158, merge `54363d7`): `g2-carry.run.json`. Included.
+    4. Slow-trend gate, #97 (PR #159, merge `c27cf56`): `g2-v02-slow-trend.walkforward.json`. Included.
+    5. Zone-break continuation, #98 (PR #178, merge `f575d46`): `g2-v03-zone-break.walkforward.json`. Included.
+    6. Funding-decile filter, #99 (PR #183, merge `06b2f61`): `g2-v04-funding-decile.walkforward.json`. Included.
+    7. Exit engineering, structure trail and time stop, #103 (PR #161, merge `61bd80f`):
+       `g2-v08a-exit.walkforward.json`. Included.
+    8. Portfolio runner, BTC-PERPETUAL and ETH-PERPETUAL, #96 (PR #157, merge `9c96984`):
+       `g2-v01c-portfolio.portfolio.json`. Included: it passes the exclusion rule (below).
+    9. Cost-aware minimum risk, #180 (PR #210, merge `e874e56`): **excluded, not tested.** PR #210 is merged, but its
+       own page (`docs/variant-min-risk-cost.md`, "The values of N", Disclosure) states that whoever chose the values of
+       N had seen the one-year breadth run's median stop distances and mean fees in R. That run (2024-12-01 to
+       2025-12-01, PR #157) is research-period data, so its parameters were chosen with research-period results, and
+       its PR compares three settings (N = 5, 10, 20) on research-period data. Section 2's exclusion rule applies. Its
+       18 trials stay in N.
+  - Not tested, not G2 candidates (section 2): partial targets (#148), meta-labelling (#102), sizing (#104), zone
+    features (#105).
+- Conditional candidate configs added (file names under `backtests/go-no-go/`): `g2-v02-slow-trend.walkforward.json`,
+  `g2-v03-zone-break.walkforward.json`, `g2-v04-funding-decile.walkforward.json`, `g2-v08a-exit.walkforward.json`,
+  `g2-v01c-portfolio.portfolio.json`.
+- Prerequisites P1 to P8 and their merge commits (`gh pr view <n> --json mergeCommit`; each is an ancestor of the
+  frozen commit, `git merge-base --is-ancestor`):
+  - P1 #173, PR #214: `19020218530ca408e053b671cbe48935ac523ab0`
+  - P2 #194, PR #205: `33e2fbcffdb16d14c95c0a1c61150e7a78c1c064`
+  - P3 #163, PR #208: `3d3962aa893e3b1e661cd85487c2139f256001c2`
+  - P4 #195, PR #211: `c07ffec7c7b635561f50dcaa6f1b89b2eaf0e0e1`
+  - P5 #196, PR #217: `8b296f05b0ae31f8c97823e55423b632bc9b6587`
+  - P6 #235, PR #247: `bd30d8d6610338a61b8724c80d0057727ed775cc`
+  - P7 #265, PR #267: `d597ff257261e254aa0b381cea13b190976ac379`
+  - P8 #272, PR #276: `08eda7eead4666daac6b99295f422f756b30be1b`
+  - Also merged before the freeze, as sections 1 and 4 require: the entry-rule fix #179 (PR #184, `426a942`), the
+    leaderboard #86 (PR #181, `824f701`) and the first baseline report #61 (PR #219, `715e210`).
+- Data manifest sha256 and funding file sha256 (BTC-PERPETUAL; ETH-PERPETUAL if the portfolio runner is included),
+  from `sha256sum` on the files the configs name:
+  - BTC-PERPETUAL `data/deribit/BTC-PERPETUAL/1/manifest.json` sha256
+    `6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1`; `data/deribit/BTC-PERPETUAL/funding.csv`
+    sha256 `9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0`. Fetched 2026-12-03 to 2025-12-01; the
+    same two hashes are in the `data` of master's BTC trial records (for example `tr_ad1614900edd1501`).
+  - ETH-PERPETUAL `data/deribit/ETH-PERPETUAL/1/manifest.json` sha256
+    `eb267d43af8421857c293f10c97f9a33c3f13fdbc5f877dcd5a57af8a40a0f73`; `data/deribit/ETH-PERPETUAL/funding.csv`
+    sha256 `2aaff8b03fa6497358d4eb5c31a06f98f38deea8c14c1b662041fd1584a1a665`. Fetched for this freeze on 2026-12-04
+    with the repository's fetcher (`scripts/data/fetch-deribit-history.js --instrument ETH-PERPETUAL --to 2025-12-01`),
+    because no ETH data was on the freeze host; nothing at or after the holdout boundary was fetched. The same two
+    hashes are in master's ETH trial records (for example `tr_baec7d5e16f5933b`). The ETH leg's `instrumentSpec`
+    (`data/deribit/ETH-PERPETUAL/instrument.json`) loads tick 0.05, contract size 1, inverse, maker 0.00015, taker
+    0.00035; the file also holds its fetch time, so the loaded values, not its sha256, are what a run records.
+  - ETH leg start: ETH-PERPETUAL 1-minute data starts 2019-03-14 13:03 UTC (`first_bar_ms` of its manifest). The
+    portfolio config spans G1's out-of-sample span (2020-05-01 08:00 to 2025-11-01 08:00 UTC) for both legs, so both
+    legs start 2020-05-01 08:00 UTC and the ETH warm-up (93 days, from 2020-01-29 08:00 UTC) is inside the data. The
+    later ETH start of the V13 full-range runs, 2019-06-17 (PR #255, issue #204, set from the data before any ETH
+    full-range result), applies only to a range starting 2019-05-01 and does not bind here.
+- Machine (CPU model, vCPUs, memory, Node version): the freeze host, AMD EPYC 9354P 32-Core Processor, x86-64, 8 vCPUs
+  (`nproc`), 31 GiB of memory (`free -g`), Linux, Node v22.23.4. This host is below the machine class `gng-16` of
+  section 4 (16 vCPUs, at least 64 GiB); it is recorded as the host the freeze was made on.
 - sha256 of every file under `backtests/go-no-go/`, one line each as `` `<file name>` sha256 `<64 hex>` ``; and the
-  `Config sha256` that `--folds-only` prints for each walk-forward config: (unfilled)
+  `Config sha256` that `--folds-only` prints for each walk-forward config:
+  - `g1-zones-legacy-reference.walkforward.json` sha256 `b90e8f925666ef9257a6b49c7cc525836598456b2ff487db94e0bacd3b4f7529`
+  - `g1-zones-spec.walkforward.json` sha256 `0bd8cd37cdde618d1abc5a7d0308b086c99e38a82b9debf346671b21c30c21b4`
+  - `g2-carry.costs2x.run.json` sha256 `b085722a1acf796b5cbb92e0251ae53f17289bfeaf324eb894f236c0ad15b999`
+  - `g2-carry.run.json` sha256 `ffd3d0c8455586a8d29f78414c323fdf7a1edc9644676fc5ef86c5440d7a3f07`
+  - `g2-tsmom-long-only.costs2x.run.json` sha256 `b024fec07d202308befd0574a4270ec196276fe92d1c4323c38bb14fd7f5beb3`
+  - `g2-tsmom-long-only.run.json` sha256 `2fee65d2582b867f8fa27c8cab41c1826abe39c15e55b9a504f339cee112e745`
+  - `g2-tsmom-long-short.costs2x.run.json` sha256 `66f81a5575161689288e55ff577611283a9ad5a4ac21b1a29f3b13e9c11bf3e8`
+  - `g2-tsmom-long-short.run.json` sha256 `4343c2b25a55eee6de130185d6fcd4deed415c4be15d83d818995702fc4ecc38`
+  - `g2-v01c-portfolio.portfolio.json` sha256 `04933acd0a611dcf55b0856c4e343b4aa5eb562cc71dd8df5158429e4810990a`
+  - `g2-v02-slow-trend.walkforward.json` sha256 `9d035245e1e9664da35e1dcd5194ff7ad16c3e0f386bc3204cf58effc0d76d6c`
+  - `g2-v03-zone-break.walkforward.json` sha256 `324e12d3303fdf75b9cd608eaa958894b257e9cbf54ebd37fdb5125168c99576`
+  - `g2-v04-funding-decile.walkforward.json` sha256 `cfe3bb728e8ee6257116980c118b5bf1d0450e3f30ae973853d4a4d1e23ed5e0`
+  - `g2-v08a-exit.walkforward.json` sha256 `10ce89bd1ecf9bc6bf10e922fe9bf66aa9c60f65132f1481ec4a9ebf8e3b007f`
+  - `Config sha256` (`npm run backtest:walkforward -- backtests/go-no-go/<file> --folds-only`):
+    `g1-zones-spec` `12956565a0d2b708ce399fca5ed2c914a2f420495d6a00da784d80bf56580635`,
+    `g1-zones-legacy-reference` `0967737a25e5f3c08d8022f6eabeeba3e6374e476f35c0947fafab74b110add2` (both equal the facts
+    block), `g2-v02-slow-trend` `6834e14e01f5c867a1d4e71012319c1e9736f8bb1d060b2ef5ae8cd40d465b7f`,
+    `g2-v03-zone-break` `f48f8aaea6d24918357e0b73b2da156622ca575230b7ccd5e2c6ea47e361e949`,
+    `g2-v04-funding-decile` `54936074575668e8887f6b5b27faa7203afd742cacbce98106ca024e98901516`,
+    `g2-v08a-exit` `ea25e33f9defc01473d0c9a4ba80a6c9667778eed01bc9e0369070830a0d8a22`. Each conditional walk-forward has
+    22 folds, from 2019-05-01 08:00 UTC to 2025-11-01 08:00 UTC.
 - Each included conditional candidate: merge commit, parameter values, ledger family and its trial count, the
   statement "every research-period run of it is in the trial ledger", and whether its PR reported a research-period
-  result: (unfilled)
-- Approval id `ruling-269-2026-12-03`, issue #71 comment URL (expected: https://github.com/gitchrisqueen/trading-app/issues/71#issuecomment-7373249913): (unfilled)
-- Issue #134 open or closed at the frozen commit (decides the anchored check): (unfilled)
+  result:
+  - Common to rows 4 to 7: every key of `g1-zones-spec.walkforward.json` except `family`, `purpose`,
+    `maxCandidates` 1 and one candidate, the G1 c01 set (`scoreMode` `threshold`, `entryMode` `limit`, `exitPlan`
+    `plan1`, `stopBufferAtr` 0.1) plus the variant's switch. Its own family `gng-g2-<variant id>` holds 0 trials at
+    the frozen commit (no `gng-` trial exists). Counts of the variant's research family are from
+    `npm run eval:leaderboard` at the frozen commit (N = 110 distinct configurations, 146 raw records).
+  - Row 4, slow-trend gate: merge `c27cf5634a5ef09905ca7f97a8396d10ff3c0402`; `slowTrendGate` `on` (lookbacks 28,
+    56, 84 days, fixed in code). Family `gng-g2-v02-slow-trend`, 0 trials; research family `v02-slow-trend`,
+    3 distinct, 3 raw. Every research-period run of it is in the trial ledger: four gate-on trials
+    (`tr_60e61a5ee86e62f8`, `tr_f49dca58d878a4ce`, `tr_34560fef56a79846`, and `tr_a93f877baeccbb5c` in family
+    `diag-192-resting-entry`). Its PR reported a research-period result (2024-12-01 to 2025-12-01; the full range
+    in PR #250): its OOS stage is not blind.
+  - Row 5, zone-break continuation: merge `f575d46668ee9e528a1db19d77bc62a847217afd`; `zoneTradeMode`
+    `break_retest` (`RETEST_WINDOW_BARS` 8, fixed in code). Family `gng-g2-v03-zone-break`, 0 trials; research
+    family `v03-zone-break`, 3 distinct, 3 raw. Every research-period run of it is in the trial ledger: five
+    break-and-retest trials (`tr_dbe54542459ee38d`, `tr_f1405eb584e8cbd8`, `tr_4e2f135285c616b0`, and the issue #134
+    checks `tr_51ab3f5caa2db680`, `tr_13b3dff9fed8781a` in family `zone-baseline`). Its PR reported a research-period
+    result (one year; the full range in PR #240): its OOS stage is not blind.
+  - Row 6, funding-decile filter: merge `06b2f618a4b1839e4706223d2cf98579e66410ff`; `fundingFilter` `on` (8-hour
+    measure, 365-day window, 7,884 minimum measures, longs only, fixed in code). Family `gng-g2-v04-funding-decile`,
+    0 trials; research family `v04-funding-decile`, 3 distinct, 3 raw. Every research-period run of it is in the
+    trial ledger: three filter-on trials (`tr_1567ce25cdb2f16a`, `tr_ffecc13af09bf947`, `tr_7318a8664b9eee24`). Its
+    PR reported a research-period result (one year; the full range in PR #254): its OOS stage is not blind.
+  - Row 7, exit engineering: merge `61bd80f0f258061c365a759117c22c29df72c86a`; `trailMode` `structure` and
+    `timeStopBars` 96 (both off by default; 96 is the value the PR fixed before any run from a first-passage
+    argument, not from a result; `pivotLen` 2 unchanged). Family `gng-g2-v08a-exit`, 0 trials; research family
+    `v08-exit-engineering`, 12 distinct, 12 raw. Every research-period run of it is in the trial ledger: three
+    trials of this configuration (`tr_f352ac78d2edf096`, `tr_72f4e8cb45d5a088`, `tr_37fa96b7c938ee84`) and six of
+    one exit alone. Its PR reported research-period results for three settings (one year; the full range in PR #248),
+    with no choice among them: section 2 names the configuration with both exits. Its OOS stage is not blind.
+  - Row 8, portfolio runner: merge `9c9698435ba1340bf8620b325234eb2758191ca0`; two legs, BTC-PERPETUAL and
+    ETH-PERPETUAL on the daily preset, each with its own data and funding history and 1 unit of its settlement
+    currency, sharing the G1 c01 set, G1's rule switches, `trailMode` `off`, `stopBufferTicks` 2 and G1's `broker`,
+    from 2020-05-01 08:00 to 2025-11-01 08:00 UTC (one run over the out-of-sample span, as for the benchmarks: the
+    portfolio command has no walk-forward). Family `gng-g2-v01c-portfolio`, 0 trials; research family `v01-breadth`,
+    4 distinct, 4 raw. Every research-period run of it is in the trial ledger: the breadth run's four legs
+    (`tr_93fd67ab88983277`, `tr_a4c25e76fadb1070`, `tr_76001e718f2759a4`, `tr_dc67a95a75cd2eca`); every later
+    portfolio run on master is a V13 run, also in the ledger. Its PR reported a research-period result (2024-12-01
+    to 2025-12-01): its OOS stage is not blind. The command keeps independent accounts per leg and has no combined
+    equity curve (`docs/backtest-portfolio.md`, "Capital model").
+  - How the exclusion rule was checked, for rows 4 to 8: no commit after this document merged (`8b6344d`) changed a
+    default the configs take. `git log` from each variant's merge to the frozen commit is empty for
+    `src/engine/slowtrend.js`, `zonebreak.js` and `fundingfilter.js`; `src/engine/exits.js` (V08a) has three later
+    commits (PRs #184, #177, #222), which add the partial target, off by default, and change no V08a value. The
+    values of `DEFAULT_PARAMS` are unchanged since `8b6344d` (only comments were added), and the portfolio modules
+    have no commit since `8b6344d`. None of the five PRs reports a choice of parameters made from research-period
+    results.
+    The ledger statements rest on three checks: every trial id cited by the variant's page and its merge PR is in
+    `eval/trials/`; the run, walk-forward and portfolio commands write a `started` record before reading data and
+    have no option to skip the ledger; and every ledger file on the freeze host (1,602 files, worktrees included)
+    holds no trial absent from master's ledger. Ledgers on other hosts were not inspected.
+- Approval id `ruling-269-2026-12-03`, issue #71 comment URL (expected: https://github.com/gitchrisqueen/trading-app/issues/71#issuecomment-7373249913):
+  approval id `ruling-269-2026-12-03`;
+  https://github.com/gitchrisqueen/trading-app/issues/71#issuecomment-7373249913 (resolves; posted by the repository
+  owner, 2026-12-03 09:09 UTC).
+- Issue #134 open or closed at the frozen commit (decides the anchored check): **closed** (2026-12-03 23:01 UTC, by
+  PR #177, merge `6da8ac0713c8f035faa155efd413116628593def`, an ancestor of the frozen commit). The anchored
+  robustness check of section 4 runs.
 <!-- freeze:end -->
 
 ## 9. Configs and the test that guards them
