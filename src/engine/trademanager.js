@@ -118,6 +118,9 @@ class TradeManager {
         this._repeatRefusalLogged = new Set();
         // False while the last open-orders fetch failed: the book is unknown, so no new bracket may open
         this._ordersKnown = true;
+        // Issue #277: true from start-up until this process opens its first bracket. Meanwhile a resting entry that
+        // no bracket owns (left by a previous process) is cancelled by cancelUnownedEntries.
+        this._startupSweep = true;
         // Spec exit rules (T23): the best price seen per filled bracket uid, for the breakeven trigger. Kept in
         // memory only: after a restart it starts again from the current price, so a breakeven level reached before
         // the restart and given back is not applied (the stop stays where it is, the safe side).
@@ -819,6 +822,7 @@ class TradeManager {
 
         // Reserve the instrument for this bracket before the entry goes out
         this._bracketSeq++;
+        this._startupSweep = false;
         this.activeBracket = {
             uid: uid,
             direction: bracketOrder.direction,
@@ -1932,14 +1936,19 @@ class TradeManager {
 
     /**
      * Issue #153: cancel each resting entry whose bracket is finished, or, while a bracket is active, whose uid is not
-     * the active bracket's. Only the entry label is cancelled, never a stop or target leg, and never for a uid whose
-     * legs are being armed. The active bracket's own entry is left to reconcileActiveBracket and the paths that hold
-     * it ('cleanup', 'unprotected', 'closing'), which cancel it themselves. Nothing is done while the bracket state
-     * differs from the snapshot (`seqAtFetch`), so an entry reconcileOrphanPosition adopted in this poll is never
-     * cancelled, and nothing during a risk trip, when enforceRiskLimits has already cancelled every resting entry.
-     * A failed cancel is alerted; the entry stays in the open orders, so canOpenNewBracket keeps the instrument held,
-     * and the next poll the risk-limit backoff allows retries it. A resting entry of a uid that is neither finished
-     * nor beside an active bracket (after a restart, say) is not touched here.
+     * the active bracket's. Issue #277: during start-up reconciliation (from start-up until this process opens its
+     * first bracket), with no bracket active and the position read flat, also cancel each resting entry that no bracket
+     * owns (one a previous process left), and print one alert line naming every such entry cancelled by label. Such an
+     * entry has no managed stop: if it filled, the position would be unprotected. With the position open,
+     * reconcileOrphanPosition decides instead (adopt or close), and with it unknown the sweep waits.
+     * Only the entry label is cancelled, never a stop or target leg, and never for a uid whose legs are being armed.
+     * The active bracket's own entry is left to reconcileActiveBracket and the paths that hold it ('cleanup',
+     * 'unprotected', 'closing'), which cancel it themselves. Nothing is done while the bracket state differs from the
+     * snapshot (`seqAtFetch`), so an entry reconcileOrphanPosition adopted in this poll is never cancelled, and nothing
+     * during a risk trip, when enforceRiskLimits has already cancelled every resting entry. A failed cancel is
+     * alerted; the entry stays in the open orders, so canOpenNewBracket keeps the instrument held, and the next poll
+     * the risk-limit backoff allows retries it. After this process has opened a bracket, a resting entry of a uid
+     * that is neither finished nor beside an active bracket is not touched here.
      * @param bracketOrderMap
      * @param seqAtFetch - `_bracketSeq` when the open orders were fetched
      * @returns {Promise<void>}
@@ -1949,27 +1958,41 @@ class TradeManager {
         if (risk && risk.activeTrip()) {
             return;
         }
+        let orphans = {cancelled: [], failed: []};
         for (const uid of bracketOrderMap.keys()) {
             let ab = this.activeBracket;
             let finished = this._finishedUids.has(uid);
+            let orphan = !finished && !ab;
             if (!bracketOrderMap.get(uid).has('entry') || this._arming.has(uid) || (ab && ab.uid === uid) ||
-                (!finished && !ab)) {
+                (orphan && !(this._startupSweep && this.readPositionSize() === 0))) {
                 continue;
             }
             if (seqAtFetch !== this._bracketSeq) {
                 // The active bracket changed after the open orders were fetched; the next poll decides
-                return;
+                break;
             }
             if (risk && !risk.closeRetryAllowed()) {
                 this.log(`Bracket UID: ${uid} | Entry cancel waits (backoff after failed cancels)`);
-                return;
+                break;
             }
-            let whose = finished ? 'a finished bracket' : `a bracket other than the active ${ab.uid}`;
+            let whose = orphan ? 'a uid no bracket owns (start-up)' :
+                finished ? 'a finished bracket' : `a bracket other than the active ${ab.uid}`;
             this.log(`Bracket UID: ${uid} | Resting entry of ${whose}. Cancelling the entry.`);
-            if (!await this.closeBracket(false, false, uid + '|entry')) {
+            let ok = await this.closeBracket(false, false, uid + '|entry');
+            if (orphan) {
+                orphans[ok ? 'cancelled' : 'failed'].push(uid + '|entry');
+            } else if (!ok) {
                 this.alert(`UID ${uid} | Cancel of the resting entry of ${whose} failed.` +
                     ` The instrument stays held; the next poll retries.`);
             }
+        }
+        if (orphans.cancelled.length > 0) {
+            this.alert(`Start-up: cancelled resting entry orders with no owning bracket:` +
+                ` ${orphans.cancelled.join(', ')}`);
+        }
+        if (orphans.failed.length > 0) {
+            this.alert(`Start-up: cancel failed for resting entry orders with no owning bracket:` +
+                ` ${orphans.failed.join(', ')}. The instrument stays held; the next poll retries.`);
         }
     }
 
