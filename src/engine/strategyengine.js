@@ -25,6 +25,7 @@ const fundingFilter = require('./fundingfilter');
 const slowTrend = require('./slowtrend');
 const zoneBreak = require('./zonebreak');
 const minRiskCost = require('./minriskcost');
+const metaLabel = require('./metalabel');
 const candles = require('./candles');
 const tlUtils = require('../utils');
 const barseries = require('./barseries');
@@ -220,6 +221,8 @@ class StrategyEngine {
         assertScoringRules(this.params, this.isBacktest);
         minRiskCost.assertMinRiskCost(this.params);
         slowTrend.assertSlowTrendGate(this.params);
+        // The meta-label filter (V07) needs the zone features and closed trades of a TradingLogic backtest: refused
+        metaLabel.assertMetaLabel(this.params);
         fundingFilter.assertMode(this.params);
     }
 
@@ -262,6 +265,8 @@ class StrategyEngine {
         assertScoringRules(p, this.isBacktest);
         minRiskCost.assertMinRiskCost(p);
         slowTrend.assertSlowTrendGate(p, snapshot.timeframes);
+        // The meta-label filter (V07) needs the zone features and closed trades of a TradingLogic backtest: refused
+        metaLabel.assertMetaLabel(p);
         fundingFilter.assertFundingFilter(p, snapshot.fundingRows);
         let now = snapshot.now;
         let result = {

@@ -75,12 +75,90 @@ function hashJson(value) {
     return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function defaultEngineFactory(connector, params, onDecision, fundingRows) {
+function defaultEngineFactory(connector, params, onDecision, fundingRows, metaLabelTrades, onAlert) {
     // Required here, not at the top, so a test can run the loop without loading the engine.
     const TradingLogic = require('../tradinglogic');
     // backtest: true lets the engine run the legacy rule sets (`contextRules`, `zoneDetection`) for A/B comparison
     return new TradingLogic(connector, false, Object.assign({clock: connector.clock, backtest: true, params: params,
-        onDecision: onDecision}, fundingRows ? {fundingRows: fundingRows} : {}));
+        onDecision: onDecision, onAlert: onAlert}, fundingRows ? {fundingRows: fundingRows} : {},
+    metaLabelTrades ? {metaLabelTrades: metaLabelTrades} : {}));
+}
+
+/**
+ * The halt record's kind (one of trials.HALT_KINDS, docs/eval-trials.md "The halt record") for an engine limit name
+ * (src/engine/risklimits.js). The clock checks are one kind; every other halt (kill switch, handler errors, a stuck
+ * handler, failed closes, an unreadable state file) is `other`, and the record's `limit` keeps the engine's name.
+ */
+function haltKind(limit) {
+    if (limit === 'drawdown' || limit === 'daily-loss') return limit;
+    return limit === 'clock-skew' ? 'clock-check' : 'other';
+}
+
+const finiteOrNull = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+const textOrNull = (x) => (x === null || x === undefined ? null : String(x));
+
+/**
+ * What the engine's risk limits say at the moment they halt: the alert they raise ({limit, measured, threshold,
+ * reason, time}) and, read in the same call, the equity they last observed and their high-water mark, which are the
+ * numbers that tripped the limit. Taken from the engine itself, not from a log.
+ */
+function haltSnapshot(alert, risk) {
+    return {alert: alert, equity: finiteOrNull(risk.equity), highWater: finiteOrNull(risk.getState().highWater)};
+}
+
+/**
+ * The halt record of a run (null when the run was not halted). `last_fill_at` is the time of the last fill at or
+ * before the halt, null when nothing had filled. A fill carries the open time of its bar and the halt is stamped at
+ * the close of the bar it was seen in, so a fill in the halting bar counts as before the halt. `drawdown_pct` is in
+ * percent, computed from the equity and the high-water mark (not read from the alert's text).
+ */
+function haltRecord(snapshot, connector, ledger) {
+    if (snapshot === null) return null;
+    const {alert, equity, highWater} = snapshot;
+    const drawdown = equity !== null && highWater !== null && highWater > 0 ? (highWater - equity) / highWater : null;
+    // A loop, not Math.max(...times): a long run has far more fills than an argument list may hold
+    const lastFill = ledger.reduce((last, e) => (e.type === 'fill' && e.time <= alert.time && e.time > last ?
+        e.time : last), -Infinity);
+    return {
+        kind: haltKind(alert.limit), limit: alert.limit, at: new Date(alert.time).toISOString(),
+        last_fill_at: lastFill === -Infinity ? null : new Date(lastFill).toISOString(),
+        equity: equity, high_water: highWater, currency: settlementCurrency(connector),
+        drawdown_pct: drawdown === null ? null : Math.round(drawdown * 1e6) / 1e4,
+        measured: textOrNull(alert.measured), threshold: textOrNull(alert.threshold), reason: textOrNull(alert.reason),
+    };
+}
+
+/**
+ * The meta-label filter's source of trades (V07, docs/variant-meta-label.md): the run's zone trades so far, as
+ * `{exitTime, r, features}`, built with the trade log's own definitions (src/backtest/tradelog.js) from the broker's
+ * ledger, the order requests and the decision records as they stand when it is called. The ledger holds only what has
+ * happened, so a trade still open has no exit time and the model leaves it out. A trade whose decision carried no zone
+ * features has `features: null`. Rebuilt only when the ledger has grown.
+ */
+function closedTradesSource(connector, decisions) {
+    const {buildTradeLog} = require('./tradelog');
+    let size = -1;
+    let trades = [];
+    return () => {
+        const ledger = connector.broker.getLedger();
+        if (ledger.length !== size) {
+            size = ledger.length;
+            const spec = connector.broker.getInstrumentSpec(connector.instrument);
+            trades = buildTradeLog({ledger: ledger, requests: connector.requests, decisions: decisions, spec: spec})
+                .trades.filter((t) => !t.open_at_end).map((t) => ({exitTime: t.exit_ms, r: t.r_multiple,
+                    features: t.zf_fvg_present === null ? null : {fvgPresent: t.zf_fvg_present,
+                        fvgSizeRatio: t.zf_fvg_size_ratio, orderBlock: t.zf_order_block, sweep: t.zf_sweep,
+                        legOutVolumeRatio: t.zf_legout_volume_ratio, baseVolumeRatio: t.zf_base_volume_ratio,
+                        nested: t.zf_nested}}));
+        }
+        return trades;
+    };
+}
+
+/** The currency the run's equity is in: the settlement currency of its instrument (null when unknown). */
+function settlementCurrency(connector) {
+    const spec = connector.broker.getInstrumentSpec(connector.instrument);
+    return (spec && spec.settlementCurrency) || null;
 }
 
 async function settle(connector, engine) {
@@ -109,7 +187,8 @@ async function settle(connector, engine) {
  *        default engine's funding-decile filter (variant V04; `loadFundingRows`, read through the holdout guard).
  *        Data, not a parameter, so the parameters stay plain values for the trial ledger.
  * @returns {Promise<{engine: Object, barsReplayed: number, ledger: Array, ledgerHash: string,
- *          requests: Array, decisions: Array, account: Object}>}  `decisions`: one record each time the engine
+ *          halt: (Object|null), requests: Array, decisions: Array, account: Object}>}  `halt`: the risk-limit halt
+ *          record, or null (`haltRecord`); `decisions`: one record each time the engine
  *          added a bracket to its queue, with the facts it had then (TradingLogic `onDecision`,
  *          docs/backtest-metrics.md)
  */
@@ -117,11 +196,21 @@ async function runBacktest({connector, timeframes, replayTo = Infinity, engineFa
     fundingRows} = {}) {
     const decisions = [];
     const onDecision = (decision) => decisions.push(decision);
+    // The first halt the engine's risk limits report (docs/eval-trials.md, "The halt record"). A pause is not a halt.
+    const holder = {engine: null, halt: null};
+    const onAlert = (alert) => {
+        const risk = holder.engine && holder.engine.riskLimits;
+        if (holder.halt === null && risk && String(alert.action).startsWith('halt')) {
+            holder.halt = haltSnapshot(alert, risk);
+        }
+    };
     // The instrument and the timeframes reach the engine through its own parameters (src/engine/params.js), the same
     // ones a live run reads. The caller's `params` win, so a test can still pass its own.
     const engineParams = Object.assign({instrument: connector.instrument, timeframePreset: timeframes}, params);
-    const engine = engineFactory ? engineFactory(connector, {onDecision: onDecision}) :
-        defaultEngineFactory(connector, engineParams, onDecision, fundingRows);
+    const engine = engineFactory ? engineFactory(connector, {onDecision: onDecision, onAlert: onAlert}) :
+        defaultEngineFactory(connector, engineParams, onDecision, fundingRows,
+            engineParams.metaLabel === 'on' ? closedTradesSource(connector, decisions) : null, onAlert);
+    holder.engine = engine;
     // A custom engine gets no parameters from here, so it gets the roles as properties. A strategy with no timeframe
     // roles (the tsmom benchmark, src/strategies/tsmom.js) is run without `timeframes`.
     if (engineFactory && timeframes) {
@@ -169,10 +258,12 @@ async function runBacktest({connector, timeframes, replayTo = Infinity, engineFa
         barsReplayed: barsReplayed,
         ledger: ledger,
         ledgerHash: hashJson(ledger),
+        halt: haltRecord(holder.halt, connector, ledger),
         requests: connector.requests.slice(),
         decisions: decisions,
         account: connector.broker.getAccount(),
     };
 }
 
-module.exports = {runBacktest, resolveTimeframes, warmupStart, hashJson, ENGINE_WARMUP_DAYS, PRESETS};
+module.exports = {runBacktest, resolveTimeframes, haltKind, warmupStart, hashJson, closedTradesSource,
+    ENGINE_WARMUP_DAYS, PRESETS};

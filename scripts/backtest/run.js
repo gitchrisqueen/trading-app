@@ -27,6 +27,7 @@ const {SIZING_MODES} = require('../../src/engine/sizing');
 const {resolveRiskSizing} = require('../../src/engine/risksizing');
 const tsmom = require('../../src/strategies/tsmom');
 const fundingFilter = require('../../src/engine/fundingfilter');
+const metaLabel = require('../../src/engine/metalabel');
 const slowTrend = require('../../src/engine/slowtrend');
 const zoneBreak = require('../../src/engine/zonebreak');
 const minRiskCost = require('../../src/engine/minriskcost');
@@ -53,7 +54,7 @@ const OPTIONAL_EXIT_KEYS = ['timeStopBars', 'partialTarget'];
 // The value of each optional exit key that means off, the same as a missing key (V08a, V08b)
 const OPTIONAL_EXIT_OFF = {timeStopBars: 0, partialTarget: null};
 // Entry filters (variants, each off by default and absent from the normalised config when off)
-const GATE_KEYS = ['slowTrendGate', 'fundingFilter', 'minRiskCostMultiple'];
+const GATE_KEYS = ['slowTrendGate', 'fundingFilter', 'minRiskCostMultiple', 'metaLabel'];
 // Sizing keys written into the normalised config and the engine parameters only when set (V09)
 const OPTIONAL_SIZING_KEYS = ['riskSizing'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
@@ -247,7 +248,24 @@ function normaliseConfig(raw) {
     }, exitParams, sizingParams, funding, zoneMode,
     gate,
     normaliseFundingFilter(raw),
-    normaliseMinRiskCost(raw));
+    normaliseMinRiskCost(raw),
+    normaliseMetaLabel(raw));
+}
+
+/**
+ * The meta-label filter (V07, docs/variant-meta-label.md): `{metaLabel: 'on'}` when on, else nothing, so an absent or
+ * 'off' setting hashes as before. It filters the reversal trades only.
+ */
+function normaliseMetaLabel(raw) {
+    if (raw.metaLabel !== undefined && !metaLabel.MODES.includes(raw.metaLabel)) {
+        throw new Error(`Config metaLabel must be one of ${metaLabel.MODES.join(', ')}`);
+    }
+    if (!metaLabel.isOn(raw)) return {};
+    if (raw.zoneTradeMode === 'break_retest') {
+        throw new Error("Config metaLabel 'on' filters the reversal trades only: not with zoneTradeMode " +
+            "'break_retest'");
+    }
+    return {metaLabel: 'on'};
 }
 
 /**
@@ -398,6 +416,7 @@ function engineParams(config) {
         ...zoneBreak.configEntry(config.zoneTradeMode),
         ...(config.slowTrendGate ? {slowTrendGate: config.slowTrendGate} : {}),
         ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {}),
+        ...(config.metaLabel ? {metaLabel: config.metaLabel} : {}),
         ...Object.fromEntries(OPTIONAL_SIZING_KEYS.filter((key) => config[key] !== undefined)
             .map((key) => [key, config[key]])),
         ...minRiskCostParams(config)};
@@ -579,6 +598,7 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
             summary: {bars_replayed: summary.bars_replayed, fills: summary.fills,
                 order_requests: summary.order_requests},
             metrics: metrics, metricsError: report ? metricsError : 'report skipped (--no-report)',
+            halt: result.result.halt,
         }, {time: now()});
         return Object.assign(result, {trades: trades || null});
     } catch (error) {
