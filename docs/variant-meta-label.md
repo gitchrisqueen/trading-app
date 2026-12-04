@@ -38,6 +38,8 @@ Split under the four-hour PR rule:
   nor closed trades.
 - **Walk-forward.** `metaLabel` is a tunable candidate key, like the other entry filters. It learns only from its own
   run, so in a fold's test window it starts with no trades and takes every trade until 70 wins and 70 losses close.
+- **Cost.** The trade source rebuilds the trade log each time the ledger has grown, and a trained model is refitted
+  at every candidate. Neither cost was measured at scale: in the smoke pair the model never trained.
 
 ## The model (fixed)
 
@@ -110,7 +112,11 @@ One pair, at most, to show that the wiring runs end to end. It is not a result a
 ## Smoke test result (run 2026-12-04 on commit 5007caa, master 5c097c7 plus V07b)
 
 Trials `tr_59a3801abc6a2e08` (off, family `zone-baseline`) and `tr_c147098c370e5101` (on, family `v07-meta-label`),
-both finished, in `eval/trials/v07b-meta-label-filter.jsonl`. No other run was made.
+both finished, in `eval/trials/v07b-meta-label-filter.jsonl`. No other run was made. Each trial's `started` record
+holds its full config (`config`) and config hash (off
+`d728fb812c03af3c201feb14ae6ae721af129e8a2abd4da974816f2cc5b41312`, on
+`7e2fcd5e5ce6b0f674750ce9f36230da3e34d02101f80cac919e5d4ff5ce6bb0`); add `family` and `purpose` to rebuild a config
+file. The data manifest and funding file it names are local inputs fetched with the repo's fetcher.
 
 **The two runs are the same run.** Both trials' `finished` records carry the ledger sha256
 `6d7f48c400287ce88260ce39a0a5477152424893d4011ca7bb294d195d317254`. The order calls are equal too (the run manifests'
@@ -157,5 +163,11 @@ show nothing about a model that has not trained.
   regime change is averaged in, not detected.
 - The training trades are the run's own earlier trades. Their outcomes depend on the same risk limits, costs and exit
   rules as the candidate's; a change to any of those changes the training set.
-- Closed trades overlap in time with each other, so the trades are not independent draws; the events-per-feature
-  floor does not correct for that.
+- The trades are not independent draws. With the default `maxOpenPositions: 1` two positions never overlap, but
+  consecutive trades share zones, market regimes and the account's risk-limit state; the events-per-feature floor
+  does not correct for that.
+- **A block-everything state.** If the training trades win less often than their break-even rate (the one-year
+  baseline above has a mean net R below 0), a trained model shrunk toward the base rate can block almost every
+  candidate. A blocked candidate never becomes a closed trade, so the training set stops growing and the model stays
+  in that state. Any later filter-on result must report the share of candidates blocked and the training set's win
+  rate against its break-even rate.
