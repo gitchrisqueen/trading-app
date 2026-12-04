@@ -43,7 +43,19 @@ two trades, no trades at all) is `null` with a `reason`, never 0 and never Infin
 **No trade is dropped silently.** A trade with no R multiple stays in `tradelog.csv` and is counted in
 `metrics.json` under `exclusions` (by reason), and the report prints the count. Entries that never filled are listed
 separately with a reason. Anything unusual in the ledger (funding booked while flat, a position that flipped sign) is
-listed under `anomalies`.
+listed under `anomalies`, and so is an entry order still resting at the end of the run (below).
+
+**An entry still resting at the end of the run** (`entry_open_at_end`, issue #215). Each entry order in
+`requests.json` that has neither a fill in the ledger nor a `cancelByLabel` after it is also an `anomalies` entry,
+in request order after the ledger anomalies. It holds `uid`, `order_type`, `amount`, `price`, `placed_time` (and
+`time`, the same in ms), `rested_minutes` (from placement to the end), `rest_ends` and `rest_basis`. The end is the end
+of the replay (the last replayed close) when the 1-minute bars could be read again (`rest_basis` "end of the
+replay"); otherwise it is the last time in the ledger or the requests ("last recorded event"), which can understate
+the rest. `report.md` lists it under "Ledger anomalies" with its order type, price, rest time (to a tenth of a minute) and
+`rest_basis`. This is the same
+set as the `unfilled_brackets` rows that were not cancelled, with a rest time added; trades, R and equity do not
+change. One limit: a broker rejection of the order is not recorded in the run files, so this anomaly means "sent, no
+fill, no cancel", and the files cannot say whether the order rested or was refused (its `note` says so).
 
 **Small samples are called small.** Fewer than 30 trades: "very small sample". Fewer than 100: below the go/no-go
 floor. Fewer than 30 weekly blocks: the bootstrap interval is probably too narrow. A measured expectancy no larger than
