@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /*
- * Regenerate the leaderboard from committed inputs (docs/eval-leaderboard.md):
+ * Generate the git-ignored leaderboard from committed inputs (docs/eval-leaderboard.md).
  *
  *   npm run eval:leaderboard              # write eval/leaderboard/leaderboard.json and leaderboard.md
- *   npm run eval:leaderboard -- --check   # write nothing; exit 1 when the committed files differ from a regeneration
+ *   npm run eval:leaderboard -- --check   # verify determinism and ledger counts without writing files
+ *   npm run eval:leaderboard -- --out <dir> # write both files to another folder
  *
  * Inputs: eval/trials/ (the trial ledger), eval/cards/ (score cards) and eval/holdout.json (the holdout start date).
- * No clock, no run folder, no market data, no holdout data. Exit 0 on success, 1 on a stale file or an error.
+ * No clock, no run folder, no market data, no holdout data. Exit 0 on success, 1 on a failed check or an error.
  */
 'use strict';
 
@@ -59,26 +60,34 @@ function generate(dirs = {}) {
 }
 
 /**
- * Compare the committed files with a regeneration. Returns {ok, stale: [file names], message}.
+ * Verify both generated files and ledger counts without writing to disk. Returns {ok, problems, message}.
  */
 function check(dirs = {}) {
-    const d = Object.assign({}, DEFAULTS, dirs);
-    const fresh = generate(d);
-    const stale = [];
-    for (const [file, text] of [[JSON_FILE, fresh.json], [MD_FILE, fresh.markdown]]) {
-        let current = null;
-        try {
-            current = fs.readFileSync(path.join(d.outDir, file), 'utf8');
-        } catch (error) {
-            current = null;
+    const problems = [];
+    try {
+        const first = module.exports.generate(dirs);
+        const second = module.exports.generate(dirs);
+        if (first.json !== second.json) problems.push(`${JSON_FILE} differs between generations`);
+        if (first.markdown !== second.markdown) problems.push(`${MD_FILE} differs between generations`);
+
+        const {trialsDir} = Object.assign({}, DEFAULTS, dirs);
+        const {records} = trials.loadLedgers(trialsDir);
+        // The board's started total counts amend records too (each stands for a trial that lost its record)
+        const started = records.filter(record => record.stage === 'started' || record.stage === 'amend').length;
+        const counted = first.board.inputs.ledger_files.reduce((total, file) => total + file.records, 0);
+        if (first.board.trials.started !== started) {
+            problems.push(`Expected ${started} started records, counted ${first.board.trials.started}`);
         }
-        if (current !== text) stale.push(file);
+        if (counted !== records.length) {
+            problems.push(`Expected ${records.length} ledger records, counted ${counted}`);
+        }
+    } catch (error) {
+        problems.push(error.message);
     }
-    const message = stale.length === 0 ? 'The leaderboard is current.' :
-        `The leaderboard is stale (${stale.map(f => `eval/leaderboard/${f}`).join(', ')} differ from a ` +
-        `regeneration of the committed inputs). Run \`${COMMAND}\` and commit the result. Never edit or hand-merge ` +
-        'these files: after a merge, regenerate.';
-    return {ok: stale.length === 0, stale, message};
+    const ok = problems.length === 0;
+    const message = ok ? 'The leaderboard generates deterministically and counts every ledger record.' :
+        `Leaderboard check failed: ${problems.join('; ')}.`;
+    return {ok, problems, message};
 }
 
 /** Write both files. Returns the board. */
@@ -92,21 +101,32 @@ function write(dirs = {}) {
 }
 
 function run(argv, out = console.log, dirs = {}) {
-    const args = argv.filter(a => a !== '--check');
-    if (args.length) throw new Error(`Unexpected argument: ${args[0]}. Usage: ${COMMAND} [-- --check]`);
-    if (argv.includes('--check')) {
+    if (argv.length === 1 && argv[0] === '--check') {
         const result = check(dirs);
         out(result.message);
         return result.ok ? 0 : 1;
     }
-    const board = write(dirs);
-    out(`Wrote eval/leaderboard/${JSON_FILE} and ${MD_FILE}: ${board.summary.entries} entries, ` +
+    let outDir = dirs.outDir || DEFAULTS.outDir;
+    if (argv.length) {
+        if (argv.length !== 2 || argv[0] !== '--out' || !argv[1] || argv[1].startsWith('--')) {
+            throw new Error(`Unexpected argument: ${argv.join(' ')}. Usage: ${COMMAND} [-- --check | -- --out <dir>]`);
+        }
+        outDir = argv[1];
+    }
+    const absolute = path.resolve(outDir);
+    const relative = path.relative(REPO, absolute);
+    const folder = relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ?
+        absolute : relative || '.';
+    const board = write({...dirs, outDir: absolute});
+    out(`Wrote ${folder}/${JSON_FILE} and ${MD_FILE}: ${board.summary.entries} entries, ` +
         `${board.summary.scored} scored, ${board.summary.promoted} promoted; N = ${board.trials.n} distinct ` +
         `configurations; ${board.trials.new_trials} raw records, ` +
         `${board.trials.duplicate_records} duplicate records; ` +
         `${board.summary.refused_cards} refused card(s).`);
     return 0;
 }
+
+module.exports = {generate, check, write, run, readCards, DEFAULTS, JSON_FILE, MD_FILE, COMMAND};
 
 if (require.main === module) {
     try {
@@ -116,5 +136,3 @@ if (require.main === module) {
         process.exitCode = 1;
     }
 }
-
-module.exports = {generate, check, write, run, readCards, DEFAULTS, JSON_FILE, MD_FILE, COMMAND};
