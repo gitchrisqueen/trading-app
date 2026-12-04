@@ -253,11 +253,34 @@ ending at the holdout boundary. `purpose` names the range; it is not in the conf
 - **Reported:** the list in "Real-data runs" above, for the full range, beside the one-year result and the
   benchmark's reference run, and whether the full range changes what the one-year result suggests.
 
-**How the run was made.** The gate-on config is the JSON in "Real-data runs" above with `"from": "2019-05-01"`,
-`"to": "2025-12-01"` and the gate-on keys (config hash `9511504d…`). The config file and the log live in a folder
-outside the repo (`$CFG`), because the run command refuses a working tree with changes or untracked files that are not
-git-ignored (the trial ledger aside) unless `--allow-dirty` is given, which this run did not use. From the repo root,
-with the data fetched under `data/` ([benchmark-tsmom.md](benchmark-tsmom.md), "Running it"):
+**How the run was made.** The gate-on config, `$CFG/v02b-on.json`, exactly as run:
+
+```json
+{
+  "family": "v02-slow-trend",
+  "purpose": "V02b pair, gate on: every rule switch at its spec value plus the slow-trend gate, BTC-PERPETUAL, daily preset, default costs; full research range 2019-05-01 to 2025-12-01 (issue #190)",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1,
+  "slowTrendGate": "on"
+}
+```
+
+Its config hash is `9511504d4e3cb42975864d4e64a786603ede54e76435850096c463b4628181c1` (`family` and `purpose` are
+not in it); a rerun writes it as `config_hash` in the trial's `started` record. The gate-off side is the reversal
+config of [variant-zone-break.md](variant-zone-break.md), "Full research range (V03b, issue #187)" (the JSON in that
+page's "Real-data runs" with the same `from` and `to`), config hash
+`9077656dde795d43cf890c12c403986145402a154349aa107597cdad82d12856`; its trial `tr_a19c7420c61d42a2` ran on commit
+45d7464 (master 6da8ac0 plus that page's documentation commit), and that page gives its command.
+
+The config file and the log live in a folder outside the repo (`$CFG`), because the run command refuses a working
+tree with changes or untracked files that are not git-ignored (the trial ledger aside) unless `--allow-dirty` is
+given, which this run did not use. From the repo root, with the data fetched under `data/`
+([benchmark-tsmom.md](benchmark-tsmom.md), "Running it"):
 
 ```bash
 node --max-old-space-size=12000 scripts/backtest/run.js --config "$CFG/v02b-on.json" --run-id v02b-on \
@@ -270,6 +293,45 @@ The halt and pauses are the log's `RISK LIMIT` lines (the log is not committed);
 `liquidity` `taker`; blocked brackets, removed trades and the slow trend come from `decisions.json` (`blockedUid` and
 `slowTrend`) matched by bracket uid against the gate-off run's `tradelog.csv`. The run had a watchdog that sends
 `SIGTERM` after 6 hours; it took 451 s.
+
+The comparison figures below come from this script, saved as `$CFG/compare.js` and run with the two run folders
+(`node "$CFG/compare.js" runs/v03b-reversal runs/v02b-on`, the gate-off folder from the #187 run):
+
+```js
+const fs = require('fs');
+const [off, on] = process.argv.slice(2);
+const csv = (d) => {
+    const [head, ...rows] = fs.readFileSync(`${d}/tradelog.csv`, 'utf8').trim().split('\n').map(l => l.split(','));
+    return rows.map(r => Object.fromEntries(head.map((h, i) => [h, r[i]]))).filter(t => t.r_multiple !== '');
+};
+const mean = (ts, f) => (ts.reduce((a, t) => a + f(t), 0) / ts.length).toFixed(3);
+const net = t => +t.r_multiple;
+const gross = t => +t.r_multiple + +t.fees_r - +t.funding_r;
+const [a, b] = [csv(off), csv(on)];
+const dec = JSON.parse(fs.readFileSync(`${on}/decisions.json`, 'utf8'));
+const blocked = new Map();
+dec.filter(d => d.blockedUid).forEach(d => { if (!blocked.has(d.blockedUid)) blocked.set(d.blockedUid, d.time); });
+const offHalt = Date.parse(a[a.length - 1].exit_time);
+const onLast = Date.parse(b[b.length - 1].entry_time);
+const times = [...blocked.values()];
+console.log('brackets blocked', blocked.size, 'before gate-off halt', times.filter(t => t <= offHalt).length,
+    'before gate-on last entry', times.filter(t => t <= onLast).length);
+const removed = a.filter(t => blocked.has(t.uid));
+console.log('removed', removed.length, 'shorts', removed.filter(t => t.side === 'short').length,
+    'mean R', mean(removed, net));
+const inA = new Set(a.map(t => t.uid));
+const only = b.filter(t => !inA.has(t.uid));
+console.log('in both', b.length - only.length, 'gate-on only', only.length, 'mean R', mean(only, net));
+const same = b.filter(t => Date.parse(t.entry_time) <= offHalt);
+console.log('same period', same.length, 'long', same.filter(t => t.side === 'long').length,
+    'wins', same.filter(t => net(t) > 0).length, 'net', mean(same, net), 'gross', mean(same, gross));
+const days = new Map();
+dec.forEach((d) => {
+    if (d.slowTrend && d.slowTrend.barTime !== null) days.set(d.slowTrend.barTime, d.slowTrend.direction);
+});
+const dirs = [...days.entries()].sort((x, y) => x[0] - y[0]).map(e => e[1]);
+console.log('daily bars', dirs.length, 'sign changes', dirs.filter((d, i) => i > 0 && d !== dirs[i - 1]).length);
+```
 
 ### Results, full range
 
@@ -301,7 +363,7 @@ item 2) a halt in a test window fails a candidate; both configurations would fai
 | Equity at the end, BTC; Sharpe in BTC over 2,407 daily returns | 0.8716; -0.89 | 0.8524; -0.52 |
 
 **The trades the gate removed.** The gate-on run blocked 20,721 distinct brackets over the whole replay (the engine
-keeps queuing and scoring after a halt): 360 before the gate-off run's halt and 1,323 before its own last entry. 15 of
+keeps queuing and scoring after a halt): 360 before the gate-off run's halt and 1,320 before its own last entry. 15 of
 the gate-off run's 23 trades were brackets the gate blocked, all shorts, with a mean of -0.321 R. 8 trades are in both
 runs; 74 are in the gate-on run only, with a mean of -0.374 R. One bracket is open at a time, so the gated run is not
 the baseline minus some trades.
