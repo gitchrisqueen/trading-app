@@ -52,7 +52,7 @@ Nine of ten modules are at 70% or more. Zones is below it and is the follow-up w
 
 **curve.js, E06f-a (issue #262), measured on 2026-12-04, not reproduced by CI.** The row above is the score of `src/engine/curve.js` with the new `engine.curve` suite in its test set, measured at commit `65d826c` (master `c76526b` plus this change; `curve.js` itself is unchanged). It was 62.5% before (160 killed, 39 survived, 57 no coverage). The new suite covers the placement code after `pickZonesLegacy`, the nearest-zone choice for both sides (every tier and tie-break in both storage orders) and the leg-out reading. Every one of the 15 survivors is classed as equivalent below; none is left as a gap.
 
-**trend.js, E06f-a (issue #262), measured on 2026-12-04, not reproduced by CI.** The row above is the score of `src/engine/trend.js` with the new `engine.trend` suite in its test set (`engine.context`, `engine.modules` and `engine.trend` together), measured at commit `7633fdc` (master `64a51bf` plus this change; `trend.js` itself is unchanged). It was 36.4% before (120 killed, 55 survived, 155 no coverage). The new suite covers the legacy trend (`determineTrendLegacy`), `specRetainFromIndex` and `isPivotAt`, the pivot edges (a flat top or bottom, every one of the `len` bars on each side) and the edges of the spec trend (a tolerance that cannot be read, `pivotLen` and `atrPeriod` at their limits). Every one of the 11 survivors is classed as equivalent below.
+**trend.js, E06f-a (issue #262), measured on 2026-12-04, not reproduced by CI.** The row above is the score of `src/engine/trend.js` with the new `engine.trend` suite in its test set (`engine.context`, `engine.modules` and `engine.trend` together), measured at commit `90196d5` (master `64a51bf` plus this change; `trend.js` itself is unchanged). It was 36.4% before (120 killed, 55 survived, 155 no coverage). The new suite covers the legacy trend (`determineTrendLegacy`), `specRetainFromIndex` and `isPivotAt`, the pivot edges (a flat top or bottom, every one of the `len` bars on each side) and the edges of the spec trend (a tolerance that cannot be read, `pivotLen` and `atrPeriod` at their limits). Every one of the 11 survivors is classed as equivalent below.
 
 Before master was merged (head `7ae25d7`, the same runner), the scores were candles 78.0, zones 84.4, freshness 90.5, curve 62.5, trend 49.4, matrix 90.4, oddsenhancers 87.7, sizing 82.6, exits 84.1 and tradeplan 70.3 (that tradeplan test set lacked the master zonebreak and zonepair suites). Master added code to zones, freshness, exits, trend and tradeplan. The lower numbers there are most likely code that its tests do not kill, but the test sets changed too (zonebreak and zonepair were added to the zones and tradeplan sets), so the drop is not pinned on one cause.
 
@@ -79,7 +79,7 @@ Rows 62, 108, 157 and 256 are equivalent under two engine invariants, not for ev
 | 256 | the same comparison in `placeOnCurveLegacy` | Same reason. |
 | 264, 265, 266, 267 | the labels `'supplyProx'`, `'equLow'`, `'equHigh'`, `'demandProx'` become `""` | Only the label `'currentPrice'` is looked up (line 270); the other four are never read. |
 
-### trend.js (11 survivors, all equivalent; lines as at `7633fdc`)
+### trend.js (11 survivors, all equivalent; lines as at `90196d5`)
 
 | Line | Mutation | Why no test can see it |
 |---|---|---|
