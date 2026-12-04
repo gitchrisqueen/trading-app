@@ -192,10 +192,44 @@ timeout, which is the failure to expect on a very slow runner.
   (above), not perturbed.
 - Leaks that act only on data shapes the fixtures lack: bars with gaps, a manifest with recorded gaps, a different
   venue or an instrument with a spec of its own.
-- The portfolio runner and the walk-forward runner. They run every leg and window through the same `runFromConfig`
-  that is covered here, but the pooling and the window selection are not: issue #182.
+- Anything the runner test below does not reach: it uses `tsmom` on sparse daily bars only, so the R-based overlap
+  rows of the portfolio summary are empty there and no zones leg or window is run. A leak that only the zones engine
+  would show inside a leg or window is covered by the single-run test above, not by this one. The walk-forward
+  selection with several candidates runs on a small stand-in window runner, not on the engine (a `tsmom` base takes
+  one candidate), and its training scores for the real windows use a fixed risk unit that the test chooses.
 - Strategy logic that is correct today and not exercised: the `zones` scenario runs the default parameters, and a leak
   that only a legacy rule set or a non-default exit plan would show needs its own scenario.
+
+### The portfolio and walk-forward runners (issue #182)
+
+`__tests__/eval.lookahead.runners.unit.test.js` (also run by `npm run eval:lookahead`) applies the same idea to the two
+runners that call `runFromConfig` once per leg or window. It uses `tsmom` on sparse daily synthetic bars, so each test
+runs in seconds. It changes no code in `src/` or `scripts/`.
+
+- **Portfolio** (`runPortfolio`, two legs on different paths). One leg's bars are changed (`shift`, `reflect`, `nudge`)
+  from a cut time T on. The other leg's trades, ledger hash and summary row must be identical to the original run. The
+  changed leg's trades that closed before T must be identical. The test also rebuilds a pooled summary from those
+  trades with `summarise` and compares the weekly overlap rows that start before T's week, but that adds little: the
+  trades it is built from are already compared, and `tsmom` trades carry no R multiple, so the runner's own pooled
+  figures and overlap rows are empty here. The runner's pooled step is therefore not covered. Trial ids carry the wall
+  clock, so the test pins the trial start time to make summary rows comparable.
+- **Walk-forward** (`runWalkForward`). Changing the bars after a fold's training window ends must change none of that
+  fold's candidate scores or its selected candidate. Changing them after its test window ends must also change none of
+  its test trades, while the next fold's trades do change. The stitched out-of-sample trades of the first fold must
+  equal those of a walk-forward whose data and `to` end at that fold's test boundary. This runs on the real window
+  runner (one candidate, so its selected candidate cannot vary) and on a stand-in window runner with three candidates,
+  so that selection compares different scores. Only two folds are built and every perturbation starts at fold 1's
+  boundaries.
+- **Negative controls, and what they prove.** The portfolio check must fail when leg 1's data is replaced by a copy of
+  leg 2's bars moved one day earlier, and must pass on the clean run. That shows the comparison detects a dependence of
+  one leg on another leg's later data; `runPortfolio` has no cross-leg channel of its own, so a leak in `summarise` or
+  `planLegs` is not controlled. The walk-forward check must fail for a stand-in window runner that scores candidates
+  in training with bars from the next window, and must pass for the honest stand-in. That shows the comparison detects
+  a window runner that reads past its window. A leak inside `runWalkForward` or `selectCandidate` themselves, a leak
+  in the real window runner, and a stitching error have no negative control.
+- **Running it.** `npx jest eval.lookahead.runners --coverage=false` (about 3.5 s measured locally on 2026-12-04, not
+  reproduced by CI), or `-t 'portfolio lookahead'` and `-t 'walk-forward lookahead'`. A failure prints a short message
+  such as `leg 1 ledger hash differs` or `fold 1 candidate scores differ`, with the kind of change in the test title.
 
 ## Determinism test (E06c)
 
