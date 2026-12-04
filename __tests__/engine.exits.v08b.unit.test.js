@@ -271,6 +271,7 @@ function engine(x, params, size = 30) {
     tl.closedBars = [];
     tl.getClosedBars = () => tl.closedBars;
     jest.spyOn(tl, 'getBracketTradeSize').mockReturnValue({size: size, reason: null});
+    tl.testClock = clock;
     return tl;
 }
 
@@ -471,17 +472,78 @@ describe('after the partial fill', () => {
         expect(x.live.size).toBe(0);
     });
 
-    test('the edit refused or thrown: the rest is closed at market', async () => {
+    test('the edit refused or thrown: the old stop stays; one retry on a poll 1 s later; refused again, the rest is' +
+        ' closed at market (issue #252)', async () => {
         for (const mode of ['false', 'throw']) {
             const x = exchange();
             const tl = engine(x, ON);
             await filled(tl, x);
             x.editMode = mode;
             await partialFills(tl, x);
+            // The update's own poll comes too soon for the retry: nothing is closed, the old stop rests
+            expect(x.editStopOrder).toHaveBeenCalledTimes(1);
+            expect(x.closeOpenPosition).not.toHaveBeenCalled();
+            expect(leg(x, 'stop')).toMatchObject({amount: 30, stop_price: 9900});
+            expect(tl.activeBracket).toMatchObject({uid: UID, state: 'armed'});
+            expect(alert.mock.calls.some((c) => /Could not cut the stop to the position 20 after the partial target:/
+                .test(c[0]) && /tried once more/.test(c[0]))).toBe(true);
+            tl.testClock.t += 999;
+            await tl.handleOpenOrders();
+            expect(x.editStopOrder).toHaveBeenCalledTimes(1);
+            tl.testClock.t += 1;
+            await tl.handleOpenOrders();
+            expect(x.editStopOrder).toHaveBeenCalledTimes(2);
             expect(x.closeOpenPosition).toHaveBeenCalledTimes(1);
             expect(x.live.size).toBe(0);
             expect(tl.activeBracket).toBeNull();
+            expect(tl.tradeManager._stopFitRetry.has(UID)).toBe(false);
         }
+    });
+
+    test('a refused cut whose retry is accepted keeps the trade, with the stop cut to the position', async () => {
+        const x = exchange();
+        const tl = engine(x, ON);
+        await filled(tl, x);
+        x.editMode = 'false';
+        await partialFills(tl, x);
+        x.editMode = 'ok';
+        tl.testClock.t += 1000;
+        await tl.handleOpenOrders();
+        expect(x.editStopOrder.mock.calls).toEqual([[UID + '|stop', 20, 10000], [UID + '|stop', 20, 10000]]);
+        expect(leg(x, 'stop')).toMatchObject({amount: 20, stop_price: 10000});
+        expect(x.closeOpenPosition).not.toHaveBeenCalled();
+        expect(tl.tradeManager._stopFitRetry.has(UID)).toBe(false);
+    });
+
+    test('a refused breakeven move with the size already cut is retried too, not left behind', async () => {
+        const x = exchange();
+        const tl = engine(x, ON);
+        await filled(tl, x);
+        // An update still 'open' cuts the stop to 20 at its old price (no breakeven before the leg is complete)
+        await partialFills(tl, x, 10, 20, 'open');
+        expect(leg(x, 'stop')).toMatchObject({amount: 20, stop_price: 9900});
+        // The leg completes: only the price moves (breakeven), and that edit is refused. The stop is not larger than
+        // the position, so only the retry mark brings the edit back
+        x.editMode = 'false';
+        await partialFills(tl, x, 10, 20);
+        expect(x.editStopOrder.mock.calls.slice(-1)).toEqual([[UID + '|stop', 20, 10000]]);
+        expect(x.closeOpenPosition).not.toHaveBeenCalled();
+        x.editMode = 'ok';
+        tl.testClock.t += 1000;
+        await tl.handleOpenOrders();
+        expect(leg(x, 'stop')).toMatchObject({amount: 20, stop_price: 10000});
+        expect(x.closeOpenPosition).not.toHaveBeenCalled();
+    });
+
+    test('the retry mark is dropped when the bracket finishes', async () => {
+        const x = exchange();
+        const tl = engine(x, ON);
+        await filled(tl, x);
+        x.editMode = 'false';
+        await partialFills(tl, x);
+        expect(tl.tradeManager._stopFitRetry.has(UID)).toBe(true);
+        tl.markBracketFinished(UID);
+        expect(tl.tradeManager._stopFitRetry.has(UID)).toBe(false);
     });
 
     test('an edit dropped silently: the next poll sees the stop still larger and closes the rest', async () => {

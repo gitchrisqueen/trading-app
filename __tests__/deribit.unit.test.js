@@ -414,6 +414,25 @@ describe('editStopOrder reports whether the exchange took the edit (issue #151)'
         await expect(d.editStopOrder('ord-1', 30, 10000)).resolves.toBe(true);
         expect(logSpy).not.toHaveBeenCalled();
     });
+
+    test('a failure keeps the exchange error for the caller (issue #252); an accepted edit clears it', async () => {
+        expect(d.lastStopEditError).toBeNull();
+        api.editOrder = jest.fn(() => Promise.resolve({error: {code: 10028, message: 'too_many_requests'}}));
+        await expect(d.editStopOrder('ord-1', 30, 10000)).resolves.toBe(false);
+        expect(d.lastStopEditError).toEqual({orderId: 'ord-1', code: 10028, message: 'too_many_requests'});
+        api.editOrder = jest.fn(() => Promise.reject(new Error('connection lost')));
+        await expect(d.editStopOrder('ord-2', 30, 10000)).resolves.toBe(false);
+        expect(d.lastStopEditError).toEqual({orderId: 'ord-2', code: null, message: 'connection lost'});
+        api.editOrder = jest.fn(() => Promise.reject({code: 13009, message: 'unauthorized'}));
+        await expect(d.editStopOrder('ord-3', 30, 10000)).resolves.toBe(false);
+        expect(d.lastStopEditError).toEqual({orderId: 'ord-3', code: 13009, message: 'unauthorized'});
+        api.editOrder = jest.fn(() => Promise.reject('timeout'));
+        await expect(d.editStopOrder('ord-4', 30, 10000)).resolves.toBe(false);
+        expect(d.lastStopEditError).toEqual({orderId: 'ord-4', code: null, message: 'timeout'});
+        api.editOrder = jest.fn(() => Promise.resolve({result: {}}));
+        await expect(d.editStopOrder('ord-4', 30, 10000)).resolves.toBe(true);
+        expect(d.lastStopEditError).toBeNull();
+    });
 });
 
 describe('placeOrder rejects an order type it does not know (issue #156)', () => {

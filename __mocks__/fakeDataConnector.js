@@ -46,6 +46,9 @@ class FakeDataConnector extends iDataConnector {
         };
         this.barCallbacks = new Map();
         this.orderCallbacks = new Map();
+        // Issue #252: {code, message} makes editStopOrder refuse; null accepts
+        this.editStopRefusal = options.editStopRefusal || null;
+        this.lastStopEditError = null;
     }
 
     _record(method, args) {
@@ -161,9 +164,18 @@ class FakeDataConnector extends iDataConnector {
         this._record('cancelByLabel', arguments);
     }
 
-    /** Resolves true: the fake accepts every edit (iDataConnector: false would mean the edit failed). */
+    /**
+     * Resolves true: the fake accepts every edit (iDataConnector: false would mean the edit failed). With
+     * `editStopRefusal` set to {code, message}, it refuses instead: resolves false and keeps the error in
+     * `lastStopEditError` with the order id, as the Deribit connector does (issue #252).
+     */
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
         this._record('editStopOrder', arguments);
+        if (this.editStopRefusal) {
+            this.lastStopEditError = Object.assign({orderId: orderId}, this.editStopRefusal);
+            return false;
+        }
+        this.lastStopEditError = null;
         return true;
     }
 
