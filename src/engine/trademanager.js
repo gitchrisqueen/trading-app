@@ -1071,8 +1071,16 @@ class TradeManager {
     // Invariant (issue #121): an entry fill for this process ends in one of two states, protective legs placed
     // for the filled amount or the position closed at market (flattenBracket). Every return below is one of:
     // legs placed now or already placed for this amount; the position flattened; nothing open to protect
-    // (position flat); or the fill belongs to another bracket's position, which that bracket's poll protects.
+    // (position flat); the fill belongs to another bracket's position, which that bracket's poll protects; or the
+    // position is still unknown after a refresh, which is never guessed: the poll that follows handles it (#152).
     async _armProtectiveLegs(uid, entryDirection, filledAmount) {
+        let readsSize = !this.activeBracket || this._finishedUids.has(uid);
+        if (readsSize && typeof this.broker.getInitialPosition === 'function') {
+            // Issue #152: an untracked or finished bracket's fill acts on the position size, and the connector's
+            // cached position may not yet include this fill. Read it fresh first. A broker without the method
+            // (SimBroker) keeps its position current, so nothing changes there.
+            await this.refreshPosition();
+        }
         if (this._finishedUids.has(uid)) {
             return await this.closeFinishedFill(uid, filledAmount);
         }
@@ -1112,13 +1120,19 @@ class TradeManager {
             let direction = (entryDirection + '').toLowerCase();
             let matches = size !== null && ((size > 0 && direction.indexOf('buy') !== -1) ||
                 (size < 0 && direction.indexOf('sell') !== -1));
+            if (size === null) {
+                // No adoption and no close without a known size: the next poll reads it again and adopts or closes
+                this.alert(`UID ${uid} | Fill ${filledAmount} for an untracked bracket with the position unknown.` +
+                    ` Not adopted; the next poll handles the position.`);
+                return false;
+            }
             if (size === 0) {
                 // Nothing is open, so there is nothing to protect
                 this.log(`Bracket UID: ${uid} | Fill for an untracked bracket not adopted (position: ${size})`);
                 return false;
             }
             if (!matches) {
-                // Unknown, or open against the entry: no bracket can own it, so close it now
+                // Open against the entry: no bracket can own it, so close it now
                 this.alert(`UID ${uid} | Fill for an untracked bracket with position ${size} that it cannot own.` +
                     ` Closing position.`);
                 await this.flattenBracket(uid);
@@ -1199,8 +1213,8 @@ class TradeManager {
     /**
      * An entry fill for a bracket this process has already finished (a late or replayed update, or an entry
      * remainder that filled after the bracket ended). Its legs are gone and are never placed again, so:
-     * another active bracket owns the position (its poll protects it); a flat position needs nothing; any other
-     * position is closed at market now.
+     * another active bracket owns the position (its poll protects it); a flat position needs nothing; an unknown
+     * position is left to the next poll (#152); any other position is closed at market now.
      * @param uid
      * @param filledAmount
      * @returns {Promise<boolean>} true when nothing had to be closed
@@ -1212,6 +1226,11 @@ class TradeManager {
             return true;
         }
         let size = this.readPositionSize();
+        if (size === null) {
+            this.alert(`UID ${uid} | Entry fill ${filledAmount} for a finished bracket with the position unknown.` +
+                ` Not closed on a guess; the next poll handles the position.`);
+            return false;
+        }
         if (size === 0) {
             this.log(`Bracket UID: ${uid} | Fill update for a finished bracket ignored: position flat`);
             return true;
