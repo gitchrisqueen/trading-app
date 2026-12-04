@@ -27,6 +27,7 @@ Callers are named by file and method, so the table survives line moves.
 | `getCurrentPriceStored` | `instrument: string` | `number`, 0 if none (sync) | tradinglogic.js `getCurrentPrice` |
 | `isLoggedIn` | none | `boolean` (sync) | tradinglogic.js `getAccountTotalUSD` |
 | `getAccountTotalBTC` | none | `number` (sync) | tradinglogic.js `getAccountTotalUSD` |
+| `getAccountTotal` | `currency: string` | `number` (sync); `NaN` when the total is unknown (see below) | tradinglogic.js `getSizingEquity`, `getRiskEquity` (instruments not settled in BTC) |
 | `getPosition` | none | `{size, floating_profit_loss, leverage}` (sync); `size` is null when unknown | tradinglogic.js `getLeverage`; trademanager.js `readPositionSize` |
 | `getOpenOrders` | `instrument: string` | `Promise<{result: OpenOrder[]}>`, or `null` when the request failed | trademanager.js `getOpenOrdersAsBracketOrdersMap` |
 | `placeOrder` | `instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false` | `Promise<void>`, rejects on error | trademanager.js `getOrderPromise` |
@@ -64,10 +65,6 @@ contractSize, settlementCurrency, takerFee, minSize?, slippageTicks?}`. `Trading
 when the engine has no `instrumentSpec` option; with neither, no trade is sized. `Deribit`, `SimBroker`,
 `HistoricalDataConnector` and the fake have it.
 
-`getAccountTotal(currency)` (T18) returns the account total in one settlement currency. It is called only for an
-instrument that does not settle in BTC (`getAccountTotalBTC` covers BTC). `SimBroker` and `HistoricalDataConnector`
-have it; `Deribit` does not, so an ETH-settled instrument is not sized there.
-
 `getInitialPosition(instrument)` is called only when the connector has it (trademanager.js `refreshPosition`), to re-read the position after a market close or while it is unknown. A connector without it keeps the position its subscriptions report.
 
 `refreshPositionIfOlderThan(instrument, maxAgeMs)` (issue #169) is called once per poll when the connector has it
@@ -79,6 +76,26 @@ read, so a throttled endpoint is not asked once per poll. The limit is the engin
 1 h, default 30 s; a missing key is the default). `Deribit` has it; `SimBroker`, whose position is always current,
 does not. In `Deribit`, `getInitialPosition` sends one read at a time, and a subscription message that arrives while a
 read is in flight is kept over the read's answer or failure.
+
+## Account total per currency
+
+`getAccountTotal(currency)` (T18; in the interface since issue #154) returns the account total in one settlement
+currency, with the meaning of `getAccountTotalBTC`: the equity, which already includes the open P&L.
+`getAccountTotal('BTC')` equals `getAccountTotalBTC()`. The engine calls it only for an instrument that does not
+settle in BTC. `Deribit` keeps one portfolio per currency named in its `accountCurrencies` constructor option, each
+filled by `get_account_summary(<currency>)` and the `user.portfolio.<currency>` channel after BTC is set up. A
+currency it was not asked to track, or that has not reported a finite equity, is `NaN`, never 0. BTC is unchanged:
+it reads `getAccountTotalBTC()`, whose starting portfolio holds an equity of 0 until the first BTC summary. A failed
+summary or subscription for one currency is printed with `console.error` and leaves that currency `NaN`; BTC is not
+affected.
+The client resolves an exchange error as `{error}` rather than rejecting, so a rejection, an `{error}` reply, a summary
+without a finite equity, and a subscribe reply that does not list the channel all count as failures. After a failed
+subscription no listener is added. Limit: a currency other than BTC records no receive time and has no refresh, so a
+total keeps its last value while its channel is quiet; the client re-subscribes its channels on reconnect. The
+freshness check and the refresh for these currencies are part of #284.
+The fake returns its `accountTotals` entry or `NaN`. `SimBroker` and `HistoricalDataConnector` throw for a currency
+no instrument settles in. The risk limits still read `Deribit`'s equity from `getEquitySnapshot`, which is BTC only,
+so with risk limits on, an instrument settled in another coin still has every entry refused there (equity unknown).
 
 ## Known gap in `Deribit`
 

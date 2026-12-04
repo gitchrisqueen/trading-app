@@ -29,6 +29,11 @@ class Deribit extends iDataConnector {
             (options && options.env) || process.env);
         this._chalk = null;
         this.loadChalk();
+        // Settlement currencies other than BTC whose account total is tracked (issue #154), each with its own
+        // portfolio, filled by its account summary and its portfolio channel. BTC stays in `this.portfolio`.
+        this._accountCurrencies = [...new Set(((options && options.accountCurrencies) || [])
+            .map((c) => String(c).toUpperCase()))].filter((c) => c !== 'BTC');
+        this._portfolios = new Map();
 
         if (this._debug) {
             process.on("unhandledRejection", function (reason, promise) {
@@ -160,6 +165,9 @@ class Deribit extends iDataConnector {
 
         // Subscribe to portfolio updates so we have current amounts
         await this.subscribePortfolioUpdates();
+
+        // Other settlement currencies only after BTC is set up, so a slow or failed one cannot delay or break it
+        await Promise.all(this._accountCurrencies.map((c) => this.trackAccountCurrency(c)));
     }
 
     /**
@@ -196,6 +204,68 @@ class Deribit extends iDataConnector {
      */
     getAccountTotalBTC() {
         return this.getPortfolioEquityBTC();
+    }
+
+    /**
+     * Account total in one settlement currency: the portfolio's `equity` alone, the same meaning as
+     * `getAccountTotalBTC` (Deribit's equity already includes the open P&L). BTC is `getAccountTotalBTC()`. Any other
+     * currency is NaN, never 0, until its account summary or portfolio channel has reported a finite equity; only
+     * the currencies passed as `options.accountCurrencies` are fetched. Synchronous.
+     * @param {string} currency
+     * @returns {number}
+     */
+    getAccountTotal(currency) {
+        const code = String(currency).toUpperCase();
+        if (code === 'BTC') {
+            return this.getAccountTotalBTC();
+        }
+        const portfolio = this._portfolios.get(code);
+        return portfolio && Number.isFinite(portfolio.equity) ? portfolio.equity : NaN;
+    }
+
+    /**
+     * Fetch one currency's account summary, then subscribe to its portfolio channel (issue #154). The client resolves
+     * an exchange error as `{error}` instead of rejecting, so a rejection, an `{error}` reply, a summary without a
+     * finite equity and a subscribe reply that does not list the channel all count as failures. Each is printed with
+     * console.error, even when debug is off, and leaves the currency NaN; this never rejects. After a failed
+     * subscription no listener is added, so a total that would never update is not kept.
+     * @param {string} currency  upper case, not BTC
+     * @returns {Promise<void>}
+     */
+    async trackAccountCurrency(currency) {
+        const alert = (what, reason) => console.error(`[Deribit.js] ERROR ${what}: ${currency} account total is ` +
+            `unknown until it reports: ${reason}`);
+        const why = (value) => (value && value.message ? value.message : JSON.stringify(value));
+        try {
+            const data = await this._deribitApi.get_account_summary(currency, true);
+            if (data && data['result'] && Number.isFinite(data['result'].equity)) {
+                this._portfolios.set(currency, data['result']);
+            } else {
+                alert(`Could not get ${currency} account summary`, why(data && data.error ? data.error : data));
+            }
+        } catch (error) {
+            alert(`Could not get ${currency} account summary`, why(error));
+        }
+        const channel = 'user.portfolio.' + currency.toLowerCase();
+        let failure = null;
+        try {
+            const reply = await this._deribitApi.subscribe('private', channel);
+            if (reply && reply.error) {
+                failure = reply.error;
+            } else if (reply && Array.isArray(reply.result) && !reply.result.includes(channel)) {
+                failure = 'the channel is not in the subscribe reply';
+            }
+        } catch (error) {
+            failure = error;
+        }
+        if (failure) {
+            this._portfolios.delete(currency);
+            alert(`Could Not Subscribe Channel: ${channel}`, why(failure));
+            return;
+        }
+        this._deribitApi.on(channel, (data) => {
+            this._portfolios.set(currency, data);
+        });
     }
 
     /**
