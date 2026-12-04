@@ -535,8 +535,8 @@ or artifact named beside it.
     9. Cost-aware minimum risk, #180 (PR #210, merge `e874e56`): **excluded, not tested.** PR #210 is merged, but its
        own page (`docs/variant-min-risk-cost.md`, "The values of N", Disclosure) states that whoever chose the values of
        N had seen the one-year breadth run's median stop distances and mean fees in R. That run (2024-12-01 to
-       2025-12-01, PR #157) is research-period data, so its parameters were chosen with research-period results, and
-       its PR compares three settings (N = 5, 10, 20) on research-period data. Section 2's exclusion rule applies. Its
+       2025-12-01, PR #157) is research-period data, so its values of N were set after research-period results were
+       seen. Section 2's exclusion rule applies (its reading is under "How the exclusion rule was checked" below). Its
        18 trials stay in N.
   - Not tested, not G2 candidates (section 2): partial targets (#148), meta-labelling (#102), sizing (#104), zone
     features (#105).
@@ -559,8 +559,9 @@ or artifact named beside it.
   from `sha256sum` on the files the configs name:
   - BTC-PERPETUAL `data/deribit/BTC-PERPETUAL/1/manifest.json` sha256
     `6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1`; `data/deribit/BTC-PERPETUAL/funding.csv`
-    sha256 `9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0`. Fetched 2026-12-03 to 2025-12-01; the
-    same two hashes are in the `data` of master's BTC trial records (for example `tr_ad1614900edd1501`).
+    sha256 `9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0`. The data ends before 2025-12-01 00:00
+    UTC (last month file `2025-11.csv`; `to_ms` 1764547200000 in `funding.manifest.json`). The same two hashes are in
+    the `data` of master's BTC trial records (for example `tr_ad1614900edd1501`).
   - ETH-PERPETUAL `data/deribit/ETH-PERPETUAL/1/manifest.json` sha256
     `eb267d43af8421857c293f10c97f9a33c3f13fdbc5f877dcd5a57af8a40a0f73`; `data/deribit/ETH-PERPETUAL/funding.csv`
     sha256 `2aaff8b03fa6497358d4eb5c31a06f98f38deea8c14c1b662041fd1584a1a665`. Fetched for this freeze on 2026-12-04
@@ -630,8 +631,9 @@ or artifact named beside it.
     argument, not from a result; `pivotLen` 2 unchanged). Family `gng-g2-v08a-exit`, 0 trials; research family
     `v08-exit-engineering`, 12 distinct, 12 raw. Every research-period run of it is in the trial ledger: three
     trials of this configuration (`tr_f352ac78d2edf096`, `tr_72f4e8cb45d5a088`, `tr_37fa96b7c938ee84`) and six of
-    one exit alone. Its PR reported research-period results for three settings (one year; the full range in PR #248),
-    with no choice among them: section 2 names the configuration with both exits. Its OOS stage is not blind.
+    one exit alone. Its PR reported research-period results for three settings (one year; the full range in PR #248)
+    and set no parameter from them: section 2 names the configuration with both exits, and 96 was fixed before any
+    run. Its OOS stage is not blind.
   - Row 8, portfolio runner: merge `9c9698435ba1340bf8620b325234eb2758191ca0`; two legs, BTC-PERPETUAL and
     ETH-PERPETUAL on the daily preset, each with its own data and funding history and 1 unit of its settlement
     currency, sharing the G1 c01 set, G1's rule switches, `trailMode` `off`, `stopBufferTicks` 2 and G1's `broker`,
@@ -640,23 +642,43 @@ or artifact named beside it.
     4 distinct, 4 raw. Every research-period run of it is in the trial ledger: the breadth run's four legs
     (`tr_93fd67ab88983277`, `tr_a4c25e76fadb1070`, `tr_76001e718f2759a4`, `tr_dc67a95a75cd2eca`); every later
     portfolio run on master is a V13 run, also in the ledger. Its PR reported a research-period result (2024-12-01
-    to 2025-12-01): its OOS stage is not blind. The command keeps independent accounts per leg and has no combined
-    equity curve (`docs/backtest-portfolio.md`, "Capital model").
+    to 2025-12-01): its OOS stage is not blind.
+    Commands (section 9 has no portfolio row, so they are fixed here): attempt 1 is
+    `timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/backtest/portfolio.js --config backtests/go-no-go/g2-v01c-portfolio.portfolio.json --out runs --run-id gng-g2-v01c-portfolio-a1 --writer gng-g2-v01c-portfolio > gng-logs/g2-v01c-portfolio-a1.log 2>&1`,
+    then `node --max-old-space-size=12000 scripts/backtest/report.js runs/<leg>` for each leg folder,
+    `gng-g2-v01c-portfolio-a1-01-BTC-PERPETUAL-daily` and `gng-g2-v01c-portfolio-a1-02-ETH-PERPETUAL-daily`. Cap 4 h
+    (section 4, "any other command"). `-a2` (run id `gng-g2-v01c-portfolio-a2`, log `g2-v01c-portfolio-a2.log`) only
+    under section 4's re-run rule.
+    Scoring: the command keeps independent accounts per leg, in BTC and in ETH, with no conversion and no combined
+    equity curve (`docs/backtest-portfolio.md`, "Capital model"), and the scoring commands of P1 to P3
+    (`eval:score`, `eval:risk`, `scripts/eval/stitched-score.js`) each take one run folder or one walk-forward, not a
+    portfolio. So no command at the frozen commit forms the combined account or scores the pooled trades that section
+    2 judges row 8 on, and no rule for forming them is added here: one chosen later would be a choice made after the
+    freeze. Under section 4 ("A criterion that cannot be computed counts as not passing"), every criterion of row 8
+    counts as not passing, so row 8 cannot pass out of sample. No doubled-cost twin is added for it, for the same
+    reason. It is run so that its trials and per-leg results are on record.
   - How the exclusion rule was checked, for rows 4 to 8: no commit after this document merged (`8b6344d`) changed a
     default the configs take. `git log` from each variant's merge to the frozen commit is empty for
     `src/engine/slowtrend.js`, `zonebreak.js` and `fundingfilter.js`; `src/engine/exits.js` (V08a) has three later
     commits (PRs #184, #177, #222), which add the partial target, off by default, and change no V08a value. The
     values of `DEFAULT_PARAMS` are unchanged since `8b6344d` (only comments were added), and the portfolio modules
     have no commit since `8b6344d`. None of the five PRs reports a choice of parameters made from research-period
-    results.
+    results. Reading of that clause: a PR "reports a choice of parameters made from research-period results" when
+    the candidate's parameter values were set after research-period results were seen; the parenthetical names the
+    forms those results take. A comparison that sets no parameter is not such a choice. Every variant PR ran an on
+    and off pair, and row 7's PR ran three exit settings, all with values fixed before any run; section 2 itself
+    names row 7's configuration. Row 9 is excluded on its own disclosure, that its values of N were set after the
+    breadth run's stop distances and fees in R (research-period results) were seen, not because it compared three
+    values.
     The ledger statements rest on three checks: every trial id cited by the variant's page and its merge PR is in
     `eval/trials/`; the run, walk-forward and portfolio commands write a `started` record before reading data and
     have no option to skip the ledger; and every ledger file on the freeze host (1,602 files, worktrees included)
     holds no trial absent from master's ledger. Ledgers on other hosts were not inspected.
 - Approval id `ruling-269-2026-12-03`, issue #71 comment URL (expected: https://github.com/gitchrisqueen/trading-app/issues/71#issuecomment-7373249913):
   approval id `ruling-269-2026-12-03`;
-  https://github.com/gitchrisqueen/trading-app/issues/71#issuecomment-7373249913 (resolves; posted by the repository
-  owner, 2026-12-03 09:09 UTC).
+  https://github.com/gitchrisqueen/trading-app/issues/71#issuecomment-7373249913 (resolves; posted 2026-12-03 09:09
+  UTC from the repository owner's account by the program's coordinating agent session, under the owner's delegation
+  of 2026-12-03, as the comment states; the delegation record is private).
 - Issue #134 open or closed at the frozen commit (decides the anchored check): **closed** (2026-12-03 23:01 UTC, by
   PR #177, merge `6da8ac0713c8f035faa155efd413116628593def`, an ancestor of the frozen commit). The anchored
   robustness check of section 4 runs.
