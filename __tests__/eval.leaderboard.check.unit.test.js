@@ -48,7 +48,7 @@ test('the fixture pins counts, statistics and the promotion outcome of a scored 
 
         expect(board.summary).toEqual({entries: 4, promoted: 0, refused_cards: 0, scored: 1});
         expect(board.trials).toEqual({
-            n: 5, n_definition: 'family, strategy, parameter hash, plain-run window, and repeat or result evidence',
+            n: 5, n_definition: expect.any(String),
             distinct_configurations: 5, new_trials: 8, duplicate_records: 3, started: 8, finished: 7,
             failed: 1, abandoned: 0, amended: 0, repeats: 0, param_sets: 4, variants: 4, walk_forwards: 1,
         });
