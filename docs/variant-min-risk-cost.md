@@ -302,6 +302,32 @@ run's period (BTC to 2025-03-21, ETH to 2025-01-11). They are not the trades the
 
 The off configuration of this first run is master after #179 (PR #184) and before #193.
 
+## Full research range (issue #204, fixed before the first run)
+
+Fixed on 2026-12-04, before any full-range run of this variant. No code and no parameter changes: the four committed
+configs in [examples/v13-cost-aware-min-risk/](examples/v13-cost-aware-min-risk/), with only the range changed and
+the portfolio ids `v13-off-full`, `v13-n5-full`, `v13-n10-full` and `v13-n20-full`. Eight trials, two per portfolio
+run. Code: master e874e56 (with PRs #177, #184 and #207) plus this documentation commit. The same reporting as
+"Runs" above.
+
+- **Range.** The shared `from` is `2019-05-01` and `to` is `2025-12-01`, the holdout boundary. The ETH leg has its
+  own `"from": "2019-06-17"`. Reason, from data availability alone: the daily preset loads 93 days of history before
+  `from`, so a 2019-05-01 start needs ETH 1-minute data from 2019-01-27 08:00 UTC, but the fetched ETH-PERPETUAL data
+  starts at 2019-03-14 13:03 UTC (`first_bar_ms` in its manifest), and the run command refuses the leg (`Warm-up data
+  too short`). 2019-06-17 is the earliest `from` whose warm-up (from 2019-03-15 08:00 UTC) fits. A first attempt with
+  2019-06-16 (read from the first file's start, midnight, not the first bar) was refused by the same check before any
+  leg ran, for all four configurations: no trial, no run folder, no result. No ETH full-range result of any
+  configuration existed when this was fixed. The BTC leg keeps 2019-05-01. So the two legs' weeks overlap only from
+  2019-06-17, and the pooled figures before then are BTC alone.
+
+- **The shared baseline.** The off run's BTC leg has the same config hash (`9077656d…`) and parameter hash
+  (`383fcc92…`) on e874e56 as the reversal run of issue #187 (`tr_a19c7420c61d42a2`). It is run again anyway,
+  because the pooled figures come only from one portfolio run of both legs (`npm run backtest:portfolio` pools the
+  legs it ran). It counts as one more trial. The off run's ETH leg (`656f72a6…`) has no earlier full-range trial.
+- **Run time.** One full-range BTC zone run took 470 s on this host after PR #177 (issue #187). A portfolio run
+  replays its legs in order. Each run has a 6-hour cap; a run stopped by it stays in the ledger as abandoned.
+- **Halts.** For each leg and configuration, the halt line is quoted from the run log, with its limit and date.
+
 ## Limits
 
 - Zone entries filling as taker (issue #179) do not arise here: #179's fix (PR #184) is in the code these runs used,
