@@ -256,7 +256,7 @@ describe('specRetainFromIndex: the oldest bar the spec trend can read on its nex
 
     test('the oldest bar of the third newest pivot of the side that reaches back furthest, less its left bars', () => {
         // 30 bars, pivotLen 1: pivot lows at 28, 26, 24 and pivot highs at 27, 25, 23. The third newest of the
-        // highs is bar 23, less 1 left bar: 22. A long ATR period (30) makes the pivots the limit.
+        // highs is bar 23, less 1 left bar: 22. A short ATR period (1) keeps only 2 bars, so the pivots are the limit.
         expect(trend.specRetainFromIndex(zigzag(30), P1({atrPeriod: 1}))).toBe(22);
         // and with 31 bars every pivot moves one bar on
         expect(trend.specRetainFromIndex(zigzag(31), P1({atrPeriod: 1}))).toBe(23);
@@ -279,7 +279,7 @@ describe('specRetainFromIndex: the oldest bar the spec trend can read on its nex
     });
 
     test('the answer is never negative: a short series keeps every bar', () => {
-        // 12 bars hold three pivots of each side (the oldest at index 4) but only 12 - 15 < 0 bars of ATR
+        // 12 bars hold five pivots of each side, so the pivots reach back to index 4, but 12 - 15 < 0 bars of ATR
         expect(trend.specRetainFromIndex(zigzag(12), P1())).toBe(0);
     });
 

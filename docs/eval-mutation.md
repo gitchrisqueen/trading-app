@@ -110,6 +110,8 @@ Rows 62, 108, 157 and 256 are equivalent under two engine invariants, not for ev
 
 ### trend.js (11 survivors, all equivalent; lines as at `90196d5`)
 
+As for curve, each row is a reading of the code that the score does not show; no mutant was confirmed equivalent by running it. Row 55 holds for integer pivot sizes, and rows 79 hold because lines 69 and 74 cap both pivot lists at `pivotCount`.
+
 | Line | Mutation | Why no test can see it |
 |---|---|---|
 | 55 | `barRange = []` becomes `["Stryker was here"]` | For integer pivot sizes (a non-integer one fails in both versions) the extra element sits at the end of the window and is the first thing popped (line 63). Until then a window that reaches the full length contains it, `Math.max` over it is NaN, and NaN never equals a bar's high or low, so it is never a pivot. The first window checked after the pop holds only real bars. |
