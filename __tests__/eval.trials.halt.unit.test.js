@@ -105,6 +105,14 @@ describe('the finished record', () => {
         expect(() => finish(freshDir(), 'bad', {halt})).toThrow(/halt is malformed/);
     });
 
+    test('a local path in the halt text is redacted, not refused', () => {
+        const halt = Object.assign({}, HALT, {limit: 'state-file', kind: 'other',
+            reason: 'risk state could not be read: ENOENT, open \'/home/someone/run/state.json\''});
+        const rec = finish(freshDir(), 'pathy', {halt});
+        expect(rec.halt.reason).toBe('risk state could not be read: ENOENT, open \'<local-path>\'');
+        expect(rec.halt.limit).toBe('state-file');
+    });
+
     test('a halt with a null last fill and null figures is accepted', () => {
         const halt = Object.assign({}, HALT, {last_fill_at: null, equity: null, high_water: null, drawdown_pct: null,
             currency: null, measured: null, threshold: null, reason: null});

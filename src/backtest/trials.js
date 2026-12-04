@@ -1102,12 +1102,25 @@ function endTrial(handle, stage, fields, options) {
  * Write the `finished` record: {ledgerSha256, wallSeconds, metrics (an object from summariseReturns, or null),
  * metricsError (text, optional), summary (optional counts)}.
  */
+/** A halt record with local paths removed from its engine-written text fields (`measured`, `threshold`, `reason`). */
+function redactHaltText(halt) {
+    const out = Object.assign({}, halt);
+    for (const key of ['measured', 'threshold', 'reason']) {
+        if (typeof out[key] === 'string') {
+            out[key] = redactLocalPaths(out[key], REPO_ROOT);
+        }
+    }
+    return out;
+}
+
 function finishTrial(handle, fields, options = {}) {
     const extra = {ledger_sha256: fields.ledgerSha256, wall_seconds: fields.wallSeconds,
         summary: fields.summary || null, metrics: fields.metrics || null};
     // `halt`: the risk-limit halt record, or null for a run that was not halted. Left out when the caller gives none.
+    // Its free text comes from the engine (a state-file error message can name a file), so local paths are redacted
+    // as for `error`, rather than letting assertNoLocalPaths refuse the whole record.
     if (fields.halt !== undefined) {
-        extra.halt = fields.halt;
+        extra.halt = fields.halt === null ? null : redactHaltText(fields.halt);
     }
     if (fields.metricsError) {
         extra.metrics_error = redactLocalPaths(String(fields.metricsError), REPO_ROOT);

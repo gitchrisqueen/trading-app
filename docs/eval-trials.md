@@ -107,13 +107,13 @@ Since issue #245, a `finished` record holds `halt`: why the engine's risk limits
 
 | Field | Meaning |
 |---|---|
-| `kind` | `drawdown`, `daily-loss`, `clock-check` (the clock-jump and trading-day checks, engine limit `clock-skew`) or `other` |
+| `kind` | `drawdown`, `clock-check` (the clock-jump and trading-day checks, engine limit `clock-skew`) or `other`. `daily-loss` is reserved: the daily-loss limit pauses and never halts today, so no record carries it |
 | `limit` | The engine's own name for the limit that tripped (`drawdown`, `clock-skew`, `kill-switch`, `handler-errors`, `stuck-handler`, `failed-closes`, `state-file`), so an `other` halt still says which |
 | `at` | The simulated time the halt was raised: the close of the bar in which the engine saw it |
 | `last_fill_at` | The time of the last fill at or before `at`, from the broker ledger (the open time of its bar); `null` when nothing had filled |
 | `equity`, `high_water`, `currency` | The equity the limits last observed, their high-water mark, and the settlement currency of both |
 | `drawdown_pct` | `(high_water - equity) / high_water` in percent, from those two numbers; `null` when either is unknown |
-| `measured`, `threshold`, `reason` | What the engine reported: the measured value and the limit as text, and its reason (`null` when it gave none) |
+| `measured`, `threshold`, `reason` | What the engine reported: the measured value and the limit as text, and its reason (`null` when it gave none). Local paths in them are redacted as in `error` |
 
 - **Not halted.** A run that was not halted, a benchmark (`tsmom`, `carry`: they have no risk limits) and a run whose engine reported no halt have `"halt": null`.
 - **Record version.** `halt` is an optional field of a `finished` record, like `metrics.weekly_return`, so the record stays version 1 and the hash chain is unchanged: a record is chained by the hash of its line, and a line with the field is one more line. Verification refuses a malformed halt (`halt is malformed`).
