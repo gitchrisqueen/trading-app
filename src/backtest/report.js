@@ -290,11 +290,15 @@ function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies, 
     if (anomalies.length) {
         lines.push('## Ledger anomalies', '');
         anomalies.forEach(a => {
-            const detail = a.type === 'entry_rejected' ?
-                `: ${a.order_type} ${a.price}, refused by the broker: ${a.reason}` :
-                a.type === 'entry_open_at_end' ?
-                `: ${a.order_type} ${a.price}, rested ${Math.round(a.rested_minutes * 10) / 10} minutes to the ` +
-                `${a.rest_basis} (${a.note})` : '';
+            let detail = '';
+            if (a.type === 'entry_rejected') {
+                detail = `: ${a.order_type} ${a.price}, refused by the broker: ${a.reason}`;
+            } else if (a.type === 'entry_open_at_end') {
+                detail = `: ${a.order_type} ${a.price}, rested ${Math.round(a.rested_minutes * 10) / 10} minutes to ` +
+                    `the ${a.rest_basis} (${a.note})`;
+            } else if (a.type === 'netted_entry') {
+                detail = `: ${a.uid} ${a.outcome} ${a.amount} of the open position ${a.open_uid}`;
+            }
             lines.push(`- ${a.type} at ${new Date(a.time).toISOString()}${detail}`);
         });
         lines.push('');

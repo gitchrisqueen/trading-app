@@ -254,7 +254,8 @@ describe('trades still open, unfilled brackets, odd ledgers', () => {
         expect(trades[0].exit_reason).toBe('other');
         expect(trades[0].fees_ccy).toBeCloseTo(0.5 + 0.2, 10);         // 2/5 of the flip fee belongs to the long
         expect(trades[1].fees_ccy).toBeCloseTo(0.3, 10);
-        expect(anomalies.map(a => a.type)).toEqual(['position_flipped']);
+        // the flip fill is labelled `|entry`, so it also nets against the open position (#307)
+        expect(anomalies.map(a => a.type)).toEqual(['netted_entry', 'position_flipped']);
     });
 
     test('funding booked while flat is reported, not dropped', () => {
