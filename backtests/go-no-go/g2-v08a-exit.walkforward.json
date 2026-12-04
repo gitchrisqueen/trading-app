@@ -1,0 +1,50 @@
+{
+  "family": "gng-g2-v08a-exit",
+  "purpose": "G2 candidate 7: exit engineering, structure trail and time stop (V08a, issue #103, PR #161) on the G1 c01 parameter set (go-no-go freeze)",
+  "base": {
+    "instrument": "BTC-PERPETUAL",
+    "venue": "deribit",
+    "data": {
+      "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"
+    },
+    "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+    "timeframes": "daily",
+    "marketSetup": "spec",
+    "contextRules": "spec",
+    "zoneDetection": "spec",
+    "freshnessRules": "spec",
+    "scoringRules": "spec",
+    "sizingMode": "spec",
+    "exitRules": "spec",
+    "trailMode": "off",
+    "stopBufferTicks": 2,
+    "broker": {
+      "fillRule": "trade_through",
+      "slippageTicks": 2,
+      "sameBarMode": "pessimistic",
+      "restingGapFill": "limit",
+      "makerFee": 0.00015,
+      "takerFee": 0.00035
+    },
+    "startingEquityBTC": 1
+  },
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "mode": "rolling",
+  "trainMonths": 12,
+  "testMonths": 3,
+  "selection": "profit_score",
+  "minTrainTrades": 30,
+  "minTrainExpectancyR": 0,
+  "maxCandidates": 1,
+  "candidates": [
+    {
+      "scoreMode": "threshold",
+      "entryMode": "limit",
+      "exitPlan": "plan1",
+      "stopBufferAtr": 0.1,
+      "trailMode": "structure",
+      "timeStopBars": 96
+    }
+  ]
+}

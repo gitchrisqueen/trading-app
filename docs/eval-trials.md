@@ -101,6 +101,26 @@ Every line is one JSON object ending with `prev`, the sha256 of the previous lin
 
 `finished`: the same `trial_id`, `config_hash`, `run_id`, `ledger_sha256` (the broker ledger of the run), `wall_seconds`, a small `summary` (bars, fills, order requests) and `metrics`, the inputs the later statistics need from the run's trade log: `n_trades`, `mean_r`, `sd_r` (sample), `skew`, `kurtosis` (not excess), `sharpe_per_trade`, `r_sha256` (a hash of the R series) and `weekly_r` (net R by exit week, weeks starting Monday, from `week_start`), and, for a record written since issue #163, `weekly_return` (the weekly return on equity, below). `metrics` is `null` with a `metrics_error` when the report could not be built.
 
+### The halt record
+
+Since issue #245, a `finished` record holds `halt`: why the engine's risk limits stopped the run, or `null` when they did not. It comes from the run result (`runBacktest` returns it), which takes it from the engine's own risk limits at the moment they halt, not from the run log. A pause (the daily-loss pause, the loss-streak pause) is not a halt and is not recorded; the first halt of the run is.
+
+| Field | Meaning |
+|---|---|
+| `kind` | `drawdown`, `clock-check` (the clock-jump and trading-day checks, engine limit `clock-skew`) or `other`. `daily-loss` is reserved: the daily-loss limit pauses and never halts today, so no record carries it |
+| `limit` | The engine's own name for the limit that tripped (`drawdown`, `clock-skew`, `kill-switch`, `handler-errors`, `stuck-handler`, `failed-closes`, `state-file`), so an `other` halt still says which |
+| `at` | The simulated time the halt was raised: the close of the bar in which the engine saw it |
+| `last_fill_at` | The time of the last fill at or before `at`, from the broker ledger (the open time of its bar); `null` when nothing had filled |
+| `equity`, `high_water`, `currency` | The equity the limits last observed, their high-water mark, and the settlement currency of both |
+| `drawdown_pct` | `(high_water - equity) / high_water` in percent, from those two numbers; `null` when either is unknown |
+| `measured`, `threshold`, `reason` | What the engine reported: the measured value and the limit as text, and its reason (`null` when it gave none). Local paths in them are redacted as in `error` |
+
+- **Not halted.** A run that was not halted, a benchmark (`tsmom`, `carry`: they have no risk limits) and a run whose engine reported no halt have `"halt": null`.
+- **Record version.** `halt` is an optional field of a `finished` record, like `metrics.weekly_return`, so the record stays version 1 and the hash chain is unchanged: a record is chained by the hash of its line, and a line with the field is one more line. Verification refuses a malformed halt (`halt is malformed`).
+- **Older records.** A `finished` record written before issue #245 has no `halt` field, still verifies, is never rewritten, and reads as not recorded (the table's `halt` is `null`). The variant report (`npm run report:variants`, [variant-comparison.md](variant-comparison.md)) takes the halt of such a trial from `docs/reports/variant-comparison/halts.json`.
+- **Display only.** The leaderboard run entry carries `halt` and its note says it only when the record has one. No count, score floor, statistic or promotion rule reads it: N, the distinct configurations, DSR, PBO, SPA and the promotion rule are the same with or without the field. The go/no-go pre-registration decides how a halt counts against a candidate.
+- **In the table.** The JSON rows of `npm run eval:trials -- --table json` carry `halt` (the record, or `null`). It is not a CSV column.
+
 `failed`: the same identifiers, `error` (`name`, `message`) and `bars_replayed`.
 
 ### The weekly return series
@@ -265,9 +285,24 @@ The ledger's status counts are `started` (the total of `finished`, `failed`, `ab
 `param_sets` (distinct `param_hash` values) and `variants` (distinct parameter sets on distinct code).
 See below for the configuration counts reported by stats and the leaderboard.
 
-`__tests__/eval.trials.unit.test.js` ("the committed ledger verifies") is the CI check: the files committed under `eval/trials/` must verify as chains. It runs with the rest of the test suite, and no workflow was changed.
+`__tests__/eval.trials.unit.test.js` ("the committed ledger verifies") is the CI check: the files committed under `eval/trials/` must verify as chains. It runs with the rest of the test suite. The append-only check below is a separate test file.
 
 A hash chain cannot see lines cut off the end of a file, or a whole file removed, because nothing after them points back. `--against <ref>` closes that gap by requiring the current files to start with exactly the lines committed on that ref, and the run command applies the same check against `HEAD` before it starts a trial. Reviewers should run `--against origin/master` on any PR that touches `eval/`.
+
+### When the append-only check runs
+
+| Where | What runs | Compares with |
+|---|---|---|
+| Your machine, `npm test` | `__tests__/eval.trials.append-only.unit.test.js` | the merge base of `HEAD` and `origin/master` (the commit this branch was cut from, or the latest master you merged), so files other PRs added since are not blamed on you |
+| Your machine, by hand | `npm run eval:trials -- --against "$(git merge-base HEAD origin/master)"` | the same commit. With plain `--against origin/master` a branch that is behind master fails on files it has not caught up with |
+| CI, pull requests | the "Trial ledger stays append-only" step, added by PR #279, which fetches the PR base commit and runs `eval:trials --against` on it. Look for that step name in `.github/workflows/tradingapp_workflow.yml`: if it is absent, no CI step checks this yet and only the local runs above do | the PR base commit |
+| CI, the Jest step | the same test file, which is **skipped** in a default shallow checkout | nothing (see below) |
+
+The test compares the files in the checkout (committed or not) with the reference copy and fails when a file was removed, a line was removed or a line was edited. A record or file added after the reference is allowed, which covers an `amend` record and a new writer file. It uses `checkAgainst` and `readRefFiles`, the code behind `--against`, so the two checks cannot disagree. It reads only `eval/trials/`.
+
+**No default branch in the checkout.** A shallow clone (CI's default) has no `origin/master` and no history to find a merge base in. The test then does not pass quietly: Jest reports it as `skipped`, with the name `SKIPPED, not compared: ...` and the reason. A skip is chosen over a failure because a failure would turn every pull request red in a default checkout, where the fix (fetching the base commit) is a workflow change and not a code change. To make it a failure, set `EVAL_TRIALS_REQUIRE_REF=1`. To compare with a specific commit, set `EVAL_TRIALS_REF=<commit or ref>`; it is used as it is, with no merge base, so it must be the PR base commit and not a moving branch tip. A CI Jest step that fetches the PR base commit with `git fetch --no-tags --depth=1 origin <sha>` and sets those two variables would run it for real; until then the CI control is that workflow step (once #279 has merged) and nothing else: a green Jest run in a shallow checkout proves nothing about append-only.
+
+**When it fails.** The message names the file and says `fewer lines than the reference copy`, `line N differs from the reference copy` or `exists in the reference but not here`. Find the reference commit with `git merge-base HEAD origin/master`. Restore the files it names with `git checkout "$(git merge-base HEAD origin/master)" -- eval/trials/<file>.jsonl` (that brings back a removed file or the original lines of an edited one; a file you added by mistake is removed with `trash` or `git rm`), then add your records again as new lines or a new writer file. A deliberate removal is an owner decision recorded in the PR and the issue (see "Amending the ledger"), never a rewrite of history. If the failure appears on a branch that is behind master, merge `origin/master` first and run it again.
 
 ## What it uses later
 
@@ -308,7 +343,8 @@ The statistics task (deflated Sharpe ratio and probability of backtest overfitti
   records omitted. Walk-forward statistics use the windows defined in [eval-stats.md](eval-stats.md).
 - **Provenance.** `commit`, `dirty_sha256`, `data` hashes and `config_hash` say whether two trials are the same experiment.
 
-The leaderboard ([eval-leaderboard.md](eval-leaderboard.md), `npm run eval:leaderboard`) counts every trial of the merged ledger and records the head hash of every ledger file it was built from.
+The generated leaderboard counts every trial in the merged ledger and records the head hash of each ledger file.
+Trial PRs leave the generated files out of the commit. See [eval-leaderboard.md](eval-leaderboard.md).
 
 ## What the ledger cannot prevent
 

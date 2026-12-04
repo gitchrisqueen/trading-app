@@ -95,6 +95,18 @@ function validateHalts(halts, rows) {
     return problems;
 }
 
+/**
+ * The halt of a trial, in the shape of a halts.json entry. A finished record that holds a halt (issue #245) is
+ * the source; halts.json is the fallback for the older records that lack one. Display only: the halt changes no
+ * figure the report or the leaderboard computes.
+ */
+function haltFor(row, halts) {
+    const h = row.halt;
+    if (!h) return halts[row.trial_id];
+    return {halt: {limit: h.limit, date: day(h.at), drawdown_pct: h.drawdown_pct,
+        note: h.last_fill_at ? `last fill ${h.last_fill_at}` : 'no fill before the halt'}};
+}
+
 function haltText(h) {
     if (!h) return 'not recorded';
     if (!h.halt) return h.note ? `none (${escapeMd(h.note)})` : 'none';
@@ -154,7 +166,7 @@ function tableFor(rows, all, ctx) {
         lines.push(`| ${code(r.trial_id)} | ${code(r.family)} | ${code(r.run_id)} | ${r.commit.slice(0, 7)} | ` +
             `${code(r.instrument)} ${code(r.timeframe_preset)}${r.from === rangeOf(r).from ? '' :
                 ` from ${day(r.from)}`} | ${r.n_trades} | ${mean} | ${fmt(iv.mde)}${small} | ` +
-            `${noR ? 'n/a' : fmt(weeklyDrawdownR(r.weekly_r))} | ${haltText(ctx.halts[r.trial_id])} | ` +
+            `${noR ? 'n/a' : fmt(weeklyDrawdownR(r.weekly_r))} | ${haltText(haltFor(r, ctx.halts))} | ` +
             `${pairedBaseline(r, all, ctx.epochs)} | ${promotionText(ctx.entries.get(r.trial_id), ctx.codes)} |`);
     }
     return lines;
@@ -192,7 +204,7 @@ function renderReport({rows, board, halts, epochs, snapshot, date}) {
         `(${day(board.inputs.holdout_start)}); nothing here reads the holdout. The go/no-go run decides.`, '');
     const fullZone = inRange.filter(r => rangeOf(r).key === 'full' && r.status === 'finished' &&
         r.strategy === 'zones');
-    const halted = fullZone.map(r => ctx.halts[r.trial_id]).filter(h => h && h.halt && h.halt.limit === 'drawdown')
+    const halted = fullZone.map(r => haltFor(r, ctx.halts)).filter(h => h && h.halt && h.halt.limit === 'drawdown')
         .map(h => h.halt.date).sort(cmp);
     const in2019 = halted.filter(d => d < '2020-01-01').length;
     out.push(fullZone.length === 0 ? '**Full range:** no zone configuration has a finished full-range trial in this ' +
@@ -253,5 +265,5 @@ function renderReport({rows, board, halts, epochs, snapshot, date}) {
     return `${out.join('\n')}\n`;
 }
 
-module.exports = {renderReport, validateHalts, interval, weeklyDrawdownR, epochLabel, rangeOf, RANGES, BOUNDARIES,
-    BASELINE_FAMILY};
+module.exports = {renderReport, validateHalts, haltFor, haltText, interval, weeklyDrawdownR, epochLabel, rangeOf,
+    RANGES, BOUNDARIES, BASELINE_FAMILY};

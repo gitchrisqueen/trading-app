@@ -6,7 +6,7 @@ to the winner)". Code: `src/engine/risksizing.js` (pure rules), `TradingLogic.ge
 `__tests__/engine.risksizing.v09.unit.test.js`, `__tests__/engine.risksizing.lookahead.unit.test.js`.
 
 **What this is and is not.** On the leaderboard at the time of writing no entry is promoted
-([eval/leaderboard/leaderboard.md](../eval/leaderboard/leaderboard.md): "Promoted: 0 of 29 entries"). The plan applies
+("Promoted: 0 of 29 entries"). Run `npm run eval:leaderboard` to build the current board. The plan applies
 sizing only to a winning signal, and there is none. So this task builds the mechanism, off by default, and runs one
 pre-registered pair of trials as a smoke test that the mechanism works inside a real backtest. **That pair is not
 evidence for any edge, of the zone strategy or of the sizing.** Sizing cannot turn a signal with negative expectancy

@@ -153,6 +153,19 @@ describe('a run and its trial', () => {
         expect(fs.existsSync(path.join(runDir, 'metrics.json'))).toBe(true);
     });
 
+    test('the finished record carries the run result\'s halt, and null when not halted (#245)', async () => {
+        const halt = {kind: 'drawdown', limit: 'drawdown', at: '2025-01-21T08:00:00.000Z', last_fill_at: null,
+            equity: 0.84, high_water: 1, currency: 'BTC', drawdown_pct: 16, measured: '16.00%',
+            threshold: '15.00%', reason: null};
+        runner.runBacktest.mockImplementationOnce(async (options) => Object.assign(
+            {}, await jest.requireActual('../src/backtest/runner').runBacktest(options), {halt}));
+        await run(config(), {runId: 'halted'});
+        await run(config(), {runId: 'unhalted'});
+        const finished = records().filter(r => r.stage === 'finished');
+        expect(finished.map(r => r.halt)).toEqual([halt, null]);
+        expect(trials.loadLedgers(trialsDir).ok).toBe(true);
+    });
+
     test('the started record holds the config, the engine parameters, the costs and the data hashes', async () => {
         const cfg = config({contextRules: 'legacy', sizingMode: 'legacy',
             broker: {slippageTicks: 3, takerFee: 0.0004}});

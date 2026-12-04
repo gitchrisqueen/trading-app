@@ -14,6 +14,8 @@
  * `time_ms`, so it is known only from `time_ms` on. At a decision time `now` only rows with `time_ms <= now` are read.
  */
 
+const zoneBreak = require('./zonebreak');
+
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
 
@@ -35,26 +37,40 @@ function isOn(params) {
     return !!params && params.fundingFilter === 'on';
 }
 
-/** Throws unless `params.fundingFilter` is absent, 'off' or 'on'. */
+/**
+ * Throws unless `params.fundingFilter` is absent, 'off' or 'on'; and, when it is 'on', unless the zone trade mode is
+ * the reversal mode: the filter vetoes the reversal entries of determineTrades, and `zoneTradeMode: 'break_retest'`
+ * (V03) takes none, so the filter would never act. Works on engine parameters and on a raw config.
+ */
 function assertMode(params) {
     let value = params ? params.fundingFilter : undefined;
     if (value !== undefined && !MODES.includes(value)) {
         throw new Error(`fundingFilter must be one of ${MODES.join(', ')}`);
     }
+    if (isOn(params) && zoneBreak.isOn(params)) {
+        throw new Error("fundingFilter 'on' applies to the reversal zone entries; zoneTradeMode break_retest has none");
+    }
 }
 
 /**
- * Throws unless `params.fundingFilter` is absent, 'off' or 'on'; and, when it is 'on', unless a funding source is
- * given. There is no live funding source in the engine, so a live start with the filter on is refused here rather
- * than letting every trade pass.
+ * Throws as `assertMode` does; and, when the filter is 'on', unless a non-empty funding source is given. There is no
+ * live funding source in the engine, so a live start with the filter on is refused here rather than letting every
+ * trade pass; an empty array is refused for the same reason (with no rows the filter blocks nothing).
  * @param {Object} params
  * @param {Array|undefined|null} [fundingRows] - the funding source the engine was given
  */
 function assertFundingFilter(params, fundingRows) {
     assertMode(params);
-    if (isOn(params) && !Array.isArray(fundingRows)) {
+    if (!isOn(params)) {
+        return;
+    }
+    if (!Array.isArray(fundingRows)) {
         throw new Error("fundingFilter 'on' needs funding history (the engine option fundingRows); the live engine " +
             'has no funding source, so it refuses to start rather than pass every trade');
+    }
+    if (fundingRows.length === 0) {
+        throw new Error("fundingFilter 'on' needs at least one funding row: an empty fundingRows array would pass " +
+            'every trade');
     }
 }
 
