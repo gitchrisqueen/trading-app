@@ -132,11 +132,12 @@ describe('renderReport', () => {
         expect(text).toContain('| drawdown, 2025-01-21 (a trade open) |');
         expect(text).toContain('| none |');
         expect(text).toContain('Of 2 finished trials with an interval, the 95% t interval lies wholly above zero ' +
-            'for 0 ' +
-            'and wholly below zero for 0 (every epoch below');
+            'for 0 (0 distinct R series, 0 with fewer than 30 trades) and wholly below zero for 0 (0 distinct');
         const sure = row({mean_r: 1, sd_r: 0.1});
         const lost = row({mean_r: -1, sd_r: 0.1});
-        expect(render([sure, lost])).toContain('wholly above zero for 1 and wholly below zero for 1 (');
+        expect(render([sure, lost])).toContain('wholly above zero for 1 (1 distinct R series, 0 with fewer than 30 ' +
+            'trades) and ' +
+            'wholly below zero for 1 (1 distinct R series, 0 with fewer than 30 trades);');
         expect(text).toContain(`- \`${bench.trial_id}\`: no trades with an R multiple`);
     });
 

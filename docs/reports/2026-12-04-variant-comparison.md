@@ -19,7 +19,7 @@ Snapshot: 26 ledger files, 272 records (pinned above); 0 score cards. Leaderboar
 
 ## One year, 2024-12-01 to 2025-12-01
 
-Of 37 finished trials with an interval, the 95% t interval lies wholly above zero for 0 and wholly below zero for 15 (every epoch below; a count, not a comparison).
+Of 37 finished trials with an interval, the 95% t interval lies wholly above zero for 0 (0 distinct R series, 0 with fewer than 30 trades) and wholly below zero for 15 (10 distinct R series, 2 with fewer than 30 trades); every epoch below, a count, not a comparison. Most of these runs end at a drawdown halt, which biases their mean R downward (docs/variant-comparison.md).
 
 ### Engine before #149, #145, #184, #207
 
@@ -80,7 +80,7 @@ Of 37 finished trials with an interval, the 95% t interval lies wholly above zer
 
 ## Full research range, 2019-05-01 to 2025-12-01
 
-Of 17 finished trials with an interval, the 95% t interval lies wholly above zero for 0 and wholly below zero for 6 (every epoch below; a count, not a comparison).
+Of 17 finished trials with an interval, the 95% t interval lies wholly above zero for 0 (0 distinct R series, 0 with fewer than 30 trades) and wholly below zero for 6 (6 distinct R series, 3 with fewer than 30 trades); every epoch below, a count, not a comparison. Most of these runs end at a drawdown halt, which biases their mean R downward (docs/variant-comparison.md).
 
 ### Engine before #149, #145, #184, #207
 
@@ -175,13 +175,17 @@ named with it.
    "one-year" figure is therefore the figure up to the halt, and two rows that halted on different dates cover
    different periods. Under [the pre-registration](../go-no-go/preregistration.md), section 1, a halt in a test
    window fails a candidate.
-3. **No interval lies above zero.** No finished one-year trial has a 95% t interval wholly above zero; 15 lie wholly
-   below it (the count above pools every epoch and repeats the same baseline on several commits). These t intervals
-   treat trades as independent and can be narrower than the weekly block-bootstrap intervals of the variant docs,
-   which are the ones to quote ([variant-comparison.md](../variant-comparison.md), Decisions). For the one-year
-   rows with 30 trades or more, the smallest edge the trade count can detect runs from 0.18 R (823 trades) to 0.76 R,
-   so a smaller real edge could not show at these counts. The rows under 30 trades are marked `(small)` and say
-   little either way.
+3. **No interval lies above zero, and the ones below zero do not show a negative edge.** No finished one-year trial
+   has a 95% t interval wholly above zero. 15 lie wholly below it, but they are 10 distinct R series (one 35-trade
+   baseline series is repeated on several commits), and 2 of them have fewer than 30 trades. Most of these runs end at
+   the 15% drawdown halt, a stop that depends on the results, so their mean R is taken over the trades up to the stop
+   and is biased downward: "wholly below zero" is not evidence of a negative edge. The t intervals also treat trades as
+   independent and can be narrower than the weekly block-bootstrap intervals of the variant docs, which are the ones
+   to quote, and they are not adjusted for the 144 trials on the leaderboard
+   ([variant-comparison.md](../variant-comparison.md), "What this report cannot tell you"). For the one-year rows with
+   30 trades or more, the smallest edge the trade count can detect runs from 0.18 R (823 trades) to 0.76 R, so a
+   smaller real edge could not show at these counts. The rows under 30 trades are marked `(small)` and say little
+   either way.
 4. **Full range: every zone configuration halts on the drawdown limit, most of them in 2019.** All 17 finished
    full-range zone trials were halted by the 15% drawdown limit, each by a `RISK LIMIT | drawdown` line in its log, none
    by the clock check. 13 halted during 2019, the first months of the range. The other four are V13 runs (issue #204),

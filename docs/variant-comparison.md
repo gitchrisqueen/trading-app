@@ -88,6 +88,19 @@ Under each table, a row with a leaderboard note (for example a benchmark with no
 
 ## What this report cannot tell you
 
+- **Whether a configuration has a negative edge.** Most trials end at the 15% drawdown halt: a stop that depends on the
+  results, at a lower barrier. Their mean R and its interval are taken over the trades up to that stop, so they are
+  biased downward, and an interval that lies wholly below zero is not evidence of a negative edge, any more than one
+  above zero would be evidence of a positive one.
+- **Which row is best.** The intervals are not adjusted for the number of trials (N on the leaderboard, 144 at the
+  2026-12-04 snapshot); with that many tries the best-looking row is partly luck. No row is a "best variant" claim.
+  Ranking and promotion are the leaderboard's, with its deflated Sharpe ratio, PBO and SPA controls.
+- **Results under other costs.** "Net" is net of each trial's own costs, recorded in its ledger record (`costs`): in
+  every compared trial, trade-through fills with 2 ticks of penetration, 2 ticks of slippage, the pessimistic
+  same-bar mode, the instrument's maker and taker fees (0.015% and 0.035% for both perpetuals) and the historical
+  funding series (`fundingHistory`). The cost model is [backtest-simbroker.md](backtest-simbroker.md); the doubled-cost
+  floor is the leaderboard's ([eval-profit.md](eval-profit.md)).
+
 - Whether any configuration is profitable. Every figure is from the research period. The go/no-go run on the locked
   holdout decides, and only for a promoted entry.
 - Which of two configurations is better when they halted on different dates: they cover different periods. "It

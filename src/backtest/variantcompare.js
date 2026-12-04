@@ -207,11 +207,17 @@ function renderReport({rows, board, halts, epochs, snapshot, date}) {
         const keys = [...new Map(done.map(r => [epochLabel(epochs[r.commit]), held(r.commit)]))]
             .sort((a, b) => a[1] - b[1] || cmp(a[0], b[0])).map(k => k[0]);
         if (!done.length) out.push('No finished trial in this snapshot.', '');
-        const withR = done.map(r => interval(r.n_trades, r.mean_r, r.sd_r)).filter(iv => iv.low !== null);
+        const withR = done.map(r => ({r, iv: interval(r.n_trades, r.mean_r, r.sd_r)}))
+            .filter(x => x.iv.low !== null);
         if (withR.length) {
+            // A count of trials, so one R series run on several commits counts each time: say how many are distinct
+            const side = xs => `${xs.length} (${new Set(xs.map(x => x.r.r_sha256)).size} distinct R series, ` +
+                `${xs.filter(x => x.r.n_trades < SMALL).length} with fewer than ${SMALL} trades)`;
             out.push(`Of ${withR.length} finished trials with an interval, the 95% t interval lies wholly above zero ` +
-                `for ${withR.filter(iv => iv.low > 0).length} and wholly below zero for ` +
-                `${withR.filter(iv => iv.high < 0).length} (every epoch below; a count, not a comparison).`, '');
+                `for ${side(withR.filter(x => x.iv.low > 0))} and wholly below zero for ` +
+                `${side(withR.filter(x => x.iv.high < 0))}; every epoch below, a count, not a comparison. Most of ` +
+                'these runs end at a drawdown halt, which biases their mean R downward ' +
+                '(docs/variant-comparison.md).', '');
         }
         for (const key of keys) {
             out.push(`### Engine ${key}`, '');
