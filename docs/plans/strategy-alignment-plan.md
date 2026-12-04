@@ -294,7 +294,7 @@ merge and escaped defects.
 | E02 | E | Holdout lock: the final 12 months readable only by the go/no-go command | T04 |
 | E03 | E | Profit metrics: bootstrap lower bound of out-of-sample expectancy in R, with the floors | T13, T14 |
 | E04 | E | Deflated Sharpe ratio, probability of backtest overfitting, and SPA test, with self-tests | E01, E03 |
-| E05 | E | Generated leaderboard, CI checks, and the promotion rule | E03, E04, T15 |
+| E05 | E | Generated leaderboard, self-consistency checks, and the promotion rule | E03, E04, T15 |
 | E06a | E | Golden-fixture library with a rule-to-fixture check (all 18 matrix cells) | T06, T07 |
 | E06b | E | End-to-end lookahead test | T12 |
 | E06c | E | Determinism test (same seed, same hash) | T10, T12 |
