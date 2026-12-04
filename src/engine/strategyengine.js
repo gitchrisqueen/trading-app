@@ -182,9 +182,10 @@ function filterFacts(result) {
 
 /**
  * The entry filters' results for one bracket as one: null when no filter is on, else `{blocked, ...facts}`, where
- * `blocked` is the reason of the first filter that blocks, in the order given (slow trend, then funding), or null, and
- * the facts are every filter's. A filter can only keep a bracket out of the queue, so with several on a bracket is
- * queued only when none blocks it. Used by StrategyEngine.entryFilter and TradingLogic.entryFilter.
+ * `blocked` is the reason of the first filter that blocks, in the order given (slow trend V02, funding V04, minimum
+ * risk V13, then the meta-label V07), or null, and the facts are every filter's. StrategyEngine.entryFilter builds
+ * the first three only: it refuses the meta-label filter, which TradingLogic.entryFilter adds last. A filter can only
+ * keep a bracket out of the queue, so with several on a bracket is queued only when none blocks it.
  * @param {Array<{blocked: (string|null)}>} results
  * @returns {{blocked: (string|null)}|null}
  */
