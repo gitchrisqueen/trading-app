@@ -53,6 +53,19 @@ Per-timeframe offsets (minutes) shift the bucket start for a timeframe: `new Agg
 
 Input bars may carry `minutes` (a whole number from 1 to the input bar length, default the input bar length); this is how a coarser bar built from already aggregated bars keeps its minute count.
 
+### Weekly and monthly bars (issue #155)
+
+Deribit's chart data offers resolutions up to `1D` only (the `resolution` values of `public/get_tradingview_chart_data` in Deribit's API reference, read on 2026-12-04, are `1` to `720` minutes and `1D`). It has no weekly or monthly candle to copy, so the aggregator builds them from whole Deribit days, each of which runs 08:00 UTC to 08:00 UTC (the check below):
+
+| Timeframe | Engine value | Key (minutes) | Bucket | Offset |
+|---|---|---|---|---|
+| Week | `1W` | 10080 | Monday 08:00 UTC to the next Monday 08:00 UTC: the Deribit days that open Monday to Sunday | 6240 (the epoch was a Thursday: 4 days and 8 hours to the first Monday 08:00) |
+| Month | `1M` | 43200 | The 1st at 08:00 UTC to the next month's 1st at 08:00 UTC: the Deribit days that open in that calendar month (28 to 31 days) | 480, counted from 00:00 UTC on the 1st |
+
+The week starts on Monday because ISO 8601 weeks do ("Weeks start with Monday and end on Sunday", Wikipedia, "ISO week date", read on 2026-12-04); what other venues use was not checked. Both boundaries sit on Deribit's 08:00 UTC daily open so that a weekly or monthly bar is exactly the Deribit days it holds, and the live connector can build the same bar from Deribit's daily bars. These offsets are in `HistoricalDataConnector.VENUES.deribit.barOffsetsMinutes`. They apply only to a run that asks for `1W` or `1M`; no existing preset uses either.
+
+A calendar month has no fixed length, so it is opt-in: `new Aggregator({ timeframes: [43200], calendarMonth: true, offsets: { 43200: 480 } })`. Without `calendarMonth`, 43200 is a fixed 30-day bucket as before. `closeTime(tf, time)` gives a bar's close (the next month's start for a month), and `bucketBounds(t, frame)` gives the bucket of any time. To build from Deribit daily bars, which open at 08:00 UTC, pass `baseMinutes: 1440, baseOffset: 480`: every bucket must start on an input bar's start. A first or last period with days missing is flagged `incomplete`, with its minute count. `HistoricalDataConnector` accepts `1W` and `1M` (not `2W` or `3M`), and refuses `1M` beside a plain 43200-minute timeframe. The engine itself still refuses the weekly and monthly presets until the live connector and the start-up checks support them (`src/engine/market.js`, `supplyProblem`).
+
 ### Live boundary check (2026-12-02)
 
 One small request each to the public endpoint `https://www.deribit.com/api/v2/public/get_tradingview_chart_data` for `BTC-PERPETUAL`, no key, run on 2026-12-02 against past days:
@@ -85,6 +98,6 @@ Each higher bar is emitted exactly once, at the moment its last minute has close
 
 ### Lookahead guarantee
 
-Every read takes the simulated time `now`. `getBars(tf, from, to, now)` returns only bars with `time + tf <= now`, and throws `LookaheadError` if `to > now`. The bar still forming is never returned, and no read path reaches it. The aggregator never calls the wall clock, so the same input always gives the same output.
+Every read takes the simulated time `now`. `getBars(tf, from, to, now)` returns only bars whose close (`time + tf`, or the next month's start for a calendar month) is at or before `now`, and throws `LookaheadError` if `to > now`. The bar still forming is never returned, and no read path reaches it. The aggregator never calls the wall clock, so the same input always gives the same output.
 
 Aggregating 1m to 60m directly gives the same bars as 1m to 15m to 60m (gaps included), because a coarser bar carries the minute counts of the bars it is built from (`baseMinutes: 15` and the `minutes` field on input bars). A test covers this.
