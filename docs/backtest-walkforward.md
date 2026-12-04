@@ -62,7 +62,8 @@ A grid takes the Cartesian product of its values, with keys sorted and values ta
 candidate lists and grids accept only these overrides:
 
 - Zones rules and filters: `contextRules`, `zoneDetection`, `freshnessRules`, `scoringRules`, `scoreMode`,
-  `slowTrendGate`, `zoneTradeMode`, `timeframes`.
+  `slowTrendGate`, `fundingFilter`, `zoneTradeMode`, `timeframes`. The two entry gates only keep brackets out of the
+  queue; `fundingFilter` reads the funding series that `base` sets and cannot change it.
 - Entry and exit parameters: `entryMode`, `exitRules`, `exitPlan`, `trailMode`, `stopBufferTicks`, `stopBufferAtr`,
   `timeStopBars`.
 
