@@ -74,6 +74,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // TRUST_PROXY_HOPS parser: measured 100 / 100 / 100 / 100.
+        "**/src/trust-proxy.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Characterisation suite (issue #52, docs/testing.md) plus the T10 event-queue tests (issue #55).
         // T17 moved the rule and order code into src/engine/ and added delegate tests.
         // Measured 95.27 / 91.3 / 95.83 / 95.17.
