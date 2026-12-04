@@ -289,7 +289,11 @@ function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies, 
     }
     if (anomalies.length) {
         lines.push('## Ledger anomalies', '');
-        anomalies.forEach(a => lines.push(`- ${a.type} at ${new Date(a.time).toISOString()}`));
+        anomalies.forEach(a => {
+            const detail = a.type === 'entry_open_at_end' ?
+                `: ${a.order_type} ${a.price}, rested ${a.rested_minutes} minutes (${a.note})` : '';
+            lines.push(`- ${a.type} at ${new Date(a.time).toISOString()}${detail}`);
+        });
         lines.push('');
     }
     lines.push('## Caveats', '', ...caveats.map(x => `- ${x}`), '');
