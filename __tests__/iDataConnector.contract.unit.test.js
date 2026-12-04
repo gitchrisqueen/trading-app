@@ -65,6 +65,8 @@ describe('FakeDataConnector.getAccountTotal (issue #154)', () => {
     test('another currency is its accountTotals entry, NaN without one', () => {
         const fake = new FakeDataConnector({accountTotalBTC: 2, accountTotals: {ETH: 30}});
         expect(fake.getAccountTotal('ETH')).toBe(30);
+        expect(fake.getAccountTotal('eth')).toBe(30);
+        expect(fake.getAccountTotal('btc')).toBe(2);
         expect(fake.getAccountTotal('USDC')).toBeNaN();
         expect(fake.getAccountTotal('BTC')).toBe(2);
     });

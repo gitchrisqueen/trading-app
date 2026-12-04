@@ -563,6 +563,43 @@ describe('getAccountTotal(currency) for coins other than BTC (issue #154)', () =
         expect(d.getAccountTotal('ETH')).toBe(29);
     });
 
+    test('a summary resolved as an exchange error is alerted and leaves the currency NaN', async () => {
+        api.get_account_summary = jest.fn((currency) => Promise.resolve(currency === 'ETH' ?
+            {error: {code: 13009, message: 'unauthorized'}} : {result: summaries[currency]}));
+        const d = connector(['ETH']);
+        await d.init();
+        expect(d.getAccountTotal('ETH')).toBeNaN();
+        expect(d.getAccountTotalBTC()).toBe(2);
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect(errorSpy.mock.calls[0][0]).toMatch(/ETH account summary.*ETH account total is unknown.*unauthorized/);
+    });
+
+    test('a summary without a finite equity is alerted', async () => {
+        summaries.ETH = {currency: 'ETH', equity: null};
+        const d = connector(['ETH']);
+        await d.init();
+        expect(d.getAccountTotal('ETH')).toBeNaN();
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect(errorSpy.mock.calls[0][0]).toMatch(/ETH account summary/);
+    });
+
+    test.each([
+        ['an exchange error', {error: {code: 11050, message: 'bad_request'}}],
+        ['a reply that does not list the channel', {result: []}],
+    ])('a subscription resolved as %s is alerted, clears the currency and adds no listener', async (label, reply) => {
+        api.subscribe = jest.fn((scope, channel) => Promise.resolve(channel === 'user.portfolio.eth' ? reply :
+            {result: [channel]}));
+        const d = connector(['ETH', 'USDC']);
+        await d.init();
+        expect(d.getAccountTotal('ETH')).toBeNaN();
+        expect(d.getAccountTotal('USDC')).toBe(5000);
+        expect(d.getAccountTotalBTC()).toBe(2);
+        expect(handlers['user.portfolio.eth']).toBeUndefined();
+        expect(handlers['user.portfolio.usdc']).toBeDefined();
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect(errorSpy.mock.calls[0][0]).toMatch(/user\.portfolio\.eth.*ETH account total is unknown/);
+    });
+
     test('currency names are matched without regard to case', async () => {
         const d = connector(['eth']);
         await d.init();

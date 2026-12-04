@@ -130,13 +130,17 @@ class FakeDataConnector extends iDataConnector {
         return this.accountTotalBTC;
     }
 
-    /** BTC is accountTotalBTC; any other currency is its accountTotals entry, NaN when it has none. */
+    /**
+     * BTC is accountTotalBTC; any other currency is its accountTotals entry (keys in upper case), NaN when it has
+     * none. Matched without regard to case, as Deribit does.
+     */
     getAccountTotal(currency) {
         this._record('getAccountTotal', arguments);
-        if (currency === 'BTC') {
+        const code = String(currency).toUpperCase();
+        if (code === 'BTC') {
             return this.accountTotalBTC;
         }
-        return Object.prototype.hasOwnProperty.call(this.accountTotals, currency) ? this.accountTotals[currency] : NaN;
+        return Object.prototype.hasOwnProperty.call(this.accountTotals, code) ? this.accountTotals[code] : NaN;
     }
 
     getPosition() {

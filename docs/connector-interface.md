@@ -76,6 +76,11 @@ settle in BTC. `Deribit` keeps one portfolio per currency named in its `accountC
 filled by `get_account_summary(<currency>)` and the `user.portfolio.<currency>` channel after BTC is set up. A
 currency it was not asked to track, or that has not reported a finite equity, is `NaN`, never 0. A failed summary or
 subscription for one currency is printed with `console.error` and leaves that currency `NaN`; BTC is not affected.
+The client resolves an exchange error as `{error}` rather than rejecting, so a rejection, an `{error}` reply, a summary
+without a finite equity, and a subscribe reply that does not list the channel all count as failures. After a failed
+subscription no listener is added. Limit: a currency other than BTC records no receive time and has no refresh, so a
+total keeps its last value while its channel is quiet; the client re-subscribes its channels on reconnect. The
+freshness check and the refresh for these currencies are part of #284.
 The fake returns its `accountTotals` entry or `NaN`. `SimBroker` and `HistoricalDataConnector` throw for a currency
 no instrument settles in. The risk limits still read `Deribit`'s equity from `getEquitySnapshot`, which is BTC only,
 so with risk limits on, an instrument settled in another coin still has every entry refused there (equity unknown).
