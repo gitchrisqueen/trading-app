@@ -294,6 +294,18 @@ function buildFolds(config) {
     return folds;
 }
 
+/**
+ * How many folds buildFolds(config) returns, computed without building them (O(1)), so a caller can refuse a config
+ * with an unreasonable span before the fold list exists. The k-th fold fits when its test end edge is at or before the
+ * research end, and edges rise with the month index, so the count is a floor division of whole months.
+ */
+function foldCount(config) {
+    const offsetMs = (config.edge_offset_minutes || 0) * 60000;
+    const firstIndex = monthIndex(Date.parse(config.from) - offsetMs);
+    const lastIndex = monthIndex(Date.parse(config.to) - offsetMs);
+    return Math.max(0, Math.floor((lastIndex - firstIndex - config.trainMonths) / config.testMonths));
+}
+
 /** The fold table as text: one row per fold, dates only, so it can be read before anything is run. */
 function formatFoldTable(config, folds) {
     const day = (s) => s.slice(0, 10);
@@ -605,6 +617,7 @@ function renderReport(config, result) {
 
 module.exports = {
     WalkForwardError, HoldoutError, MAX_CANDIDATES, THIN_TEST_TRADES, TUNABLE_KEYS, FIXED_KEYS,
-    normaliseConfig, expandCandidates, buildFolds, formatFoldTable, scoreTrades, selectCandidate, runWalkForward,
+    normaliseConfig, expandCandidates, buildFolds, foldCount, formatFoldTable, scoreTrades, selectCandidate,
+    runWalkForward,
     equityCurve, tradesToCsv, equityToCsv, resultJson, renderReport, decay, canonical, configHash, windowPurpose,
 };

@@ -5,6 +5,19 @@
 
 const {weekStartMs, weekCount} = require('./walkforward-trials');
 
+/**
+ * S of the go/no-go pre-registration, section 4B, row B2: the number of blocks the weekly series is cut into.
+ * Changing it changes the B2 figure, so it is a frozen value.
+ */
+const B2_BLOCKS = 16;
+
+/**
+ * Most folds the B2 path will build a fold table for. The pre-registered G1 layout has 22 (12 + 3 months, 2019-05-01
+ * to 2025-11-01), and a 1-month test step over the same research period gives 66, so 100 leaves room above both. Past
+ * it the B2 result is `too_many_folds`; the folds are never cut short.
+ */
+const MAX_B2_FOLDS = 100;
+
 function missingReason(trials, window) {
     if (!trials) return 'missing';
     if (trials.length > 1) return 'duplicate trials';
@@ -65,4 +78,4 @@ function trainingMatrix(walkForward, folds, minWeeks) {
     return {layout, columns, values};
 }
 
-module.exports = {trainingMatrix};
+module.exports = {trainingMatrix, B2_BLOCKS, MAX_B2_FOLDS};

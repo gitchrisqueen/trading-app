@@ -30,7 +30,7 @@
 
 const {seededRandom} = require('./metrics');
 const wft = require('./walkforward-trials');
-const {trainingMatrix} = require('./walkforward-pbo');
+const {trainingMatrix, B2_BLOCKS, MAX_B2_FOLDS} = require('./walkforward-pbo');
 const {configurationKeys, summariseEquityReturns} = require('./trials');
 
 const EULER_GAMMA = 0.5772156649015329;
@@ -1006,12 +1006,21 @@ function walkForwardB2(w, seed, foldsFor) {
     if (w.candidates === 1) {
         return {status: 'not_applicable', value: null, parameter_sets: 1};
     }
-    const folds = foldsFor(w);
+    const tooMany = (count) => cannot('too_many_folds', `walk-forward ${w.id} has ${count} folds; B2 reads at most ` +
+        `${MAX_B2_FOLDS}`, {folds: count, max_folds: MAX_B2_FOLDS});
+    if (w.folds > MAX_B2_FOLDS) return tooMany(w.folds);
+    let folds;
+    try {
+        folds = foldsFor(w);
+    } catch (error) {
+        if (error instanceof StatsError && error.code === 'TOO_MANY_FOLDS') return tooMany(error.folds);
+        throw error;
+    }
     if (!folds) {
         return cannot('training_fold_table_missing',
             `provide the matching config.json for walk-forward ${w.id} under --walkforward`);
     }
-    const blocks = 16;
+    const blocks = B2_BLOCKS;
     const matrix = trainingMatrix(w, folds, blocks * DEFAULTS.minBlockWeeks);
     if (matrix.reason) return cannot(matrix.reason, matrix.detail, {blocks, ...matrix.layout});
     if (w.status !== 'complete') {
