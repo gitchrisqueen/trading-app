@@ -803,9 +803,10 @@ class TradeManager {
         } catch (e) {
             this.log(`Order UID: ${uid} | Entry failed to place. | Error: `, e);
             // The exchange may have accepted the entry despite the error. Cancel it so nothing is left behind.
-            await this.closeBracket(false, false, uid + '|entry');
+            // A failed cancel keeps the instrument held ('cleanup'); the poll retries it (issue #153)
+            let cancelled = await this.closeBracket(false, false, uid + '|entry');
             if (!this._arming.has(uid) && !(this._armedAmounts.get(uid) > 0)) {
-                this.releaseBracket(uid);
+                this.releaseOrHold(uid, cancelled);
             }
             return false;
         }
@@ -1799,6 +1800,11 @@ class TradeManager {
                 this.log(`Error Reconciling Active Bracket While Handling Open Orders`, error);
             });
 
+        await this.cancelUnownedEntries(this.orders, bracketSeq)
+            .catch((error) => {
+                this.log(`Error Cancelling Unowned Entries While Handling Open Orders`, error);
+            });
+
         if (this.orders.size == 0 && (this.activeBracket || this._arming.size > 0)) {
             // A bracket is being placed, armed or released. Do not close its position here.
             this.log(`No Open Orders. Bracket in progress.`);
@@ -1830,6 +1836,49 @@ class TradeManager {
             this.log(`Finished Handling Open Bracket Orders`);
         }
 
+    }
+
+    /**
+     * Issue #153: cancel each resting entry whose bracket is finished, or, while a bracket is active, whose uid is not
+     * the active bracket's. Only the entry label is cancelled, never a stop or target leg, and never for a uid whose
+     * legs are being armed. The active bracket's own entry is left to reconcileActiveBracket and the paths that hold
+     * it ('cleanup', 'unprotected', 'closing'), which cancel it themselves. Nothing is done while the bracket state
+     * differs from the snapshot (`seqAtFetch`), so an entry reconcileOrphanPosition adopted in this poll is never
+     * cancelled, and nothing during a risk trip, when enforceRiskLimits has already cancelled every resting entry.
+     * A failed cancel is alerted; the entry stays in the open orders, so canOpenNewBracket keeps the instrument held,
+     * and the next poll the risk-limit backoff allows retries it. A resting entry of a uid that is neither finished
+     * nor beside an active bracket (after a restart, say) is not touched here.
+     * @param bracketOrderMap
+     * @param seqAtFetch - `_bracketSeq` when the open orders were fetched
+     * @returns {Promise<void>}
+     */
+    async cancelUnownedEntries(bracketOrderMap, seqAtFetch) {
+        let risk = this.host.riskLimits;
+        if (risk && risk.activeTrip()) {
+            return;
+        }
+        for (const uid of bracketOrderMap.keys()) {
+            let ab = this.activeBracket;
+            let finished = this._finishedUids.has(uid);
+            if (!bracketOrderMap.get(uid).has('entry') || this._arming.has(uid) || (ab && ab.uid === uid) ||
+                (!finished && !ab)) {
+                continue;
+            }
+            if (seqAtFetch !== this._bracketSeq) {
+                // The active bracket changed after the open orders were fetched; the next poll decides
+                return;
+            }
+            if (risk && !risk.closeRetryAllowed()) {
+                this.log(`Bracket UID: ${uid} | Entry cancel waits (backoff after failed cancels)`);
+                return;
+            }
+            let whose = finished ? 'a finished bracket' : `a bracket other than the active ${ab.uid}`;
+            this.log(`Bracket UID: ${uid} | Resting entry of ${whose}. Cancelling the entry.`);
+            if (!await this.closeBracket(false, false, uid + '|entry')) {
+                this.alert(`UID ${uid} | Cancel of the resting entry of ${whose} failed.` +
+                    ` The instrument stays held; the next poll retries.`);
+            }
+        }
     }
 
     /**

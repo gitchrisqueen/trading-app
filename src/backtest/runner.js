@@ -75,12 +75,40 @@ function hashJson(value) {
     return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function defaultEngineFactory(connector, params, onDecision, fundingRows) {
+function defaultEngineFactory(connector, params, onDecision, fundingRows, metaLabelTrades) {
     // Required here, not at the top, so a test can run the loop without loading the engine.
     const TradingLogic = require('../tradinglogic');
     // backtest: true lets the engine run the legacy rule sets (`contextRules`, `zoneDetection`) for A/B comparison
     return new TradingLogic(connector, false, Object.assign({clock: connector.clock, backtest: true, params: params,
-        onDecision: onDecision}, fundingRows ? {fundingRows: fundingRows} : {}));
+        onDecision: onDecision}, fundingRows ? {fundingRows: fundingRows} : {},
+    metaLabelTrades ? {metaLabelTrades: metaLabelTrades} : {}));
+}
+
+/**
+ * The meta-label filter's source of trades (V07, docs/variant-meta-label.md): the run's zone trades so far, as
+ * `{exitTime, r, features}`, built with the trade log's own definitions (src/backtest/tradelog.js) from the broker's
+ * ledger, the order requests and the decision records as they stand when it is called. The ledger holds only what has
+ * happened, so a trade still open has no exit time and the model leaves it out. A trade whose decision carried no zone
+ * features has `features: null`. Rebuilt only when the ledger has grown.
+ */
+function closedTradesSource(connector, decisions) {
+    const {buildTradeLog} = require('./tradelog');
+    let size = -1;
+    let trades = [];
+    return () => {
+        const ledger = connector.broker.getLedger();
+        if (ledger.length !== size) {
+            size = ledger.length;
+            const spec = connector.broker.getInstrumentSpec(connector.instrument);
+            trades = buildTradeLog({ledger: ledger, requests: connector.requests, decisions: decisions, spec: spec})
+                .trades.filter((t) => !t.open_at_end).map((t) => ({exitTime: t.exit_ms, r: t.r_multiple,
+                    features: t.zf_fvg_present === null ? null : {fvgPresent: t.zf_fvg_present,
+                        fvgSizeRatio: t.zf_fvg_size_ratio, orderBlock: t.zf_order_block, sweep: t.zf_sweep,
+                        legOutVolumeRatio: t.zf_legout_volume_ratio, baseVolumeRatio: t.zf_base_volume_ratio,
+                        nested: t.zf_nested}}));
+        }
+        return trades;
+    };
 }
 
 async function settle(connector, engine) {
@@ -121,7 +149,8 @@ async function runBacktest({connector, timeframes, replayTo = Infinity, engineFa
     // ones a live run reads. The caller's `params` win, so a test can still pass its own.
     const engineParams = Object.assign({instrument: connector.instrument, timeframePreset: timeframes}, params);
     const engine = engineFactory ? engineFactory(connector, {onDecision: onDecision}) :
-        defaultEngineFactory(connector, engineParams, onDecision, fundingRows);
+        defaultEngineFactory(connector, engineParams, onDecision, fundingRows,
+            engineParams.metaLabel === 'on' ? closedTradesSource(connector, decisions) : null);
     // A custom engine gets no parameters from here, so it gets the roles as properties. A strategy with no timeframe
     // roles (the tsmom benchmark, src/strategies/tsmom.js) is run without `timeframes`.
     if (engineFactory && timeframes) {
@@ -175,4 +204,5 @@ async function runBacktest({connector, timeframes, replayTo = Infinity, engineFa
     };
 }
 
-module.exports = {runBacktest, resolveTimeframes, warmupStart, hashJson, ENGINE_WARMUP_DAYS, PRESETS};
+module.exports = {runBacktest, resolveTimeframes, warmupStart, hashJson, closedTradesSource, ENGINE_WARMUP_DAYS,
+    PRESETS};
