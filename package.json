@@ -119,8 +119,10 @@
     "utf-8-validate": "^6.0.4"
   },
   "overrides": {
-    "minimatch@>=10 <11.0.8": "^11.0.8",
+    "@stryker-mutator/core": {
+      "minimatch": "^11.0.8"
+    },
     "uuid": "^11.1.1",
-    "qs@<6.16.1": "^6.16.2"
+    "qs": "^6.16.2"
   }
 }
