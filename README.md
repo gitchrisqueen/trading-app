@@ -72,6 +72,13 @@ A Deribit start (`LOGIC_TYPE=deribit`) reads these risk settings besides the `DE
   docs/risk-limits.md, the second the host named in `DERIBIT_API_URL`. Turning on live trading is the owner's
   decision; this repository gives no ready-made setting for either.
 
+Behind a reverse proxy, set `TRUST_PROXY_HOPS` to the number of proxies in front of the app (for example `1`). The
+rate limiters on the chart and `/udf` routes key on the client address, which is the proxy's address unless Express
+trusts the proxy's `X-Forwarded-For` header. Unset or empty trusts no proxy, which is right when clients connect
+directly. Only a non-negative integer is accepted: `true`, a word or a negative number stops the start with an error,
+because trusting every proxy lets a client pick its own address and slip past the limits. Set the exact hop count: too
+low and all clients share one bucket, too high and a client can spoof its address.
+
 ### Contributing
 
 Contributions are welcome! Please refer to the [Contribution Guidelines](CONTRIBUTING.md) for more information.

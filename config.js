@@ -26,6 +26,8 @@ module.exports = {
     deribit_api_secret: process.env.DERIBIT_API_SECRET,
     port: process.env.PORT,
     host: process.env.HOST,
+    // Reverse proxies in front of the app (raw text; src/trust-proxy.js validates it at start-up). Unset trusts none.
+    trust_proxy_hops: process.env.TRUST_PROXY_HOPS,
     // Risk limits (T24, docs/risk-limits.md): the risk state file (absolute, outside the repository; required for a
     // live run) and an optional kill-switch file. The live gate reads ALLOW_LIVE_TRADING and LIVE_TRADING_HOST
     // itself (src/engine/livegate.js); nothing here sets them.
