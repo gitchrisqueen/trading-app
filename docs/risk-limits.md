@@ -41,6 +41,7 @@ only push on a change.
 | Handler errors | `maxHandlerErrors`, `handlerErrorWindowMs` | 5 in 10 min | halt | one failing event is logged and the next one runs (T10); five in ten minutes means the engine cannot decide |
 | Stuck handler | `maxHandlerStuckMs` | 3 min | halt | the stall alarm (`maxEventDurationMs`, 60 s) prints from the first minute; three minutes of a blocked queue means order updates are not being handled |
 | Failed closes or cancels | `maxFailedCloses` | 5 in a row | halt | five failures in a row is an exchange or connection problem, not a single rejected request |
+| Failed stop edits | `STOP_EDIT_ESCALATE_AT` (a constant in `src/engine/trademanager.js`, not a parameter) | 10 in a row, per bracket | halt (`failed-stop-edits`) | see "Failed stop edits" below |
 | Retry backoff | `closeRetryBaseMs`, `closeRetryMaxMs` | 1 s, 60 s | | the first retry is on the next poll, then 1 s, doubling, at most 60 s apart |
 | Flatten on halt | `flattenOnHalt` | false | | see "Halt" below |
 | Equity age | `maxEquityAgeMs` | 60 s | that entry is refused | a balance a minute old may already be past a limit in a fast market; the account summary is re-read after 30 s |
@@ -83,8 +84,8 @@ managed, so a halt never leaves a position unprotected. With `flattenOnHalt: tru
 cancelled and closed at market once per halt; it is off by default because closing into a fast market can be the
 worse choice: the stop is already resting, and a market close in a gap or a thin book can fill further away than the
 stop would have. A halt trips on: the drawdown stop, the handler-error limit, a stuck handler, the failed-close
-limit, the kill switch, a risk state file that cannot be read or written, and a clock skew (`clock-skew`, see the
-limits table).
+limit, failed stop edits, the kill switch, a risk state file that cannot be read or written, and a clock skew
+(`clock-skew`, see the limits table).
 
 **Protective orders are never blocked.** Stops, targets and market closes go out whatever the limits say. The only
 order the limits stop is one that can open a position (an entry, not `reduce_only`).
@@ -112,6 +113,68 @@ with the limit, the measured value, the threshold and the action taken. The same
 callback (`new TradingLogic(connector, debug, {onAlert: (alert) => ...})`), so a notifier can be attached later. No
 notifier is built; a callback that throws is ignored. A refused entry prints one `Entry refused by the risk limits`
 warning per distinct reason, not one per bar.
+
+## Failed stop edits
+
+Issue #252. Code: `TradeManager.moveStop` and `fitStopToPosition` in `src/engine/trademanager.js`. Tests:
+`__tests__/engine.stopedit-escalation.unit.test.js` and the partial-target cases in
+`__tests__/engine.exits.v08b.unit.test.js`. Like the limits above, the numbers here are research defaults, untested.
+
+**Trail and breakeven edits.** A stop move that the exchange refuses (or that throws) leaves the old stop resting. The
+stop only moves toward profit, so the old stop is the same protection the trade had before the move. Every poll
+computes the stop again and sends the edit again: there is no cap and no backoff on the retry. What is throttled is
+the alert line:
+
+```
+[TradingLogic.js] BRACKET ALERT | BTC-PERPETUAL | UID <uid> | Stop edit 9900 -> 10000 failed: refused, exchange error 10028 too_many_requests (3 in a row). The old stop stays; the next poll retries.
+```
+
+- It prints on failures 1 and 3, then on every 10th (10, 20, 30, ...). The first line says at once that an edit
+  failed; the third says it is not a one-off; after that one line per ten failures keeps the log readable when the
+  poll runs on every bar update.
+- A success after failures prints one line, `accepted after N failures in a row`, and resets the count, so the
+  silence between throttled lines is never mistaken for a recovery.
+- **Escalation at 10 failures in a row** for one bracket: one line tagged `BRACKET ESCALATION`, and the risk limits
+  halt with `failed-stop-edits` (one `RISK LIMIT` line). The halt is the existing halt above: new entries are refused
+  and resting entries cancelled until an operator clears it, protective orders still go out, and stop edits keep
+  being retried on every poll. If a halt is no longer in force while the failures go on, the next failure halts
+  again. The count is per bracket and in memory: it is dropped when the bracket finishes, and a restart starts it at
+  zero.
+- Why a halt and not a market close: the position is still protected by its old stop, and the edits failing means
+  the exchange is not taking the engine's order changes. New trades, whose own protective legs need that same path,
+  are the risk, so they are what stops. The halt is the most conservative response the engine already has; it needs
+  a human to clear it and survives a restart. Closing the position stays the operator's choice through
+  `flattenOnHalt` (off by default; when it is on, this halt closes the position at market like any other). Nothing
+  is paged or sent anywhere: the lines go to stderr and to `onAlert` as above.
+- Why 10: a failed trail edit leaves a protected position, where a failed close (`maxFailedCloses`, 5) leaves one
+  the engine wanted gone, so the bar is higher. Ten failures across ten polls is more than one burst of refusals,
+  such as a short rate limit, should cause.
+- **No refusal is classed as transient or permanent.** Every failure counts the same. The alert shows the exchange's
+  error code and message so a person can tell a rate limit from a rejection (for example a stop already triggered,
+  or a price off the tick). A rule that took a permanent refusal for a transient one would only retry, which the
+  engine does anyway; one that took a transient refusal for a permanent one could stop retrying a needed move.
+
+**The exchange error on the alert line.** `editStopOrder` keeps its `Promise<boolean>` contract. When the Deribit
+connector's edit fails it also keeps the error in `lastStopEditError`, `{orderId, code, message}` (code `null` for
+a failure without one, such as a lost connection), and clears it after an accepted edit. The engine reads it right
+after the call and uses it only when its `orderId` is the order just edited, so an older error is never shown for a
+later edit. The message is put on one line and cut to 200 characters. A connector that keeps no error (the backtest's
+simulated broker) shows `refused`.
+
+**The stop cut after a partial target (V08b).** When the partial target fills, `fitStopToPosition` cuts the stop to
+the open position, and moves it to breakeven when the setting says so. If that edit is refused or throws, the old
+stop stays resting, at its old price and for the old, larger size. It is `reduce_only`, so it can only close the
+position, never open one the other way. The cut is tried once more, on the first poll at least 1 s (`STOP_FIT_RETRY_MS`)
+after the refusal; until then no other stop move is sent for that bracket. Refused again, the rest is closed at
+market, as before #252. Accepted, the trade goes on with the cut stop.
+
+- For one retry: before #151 the live connector never reported a refused edit, so this close ran only in
+  backtests. Live, a refusal can be a short rate limit, and closing at market on it pays the taker fee and the spread
+  and gives up the rest of a trade that has already taken its partial profit.
+- Against waiting longer: until the retry the rest's stop is at its old price, not at breakeven, and larger than the
+  position. One retry, at least 1 s later, bounds that to about one poll; the silent-drop check (a stop still
+  larger after an accepted edit to that size closes the rest) still applies after the retry.
+- In a backtest the retry runs on the next bar, since the simulated clock moves a bar at a time.
 
 ## The risk state file
 

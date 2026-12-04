@@ -666,11 +666,13 @@ describe('stop moves on the live order flow', () => {
                 x[mode] = false;
                 await poll(tl, x, 10200);
                 expect(stopOf(x)).toBe(10000);
-                expect(alerts()).toHaveLength(1);
+                // Issue #252: the success after a failure prints one line
+                expect(alerts()).toEqual([expect.anything(), expect.stringContaining(
+                    `UID ${UID} | Stop edit 9900 -> 10000 accepted after 1 failure in a row.`)]);
             });
 
-        test('no cap: every poll retries, the alert counts the failures in a row, and a success resets it',
-            async () => {
+        test('no cap: every poll retries, the alert counts the failures in a row (printed on 1 and 3, issue #252),' +
+            ' and a success resets it', async () => {
                 const x = exchange();
                 const tl = engine(x);
                 await filled(tl, x);
@@ -679,11 +681,12 @@ describe('stop moves on the live order flow', () => {
                     await poll(tl, x, 10200);
                 }
                 expect(x.editStopOrder).toHaveBeenCalledTimes(3);
-                expect(alerts().map((m) => m.match(/\((\d+) in a row\)/)[1])).toEqual(['1', '2', '3']);
+                expect(alerts().map((m) => m.match(/\((\d+) in a row\)/)[1])).toEqual(['1', '3']);
                 x.refuseEdit = false;
                 await poll(tl, x, 10200);
                 expect(stopOf(x)).toBe(10000);
                 expect(alerts()).toHaveLength(3);
+                expect(alerts()[2]).toContain('accepted after 3 failures in a row');
                 expect(tl.tradeManager._stopEditFailures.has(UID)).toBe(false);
             });
 

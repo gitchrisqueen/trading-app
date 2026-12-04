@@ -126,7 +126,8 @@ class iBroker {
     }
 
     /**
-     * Change size and stop price of an existing stop order; resolves false when the edit failed.
+     * Change size and stop price of an existing stop order; resolves false when the edit failed. Optionally, on a
+     * failure, keep the error in `this.lastStopEditError` as {orderId, code, message} for the alert line (issue #252).
      * @param {string} orderId
      * @param {number} orderSizeUSD
      * @param {number} stopPrice

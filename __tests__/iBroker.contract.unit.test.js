@@ -33,15 +33,16 @@ describe('iBroker', () => {
     });
 
     test('the TradeManager calls only iBroker methods (and the optional getInitialPosition,' +
-        ' refreshAccountIfOlderThan and refreshPositionIfOlderThan) on its broker', () => {
+        ' refreshAccountIfOlderThan and refreshPositionIfOlderThan, and reads lastStopEditError) on its broker', () => {
         const source = fs.readFileSync(path.join(__dirname, '../src/engine/trademanager.js'), 'utf8');
         const called = new Set([...source.matchAll(/this\.broker\.(\w+)/g)].map((m) => m[1]));
         expect(called.size).toBeGreaterThan(0);
         for (const name of called) {
             // refreshAccountIfOlderThan (T24, risk limits) and refreshPositionIfOlderThan (issue #169): optional,
-            // called only when the broker has them
-            expect([...METHODS, 'getInitialPosition', 'refreshAccountIfOlderThan', 'refreshPositionIfOlderThan'])
-                .toContain(name);
+            // called only when the broker has them. lastStopEditError (issue #252): an optional field read after a
+            // failed editStopOrder, for the alert line
+            expect([...METHODS, 'getInitialPosition', 'refreshAccountIfOlderThan', 'refreshPositionIfOlderThan',
+                'lastStopEditError']).toContain(name);
         }
     });
 });
