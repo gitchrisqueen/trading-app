@@ -415,3 +415,28 @@ describe('editStopOrder reports whether the exchange took the edit (issue #151)'
         expect(logSpy).not.toHaveBeenCalled();
     });
 });
+
+describe('placeOrder rejects an order type it does not know (issue #156)', () => {
+    let api, d;
+
+    beforeEach(() => {
+        api = new Connection();
+        api.WSdomain = 'test.deribit.com';
+        api.buy = jest.fn(() => Promise.resolve({result: {}}));
+        api.sell = jest.fn(() => Promise.resolve({result: {}}));
+        d = new Deribit(api, false);
+    });
+
+    test.each(['buy_stop_limit', 'sell_take_profit', undefined])('%s rejects, names the type and sends nothing',
+        async (orderType) => {
+            await expect(d.placeOrder('BTC-PERPETUAL', orderType, 100, 99, 'x|entry', false))
+                .rejects.toThrow(`unsupported order type ${orderType}`);
+            expect(api.buy).not.toHaveBeenCalled();
+            expect(api.sell).not.toHaveBeenCalled();
+        });
+
+    test('a known type still reaches the exchange', async () => {
+        await expect(d.placeOrder('BTC-PERPETUAL', 'buy_limit', 100, 99, 'x|entry', false)).resolves.toBeUndefined();
+        expect(api.buy).toHaveBeenCalledTimes(1);
+    });
+});
