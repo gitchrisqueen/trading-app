@@ -323,10 +323,80 @@ run. Code: master e874e56 (with PRs #177, #184 and #207) plus this documentation
 - **The shared baseline.** The off run's BTC leg has the same config hash (`9077656d…`) and parameter hash
   (`383fcc92…`) on e874e56 as the reversal run of issue #187 (`tr_a19c7420c61d42a2`). It is run again anyway,
   because the pooled figures come only from one portfolio run of both legs (`npm run backtest:portfolio` pools the
-  legs it ran). It counts as one more trial. The off run's ETH leg (`656f72a6…`) has no earlier full-range trial.
+  legs it ran). It counts as one more trial. The off run's ETH leg (`adbee39f…`) has no earlier full-range trial.
+  (Corrected after the run: this line first gave `656f72a6…`, the hash of the refused 2019-06-16 ETH config; the
+  2019-06-17 config that ran is `adbee39f…`, as its trial record shows. No setting changed.)
 - **Run time.** One full-range BTC zone run took 470 s on this host after PR #177 (issue #187). A portfolio run
   replays its legs in order. Each run has a 6-hour cap; a run stopped by it stays in the ledger as abandoned.
 - **Halts.** For each leg and configuration, the halt line is quoted from the run log, with its limit and date.
+
+### How the full-range runs were made
+
+The four configs, exactly as run, are committed beside the one-year ones:
+[examples/v13-cost-aware-min-risk/](examples/v13-cost-aware-min-risk/) `off-full.portfolio.json`,
+`n5-full.portfolio.json`, `n10-full.portfolio.json` and `n20-full.portfolio.json`. Each leg's config hash is in its
+trial's `started` record (`config_hash`); the off run's BTC leg is
+`9077656dde795d43cf890c12c403986145402a154349aa107597cdad82d12856`. From the repo root, with the BTC-PERPETUAL and
+ETH-PERPETUAL data fetched under `data/` ([backtest-portfolio.md](backtest-portfolio.md)), for each config:
+
+```bash
+node --max-old-space-size=12000 scripts/backtest/portfolio.js \
+  --config docs/examples/v13-cost-aware-min-risk/off-full.portfolio.json > "$CFG/off-full.log" 2>&1
+```
+
+`$CFG` is any folder outside the repo (`export CFG=<folder>`): the run command refuses a working tree with untracked
+files that are not git-ignored, so the log must not sit in it. Each portfolio run writes one folder per leg and a
+pooled folder under `runs/` (git-ignored), and one trial per leg to the ledger. Per-leg figures come from each leg's
+`report.md`, `metrics.json` and `tradelog.csv`; pooled figures from `runs/<id>-pooled/summary.md`; halts and pauses
+from the log's `RISK LIMIT` lines, which follow the leg's `[portfolio] leg <n>` progress lines. The runs had a
+watchdog that sends `SIGTERM` after 6 hours; each took 910 to 963 s (the two legs' `wall_seconds` added). The
+configs were committed after the runs; they are byte-for-byte the files that ran (the same config hashes).
+
+The split of the off run's trades comes from this script, saved as `$CFG/split.js` and run from the repo root after
+the off run (`node "$CFG/split.js"`):
+
+```js
+const fs = require('fs');
+const path = require('path');
+const minRisk = require(path.resolve('src/engine/minriskcost.js'));
+const csv = (f) => {
+    const [head, ...rows] = fs.readFileSync(f, 'utf8').trim().split('\n').map(l => l.split(','));
+    return rows.map(r => Object.fromEntries(head.map((h, i) => [h, r[i]]))).filter(t => t.r_multiple !== '');
+};
+const mean = (ts, f) => (ts.reduce((a, t) => a + f(t), 0) / ts.length).toFixed(3);
+const net = t => +t.r_multiple;
+const gross = t => +t.r_multiple + +t.fees_r - +t.funding_r;
+const legs = [['01-BTC-PERPETUAL-daily', 'BTC', 0.5], ['02-ETH-PERPETUAL-daily', 'ETH', 0.05]];
+for (const n of [5, 10, 20]) {
+    const p = {minRiskCostMultiple: n, minRiskMakerFee: 0.00015, minRiskTakerFee: 0.00035, minRiskSlippageTicks: 2};
+    const out = {removed: [], kept: []};
+    for (const [suffix, leg, tickSize] of legs) {
+        const dir = `runs/v13-off-full-${suffix}`;
+        const mode = {};
+        JSON.parse(fs.readFileSync(`${dir}/decisions.json`, 'utf8')).forEach((d) => {
+            if (d.uid) mode[d.uid] = d.entryMode;
+        });
+        for (const t of csv(`${dir}/tradelog.csv`)) {
+            const entryKind = mode[t.uid] === 'confirmation' ? 'market' : 'limit';
+            const c = minRisk.check({entry: +t.planned_entry, stop: +t.planned_stop, entryKind, tickSize}, p);
+            out[c.blocked ? 'removed' : 'kept'].push(Object.assign({leg}, t));
+        }
+    }
+    const r = out.removed;
+    const count = leg => r.filter(t => t.leg === leg).length;
+    console.log(`N=${n} removed ${r.length} (BTC ${count('BTC')}, ETH ${count('ETH')})`,
+        `gross ${mean(r, gross)} net ${mean(r, net)} | kept ${out.kept.length} gross ${mean(out.kept, gross)}`,
+        `net ${mean(out.kept, net)}`);
+}
+```
+
+Its output:
+
+```text
+N=5 removed 44 (BTC 5, ETH 39) gross -0.050 net -0.253 | kept 44 gross -0.382 net -0.451
+N=10 removed 69 (BTC 12, ETH 57) gross -0.176 net -0.335 | kept 19 gross -0.362 net -0.414
+N=20 removed 86 (BTC 21, ETH 65) gross -0.198 net -0.336 | kept 2 gross -1.006 net -1.040
+```
 
 ### Results, full range (issue #204)
 
