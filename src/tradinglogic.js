@@ -2580,6 +2580,10 @@ class TradingLogic {
         return this.tradeManager.handleMissedEntries(bracketOrderMap);
     }
 
+    cancelUnownedEntries(bracketOrderMap, seqAtFetch) {
+        return this.tradeManager.cancelUnownedEntries(bracketOrderMap, seqAtFetch);
+    }
+
     removeBrokenBracketOrders(bracketOrderMap) {
         return this.tradeManager.removeBrokenBracketOrders(bracketOrderMap);
     }
