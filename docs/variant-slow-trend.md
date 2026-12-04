@@ -275,7 +275,7 @@ The halt and pauses are the log's `RISK LIMIT` lines (the log is not committed);
 
 Gate on: trial `tr_34560fef56a79846` (`eval/trials/v02b-slow-trend-full-range.jsonl`), finished with a clean tree at
 commit 6e7f5ee (master a0bd226 plus the documentation commit above), all 3,464,640 bars replayed. Gate off: trial
-`tr_a19c7420c61d42a2` (issue #187, `eval/trials/v03b-zone-break-full-range.jsonl` once that pull request is merged),
+`tr_a19c7420c61d42a2` (issue #187, `eval/trials/v03b-zone-break-full-range.jsonl`, merged in PR #240),
 at master 6da8ac0, not run again (above). Reports from `npm run backtest:report` (seed 1, 10,000 draws). Measured on
 one machine, not reproduced by CI.
 
