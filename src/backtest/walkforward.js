@@ -35,13 +35,33 @@ const SELECTIONS = ['profit_score', 'expectancy_r'];
 const THIN_TEST_TRADES = 10;
 // Keys of the run config that the walk-forward sets itself, so neither `base` nor a candidate may carry them
 const WINDOW_KEYS = ['from', 'to', 'family', 'purpose'];
-// Keys a candidate may not change: a candidate is a parameter set, not another market, another data set or another
-// cost model (`broker`, `fundingHistory`) or market setup (`marketSetup`). Selection is by training score, so a
-// candidate allowed to lower the costs (or change the account) would tend to win and hand its cheaper execution to
-// the out-of-sample log. Costs, funding, the account and the market setup live in `base` only.
-const FIXED_KEYS = WINDOW_KEYS.concat(['data', 'instrument', 'venue', 'broker', 'startingEquityBTC', 'marketSetup',
-    'fundingHistory']);
-const UNSAFE_KEYS = ['__proto__', 'constructor', 'prototype'];
+// Classify every run-config key here, in one of the two lists below; a test fails until a key that the run command
+// accepts (RUN_CONFIG_KEYS in scripts/backtest/run.js) is in one of them (the tests 'every accepted run config key is
+// classified' and 'every classified key is accepted by the run command'). The rule: a key that changes the market, the
+// data, the costs, the funding, the account, the sizing or the strategy hypothesis is FIXED, with its reason (it is
+// set in `base` and shared by every candidate). Only a zones rule, filter, entry or exit parameter is TUNABLE. Then
+// update the list in docs/backtest-walkforward.md ("Candidate keys") and the allow and refuse tables in the tests.
+const TUNABLE_KEYS = Object.freeze([
+    'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'exitRules', 'exitPlan',
+    'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr', 'timeStopBars', 'partialTarget',
+    'slowTrendGate', 'zoneTradeMode', 'fundingFilter', 'minRiskCostMultiple', 'timeframes',
+]);
+const FIXED_KEYS = Object.freeze({
+    ...Object.fromEntries(WINDOW_KEYS.map(key => [key, 'the walk-forward sets it per window'])),
+    data: 'base sets the market data',
+    instrument: 'base sets the market instrument',
+    instrumentSpec: 'base sets the market instrument spec',
+    venue: 'base sets the market venue',
+    broker: 'base sets execution costs',
+    fundingHistory: 'base sets the funding series',
+    startingEquityBTC: 'base sets starting account equity',
+    startingEquity: 'base sets starting account equity',
+    marketSetup: 'base sets the market setup',
+    sizingMode: 'sizing changes account risk and fee drag in R',
+    strategy: 'all candidates must test the same hypothesis with the same strategy',
+    tsmom: 'benchmark parameters include account risk settings (maxLeverage and targetVol)',
+    carry: 'base fixes the carry benchmark parameters',
+});
 const KNOWN_KEYS = ['family', 'purpose', 'base', 'from', 'to', 'mode', 'trainMonths', 'testMonths', 'candidates',
     'grid', 'maxCandidates', 'selection', 'minTrainTrades', 'minTrainExpectancyR'];
 
@@ -77,6 +97,23 @@ function intInRange(value, label, min, max) {
 
 // ------------------------------------------------------------------ candidates
 
+function checkCandidateKeys(keys, number) {
+    for (const key of keys) {
+        if (TUNABLE_KEYS.includes(key)) continue;
+        let reason;
+        if (Object.prototype.hasOwnProperty.call(FIXED_KEYS, key)) {
+            reason = `fixed because ${FIXED_KEYS[key]}; set it in base`;
+        } else if (require('../../scripts/backtest/run').RUN_CONFIG_KEYS.includes(key)) {
+            // Required here, not at the top: the run command is a script, and only a refusal needs its key list
+            reason = 'a run-config key that nobody has classified: add it to TUNABLE_KEYS or FIXED_KEYS in ' +
+                'src/backtest/walkforward.js';
+        } else {
+            reason = 'not a run-config key (check the spelling)';
+        }
+        throw new WalkForwardError(`Candidate ${number} may not set ${key}: ${reason}`, 'BAD_CONFIG');
+    }
+}
+
 /**
  * The candidate parameter sets: an explicit list, or the cartesian product of a grid (keys sorted, values in the
  * order written), so the order is the same however the JSON was spelled.
@@ -98,10 +135,8 @@ function expandCandidates(raw, cap) {
             throw new WalkForwardError('Config grid must be an object with at least one key', 'BAD_CONFIG');
         }
         const keys = Object.keys(raw.grid).sort();
-        if (keys.some(k => UNSAFE_KEYS.includes(k))) {
-            throw new WalkForwardError('Config grid may not use the key __proto__, constructor or prototype',
-                'BAD_CONFIG');
-        }
+        // Every grid key would appear in the first candidate and every candidate after it.
+        checkCandidateKeys(keys, 1);
         let size = 1;
         for (const key of keys) {
             if (!Array.isArray(raw.grid[key]) || raw.grid[key].length === 0) {
@@ -119,15 +154,7 @@ function expandCandidates(raw, cap) {
     const seen = new Set();
     return sets.map((overrides, i) => {
         if (!isPlainObject(overrides)) throw new WalkForwardError(`Candidate ${i + 1} must be an object`, 'BAD_CONFIG');
-        for (const key of Object.keys(overrides)) {
-            if (UNSAFE_KEYS.includes(key)) {
-                throw new WalkForwardError(`Candidate ${i + 1} may not use the key ${key}`, 'BAD_CONFIG');
-            }
-            if (FIXED_KEYS.includes(key)) {
-                throw new WalkForwardError(`Candidate ${i + 1} may not set ${key}: the walk-forward fixes it`,
-                    'BAD_CONFIG');
-            }
-        }
+        if (raw.grid === undefined) checkCandidateKeys(Object.keys(overrides), i + 1);
         const text = canonical(overrides);
         if (seen.has(text)) throw new WalkForwardError(`Candidate ${i + 1} repeats an earlier candidate`, 'BAD_CONFIG');
         seen.add(text);
@@ -581,7 +608,7 @@ function renderReport(config, result) {
 }
 
 module.exports = {
-    WalkForwardError, HoldoutError, MAX_CANDIDATES, THIN_TEST_TRADES,
+    WalkForwardError, HoldoutError, MAX_CANDIDATES, THIN_TEST_TRADES, TUNABLE_KEYS, FIXED_KEYS,
     normaliseConfig, expandCandidates, buildFolds, formatFoldTable, scoreTrades, selectCandidate, runWalkForward,
     equityCurve, tradesToCsv, equityToCsv, resultJson, renderReport, decay, canonical, configHash, windowPurpose,
 };
