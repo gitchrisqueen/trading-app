@@ -75,6 +75,18 @@ in R. The `legacy` sizing mode exists for A/B comparisons and has known defects.
 Order type choices in `entryMode` and `exitPlan` can vary because `base` fixes the cost model per order type, including
 maker and taker fees and slippage. The pre-registered grid varies `entryMode`.
 
+A candidate can still win partly on order type: the simulator has no queue model, so maker fills are optimistic, and the
+doubled-cost run scales maker and taker fees together. Read a selected set whose order-type mix differs from the others
+against that limit.
+
+**Adding a run-config key.** Add it to `RUN_CONFIG_KEYS` in `scripts/backtest/run.js`, then classify it in
+`src/backtest/walkforward.js`: `TUNABLE_KEYS` for a zones rule, filter, entry or exit parameter, `FIXED_KEYS` (with its
+reason) for anything that changes the market, the data, the costs, the funding, the account, the sizing or the strategy
+hypothesis. Update the list above and add the key to the allow or refuse table in
+`__tests__/backtest.walkforward.unit.test.js`. The tests "every accepted run config key is classified" and "every
+classified key is accepted by the run command" fail until the lists agree with the run command. Only top-level keys are
+classified; a tunable key's own value (for example a `timeframes` object) is validated by the run command.
+
 The base's `strategy` applies to every candidate, and the benchmark blocks `tsmom` and `carry` are fixed in `base`.
 The `tsmom` block also sets account risk through `maxLeverage` and `targetVol`. The selection score uses R multiples,
 which the benchmarks lack. The pre-registered walk-forward configs keep strategy fixed, and the G2 benchmarks use

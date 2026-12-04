@@ -35,7 +35,11 @@ const SELECTIONS = ['profit_score', 'expectancy_r'];
 const THIN_TEST_TRADES = 10;
 // Keys of the run config that the walk-forward sets itself, so neither `base` nor a candidate may carry them
 const WINDOW_KEYS = ['from', 'to', 'family', 'purpose'];
-// Classify every run-config key here. The selection score compares zones parameters under shared conditions.
+// Classify every run-config key here, in one of the two lists below; a test fails until a key that the run command
+// accepts (RUN_CONFIG_KEYS in scripts/backtest/run.js) is in one of them. The rule: a key that changes the market, the
+// data, the costs, the funding, the account, the sizing or the strategy hypothesis is FIXED, with its reason (it is
+// set in `base` and shared by every candidate). Only a zones rule, filter, entry or exit parameter is TUNABLE. Then
+// update the list in docs/backtest-walkforward.md ("Candidate keys") and the allow and refuse tables in the tests.
 const TUNABLE_KEYS = Object.freeze([
     'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'exitRules', 'exitPlan',
     'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr', 'timeStopBars', 'slowTrendGate', 'zoneTradeMode',
@@ -96,7 +100,9 @@ function checkCandidateKeys(keys, number) {
     for (const key of keys) {
         if (TUNABLE_KEYS.includes(key)) continue;
         const reason = Object.prototype.hasOwnProperty.call(FIXED_KEYS, key) ?
-            `fixed because ${FIXED_KEYS[key]}` : 'not classified as a run-config key';
+            `fixed because ${FIXED_KEYS[key]}; set it in base` :
+            'not classified: check the spelling, or, for a new run-config key, add it to TUNABLE_KEYS or FIXED_KEYS ' +
+            'in src/backtest/walkforward.js';
         throw new WalkForwardError(`Candidate ${number} may not set ${key}: ${reason}`, 'BAD_CONFIG');
     }
 }

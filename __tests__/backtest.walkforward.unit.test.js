@@ -307,14 +307,28 @@ describe('candidates', () => {
 });
 
 describe('run config candidate classifications', () => {
+    const addFix = 'add each key to TUNABLE_KEYS (a zones rule, entry or exit parameter) or to FIXED_KEYS (anything ' +
+        'that touches the market, data, costs, funding, account, sizing or strategy, with its reason) in ' +
+        'src/backtest/walkforward.js, then update docs/backtest-walkforward.md';
+    const removeFix = 'remove each key from TUNABLE_KEYS or FIXED_KEYS in src/backtest/walkforward.js: the run ' +
+        'command (RUN_CONFIG_KEYS in scripts/backtest/run.js) no longer accepts it';
+
     test('every accepted run config key is classified', () => {
         const classified = [...wf.TUNABLE_KEYS, ...Object.keys(wf.FIXED_KEYS)];
-        expect(RUN_CONFIG_KEYS.filter(key => !classified.includes(key))).toEqual([]);
+        const unclassified = RUN_CONFIG_KEYS.filter(key => !classified.includes(key));
+        expect({unclassified, fix: addFix}).toEqual({unclassified: [], fix: addFix});
     });
 
     test('every classified key is accepted by the run command', () => {
         const classified = [...wf.TUNABLE_KEYS, ...Object.keys(wf.FIXED_KEYS)];
-        expect(classified.filter(key => !RUN_CONFIG_KEYS.includes(key))).toEqual([]);
+        const stale = classified.filter(key => !RUN_CONFIG_KEYS.includes(key));
+        expect({stale, fix: removeFix}).toEqual({stale: [], fix: removeFix});
+    });
+
+    test('the refusal of an unclassified key says where to classify it', () => {
+        expect(() => wf.expandCandidates({candidates: [{someNewKey: 1}]}, 32)).toThrow(
+            /check the spelling, or, for a new run-config key, add it to TUNABLE_KEYS or FIXED_KEYS in src\/backtest/);
+        expect(() => wf.expandCandidates({candidates: [{broker: {}}]}, 32)).toThrow(/fixed because .*; set it in base/);
     });
 
     test('tunable and fixed keys are disjoint', () => {
@@ -330,6 +344,7 @@ describe('run config candidate classifications', () => {
         expect(files.length).toBeGreaterThan(0);
         for (const file of files) {
             const config = JSON.parse(fs.readFileSync(path.join(folder, file), 'utf8'));
+            if (!config.candidates && !config.grid) continue;       // a plain run config, not a walk-forward
             const keys = config.candidates ? config.candidates.flatMap(candidate => Object.keys(candidate)) :
                 Object.keys(config.grid);
             const refused = keys.filter(key => !wf.TUNABLE_KEYS.includes(key));

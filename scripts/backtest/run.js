@@ -52,6 +52,8 @@ const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnes
     'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
+// Every key the run command accepts. A test requires each one to be classified as tunable or fixed for a walk-forward
+// candidate (TUNABLE_KEYS and FIXED_KEYS in src/backtest/walkforward.js); add a new key there too.
 // `family` and `purpose` describe the trial and stay out of the normalised config and its hash.
 // `instrumentSpec` and `startingEquity` are handled by normaliseSpecConfig.
 const RUN_CONFIG_KEYS = Object.freeze([
