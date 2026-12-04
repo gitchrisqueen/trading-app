@@ -50,7 +50,7 @@ Measured on 2026-12-03 and 2026-12-04, one module per run, not reproduced by CI.
 
 Eight of ten modules are at 70% or more. The two below it are the follow-up work (E06f-a, second half, for trend; E06f-b for zones). Most of the trend gap is no coverage: the legacy trend path and `specRetainFromIndex` have no test in the trend set.
 
-**curve.js, E06f-a (issue #262), measured on 2026-12-04, not reproduced by CI.** The row above is the score of `src/engine/curve.js` with the new `engine.curve` suite in its test set, measured at commit `1ccab91` (master `c76526b` plus this change; `curve.js` itself is unchanged). It was 62.5% before (160 killed, 39 survived, 57 no coverage). The new suite covers the placement code after `pickZonesLegacy`, the nearest-zone choice for both sides (every tier and tie-break in both storage orders) and the leg-out reading. Every one of the 15 survivors is classed as equivalent below; none is left as a gap.
+**curve.js, E06f-a (issue #262), measured on 2026-12-04, not reproduced by CI.** The row above is the score of `src/engine/curve.js` with the new `engine.curve` suite in its test set, measured at commit `65d826c` (master `c76526b` plus this change; `curve.js` itself is unchanged). It was 62.5% before (160 killed, 39 survived, 57 no coverage). The new suite covers the placement code after `pickZonesLegacy`, the nearest-zone choice for both sides (every tier and tie-break in both storage orders) and the leg-out reading. Every one of the 15 survivors is classed as equivalent below; none is left as a gap.
 
 Before master was merged (head `7ae25d7`, the same runner), the scores were candles 78.0, zones 84.4, freshness 90.5, curve 62.5, trend 49.4, matrix 90.4, oddsenhancers 87.7, sizing 82.6, exits 84.1 and tradeplan 70.3 (that tradeplan test set lacked the master zonebreak and zonepair suites). Master added code to zones, freshness, exits, trend and tradeplan. The lower numbers there are most likely code that its tests do not kill, but the test sets changed too (zonebreak and zonepair were added to the zones and tradeplan sets), so the drop is not pinned on one cause.
 
@@ -58,7 +58,10 @@ Before master was merged (head `7ae25d7`, the same runner), the scores were cand
 
 An equivalent mutant changes the code without changing any behaviour a test could see, so no test can kill it. They are classed module by module in the follow-up PRs, each with the line, the mutation and the reason, never with a blanket ignore (no `// Stryker disable` comment and no `mutator.excludedMutations` entry exists). The equivalents stay in the score's denominator as survivors. The seven modules that were at 70% or more before E06f-a were not worked through for equivalents, and their surviving mutants are counted as survivors above.
 
-### curve.js (15 survivors, all equivalent; lines as at `1ccab91`)
+### curve.js (15 survivors, all equivalent; lines as at `65d826c`)
+
+Rows 62, 108, 157 and 256 are equivalent under two engine invariants, not for every input: a bar series has one bar per time, and two zones never start on the same bar (a zone map is keyed by its first bar's time, and supply and demand are different bases). Rows 67 and 70 hold for an `excitingBodyFraction` of 0 or more (the default is 0.5). The score alone does not show equivalence: each row is a reading of the code, checked by a reviewer against `curve.js`.
+
 
 | Line | Mutation | Why no test can see it |
 |---|---|---|
