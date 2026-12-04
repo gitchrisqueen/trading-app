@@ -47,7 +47,9 @@ const BENCHMARKS = {tsmom: tsmom, carry: carry};
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
 // Exit keys written into the normalised config and the engine parameters only when set and not the default (V08a)
-const OPTIONAL_EXIT_KEYS = ['timeStopBars'];
+const OPTIONAL_EXIT_KEYS = ['timeStopBars', 'partialTarget'];
+// The value of each optional exit key that means off, the same as a missing key (V08a, V08b)
+const OPTIONAL_EXIT_OFF = {timeStopBars: 0, partialTarget: null};
 // Entry filters (variants, each off by default and absent from the normalised config when off)
 const GATE_KEYS = ['slowTrendGate', 'fundingFilter', 'minRiskCostMultiple'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
@@ -184,8 +186,9 @@ function normaliseConfig(raw) {
         exitParams[key] = raw[key] === undefined ? DEFAULT_PARAMS[key] : raw[key];
     }
     // timeStopBars 0 is off, the same as a missing key: left out, so the config hash does not change
+    // (partialTarget null likewise)
     for (const key of OPTIONAL_EXIT_KEYS) {
-        if (raw[key] !== undefined && raw[key] !== 0) exitParams[key] = raw[key];
+        if (raw[key] !== undefined && raw[key] !== OPTIONAL_EXIT_OFF[key]) exitParams[key] = raw[key];
     }
     try {
         exits.assertExitRules(Object.assign({}, DEFAULT_PARAMS, exitParams), true);

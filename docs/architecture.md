@@ -716,6 +716,23 @@ reduce_only legs resting (`TradeManager.settleTimeStop`): flat, they are cancell
 still open after `bracketReleaseGraceMs`, the rest is closed with `flattenBracket`. `StrategyEngine` only validates
 the two settings: they act on the order side.
 
+### Exit engineering variant V08b (partial target)
+
+A research exit, off by default, documented in [exit-engineering.md](exit-engineering.md), "Part 2". Not a course
+rule.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `partialTarget` | not set (`null`, off) | `{atR, fraction, breakeven}`: a third reduce_only leg, a limit labelled `<uid>|ptgt` for `fraction` of the fill (whole size steps) at `atR` x risk, placed between the stop and the final target, which is cut to the rest (`TradeManager.partialLegFor`, `exits.partialLeg`). Its fill cuts the stop to the position and, with `breakeven`, moves it to the entry in one `editStopOrder` (`TradeManager.fitStopToPosition`, `exits.stopAfterPartial`). Not in `DEFAULT_PARAMS`, so the recorded parameters of a run without it are unchanged. Research default `{atR: 1, fraction: 0.5, breakeven: true}` |
+
+`exits.assertExitRules` refuses a malformed group, an `atR` at or above the plan's take-profit level, and the setting
+with `exitRules: 'legacy'`. `TradeManager.closeBracket` takes the partial leg's label as a fourth argument, and every
+cancel of a bracket passes `partialLabel(uid)`, which is `false` when the setting is off, so the order calls of a run
+without it are unchanged. A final target fill that leaves a position open (the partial leg never filled) closes the
+rest with `flattenBracket`. Each poll's `specUpdateStops` first cuts a stop larger than the position
+(`refitStopIfLarger`); one still larger after an edit to that size was sent closes the rest. `StrategyEngine` only
+validates the setting: it acts on the order side.
+
 ### Bounded bar maps (#134)
 
 Before #134 the bar map of a timeframe kept every bar from the first leg-in bar of its oldest zone, and zones do not
