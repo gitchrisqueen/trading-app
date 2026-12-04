@@ -675,6 +675,10 @@ class Deribit extends iDataConnector {
             // Live gate (T24): refuse before anything reaches the exchange
             throw new Error(this._liveGate.message);
         }
+        if (!Object.values(this.orderTypes).includes(orderType)) {
+            // Reject before anything is sent, as SimBroker does, so the caller never records an order that is not there
+            throw new Error(`Deribit: unsupported order type ${orderType}`);
+        }
 
         let orderLabelArray = label.split('|');
         let orderSETType = orderLabelArray.pop(); // Is this a stop, entry, or target
