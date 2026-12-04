@@ -450,7 +450,8 @@ class SimBroker extends iDataConnector {
 
     /**
      * Change size and trigger price of a resting stop order. Takes effect from the next bar.
-     * Resolves false when the order is not a resting stop (the live connector logs and swallows that error).
+     * Resolves true when the edit took, false when the order is not a resting stop or the size or price is off the
+     * grid (the live connector resolves false when the exchange refuses the edit).
      */
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
         // `orderSizeUSD`: USD for an inverse contract, base units for a linear one (see placeOrder).

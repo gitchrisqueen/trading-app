@@ -31,7 +31,7 @@ Callers are named by file and method, so the table survives line moves.
 | `getOpenOrders` | `instrument: string` | `Promise<{result: OpenOrder[]}>`, or `null` when the request failed | trademanager.js `getOpenOrdersAsBracketOrdersMap` |
 | `placeOrder` | `instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false` | `Promise<void>`, rejects on error | trademanager.js `getOrderPromise` |
 | `cancelByLabel` | `label: string` | `Promise<*>`, `false` when the cancel failed | trademanager.js `getClosePromise` |
-| `editStopOrder` | `orderId: string, orderSizeUSD: number, stopPrice: number` | `Promise<void>` | trademanager.js `updateTrailStops` |
+| `editStopOrder` | `orderId: string, orderSizeUSD: number, stopPrice: number` | `Promise<boolean>`, `false` when the edit failed (never rejects for a refusal) | trademanager.js `moveStop`, `fitStopToPosition` |
 | `closeOpenPosition` | `instrument: string` | `Promise<*>`, `false` when the close failed | trademanager.js `flattenBracket` |
 
 ## Shapes
