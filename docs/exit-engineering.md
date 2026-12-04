@@ -602,9 +602,34 @@ the range; it is not in the config hash.
 - **Engine.** Both sides run with PRs #177, #184 and #207, like the one-year rerun above (made at 24e1f15).
 - **Reported:** the list in "What is reported" above, plus results by year.
 
-**How the run was made.** The partial-target config is the `v08b-1y-partial.json` above with `"from": "2019-05-01"`
-(config hash `f94ad1c9…`). The config file and the log live in a folder outside the repo (`$CFG`), because the run
-command refuses a working tree with changes or untracked files that are not git-ignored (the trial ledger aside)
+**How the run was made.** The partial-target config, `$CFG/v08d-partial.json`, exactly as run:
+
+```json
+{
+  "family": "v08-exit-engineering",
+  "purpose": "V08d partial target on: research default atR 1, fraction 0.5, breakeven true; full research range 2019-05-01 to 2025-12-01 (issue #209)",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1,
+  "partialTarget": {"atR": 1, "fraction": 0.5, "breakeven": true}
+}
+```
+
+Its config hash is `f94ad1c9ff7305c052b6ab7cd401409a06685df26a0331648f6dc132293138fc` (`family` and `purpose` are
+not in it); a rerun writes it as `config_hash` in the trial's `started` record. The partial-target-off side is the
+reversal config of [variant-zone-break.md](variant-zone-break.md), "Full research range (V03b, issue #187)", config
+hash `9077656dde795d43cf890c12c403986145402a154349aa107597cdad82d12856`; its trial `tr_a19c7420c61d42a2` ran on
+commit 45d7464 (master 6da8ac0 plus that page's documentation commit), and that page gives its command. Both read
+the BTC-PERPETUAL data manifest with sha256 `6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1`
+(`data.manifest_sha256` in each `started` record; compare with `shasum -a 256
+data/deribit/BTC-PERPETUAL/1/manifest.json`).
+
+`$CFG` is any folder outside the repo (`export CFG=<folder>`); the config file and the log live there, because the
+run command refuses a working tree with changes or untracked files that are not git-ignored (the trial ledger aside)
 unless `--allow-dirty` is given, which this run did not use:
 
 ```bash
@@ -615,7 +640,8 @@ node scripts/backtest/report.js runs/v08d-partial --seed 1 --reps 10000
 
 The halt and pauses are the log's `RISK LIMIT` lines (the log is not committed); trades that took the partial are the
 trades whose bracket has a fill labelled `|ptgt` in `ledger.json`; the rest comes from `tradelog.csv` and `report.md`.
-The run had a watchdog that sends `SIGTERM` after 6 hours; it took 294 s.
+The run was wrapped in a watchdog outside the repo that would send `SIGTERM` after 6 hours; it never fired, and the
+run took 294 s, so a rerun needs no watchdog.
 
 #### Results (V08d, full range, 2019-05-01 to 2025-12-01)
 
