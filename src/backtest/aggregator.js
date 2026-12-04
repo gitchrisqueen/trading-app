@@ -226,6 +226,20 @@ class Aggregator {
         return this._bounds(f, time).close;
     }
 
+    /**
+     * The bucket of timeframe `tf` still forming (not emitted), as a frozen bar like the closed ones, or null. Live
+     * only: the Deribit connector shows the forming week or month as Deribit shows its forming day. The
+     * lookahead-guarded reads (`getBars`) never return it.
+     */
+    forming(tf) {
+        const f = this._frames.get(tf);
+        if (!f) throw new RangeError(`timeframe ${tf} is not configured`);
+        if (!f.cur) return null;
+        const c = f.cur;
+        return Object.freeze({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume,
+            minutes: c.minutes, incomplete: c.minutes < (c.end - c.time) / MINUTE_MS });
+    }
+
     _bounds(f, t) {
         return bucketBounds(t, { minutes: f.tf, offsetMinutes: f.offset, month: f.month });
     }
@@ -249,6 +263,30 @@ class Aggregator {
     }
 }
 
+/**
+ * Weekly or calendar-month bars from daily bars that open at `dayOffset` minutes after midnight UTC (Deribit: 480),
+ * through the same Aggregator the backtest uses (issue #155). Returns every period the days reach, oldest first; the
+ * last one may still be forming. Days are taken in time order, one per time (a later copy of a day replaces it).
+ * @param {Array<{time, open, high, low, close, volume?}>} days
+ * @param {{minutes: number, month?: boolean, offsetMinutes: number, dayOffset: number}} frame
+ * @returns {Array<Object>} bars with time, open, high, low, close, volume, minutes and incomplete
+ * @throws {BarOrderError} when a day is not on the daily grid
+ */
+function barsFromDays(days, { minutes, month = false, offsetMinutes, dayOffset }) {
+    const agg = new Aggregator({ timeframes: [minutes], baseMinutes: 1440, baseOffset: dayOffset,
+        calendarMonth: month, offsets: { [minutes]: offsetMinutes } });
+    const byTime = new Map();
+    for (const day of days) byTime.set(day.time, day);
+    const out = [];
+    for (const day of [...byTime.values()].sort((a, b) => a.time - b.time)) {
+        out.push(...agg.push({ time: day.time, open: day.open, high: day.high, low: day.low, close: day.close,
+            volume: Number.isFinite(day.volume) ? day.volume : 0 }).map((e) => e.bar));
+    }
+    const forming = agg.forming(minutes);
+    if (forming) out.push(forming);
+    return out;
+}
+
 /** Index of the first bar with `time >= value` in a time-sorted array. */
 function lowerBound(bars, value) {
     let lo = 0;
@@ -261,4 +299,6 @@ function lowerBound(bars, value) {
     return lo;
 }
 
-module.exports = { Aggregator, LookaheadError, BarOrderError, DEFAULT_TIMEFRAMES, MONTH_MINUTES, bucketBounds };
+module.exports = {
+    Aggregator, LookaheadError, BarOrderError, DEFAULT_TIMEFRAMES, MONTH_MINUTES, bucketBounds, barsFromDays,
+};

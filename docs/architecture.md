@@ -224,23 +224,36 @@ instrument checks). The backtest runner and `npm run backtest` take their preset
 |---|---|---|---|---|---|
 | `daily` (default) | Daily | 60 | 15 | 93 / 31 / 3 days | yes |
 | `hourly` | 60 | 15 | 5 | 93 / 31 / 3 days | yes |
-| `weekly` | Weekly | Daily | `weeklyLtfMinutes` (240 default, or 60) | 364 / 93 / 31 days (research defaults, untested) | no |
-| `monthly` | Monthly | Weekly | Daily | 730 / 364 / 93 days (research defaults, untested) | no |
+| `weekly` | Weekly | Daily | `weeklyLtfMinutes` (240 default, or 60) | 364 / 93 / 31 days (research defaults, untested) | in a backtest; live only with `weeklyLtfMinutes: 60` |
+| `monthly` | Monthly | Weekly | Daily | 730 / 364 / 93 days (research defaults, untested) | yes |
 
 Daily and hourly keep the windows the engine used before T25 (3 x 31 days, 31 days, 3 days). A custom triple uses
-`historyMinutes`, unless it equals a preset.
+`historyMinutes`, unless it equals a preset (the weekly preset with either LTF counts as the weekly preset).
+
+Weekly and monthly bars (issue #155): Deribit's chart data has no resolution above 1D, so `1W` and `1M` are built from
+Deribit's daily bars, which open at 08:00 UTC. A week runs Monday 08:00 UTC to the next Monday 08:00 UTC; a month runs
+from the 1st at 08:00 UTC to the next 1st at 08:00 UTC ([backtest-data.md](backtest-data.md), "Weekly and monthly
+bars"). In a backtest the aggregator builds them from 1-minute bars. Live, the `Deribit` connector reads daily bars
+and builds them with the same aggregator (`barsFromDays`): `getBars` for history, and `subscribeBars` on Deribit's daily
+channel, where 1D, 1W and 1M share one handler and each update gives the whole week or month so far. A month bar is
+closed at the next month's start (`utils.getBarCloseTime`); `utils.getTimeFrameInMinutes('1M')` is a nominal 30
+days (before #155 it was the length of the wall clock's month), so whatever divides one timeframe by another (the
+trend pivot size from HTF / ITF) reads a month as 30/7 weeks. Only `1W` and `1M` are supplied above one day. The live
+connector never builds a week or month from part of its days: `getBars` returns no bars when a daily request failed or
+a day is missing, and a subscription sends a bar only when it holds every day from the period's first day to the
+update, reading the days again first when it does not (a failed first read, a new period, days missed during a
+reconnect); otherwise it logs a line and sends nothing. One listener on the shared daily channel that throws or
+rejects is logged and does not stop the others.
 
 Start-up refuses a preset that cannot be supplied, with the role and the reason, instead of approximating it:
 
-- Weekly and monthly bars: Deribit's chart data has no resolution above 1D, and the backtest aggregator builds
-  none above one day. `weekly` and `monthly` refuse to start until both can.
 - A 240-minute LTF live: Deribit has no 4h resolution and the connector does not yet build it from smaller bars.
-  The backtest aggregator can build it, but `weekly` is refused anyway because of its Weekly HTF. `weeklyLtfMinutes: 60`
-  has the same Weekly HTF problem.
+  The backtest aggregator can build it, so `weekly` starts in a backtest; live it starts only with
+  `weeklyLtfMinutes: 60`.
+- Any timeframe above one day other than `1W` and `1M` (for example `2W`, or a plain 10080 minutes).
 
-`__tests__/engine.market.unit.test.js` holds a `test.failing` for each missing piece (weekly bars, monthly bars,
-a 240-minute bar live). When a piece lands, the matching test starts passing, Jest reports it, and the test becomes
-a normal test.
+`__tests__/engine.market.unit.test.js` holds a `test.failing` for the missing piece (a 240-minute bar live). When it
+lands, the test starts passing, Jest reports it, and the test becomes a normal test.
 
 Instrument: one instrument serves market data on every timeframe, the zones and every order (decision D1). Instrument
 facts for sizing come from the instrument spec. `marketSetup: 'legacy'` (backtest only) rebuilds the old map: HTF and
@@ -251,7 +264,8 @@ ITF read `instrument`, the LTF and every order use the most liquid listed instru
 
 `src/app.js` reads the environment variable `INCOMELEVEL` and passes it to `setIncomeLevel`. The values are
 case-sensitive: `Intra-Day` (30 / 5 / 1, a custom triple), `Hourly`, `Daily` (the default when unset), `Weekly` and
-`Monthly`. Today `Intra-Day`, `Hourly` and `Daily` start; `Weekly` and `Monthly` are refused. Any other value is
+`Monthly`. Today `Intra-Day`, `Hourly`, `Daily` and `Monthly` start; `Weekly` is refused (its 240-minute LTF). Any
+other value is
 refused too, instead of falling back to Daily. There is no environment variable for the instrument: it is the
 `instrument` parameter, default `BTC-PERPETUAL`.
 

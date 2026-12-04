@@ -270,8 +270,8 @@ describe('refusals that come before any trial', () => {
     });
 
     test('a candidate timeframe set the run command cannot supply is refused before any trial', async () => {
-        const file = configFile({candidates: [{exitPlan: 'plan1'}, {timeframes: 'weekly'}]});
-        await expect(run([file, '--out', path.join(dir, 'out')])).rejects.toThrow(/not supplied yet/);
+        const file = configFile({candidates: [{exitPlan: 'plan1'}, {timeframes: {HTF: '2W', ITF: '1D', LTF: 60}}]});
+        await expect(run([file, '--out', path.join(dir, 'out')])).rejects.toThrow(/not supplied/);
         expect(calls).toHaveLength(0);
     });
 

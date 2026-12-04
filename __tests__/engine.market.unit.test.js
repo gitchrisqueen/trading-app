@@ -80,11 +80,26 @@ describe('support for each preset', () => {
         }
     });
 
-    test('weekly and monthly are refused, with the role and the reason', () => {
-        expect(() => market.assertTimeframesSupplied(tfs('weekly'), true))
-            .toThrow(/cannot start: HTF: 1W bars are not supplied yet.*no resolution above 1D/);
-        expect(() => market.assertTimeframesSupplied(tfs('monthly'), false))
-            .toThrow(/cannot start: HTF: 1M bars are not supplied yet/);
+    test('#155: weekly and monthly are supplied in a backtest; live, monthly is, and weekly with a 60-minute LTF',
+        () => {
+            expect(() => market.assertTimeframesSupplied(tfs('weekly'), true)).not.toThrow();
+            expect(() => market.assertTimeframesSupplied(tfs('monthly'), true)).not.toThrow();
+            expect(() => market.assertTimeframesSupplied(tfs('monthly'), false)).not.toThrow();
+            // Live, the weekly default LTF of 240 minutes is still refused: Deribit has no 4h (the test.failing below)
+            expect(() => market.assertTimeframesSupplied(tfs('weekly'), false))
+                .toThrow(/cannot start: LTF: Deribit has no 240 resolution/);
+            const weekly60 = market.resolveTimeframes(createParams({timeframePreset: 'weekly', weeklyLtfMinutes: 60}));
+            expect(() => market.assertTimeframesSupplied(weekly60, false)).not.toThrow();
+        });
+
+    test('#155: above one day only 1W and 1M are supplied, live or in a backtest', () => {
+        for (const tf of ['1W', '1w', '1M', ' 1M ']) {
+            expect(market.supplyProblem(tf, true)).toBeNull();
+            expect(market.supplyProblem(tf, false)).toBeNull();
+        }
+        for (const tf of ['2W', '3M', '2D', 10080, 43200]) {
+            expect(market.supplyProblem(tf, true)).toMatch(/not supplied: above one day only 1W and 1M are built/);
+        }
     });
 
     test('a 240-minute bar is refused live (Deribit has no 4h) but the backtest aggregator can build it', () => {
@@ -95,11 +110,11 @@ describe('support for each preset', () => {
     });
 
     // The pieces that are missing. Each is a spec rule that cannot be met yet and is listed in docs/testing.md.
-    test.failing('weekly preset starts: the aggregator and the Deribit connector supply Weekly bars', () => {
+    test('weekly preset starts: the aggregator and the Deribit connector supply Weekly bars', () => {
         expect(() => market.assertTimeframesSupplied(tfs('weekly'), true)).not.toThrow();
     });
 
-    test.failing('monthly preset starts: the aggregator and the Deribit connector supply Monthly bars', () => {
+    test('monthly preset starts: the aggregator and the Deribit connector supply Monthly bars', () => {
         expect(() => market.assertTimeframesSupplied(tfs('monthly'), true)).not.toThrow();
     });
 
@@ -117,8 +132,8 @@ describe('assertMarketSetup', () => {
     test('an unknown setup, an empty instrument and an unsupported preset are refused', () => {
         expect(() => market.assertMarketSetup(createParams({marketSetup: 'x'}), true)).toThrow(/marketSetup must be/);
         expect(() => market.assertMarketSetup(createParams({instrument: ''}), true)).toThrow(/instrument must be/);
-        expect(() => market.assertMarketSetup(createParams({timeframePreset: 'weekly'}), true))
-            .toThrow(/not supplied yet/);
+        expect(() => market.assertMarketSetup(createParams({timeframePreset: {HTF: '2W', ITF: '1D', LTF: 60}}), true))
+            .toThrow(/not supplied/);
     });
 
     test('legacy is refused outside a backtest and accepted inside one', () => {
@@ -160,9 +175,10 @@ describe('TradingLogic wiring', () => {
         expect(tl.params.marketSetup).toBe('spec');
     });
 
-    test('construction refuses weekly, an unknown preset and legacy outside a backtest', () => {
-        expect(() => make({timeframePreset: 'weekly'})).toThrow(/cannot start.*not supplied yet/);
-        expect(() => make({timeframePreset: 'monthly'})).toThrow(/cannot start.*not supplied yet/);
+    test('construction refuses weekly with its 240-minute LTF, an unknown preset and legacy outside a backtest', () => {
+        expect(() => make({timeframePreset: 'weekly'})).toThrow(/cannot start: LTF: Deribit has no 240 resolution/);
+        expect(() => make({timeframePreset: 'monthly'})).not.toThrow();
+        expect(() => make({timeframePreset: 'weekly', weeklyLtfMinutes: 60})).not.toThrow();
         expect(() => make({timeframePreset: 'yearly'})).toThrow(/Unknown timeframePreset/);
         expect(() => make({marketSetup: 'legacy'})).toThrow(/legacy.*backtest/);
         expect(() => make({marketSetup: 'legacy'}, {backtest: true})).not.toThrow();
@@ -195,17 +211,17 @@ describe('TradingLogic wiring', () => {
             expect([tl.getIncomeLevel(), tl.HTF, tl.ITF, tl.LTF]).toEqual(['Daily', '1D', 60, 15]);
         }
         // A level whose bars cannot be supplied changes nothing
-        expect(() => tl.setIncomeLevel(tl.getIncomeLevels().weekly)).toThrow(/not supplied yet/);
+        expect(() => tl.setIncomeLevel(tl.getIncomeLevels().weekly)).toThrow(/Deribit has no 240 resolution/);
         expect(tl.getIncomeLevel()).toBe('Daily');
     });
 
     test('init refuses a preset set after construction whose bars cannot be supplied', async () => {
         const tl = make();
-        tl.HTF = '1W';
-        await expect(tl.init()).rejects.toThrow(/cannot start: HTF: 1W bars are not supplied yet/);
+        tl.HTF = '2W';
+        await expect(tl.init()).rejects.toThrow(/cannot start: HTF: 2W bars are not supplied/);
         const other = make();
-        other.params.timeframePreset = 'monthly';
-        await expect(other.init()).rejects.toThrow(/not supplied yet/);
+        other.params.timeframePreset = 'weekly';
+        await expect(other.init()).rejects.toThrow(/Deribit has no 240 resolution/);
     });
 
     test('init refuses legacy outside a backtest even when it was set after construction', async () => {
@@ -261,9 +277,10 @@ describe('the backtest uses the same definitions', () => {
         expect(ENGINE_WARMUP_DAYS).toBe(market.HISTORY_DAYS_DEFAULT);
     });
 
-    test('the runner refuses weekly and monthly with the reason', () => {
-        expect(() => runnerResolve('weekly')).toThrow(/not supplied yet/);
-        expect(() => runnerResolve('monthly')).toThrow(/not supplied yet/);
+    test('#155: the runner accepts weekly and monthly, and refuses what it cannot supply with the reason', () => {
+        expect(runnerResolve('weekly')).toEqual({HTF: '1W', ITF: '1D', LTF: 240});
+        expect(runnerResolve('monthly')).toEqual({HTF: '1M', ITF: '1W', LTF: '1D'});
+        expect(() => runnerResolve({HTF: '2W', ITF: '1D', LTF: 60})).toThrow(/not supplied/);
         expect(() => runnerResolve({HTF: 5, ITF: 15, LTF: 1})).toThrow(/HTF > ITF > LTF/);
         expect(() => runnerResolve('yearly')).toThrow(/Unknown timeframePreset/);
     });

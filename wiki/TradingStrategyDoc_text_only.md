@@ -49,7 +49,7 @@ Timeframe presets (md). The mapping to HTF, ITF and LTF follows the order listed
 
 Deribit's history endpoint has no 4h resolution. Build 240-minute bars from smaller bars.
 
-Engine parameters (task T25): `market` is `instrument` (default `BTC-PERPETUAL`), `timeframe_preset` is `timeframePreset` (`daily`, `hourly`, `weekly`, `monthly`, or a custom triple) and `weekly_ltf_minutes` is `weeklyLtfMinutes`. The preset names are unchanged. The engine refuses `weekly` and `monthly` at start-up until Weekly and Monthly bars can be supplied.
+Engine parameters (task T25): `market` is `instrument` (default `BTC-PERPETUAL`), `timeframe_preset` is `timeframePreset` (`daily`, `hourly`, `weekly`, `monthly`, or a custom triple) and `weekly_ltf_minutes` is `weeklyLtfMinutes`. The preset names are unchanged. Weekly and Monthly bars are built from Deribit's daily bars (issue #155): a week opens on Monday at 08:00 UTC and a month on the 1st at 08:00 UTC, Deribit's daily open. `monthly` starts live and in a backtest; `weekly` starts in a backtest, and live only with `weekly_ltf_minutes = 60`, because Deribit has no 240-minute resolution.
 
 ---
 

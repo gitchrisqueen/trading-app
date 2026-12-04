@@ -135,7 +135,10 @@ class Utils {
             'h': 60,
             'd': 60 * 24,
             'w': 60 * 24 * 7,
-            'm': 60 * 24 * this.daysInMonth(new Date().getMonth() + 1, new Date().getFullYear()),
+            // Issue #155: a month is its nominal 30 days here (as in src/engine/market.js), never the length of the
+            // wall clock's month, so a backtest gives the same answer on any date. A month bar's real close is
+            // getBarCloseTime.
+            'm': 60 * 24 * 30,
         };
 
         let interval = ('' + timeframe).toLowerCase();
@@ -149,6 +152,24 @@ class Utils {
         }
         //this.log(`${timeframe} = ${minutes} minutes`);
         return minutes;
+    }
+
+    /**
+     * Issue #155: when a bar of `timeframe` that opens at `time` closes (epoch ms). A month ('1M') closes on the same
+     * day and time of the next calendar month (a bar that opens on the 1st at 08:00 UTC closes on the next 1st at
+     * 08:00); every other timeframe closes `getTimeFrameInMinutes` after it opens, as before.
+     * @param timeframe
+     * @param {number} time
+     * @returns {number}
+     */
+    getBarCloseTime(timeframe, time) {
+        let month = /^(\d+)m$/i.exec(('' + timeframe).trim());
+        if (month) {
+            let d = new Date(time);
+            return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + parseInt(month[1]), d.getUTCDate(), d.getUTCHours(),
+                d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds());
+        }
+        return time + this.getTimeFrameInMinutes(timeframe) * 60 * 1000;
     }
 
 }
