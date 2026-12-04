@@ -289,6 +289,21 @@ See below for the configuration counts reported by stats and the leaderboard.
 
 A hash chain cannot see lines cut off the end of a file, or a whole file removed, because nothing after them points back. `--against <ref>` closes that gap by requiring the current files to start with exactly the lines committed on that ref, and the run command applies the same check against `HEAD` before it starts a trial. Reviewers should run `--against origin/master` on any PR that touches `eval/`.
 
+### When the append-only check runs
+
+| Where | What runs | Compares with |
+|---|---|---|
+| Your machine, `npm test` | `__tests__/eval.trials.append-only.unit.test.js` | the merge base of `HEAD` and `origin/master` (the commit this branch was cut from, or the latest master you merged), so files other PRs added since are not blamed on you |
+| Your machine, by hand | `npm run eval:trials -- --against "$(git merge-base HEAD origin/master)"` | the same commit. With plain `--against origin/master` a branch that is behind master fails on files it has not caught up with |
+| CI, pull requests | the "Trial ledger stays append-only" step of the workflow, which fetches the PR base commit and runs `eval:trials --against` on it | the PR base commit |
+| CI, the Jest step | the same test file, which is **skipped** in a default shallow checkout | nothing (see below) |
+
+The test compares the files in the checkout (committed or not) with the reference copy and fails when a file was removed, a line was removed or a line was edited. A record or file added after the reference is allowed, which covers an `amend` record and a new writer file. It uses `checkAgainst` and `readRefFiles`, the code behind `--against`, so the two checks cannot disagree. It reads only `eval/trials/`.
+
+**No default branch in the checkout.** A shallow clone (CI's default) has no `origin/master` and no history to find a merge base in. The test then does not pass quietly: Jest reports it as `skipped`, with the name `SKIPPED, not compared: ...` and the reason. A skip is chosen over a failure because a failure would turn every pull request red in a default checkout, where the fix (fetching the base commit) is a workflow change and not a code change. To make it a failure, set `EVAL_TRIALS_REQUIRE_REF=1`. To compare with a specific commit, set `EVAL_TRIALS_REF=<commit or ref>`; it is used as it is, with no merge base, so it must be the PR base commit and not a moving branch tip. A CI Jest step that fetches the PR base commit with `git fetch --no-tags --depth=1 origin <sha>` and sets those two variables would run it for real; until then the CI control is the workflow step above, not Jest.
+
+**When it fails.** The message names the file and says `fewer lines than the reference copy`, `line N differs from the reference copy` or `exists in the reference but not here`. Restore the files (`git checkout <reference commit> -- eval/trials/`) and add your records again as new lines or a new writer file. A deliberate removal is an owner decision recorded in the PR and the issue (see "Amending the ledger"), never a rewrite of history. If the failure appears on a branch that is behind master, merge `origin/master` first and run it again.
+
 ## What it uses later
 
 The statistics task (deflated Sharpe ratio and probability of backtest overfitting) reads `npm run eval:trials -- --table json` (built: [eval-stats.md](eval-stats.md), `npm run eval:stats`, which states the conventions it chose for each point below):
