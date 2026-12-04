@@ -1,0 +1,96 @@
+# Variant V07: meta-labelling on zone features
+
+Issue #102. A second-stage model that, for a candidate zone trade, estimates the chance that the trade ends with a
+net R above 0 from the zone features logged at its decision ([zone-features.md](zone-features.md), V10). It skips the
+trade when that chance is under the break-even win rate. Off by default.
+
+**This is the mechanism only.** It is built so that the idea can be tested later. It cannot be trained meaningfully on
+the trades this program has. The [plan](plans/strategy-alignment-plan.md), section 8, deferred V07 because it "needs
+about 1,000 trades". The zone runs made so far give far fewer: the one-year BTC-PERPETUAL baseline in
+[variant-slow-trend.md](variant-slow-trend.md) was halted by the drawdown limit on 2025-01-21 after 35 trades (on an
+earlier master), and the full-range zone runs in [variant-slow-trend.md](variant-slow-trend.md) and
+[exit-engineering.md](exit-engineering.md) were all halted by the drawdown limit in 2019. Nothing here is tuned, and
+no search for a good model is made. Every setting below was fixed before any run, and none is a run parameter.
+
+Split under the four-hour PR rule:
+
+- **V07a (this part):** the model as pure functions in `src/engine/metalabel.js`, its tests, and this
+  pre-registration. Nothing calls it: no engine, run command or config changes.
+- **V07b (next):** the wiring as an optional entry filter beside V02, V04 and V13, off by default, its run-config key
+  and walk-forward classification, and one smoke-test pair (below).
+
+## The model (fixed)
+
+**Features.** The seven V10 zone features of the candidate's decision record (`zoneFeatures`), in this order, each
+turned into one number:
+
+| Feature | Encoding |
+|---|---|
+| `fvgPresent` | 1 or 0 |
+| `fvgSizeRatio` | log(1 + x), x at least 0 |
+| `orderBlock` | 1 or 0 |
+| `sweep` | 1 or 0 |
+| `legOutVolumeRatio` | log(x), x above 0 |
+| `baseVolumeRatio` | log(x), x above 0 |
+| `nested` | 1 or 0 |
+
+The logs damp the long right tail of the ratios. A value that is missing (null, or not of its kind) is set to the
+training mean of that feature, so it adds nothing to the score. Each feature is standardised by the mean and standard
+deviation of the training trades' values; a feature with no spread in the training trades gets weight 0. No other
+feature, no interaction and no feature selection: the set is fixed here, as [zone-features.md](zone-features.md) asks,
+so the number of features tested is seven, once.
+
+**Label.** A training trade is a win when its net R is above 0; a net R of exactly 0 is a loss. Net R is the
+`r_multiple` of the trade log ([backtest-metrics.md](backtest-metrics.md)): net P&L after fees and funding over the
+planned risk.
+
+**Fit.** Logistic regression with an L2 (ridge) penalty, by Newton's method: minimise the negative log-likelihood
+plus 1/2 x L2 x the sum of the squared weights, with **L2 = 1** on the standardised features and no penalty on the
+intercept. L2 = 1 is a research default (a standard-normal prior on each standardised weight), not tuned. Newton's
+method stops after 100 steps or when no weight moves by 1e-10. The fit is deterministic and uses no library.
+
+**Training set.** Only earlier zone trades that **closed strictly before the decision time**, with a finite net R and
+zone features. A trade still open at the decision, or closed at or after it, is never read, so neither its label nor
+its features reach the model. The model is refitted on that set at each decision (an expanding window).
+
+**Minimum training size.** The model trains only when the smaller class (wins or losses) has at least 10 trades per
+feature, **70**. Below that every trade is taken. Source: Peduzzi, Concato, Kemper, Holford and Feinstein, "A
+simulation study of the number of events per variable in logistic regression analysis", Journal of Clinical
+Epidemiology 49(12), 1996, 1373-1379, read in its abstract on Europe PMC: "For EPV values of 10 or greater, no major
+problems occurred." and "For EPV values less than 10, however, the regression coefficients were biased". With a win
+rate near 25%, 70 wins means about 280 closed trades. That is a floor for a stable fit, not for a useful model: the
+plan's bar for showing an edge is about 1,000 trades, and this floor is far below it.
+
+**Decision.** With W the mean net R of the training wins and L the mean size of the net R of the training losses, the
+break-even win rate is L / (W + L) (0.5 when both are 0). The trade is skipped when the model's chance of a win is
+under it, and taken when it is equal or above. At the break-even chance the expected net R is 0 if the trade's win
+and loss sizes are the training averages; the model does not predict the size of R, only the chance of a win. A
+candidate with no zone features (a legacy-detection zone, or a V03 break-and-retest trade) is taken.
+
+**What it reports.** `{blocked, metaLabel: {trained, trainingTrades, wins, minClass, probability, breakEven}}`, the
+shape of the other entry filters' results. `blocked` is null when the trade is taken; untrained results have
+`probability` and `breakEven` null.
+
+## Smoke test (fixed before the run, made in V07b)
+
+One pair, at most, to show that the wiring runs end to end. It is not a result about the strategy.
+
+- BTC-PERPETUAL, daily preset, 2024-12-01 to 2025-12-01 (the lane's one-year range; nothing after 2025-12-01, the
+  holdout boundary, is read), default costs, every other setting at its default.
+- Two configurations: the filter off (no key) and the filter on. No other runs.
+- Expected before running: the filter-on run cannot reach the minimum training size, because the baseline halted
+  after 35 trades (on an earlier master), well under the 140 or more closed trades it needs. If so, both runs take
+  the same trades, and the pair shows only that a config with the filter on runs and takes every trade while
+  untrained. The pair is reported as it comes out, with each run's halt reason and date.
+
+## Limits
+
+- No sample this program has can train the model meaningfully. A trained model on a few hundred trades would still
+  have a wide error on every weight, and seven features tested once still count toward the program's multiple-testing
+  total.
+- The features are correlated, and the ridge penalty shrinks correlated weights together; individual weights are not
+  read as effects.
+- The training trades are the run's own earlier trades. Their outcomes depend on the same risk limits, costs and exit
+  rules as the candidate's; a change to any of those changes the training set.
+- Closed trades overlap in time with each other, so the trades are not independent draws; the events-per-feature
+  floor does not correct for that.
