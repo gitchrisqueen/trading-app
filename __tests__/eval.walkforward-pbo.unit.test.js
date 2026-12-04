@@ -273,7 +273,7 @@ describe('fold cap and the S constant', () => {
 
     test('scores a walk-forward of exactly 100 folds', () => {
         const {args} = fixture({dates: {...long, to: '2029-01-01T08:00:00.000Z'}});
-        expect(result(args).reason).not.toBe('too_many_folds');
+        expect(result(args)).toMatchObject({status: 'ok', training_folds: expect.any(Array), combinations: 12870});
     });
 
     test('names 101 or more folds instead of truncating', () => {
@@ -285,6 +285,19 @@ describe('fold cap and the S constant', () => {
     test('refuses a saved config that spans more folds than the ledger purpose claims', () => {
         const {args} = fixture({claim: 22, dates: {...long, to: '2029-12-01T08:00:00.000Z'}});
         expect(result(args)).toMatchObject({status: 'cannot_compute', reason: 'too_many_folds', value: null,
-            folds: 111, max_folds: 100});
+            folds: 111, max_folds: 100,
+            detail: expect.stringMatching(/config\.json gives 111 folds but the ledger purpose records 22/)});
+    });
+
+    test.each([-1, 1440])('refuses a saved config with edge_offset_minutes %i before building folds', (offset) => {
+        const {args} = fixture({dates: {edge_offset_minutes: offset}});
+        expect(result(args)).toMatchObject({status: 'cannot_compute', reason: 'training_fold_table_missing'});
+    });
+
+    test('foldCount is Infinity, never NaN, when the offset leaves the Date range, and buildFolds stops', () => {
+        const config = {mode: 'rolling', trainMonths: 8, testMonths: 4, from: '2020-01-01T08:00:00.000Z',
+            to: '2021-09-01T08:00:00.000Z', edge_offset_minutes: -1000000000000};
+        expect(wf.foldCount(config)).toBe(Infinity);
+        expect(wf.buildFolds(config)).toEqual([]);
     });
 });

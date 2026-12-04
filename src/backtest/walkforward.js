@@ -281,7 +281,7 @@ function buildFolds(config) {
     for (let k = 0; ; k++) {
         const testFromIndex = firstIndex + config.trainMonths + k * config.testMonths;
         const testToIndex = testFromIndex + config.testMonths;
-        if (edge(testToIndex) > endMs) break;
+        if (!(edge(testToIndex) <= endMs)) break;           // also stops on NaN, which would never break
         const trainFromIndex = config.mode === 'rolling' ? testFromIndex - config.trainMonths : firstIndex;
         const f = {fold: k + 1, train_from_ms: edge(trainFromIndex), train_to_ms: edge(testFromIndex),
             test_from_ms: edge(testFromIndex), test_to_ms: edge(testToIndex)};
@@ -303,6 +303,8 @@ function foldCount(config) {
     const offsetMs = (config.edge_offset_minutes || 0) * 60000;
     const firstIndex = monthIndex(Date.parse(config.from) - offsetMs);
     const lastIndex = monthIndex(Date.parse(config.to) - offsetMs);
+    // Fail closed: a date or offset outside the Date range gives NaN, which must read as "too many", never as 0.
+    if (!Number.isFinite(firstIndex) || !Number.isFinite(lastIndex)) return Infinity;
     return Math.max(0, Math.floor((lastIndex - firstIndex - config.trainMonths) / config.testMonths));
 }
 

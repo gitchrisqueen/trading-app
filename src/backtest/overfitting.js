@@ -1006,14 +1006,21 @@ function walkForwardB2(w, seed, foldsFor) {
     if (w.candidates === 1) {
         return {status: 'not_applicable', value: null, parameter_sets: 1};
     }
+    const remedy = `Use a longer testMonths or a shorter research period, or raise MAX_B2_FOLDS in ` +
+        'src/backtest/walkforward-pbo.js in a reviewed change (the cap does not enter any B2 figure).';
     const tooMany = (count) => cannot('too_many_folds', `walk-forward ${w.id} has ${count} folds; B2 reads at most ` +
-        `${MAX_B2_FOLDS}`, {folds: count, max_folds: MAX_B2_FOLDS});
+        `${MAX_B2_FOLDS}. ${remedy}`, {folds: count, max_folds: MAX_B2_FOLDS});
     if (w.folds > MAX_B2_FOLDS) return tooMany(w.folds);
     let folds;
     try {
         folds = foldsFor(w);
     } catch (error) {
-        if (error instanceof StatsError && error.code === 'TOO_MANY_FOLDS') return tooMany(error.folds);
+        if (error instanceof StatsError && error.code === 'TOO_MANY_FOLDS') {
+            const out = tooMany(error.folds);
+            out.detail = `saved config.json gives ${error.folds} folds but the ledger purpose records ${w.folds}: ` +
+                `config.json does not belong to this walk-forward. ${out.detail}`;
+            return out;
+        }
         throw error;
     }
     if (!folds) {

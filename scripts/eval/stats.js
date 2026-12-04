@@ -101,11 +101,12 @@ function trainingFoldReader(walkforwardDir) {
                 !Array.isArray(config.candidates) || config.candidates.length !== walkForward.candidates ||
                 !Number.isSafeInteger(config.trainMonths) || config.trainMonths < 1 ||
                 !Number.isSafeInteger(config.testMonths) || config.testMonths < 1 ||
-                !Number.isSafeInteger(config.edge_offset_minutes) ||
+                !Number.isSafeInteger(config.edge_offset_minutes) || config.edge_offset_minutes < 0 ||
+                config.edge_offset_minutes > 1439 ||
                 !Number.isFinite(Date.parse(config.from)) || !Number.isFinite(Date.parse(config.to))) return null;
             // Count first: a config.json that spans centuries must not build a fold list before it is refused.
             const count = foldCount(config);
-            if (count > MAX_B2_FOLDS) {
+            if (!(count <= MAX_B2_FOLDS)) {
                 throw Object.assign(new stats.StatsError('TOO_MANY_FOLDS', `${count} folds exceed ${MAX_B2_FOLDS}`),
                     {folds: count});
             }
