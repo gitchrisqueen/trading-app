@@ -14,9 +14,20 @@ Run workflow, branch master). A cheap first job checks two things and stops befo
    of its own. In that case the newest earlier commit that has a run stands in for it, but only when
    everything between that commit and HEAD is docs-only (looks back at most 25 first-parent commits;
    a rename of a code file into `docs/` counts as a code change). `scripts/ci/tested-state.sh` does this.
-   A run that is still going means "not yet"; the next hour decides again. A run that failed, was
-   cancelled or was skipped stays "not yet" until Jest is re-run on that commit (Actions, TradingApp
-   Workflow CI, Re-run) or a newer commit lands.
+   A run that is queued, pending, requested or in progress is waited for: the pre-check polls every 30 s
+   for up to 20 minutes, then decides (`scripts/ci/wait-for-tested.sh`, `--interval` and `--limit` set
+   the two numbers). `completed: success` goes on, after one more check that master has not moved. Any
+   other conclusion skips. If the 20 minutes pass first, it skips with a notice and the next hour tries
+   again. If master moves during the wait, the wait restarts once on the new HEAD inside the same 20
+   minutes. A second move skips. The wait costs at most about 20 Actions minutes per hour, and only while
+   Jest is running. A run that failed, was cancelled or was skipped stays "not yet" until Jest is re-run on
+   that commit (Actions, TradingApp Workflow CI, Re-run) or a newer commit lands. The pre-check job's
+   `timeout-minutes` is 30 for this reason.
+   A skip is a green run with one notice, `... but not releasing: <reason> (judged <sha>)`. The reasons:
+   `missing` (no Jest run vouches for HEAD, for example right after a push), `completed:<conclusion>`
+   (`failure`, `cancelled`, `skipped`), `time-limit:<state>` (still running after 20 minutes) and
+   `master-moved` (master moved a second time). A `gh` or `git` error during the wait fails the pre-check
+   step red, because the script runs under `set -e`: nothing is released, and the next hour decides again.
 
 When both hold, the release job runs `semantic-release`, which picks the version, pushes tag `vX.Y.Z` and
 creates a GitHub Release with generated notes. The pre-check is deliberately a little wider than
