@@ -1098,10 +1098,6 @@ function endTrial(handle, stage, fields, options) {
     });
 }
 
-/**
- * Write the `finished` record: {ledgerSha256, wallSeconds, metrics (an object from summariseReturns, or null),
- * metricsError (text, optional), summary (optional counts)}.
- */
 /** A halt record with local paths removed from its engine-written text fields (`measured`, `threshold`, `reason`). */
 function redactHaltText(halt) {
     const out = Object.assign({}, halt);
@@ -1113,6 +1109,10 @@ function redactHaltText(halt) {
     return out;
 }
 
+/**
+ * Write the `finished` record: {ledgerSha256, wallSeconds, metrics (an object from summariseReturns, or null),
+ * metricsError (text, optional), summary (optional counts)}.
+ */
 function finishTrial(handle, fields, options = {}) {
     const extra = {ledger_sha256: fields.ledgerSha256, wall_seconds: fields.wallSeconds,
         summary: fields.summary || null, metrics: fields.metrics || null};
