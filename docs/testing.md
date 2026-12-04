@@ -68,6 +68,7 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 | `backtest.fundingfilter-config.unit.test.js` | V04: a config without `fundingFilter` or with `off` has master's config hash and parameter hash (pinned on master at 9c96984); `on` reaches the engine and the trial record; the look-back goes through the holdout guard; a seeded replay with later funding rows changed decides the same before them; the refusals. Not part of this suite |
 | `engine.fundingfilter-refusals.unit.test.js` | V04, issue #234: `StrategyEngine` and `TradingLogic` refuse `fundingFilter: "on"` with `zoneTradeMode: "break_retest"` and an empty `fundingRows` array; with the filter off both are accepted. Not part of this suite |
 | `engine.entryfilters-combined.unit.test.js` | V02 and V04 both on: a bracket is queued only when neither blocks it; the reason is the first filter that blocks (slow trend, then funding) and the record carries both filters' facts; `TradingLogic` and `StrategyEngine` agree. Not part of this suite |
+| `backtest.aggregator.calendar.unit.test.js` | Issue #155, the backtest side: weekly and monthly buckets on Deribit's 08:00 UTC daily open (week from Monday 08:00, month from the 1st at 08:00, 28 to 31 days, December into January); weekly and monthly bars from Deribit daily bars with hand-computed OHLCV, partial first and last periods flagged incomplete; the lookahead guard (a week or month is never read before it closes); 1-minute bars give the same weeks and months as the days built from them; validation of the base and bucket offsets; `HistoricalDataConnector` with `1M`, `1W` and `1D` (fired highest first, only once closed) and the warm-up start for them. Not part of this suite: the live Deribit connector and the engine start-up checks (the second half of #155) |
 
 Since T17 (issue #62) the rules these tests reach through `TradingLogic` live in pure modules under `src/engine/`
 and the order side in `src/engine/trademanager.js`; see [architecture.md](architecture.md) for which module holds
@@ -148,8 +149,8 @@ was closed by issue #134 with no expiry rule (the engine's readers of old bars w
 
 | Rule | Spec section | Test file | Task |
 |---|---|---|---|
-| Weekly bars (HTF of the `weekly` preset) can be supplied | 2 | market | needs weekly bars in the aggregator and the connector |
-| Monthly bars (HTF of the `monthly` preset) can be supplied | 2 | market | needs monthly bars in the aggregator and the connector |
+| Weekly bars (HTF of the `weekly` preset) can be supplied | 2 | market | the backtest aggregator and `HistoricalDataConnector` build them (#155, first PR); needs the live connector and `supplyProblem` |
+| Monthly bars (HTF of the `monthly` preset) can be supplied | 2 | market | the backtest aggregator and `HistoricalDataConnector` build them (#155, first PR); needs the live connector and `supplyProblem` |
 | A 240-minute LTF (`weekly` preset default) can be supplied live | 2 | market | needs the connector to build 240-minute bars (Deribit has no 4h) |
 
 ## Driving the engine in a test or a replay

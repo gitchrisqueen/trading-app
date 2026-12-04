@@ -9,6 +9,9 @@
 
 const MINUTE_MS = 60000;
 const DEFAULT_TIMEFRAMES = [15, 60, 180, 1440];
+// The key of a calendar-month timeframe: its nominal length in minutes (30 days), as in src/engine/market.js. A month
+// bucket is not this long: it runs from the start of one UTC calendar month to the next, plus the offset (issue #155).
+const MONTH_MINUTES = 30 * 1440;
 
 /** A read asked for bars that are not closed yet at the simulated time. */
 class LookaheadError extends Error {
@@ -32,6 +35,27 @@ function assertMinutes(value, label) {
     }
 }
 
+/**
+ * Open and close (epoch ms) of the bucket that holds time `t`. A fixed bucket is `minutes` long and starts on the
+ * epoch plus `offsetMinutes`. A calendar month (`month`) starts at 00:00 UTC on the 1st plus `offsetMinutes`, and ends
+ * where the next month starts. Deterministic: Date.UTC only, no wall clock.
+ * @param {number} t epoch ms
+ * @param {{minutes: number, offsetMinutes?: number, month?: boolean}} frame
+ * @returns {{open: number, close: number}}
+ */
+function bucketBounds(t, { minutes, offsetMinutes = 0, month = false }) {
+    const offsetMs = offsetMinutes * MINUTE_MS;
+    if (month) {
+        const d = new Date(t - offsetMs);
+        const y = d.getUTCFullYear();
+        const m = d.getUTCMonth();
+        return { open: Date.UTC(y, m, 1) + offsetMs, close: Date.UTC(y, m + 1, 1) + offsetMs };
+    }
+    const ms = minutes * MINUTE_MS;
+    const open = Math.floor((t - offsetMs) / ms) * ms + offsetMs;
+    return { open, close: open + ms };
+}
+
 class Aggregator {
     /**
      * @param {object} [options]
@@ -40,25 +64,41 @@ class Aggregator {
      * @param {Object<number, number>} [options.offsets] per-timeframe bucket offset in minutes
      *   (default 0, which is UTC epoch alignment). Deribit's 1D candle opens at 08:00 UTC, so
      *   `{1440: 480}` matches it.
+     * @param {boolean} [options.calendarMonth] when true, the timeframe MONTH_MINUTES (43200) is a calendar month:
+     *   its offset is counted from 00:00 UTC on the 1st (`{43200: 480}`: the 1st at 08:00 UTC). Default false, where
+     *   43200 is a fixed 30-day bucket as before.
+     * @param {number} [options.baseOffset] where the input bars start, in minutes after a `baseMinutes` boundary of
+     *   the epoch (default 0). Deribit's daily bars open at 08:00 UTC: `{baseMinutes: 1440, baseOffset: 480}`.
+     *   Every bucket must start on an input bar's start.
      */
-    constructor({ timeframes = DEFAULT_TIMEFRAMES, baseMinutes = 1, offsets = {} } = {}) {
+    constructor({ timeframes = DEFAULT_TIMEFRAMES, baseMinutes = 1, offsets = {}, calendarMonth = false,
+        baseOffset = 0 } = {}) {
         assertMinutes(baseMinutes, 'baseMinutes');
         if (!Array.isArray(timeframes) || timeframes.length === 0) {
             throw new RangeError('timeframes must be a non-empty array');
         }
+        if (!Number.isInteger(baseOffset) || baseOffset < 0 || baseOffset >= baseMinutes) {
+            throw new RangeError('baseOffset must be a whole number of minutes from 0 to below baseMinutes');
+        }
         this.baseMs = baseMinutes * MINUTE_MS;
+        this.baseOffsetMs = baseOffset * MINUTE_MS;
         this._frames = new Map();
         for (const tf of [...new Set(timeframes)].sort((a, b) => a - b)) {
             assertMinutes(tf, 'timeframe');
-            if (tf % baseMinutes !== 0) {
+            const month = calendarMonth === true && tf === MONTH_MINUTES;
+            if (tf % baseMinutes !== 0 && !month) {
                 throw new RangeError(`timeframe ${tf} is not a multiple of baseMinutes ${baseMinutes}`);
             }
             const offset = offsets[tf] === undefined ? 0 : offsets[tf];
-            if (!Number.isInteger(offset) || offset < 0 || offset % baseMinutes !== 0) {
-                throw new RangeError(`offset for ${tf} must be a whole, non-negative multiple of baseMinutes`);
+            if (!Number.isInteger(offset) || offset < 0 || (offset - baseOffset) % baseMinutes !== 0) {
+                throw new RangeError(`offset for ${tf} must be a whole, non-negative number of minutes that puts ` +
+                    'the bucket start on an input bar start');
+            }
+            if (month && offset >= 28 * 1440) {
+                throw new RangeError(`offset for the calendar month must be under 28 days`);
             }
             this._frames.set(tf, {
-                tf, ms: tf * MINUTE_MS, offsetMs: offset * MINUTE_MS, cur: null, lastEmitted: -Infinity, out: [],
+                tf, ms: tf * MINUTE_MS, offset, month, cur: null, lastEmitted: -Infinity, out: [],
             });
         }
         this.baseMinutes = baseMinutes;
@@ -88,8 +128,9 @@ class Aggregator {
         }
         const volume = bar.volume === undefined ? 0 : bar.volume;
         if (!Number.isFinite(volume)) throw new TypeError('bar.volume must be a finite number');
-        if (t % this.baseMs !== 0) {
-            throw new BarOrderError(`bar time ${t} is not on a ${this.baseMinutes}-minute boundary`);
+        if ((t - this.baseOffsetMs) % this.baseMs !== 0) {
+            throw new BarOrderError(`bar time ${t} is not on a ${this.baseMinutes}-minute boundary` +
+                (this.baseOffsetMs ? ` plus ${this.baseOffsetMs / MINUTE_MS} minutes` : ''));
         }
         if (t <= this._lastTime) {
             throw new BarOrderError(`bar time ${t} is not after the previous bar ${this._lastTime}`);
@@ -102,7 +143,7 @@ class Aggregator {
         // Validate every timeframe before changing any state, so a rejected bar leaves no trace.
         const opens = new Map();
         for (const f of this._frames.values()) {
-            const open = Math.floor((t - f.offsetMs) / f.ms) * f.ms + f.offsetMs;
+            const open = this._bounds(f, t).open;
             if (open <= f.lastEmitted) {
                 throw new BarOrderError(
                     `bar time ${t} belongs to the ${f.tf}m bucket ${open}, which was already emitted`
@@ -119,7 +160,8 @@ class Aggregator {
             // The bucket's last slot never came and the next bucket has started.
             if (f.cur && f.cur.time !== open) emitted.push(this._close(f));
             if (!f.cur) {
-                f.cur = { time: open, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume, minutes };
+                f.cur = { time: open, end: this._bounds(f, t).close, open: bar.open, high: bar.high, low: bar.low,
+                    close: bar.close, volume, minutes };
             } else {
                 const c = f.cur;
                 if (bar.high > c.high) c.high = bar.high;
@@ -129,7 +171,7 @@ class Aggregator {
                 c.minutes += minutes;
             }
             // The bucket's last slot just closed.
-            if (open + f.ms <= this._clock) emitted.push(this._close(f));
+            if (f.cur.end <= this._clock) emitted.push(this._close(f));
         }
         return emitted;
     }
@@ -146,7 +188,7 @@ class Aggregator {
         this._clock = now;
         const emitted = [];
         for (const f of this._frames.values()) {
-            if (f.cur && f.cur.time + f.ms <= now) emitted.push(this._close(f));
+            if (f.cur && f.cur.end <= now) emitted.push(this._close(f));
         }
         return emitted;
     }
@@ -169,9 +211,23 @@ class Aggregator {
         const lo = lowerBound(out, from);
         const result = [];
         for (let i = lo; i < out.length && out[i].time < to; i++) {
-            if (out[i].time + f.ms <= now) result.push(out[i]);
+            if (this._bounds(f, out[i].time).close <= now) result.push(out[i]);
         }
         return result;
+    }
+
+    /**
+     * Close time (epoch ms) of the bar of timeframe `tf` that opens at `time`: `time` plus the timeframe, or the
+     * start of the next month for a calendar month.
+     */
+    closeTime(tf, time) {
+        const f = this._frames.get(tf);
+        if (!f) throw new RangeError(`timeframe ${tf} is not configured`);
+        return this._bounds(f, time).close;
+    }
+
+    _bounds(f, t) {
+        return bucketBounds(t, { minutes: f.tf, offsetMinutes: f.offset, month: f.month });
     }
 
     _close(f) {
@@ -184,7 +240,7 @@ class Aggregator {
             close: c.close,
             volume: c.volume,
             minutes: c.minutes,
-            incomplete: c.minutes < f.tf,
+            incomplete: c.minutes < (c.end - c.time) / MINUTE_MS,
         });
         f.cur = null;
         f.lastEmitted = bar.time;
@@ -205,4 +261,4 @@ function lowerBound(bars, value) {
     return lo;
 }
 
-module.exports = { Aggregator, LookaheadError, BarOrderError, DEFAULT_TIMEFRAMES };
+module.exports = { Aggregator, LookaheadError, BarOrderError, DEFAULT_TIMEFRAMES, MONTH_MINUTES, bucketBounds };
