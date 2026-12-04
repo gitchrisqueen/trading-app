@@ -10,7 +10,7 @@
  *   --score is the folder `npm run eval:stitched-score` wrote (score.json, stitched-baselines.json); --costs2x is the
  *   file or folder under `<walk-forward folder>/costs2x/<id>/`. Both options need --walkforward.
  *
- * The card goes to eval/cards/. Commit it with the trial files and the regenerated leaderboard.
+ * The card goes to eval/cards/. Commit it with the trial files.
  */
 'use strict';
 
@@ -56,8 +56,8 @@ function run(argv, out = console.log, options = {}) {
         sc.readWalkForwardCard(args.walkforward, read);
     const cardsDir = args.cards || path.resolve(__dirname, '..', '..', 'eval', 'cards');
     const result = sc.writeCard(cardsDir, card, {replace: args.replace});
-    out(`${result.written ? 'Wrote' : 'Unchanged:'} eval/cards/${result.file}. Next: npm run eval:leaderboard, ` +
-        'then commit the trial files, the card and the leaderboard together.');
+    const status = result.written ? 'Wrote' : 'Unchanged:';
+    out(`${status} eval/cards/${result.file}. Next: npm run eval:leaderboard`);
     return 0;
 }
 
