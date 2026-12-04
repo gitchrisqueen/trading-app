@@ -18,6 +18,7 @@ const fundingFilter = require('./engine/fundingfilter');
 const slowTrend = require('./engine/slowtrend');
 const zoneBreak = require('./engine/zonebreak');
 const zoneFeatures = require('./engine/zonefeatures');
+const minRiskCost = require('./engine/minriskcost');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./engine/params');
 const market = require('./engine/market');
@@ -86,6 +87,8 @@ class TradingLogic {
         sizing.validateSizingConfig(this.params, this.runMode);
         // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
         this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
+        // Cost-aware minimum risk (V13): on without its cost figures, the engine refuses to start
+        minRiskCost.assertMinRiskCost(this.params);
         slowTrend.assertSlowTrendGate(this.params, {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF});
         // Instrument per timeframe, built by init() and read only under marketSetup 'legacy'
         this.insturmentTimeframeMap = new Map();
@@ -369,6 +372,7 @@ class TradingLogic {
         // Likewise the pre-T25 market setup, a preset whose bars cannot be supplied, and the timeframes in use
         market.assertTimeframesSupplied({HTF: this.HTF, ITF: this.ITF, LTF: this.LTF}, this.isBacktest);
         market.assertMarketSetup(this.params, this.isBacktest);
+        minRiskCost.assertMinRiskCost(this.params);
         slowTrend.assertSlowTrendGate(this.params, {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF});
         fundingFilter.assertFundingFilter(this.params, this.fundingRows);
         this.log('Started');
@@ -1984,8 +1988,9 @@ class TradingLogic {
      * The entry filters (variants, each off by default) for a bracket that passed every rule of the strategy: null
      * when none is on, else `{blocked, ...facts}` where `blocked` is the reason it may not be queued, or null. A filter
      * can only stop a bracket from being queued. The filters: the slow-trend gate (V02, src/engine/slowtrend.js) and
-     * the funding-decile filter (V04, src/engine/fundingfilter.js). With both on, the first that blocks gives the
-     * reason (slow trend, then funding) and the facts of both are kept. StrategyEngine.entryFilter applies the same.
+     * the funding-decile filter (V04, src/engine/fundingfilter.js) and the cost-aware minimum risk (V13,
+     * src/engine/minriskcost.js). With several on, the first that blocks gives the reason (slow trend, then funding,
+     * then minimum risk) and the facts of all are kept. StrategyEngine.entryFilter applies the same.
      * @param {Object} bracketOrder
      * @returns {{blocked: (string|null)}|null}
      */
@@ -2002,6 +2007,10 @@ class TradingLogic {
             // Throws when the filter was turned on after construction without a funding source
             fundingFilter.assertFundingFilter(this.params, this.fundingRows);
             results.push(fundingFilter.check(bracketOrder.direction, this.fundingRows, this.clock.now()));
+        }
+        if (minRiskCost.isOn(this.params)) {
+            results.push(minRiskCost.filterBracket(bracketOrder, this._DataConnector.getOrderTypes(),
+                this.getTickSize(), this.params));
         }
         return StrategyEngine.combineFilters(results);
     }
