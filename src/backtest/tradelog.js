@@ -262,6 +262,47 @@ function segment(ledger) {
 }
 
 /**
+ * One `entry_open_at_end` anomaly for each entry order that was sent and has neither a fill nor a cancel (issue #215).
+ * The rest is measured from the order's placement to the end of the replay (the mark's time), or, with no mark, to the
+ * last time in the ledger or the requests, and the anomaly says which. The run files do not record a broker
+ * rejection, so the note says that this entry cannot be told from one here.
+ */
+function restingEntryAnomalies(entries, ledger, requests, markToMarket) {
+    if (entries.length === 0) {
+        return [];
+    }
+    let end;
+    let basis;
+    if (markToMarket) {
+        end = markToMarket.time;
+        basis = 'end of the replay';
+    } else {
+        end = -Infinity;                  // a loop, not Math.max(...rows): a long run has more rows than a call takes
+        for (const r of ledger) {
+            end = Math.max(end, r.time);
+        }
+        for (const r of requests) {
+            end = Math.max(end, r.time);
+        }
+        basis = 'last recorded event';
+    }
+    return entries.map(e => ({
+        type: 'entry_open_at_end',
+        time: e.time,
+        uid: e.uid,
+        order_type: e.orderType,
+        amount: e.amount,
+        price: e.price,
+        placed_time: iso(e.time),
+        rested_minutes: Math.max(0, (end - e.time) / MINUTE_MS),
+        rest_ends: iso(end),
+        rest_basis: basis,
+        note: 'sent, no fill and no cancel recorded; a broker rejection is not recorded, so the run files cannot ' +
+            'rule one out',
+    }));
+}
+
+/**
  * Build the trade log.
  * @param {Object} input
  * @param {Array} input.ledger         ledger.json
@@ -415,8 +456,13 @@ function buildTradeLog({ledger, requests, decisions = [], spec, bars = null, mar
         });
     }
 
-    const unfilled = read.entries.filter(e => !matched.has(e)).map(e => {
-        const cancelled = read.cancels.some(c => c.label === e.label && c.time >= e.time && c.time <= e.windowEnd);
+    const wasCancelled = (e) => read.cancels.some(c => c.label === e.label && c.time >= e.time &&
+        c.time <= e.windowEnd);
+    const unmatched = read.entries.filter(e => !matched.has(e));
+    anomalies.push(...restingEntryAnomalies(unmatched.filter(e => !wasCancelled(e)), ledger, requests, markToMarket));
+
+    const unfilled = unmatched.map(e => {
+        const cancelled = wasCancelled(e);
         const decision = decisions.filter(d => d.uid === e.uid && d.time <= e.time).pop();
         return {
             uid: e.uid,
