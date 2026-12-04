@@ -141,7 +141,7 @@ function check(dirs = {}) {
             const parts = splitReport(fs.readFileSync(path.join(d.reportsDir, name), 'utf8'));
             const snapshot = snapshotIn(parts.block);
             if (generateBlock(snapshot, d) !== parts.block) problems.push(`${name}: differs from a regeneration`);
-            const git = epochsFromGit(Object.keys(snapshot.epochs), d.cwd);
+            const git = (d.epochsFor || epochsFromGit)(Object.keys(snapshot.epochs), d.cwd);
             if (git && JSON.stringify(git) !== JSON.stringify(snapshot.epochs)) {
                 problems.push(`${name}: the pinned engine epochs disagree with git ancestry`);
             }
@@ -163,7 +163,8 @@ function write(date, dirs = {}) {
     const commits = new Set();
     const rows = trials.summaryTable(trials.buildTrials(trials.loadLedgers(d.trialsDir)));
     for (const r of rows) if (!r.amended && vc.rangeOf(r)) commits.add(r.commit);
-    snapshot.epochs = epochsFromGit([...commits].sort(), d.cwd);
+    // `epochsFor` replaces git in tests (a CI checkout is shallow); the command always uses git
+    snapshot.epochs = (d.epochsFor || epochsFromGit)([...commits].sort(), d.cwd);
     if (!snapshot.epochs) {
         throw new Error('Writing a report needs the full git history and every trial commit (git fetch --unshallow; ' +
             'a squash-merged branch commit comes from its PR head, git fetch origin pull/<n>/head)');

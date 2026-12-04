@@ -193,8 +193,11 @@ describe('the command', () => {
         expect(keep).toHaveLength(4);
         halts.trials = Object.fromEntries(keep.map(id => [id, halts.trials[id]]));
         fs.writeFileSync(path.join(tmp, 'halts.json'), JSON.stringify(halts));
+        // A fixed epoch source stands in for git: the CI checkout is shallow, so ancestry is not there
+        const fixed = commits => Object.fromEntries(commits.map(c => [c, {149: true, 145: true, 184: false,
+            207: false}]));
         dirs = {trialsDir: path.join(tmp, 'trials'), cardsDir: path.join(tmp, 'cards'),
-            reportsDir: path.join(tmp, 'reports'), haltsFile: path.join(tmp, 'halts.json')};
+            reportsDir: path.join(tmp, 'reports'), haltsFile: path.join(tmp, 'halts.json'), epochsFor: fixed};
     });
     afterEach(() => fs.rmSync(tmp, {recursive: true, force: true}));
 
@@ -246,10 +249,28 @@ describe('the command', () => {
         expect(cli.run(['--check'], m => said.push(m), dirs)).toBe(1);
         expect(() => cli.run([], () => {}, dirs)).toThrow(/Usage/);
         expect(() => cli.write('04-12-2026', dirs)).toThrow(/Usage/);
-        expect(() => cli.write('2026-12-04', Object.assign({cwd: tmp}, dirs))).toThrow(/full git history/);
+        expect(() => cli.write('2026-12-04', Object.assign({}, dirs, {cwd: tmp, epochsFor: undefined})))
+            .toThrow(/full git history/);
         expect(cli.epochsFromGit(['0'.repeat(40)], tmp)).toBeNull();
         fs.writeFileSync(path.join(dirs.trialsDir, 'bad name.jsonl'), '');
         expect(() => cli.snapshotOf(dirs)).toThrow(/does not verify/);
+    });
+
+    // Needs the full history: a shallow checkout (CI) has no ancestry, which the command reports as null
+    const shallow = (() => {
+        try {
+            return require('child_process').execFileSync('git', ['rev-parse', '--is-shallow-repository'],
+                {cwd: REPO}).toString().trim() !== 'false';
+        } catch (error) {
+            return true;
+        }
+    })();
+    (shallow ? test.skip : test)('reads the epochs from git ancestry of the boundary merges', () => {
+        expect(cli.epochsFromGit(['c466503d31365272da14f9e7d99f027923e5cbeb',
+            '6e24b49402fa7fc0c999b4f853fe7b3c2fd14612'])).toEqual({
+            'c466503d31365272da14f9e7d99f027923e5cbeb': {149: true, 145: true, 184: true, 207: true},
+            '6e24b49402fa7fc0c999b4f853fe7b3c2fd14612': {149: true, 145: true, 184: false, 207: false},
+        });
     });
 
     test('refuses to write when a halt record does not match the ledger', () => {
