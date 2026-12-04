@@ -157,6 +157,25 @@ describe('a repeated order or bar subscribe hands messages to the newest callbac
     });
 });
 
+describe('what counts as a failed subscribe (issue #305)', () => {
+    test('a resolved error without a message is logged as the whole error; an empty reply counts as working',
+        async () => {
+            const api = makeApi();
+            api.subscribe = jest.fn()
+                .mockResolvedValueOnce({error: {code: 10028}})
+                .mockResolvedValueOnce(undefined);
+            const dbit = new Deribit(api, false);
+            const logSpy = jest.spyOn(dbit, 'log');
+            const channel = `user.orders.${INSTRUMENT}.100ms`;
+            await dbit.subscribeOrderUpdates(INSTRUMENT, () => {});
+            await dbit.subscribeOrderUpdates(INSTRUMENT, () => {});
+
+            expect(logSpy.mock.calls[0][0]).toBe(`Could Not Subscribe to Channel: ${channel}`);
+            expect(logSpy.mock.calls[0][1].message).toBe('{"code":10028}');
+            expect(logSpy).toHaveBeenLastCalledWith(`Subscribed To Channel: ${channel}`);
+        });
+});
+
 describe('subscribeTicker retries a failed subscribe even when a price is stored (issue #305)', () => {
     const channel = `ticker.${INSTRUMENT}.100ms`;
 

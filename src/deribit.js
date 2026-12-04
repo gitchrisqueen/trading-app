@@ -79,6 +79,9 @@ class Deribit extends iDataConnector {
         this._positionRead = null;
         // Issue #289: position channels whose handler is registered, so a repeated subscribe never adds a second one
         this._positionChannels = new Set();
+        // Issue #305: channel -> the callback its one registered handler calls; channels subscribed without an error
+        this._channelHandlers = new Map();
+        this._subscribedChannels = new Set();
 
         this.portfolio = {
             "total_pl": 0,
@@ -618,60 +621,26 @@ class Deribit extends iDataConnector {
     }
 
     async subscribePortfolioUpdates() {
-        let channel = 'user.portfolio.btc';
-
-        await this._deribitApi.subscribe('private', channel)
-            .then(() => {
-                    this.log(`Subscribed To Channel: ${channel}`);
-                }
-            )
-            .then(() => {
-                this._deribitApi.on(channel, (data) => {
-                    this.portfolio = data;
-                    this._portfolioUpdatedAt = Date.now();
-                    //dbthis.log(`Portfolio Update: `, this.portfolio);
-                });
-            })
-            .catch((error) => {
-                this.log(`Could Not Subscribe Channel: ${channel}`, error);
-
-            });
-
+        await this._subscribeChannel('user.portfolio.btc', (data) => {
+            this.portfolio = data;
+            this._portfolioUpdatedAt = Date.now();
+            //dbthis.log(`Portfolio Update: `, this.portfolio);
+        });
     }
 
     async subscribeBars(instrument, timeframe, onCallback) {
-        let channel = "chart.trades." + instrument + "." + timeframe;
-        await this._deribitApi.subscribe('private', channel)
-            .then(() => {
-                    this.log(`Subscribed To Channel: ${channel}`);
-                }
-            ).then(() => {
-                this._deribitApi.on(channel, onCallback);
-            })
-            .catch((error) => {
-                this.log(`Could Not Subscribe to Channel: ${channel}`, error);
-            });
-
+        await this._subscribeChannel("chart.trades." + instrument + "." + timeframe, onCallback);
     }
 
     async subscribeTicker(instrument) {
         let channel = 'ticker.' + instrument + '.100ms';
-        if (!this.currentPriceMap.has(instrument)) {
-            await this._deribitApi.subscribe('private', channel)
-                .then(() => {
-                        this.log(`Subscribed To Channel: ${channel}`);
-                    }
-                ).then(() => {
-                    this._deribitApi.on(channel, (data) => {
-                        if (data['mark_price']) {
-                            this.setCurrentPriceStored(instrument, data['mark_price']);
-                        }
-                        //dbthis.log(`Portfolio Update: `, this.portfolio);
-                    });
-                })
-                .catch((error) => {
-                    this.log(`Could Not Subscribe to Channel: ${channel}`, error);
-                });
+        // Issue #305: guarded by a subscribe that worked, not by a stored price, so a failed first subscribe is retried
+        if (!this._subscribedChannels.has(channel)) {
+            await this._subscribeChannel(channel, (data) => {
+                if (data['mark_price']) {
+                    this.setCurrentPriceStored(instrument, data['mark_price']);
+                }
+            });
         } else {
             await this.log(`Already Subscribed to ${channel}`);
         }
@@ -679,18 +648,37 @@ class Deribit extends iDataConnector {
     }
 
     async subscribeOrderUpdates(instrument, onCallback) {
-        let channel = 'user.orders.' + instrument + '.100ms';
-        await this._deribitApi.subscribe('private', channel)
-            .then(() => {
-                    this.log(`Subscribed To Channel: ${channel}`);
-                }
-            ).then(() => {
-                this._deribitApi.on(channel, onCallback);
-            })
-            .catch((error) => {
-                this.log(`Could Not Subscribe to Channel: ${channel}`, error);
-            });
+        await this._subscribeChannel('user.orders.' + instrument + '.100ms', onCallback);
+    }
 
+    /**
+     * Issue #305: register one handler for `channel`, whatever the subscribe result, then subscribe. The client keeps a
+     * failed channel in its list and subscribes it again after a reconnect, so its messages can still arrive. A later
+     * call points the handler at its own `onMessage` and never adds a second handler. The client resolves JSON-RPC
+     * errors instead of rejecting them, so a resolved error counts as a failure, like a rejection: one log line names
+     * the channel. Never rejects.
+     * @param {string} channel
+     * @param {function} onMessage
+     * @returns {Promise<boolean>} whether the subscribe worked
+     */
+    async _subscribeChannel(channel, onMessage) {
+        const registered = this._channelHandlers.has(channel);
+        this._channelHandlers.set(channel, onMessage);
+        if (!registered) {
+            this._deribitApi.on(channel, (data) => this._channelHandlers.get(channel)(data));
+        }
+        try {
+            const data = await this._deribitApi.subscribe('private', channel);
+            if (data && data['error']) {
+                throw new Error(data['error']['message'] || JSON.stringify(data['error']));
+            }
+        } catch (error) {
+            await this.log(`Could Not Subscribe to Channel: ${channel}`, error);
+            return false;
+        }
+        this._subscribedChannels.add(channel);
+        await this.log(`Subscribed To Channel: ${channel}`);
+        return true;
     }
 
     /**
