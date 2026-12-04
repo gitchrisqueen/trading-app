@@ -73,7 +73,8 @@ jobs:
           flags: unittests
           name: codecov-umbrella
           fail_ci_if_error: false
-      # After Jest on purpose: Jest checks the committed board, and regenerating first would hide a stale one.
+      # The board is generated and git-ignored, so it is built here from the committed ledger and cards.
+      # It runs after Jest, so a red test run publishes nothing.
       - name: Generate the leaderboard
         run: npm run eval:leaderboard
       - name: Upload the leaderboard
