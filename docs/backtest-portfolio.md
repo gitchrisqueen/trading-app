@@ -280,3 +280,60 @@ portfolio id `v01-breadth-full`, family `v01-breadth`, on master c466503 plus th
 - **What is reported**, per leg and pooled: the trade count with an R multiple, mean R with its 95% weekly
   block-bootstrap interval, the smallest edge the count can tell from zero, the halt and pauses, the first and last
   entry, results by year, and the weekly overlap. Nothing is tuned or re-run with other settings.
+
+### How the run was made
+
+From the repo root, with the BTC-PERPETUAL and ETH-PERPETUAL data fetched under `data/` ([data.md](data.md)):
+
+```bash
+node --max-old-space-size=12000 scripts/backtest/portfolio.js \
+  --config docs/examples/v01-breadth/full.portfolio.json > "$CFG/v01-breadth-full.log" 2>&1
+```
+
+`$CFG` is any folder outside the repo (`export CFG=<folder>`): the run command refuses a working tree with untracked
+files that are not git-ignored, so the log must not sit in it. The run read the committed config (the same file, the
+same config hashes). Per-leg and pooled figures are the run's `runs/v01-breadth-full-pooled/summary.md`; gross R and
+fees from each leg's `tradelog.csv` (gross R is `r_multiple + fees_r - funding_r`); taker entries from each leg's
+`ledger.json` (entry fills with `liquidity` `taker`); halts and pauses from the log's `RISK LIMIT` lines, each after
+its leg's `[portfolio] leg <n>` lines. The run read data manifests with sha256
+`6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1` (BTC-PERPETUAL) and
+`eb267d43af8421857c293f10c97f9a33c3f13fdbc5f877dcd5a57af8a40a0f73` (ETH-PERPETUAL), recorded in each trial's
+`started` record. A watchdog outside the repo would have stopped it after 6 hours; it never fired.
+
+**Run time.** Timing probe: the BTC hourly leg replayed 1.0 million bars in its first 5 minutes, which projected
+about 15 minutes for its 3.46 million. The legs took 328 s, 280 s, 1,578 s and 1,307 s (`wall_seconds`), 58 minutes
+in all; the one-year hourly legs before PR #177 took 3,139 s and 3,732 s for a seventh of the bars.
+
+### Result, full history
+
+One portfolio run on commit dfbf8fb (master c466503 plus the documentation commit above), made on 2026-12-04
+(UTC). Four trials, all finished with a clean tree: `eval/trials/v01d-breadth-full-range.jsonl`. Measured on one
+machine, not reproduced by CI. Not one table with the one-year result above, which used other rules on another
+engine.
+
+**Every leg was halted by the drawdown limit in 2019.** Each leg has one `RISK LIMIT | drawdown` line and no other
+halt; no trade happened after 2019-09-15, so 2019-10 to 2025-11 is untested by this run. Under the go/no-go rules a
+halt in a test window fails the candidate.
+
+| Leg | Trades (wins) | Entries | Halt (drawdown, after the exit on) | Pauses before it | Gross R | Fees R | Mean R (net) | 95% interval | Smallest edge |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 BTC daily | 23 (3) | 2019-06-04 to 2019-07-22 | 2019-07-22, 15.23%, equity 0.872 BTC of a 1.028 peak | 2 loss-streak, 1 daily-loss | -0.490 | 0.104 | -0.593 | -0.954 to -0.039 | 0.849 |
+| 2 ETH daily | 65 (16) | 2019-06-28 to 2019-09-15 | 2019-09-15, 15.06%, equity 0.909 ETH of a 1.070 peak | 5 loss-streak, 1 daily-loss | -0.119 | 0.147 | -0.266 | -0.766 to 0.172 | 0.679 |
+| 3 BTC hourly | 30 (2) | 2019-05-02 to 2019-05-23 | 2019-05-23, 15.24%, equity 0.848 BTC of a 1.001 peak | 4 loss-streak | -0.779 | 0.271 | -1.053 | -1.497 to -0.744 | 0.588 |
+| 4 ETH hourly | 39 (7) | 2019-06-16 to 2019-07-03 | 2019-07-03, 15.17%, equity 0.882 ETH of a 1.040 peak | 4 loss-streak, 2 daily-loss | -0.367 | 0.227 | -0.586 | -1.254 to -0.151 | 0.807 |
+| Pooled | 157 | 2019-05-02 to 2019-09-15 | every leg halted | | | | -0.544 | -0.829 to -0.259 | 0.409 |
+
+Results by year are 2019 only on every leg. No entry filled as taker (0 of 157 entry fills; PR #184). Leg 1 is the
+shared baseline's configuration and its broker ledger is byte-identical to `tr_a19c7420c61d42a2` (`8919bd1c…`); leg
+2's is byte-identical to the issue #204 off run's ETH leg (`02bd46af…`).
+
+**Weekly overlap.** 19 weeks had a trade exit; 6 had exits from two or more legs, holding 70 of the 157 trades
+(44.6%). The BTC hourly leg (May 2019) shares no week with any other leg; the other pairs share 2 to 5 weeks, too
+few for the weekly correlations in `summary.md` (-0.115 to 0.341) to mean anything.
+
+**What it shows.** The zone rules lost money on every leg, before and after costs, in the weeks of 2019 each traded
+before its halt. Three of the four interval tops and the pooled one lie below zero (ETH daily's holds zero). No leg
+shows an edge before its halt. The evidence is short: 157 trades between 2019-05-02 and 2019-09-15 (19 weeks with an exit), every leg stopped by the
+drawdown limit within four months of its start, and BTC and ETH trading the same moves. The full history does not
+answer the question #174 asked (does the one-year result hold in other years): with the risk limits on, as they
+always are, no leg reached 2020.
