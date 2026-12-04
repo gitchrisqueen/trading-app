@@ -672,11 +672,14 @@ function configurationRow(t) {
 
 function distinctConfigurations(trials) {
     const recorded = trials.filter(t => !t.amended);
-    const hashes = new Set(recorded.map(t => JSON.stringify([t.family, t.started.config_hash])));
+    // A config hash match collapses an amend only on the same code commit; on another commit the amend is a run of
+    // the configuration on other code, which is its own configuration. Only a run id match collapses across commits
+    // (issue #272).
+    const hashes = new Set(recorded.map(t => JSON.stringify([t.family, t.started.config_hash, t.started.git?.commit])));
     const runs = new Set(recorded.map(t => JSON.stringify([t.family, t.started.run_id])));
     const configurations = new Set(configurationKeys(recorded.map(configurationRow)));
     const unmatched = trials.filter(({family, started: s, amended}) => amended &&
-        !(s.config_hash && hashes.has(JSON.stringify([family, s.config_hash]))) &&
+        !(s.config_hash && s.commit && hashes.has(JSON.stringify([family, s.config_hash, s.commit]))) &&
         !(s.run_id && runs.has(JSON.stringify([family, s.run_id]))));
     return configurations.size + unmatched.length;
 }
