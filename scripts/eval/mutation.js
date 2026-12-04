@@ -25,7 +25,7 @@ const MODULES = {
     candles: ['engine.modules', 'engine.exits', 'engine.oddsenhancers', 'engine.context'],
     zones: ['engine.zones', 'engine.zonebreak', 'engine.modules', 'engine.oddsenhancers'],
     freshness: ['engine.freshness', 'engine.modules', 'engine.barseries'],
-    curve: ['engine.context', 'engine.modules'],
+    curve: ['engine.context', 'engine.modules', 'engine.curve'],
     trend: ['engine.context', 'engine.modules'],
     matrix: ['engine.modules', 'engine.context'],
     oddsenhancers: ['engine.oddsenhancers', 'engine.modules'],
