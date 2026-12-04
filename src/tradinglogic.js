@@ -132,6 +132,7 @@ class TradingLogic {
         // The state (halt, high-water mark, the day's start equity) lives in options.riskStore, else a file at
         // options.riskStateFile (outside the repository), else in memory (backtests and tests).
         assertRiskParams(this.params);
+        TradeManager.maxPositionAgeMs(this.params);
         let persisted = !!(options && (options.riskStore || options.riskStateFile));
         if (!this.isBacktest && !persisted && dataConnector && typeof dataConnector.getLiveGate === 'function' &&
             dataConnector.getLiveGate().testnet !== true) {
@@ -393,6 +394,7 @@ class TradingLogic {
         riskSizing.assertRiskSizing(this.params, this.isBacktest);
         // ... and the risk limits (T24): a limit out of range refuses the start
         assertRiskParams(this.params);
+        TradeManager.maxPositionAgeMs(this.params);
         await this._DataConnector.init();
 
         // The instrument must be one the connector lists
@@ -2251,6 +2253,14 @@ class TradingLogic {
      */
     refreshPosition() {
         return this.tradeManager.refreshPosition();
+    }
+
+    /**
+     * Re-read the position when the connector's cache is older than maxPositionAgeMs (issue #169)
+     * @returns {Promise<void>}
+     */
+    refreshStalePosition() {
+        return this.tradeManager.refreshStalePosition();
     }
 
     /**

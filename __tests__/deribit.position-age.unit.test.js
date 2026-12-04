@@ -50,6 +50,9 @@ function makeApi(options = {}) {
                 // The client resolves JSON-RPC errors instead of rejecting them
                 return Promise.resolve({error: {code: 11050, message: 'bad_request'}});
             }
+            if (channel === CHANNEL && typeof options.subscribe === 'function') {
+                return options.subscribe();
+            }
             return Promise.resolve({result: [channel]});
         }),
         on: jest.fn((channel, cb) => api.handlers.set(channel, cb)),
@@ -118,6 +121,17 @@ describe('a stale position cache is re-read by age (issue #169)', () => {
 
         expect(alertLines().filter((m) => m.includes(CHANNEL))).toHaveLength(1);
         expect(api.on).not.toHaveBeenCalledWith(CHANNEL, expect.any(Function));
+    });
+
+    test.each([
+        ['an error with no message', () => Promise.resolve({error: {code: 13009}}), '{"code":13009}'],
+        ['a rejection with no reason', () => Promise.reject(undefined), 'undefined']
+    ])('(a) a subscribe failure with %s still prints one alert line', async (name, subscribe, shown) => {
+        await makeEngine(makeApi({subscribe: subscribe}));
+
+        const lines = alertLines().filter((m) => m.includes(CHANNEL));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain(shown);
     });
 
     test('a subscribe that works prints nothing', async () => {

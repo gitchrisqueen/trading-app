@@ -343,6 +343,7 @@ class Deribit extends iDataConnector {
             .then((data) => {
                 if (data && data['result'] && !data['error']) {
                     this.position = data['result'];
+                    this._positionUpdatedAt = Date.now();
                 } else {
                     // A failed read is not a flat position: mark the size unknown
                     this.log(`Position read failed. Position unknown.`, data && data['error']);
@@ -357,6 +358,21 @@ class Deribit extends iDataConnector {
 
     setPositionUnknown() {
         this.position = Object.assign({}, this.position, {'size': null, 'floating_profit_loss': null});
+    }
+
+    /**
+     * Optional method (issue #169): re-read the position through `getInitialPosition` when the cache was last
+     * written (a REST read, or a subscription message that carried a size) more than `maxAgeMs` ago, so a lost
+     * update or a failed subscription is not trusted for long. A failed read leaves the size unknown, never the old
+     * number, and does not count as a write. Never rejects.
+     * @param {string} instrument
+     * @param {number} maxAgeMs
+     * @returns {Promise<void>}
+     */
+    async refreshPositionIfOlderThan(instrument, maxAgeMs) {
+        if (Date.now() - (this._positionUpdatedAt || 0) > maxAgeMs) {
+            await this.getInitialPosition(instrument);
+        }
     }
 
     /**
@@ -438,7 +454,11 @@ class Deribit extends iDataConnector {
         let channel = 'user.changes.' + instrument + '.100ms';
 
         await this._deribitApi.subscribe('private', channel)
-            .then(() => {
+            .then((data) => {
+                    // The client resolves JSON-RPC errors instead of rejecting them
+                    if (data && data['error']) {
+                        throw new Error(data['error']['message'] || JSON.stringify(data['error']));
+                    }
                     this.log(`Subscribed To Channel: ${channel}`);
                 }
             )
@@ -455,6 +475,9 @@ class Deribit extends iDataConnector {
                                     this.position[key] = position[key];
                                 }
                             }
+                            if (position['size'] !== undefined && position['size'] !== null) {
+                                this._positionUpdatedAt = Date.now();
+                            }
                             await this.log(`Position Update: ${JSON.stringify(this.position)}`);
                         } else {
                             await this.log(`No Positions Returned. Getting Directly.`);
@@ -467,7 +490,10 @@ class Deribit extends iDataConnector {
             })
             .catch(async (error) => {
                 await this.log(`Could Not Subscribe to Channel: ${channel}`, error);
-
+                // Issue #169: always printed, whatever the debug setting. Position updates will not arrive, so the
+                // cache is kept current only by the engine's age refresh (refreshPositionIfOlderThan).
+                console.error(`[Deribit.js] ALERT | Could not subscribe to ${channel}: ` +
+                    `${(error && error.message) || error}. The position is re-read when older than the age limit.`);
             });
     }
 

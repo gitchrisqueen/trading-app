@@ -871,6 +871,41 @@ class TradeManager {
     }
 
     /**
+     * Issue #169: the position age limit, `maxPositionAgeMs`. A missing key is the default (so recorded parameters and
+     * their hashes do not change); anything else must be a number of milliseconds from 1 s to 1 h.
+     * @param {Object} params
+     * @returns {number}
+     */
+    static maxPositionAgeMs(params) {
+        let value = params.maxPositionAgeMs;
+        if (value === undefined) {
+            return TradeManager.DEFAULT_MAX_POSITION_AGE_MS;
+        }
+        if (!(typeof value === 'number' && value >= 1000 && value <= 3600000)) {
+            throw new Error(`maxPositionAgeMs must be a number from 1000 to 3600000; got ${JSON.stringify(value)}`);
+        }
+        return value;
+    }
+
+    /**
+     * Issue #169: ask the broker to re-read the position when its cache is older than `maxPositionAgeMs`, so a lost
+     * update or a failed subscription is not trusted for long. Only brokers that offer `refreshPositionIfOlderThan`
+     * (the exchange connector); SimBroker's position is always current. Never throws.
+     * @returns {Promise<void>}
+     */
+    async refreshStalePosition() {
+        if (typeof this.broker.refreshPositionIfOlderThan !== 'function') {
+            return;
+        }
+        try {
+            await this.broker.refreshPositionIfOlderThan(this.host.getInstrumentByTimeFrame(this.host.LTF),
+                TradeManager.maxPositionAgeMs(this.params));
+        } catch (e) {
+            this.log(`Could not refresh the position by age`, e);
+        }
+    }
+
+    /**
      * Ask the connector for a fresh position, when it can (used after a market close)
      * @returns {Promise<void>}
      */
@@ -1785,6 +1820,9 @@ class TradeManager {
         this.orders = orders;
         if (this.readPositionSize() === null) {
             await this.refreshPosition();
+        } else {
+            // Issue #169: a cached number older than the age limit is read again (one read per poll at most)
+            await this.refreshStalePosition();
         }
 
         // Risk limits (T24): a pause or halt empties the queue and cancels resting entries before anything else
@@ -2466,5 +2504,9 @@ TradeManager.STATE_FIELDS = Object.freeze([
     'orders', 'ordersQueue', 'activeBracket', '_bracketSeq', '_arming', '_armedAmounts', '_finishedUids',
     '_ordersKnown'
 ]);
+
+// Issue #169: 30 s, the same rhythm as the account summary re-read (half of maxEquityAgeMs). The check runs once per
+// poll, so however often polls come the exchange sees at most one position read per 30 s from it.
+TradeManager.DEFAULT_MAX_POSITION_AGE_MS = 30000;
 
 module.exports = TradeManager;

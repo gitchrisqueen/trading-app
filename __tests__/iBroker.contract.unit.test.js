@@ -32,14 +32,16 @@ describe('iBroker', () => {
         expect(iBroker.prototype[name].length).toBe(iDataConnector.prototype[name].length);
     });
 
-    test('the TradeManager calls only iBroker methods (and the optional getInitialPosition and' +
-        ' refreshAccountIfOlderThan) on its broker', () => {
+    test('the TradeManager calls only iBroker methods (and the optional getInitialPosition,' +
+        ' refreshAccountIfOlderThan and refreshPositionIfOlderThan) on its broker', () => {
         const source = fs.readFileSync(path.join(__dirname, '../src/engine/trademanager.js'), 'utf8');
         const called = new Set([...source.matchAll(/this\.broker\.(\w+)/g)].map((m) => m[1]));
         expect(called.size).toBeGreaterThan(0);
         for (const name of called) {
-            // refreshAccountIfOlderThan (T24, risk limits): optional, called only when the broker has it
-            expect([...METHODS, 'getInitialPosition', 'refreshAccountIfOlderThan']).toContain(name);
+            // refreshAccountIfOlderThan (T24, risk limits) and refreshPositionIfOlderThan (issue #169): optional,
+            // called only when the broker has them
+            expect([...METHODS, 'getInitialPosition', 'refreshAccountIfOlderThan', 'refreshPositionIfOlderThan'])
+                .toContain(name);
         }
     });
 });

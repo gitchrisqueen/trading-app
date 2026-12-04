@@ -21,6 +21,10 @@
  * when the position reads unknown. A failed read must leave the size unknown (null), never a stale value. `Deribit`
  * has it; the others do not need it.
  *
+ * Optional: `refreshPositionIfOlderThan(instrument, maxAgeMs)` (issue #169). When a broker has it, the TradeManager
+ * calls it once per poll while the position size is known, so a cached position older than `maxAgeMs` is read again.
+ * The same rule holds: a failed read leaves the size unknown. `Deribit` has it; SimBroker's position is always current.
+ *
  * Plain JS with JSDoc, like iDataConnector: the base methods throw so a missing override fails loudly.
  */
 
