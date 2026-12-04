@@ -20,8 +20,8 @@ npm run backtest:report -- runs/try-1 --seed 7 --reps 20000
 | `metrics.json` | Every metric with its sample size, the exclusions, the warnings, the never-filled brackets, the ledger anomalies and the caveats |
 | `report.md` | The same in a short readable report: config hash, data range, cost settings, funding yes or no, every caveat |
 
-Every backtest CSV (`tradelog.csv`, the walk-forward `trades.csv` and `equity.csv`, the trial table) goes through one
-cell writer, `src/backtest/csvcell.js`. A text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return
+Every backtest CSV (`tradelog.csv`, the walk-forward `trades.csv` and `equity.csv`, the portfolio `weeks.csv`, the
+trial table) goes through one cell writer, `src/backtest/csvcell.js`. A text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return
 gets a leading `'`, so a spreadsheet shows it and does not run it as a formula; a program that reads the file back
 strips that one `'`. A number is never changed (a negative R stays a number). The trade log's own text cells (ids,
 exit reasons) never start with one of those characters, so no result file changes.
@@ -43,7 +43,19 @@ two trades, no trades at all) is `null` with a `reason`, never 0 and never Infin
 **No trade is dropped silently.** A trade with no R multiple stays in `tradelog.csv` and is counted in
 `metrics.json` under `exclusions` (by reason), and the report prints the count. Entries that never filled are listed
 separately with a reason. Anything unusual in the ledger (funding booked while flat, a position that flipped sign) is
-listed under `anomalies`.
+listed under `anomalies`, and so is an entry order still resting at the end of the run (below).
+
+**An entry still resting at the end of the run** (`entry_open_at_end`, issue #215). Each entry order in
+`requests.json` that has neither a fill in the ledger nor a `cancelByLabel` after it is also an `anomalies` entry,
+in request order after the ledger anomalies. It holds `uid`, `order_type`, `amount`, `price`, `placed_time` (and
+`time`, the same in ms), `rested_minutes` (from placement to the end), `rest_ends` and `rest_basis`. The end is the end
+of the replay (the last replayed close) when the 1-minute bars could be read again (`rest_basis` "end of the
+replay"); otherwise it is the last time in the ledger or the requests ("last recorded event"), which can understate
+the rest. `report.md` lists it under "Ledger anomalies" with its order type, price, rest time (to a tenth of a minute) and
+`rest_basis`. This is the same
+set as the `unfilled_brackets` rows that were not cancelled, with a rest time added; trades, R and equity do not
+change. One limit: a broker rejection of the order is not recorded in the run files, so this anomaly means "sent, no
+fill, no cancel", and the files cannot say whether the order rested or was refused (its `note` says so).
 
 **Small samples are called small.** Fewer than 30 trades: "very small sample". Fewer than 100: below the go/no-go
 floor. Fewer than 30 weekly blocks: the bootstrap interval is probably too narrow. A measured expectancy no larger than
@@ -63,6 +75,9 @@ entry is cancelled and the same zone is queued again); each fill is matched to t
   the exit fills and the exit time is the last one.
 - A fill that flips the position closes one trade and opens the next. The fee is split by the share of the fill that
   closes. The closed trade's exit reason is `other` and the flip is listed as an anomaly.
+- An entry fill that only reduces the open position (a `<uid>|entry` fill against it, no flip) is an exit of that trade,
+  but it still counts as the fill of its own entry request: that entry is not listed as never filled and is not an
+  `entry_open_at_end` anomaly (issue #300). Which trade it belongs to, and every trade figure, is unchanged.
 - Funding rows booked while a trade is open belong to it.
 - A trade still open when the replay ends is kept, marked at the last replayed close with a pretend taker exit fee,
   with exit reason `end_of_run`. It is counted in `exclusions.open_at_end_of_run` and in a warning. Without the bars

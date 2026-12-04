@@ -137,11 +137,15 @@ subsequent fold whose training window starts at or after the end of the last win
 For G1 this gives folds 1, 5, 9, 13, 17 and 21, covering 2019-05-01 to 2025-05-01.
 
 Each parameter set contributes one column. The command concatenates its ledger `weekly_r.values` for the selected
-training windows in time order, including partial weeks at each window's edges. The matrix uses 16 blocks and
+training windows in time order, including partial weeks at each window's edges. The matrix uses S = 16 blocks (the
+`B2_BLOCKS` constant in `src/backtest/walkforward-pbo.js`, the S of row B2 of the go/no-go pre-registration) and
 requires at least 64 weekly values per column. Shorter matrices report `too_few_weeks`. Failed, capped, missing
 or otherwise unusable training trials in the selected folds yield `training_series_missing`, with the candidate
 and fold for each missing part of a column. A missing or mismatched saved config yields
-`training_fold_table_missing`. With one parameter set the result is **not applicable** (`not_applicable` in JSON).
+`training_fold_table_missing`, and so does running without `--walkforward`, because there is then no fold table to read
+(the walk-forward's own last fold is never used instead). A walk-forward of more than 100 folds
+(`MAX_B2_FOLDS`, in `src/backtest/walkforward-pbo.js`; the G1 layout has 22) yields `too_many_folds`; the fix is a longer test step or a shorter research period, or a reviewed change to the constant (the cap enters no B2 figure). the fold count is checked from the ledger purpose and
+from the saved config before any fold list is built, and the folds are never cut short. With one parameter set the result is **not applicable** (`not_applicable` in JSON).
 
 **SPA.** The model is the stitched series, and its benchmark is the random-entry weekly series of the **same test runs**, stitched the same way (zeros for a flat fold: no trade, no random entry). Every complete walk-forward of the family whose stitched series covers the same weeks is a model too, so the test allows for having tried several walk-forwards; those over other weeks cannot be aligned and are listed in `not_aligned` (their tries still count in the DSR's N). The benchmark is read from `<walkforward>/<id>/runs/<run id>/baselines.json` when `--walkforward <output folder>` is given; a missing one is named `random_entry_series_missing` with the test runs.
 

@@ -72,6 +72,8 @@ class Deribit extends iDataConnector {
         this._positionReadFailures = 0;
         this._positionReadFailedAt = 0;
         this._positionRead = null;
+        // Issue #289: position channels whose handler is registered, so a repeated subscribe never adds a second one
+        this._positionChannels = new Set();
 
         this.portfolio = {
             "total_pl": 0,
@@ -558,6 +560,13 @@ class Deribit extends iDataConnector {
     async subscribePositionChanges(instrument) {
         let channel = 'user.changes.' + instrument + '.100ms';
 
+        // Issue #289: the handler is registered before the subscribe, whatever its result, and once per channel. The
+        // client keeps a failed channel in its list and subscribes it again after a reconnect, so messages can arrive.
+        if (!this._positionChannels.has(channel)) {
+            this._positionChannels.add(channel);
+            this._deribitApi.on(channel, (data) => this._onPositionChange(instrument, channel, data));
+        }
+
         await this._deribitApi.subscribe('private', channel)
             .then((data) => {
                     // The client resolves JSON-RPC errors instead of rejecting them
@@ -567,40 +576,40 @@ class Deribit extends iDataConnector {
                     this.log(`Subscribed To Channel: ${channel}`);
                 }
             )
-            .then(() => {
-                this._deribitApi.on(channel, async (data) => {
-                    await this.log(`Data from channel: ${channel}: ${JSON.stringify(data)}`);
-                    if (data['positions']) {
-                        if (data['positions'][0]) {
-                            let position = data['positions'][0];
-                            this.position['leverage'] = (position['leverage']) ? position['leverage'] : this.position['leverage'];
-                            // size and floating_profit_loss can legitimately be 0 (flat), so only skip missing values
-                            for (const key of ['size', 'floating_profit_loss']) {
-                                if (position[key] !== undefined && position[key] !== null) {
-                                    this.position[key] = position[key];
-                                }
-                            }
-                            if (position['size'] !== undefined && position['size'] !== null) {
-                                this._positionUpdatedAt = Date.now();
-                                this._positionMessages++;
-                            }
-                            await this.log(`Position Update: ${JSON.stringify(this.position)}`);
-                        } else {
-                            await this.log(`No Positions Returned. Getting Directly.`);
-                            await this.getInitialPosition(instrument);
-                        }
-                    } else {
-                        await this.log(`No Position Change`);
-                    }
-                });
-            })
             .catch(async (error) => {
                 await this.log(`Could Not Subscribe to Channel: ${channel}`, error);
-                // Issue #169: always printed, whatever the debug setting. Position updates will not arrive, so the
-                // cache is kept current only by the engine's age refresh (refreshPositionIfOlderThan).
+                // Issue #169: always printed, whatever the debug setting. Until the client subscribes the channel again
+                // (after a reconnect), the cache is kept current only by the engine's age refresh
+                // (refreshPositionIfOlderThan).
                 console.error(`[Deribit.js] ALERT | Could not subscribe to ${channel}: ` +
                     `${(error && error.message) || error}. The position is re-read when older than the age limit.`);
             });
+    }
+
+    async _onPositionChange(instrument, channel, data) {
+        await this.log(`Data from channel: ${channel}: ${JSON.stringify(data)}`);
+        if (data['positions']) {
+            if (data['positions'][0]) {
+                let position = data['positions'][0];
+                this.position['leverage'] = (position['leverage']) ? position['leverage'] : this.position['leverage'];
+                // size and floating_profit_loss can legitimately be 0 (flat), so only skip missing values
+                for (const key of ['size', 'floating_profit_loss']) {
+                    if (position[key] !== undefined && position[key] !== null) {
+                        this.position[key] = position[key];
+                    }
+                }
+                if (position['size'] !== undefined && position['size'] !== null) {
+                    this._positionUpdatedAt = Date.now();
+                    this._positionMessages++;
+                }
+                await this.log(`Position Update: ${JSON.stringify(this.position)}`);
+            } else {
+                await this.log(`No Positions Returned. Getting Directly.`);
+                await this.getInitialPosition(instrument);
+            }
+        } else {
+            await this.log(`No Position Change`);
+        }
     }
 
     async subscribePortfolioUpdates() {

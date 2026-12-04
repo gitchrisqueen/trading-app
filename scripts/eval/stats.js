@@ -18,7 +18,8 @@ const fs = require('fs');
 const path = require('path');
 const trials = require('../../src/backtest/trials');
 const stats = require('../../src/backtest/overfitting');
-const {buildFolds, configHash} = require('../../src/backtest/walkforward');
+const {buildFolds, foldCount, configHash} = require('../../src/backtest/walkforward');
+const {MAX_B2_FOLDS} = require('../../src/backtest/walkforward-pbo');
 
 function usage() {
     return 'Usage: npm run eval:stats -- [--dir <trials folder>] [--runs <runs folder>] ' +
@@ -100,11 +101,19 @@ function trainingFoldReader(walkforwardDir) {
                 !Array.isArray(config.candidates) || config.candidates.length !== walkForward.candidates ||
                 !Number.isSafeInteger(config.trainMonths) || config.trainMonths < 1 ||
                 !Number.isSafeInteger(config.testMonths) || config.testMonths < 1 ||
-                !Number.isSafeInteger(config.edge_offset_minutes) ||
+                !Number.isSafeInteger(config.edge_offset_minutes) || config.edge_offset_minutes < 0 ||
+                config.edge_offset_minutes > 1439 ||
                 !Number.isFinite(Date.parse(config.from)) || !Number.isFinite(Date.parse(config.to))) return null;
+            // Count first: a config.json that spans centuries must not build a fold list before it is refused.
+            const count = foldCount(config);
+            if (!(count <= MAX_B2_FOLDS)) {
+                throw Object.assign(new stats.StatsError('TOO_MANY_FOLDS', `${count} folds exceed ${MAX_B2_FOLDS}`),
+                    {folds: count});
+            }
             const folds = buildFolds(config);
             return folds.length === walkForward.folds ? folds : null;
         } catch (error) {
+            if (error instanceof stats.StatsError && error.code === 'TOO_MANY_FOLDS') throw error;
             return null;
         }
     };
