@@ -114,6 +114,8 @@ describe('portfolio lookahead', () => {
             const leaky = await replayPortfolio(manifests);
             leakedManifest = earlyStore(changedBars);
             const changed = await replayPortfolio(changedManifests);
+            // The injection must have fired, or the control below would test nothing
+            expect(spy.mock.calls.some(([, options]) => options.runId.includes('-01-'))).toBe(true);
             expect(portfolioDifference(leaky, changed, 1))
                 .toMatch(/^leg 1 (pre-cut trades differ|ledger hash differs)$/);
         } finally {
