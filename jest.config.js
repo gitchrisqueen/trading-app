@@ -48,7 +48,9 @@ module.exports = {
 
     // An array of regexp pattern strings used to skip coverage collection
     coveragePathIgnorePatterns: [
-        "/node_modules/"
+        "/node_modules/",
+        // Git worktrees nested under this checkout (issue #150). Anchored: see modulePathIgnorePatterns.
+        "<rootDir>/.claude/"
     ],
 
     // A list of reporter names that Jest uses when writing coverage reports
@@ -527,7 +529,11 @@ module.exports = {
     // moduleNameMapper: {},
 
     // An array of regexp pattern strings, matched against all module paths before considered 'visible' to the module loader
-    // modulePathIgnorePatterns: [],
+    // Git worktrees nested under this checkout (agent worktrees live in .claude/worktrees/) hold full copies of the
+    // repo. Hide them from the module map so their tests, coverage files and duplicate modules are not seen
+    // (issue #150). Anchored to <rootDir>: a pattern like "/.claude/" would also match this checkout's own files
+    // when the checkout is itself a worktree below .claude/worktrees/.
+    modulePathIgnorePatterns: ["<rootDir>/.claude/"],
 
     // Activates notifications for test results
     notify: true,
@@ -591,9 +597,11 @@ module.exports = {
     testMatch: ["**/__tests__/**/*.test.js"],
 
     // An array of regexp pattern strings that are matched against all test paths, matched tests are skipped
-    //testPathIgnorePatterns: [
-    //   "/node_modules/",
-    //],
+    // "/node_modules/" is Jest's default and is kept. "<rootDir>/.claude/" skips nested worktrees (issue #150).
+    testPathIgnorePatterns: [
+        "/node_modules/",
+        "<rootDir>/.claude/"
+    ],
 
     // The regexp pattern or array of patterns that Jest uses to detect test files
     // testRegex: [],
