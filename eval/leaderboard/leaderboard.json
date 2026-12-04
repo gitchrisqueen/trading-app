@@ -73,7 +73,7 @@
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
-          "trials": 36,
+          "trials": 97,
           "value": null
         },
         "pbo": {
@@ -329,15 +329,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -437,15 +437,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -545,15 +545,15 @@
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -653,15 +653,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -761,15 +761,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -843,7 +843,7 @@
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (too_few_weeks)"
+            "detail": "cannot compute (misaligned_weeks)"
           },
           {
             "condition": "spa_random_entry",
@@ -868,16 +868,16 @@
           "value": null
         },
         "pbo": {
-          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 4,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_weeks",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 4,
+          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial, v08b-1y-partial-m24e1f15, v08c-structure, v08c-timestop, v08c-both (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -977,15 +977,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -1085,15 +1085,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -1193,15 +1193,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -1301,15 +1301,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -1409,15 +1409,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -1517,15 +1517,15 @@
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -1595,7 +1595,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "value 0.001 does not meet the threshold"
+            "detail": "cannot compute (not_family_candidate)"
           },
           {
             "condition": "backtest_overfitting",
@@ -1617,22 +1617,23 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
           "passes": false,
-          "status": "ok",
-          "trials": 36,
-          "value": 0.000818351058693
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -1732,15 +1733,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -1840,15 +1841,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -1948,15 +1949,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -2056,15 +2057,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -2164,15 +2165,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -2272,15 +2273,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -2374,8 +2375,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 1.52079919947e-9
+          "trials": 97,
+          "value": 8.20800979686e-15
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -2487,15 +2488,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -2569,7 +2570,7 @@
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (too_few_weeks)"
+            "detail": "cannot compute (misaligned_weeks)"
           },
           {
             "condition": "spa_random_entry",
@@ -2594,16 +2595,16 @@
           "value": null
         },
         "pbo": {
-          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 4,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_weeks",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 4,
+          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial, v08b-1y-partial-m24e1f15, v08c-structure, v08c-timestop, v08c-both (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -2703,15 +2704,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -2811,15 +2812,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -2919,15 +2920,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -3001,7 +3002,7 @@
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (too_few_weeks)"
+            "detail": "cannot compute (misaligned_weeks)"
           },
           {
             "condition": "spa_random_entry",
@@ -3026,16 +3027,16 @@
           "value": null
         },
         "pbo": {
-          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 4,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_weeks",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 4,
+          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial, v08b-1y-partial-m24e1f15, v08c-structure, v08c-timestop, v08c-both (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -3135,15 +3136,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -3243,15 +3244,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -3351,15 +3352,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -3567,15 +3568,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -3675,15 +3676,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -3757,7 +3758,7 @@
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (too_few_parameter_sets)"
+            "detail": "cannot compute (misaligned_weeks)"
           },
           {
             "condition": "spa_random_entry",
@@ -3782,16 +3783,16 @@
           "value": null
         },
         "pbo": {
-          "detail": "1 parameter set(s): ranking needs at least 2",
-          "duplicate_records": 1,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_parameter_sets",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v03y-break (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 1,
+          "detail": "no random-entry weekly series for run(s) v03y-break, v03b-break (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -3891,15 +3892,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -3999,15 +4000,15 @@
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -4103,20 +4104,20 @@
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
-          "trials": 36,
+          "trials": 97,
           "value": null
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -4216,15 +4217,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -4324,15 +4325,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -4406,7 +4407,7 @@
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (too_few_weeks)"
+            "detail": "cannot compute (misaligned_weeks)"
           },
           {
             "condition": "spa_random_entry",
@@ -4431,16 +4432,16 @@
           "value": null
         },
         "pbo": {
-          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 4,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_weeks",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 4,
+          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial, v08b-1y-partial-m24e1f15, v08c-structure, v08c-timestop, v08c-both (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -4540,15 +4541,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -4648,15 +4649,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -4726,11 +4727,11 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "value 0.000 does not meet the threshold"
+            "detail": "cannot compute (not_family_candidate)"
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (too_few_weeks)"
+            "detail": "cannot compute (misaligned_weeks)"
           },
           {
             "condition": "spa_random_entry",
@@ -4748,22 +4749,23 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
           "passes": false,
-          "status": "ok",
-          "trials": 36,
-          "value": 7.455115995e-8
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
         },
         "pbo": {
-          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 4,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_weeks",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 4,
+          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial, v08b-1y-partial-m24e1f15, v08c-structure, v08c-timestop, v08c-both (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -4863,15 +4865,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -4965,8 +4967,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 5.64540896003e-10
+          "trials": 97,
+          "value": 1.3986995663e-12
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -5078,15 +5080,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -5186,15 +5188,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -5268,7 +5270,7 @@
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (too_few_weeks)"
+            "detail": "cannot compute (misaligned_weeks)"
           },
           {
             "condition": "spa_random_entry",
@@ -5293,16 +5295,16 @@
           "value": null
         },
         "pbo": {
-          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 4,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_weeks",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 4,
+          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial, v08b-1y-partial-m24e1f15, v08c-structure, v08c-timestop, v08c-both (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -5510,15 +5512,15 @@
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -5618,15 +5620,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -5726,15 +5728,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -5834,15 +5836,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -5942,15 +5944,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -6050,15 +6052,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -6158,15 +6160,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -6374,15 +6376,15 @@
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -6482,15 +6484,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -6590,15 +6592,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -6698,15 +6700,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -6806,15 +6808,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -6884,7 +6886,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "value 0.101 does not meet the threshold"
+            "detail": "value 0.024 does not meet the threshold"
           },
           {
             "condition": "backtest_overfitting",
@@ -6908,8 +6910,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.100636989392
+          "trials": 97,
+          "value": 0.0236812591167
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -6991,7 +6993,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "value 0.001 does not meet the threshold"
+            "detail": "value 0.000 does not meet the threshold"
           },
           {
             "condition": "backtest_overfitting",
@@ -7015,8 +7017,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.000570773025886
+          "trials": 97,
+          "value": 0.0000391482129182
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -7128,15 +7130,15 @@
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -7230,8 +7232,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 8.47406669306e-12
+          "trials": 97,
+          "value": 1.48789546829e-14
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -7343,15 +7345,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -7451,15 +7453,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -7559,15 +7561,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -7667,15 +7669,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -7775,15 +7777,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -7883,15 +7885,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -7991,15 +7993,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -8099,15 +8101,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -8201,8 +8203,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.0000129723557009
+          "trials": 97,
+          "value": 1.79375613554e-14
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -8314,15 +8316,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -8422,15 +8424,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -8530,15 +8532,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -8612,7 +8614,7 @@
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (too_few_weeks)"
+            "detail": "cannot compute (misaligned_weeks)"
           },
           {
             "condition": "spa_random_entry",
@@ -8637,16 +8639,16 @@
           "value": null
         },
         "pbo": {
-          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 4,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_weeks",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 4,
+          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial, v08b-1y-partial-m24e1f15, v08c-structure, v08c-timestop, v08c-both (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -8746,15 +8748,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -8854,15 +8856,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -8962,15 +8964,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -9178,15 +9180,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -9286,15 +9288,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -9394,15 +9396,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -9610,15 +9612,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -9718,15 +9720,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -9826,15 +9828,15 @@
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -9934,15 +9936,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -10042,15 +10044,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -10120,11 +10122,11 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "cannot compute (not_family_candidate)"
+            "detail": "value 0.000 does not meet the threshold"
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (too_few_weeks)"
+            "detail": "cannot compute (misaligned_weeks)"
           },
           {
             "condition": "spa_random_entry",
@@ -10142,23 +10144,22 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
           "passes": false,
-          "reason": "not_family_candidate",
-          "status": "cannot_compute",
-          "value": null
+          "status": "ok",
+          "trials": 97,
+          "value": 4.8372266642e-39
         },
         "pbo": {
-          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 4,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_weeks",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 4,
+          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial, v08b-1y-partial-m24e1f15, v08c-structure, v08c-timestop, v08c-both (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -10258,15 +10259,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -10340,7 +10341,7 @@
           },
           {
             "condition": "backtest_overfitting",
-            "detail": "cannot compute (too_few_parameter_sets)"
+            "detail": "cannot compute (misaligned_weeks)"
           },
           {
             "condition": "spa_random_entry",
@@ -10360,20 +10361,20 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.000180477377752
+          "trials": 97,
+          "value": 0.0000100918845016
         },
         "pbo": {
-          "detail": "1 parameter set(s): ranking needs at least 2",
-          "duplicate_records": 1,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_parameter_sets",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v03y-break (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 1,
+          "detail": "no random-entry weekly series for run(s) v03y-break, v03b-break (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -10443,7 +10444,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "cannot compute (not_family_candidate)"
+            "detail": "value 0.000 does not meet the threshold"
           },
           {
             "condition": "backtest_overfitting",
@@ -10465,23 +10466,22 @@
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
-          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
           "passes": false,
-          "reason": "not_family_candidate",
-          "status": "cannot_compute",
-          "value": null
+          "status": "ok",
+          "trials": 97,
+          "value": 0.0000317989914874
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -10575,8 +10575,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.00000204472151627
+          "trials": 97,
+          "value": 4.17172128592e-8
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -10688,15 +10688,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -10796,15 +10796,15 @@
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -10904,15 +10904,15 @@
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -11012,15 +11012,15 @@
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -11120,15 +11120,15 @@
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -11330,8 +11330,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 8.37552736061e-26
+          "trials": 97,
+          "value": 7.32605200549e-33
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11385,8 +11385,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 8.47406669306e-12
+          "trials": 97,
+          "value": 1.48789546829e-14
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11438,8 +11438,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.100636989392
+          "trials": 97,
+          "value": 0.0236812591167
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11515,8 +11515,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.000570773025886
+          "trials": 97,
+          "value": 0.0000391482129182
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -11543,8 +11543,8 @@
       "counts": {
         "abandoned": 1,
         "amended": 0,
-        "distinct_configurations": 1,
-        "duplicate_records": 1,
+        "distinct_configurations": 2,
+        "duplicate_records": 0,
         "failed": 0,
         "finished": 1,
         "new_trials": 2,
@@ -11568,8 +11568,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.00000204472151627
+          "trials": 97,
+          "value": 4.17172128592e-8
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11596,8 +11596,8 @@
       "counts": {
         "abandoned": 1,
         "amended": 0,
-        "distinct_configurations": 1,
-        "duplicate_records": 2,
+        "distinct_configurations": 3,
+        "duplicate_records": 0,
         "failed": 0,
         "finished": 2,
         "new_trials": 3,
@@ -11621,20 +11621,20 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.000180477377752
+          "trials": 97,
+          "value": 0.0000100918845016
         },
         "pbo": {
-          "detail": "1 parameter set(s): ranking needs at least 2",
-          "duplicate_records": 1,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_parameter_sets",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v03y-break (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 1,
+          "detail": "no random-entry weekly series for run(s) v03y-break, v03b-break (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -11649,8 +11649,8 @@
       "counts": {
         "abandoned": 1,
         "amended": 0,
-        "distinct_configurations": 1,
-        "duplicate_records": 1,
+        "distinct_configurations": 2,
+        "duplicate_records": 0,
         "failed": 0,
         "finished": 1,
         "new_trials": 2,
@@ -11674,8 +11674,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 8.37552736061e-26
+          "trials": 97,
+          "value": 7.32605200549e-33
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11723,8 +11723,8 @@
       "counts": {
         "abandoned": 0,
         "amended": 5,
-        "distinct_configurations": 4,
-        "duplicate_records": 3,
+        "distinct_configurations": 7,
+        "duplicate_records": 0,
         "failed": 0,
         "finished": 2,
         "new_trials": 7,
@@ -11835,12 +11835,12 @@
     },
     {
       "amended": [],
-      "candidate": "tr_63785e625793c509",
+      "candidate": "tr_ead4868f33a908ac",
       "counts": {
         "abandoned": 3,
         "amended": 0,
-        "distinct_configurations": 4,
-        "duplicate_records": 7,
+        "distinct_configurations": 11,
+        "duplicate_records": 0,
         "failed": 0,
         "finished": 8,
         "new_trials": 11,
@@ -11888,20 +11888,20 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 7.455115995e-8
+          "trials": 97,
+          "value": 4.8372266642e-39
         },
         "pbo": {
-          "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 4,
+          "detail": "the parameter sets were run over different weeks",
+          "duplicate_records": 0,
           "passes": false,
-          "reason": "too_few_weeks",
+          "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 4,
+          "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial, v08b-1y-partial-m24e1f15, v08c-structure, v08c-timestop, v08c-both (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -11941,8 +11941,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 5.64540896003e-10
+          "trials": 97,
+          "value": 1.3986995663e-12
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11965,12 +11965,12 @@
     },
     {
       "amended": [],
-      "candidate": "tr_1a1325c6dbdc5663",
+      "candidate": "tr_f27f80b4be7b182b",
       "counts": {
         "abandoned": 0,
         "amended": 0,
-        "distinct_configurations": 6,
-        "duplicate_records": 6,
+        "distinct_configurations": 12,
+        "duplicate_records": 0,
         "failed": 0,
         "finished": 12,
         "new_trials": 12,
@@ -12034,20 +12034,20 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.000818351058693
+          "trials": 97,
+          "value": 0.0000317989914874
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
-          "duplicate_records": 6,
+          "duplicate_records": 0,
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 6,
+          "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 0,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -12062,8 +12062,8 @@
       "counts": {
         "abandoned": 0,
         "amended": 0,
-        "distinct_configurations": 2,
-        "duplicate_records": 11,
+        "distinct_configurations": 4,
+        "duplicate_records": 9,
         "failed": 0,
         "finished": 13,
         "new_trials": 13,
@@ -12122,8 +12122,8 @@
       "counts": {
         "abandoned": 5,
         "amended": 0,
-        "distinct_configurations": 7,
-        "duplicate_records": 64,
+        "distinct_configurations": 44,
+        "duplicate_records": 27,
         "failed": 0,
         "finished": 67,
         "new_trials": 71,
@@ -12197,20 +12197,20 @@
           "passes": false,
           "reason": "too_few_weeks",
           "status": "cannot_compute",
-          "trials": 36,
+          "trials": 97,
           "value": null
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
-          "duplicate_records": 60,
+          "duplicate_records": 28,
           "passes": false,
           "reason": "misaligned_weeks",
           "status": "cannot_compute",
           "value": null
         },
         "spa": {
-          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, v13-off-2025-02-ETH-PERPETUAL-daily, t134-master-one-year-v03-final8 (make baselines.json with npm run backtest:baselines and pass --runs)",
-          "duplicate_records": 60,
+          "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "duplicate_records": 28,
           "passes": false,
           "reason": "random_entry_series_missing",
           "status": "cannot_compute",
@@ -12225,8 +12225,8 @@
       "counts": {
         "abandoned": 1,
         "amended": 0,
-        "distinct_configurations": 1,
-        "duplicate_records": 1,
+        "distinct_configurations": 2,
+        "duplicate_records": 0,
         "failed": 0,
         "finished": 1,
         "new_trials": 2,
@@ -12250,8 +12250,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 0.0000129723557009
+          "trials": 97,
+          "value": 1.79375613554e-14
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -12278,8 +12278,8 @@
       "counts": {
         "abandoned": 1,
         "amended": 0,
-        "distinct_configurations": 1,
-        "duplicate_records": 1,
+        "distinct_configurations": 2,
+        "duplicate_records": 0,
         "failed": 0,
         "finished": 1,
         "new_trials": 2,
@@ -12303,8 +12303,8 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "trials": 36,
-          "value": 1.52079919947e-9
+          "trials": 97,
+          "value": 8.20800979686e-15
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -12535,12 +12535,12 @@
   "statistics": {
     "dispersion": {
       "all_windows": {
-        "trials": 112,
-        "variance": 0.0437831372935
+        "trials": 76,
+        "variance": 0.0470036576699
       },
       "one_per_set": {
-        "trials": 103,
-        "variance": 0.0400444330425
+        "trials": 76,
+        "variance": 0.044326614664
       },
       "used": "all_windows"
     },
@@ -12563,12 +12563,12 @@
   "trials": {
     "abandoned": 13,
     "amended": 5,
-    "distinct_configurations": 36,
-    "duplicate_records": 97,
+    "distinct_configurations": 97,
+    "duplicate_records": 36,
     "failed": 0,
     "finished": 116,
-    "n": 36,
-    "n_definition": "distinct (family, strategy, parameter-set hash) configurations across the merged ledger",
+    "n": 97,
+    "n_definition": "family, strategy, parameter hash, plain-run window, and repeat or result evidence",
     "new_trials": 133,
     "param_sets": 31,
     "repeats": 1,

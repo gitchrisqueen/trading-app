@@ -187,12 +187,9 @@ Keep the entries file (in `eval/amendments/`, outside the ledger folder) in the 
 **What it counts as.** Every amend enters `started`, `amended` and the historical raw tally `new_trials`.
 Amends lack metrics and supply no observation to Sharpe dispersion or column to PBO or SPA.
 
-For the distinct configuration count, use the amend's family and parameter hash:
-
-- A known hash matching exactly one recorded strategy in that family adds zero configurations.
-- A known hash matching no strategy or several strategies adds one unknown-strategy configuration per
-  family and hash, shared by all such amends.
-- An unknown hash adds one configuration for each amend record.
+An amend adds zero configurations when its known `config_hash` or `run_id` matches a recorded
+trial in its family. Each other amend adds one, including a match on `param_hash` alone.
+Ledger validation separately rejects an amend that names a recorded run ID.
 
 **Repeats.** An amended run never has `repeat_of` and never serves as the earlier run for a repeat.
 The table marks likely duplicate amends using `amend_duplicate_of`, the earlier amend with the same
@@ -274,17 +271,28 @@ A hash chain cannot see lines cut off the end of a file, or a whole file removed
 The statistics task (deflated Sharpe ratio and probability of backtest overfitting) reads `npm run eval:trials -- --table json` (built: [eval-stats.md](eval-stats.md), `npm run eval:stats`, which states the conventions it chose for each point below):
 
 - **What is missing from a row.** Amended, failed, abandoned and metric-less trials lack Sharpe and
-  weekly metrics and stay out of V. A re-run can supply a missing series in a new record. A same-configuration
-  re-run leaves the distinct count unchanged, even when the first record never finished.
+  weekly metrics and stay out of V. The next usable record of the same configuration can supply its series.
 - **Per trade and per week.** `sharpe_per_trade`, `skew` and `kurtosis` are per trade, so trials with different trade frequencies are not comparable on them. `weekly_r` is the series to compute a weekly Sharpe ratio, skew and kurtosis from, when the statistics need a common time basis.
 - **Number of trials.** B1 uses `distinct_configurations` across all families, with a floor at the
-  candidate's own parameter-set count (C for walk-forwards). The key is `(family, strategy, param_hash)`.
-  Read strategy from the started config, with `zones` as the default. Every distinct configuration counts,
-  including failed, abandoned and diagnostic runs. Dates, purpose, labels and code commits do not enter
-  the key. Stats and leaderboard outputs also show `new_trials` and `duplicate_records` (raw minus distinct).
-  A ledger repeat can cross family boundaries, so the legacy raw tally can be below the distinct count.
-  The reported effective number of trials is informational.
-- **Variance of the Sharpe ratios.** `sharpe_per_trade` for every finished trial gives the dispersion across trials; `n_trades`, `skew` and `kurtosis` are the other inputs of the deflated Sharpe ratio formula.
+  candidate's parameter-set count (C for a walk-forward).
+  The base key uses family, strategy (default `zones`), and `param_hash`. It includes the started record's
+  `from` and `to` for plain runs. Walk-forward train and test windows share a key
+  for the same parameter set and code revision (commit and dirty diff).
+
+  For plain runs with the same key, a ledger repeat can retain its configuration when its config,
+  commit, dirty diff and data manifest match. Other later runs collapse only on proof of equivalence
+  to the earliest record in merged start order. Both records must have finished and have matching
+  result hashes. Use `r_sha256` when both have nonempty trade R, otherwise use `ledger_sha256`.
+  Walk-forward windows on a new revision also need matching results to collapse across revisions.
+  Separate failed and abandoned runs count, including those on later commits. Diagnostic runs count
+  under the same rules.
+  Stats and leaderboard also show `new_trials` and `duplicate_records` (raw minus distinct).
+  A ledger repeat can cross family or window boundaries, so the raw tally can be below the distinct count.
+- **Variance of the Sharpe ratios.** Each V pool takes one weekly Sharpe ratio per configuration from its earliest
+  eligible record in merged start order with a varying series. The `all_windows` pool allows plain runs and all
+  walk-forward windows. The `one_per_set` pool allows plain runs and each walk-forward candidate's
+  widest usable training window per configuration. Use the larger sample variance. Stats rejects
+  a pool with more configurations than N with `TRIALS_UNDERCOUNTED`.
 - **PBO and SPA.** For a family's plain trials, select one column per distinct configuration from the
   earliest finished record in merged start order with a usable weekly series. When an earlier record lacks
   such a series, use the next one that has it. Both statistics report the number of extra usable candidate

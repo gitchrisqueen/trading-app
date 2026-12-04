@@ -196,14 +196,30 @@ followed or opened as a path built from its content.
 
 The leaderboard reports `distinct_configurations` across the merged ledger, the historical raw tally
 `new_trials` (starts and amends minus ledger repeats), and `duplicate_records` (raw minus distinct).
-The family table reports the same counts per family. The key is `(family, strategy, param_hash)`,
-with strategy from the started config and `zones` as the default. Failed, abandoned and diagnostic
-configurations count even if they have no result. B1 floors N at the candidate's parameter-set count
-(C for a walk-forward). The effective number of trials is reported separately.
+The family table reports the same counts per family. B1 floors N at the candidate's parameter-set
+count (C for a walk-forward). The effective number of trials is reported separately.
 
-An amend with a known hash matching exactly one recorded strategy in its family adds zero configurations.
-A known hash matching no strategy or several strategies adds one unknown-strategy configuration per family
-and hash. Each amend with an unknown hash adds its own configuration. Amends carry no PBO or SPA series.
+The base key uses family, strategy (default `zones`), and `param_hash`. It includes the
+started record's `from` and `to` for plain runs. Walk-forward train and test windows share a key
+for the same parameter set and code revision (commit and dirty diff).
+
+For plain runs with the same key, a ledger repeat can retain its configuration when its config,
+commit, dirty diff and data manifest match. Other later runs collapse only on proof of equivalence
+to the earliest record in merged start order. Both records must have finished and have matching
+result hashes. Use `r_sha256` when both have nonempty trade R, otherwise use `ledger_sha256`.
+Walk-forward windows on a new revision also need matching results to collapse across revisions.
+Separate failed and abandoned runs count, including those on later commits. Diagnostic runs count
+under the same rules.
+
+An amend adds zero configurations when its known `config_hash` or `run_id` matches a recorded
+trial in its family. Each other amend adds one, including a match on `param_hash` alone.
+Amends enter the raw tally and supply no observation to V or column to PBO or SPA.
+
+Each V pool takes one weekly Sharpe ratio per configuration from its earliest eligible record
+in merged start order with a varying series. The `all_windows` pool allows plain runs and all
+walk-forward windows. The `one_per_set` pool allows plain runs and each walk-forward candidate's
+widest usable training window per configuration. Use the larger sample variance. Stats rejects
+a pool with more configurations than N with `TRIALS_UNDERCOUNTED`.
 
 The family's plain-trial PBO and SPA use the earliest finished record with a usable weekly series for each
 configuration in merged start order. Later usable records of the same configuration are counted in the

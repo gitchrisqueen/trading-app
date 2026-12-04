@@ -34,15 +34,26 @@ DSR = Phi( (SR - SR0) sqrt(T - 1) / sqrt(1 - skew SR + (kurtosis - 1)/4 SR^2) )
   then pick the one with the highest weekly Sharpe ratio. A later run of a configuration never supplies the
   candidate. For a walk-forward, use its stitched out-of-sample series. `deflatedSharpe` can also score a
   supplied candidate series.
-- **N** starts at `distinct_configurations` over all families in the merged ledger. The key is
-  `(family, strategy, param_hash)`, using the strategy on the started record and defaulting to `zones`.
-  A configuration counts once across run labels, stages, dates and code commits. New configurations in
-  diagnostic runs count, including failed and abandoned ones. B1 floors N at the candidate's own
-  parameter-set count (C for a walk-forward). The run-based pool for V can have more observations than N.
+- **N** starts at `distinct_configurations` across the merged ledger. B1 floors N at the candidate's
+  parameter-set count (C for a walk-forward).
+  The base key uses family, strategy (default `zones`), and `param_hash`. It includes the started record's
+  `from` and `to` for plain runs. Walk-forward train and test windows share a key
+  for the same parameter set and code revision (commit and dirty diff).
+
+  For plain runs with the same key, a ledger repeat can retain its configuration when its config,
+  commit, dirty diff and data manifest match. Other later runs collapse only on proof of equivalence
+  to the earliest record in merged start order. Both records must have finished and have matching
+  result hashes. Use `r_sha256` when both have nonempty trade R, otherwise use `ledger_sha256`.
+  Walk-forward windows on a new revision also need matching results to collapse across revisions.
+  Separate failed and abandoned runs count, including those on later commits. Diagnostic runs count
+  under the same rules.
 - **Reported counts.** Text and JSON show distinct configurations, the historical raw tally `new_trials`
   (started trials and amends, minus ledger repeats), and `duplicate_records` (raw minus distinct).
-  Only the distinct count with the candidate floor feeds B1.
-- **V** is the sample variance of the weekly Sharpe ratios of a pool of finished, non-repeat trials with a weekly series that varies, over all families. Two pools are computed and **the one with the larger variance is used** (a larger V raises SR0): `all_windows`, every such trial, and `one_per_set`, one trial per parameter set tried (each walk-forward candidate counted once, on its widest training window; see "Walk-forward trials"). The command prints both. Failed, abandoned and metric-less trials have no Sharpe ratio and are left out of V while counting in N.
+- **V.** Each V pool takes one weekly Sharpe ratio per configuration from its earliest
+  eligible record in merged start order with a varying series. The `all_windows` pool allows plain runs and all
+  walk-forward windows. The `one_per_set` pool allows plain runs and each walk-forward candidate's
+  widest usable training window per configuration. Use the larger sample variance. Stats rejects
+  a pool with more configurations than N with `TRIALS_UNDERCOUNTED`. Trials without a weekly Sharpe ratio stay out of V.
 - **One-sided.** A candidate below SR0 gives a DSR below one half. The statistic is never folded into an absolute value.
 - **Effective number of trials.** Parameter sets of one family are correlated, so the number of independent tries is smaller than N. The command reports rho + (1 - rho) N, with rho the mean pairwise correlation of the weekly series (1 when every trial is the same, N when they are uncorrelated), and **does not use it**: a smaller N raises the DSR, and the count must err toward more trials. Using it would be a separate, reviewed change to the eval.
 - **Degenerate cases**, each a named result, never a number: `too_few_weeks` (fewer than 30 weekly values, the same floor `metrics.js` uses for a weekly bootstrap), `zero_return_variance` (the candidate's weekly R does not vary), `too_few_finished_trials` (N above 1 but fewer than two finished trials with a Sharpe ratio, so V cannot be estimated), `zero_trial_variance` (every finished trial has the same Sharpe ratio) and `degenerate_moments` (the estimate's variance is zero for those moments). With **one trial** nothing was selected: SR0 is 0, the DSR is the probabilistic Sharpe ratio against zero, and the result carries `note: single_trial`.
@@ -111,9 +122,8 @@ and no tests. Its `demo-2` is complete with 6 of 6 training trials and 3 tests.
 **The candidate's series: the stitched out-of-sample series.** One calendar of weeks from the first test window's start to the last one's end, with each test trial's `weekly_r` added at its weeks (the week that holds a fold edge gets the exits of both folds) and zeros for a flat fold, which the walk-forward scores flat, not skipped. Fold k's test window starts at its training trials' `to` and ends at fold k + 1's (consecutive test windows touch); the last fold's end is its test trial's `to`, or, when it was flat, its start plus the test length in months read from two folds. A test trial whose dates or series disagree with that window is named `window_mismatch`. A test checks that this series equals the weekly series of the walk-forward's own stitched trade log (`trials.summariseReturns(result.trades, result.window)`), in anchored and rolling mode with a flat fold in the middle and at the end. On `demo-2` it covers 14 weeks from 2025-02-24 and holds the 115 test trades of the demonstration (37, 29 and 49). It is shorter than the 30 weeks the DSR needs, so every statistic of `demo-2` is named, not computed.
 
 **DSR.** SR, T, skew and kurtosis come from the stitched series. N = max(ledger distinct configurations, C).
-Train and test windows of the same configuration contribute once to the ledger count. V still uses the larger
-of `all_windows` and `one_per_set`. The former includes eligible train and test windows, and the latter uses
-each candidate's widest finished training window.
+Each pool uses at most one observation per configuration, as described above. Only the stitched test
+series supplies the walk-forward candidate's own Sharpe ratio.
 
 **PBO (B2).** With `--walkforward`, the command rebuilds each fold table from the matching
 `<walkforward>/<id>/config.json`, saved by the runner before the first trial. It takes fold 1, then the first
@@ -131,11 +141,9 @@ and fold for each missing part of a column. A missing or mismatched saved config
 
 **The ledger is input, not trust.** The hash chain proves that records were not changed, not who wrote them: anyone who can add to `eval/trials/` can write any purpose or run id. The command therefore reads only purposes whose fold and candidate counts are within the runner's own limits (at most 1,000 folds and 32 candidates) and only run ids that name one folder inside `--runs` or `--walkforward`.
 
-**Amended trials.** Amends have no series and contribute no PBO or SPA column or observation to V.
-A known hash matching exactly one recorded strategy in the family adds zero to N. With no match or
-several matching strategies, amends of the same family and known hash share one unknown-strategy
-configuration. Every amend with an unknown parameter hash adds one. All amends enter the raw tally and
-the command reports their number as `amended`. See [eval-trials.md](eval-trials.md).
+**Amended trials.** An amend adds zero configurations when its known `config_hash` or `run_id` matches a recorded
+trial in its family. Each other amend adds one, including a match on `param_hash` alone.
+Amends enter the raw tally and supply no observation to V or column to PBO or SPA. See [eval-trials.md](eval-trials.md).
 
 ## The command
 
@@ -164,7 +172,7 @@ For the leaderboard (#86), the functions to call are:
 const stats = require('./src/backtest/overfitting');
 stats.ledgerStatistics(rows, counts, {benchmarkFor, seed})   // rows = trials.summaryTable(...), counts = trials.countTrials(...)
 stats.walkForwardStatistics(rows, counts, id, {config12, benchmarkFor, seed})   // one walk-forward, or null
-stats.deflatedSharpe({weekly, trials, trialSharpes}, {minWeeks, configurationCount: true})
+stats.deflatedSharpe({weekly, trials, trialSharpes}, {minWeeks})
 stats.backtestOverfitting(columns, {blocks, random})
 stats.superiorPredictiveAbility({differentials, random}, {reps, blockLength, minWeeks})
 stats.THRESHOLDS                                             // {dsr_min: 0.95, pbo_max: 0.25, spa_p_max: 0.05}
@@ -202,7 +210,7 @@ Every reading where the plan is silent, with the reason and how to undo it, is i
 | Weekly net R (`weekly_r`) for every statistic, not per trade | Trials that trade at different rates are only comparable on a common time basis | Pass per-trade series to the pure functions; the ledger keeps both |
 | Empty weeks are 0 R and kept | Part of the return path; dropping them flatters rare traders | Filter zeros before `weeklyMoments` |
 | N starts at overall `distinct_configurations` | Counts configurations across all families | Use a different ledger |
-| V over every family's finished trials | The selection was over all of them | Pass one family's Sharpe ratios as `trialSharpes` |
+| V over eligible configurations in all families | The search spans all families | Limit `trialSharpes` |
 | Effective N reported, not used | A smaller N raises the DSR | Pass `effective_trials.value` as `trials` (rounded up) |
 | DSR needs 30 weeks | The floor `metrics.js` uses for a weekly bootstrap | `minWeeks` option |
 | One trial: PSR against 0 (`single_trial`) | Nothing was selected, so there is nothing to deflate | None needed |

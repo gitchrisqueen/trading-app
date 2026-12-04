@@ -41,13 +41,13 @@ function gauss(seed) {
 
 /** Write one trial through the ledger's public functions; `weekly` null writes a failed trial. */
 function writeTrial(dir, i, family, paramKey, weekly, {strategy, git = CLEAN, purpose = 'stats test',
-    writer = 'w1', configVersion = i} = {}) {
+    writer = 'w1', configVersion = i, result = i, to = '2022-04-25T00:00:00.000Z'} = {}) {
     const config = {instrument: 'BTC-PERPETUAL', key: paramKey, strategy, configVersion};
     const params = {key: paramKey};
     const handle = trials.startTrial({
         family, purpose, runId: `run-${i}`, config, configHash: sha256(JSON.stringify(config)),
         paramHash: sha256(JSON.stringify(params)), params, instrument: 'BTC-PERPETUAL', venue: 'deribit',
-        from: '2020-01-06T00:00:00.000Z', to: '2022-04-25T00:00:00.000Z', timeframes: {HTF: '1D'},
+        from: '2020-01-06T00:00:00.000Z', to, timeframes: {HTF: '1D'},
         timeframePreset: 'daily', costs: {broker: {}}, data: {manifest_sha256: sha256('m'), files: {}},
     }, {trialsDir: dir, writer, git, time: new Date(T0 + i * 60000)});
     if (weekly === undefined) return null;
@@ -57,13 +57,62 @@ function writeTrial(dir, i, family, paramKey, weekly, {strategy, git = CLEAN, pu
         return null;
     }
     const metrics = weekly && {n_trades: 40, mean_r: 0.1, sd_r: 1, skew: 0, kurtosis: 3, sharpe_per_trade: 0.1,
-        r_sha256: sha256(String(i)), weekly_r: {week_start: '2020-01-06', values: weekly}};
+        r_sha256: sha256(String(result)), weekly_r: {week_start: '2020-01-06', values: weekly}};
     trials.finishTrial(handle, {ledgerSha256: sha256(`ledger-${i}`), wallSeconds: 1, metrics},
         {time: new Date(T0 + i * 60000 + 1000)});
     return sha256(`ledger-${i}`);
 }
 
-test('configuration keys span statuses and commits while retaining family, strategy and parameters', () => {
+test('cross-commit equivalence needs a matching result on the earliest record', () => {
+    const dir = path.join(root, 'commit-equivalence');
+    const weekly = Array.from({length: WEEKS}, gauss(235));
+    const later = {git: {...CLEAN, commit: 'b'.repeat(40)}};
+    const n = () => trials.countTrials(trials.buildTrials(trials.loadLedgers(dir))).overall.distinct_configurations;
+    writeTrial(dir, 1, 'zone-test', 'a', weekly);
+    writeTrial(dir, 2, 'zone-test', 'a', weekly, {...later, result: 1});
+    expect(n()).toBe(1);
+    writeTrial(dir, 3, 'zone-test', 'a', weekly, later);
+    expect(n()).toBe(2);
+    writeTrial(dir, 4, 'zone-test', 'a', null, {...later, configVersion: 2});
+    writeTrial(dir, 5, 'zone-test', 'a', undefined, {...later, configVersion: 2});
+    expect(n()).toBe(4);
+});
+
+test.each([false, true])('different trial windows count separately unless walk-forward (%s)', walkForward => {
+    const dir = path.join(root, `window-key-${walkForward}`);
+    const weekly = Array.from({length: WEEKS}, gauss(236));
+    const purpose = fold => walkForward ?
+        `walk-forward window-key config aaaaaaaaaaaa: 2 folds x 1 candidates; fold ${fold}/2 train, candidate c01` :
+        'plain trial';
+    writeTrial(dir, 1, 'zone-test', 'a', weekly, {purpose: purpose(1)});
+    writeTrial(dir, 2, 'zone-test', 'a', weekly,
+        {purpose: purpose(2), result: 1, to: '2022-05-02T00:00:00.000Z'});
+    const counts = trials.countTrials(trials.buildTrials(trials.loadLedgers(dir)));
+    expect(counts.overall.distinct_configurations).toBe(walkForward ? 1 : 2);
+});
+
+test('a duplicate series cannot change V, and a pool larger than N is rejected', () => {
+    const dir = path.join(root, 'dispersion-configurations');
+    const weekly = Array.from({length: WEEKS}, gauss(237));
+    const result = (n) => {
+        const list = trials.buildTrials(trials.loadLedgers(dir));
+        const counts = trials.countTrials(list);
+        if (n !== undefined) counts.overall.distinct_configurations = n;
+        return stats.ledgerStatistics(trials.summaryTable(list), counts);
+    };
+    writeTrial(dir, 1, 'zone-test', 'a', weekly);
+    writeTrial(dir, 2, 'zone-test', 'b', weekly.map(v => v + 0.5));
+    const before = result();
+    writeTrial(dir, 3, 'zone-test', 'a', weekly.map(v => v + 2), {result: 1});
+    const after = result();
+    expect(after.dispersion).toEqual(before.dispersion);
+    expect(after.families['zone-test'].dsr).toMatchObject({
+        variance: before.families['zone-test'].dsr.variance, finished_trials: 2,
+    });
+    expect(() => result(1)).toThrow(expect.objectContaining({code: 'TRIALS_UNDERCOUNTED'}));
+});
+
+test('unproven matches retain each record across statuses, commits, families and strategies', () => {
     const dir = path.join(root, 'configuration-keys');
     const weekly = Array.from({length: WEEKS}, gauss(92));
     const later = {git: {...CLEAN, commit: 'b'.repeat(40)}, purpose: 'different label'};
@@ -76,9 +125,9 @@ test('configuration keys span statuses and commits while retaining family, strat
     writeTrial(dir, 7, 'diag-235', 'a', weekly);
     const list = trials.buildTrials(trials.loadLedgers(dir));
     const counts = trials.countTrials(list);
-    expect(counts.overall).toMatchObject({new_trials: 7, distinct_configurations: 4, duplicate_records: 3});
+    expect(counts.overall).toMatchObject({new_trials: 7, distinct_configurations: 7, duplicate_records: 0});
     expect(counts.families['zone-test']).toMatchObject({
-        new_trials: 6, distinct_configurations: 3, duplicate_records: 3, failed: 1, abandoned: 1,
+        new_trials: 6, distinct_configurations: 6, duplicate_records: 0, failed: 1, abandoned: 1,
     });
 });
 
@@ -88,8 +137,8 @@ test('text and JSON report both counts and the earliest usable PBO and SPA colum
     const g = gauss(93);
     const weekly = Array.from({length: 3}, () => Array.from({length: WEEKS}, () => +g().toFixed(6)));
     const first = writeTrial(dir, 2, 'zone-test', 'a', weekly[0], {writer: 'z'});
-    writeTrial(dir, 1, 'zone-test', 'a', null);
-    writeTrial(dir, 3, 'zone-test', 'a', weekly[0].map(v => v + 1));
+    writeTrial(dir, 1, 'zone-test', 'failed', null);
+    writeTrial(dir, 3, 'zone-test', 'a', weekly[0].map(v => v + 1), {result: 2});
     const secondStrategy = writeTrial(dir, 4, 'zone-test', 'a', weekly[1], {strategy: 'other-r-strategy'});
     const third = writeTrial(dir, 5, 'zone-test', 'b', weekly[2]);
     for (const [i, hash] of [[2, first], [4, secondStrategy], [5, third]]) {
@@ -103,9 +152,9 @@ test('text and JSON report both counts and the earliest usable PBO and SPA colum
     const out = [];
     run(['--dir', dir, '--runs', runs, '--json'], m => out.push(m));
     const result = JSON.parse(out.pop());
-    expect(result.trials).toMatchObject({n: 3, distinct_configurations: 3, new_trials: 5, duplicate_records: 2});
+    expect(result.trials).toMatchObject({n: 4, distinct_configurations: 4, new_trials: 5, duplicate_records: 1});
     const {dsr, pbo, spa} = result.families['zone-test'];
-    expect(dsr).toMatchObject({trials: 3, finished_trials: 4});
+    expect(dsr).toMatchObject({trials: 4, finished_trials: 3});
     // The later run of configuration a has a higher Sharpe ratio (its series is shifted up); the candidate must
     // still come from the earliest record of each configuration, as the PBO and SPA columns do
     const candidate = result.families['zone-test'].candidate;
@@ -121,7 +170,7 @@ test('text and JSON report both counts and the earliest usable PBO and SPA colum
     expect(spa).toMatchObject({models: 3, duplicate_records: 1, model_runs: ['run-2', 'run-4', 'run-5']});
     expect(spa.mean_differential[0]).toBeCloseTo(stats.weeklyMoments(weekly[0]).mean, 12);
     run(['--dir', dir, '--runs', runs], m => out.push(m));
-    expect(out[0]).toMatch(/N = 3 distinct configurations; 5 raw records, 2 duplicate records/);
+    expect(out[0]).toMatch(/N = 4 distinct configurations; 5 raw records, 1 duplicate records/);
     expect(out.filter(line => /1 duplicate candidate record/.test(line))).toHaveLength(2);
 });
 

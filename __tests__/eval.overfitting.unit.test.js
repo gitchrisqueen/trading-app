@@ -167,10 +167,10 @@ describe('deflated Sharpe ratio: mutation checks', () => {
         expect(below.z).toBeLessThan(0);
     });
 
-    test('N must count every trial: a count below the finished trials is refused', () => {
+    test('N must cover every configuration in the dispersion pool', () => {
         const weekly = noise(gauss(3), 100, 0.2);
         expect(() => S.deflatedSharpe({weekly, trials: 2, trialSharpes: [0.1, 0.2, 0.3]}))
-            .toThrow(/every trial run/);
+            .toThrow(expect.objectContaining({code: 'TRIALS_UNDERCOUNTED'}));
     });
 
     test('mixing an annualised variance with a weekly Sharpe ratio is visible: SR0 grows by sqrt(52)', () => {
@@ -688,11 +688,19 @@ describe('from the ledger table to the statistics', () => {
         expect(out.families.fam.dsr.finished_trials).toBe(2);
     });
 
+    test('a dispersion pool with more configurations than ledger N is rejected', () => {
+        const g = gauss(235);
+        const rows = [row('fam', noise(g, WEEKS)), row('fam', noise(g, WEEKS))];
+        const tally = counts(rows);
+        tally.overall.distinct_configurations = 1;
+        expect(() => S.ledgerStatistics(rows, tally)).toThrow(expect.objectContaining({code: 'TRIALS_UNDERCOUNTED'}));
+    });
+
     test('PBO takes one column per parameter set, its first finished trial', () => {
         const g = gauss(53);
         const rows = [];
         for (let k = 0; k < 4; k++) rows.push(row('fam', noise(g, WEEKS), {param_hash: `set${k}`}));
-        rows.push(row('fam', noise(g, WEEKS, 5), {param_hash: 'set0'}));     // a later trial of set0: not used
+        rows.push(row('fam', noise(g, WEEKS, 5), {param_hash: 'set0', repeat_of: rows[0].trial_id}));
         const out = S.ledgerStatistics(rows, counts(rows));
         expect(out.families.fam.pbo.parameter_sets).toBe(4);
         const direct = S.backtestOverfitting(rows.slice(0, 4).map(r => r.weekly_r.values));

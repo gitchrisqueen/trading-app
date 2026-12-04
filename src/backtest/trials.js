@@ -30,6 +30,7 @@ const crypto = require('crypto');
 const {execFileSync} = require('child_process');
 const {GENESIS_PREV} = require('./holdout');
 const {findLocalPaths, redactLocalPaths} = require('./localpaths');
+const {parsePurpose} = require('./walkforward-trials');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const TRIALS_REL = 'eval/trials';
@@ -605,28 +606,68 @@ function amendDuplicateKey(rec) {
 }
 
 const strategyOf = config => config && typeof config.strategy === 'string' ? config.strategy : 'zones';
-const configurationKey = (family, strategy, paramHash) => JSON.stringify([family, strategy, paramHash]);
+const EMPTY_R_SHA256 = sha256('[]');
+
+function sameResult(a, b) {
+    if (a.status !== 'finished' || b.status !== 'finished') return false;
+    const hasR = r => r.r_sha256 && r.r_sha256 !== EMPTY_R_SHA256;
+    if (hasR(a) && hasR(b)) return a.r_sha256 === b.r_sha256;
+    return Boolean(a.ledger_sha256 && a.ledger_sha256 === b.ledger_sha256);
+}
+
+/** Assign configurations in merged start order, before filtering for usable results. */
+function configurationKeys(rows) {
+    const first = new Map();
+    const windows = new Map();
+    const byId = new Map();
+    return rows.map((row, index) => {
+        if (row.amended) return null;
+        const walkForward = parsePurpose(row.purpose);
+        const window = walkForward ? null : [row.from, row.to];
+        const base = JSON.stringify([row.family, row.strategy ?? 'zones', row.param_hash, window]);
+        const revision = JSON.stringify([row.commit, row.dirty_sha256]);
+        const windowKey = JSON.stringify([base, revision]);
+        const earliest = first.get(base);
+        const repeat = byId.get(row.repeat_of);
+        let key = index;
+        // The ledger's same-code repeats match config, commit SHA, dirty diff and data manifest.
+        // A repeat marker can cross family or window boundaries, so also require the same base key.
+        if (repeat && repeat.base === base && repeat.revision === revision &&
+            (earliest.revision === revision || (repeat.key !== earliest.key && row.status === 'finished'))) {
+            key = repeat.key;
+        } else if (walkForward && windows.has(windowKey)) {
+            key = windows.get(windowKey);
+        } else if (earliest && sameResult(earliest.row, row)) {
+            key = earliest.key;
+        }
+        const entry = {row, key, base, revision};
+        if (!earliest) first.set(base, entry);
+        // A matching result proves equivalence for this window alone, not for a newer revision's other windows.
+        if (walkForward && (!earliest || earliest.revision === revision || key !== earliest.key)) {
+            windows.set(windowKey, key);
+        }
+        if (row.trial_id) byId.set(row.trial_id, entry);
+        return key;
+    });
+}
+
+function configurationRow(t) {
+    const s = t.started;
+    return {trial_id: t.trial_id, family: t.family, purpose: t.purpose, status: t.status, amended: t.amended,
+        strategy: strategyOf(s.config), param_hash: s.param_hash, from: s.from, to: s.to, commit: s.git?.commit,
+        dirty_sha256: s.git?.dirty_sha256, repeat_of: t.repeat_of, r_sha256: t.ended?.metrics?.r_sha256,
+        ledger_sha256: t.ended?.ledger_sha256};
+}
 
 function distinctConfigurations(trials) {
-    const strategiesBySet = new Map();
-    const knownAmends = new Set();
-    let unknownAmends = 0;
-    for (const {family, started, amended} of trials) {
-        const key = configurationKey(family, null, started.param_hash);
-        if (amended) {
-            if (started.param_hash === null) unknownAmends++;
-            else knownAmends.add(key);
-        } else {
-            if (!strategiesBySet.has(key)) strategiesBySet.set(key, new Set());
-            strategiesBySet.get(key).add(strategyOf(started.config));
-        }
-    }
-    let distinct = unknownAmends;
-    for (const strategies of strategiesBySet.values()) distinct += strategies.size;
-    for (const key of knownAmends) {
-        if (strategiesBySet.get(key)?.size !== 1) distinct++;
-    }
-    return distinct;
+    const recorded = trials.filter(t => !t.amended);
+    const hashes = new Set(recorded.map(t => JSON.stringify([t.family, t.started.config_hash])));
+    const runs = new Set(recorded.map(t => JSON.stringify([t.family, t.started.run_id])));
+    const configurations = new Set(configurationKeys(recorded.map(configurationRow)));
+    const unmatched = trials.filter(({family, started: s, amended}) => amended &&
+        !(s.config_hash && hashes.has(JSON.stringify([family, s.config_hash]))) &&
+        !(s.run_id && runs.has(JSON.stringify([family, s.run_id]))));
+    return configurations.size + unmatched.length;
 }
 
 function tally(trials) {
@@ -771,7 +812,8 @@ function summaryTable(trials) {
             amended: false, added_by: null, amend_source: null, amend_unknown: null, amend_duplicate_of: null,
             repeat_of: t.repeat_of, repeat_of_recorded: t.repeat_of_recorded, started_at: s.time,
             ended_at: e ? e.time : null, wall_seconds: e && e.stage === 'finished' ? e.wall_seconds : null,
-            commit: s.git.commit, dirty: s.git.dirty, allow_dirty: s.git.allow_dirty, config_hash: s.config_hash,
+            commit: s.git.commit, dirty: s.git.dirty, dirty_sha256: s.git.dirty_sha256,
+            allow_dirty: s.git.allow_dirty, config_hash: s.config_hash,
             param_hash: s.param_hash, instrument: s.instrument, timeframe_preset: s.timeframe_preset, from: s.from,
             to: s.to, run_id: s.run_id, ledger_sha256: e && e.stage === 'finished' ? e.ledger_sha256 : null,
             n_trades: pick('n_trades'), mean_r: pick('mean_r'), sd_r: pick('sd_r'), skew: pick('skew'),
@@ -1119,7 +1161,7 @@ module.exports = {
     // Primitives for the amend command (scripts/eval/amend.js), which writes the records
     internals: {withLock, resolveWriter, toIso, isObject, isText, sha256, validateAmend, amendIdFor,
         AMEND_UNKNOWABLE, AMEND_INPUT_KEYS, MAX_UNKNOWN_WHY},
-    loadLedgers, checkChainText, checkAgainst, buildTrials, countTrials, configurationKey, parameterSets,
+    loadLedgers, checkChainText, checkAgainst, buildTrials, countTrials, configurationKeys, parameterSets,
     summaryTable, tableToCsv,
     summariseReturns, summariseEquityReturns, weekGrid, auditRuns, readGitState, readRefFiles, branchWriter, trialIdFor,
     DEFAULT_TRIALS_DIR, TRIALS_REL, FILE_EXT, TABLE_COLUMNS, STAGES, FAMILY_RE, WRITER_RE,

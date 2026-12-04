@@ -85,10 +85,10 @@ describe('every trial is counted', () => {
     test('totals, families, failed and walk-forward trials all appear; nothing is scored without a card', () => {
         const f = fresh();
         const b = board(f);
-        expect(b.trials).toMatchObject({n: 4, distinct_configurations: 4, new_trials: 8, duplicate_records: 4,
+        expect(b.trials).toMatchObject({n: 5, distinct_configurations: 5, new_trials: 8, duplicate_records: 3,
             started: 8, finished: 7, failed: 1, abandoned: 0, amended: 0, repeats: 0, walk_forwards: 1});
-        expect(lb.renderMarkdown(b)).toContain('8 raw records, 4 duplicate records');
-        expect(b.families.find(x => x.family === 'zone-test').statistics.pbo.duplicate_records).toBe(1);
+        expect(lb.renderMarkdown(b)).toContain('8 raw records, 3 duplicate records');
+        expect(b.families.find(x => x.family === 'zone-test').statistics.pbo.duplicate_records).toBe(0);
         expect(b.families.map(x => x.family)).toEqual(['wf-test', 'zone-test']);
         expect(b.families.find(x => x.family === 'zone-test').counts).toMatchObject({started: 4, failed: 1});
         // run-a, run-a2, run-c (no R trades) are single-run entries; the walk-forward is one entry
@@ -122,7 +122,7 @@ describe('every trial is counted', () => {
         amendCli.run(['--file', entries, '--writer', 'amend-x', '--dir', f.trialsDir], () => {});
         const b = board(f);
         expect(b.trials.amended).toBe(1);
-        expect(b.trials.n).toBe(5);
+        expect(b.trials.n).toBe(6);
         const fam = b.families.find(x => x.family === 'zone-test');
         expect(fam.amended).toEqual([expect.objectContaining({reason: 'run | outside <b>the</b> ledger'})]);
         const md = lb.renderMarkdown(b);
@@ -730,7 +730,7 @@ describe('the check: regenerated files must equal the committed ones', () => {
         expect(cli.check(dirs).stale).toEqual([cli.JSON_FILE, cli.MD_FILE]);
         const lines = [];
         expect(cli.run([], (l) => lines.push(l), dirs)).toBe(0);
-        expect(lines[0]).toMatch(/Wrote .* 5 entries, 1 scored, 0 promoted; N = 5 distinct configurations/);
+        expect(lines[0]).toMatch(/Wrote .* 5 entries, 1 scored, 0 promoted; N = 6 distinct configurations/);
         expect(cli.check(dirs).ok).toBe(true);
         sc.writeCard(dirs.cardsDir, wfCard(f));
         expect(cli.check(dirs).ok).toBe(false);

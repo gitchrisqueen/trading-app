@@ -166,9 +166,10 @@ function render(result, out) {
         `amended ${t.amended}, repeats ${t.repeats}); finished with a weekly Sharpe ratio ` +
         `${t.with_sharpe}; walk-forwards ${t.walk_forwards}`);
     const v = result.dispersion;
-    const pool = (label, d) => out(`${label}: ${d.used === 'one_per_set' ? 'one trial per parameter set' :
-        'every window'} (the larger): every window ${fix(d.all_windows.variance, 6)} over ${d.all_windows.trials}, ` +
-        `one per parameter set ${fix(d.one_per_set.variance, 6)} over ${d.one_per_set.trials}`);
+    const pool = (label, d) => out(`${label}: ${d.used === 'one_per_set' ? 'plain runs and training windows' :
+        'all windows eligible'} (larger variance, one observation per configuration): ` +
+        `all windows ${fix(d.all_windows.variance, 6)} over ${d.all_windows.trials}, ` +
+        `training windows ${fix(d.one_per_set.variance, 6)} over ${d.one_per_set.trials}`);
     pool('dispersion V', v);
     pool('dispersion V for strategies without R (weekly return on equity in BTC)', result.dispersion_weekly_return);
     const e = result.effective_trials;
