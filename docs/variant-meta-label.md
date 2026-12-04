@@ -14,10 +14,30 @@ no search for a good model is made. Every setting below was fixed before any run
 
 Split under the four-hour PR rule:
 
-- **V07a (this part):** the model as pure functions in `src/engine/metalabel.js`, its tests, and this
-  pre-registration. Nothing calls it: no engine, run command or config changes.
-- **V07b (next):** the wiring as an optional entry filter beside V02, V04 and V13, off by default, its run-config key
-  and walk-forward classification, and one smoke-test pair (below).
+- **V07a (PR #261):** the model as pure functions in `src/engine/metalabel.js`, its tests, and this
+  pre-registration.
+- **V07b:** the wiring as an optional entry filter beside V02, V04 and V13, off by default, its run-config key and
+  walk-forward classification, and one smoke-test pair (below).
+
+## The wiring (V07b)
+
+- **Setting.** Run config `"metaLabel": "on"` (engine parameter `metaLabel: 'on'`); absent or `"off"` is off and is
+  not written to the normalised config, the engine parameters or their hashes, so such a config hashes as before.
+  Refused with `zoneTradeMode: "break_retest"` (it filters the reversal trades only) and with the benchmarks.
+- **Where it acts.** `TradingLogic.entryFilter`, after the other entry filters, on a bracket that passed every rule:
+  it can only keep the bracket out of the queue. A blocked bracket is reported once to the decision record
+  (`uid: null`, `blockedUid`, `blocked`, `metaLabel`); a kept one carries `metaLabel` and `blocked: null`.
+- **What it reads.** The zone features of the bracket's entry zone (the decision's `zoneFeatures`) and the run's own
+  zone trades so far, which `runBacktest` builds with the trade log's definitions from the broker's ledger, the order
+  requests and the decision records as they stand at the call (`closedTradesSource` in `src/backtest/runner.js`).
+  The ledger holds only what has happened, and the model keeps only trades that closed strictly before the decision.
+  A test replays a synthetic market with the filter on and checks, for every decision, that the model's count of
+  training trades and wins equals the trades of the final trade log that closed before it.
+- **Backtest only.** The engine refuses to start with the filter on unless it is a backtest with a trade source and
+  a decision callback, so the live engine cannot run it. `StrategyEngine` refuses it: it has neither the zone features
+  nor closed trades.
+- **Walk-forward.** `metaLabel` is a tunable candidate key, like the other entry filters. It learns only from its own
+  run, so in a fold's test window it starts with no trades and takes every trade until 70 wins and 70 losses close.
 
 ## The model (fixed)
 
