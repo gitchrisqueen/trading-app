@@ -1944,7 +1944,7 @@ class TradingLogic {
                         zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
                         curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal,
                         entryMode: decision.entryMode,
-                        zoneFeatures: entryZones[i].zone.features || null};
+                        zoneFeatures: this.zoneFeaturesFor(entryZones[i].zone, entryZones[i].timeframe)};
                     // Entry filters (variants, off by default) see only a bracket that passed every rule. A blocked
                     // bracket is not queued, so it replaces no queued bracket of its zone pair either
                     let filter = this.entryFilter(bracketOrder);
@@ -2013,6 +2013,21 @@ class TradingLogic {
                 this.getTickSize(), this.params));
         }
         return StrategyEngine.combineFilters(results);
+    }
+
+    /**
+     * The zone features (V10) of a zone for the decision record: those stored when it was detected, plus its nesting
+     * in the zones the higher timeframes hold now. Null when the zone has none, and without a decision callback.
+     * @returns {Object|null}
+     */
+    zoneFeaturesFor(zone, timeframe) {
+        if (!this.onDecision || !zone.features) {
+            return null;
+        }
+        let minutes = tlUtils.getTimeFrameInMinutes(timeframe);
+        let higher = [this.HTF, this.ITF, this.LTF].filter((tf) => tlUtils.getTimeFrameInMinutes(tf) > minutes);
+        return Object.assign({}, zone.features, {nested: zoneFeatures.isNested(zone,
+            higher.length === 0 ? null : [].concat(...higher.map((tf) => this.getBasesTimeFrame(tf))))});
     }
 
     /**
