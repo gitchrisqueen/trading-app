@@ -297,6 +297,7 @@ describe('candidates', () => {
         ['timeStopBars', 10],
         ['slowTrendGate', 'on'],
         ['fundingFilter', 'on'],
+        ['minRiskCostMultiple', 3],
         ['zoneTradeMode', 'break_retest'],
         ['timeframes', 'daily'],
     ])('allows %s in an explicit candidate and in a grid', (key, value) => {
