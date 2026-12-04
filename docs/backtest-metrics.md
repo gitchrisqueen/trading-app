@@ -75,6 +75,9 @@ entry is cancelled and the same zone is queued again); each fill is matched to t
   the exit fills and the exit time is the last one.
 - A fill that flips the position closes one trade and opens the next. The fee is split by the share of the fill that
   closes. The closed trade's exit reason is `other` and the flip is listed as an anomaly.
+- An entry fill that only reduces the open position (a `<uid>|entry` fill against it, no flip) is an exit of that trade,
+  but it still counts as the fill of its own entry request: that entry is not listed as never filled and is not an
+  `entry_open_at_end` anomaly (issue #300). Which trade it belongs to, and every trade figure, is unchanged.
 - Funding rows booked while a trade is open belong to it.
 - A trade still open when the replay ends is kept, marked at the last replayed close with a pretend taker exit fee,
   with exit reason `end_of_run`. It is counted in `exclusions.open_at_end_of_run` and in a warning. Without the bars

@@ -336,6 +336,14 @@ function buildTradeLog({ledger, requests, decisions = [], spec, bars = null, mar
                 matched.add(r);
             }
         }
+        for (const exit of trip.exits) {                      // an entry fill that only reduced the position (#300)
+            if (splitLabel(exit.fill.label).role === 'entry') {
+                const r = matchRequest(read, exit.fill.label, exit.fill.time);
+                if (r) {
+                    matched.add(r);
+                }
+            }
+        }
         const uid = request ? request.uid : null;
         const planned = parseUid(uid);
         const decision = uid === null ? null : decisions.filter(d => d.uid === uid && d.time <= request.time).pop();
