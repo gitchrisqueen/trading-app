@@ -40,7 +40,8 @@ reward-to-risk minimum and the odds-enhancer minimum), just before it would be a
    nothing: a bracket of the same zone pair that the filter let through when it was queued stays in the queue, as it
    would have stayed had no newer bracket been found.
    The filter applies to the reversal entries of the strategy (`determineTrades`). Variant V03's
-   `zoneTradeMode: "break_retest"` takes no such entry, so the backtest command refuses the two together.
+   `zoneTradeMode: "break_retest"` takes no such entry, so the backtest command and the engine itself
+   (`StrategyEngine` and `TradingLogic`, through `assertMode`) refuse the two together (issue #234).
 7. **Record.** In a backtest, a blocked bracket gets one record in `decisions.json` the first time it is blocked:
    `uid: null` (so the trade log never joins it to an order), `blockedUid` (the bracket's uid), `blocked: "Funding in
    its top decile"`, the usual facts (zone, timeframe, curve, trend, reward-to-risk, odds enhancers) and
@@ -60,7 +61,8 @@ funding) and the record carries both filters' facts (`__tests__/engine.entryfilt
 (`from` minus 365 days and 8 hours) to `to`, and hands them to the engine through `runBacktest({fundingRows})` and
 the `TradingLogic` option `fundingRows`. The parameters stay plain values, so the trial ledger records them as before.
 **Live there is no funding source:** with `fundingFilter: "on"` and no `fundingRows`, the `TradingLogic` constructor,
-`init` and `StrategyEngine.evaluate` refuse to start, rather than let every trade pass.
+`init` and `StrategyEngine.evaluate` refuse to start, rather than let every trade pass. An empty `fundingRows` array is
+refused the same way (issue #234): with no rows the filter has no measure and blocks nothing.
 
 ## Parameters
 

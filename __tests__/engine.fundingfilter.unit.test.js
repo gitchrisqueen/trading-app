@@ -53,7 +53,8 @@ describe('constants and parameters', () => {
         expect(() => ff.assertFundingFilter({fundingFilter: 'on'}, undefined))
             .toThrow("fundingFilter 'on' needs funding history");
         expect(() => ff.assertFundingFilter({fundingFilter: 'on'}, null)).toThrow('refuses to start');
-        expect(() => ff.assertFundingFilter({fundingFilter: 'on'}, [])).not.toThrow();
+        // Issue #234: an empty array is a funding source with nothing in it, so it is refused as well
+        expect(() => ff.assertFundingFilter({fundingFilter: 'on'}, [])).toThrow('needs at least one funding row');
         expect(() => ff.assertFundingFilter({fundingFilter: 'off'}, undefined)).not.toThrow();
         expect(() => ff.assertFundingFilter({}, undefined)).not.toThrow();
         expect(() => ff.assertFundingFilter({fundingFilter: 'x'}, [])).toThrow('must be one of');
