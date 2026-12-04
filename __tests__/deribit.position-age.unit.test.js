@@ -264,6 +264,21 @@ describe('the position handler is registered once per channel (issue #289)', () 
         await api.deliver({positions: [{size: 0, floating_profit_loss: 0}]});
         expect(dbit.getPosition().size).toBe(0);
     });
+
+    test('the handler keeps its behaviour: leverage is applied, and an empty positions list reads the position',
+        async () => {
+            const api = emitterApi({size: 20});
+            const dbit = new Deribit(api, false);
+            await dbit.subscribePositionChanges(INSTRUMENT);
+
+            await api.deliver({positions: [{leverage: 5}]});
+            expect(dbit.getPosition().leverage).toBe(5);
+            expect(api.getPosition).not.toHaveBeenCalled();
+
+            await api.deliver({positions: []});
+            expect(api.getPosition).toHaveBeenCalledWith(INSTRUMENT);
+            expect(dbit.getPosition().size).toBe(20);
+        });
 });
 
 describe('Deribit.refreshPositionIfOlderThan', () => {
