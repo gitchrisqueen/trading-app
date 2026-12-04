@@ -406,6 +406,10 @@ function buildTradeLog({ledger, requests, decisions = [], spec, bars = null, mar
             zf_fvg_present: zf ? zf.fvgPresent : null,
             zf_fvg_size_ratio: zf ? zf.fvgSizeRatio : null,
             zf_order_block: zf ? zf.orderBlock : null,
+            zf_sweep: zf ? zf.sweep : null,
+            zf_legout_volume_ratio: zf ? zf.legOutVolumeRatio : null,
+            zf_base_volume_ratio: zf ? zf.baseVolumeRatio : null,
+            zf_nested: zf ? zf.nested : null,
         });
     }
 
@@ -436,7 +440,8 @@ const CSV_COLUMNS = Object.freeze([
     'entry_time', 'entry_price', 'entry_amount', 'exit_time', 'exit_price', 'exit_reason', 'open_at_end',
     'fees_ccy', 'funding_ccy', 'gross_pnl_ccy', 'net_pnl_ccy', 'net_pnl_usd', 'r_multiple', 'r_null_reason',
     'fees_r', 'funding_r', 'holding_minutes', 'bars_in_position', 'mae_r', 'mfe_r', 'excursion_reason',
-    'zf_fvg_present', 'zf_fvg_size_ratio', 'zf_order_block',
+    'zf_fvg_present', 'zf_fvg_size_ratio', 'zf_order_block', 'zf_sweep', 'zf_legout_volume_ratio',
+    'zf_base_volume_ratio', 'zf_nested',
 ]);
 
 function csvCell(value) {

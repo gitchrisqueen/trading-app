@@ -319,6 +319,14 @@ construction and in `init`, and `getBracketTradeSize` returns no size if the mod
 hashes made before T18 will not match new ones, because the normalised run config gained a `sizingMode` key. To
 undo T18, `git revert` its squash commit on `master`; nothing is deployed, so a revert needs no migration.
 
+### Risk sizing (V09, issue #104)
+
+An optional engine parameter, `riskSizing`, replaces the fixed `riskPct` with a risk share from a volatility target
+(closed HTF bars only) and a capped fractional Kelly estimate (closed trades only), never above the 2% hard cap. It is
+not in `DEFAULT_PARAMS`, so a run without it is unchanged, and the engine refuses it outside a backtest and with
+`sizingMode: 'legacy'`. The TradeManager hands each closed trade's equity change and recorded risk share to
+`TradingLogic.recordSizingTrade`. Rules, defaults and pre-registered runs: [sizing.md](sizing.md).
+
 ### Context rules (T22)
 
 These are new in T22. `contextRules` changes when the live engine decides to buy, sell or wait. Every value that no

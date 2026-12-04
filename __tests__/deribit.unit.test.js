@@ -386,3 +386,32 @@ describe('instrument specs for sizing (T18)', () => {
         expect(d.getInstrumentSpec('BAD')).toBeUndefined();
     });
 });
+
+describe('editStopOrder reports whether the exchange took the edit (issue #151)', () => {
+    let api, d, logSpy;
+
+    beforeEach(() => {
+        api = new Connection();
+        d = new Deribit(api, false);
+        logSpy = jest.spyOn(d, 'log');
+    });
+
+    test('a rejected request resolves false and the log names the stop edit', async () => {
+        api.editOrder = jest.fn(() => Promise.reject(new Error('connection lost')));
+        await expect(d.editStopOrder('ord-1', 30, 10000)).resolves.toBe(false);
+        expect(api.editOrder).toHaveBeenCalledWith('ord-1', 30, false, 10000);
+        expect(logSpy.mock.calls[0][0]).toMatch(/Could Not Edit Stop Order: ord-1/);
+    });
+
+    test('an error response that the client resolves counts as a failure', async () => {
+        api.editOrder = jest.fn(() => Promise.resolve({error: {code: 10010, message: 'already_closed'}}));
+        await expect(d.editStopOrder('ord-1', 30, 10000)).resolves.toBe(false);
+        expect(logSpy.mock.calls[0][0]).toMatch(/Could Not Edit Stop Order: ord-1/);
+    });
+
+    test('an accepted edit resolves true', async () => {
+        api.editOrder = jest.fn(() => Promise.resolve({result: {order: {order_id: 'ord-1'}}}));
+        await expect(d.editStopOrder('ord-1', 30, 10000)).resolves.toBe(true);
+        expect(logSpy).not.toHaveBeenCalled();
+    });
+});

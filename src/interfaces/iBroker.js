@@ -109,11 +109,11 @@ class iBroker {
     }
 
     /**
-     * Change size and stop price of an existing stop order.
+     * Change size and stop price of an existing stop order; resolves false when the edit failed.
      * @param {string} orderId
      * @param {number} orderSizeUSD
      * @param {number} stopPrice
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>}
      */
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
         throw notImplemented(this, 'editStopOrder');

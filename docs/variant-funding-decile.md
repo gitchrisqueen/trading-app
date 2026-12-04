@@ -244,6 +244,118 @@ an order: the order requests and the ledger are identical. The run manifests say
 run appends to the tracked ledger file before it writes the manifest. The trial records leave `eval/trials/` out of
 that check and say `dirty: false`.
 
+## Full research range (V04b, issue #189)
+
+Fixed on 2026-12-04, before the filter-on run started. No code and no parameter changes: the two configurations of
+"Real-data runs" above, with only the range changed back to the first registration's, 2019-05-01 to 2025-12-01,
+ending at the holdout boundary. `purpose` names the range; it is not in the config hash.
+
+- **Filter on**, family `v04-funding-decile`, run id `v04b-on`: one new run on this branch.
+- **Filter off is not run again.** Its full-range config has the same config hash (`9077656d…`) and parameter hash
+  (`383fcc92…`) as the reversal run of issue #187, computed with master's code at 06b2f61. That trial is cited
+  instead of a repeat: `tr_a19c7420c61d42a2` (issue #187), on master 6da8ac0 plus a documentation commit. The code
+  between 6da8ac0 and 06b2f61 adds V02 and this variant (both off by default, their hashes and replays pinned by
+  tests), issue #168's clock-jump check (fed the simulated clock in a backtest) and evaluation code outside the
+  replay. The two commits differ, so the pairing rests on that reading of the diff, and the results say so.
+- **When the filter can act.** It blocks nothing until it has 7,884 hourly measures (90% of a year, `MIN_MEASURES`),
+  and the funding history starts on 2019-04-30, so its first possible veto is at the decision hour 2020-03-24 05:00
+  UTC (issue #189). A run halted by the risk
+  limits before then gives the filter no chance to act; that is reported as it is.
+- **Engine.** Both sides run with PRs #177, #184 and #207. The one-year results above were made before #184 and
+  #207, so the two ranges differ in engine too and are not one table.
+- **Reported:** the list in "Real-data runs" above, plus each run's halt (limit, date, equity) and pauses.
+
+**How the run was made.** The filter-on config, `$CFG/v04b-on.json`, exactly as run:
+
+```json
+{
+  "family": "v04-funding-decile",
+  "purpose": "V04b pair, filter on: every rule switch at its spec value plus the funding-decile filter, BTC-PERPETUAL, daily preset, default costs; full research range 2019-05-01 to 2025-12-01 (issue #189)",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1,
+  "fundingFilter": "on"
+}
+```
+
+Its config hash is `813802318ff82267609ef9d159a50469c25cde80200619e0f87e9a2a440c1d75` (`family` and `purpose` are
+not in it); a rerun writes it as `config_hash` in the trial's `started` record. The filter-off side is the reversal
+config of [variant-zone-break.md](variant-zone-break.md), "Full research range (V03b, issue #187)", config hash
+`9077656dde795d43cf890c12c403986145402a154349aa107597cdad82d12856`; its trial `tr_a19c7420c61d42a2` ran on commit
+45d7464 (master 6da8ac0 plus that page's documentation commit), and that page gives its command.
+
+`$CFG` is any folder outside the repo (`export CFG=<folder>`); the config file and the log live there, because the
+run command refuses a working tree with changes or untracked files that are not git-ignored (the trial ledger aside)
+unless `--allow-dirty` is given, which this run did not use. From the repo root, with the data fetched under `data/`
+([benchmark-tsmom.md](benchmark-tsmom.md), "Running it"):
+
+```bash
+node --max-old-space-size=12000 scripts/backtest/run.js --config "$CFG/v04b-on.json" --run-id v04b-on \
+  > "$CFG/v04b-on.log" 2>&1
+node scripts/backtest/report.js runs/v04b-on --seed 1 --reps 10000
+```
+
+The halt is the log's `RISK LIMIT` lines (the log is not committed); vetoes are the records in `decisions.json`
+with a `blockedUid` (reason `Funding in its top decile`). The run had a watchdog that sends `SIGTERM` after 6
+hours; it took 208 s.
+
+The veto counts come from this script, saved as `$CFG/vetoes.js` and run with the run folder and the halt time
+(`node "$CFG/vetoes.js" runs/v04b-on 2019-07-22T17:04:00Z`):
+
+```js
+const fs = require('fs');
+const [dir, halt] = [process.argv[2], Date.parse(process.argv[3])];
+const dec = JSON.parse(fs.readFileSync(`${dir}/decisions.json`, 'utf8'));
+const vetoes = dec.filter(d => d.blockedUid);
+const before = dec.filter(d => d.time <= halt);
+const reasons = {};
+before.forEach((d) => {
+    const r = (d.fundingFilter || {}).reason;
+    reasons[r] = (reasons[r] || 0) + 1;
+});
+console.log('vetoes', vetoes.length, 'before halt', vetoes.filter(d => d.time <= halt).length,
+    'first veto', vetoes.length ? new Date(Math.min(...vetoes.map(d => d.time))).toISOString() : 'none');
+console.log('decisions before halt', before.length, 'by filter reason', JSON.stringify(reasons));
+```
+
+Its output:
+
+```text
+vetoes 1530 before halt 0 first veto 2020-06-02T01:00:00.000Z
+decisions before halt 543 by filter reason {"too little funding history":543}
+```
+
+### Results, full range
+
+Filter on: trial `tr_7318a8664b9eee24` (`eval/trials/v04b-funding-decile-full-range.jsonl`), finished with a clean
+tree at commit 930a53a (master 06b2f61 plus the documentation commit above), all 3,464,640 bars replayed. Filter
+off: trial `tr_a19c7420c61d42a2` (issue #187), not run again (above). Measured on one machine, not reproduced by CI.
+
+**The two runs are the same run.** The filter-on broker ledger is byte-identical to the filter-off one (sha256
+`8919bd1c…` in both trial records), so every figure is the same: 23 trades, 3 wins, -0.593 R net per trade (95%
+weekly block bootstrap -0.954 to -0.039, 7 weekly blocks, too few to rely on), -0.49 R before fees and funding, 0
+of 23 entries filled as taker, smallest detectable edge 0.849 R. Both were **halted by the drawdown limit**: the log
+line is `RISK LIMIT | drawdown | measured: 15.23% | threshold: 15.00%`, equity 0.8716 BTC against a high-water mark
+of 1.0281, with the last trade's exit on **2019-07-22 17:04 UTC**, after 1 daily-loss pause and 2 loss-streak
+pauses. No trade happened after that. Under [go-no-go/preregistration.md](go-no-go/preregistration.md) (section 1,
+"Risk limits in force during every backtest", item 2) a halt in a test window fails a candidate.
+
+**The filter never acted while the run could trade.** Every decision before the halt (543) carries the record
+reason `too little funding history` (fewer than 7,884 measures). The first veto is at 2020-06-02 01:00 UTC, ten
+months after the halt; the run vetoed 1,530 brackets in all (the engine keeps queuing after a halt), none of them
+before the halt.
+So the filter removed no trade, there are no removed or kept baseline trades to compare, and no trade appears only
+in the filter-on run.
+
+**What this shows.** Nothing about the hypothesis. As in the one-year run (where the 14 vetoes before the halt fell in
+a loss-streak pause), the risk limits ended trading before the filter could change a trade. A test of the filter
+needs a run that trades in the years it can act, which the config cannot ask for. The identical ledgers also show
+that, for this config, master at 06b2f61 replays exactly as 6da8ac0 did.
+
 ## Rolling back
 
 `git revert` the pull request: it adds the module, the switch and tests; with the switch absent the engine and every
