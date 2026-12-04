@@ -62,10 +62,11 @@ A grid takes the Cartesian product of its values, with keys sorted and values ta
 candidate lists and grids accept only these overrides:
 
 - Zones rules and filters: `contextRules`, `zoneDetection`, `freshnessRules`, `scoringRules`, `scoreMode`,
-  `slowTrendGate`, `fundingFilter`, `minRiskCostMultiple`, `zoneTradeMode`, `timeframes`. The three entry filters only keep
-  brackets out of the queue. `fundingFilter` reads the funding series that `base` sets, and `minRiskCostMultiple` reads
-  the fees and slippage that `base` sets (the run command passes the same resolved costs the simulated broker uses); neither
-  can change them.
+  `slowTrendGate`, `fundingFilter`, `minRiskCostMultiple`, `metaLabel`, `zoneTradeMode`, `timeframes`. The four entry
+  filters only keep brackets out of the queue. `fundingFilter` reads the funding series that `base` sets, and
+  `minRiskCostMultiple` reads the fees and slippage that `base` sets (the run command passes the same resolved costs the
+  simulated broker uses); neither can change them. `metaLabel` learns only from the zone trades of its own run, so in a
+  fold's test window it starts with none and takes every trade until 70 wins and 70 losses have closed.
 - Entry and exit parameters: `entryMode`, `exitRules`, `exitPlan`, `trailMode`, `stopBufferTicks`, `stopBufferAtr`,
   `timeStopBars`, `partialTarget`.
 

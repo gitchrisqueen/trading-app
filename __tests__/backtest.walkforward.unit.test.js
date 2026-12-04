@@ -300,6 +300,7 @@ describe('candidates', () => {
         ['slowTrendGate', 'on'],
         ['fundingFilter', 'on'],
         ['minRiskCostMultiple', 3],
+        ['metaLabel', 'on'],
         ['zoneTradeMode', 'break_retest'],
         ['timeframes', 'daily'],
     ])('allows %s in an explicit candidate and in a grid', (key, value) => {

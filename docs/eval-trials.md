@@ -119,7 +119,7 @@ Since issue #163, a `finished` record holds `metrics.weekly_return`: the run's w
 - **No bars.** If the report cannot read the 1-minute bars again, there are no daily equity points: `weekly_return` is `null` and `weekly_return_error` says why.
 - **Record version.** `weekly_return` is an optional field inside `metrics`, so the record stays version 1: older code reads it and ignores it, and nothing else in the record changes (an amend record has version 2 because it is a new kind of record). Verification refuses a malformed series (`metrics.weekly_return is malformed`).
 - **Older records.** A `finished` record written before issue #163 has no `weekly_return`. It still verifies, is never rewritten, and counts in N; it is left out of the dispersion of weekly return Sharpe ratios, as a failed trial is. To score such a run on this basis, run the trial again.
-- **In the table.** The JSON rows of `npm run eval:trials -- --table json` carry `weekly_return` (null when absent) and `strategy` (the config's `strategy`, `zones` when it has none). Neither is a CSV column.
+- **In the table.** The JSON rows of `npm run eval:trials -- --table json` carry `weekly_return` (null when absent), `strategy` (the config's `strategy`, `zones` when it has none) and `fills` (the fill count of the run's `summary`, null when none is recorded; the configuration count uses it). None of the three is a CSV column.
 
 The run's own `manifest.json` and `error.json` carry `trial` (`trial_id`, `writer`, `family`), so a result can be matched to its record.
 
@@ -187,8 +187,11 @@ Keep the entries file (in `eval/amendments/`, outside the ledger folder) in the 
 **What it counts as.** Every amend enters `started`, `amended` and the historical raw tally `new_trials`.
 Amends lack metrics and supply no observation to Sharpe dispersion or column to PBO or SPA.
 
-An amend adds zero configurations when its known `config_hash` or `run_id` matches a recorded
-trial in its family. Each other amend adds one, including a match on `param_hash` alone.
+An amend adds zero configurations when its known `run_id` matches a recorded trial in its family (any commit),
+or when its known `config_hash` and `commit` both match a recorded trial in its family (the same code commit). A
+`config_hash` match on another commit, or with an unknown commit, adds one: it is a run of the configuration on
+other code, and a later-commit run counts separately unless its results are identical (issue #272). Each other
+amend adds one, including a match on `param_hash` alone.
 Ledger validation separately rejects an amend that names a recorded run ID.
 
 **Repeats.** An amended run never has `repeat_of` and never serves as the earlier run for a repeat.
@@ -275,17 +278,23 @@ The statistics task (deflated Sharpe ratio and probability of backtest overfitti
 - **Per trade and per week.** `sharpe_per_trade`, `skew` and `kurtosis` are per trade, so trials with different trade frequencies are not comparable on them. `weekly_r` is the series to compute a weekly Sharpe ratio, skew and kurtosis from, when the statistics need a common time basis.
 - **Number of trials.** B1 uses `distinct_configurations` across all families, with a floor at the
   candidate's parameter-set count (C for a walk-forward).
-  The base key uses family, strategy (default `zones`), and `param_hash`. It includes the started record's
-  `from` and `to` for plain runs. Walk-forward train and test windows share a key
-  for the same parameter set and code revision (commit and dirty diff).
+  The base key uses family, strategy (default `zones`), and `param_hash`. A plain run adds the started
+  record's `from` and `to`. A walk-forward window adds its fold layout instead: the config hash and fold
+  count its purpose carries. The config hash covers train and test months, mode, range, candidates and
+  selection, so a change to any of them is another layout. Two layouts of one parameter set and revision
+  count twice. The train and test windows of one layout share a key for the same code revision (commit
+  and dirty diff).
 
-  For plain runs with the same key, a ledger repeat can retain its configuration when its config,
+  For plain runs with the same key, a finished ledger repeat can retain its configuration when its config,
   commit, dirty diff and data manifest match. Other later runs collapse only on proof of equivalence
   to the earliest record in merged start order. Both records must have finished and have matching
-  result hashes. Use `r_sha256` when both have nonempty trade R, otherwise use `ledger_sha256`.
+  result hashes. Use `r_sha256` when both have nonempty trade R. Otherwise (a strategy without R) use
+  `ledger_sha256`, and only when both runs recorded fills (`summary.fills` above zero): the hash of an
+  empty ledger is the same on every commit, so two zero-trade runs on different commits count twice.
   Walk-forward windows on a new revision also need matching results to collapse across revisions.
-  Separate failed and abandoned runs count, including those on later commits. Diagnostic runs count
-  under the same rules.
+  A failed or abandoned run counts as its own configuration, whether it repeats a finished run's config
+  and code, runs on a later commit or is a walk-forward window: it has no result to match. Diagnostic
+  runs count under the same rules.
   Stats and leaderboard also show `new_trials` and `duplicate_records` (raw minus distinct).
   A ledger repeat can cross family or window boundaries, so the raw tally can be below the distinct count.
 - **Variance of the Sharpe ratios.** Each V pool takes one weekly Sharpe ratio per configuration from its earliest

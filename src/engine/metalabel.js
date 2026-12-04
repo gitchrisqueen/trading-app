@@ -2,12 +2,40 @@
  * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
  */
 
-// Meta-label model on zone features (variant V07, issue #102, docs/variant-meta-label.md). Pure functions only: this
-// module is not wired into the engine yet. Every setting below is fixed in advance and is not a parameter.
+// Meta-label model on zone features (variant V07, issue #102, docs/variant-meta-label.md). Every setting below is
+// fixed in advance and is not a parameter. The engine applies it as an entry filter when `metaLabel: 'on'` (V07b), in
+// a backtest only: it needs the zone features and the closed trades a backtest supplies.
 //
 // For a candidate zone trade, the model estimates the chance that the trade ends with a net R above 0, from the
 // zone features logged at its decision (V10, docs/zone-features.md). It learns from earlier zone trades only: those
 // that closed strictly before the decision time. Below the minimum training size every trade is taken.
+
+/** The values of `metaLabel`; absent is off. */
+const MODES = Object.freeze(['off', 'on']);
+
+/** True when the filter is on (`metaLabel: 'on'`). */
+function isOn(p) {
+    return p.metaLabel === 'on';
+}
+
+/**
+ * Throws unless the setting may run: absent or 'off', or 'on' in a backtest with a source of closed trades (a
+ * function) and a decision callback, which is what computes the zone features. Only the backtest runner supplies
+ * them, so a live engine with the filter on refuses to start.
+ * @param {Object} p - engine parameters
+ * @param {Function} [tradesSource] - returns the run's zone trades `{exitTime, r, features}` so far
+ * @param {Function} [onDecision] - the decision callback
+ * @param {boolean} [isBacktest]
+ */
+function assertMetaLabel(p, tradesSource, onDecision, isBacktest) {
+    if (p.metaLabel !== undefined && !MODES.includes(p.metaLabel)) {
+        throw new Error(`metaLabel must be one of ${MODES.join(', ')}`);
+    }
+    if (isOn(p) && (typeof tradesSource !== 'function' || typeof onDecision !== 'function' || isBacktest !== true)) {
+        throw new Error("metaLabel 'on' needs the closed trades and zone features of a backtest (the engine options " +
+            'metaLabelTrades and onDecision); the live engine has neither: refused to start');
+    }
+}
 
 /** The features, in a fixed order, and how each is turned into a number (null when it is missing). */
 const FEATURES = Object.freeze([
@@ -204,4 +232,5 @@ function decide(zoneFeatures, trades, now) {
     return {blocked: blocked, metaLabel: facts};
 }
 
-module.exports = {FEATURES, SETTINGS, MIN_CLASS, encode, trainingSet, fit, predict, breakEven, decide, solve};
+module.exports = {MODES, FEATURES, SETTINGS, MIN_CLASS, isOn, assertMetaLabel, encode, trainingSet, fit, predict,
+    breakEven, decide, solve};

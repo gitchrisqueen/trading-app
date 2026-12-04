@@ -608,11 +608,17 @@ function amendDuplicateKey(rec) {
 const strategyOf = config => config && typeof config.strategy === 'string' ? config.strategy : 'zones';
 const EMPTY_R_SHA256 = sha256('[]');
 
+/**
+ * Two finished runs have the same result only on proof. Trade R proves it when both hold some. A run without R (no-R
+ * strategies) is proved by an identical ledger hash, but only when both ledgers hold fills: the hash of an empty
+ * ledger is the same on every commit and proves nothing (issue #265).
+ */
 function sameResult(a, b) {
     if (a.status !== 'finished' || b.status !== 'finished') return false;
     const hasR = r => r.r_sha256 && r.r_sha256 !== EMPTY_R_SHA256;
     if (hasR(a) && hasR(b)) return a.r_sha256 === b.r_sha256;
-    return Boolean(a.ledger_sha256 && a.ledger_sha256 === b.ledger_sha256);
+    const hasFills = r => Number.isFinite(r.fills) && r.fills > 0;
+    return Boolean(hasFills(a) && hasFills(b) && a.ledger_sha256 && a.ledger_sha256 === b.ledger_sha256);
 }
 
 /** Assign configurations in merged start order, before filtering for usable results. */
@@ -623,7 +629,9 @@ function configurationKeys(rows) {
     return rows.map((row, index) => {
         if (row.amended) return null;
         const walkForward = parsePurpose(row.purpose);
-        const window = walkForward ? null : [row.from, row.to];
+        // A walk-forward window has no window of its own in the key; its fold layout (the run's config hash and fold
+        // count) takes its place, so two layouts of one parameter set count twice (issue #265).
+        const window = walkForward ? ['walk-forward', walkForward.config12, walkForward.folds] : [row.from, row.to];
         const base = JSON.stringify([row.family, row.strategy ?? 'zones', row.param_hash, window]);
         const revision = JSON.stringify([row.commit, row.dirty_sha256]);
         const windowKey = JSON.stringify([base, revision]);
@@ -632,10 +640,13 @@ function configurationKeys(rows) {
         let key = index;
         // The ledger's same-code repeats match config, commit SHA, dirty diff and data manifest.
         // A repeat marker can cross family or window boundaries, so also require the same base key.
-        if (repeat && repeat.base === base && repeat.revision === revision &&
-            (earliest.revision === revision || (repeat.key !== earliest.key && row.status === 'finished'))) {
+        // Only a finished run collapses. A failed or abandoned one has no result to match, so it counts on its own
+        // (issue #265).
+        const finished = row.status === 'finished';
+        if (finished && repeat && repeat.base === base && repeat.revision === revision &&
+            (earliest.revision === revision || repeat.key !== earliest.key)) {
             key = repeat.key;
-        } else if (walkForward && windows.has(windowKey)) {
+        } else if (finished && walkForward && windows.has(windowKey)) {
             key = windows.get(windowKey);
         } else if (earliest && sameResult(earliest.row, row)) {
             key = earliest.key;
@@ -643,7 +654,7 @@ function configurationKeys(rows) {
         const entry = {row, key, base, revision};
         if (!earliest) first.set(base, entry);
         // A matching result proves equivalence for this window alone, not for a newer revision's other windows.
-        if (walkForward && (!earliest || earliest.revision === revision || key !== earliest.key)) {
+        if (finished && walkForward && (!earliest || earliest.revision === revision || key !== earliest.key)) {
             windows.set(windowKey, key);
         }
         if (row.trial_id) byId.set(row.trial_id, entry);
@@ -656,16 +667,19 @@ function configurationRow(t) {
     return {trial_id: t.trial_id, family: t.family, purpose: t.purpose, status: t.status, amended: t.amended,
         strategy: strategyOf(s.config), param_hash: s.param_hash, from: s.from, to: s.to, commit: s.git?.commit,
         dirty_sha256: s.git?.dirty_sha256, repeat_of: t.repeat_of, r_sha256: t.ended?.metrics?.r_sha256,
-        ledger_sha256: t.ended?.ledger_sha256};
+        ledger_sha256: t.ended?.ledger_sha256, fills: t.ended?.summary?.fills};
 }
 
 function distinctConfigurations(trials) {
     const recorded = trials.filter(t => !t.amended);
-    const hashes = new Set(recorded.map(t => JSON.stringify([t.family, t.started.config_hash])));
+    // A config hash match collapses an amend only on the same code commit; on another commit the amend is a run of
+    // the configuration on other code, which is its own configuration. Only a run id match collapses across commits
+    // (issue #272).
+    const hashes = new Set(recorded.map(t => JSON.stringify([t.family, t.started.config_hash, t.started.git?.commit])));
     const runs = new Set(recorded.map(t => JSON.stringify([t.family, t.started.run_id])));
     const configurations = new Set(configurationKeys(recorded.map(configurationRow)));
     const unmatched = trials.filter(({family, started: s, amended}) => amended &&
-        !(s.config_hash && hashes.has(JSON.stringify([family, s.config_hash]))) &&
+        !(s.config_hash && s.commit && hashes.has(JSON.stringify([family, s.config_hash, s.commit]))) &&
         !(s.run_id && runs.has(JSON.stringify([family, s.run_id]))));
     return configurations.size + unmatched.length;
 }
@@ -778,8 +792,10 @@ const TABLE_COLUMNS = ['trial_id', 'writer', 'family', 'purpose', 'status', 'ame
  * overfitting): one row per trial, abandoned and failed trials included, with `n_trades`, `mean_r`, `sd_r`,
  * `skew`, `kurtosis` (not excess), `sharpe_per_trade`, `r_sha256` and the weekly R series (`weekly_r`) when the
  * run's report was produced, and null otherwise. `weekly_return` is the weekly return on equity in the settlement
- * currency (null for a record written before it existed, issue #163, or when the bars could not be read), and
- * `strategy` the config's strategy (`zones` when the config has none). Neither is a CSV column. An amended trial (a
+ * currency (null for a record written before it existed, issue #163, or when the bars could not be read),
+ * `strategy` the config's strategy (`zones` when the config has none) and `fills` the run's fill count from its
+ * finished record's summary (null when none is recorded; the configuration count needs it, issue #265). None of the
+ * three is a CSV column. An amended trial (a
  * run made outside the ledger) has `status` `amended` and `amended` true, no metrics (so it is left out of the
  * dispersion, as a failed trial is), who added it (`added_by`), where the facts came from (`amend_source`) and the
  * fields it marks unknown (`amend_unknown`). Its `purpose` is the reason and its `started_at` the time the record
@@ -798,8 +814,8 @@ function summaryTable(trials) {
                 param_hash: s.param_hash, instrument: null, timeframe_preset: null, from: null, to: null,
                 run_id: s.run_id, ledger_sha256: s.ledger_sha256, n_trades: null, mean_r: null, sd_r: null,
                 skew: null, kurtosis: null, sharpe_per_trade: null, r_sha256: null, weekly_r: null,
-                weekly_return: null, strategy: null, metrics_error: null, error: null, added_by: s.added_by,
-                amend_source: s.source,
+                weekly_return: null, fills: null, strategy: null, metrics_error: null, error: null,
+                added_by: s.added_by, amend_source: s.source,
                 amend_unknown: Object.keys(s.unknown).sort().join(' ') || null,
                 amend_duplicate_of: t.amend_duplicate_of,
             };
@@ -819,6 +835,7 @@ function summaryTable(trials) {
             n_trades: pick('n_trades'), mean_r: pick('mean_r'), sd_r: pick('sd_r'), skew: pick('skew'),
             kurtosis: pick('kurtosis'), sharpe_per_trade: pick('sharpe_per_trade'), r_sha256: pick('r_sha256'),
             weekly_r: pick('weekly_r'), weekly_return: pick('weekly_return'),
+            fills: e && e.stage === 'finished' && e.summary && e.summary.fills !== undefined ? e.summary.fills : null,
             strategy: strategyOf(s.config),
             metrics_error: e && e.stage === 'finished' && e.metrics_error ? e.metrics_error : null,
             error: e && e.stage === 'failed' ? `${e.error.name || 'Error'}: ${e.error.message}` : null,
