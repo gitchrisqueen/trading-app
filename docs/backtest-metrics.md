@@ -81,8 +81,9 @@ entry is cancelled and the same zone is queued again); each fill is matched to t
 - An entry fill against an open opposite position (a `<uid>|entry` fill that reduces, closes or flips it: on a
   perpetual the broker nets) is still an exit of that trade, with exit reason `other` when it is the last one, and is
   also listed under `anomalies` as `netted_entry` (issue #307): `uid` (the entry that filled), `open_uid` (the trade
-  it netted against), `time`, `amount` (the open amount it took) and `outcome` (`reduced`, `closed` or `flipped`).
-  A flip also gets `position_flipped`. Trades, R and equity are unchanged.
+  it netted against), `time`, `amount` (the open amount it took, in the order-size unit: USD contracts for an
+  inverse contract, base units for a linear one) and `outcome` (`reduced`, `closed` or `flipped`). A flip also gets
+  `position_flipped`. Trades, R and equity are unchanged.
 - Funding rows booked while a trade is open belong to it.
 - A trade still open when the replay ends is kept, marked at the last replayed close with a pretend taker exit fee,
   with exit reason `end_of_run`. It is counted in `exclusions.open_at_end_of_run` and in a warning. Without the bars
