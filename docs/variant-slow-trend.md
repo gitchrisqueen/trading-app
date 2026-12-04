@@ -295,7 +295,10 @@ The halt and pauses are the log's `RISK LIMIT` lines (the log is not committed);
 `SIGTERM` after 6 hours; it took 451 s.
 
 The comparison figures below come from this script, saved as `$CFG/compare.js` and run with the two run folders
-(`node "$CFG/compare.js" runs/v03b-reversal runs/v02b-on`, the gate-off folder from the #187 run):
+(`node "$CFG/compare.js" runs/v03b-reversal runs/v02b-on`). `$CFG` is any folder outside the repo
+(`export CFG=<folder>`). `runs/` is git-ignored, so the gate-off folder `runs/v03b-reversal` must first be made with
+the #187 reversal command in [variant-zone-break.md](variant-zone-break.md). The script splits `tradelog.csv` on
+commas, which holds for these files (no field is quoted).
 
 ```js
 const fs = require('fs');
@@ -333,13 +336,23 @@ const dirs = [...days.entries()].sort((x, y) => x[0] - y[0]).map(e => e[1]);
 console.log('daily bars', dirs.length, 'sign changes', dirs.filter((d, i) => i > 0 && d !== dirs[i - 1]).length);
 ```
 
+Its output on the two run folders:
+
+```text
+brackets blocked 20721 before gate-off halt 360 before gate-on last entry 1320
+removed 15 shorts 15 mean R -0.321
+in both 8 gate-on only 74 mean R -0.374
+same period 8 long 8 wins 0 net -1.103 gross -1.017
+daily bars 1212 sign changes 68
+```
+
 ### Results, full range
 
 Gate on: trial `tr_34560fef56a79846` (`eval/trials/v02b-slow-trend-full-range.jsonl`), finished with a clean tree at
 commit 6e7f5ee (master a0bd226 plus the documentation commit above), all 3,464,640 bars replayed. Gate off: trial
-`tr_a19c7420c61d42a2` (issue #187, `eval/trials/v03b-zone-break-full-range.jsonl`, merged in PR #240),
-at master 6da8ac0, not run again (above). Reports from `npm run backtest:report` (seed 1, 10,000 draws). Measured on
-one machine, not reproduced by CI.
+`tr_a19c7420c61d42a2` (issue #187, `eval/trials/v03b-zone-break-full-range.jsonl`, merged in PR #240), at commit
+45d7464 (master 6da8ac0 plus a documentation commit), not run again (above). Reports from `npm run backtest:report`
+(seed 1, 10,000 draws). Measured on one machine, not reproduced by CI.
 
 **Both runs were halted by the drawdown limit in 2019, so neither covers the range.** No trade happened after
 2019-12-08: the results by year are 2019 only (2020 to 2025: no trades). Under
