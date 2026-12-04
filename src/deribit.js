@@ -245,8 +245,9 @@ class Deribit extends iDataConnector {
      * Fetch one currency's account summary, then subscribe to its portfolio channel (issue #154). The client resolves
      * an exchange error as `{error}` instead of rejecting, so a rejection, an `{error}` reply, a summary without a
      * finite equity and a subscribe reply that does not list the channel all count as failures. Each is printed with
-     * console.error, even when debug is off, and leaves the currency NaN; this never rejects. After a failed
-     * subscription no listener is added, so a total that would never update is not kept.
+     * console.error, even when debug is off, and leaves the currency NaN; this never rejects. The portfolio handler
+     * is registered whatever the subscribe result (issue #317); after a failed subscribe the currency stays out of
+     * `_trackedCurrencies` until the channel delivers.
      * @param {string} currency  upper case, not BTC
      * @returns {Promise<void>}
      */
@@ -265,6 +266,13 @@ class Deribit extends iDataConnector {
             alert(`Could not get ${currency} account summary`, why(error));
         }
         const channel = 'user.portfolio.' + currency.toLowerCase();
+        // Issue #317: the handler is registered before the subscribe and whatever its result, one per channel, as
+        // _subscribeChannel does: the client subscribes a failed channel again after a reconnect. A message that
+        // arrives then also proves the channel works, so the currency joins the age refresh at that point.
+        this._registerChannelHandler(channel, (data) => {
+            this._storePortfolio(currency, data);
+            this._trackedCurrencies.add(currency);
+        });
         let failure = null;
         try {
             const reply = await this._deribitApi.subscribe('private', channel);
@@ -277,15 +285,14 @@ class Deribit extends iDataConnector {
             failure = error;
         }
         if (failure) {
+            // Fail closed: the total is NaN and the currency is not in _trackedCurrencies, so the #284 age refresh does
+            // not re-read it; it is known again only when its channel delivers a portfolio.
             this._portfolios.delete(currency);
             this._portfolioTimes.delete(currency);
             alert(`Could Not Subscribe Channel: ${channel}`, why(failure));
             return;
         }
         this._trackedCurrencies.add(currency);
-        this._deribitApi.on(channel, (data) => {
-            this._storePortfolio(currency, data);
-        });
     }
 
     /** Keep one non-BTC currency's portfolio with the time it was received (issue #284). */
@@ -705,21 +712,45 @@ class Deribit extends iDataConnector {
     }
 
     /**
-     * Issue #305: register one handler for `channel`, whatever the subscribe result, then subscribe. The client keeps a
-     * failed channel in its list and subscribes it again after a reconnect, so its messages can still arrive. A later
-     * call points the handler at its own `onMessage` and never adds a second handler. The client resolves JSON-RPC
-     * errors instead of rejecting them, so a resolved error counts as a failure, like a rejection: one log line names
-     * the channel. Never rejects.
+     * Issue #317: register `onMessage` as the one handler for `channel`; a later call points that handler at the new
+     * `onMessage` and never adds a second one to the client.
      * @param {string} channel
      * @param {function} onMessage
-     * @returns {Promise<boolean>} whether the subscribe worked
      */
-    async _subscribeChannel(channel, onMessage) {
+    _registerChannelHandler(channel, onMessage) {
         const registered = this._channelHandlers.has(channel);
         this._channelHandlers.set(channel, onMessage);
         if (!registered) {
             this._deribitApi.on(channel, (data) => this._channelHandlers.get(channel)(data));
         }
+    }
+
+    /** Issue #317: what a failed subscribe of `channel` costs, for its ALERT line. */
+    _subscribeFailureEffect(channel) {
+        if (channel.startsWith('user.orders.')) {
+            return 'Fills and cancels reach the engine only by polling until the channel comes back.';
+        }
+        if (channel.startsWith('user.portfolio.')) {
+            return 'The account total is re-read when older than the age limit.';
+        }
+        if (channel.startsWith('ticker.')) {
+            return 'The stored price is not updated until the channel comes back.';
+        }
+        return 'No new bars arrive until the channel comes back.';
+    }
+
+    /**
+     * Issue #305: register one handler for `channel`, whatever the subscribe result, then subscribe. The client keeps a
+     * failed channel in its list and subscribes it again after a reconnect, so its messages can still arrive. A later
+     * call points the handler at its own `onMessage` and never adds a second handler. The client resolves JSON-RPC
+     * errors instead of rejecting them, so a resolved error counts as a failure, like a rejection: one log line and
+     * one always-printed ALERT line (issue #317) name the channel. Never rejects.
+     * @param {string} channel
+     * @param {function} onMessage
+     * @returns {Promise<boolean>} whether the subscribe worked
+     */
+    async _subscribeChannel(channel, onMessage) {
+        this._registerChannelHandler(channel, onMessage);
         try {
             const data = await this._deribitApi.subscribe('private', channel);
             if (data && data['error']) {
@@ -727,6 +758,10 @@ class Deribit extends iDataConnector {
             }
         } catch (error) {
             await this.log(`Could Not Subscribe to Channel: ${channel}`, error);
+            // Issue #317: always printed, whatever the debug setting, once per failed call (never per poll), like the
+            // position channel (issue #169)
+            console.error(`[Deribit.js] ALERT | Could not subscribe to ${channel}: ` +
+                `${(error && error.message) || error}. ${this._subscribeFailureEffect(channel)}`);
             return false;
         }
         this._subscribedChannels.add(channel);
