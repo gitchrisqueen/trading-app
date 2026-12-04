@@ -11,7 +11,7 @@ commentary at the end is hand-written. How to read it: [docs/variant-comparison.
 
 How to read this report, and what it cannot tell you: [docs/variant-comparison.md](../variant-comparison.md).
 
-Snapshot: 26 ledger files, 272 records (pinned above); 0 score cards. Leaderboard N = 144.
+Snapshot: 26 ledger files, 272 records (pinned above); 0 score cards. Leaderboard N = 108.
 
 **Promoted: 0 of 116 leaderboard entries.** As of this report, no entry is promoted. Every figure here is from the research period, before the holdout start (2025-12-01); nothing here reads the holdout. The go/no-go run decides.
 
@@ -181,7 +181,7 @@ named with it.
    the 15% drawdown halt, a stop that depends on the results, so their mean R is taken over the trades up to the stop
    and is biased downward: "wholly below zero" is not evidence of a negative edge. The t intervals also treat trades as
    independent and can be narrower than the weekly block-bootstrap intervals of the variant docs, which are the ones
-   to quote, and they are not adjusted for the 144 trials on the leaderboard
+   to quote, and they are not adjusted for the leaderboard's N of 108 distinct configurations
    ([variant-comparison.md](../variant-comparison.md), "What this report cannot tell you"). For the one-year rows with
    30 trades or more, the smallest edge the trade count can detect runs from 0.18 R (823 trades) to 0.76 R, so a
    smaller real edge could not show at these counts. The rows under 30 trades are marked `(small)` and say little
