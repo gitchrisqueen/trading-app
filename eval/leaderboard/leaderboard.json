@@ -2336,7 +2336,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 4.75796230543e-15
+          "value": 5.42230604034e-15
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -2890,6 +2890,110 @@
         "reason": "no score card is committed for this entry",
         "status": "missing"
       },
+      "family": "v02-slow-trend",
+      "from": "2019-05-01T00:00:00.000Z",
+      "id": "tr_34560fef56a79846",
+      "kind": "run",
+      "ledger_trades": 82,
+      "note": null,
+      "out_of_sample": "declared_not_proven",
+      "param_hash": "c146a352be834315bd09f610722a9faff3079854c038a654afb00df5b4699f02",
+      "promotion": {
+        "failed": [
+          {
+            "condition": "out_of_sample",
+            "detail": "only the stitched test windows of a walk-forward are out-of-sample by construction; a single run's periods are declared, not proven"
+          },
+          {
+            "condition": "walk_forward_complete",
+            "detail": "walk-forward status is missing"
+          },
+          {
+            "condition": "score_card",
+            "detail": "no verified score card (missing)"
+          },
+          {
+            "condition": "inputs_verified",
+            "detail": "no verified inputs: missing"
+          },
+          {
+            "condition": "score_above_zero",
+            "detail": "score not defined: missing"
+          },
+          {
+            "condition": "floor_min_trades",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_min_weekly_blocks",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_max_drawdown",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_year_concentration",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_costs_doubled",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "floor_random_entry_baseline",
+            "detail": "not computed: missing"
+          },
+          {
+            "condition": "deflated_sharpe",
+            "detail": "value 0.000 does not meet the threshold"
+          },
+          {
+            "condition": "backtest_overfitting",
+            "detail": "cannot compute (too_few_parameter_sets)"
+          },
+          {
+            "condition": "spa_random_entry",
+            "detail": "cannot compute (random_entry_series_missing)"
+          }
+        ],
+        "meaning": "Promoted means eligible for the one go/no-go run that reads the locked holdout. It is a gate to that single read, not evidence of profit: every figure here is from the research period, and the best of many tries looks good by luck. The go/no-go run decides.",
+        "promoted": false
+      },
+      "purpose": "V02b pair, gate on: every rule switch at its spec value plus the slow-trend gate, BTC-PERPETUAL, daily preset, default costs; full research range 2019-05-01 to 2025-12-01 (issue #190)",
+      "rank": 28,
+      "repeat_of": null,
+      "run_id": "v02b-on",
+      "score": null,
+      "statistics": {
+        "applies_to": "the family's plain (not walk-forward) trials",
+        "dsr": {
+          "passes": false,
+          "status": "ok",
+          "value": 2.67813772052e-41
+        },
+        "pbo": {
+          "detail": "1 parameter set(s): ranking needs at least 2",
+          "passes": false,
+          "reason": "too_few_parameter_sets",
+          "status": "cannot_compute",
+          "value": null
+        },
+        "spa": {
+          "detail": "no random-entry weekly series for run(s) v02-on-1y-6ea4b31 (make baselines.json with npm run backtest:baselines and pass --runs)",
+          "passes": false,
+          "reason": "random_entry_series_missing",
+          "status": "cannot_compute",
+          "value": null
+        }
+      },
+      "to": "2025-12-01T00:00:00.000Z"
+    },
+    {
+      "card": {
+        "reason": "no score card is committed for this entry",
+        "status": "missing"
+      },
       "family": "v08-exit-engineering",
       "from": "2019-05-01T00:00:00.000Z",
       "id": "tr_37fa96b7c938ee84",
@@ -2961,7 +3065,7 @@
         "promoted": false
       },
       "purpose": "V08c: V08a pre-registered configuration on the full research range 2019-05-01 to 2025-12-01 (docs/exit-engineering.md, issue #188), both",
-      "rank": 28,
+      "rank": 29,
       "repeat_of": null,
       "run_id": "v08c-both",
       "score": null,
@@ -3067,7 +3171,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 29,
+      "rank": 30,
       "repeat_of": null,
       "run_id": "t134-branch-one-year-final6",
       "score": null,
@@ -3173,7 +3277,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 30,
+      "rank": 31,
       "repeat_of": null,
       "run_id": "t134-branch-six-week-final2",
       "score": null,
@@ -3279,7 +3383,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 31,
+      "rank": 32,
       "repeat_of": null,
       "run_id": "t134-master-six-week-final8",
       "score": null,
@@ -3385,7 +3489,7 @@
         "promoted": false
       },
       "purpose": "pre-specified time-series momentum benchmark, long-short, default costs, funding history, research period 2019-05-01 to the holdout",
-      "rank": 32,
+      "rank": 33,
       "repeat_of": null,
       "run_id": "v05a-ls-945d378",
       "score": null,
@@ -3491,7 +3595,7 @@
         "promoted": false
       },
       "purpose": "T21 odds enhancers: scoringRules spec (entry zone, ATR strength, profit zone per trade, minimum 8) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
-      "rank": 33,
+      "rank": 34,
       "repeat_of": null,
       "run_id": "t21-spec",
       "score": null,
@@ -3597,7 +3701,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 34,
+      "rank": 35,
       "repeat_of": null,
       "run_id": "t134-branch-six-week-head",
       "score": null,
@@ -3703,7 +3807,7 @@
         "promoted": false
       },
       "purpose": "V03b pair, break and retest: every rule switch at its spec value, BTC-PERPETUAL, daily preset, default costs; full research range 2019-05-01 to 2025-12-01 (issue #187)",
-      "rank": 35,
+      "rank": 36,
       "repeat_of": null,
       "run_id": "v03b-break",
       "score": null,
@@ -3809,7 +3913,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 36,
+      "rank": 37,
       "repeat_of": null,
       "run_id": "t134-branch-one-year-final2",
       "score": null,
@@ -3915,7 +4019,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180): skip trades whose planned risk is under 5 round-trip costs [portfolio v13-n5-2025-m193, leg 2 of 2: ETH-PERPETUAL daily]",
-      "rank": 37,
+      "rank": 38,
       "repeat_of": null,
       "run_id": "v13-n5-2025-m193-02-ETH-PERPETUAL-daily",
       "score": null,
@@ -4021,7 +4125,7 @@
         "promoted": false
       },
       "purpose": "T21 odds enhancers: scoringRules legacy (the scoring and minimum 7 before T21) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
-      "rank": 38,
+      "rank": 39,
       "repeat_of": null,
       "run_id": "t21-legacy",
       "score": null,
@@ -4127,7 +4231,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: the full history before the holdout (2019-01 to 2025-11) (daily preset, defaults) on the bounded bar maps branch, to show a multi-year replay is feasible and measure what still grows",
-      "rank": 39,
+      "rank": 40,
       "repeat_of": null,
       "run_id": "t134-branch-full-2",
       "score": null,
@@ -4233,7 +4337,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check under the zone-break variant V03 (zoneTradeMode break_retest): a one-year replay (daily preset) on master and on the bounded bar maps branch must give the same ledger and order calls",
-      "rank": 40,
+      "rank": 41,
       "repeat_of": null,
       "run_id": "t134-master-one-year-v03-final8",
       "score": null,
@@ -4339,7 +4443,7 @@
         "promoted": false
       },
       "purpose": "V08a time stop at 96 LTF bars, pre-registered in docs/exit-engineering.md; one-year range 2024-12-01 to 2025-12-01, fixed before any result (docs/exit-engineering.md)",
-      "rank": 41,
+      "rank": 42,
       "repeat_of": null,
       "run_id": "v08a-1y-timestop",
       "score": null,
@@ -4445,7 +4549,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 42,
+      "rank": 43,
       "repeat_of": null,
       "run_id": "t134-branch-six-week-final4",
       "score": null,
@@ -4551,7 +4655,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 43,
+      "rank": 44,
       "repeat_of": null,
       "run_id": "t134-master-six-week",
       "score": null,
@@ -4657,7 +4761,7 @@
         "promoted": false
       },
       "purpose": "V08a structure trail, pre-registered in docs/exit-engineering.md; one-year range 2024-12-01 to 2025-12-01, fixed before any result (docs/exit-engineering.md)",
-      "rank": 44,
+      "rank": 45,
       "repeat_of": null,
       "run_id": "v08a-1y-structure",
       "score": null,
@@ -4763,7 +4867,7 @@
         "promoted": false
       },
       "purpose": "Issue 193 window check, before: master 426a942 (contains the 179 rule), spec values, default costs and risk limits, BTC-PERPETUAL daily preset, 2024-12-01 to 2025-02-01; same window and config as the 179 window check, named in advance (the breadth-run baseline that halted)",
-      "rank": 45,
+      "rank": 46,
       "repeat_of": null,
       "run_id": "window-before",
       "score": null,
@@ -4869,7 +4973,7 @@
         "promoted": false
       },
       "purpose": "V09 smoke test: the same with riskSizing on, every pre-registered default (docs/sizing.md)",
-      "rank": 46,
+      "rank": 47,
       "repeat_of": null,
       "run_id": "v09-1y-sizing",
       "score": null,
@@ -4878,7 +4982,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.08343403739e-12
+          "value": 1.15173067419e-12
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -4973,7 +5077,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: the full history before the holdout (2019-01 to 2025-11) (daily preset, defaults) on the bounded bar maps branch, to show a multi-year replay is feasible and measure what still grows",
-      "rank": 47,
+      "rank": 48,
       "repeat_of": null,
       "run_id": "t134-branch-full",
       "score": null,
@@ -5079,7 +5183,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 48,
+      "rank": 49,
       "repeat_of": null,
       "run_id": "t134-branch-one-year-final4",
       "score": null,
@@ -5185,7 +5289,7 @@
         "promoted": false
       },
       "purpose": "V08a structure trail and time stop at 96 LTF bars, pre-registered in docs/exit-engineering.md; one-year range 2024-12-01 to 2025-12-01, fixed before any result (docs/exit-engineering.md)",
-      "rank": 49,
+      "rank": 50,
       "repeat_of": null,
       "run_id": "v08a-1y-both",
       "score": null,
@@ -5291,7 +5395,7 @@
         "promoted": false
       },
       "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 3 of 4: BTC-PERPETUAL hourly]",
-      "rank": 50,
+      "rank": 51,
       "repeat_of": null,
       "run_id": "v01-breadth-2025-03-BTC-PERPETUAL-hourly",
       "score": null,
@@ -5397,7 +5501,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180): skip trades whose planned risk is under 10 round-trip costs [portfolio v13-n10-2025-m193, leg 2 of 2: ETH-PERPETUAL daily]",
-      "rank": 51,
+      "rank": 52,
       "repeat_of": null,
       "run_id": "v13-n10-2025-m193-02-ETH-PERPETUAL-daily",
       "score": null,
@@ -5503,7 +5607,7 @@
         "promoted": false
       },
       "purpose": "T21 odds enhancers: scoringRules spec (entry zone, ATR strength, profit zone per trade, minimum 8) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
-      "rank": 52,
+      "rank": 53,
       "repeat_of": null,
       "run_id": "t21-spec-head",
       "score": null,
@@ -5609,7 +5713,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 53,
+      "rank": 54,
       "repeat_of": null,
       "run_id": "t134-master-one-year-final3",
       "score": null,
@@ -5715,7 +5819,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: two years (2021-2022) with a CPU profile (daily preset, defaults) on the bounded bar maps branch, to find where the per-bar time goes as zones accumulate",
-      "rank": 54,
+      "rank": 55,
       "repeat_of": null,
       "run_id": "t134-branch-two-year-profile",
       "score": null,
@@ -5821,7 +5925,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180) baseline: the zone rules with the filter off [portfolio v13-off-2025-m193, leg 2 of 2: ETH-PERPETUAL daily]",
-      "rank": 55,
+      "rank": 56,
       "repeat_of": null,
       "run_id": "v13-off-2025-m193-02-ETH-PERPETUAL-daily",
       "score": null,
@@ -5927,7 +6031,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 56,
+      "rank": 57,
       "repeat_of": null,
       "run_id": "t134-branch-six-week",
       "score": null,
@@ -6033,7 +6137,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 57,
+      "rank": 58,
       "repeat_of": null,
       "run_id": "t134-master-one-year",
       "score": null,
@@ -6139,7 +6243,7 @@
         "promoted": false
       },
       "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 1 of 4: BTC-PERPETUAL daily]",
-      "rank": 58,
+      "rank": 59,
       "repeat_of": null,
       "run_id": "v01-breadth-2025-01-BTC-PERPETUAL-daily",
       "score": null,
@@ -6245,7 +6349,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180): skip trades whose planned risk is under 5 round-trip costs [portfolio v13-n5-2025-m193, leg 1 of 2: BTC-PERPETUAL daily]",
-      "rank": 59,
+      "rank": 60,
       "repeat_of": null,
       "run_id": "v13-n5-2025-m193-01-BTC-PERPETUAL-daily",
       "score": null,
@@ -6351,7 +6455,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 60,
+      "rank": 61,
       "repeat_of": null,
       "run_id": "t134-master-six-week-final3",
       "score": null,
@@ -6457,7 +6561,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 61,
+      "rank": 62,
       "repeat_of": null,
       "run_id": "t134-master-one-year-final7",
       "score": null,
@@ -6563,7 +6667,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 62,
+      "rank": 63,
       "repeat_of": null,
       "run_id": "t134-master-one-year-final2",
       "score": null,
@@ -6669,7 +6773,7 @@
         "promoted": false
       },
       "purpose": "V03b pair, reversal: every rule switch at its spec value, BTC-PERPETUAL, daily preset, default costs; full research range 2019-05-01 to 2025-12-01 (issue #187)",
-      "rank": 63,
+      "rank": 64,
       "repeat_of": null,
       "run_id": "v03b-reversal",
       "score": null,
@@ -6760,7 +6864,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "value 0.022 does not meet the threshold"
+            "detail": "value 0.023 does not meet the threshold"
           },
           {
             "condition": "backtest_overfitting",
@@ -6775,7 +6879,7 @@
         "promoted": false
       },
       "purpose": "T16 speed measurement on one year (speed only, not a result): zones-current settings, calendar 2019",
-      "rank": 64,
+      "rank": 65,
       "repeat_of": null,
       "run_id": "t16-speed-2019",
       "score": null,
@@ -6784,7 +6888,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.0221556065515
+          "value": 0.0225123279301
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -6879,7 +6983,7 @@
         "promoted": false
       },
       "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 2 of 4: ETH-PERPETUAL daily]",
-      "rank": 65,
+      "rank": 66,
       "repeat_of": null,
       "run_id": "v01-breadth-2025-02-ETH-PERPETUAL-daily",
       "score": null,
@@ -6888,7 +6992,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.0000348508545678
+          "value": 0.0000358349101618
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -6983,7 +7087,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180): skip trades whose planned risk is under 20 round-trip costs [portfolio v13-n20-2025-m193, leg 2 of 2: ETH-PERPETUAL daily]",
-      "rank": 66,
+      "rank": 67,
       "repeat_of": null,
       "run_id": "v13-n20-2025-m193-02-ETH-PERPETUAL-daily",
       "score": null,
@@ -7089,7 +7193,7 @@
         "promoted": false
       },
       "purpose": "Issue 192 check: does an entry still rest for the rest of the run after #184? V02 gate-on config of trial tr_f49dca58d878a4ce, rerun on PR 159 head 8adb303 (contains master 426a942). Diagnostic only, not a variant trial.",
-      "rank": 67,
+      "rank": 68,
       "repeat_of": null,
       "run_id": "v02-gate-on-after184",
       "score": null,
@@ -7098,7 +7202,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.13792608888e-14
+          "value": 1.21333907271e-14
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -7193,7 +7297,7 @@
         "promoted": false
       },
       "purpose": "V09 smoke test: paired baseline, every rule switch at its spec value, fixed 1% risk",
-      "rank": 68,
+      "rank": 69,
       "repeat_of": null,
       "run_id": "v09-1y-baseline",
       "score": null,
@@ -7299,7 +7403,7 @@
         "promoted": false
       },
       "purpose": "V03 pair, reversal: every rule switch at its spec value, BTC-PERPETUAL, daily preset, default costs",
-      "rank": 69,
+      "rank": 70,
       "repeat_of": null,
       "run_id": "v03y-reversal",
       "score": null,
@@ -7405,7 +7509,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 70,
+      "rank": 71,
       "repeat_of": null,
       "run_id": "t134-branch-one-year-final8",
       "score": null,
@@ -7511,7 +7615,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 71,
+      "rank": 72,
       "repeat_of": null,
       "run_id": "t134-branch-six-week-final7",
       "score": null,
@@ -7617,7 +7721,7 @@
         "promoted": false
       },
       "purpose": "V02 pair, gate off: every rule switch at its spec value, BTC-PERPETUAL, daily preset, default costs",
-      "rank": 72,
+      "rank": 73,
       "repeat_of": null,
       "run_id": "v02-off-1y-6ea4b31",
       "score": null,
@@ -7723,7 +7827,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 73,
+      "rank": 74,
       "repeat_of": null,
       "run_id": "t134-master-one-year-final",
       "score": null,
@@ -7829,7 +7933,7 @@
         "promoted": false
       },
       "purpose": "V08b paired baseline: every rule switch at its spec value, partial target off",
-      "rank": 74,
+      "rank": 75,
       "repeat_of": null,
       "run_id": "v08b-1y-baseline-m24e1f15",
       "score": null,
@@ -7935,7 +8039,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 75,
+      "rank": 76,
       "repeat_of": null,
       "run_id": "t134-master-six-week-final",
       "score": null,
@@ -8041,7 +8145,7 @@
         "promoted": false
       },
       "purpose": "T16 first baseline: the engine at master defaults (every rule switch on spec), whole research period",
-      "rank": 76,
+      "rank": 77,
       "repeat_of": null,
       "run_id": "t16-zones-current-r2",
       "score": null,
@@ -8050,7 +8154,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 6.32341387592e-15
+          "value": 8.12506713304e-15
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -8145,7 +8249,7 @@
         "promoted": false
       },
       "purpose": "Issue 179 window check, after: PR 184 head 6e16f49 (master 8b6344d plus the 179 rule), spec values, default costs and risk limits, BTC-PERPETUAL daily preset, 2024-12-01 to 2025-02-01; window named in advance (the breadth-run baseline that halted)",
-      "rank": 77,
+      "rank": 78,
       "repeat_of": null,
       "run_id": "window-after",
       "score": null,
@@ -8251,7 +8355,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 78,
+      "rank": 79,
       "repeat_of": null,
       "run_id": "t134-branch-six-week-final5",
       "score": null,
@@ -8357,7 +8461,7 @@
         "promoted": false
       },
       "purpose": "Issue 179 window check, before: master 8b6344d, spec values, default costs and risk limits, BTC-PERPETUAL daily preset, 2024-12-01 to 2025-02-01; window named in advance (the breadth-run baseline that halted)",
-      "rank": 79,
+      "rank": 80,
       "repeat_of": null,
       "run_id": "window-before",
       "score": null,
@@ -8463,7 +8567,7 @@
         "promoted": false
       },
       "purpose": "V08c: V08a pre-registered configuration on the full research range 2019-05-01 to 2025-12-01 (docs/exit-engineering.md, issue #188), time stop 96",
-      "rank": 80,
+      "rank": 81,
       "repeat_of": null,
       "run_id": "v08c-timestop",
       "score": null,
@@ -8569,7 +8673,7 @@
         "promoted": false
       },
       "purpose": "V08b paired baseline: every rule switch at its spec value, partial target off",
-      "rank": 81,
+      "rank": 82,
       "repeat_of": null,
       "run_id": "v08b-1y-baseline",
       "score": null,
@@ -8675,7 +8779,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180) baseline: the zone rules with the filter off [portfolio v13-off-2025-m193, leg 1 of 2: BTC-PERPETUAL daily]",
-      "rank": 82,
+      "rank": 83,
       "repeat_of": null,
       "run_id": "v13-off-2025-m193-01-BTC-PERPETUAL-daily",
       "score": null,
@@ -8781,7 +8885,7 @@
         "promoted": false
       },
       "purpose": "Issue 179 after: master 92743a4 plus the 179 rule, spec values (a queued limit entry inside the zone is missed, not sent), BTC-PERPETUAL daily preset, 2025-09-01 to 2025-12-01, window chosen before any run",
-      "rank": 83,
+      "rank": 84,
       "repeat_of": null,
       "run_id": "t179-after",
       "score": null,
@@ -8887,7 +8991,7 @@
         "promoted": false
       },
       "purpose": "V01 breadth: the unchanged zone rules (every switch at its spec value) on BTC and ETH, daily and hourly presets, pre-registered in docs/backtest-portfolio.md [portfolio v01-breadth-2025, leg 4 of 4: ETH-PERPETUAL hourly]",
-      "rank": 84,
+      "rank": 85,
       "repeat_of": null,
       "run_id": "v01-breadth-2025-04-ETH-PERPETUAL-hourly",
       "score": null,
@@ -8993,7 +9097,7 @@
         "promoted": false
       },
       "purpose": "Issue 193 window check, after: branch t193-one-bracket-per-zone-pair (master 426a942 plus the zone-pair rules), spec values, default costs and risk limits, BTC-PERPETUAL daily preset, 2024-12-01 to 2025-02-01; same window and config as the 179 window check, named in advance (the breadth-run baseline that halted)",
-      "rank": 85,
+      "rank": 86,
       "repeat_of": null,
       "run_id": "window-after",
       "score": null,
@@ -9099,7 +9203,7 @@
         "promoted": false
       },
       "purpose": "Issue 179 before: master 92743a4, spec values (a queued entry inside the zone goes out as a stop-market order), BTC-PERPETUAL daily preset, 2025-09-01 to 2025-12-01, window chosen before any run",
-      "rank": 86,
+      "rank": 87,
       "repeat_of": null,
       "run_id": "t179-before",
       "score": null,
@@ -9205,7 +9309,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 87,
+      "rank": 88,
       "repeat_of": null,
       "run_id": "t134-master-one-year-final5",
       "score": null,
@@ -9311,7 +9415,7 @@
         "promoted": false
       },
       "purpose": "pre-specified time-series momentum benchmark, long-only, default costs, funding history, research period 2019-05-01 to the holdout",
-      "rank": 88,
+      "rank": 89,
       "repeat_of": null,
       "run_id": "v05a-lo-945d378",
       "score": null,
@@ -9417,7 +9521,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180) baseline: the zone rules with the filter off [portfolio v13-off-2025, leg 2 of 2: ETH-PERPETUAL daily]",
-      "rank": 89,
+      "rank": 90,
       "repeat_of": null,
       "run_id": "v13-off-2025-02-ETH-PERPETUAL-daily",
       "score": null,
@@ -9523,7 +9627,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 90,
+      "rank": 91,
       "repeat_of": null,
       "run_id": "t134-branch-one-year-final",
       "score": null,
@@ -9629,7 +9733,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180): skip trades whose planned risk is under 10 round-trip costs [portfolio v13-n10-2025, leg 2 of 2: ETH-PERPETUAL daily]",
-      "rank": 91,
+      "rank": 92,
       "repeat_of": null,
       "run_id": "v13-n10-2025-02-ETH-PERPETUAL-daily",
       "score": null,
@@ -9735,7 +9839,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 92,
+      "rank": 93,
       "repeat_of": null,
       "run_id": "t134-master-one-year-final4",
       "score": null,
@@ -9841,7 +9945,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 growth measurement: a one-year replay (daily preset, defaults) on master and on the bounded bar maps branch, to measure speed, memory and bars held over a long run and check the same ledger",
-      "rank": 93,
+      "rank": 94,
       "repeat_of": null,
       "run_id": "t134-branch-one-year-head",
       "score": null,
@@ -9947,7 +10051,7 @@
         "promoted": false
       },
       "purpose": "V08c: V08a pre-registered configuration on the full research range 2019-05-01 to 2025-12-01 (docs/exit-engineering.md, issue #188), structure trail",
-      "rank": 94,
+      "rank": 95,
       "repeat_of": null,
       "run_id": "v08c-structure",
       "score": null,
@@ -9956,7 +10060,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.64372808708e-39
+          "value": 2.12854032401e-39
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -10051,7 +10155,7 @@
         "promoted": false
       },
       "purpose": "T21 odds enhancers: scoringRules legacy (the scoring and minimum 7 before T21) over 2025-03-01 to 2025-06-01, daily preset, everything else default",
-      "rank": 95,
+      "rank": 96,
       "repeat_of": null,
       "run_id": "t21-legacy-head",
       "score": null,
@@ -10157,7 +10261,7 @@
         "promoted": false
       },
       "purpose": "V03 pair, break and retest: every rule switch at its spec value, BTC-PERPETUAL, daily preset, default costs",
-      "rank": 96,
+      "rank": 97,
       "repeat_of": null,
       "run_id": "v03y-break",
       "score": null,
@@ -10166,7 +10270,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.00000891091704585
+          "value": 0.0000091804463683
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -10261,7 +10365,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180): skip trades whose planned risk is under 20 round-trip costs [portfolio v13-n20-2025-m193, leg 1 of 2: BTC-PERPETUAL daily]",
-      "rank": 97,
+      "rank": 98,
       "repeat_of": null,
       "run_id": "v13-n20-2025-m193-01-BTC-PERPETUAL-daily",
       "score": null,
@@ -10270,7 +10374,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.0000277898895291
+          "value": 0.000028701636259
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -10350,7 +10454,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "value 0.000 does not meet the threshold"
+            "detail": "cannot compute (not_family_candidate)"
           },
           {
             "condition": "backtest_overfitting",
@@ -10365,16 +10469,18 @@
         "promoted": false
       },
       "purpose": "V02 pair, gate on: the gate-off config plus slowTrendGate on, BTC-PERPETUAL, daily preset, default costs",
-      "rank": 98,
+      "rank": 99,
       "repeat_of": null,
       "run_id": "v02-on-1y-6ea4b31",
       "score": null,
       "statistics": {
         "applies_to": "the family's plain (not walk-forward) trials",
         "dsr": {
+          "detail": "the deflated Sharpe ratio is computed for the family's best weekly Sharpe ratio only",
           "passes": false,
-          "status": "ok",
-          "value": 3.53214426608e-8
+          "reason": "not_family_candidate",
+          "status": "cannot_compute",
+          "value": null
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -10469,7 +10575,7 @@
         "promoted": false
       },
       "purpose": "Issue 134 equivalence check: the six-week replay of the issue (daily preset, defaults) on master and on the bounded bar maps branch must give the same ledger and order calls; also measures speed and growth",
-      "rank": 99,
+      "rank": 100,
       "repeat_of": null,
       "run_id": "t134-branch-six-week-final",
       "score": null,
@@ -10575,7 +10681,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180) baseline: the zone rules with the filter off [portfolio v13-off-2025, leg 1 of 2: BTC-PERPETUAL daily]",
-      "rank": 100,
+      "rank": 101,
       "repeat_of": null,
       "run_id": "v13-off-2025-01-BTC-PERPETUAL-daily",
       "score": null,
@@ -10681,7 +10787,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180): skip trades whose planned risk is under 20 round-trip costs [portfolio v13-n20-2025, leg 1 of 2: BTC-PERPETUAL daily]",
-      "rank": 101,
+      "rank": 102,
       "repeat_of": null,
       "run_id": "v13-n20-2025-01-BTC-PERPETUAL-daily",
       "score": null,
@@ -10787,7 +10893,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180): skip trades whose planned risk is under 20 round-trip costs [portfolio v13-n20-2025, leg 2 of 2: ETH-PERPETUAL daily]",
-      "rank": 102,
+      "rank": 103,
       "repeat_of": null,
       "run_id": "v13-n20-2025-02-ETH-PERPETUAL-daily",
       "score": null,
@@ -10893,7 +10999,7 @@
         "promoted": false
       },
       "purpose": "V13 (#180): skip trades whose planned risk is under 10 round-trip costs [portfolio v13-n10-2025, leg 1 of 2: BTC-PERPETUAL daily]",
-      "rank": 103,
+      "rank": 104,
       "repeat_of": null,
       "run_id": "v13-n10-2025-01-BTC-PERPETUAL-daily",
       "score": null,
@@ -10999,7 +11105,7 @@
         "promoted": false
       },
       "purpose": "pre-specified funding-carry benchmark, defaults, default costs",
-      "rank": 104,
+      "rank": 105,
       "repeat_of": null,
       "run_id": "v06-carry-61e05b3",
       "score": null,
@@ -11105,7 +11211,7 @@
         "promoted": false
       },
       "purpose": "V04 pair, filter on: every rule switch at its spec value plus fundingFilter on, BTC-PERPETUAL, daily preset, default costs",
-      "rank": 105,
+      "rank": 106,
       "repeat_of": null,
       "run_id": "v04-on-1y",
       "score": null,
@@ -11114,7 +11220,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 3.67316614978e-33
+          "value": 4.33310072909e-33
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11164,7 +11270,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.13792608888e-14
+          "value": 1.21333907271e-14
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11212,7 +11318,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.0221556065515
+          "value": 0.0225123279301
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11284,7 +11390,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.0000348508545678
+          "value": 0.0000358349101618
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -11305,17 +11411,17 @@
     },
     {
       "amended": [],
-      "candidate": "tr_f49dca58d878a4ce",
+      "candidate": "tr_34560fef56a79846",
       "counts": {
         "abandoned": 1,
         "amended": 0,
         "failed": 0,
-        "finished": 1,
-        "new_trials": 2,
+        "finished": 2,
+        "new_trials": 3,
         "param_sets": 1,
         "repeats": 0,
-        "started": 2,
-        "variants": 2
+        "started": 3,
+        "variants": 3
       },
       "family": "v02-slow-trend",
       "parameter_sets": [
@@ -11323,16 +11429,16 @@
           "abandoned": 1,
           "amended": 0,
           "failed": 0,
-          "finished": 1,
+          "finished": 2,
           "param_hash": "c146a352be834315bd09f610722a9faff3079854c038a654afb00df5b4699f02",
-          "trials": 2
+          "trials": 3
         }
       ],
       "statistics": {
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 3.53214426608e-8
+          "value": 2.67813772052e-41
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11380,7 +11486,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.00000891091704585
+          "value": 0.0000091804463683
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11428,7 +11534,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 3.67316614978e-33
+          "value": 4.33310072909e-33
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11629,7 +11735,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.64372808708e-39
+          "value": 2.12854032401e-39
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -11677,7 +11783,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 1.08343403739e-12
+          "value": 1.15173067419e-12
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11765,7 +11871,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 0.0000277898895291
+          "value": 0.000028701636259
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -11969,7 +12075,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 6.32341387592e-15
+          "value": 8.12506713304e-15
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -12017,7 +12123,7 @@
         "dsr": {
           "passes": false,
           "status": "ok",
-          "value": 4.75796230543e-15
+          "value": 5.42230604034e-15
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -12101,6 +12207,11 @@
         "file": "v02-slow-trend-gate.jsonl",
         "head": "09d30164c5a7333e45f147c870b6d565675868d938676bada92a899ea29544fb",
         "records": 7
+      },
+      {
+        "file": "v02b-slow-trend-full-range.jsonl",
+        "head": "ddcf14d9e7281ce7f911171e004eb98815849112e4fe0f4913cc059e5539c0a3",
+        "records": 2
       },
       {
         "file": "v03-zone-break.jsonl",
@@ -12246,12 +12357,12 @@
   "statistics": {
     "dispersion": {
       "all_windows": {
-        "trials": 112,
-        "variance": 0.0437831372935
+        "trials": 113,
+        "variance": 0.0435517861312
       },
       "one_per_set": {
-        "trials": 103,
-        "variance": 0.0400444330425
+        "trials": 104,
+        "variance": 0.0397772585584
       },
       "used": "all_windows"
     },
@@ -12266,7 +12377,7 @@
     }
   },
   "summary": {
-    "entries": 105,
+    "entries": 106,
     "promoted": 0,
     "refused_cards": 0,
     "scored": 0
@@ -12275,13 +12386,13 @@
     "abandoned": 13,
     "amended": 5,
     "failed": 0,
-    "finished": 116,
-    "n": 133,
+    "finished": 117,
+    "n": 134,
     "n_definition": "new_trials over every family of the merged ledger: every trial started (finished, failed, abandoned or amended) minus repeats of a finished trial",
     "param_sets": 31,
     "repeats": 1,
-    "started": 134,
-    "variants": 97,
+    "started": 135,
+    "variants": 98,
     "walk_forwards": 2
   }
 }
