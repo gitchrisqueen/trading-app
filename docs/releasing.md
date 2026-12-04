@@ -152,6 +152,7 @@ tag list with the GitHub Releases list; any tag without a Release is suspect.
   `tools/release/node_modules/.bin/semantic-release` from the repository root, which reads `.releaserc.json`.
   To bump a version, edit `tools/release/package.json`, run `npm install --package-lock-only
   --ignore-scripts` in that directory, and commit both files. Release config is `.releaserc.json`
-  (commit-analyzer, release-notes-generator and github plugins only).
+  (commit-analyzer, release-notes-generator and github plugins only). The `description` field of
+  `tools/release/package.json` explains why `@semantic-release/npm` is aliased away there, and how to undo it.
 - The pre-check lives in `scripts/ci/` and its regex is covered by
   `__tests__/ci.release-classifier.unit.test.js`.

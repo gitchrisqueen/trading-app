@@ -329,7 +329,8 @@ describe(`Action Function Test`, () => {
         });
         test(`expects call to _deribitApi.subscribe('private',${channel2})`, () => {
             expect.assertions(1);
-            return dbit.setupPositionSubscriptions(instrument).then(() => {
+            // Issue #305: a ticker subscribed without an error is not subscribed again, so use a new connector
+            return new Deribit(mc, debug).setupPositionSubscriptions(instrument).then(() => {
                 expect(mc.subscribe).toHaveBeenCalledWith('private', channel2);
             });
             //expect(mc.subscribe).toHaveBeenNthCalledWith(3, 'private', channel2);
