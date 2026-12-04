@@ -109,7 +109,9 @@ over the planned risk, both in the leg's settlement currency), so it can be pool
 metrics are the same ones a single run reports, computed the same way (`computeMetrics` in
 `src/backtest/metrics.js`): the trade count, the mean R with its 95% block-bootstrap interval (weekly blocks), and the
 smallest edge the count can tell from zero (`min_detectable_edge_r`, 80% power). They are computed only when every
-leg finished. The per-leg figures sit next to the pooled ones in `summary.md`.
+leg finished. The per-leg figures sit next to the pooled ones in `summary.md`. Text written into a `summary.md` table
+cell (a leg label, an error text) has its backslash, pipe and line break escaped, so it cannot break the table (issue
+#308).
 
 What pooling R assumes, and what it does not fix:
 

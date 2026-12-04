@@ -246,6 +246,12 @@ const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) 
 const ci = (c) => (c ? `${fmt(c[0])} to ${fmt(c[1])}` : 'n/a');
 
 /** summary.md text. */
+/**
+ * One Markdown table cell: a backslash, a pipe or a line break in the text would otherwise end the cell or the row
+ * (issue #308). The backslash goes first, so a text that ends in one cannot escape the separator after it.
+ */
+const md = (v) => String(v).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r\n|\r|\n/g, '<br>');
+
 function renderSummary(s) {
     const lines = [`# Portfolio ${s.portfolio_id}`, '',
         'Independent accounts per leg; the pooled row pools R multiples by exit time (docs/backtest-portfolio.md).', '',
@@ -255,16 +261,17 @@ function renderSummary(s) {
     for (const l of s.legs) {
         const tf = l.timeframes ? `${l.timeframe_preset} (${l.timeframes.HTF} / ${l.timeframes.ITF} / ` +
             `${l.timeframes.LTF})` : l.timeframe_preset;
-        lines.push(`| ${l.label} | ${l.run_id} | ${l.instrument} (${l.settlement_currency}) | ${tf} | ${l.from} to ` +
-            `${l.to} | ${l.status}${l.error ? `: ${l.error}` : ''} | ${l.trades_with_r === undefined ? 'n/a' :
-            l.trades_with_r} | ${fmt(l.expectancy_r)} | ${ci(l.bootstrap_ci95)} | ${fmt(l.min_detectable_edge_r)} |`);
+        lines.push(`| ${md(l.label)} | ${md(l.run_id)} | ${md(l.instrument)} (${md(l.settlement_currency)}) | ` +
+            `${md(tf)} | ${md(l.from)} to ${md(l.to)} | ${md(`${l.status}${l.error ? `: ${l.error}` : ''}`)} | ` +
+            `${l.trades_with_r === undefined ? 'n/a' : l.trades_with_r} | ${fmt(l.expectancy_r)} | ` +
+            `${ci(l.bootstrap_ci95)} | ${fmt(l.min_detectable_edge_r)} |`);
     }
     const p = s.pooled;
     lines.push('');
     if (!p.complete) {
         lines.push(`Pooled: not computed. ${p.reason}.`, '');
     } else {
-        lines.push(`| Pooled | | | | ${p.from} to ${p.to} | | ${p.trades_with_r} | ${fmt(p.expectancy_r)} | ` +
+        lines.push(`| Pooled | | | | ${md(p.from)} to ${md(p.to)} | | ${p.trades_with_r} | ${fmt(p.expectancy_r)} | ` +
             `${ci(p.bootstrap_ci95)} | ${fmt(p.min_detectable_edge_r)} |`, '');
         const o = s.overlap.summary;
         lines.push('## Weekly overlap', '',
@@ -275,7 +282,7 @@ function renderSummary(s) {
             '| Leg A | Leg B | Weeks compared | Weeks both traded | Correlation of weekly R |',
             '|---|---|---|---|---|');
         for (const q of s.overlap.pairs) {
-            lines.push(`| ${q.a} | ${q.b} | ${q.weeks_compared} | ${q.weeks_both_traded} | ` +
+            lines.push(`| ${md(q.a)} | ${md(q.b)} | ${q.weeks_compared} | ${q.weeks_both_traded} | ` +
                 `${fmt(q.weekly_r_correlation)} |`);
         }
         lines.push('');
