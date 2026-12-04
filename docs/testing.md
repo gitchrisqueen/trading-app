@@ -68,6 +68,7 @@ npx jest tradinglogic --coverage=false  # only the engine suites, faster
 | `backtest.fundingfilter-config.unit.test.js` | V04: a config without `fundingFilter` or with `off` has master's config hash and parameter hash (pinned on master at 9c96984); `on` reaches the engine and the trial record; the look-back goes through the holdout guard; a seeded replay with later funding rows changed decides the same before them; the refusals. Not part of this suite |
 | `engine.fundingfilter-refusals.unit.test.js` | V04, issue #234: `StrategyEngine` and `TradingLogic` refuse `fundingFilter: "on"` with `zoneTradeMode: "break_retest"` and an empty `fundingRows` array; with the filter off both are accepted. Not part of this suite |
 | `engine.entryfilters-combined.unit.test.js` | V02 and V04 both on: a bracket is queued only when neither blocks it; the reason is the first filter that blocks (slow trend, then funding) and the record carries both filters' facts; `TradingLogic` and `StrategyEngine` agree. Not part of this suite |
+| `backtest.aggregator.calendar.unit.test.js` | Issue #155, the backtest side: weekly and monthly buckets on Deribit's 08:00 UTC daily open (week from Monday 08:00, month from the 1st at 08:00, 28 to 31 days, December into January); weekly and monthly bars from Deribit daily bars with hand-computed OHLCV, partial first and last periods flagged incomplete; the lookahead guard (a week or month is never read before it closes); 1-minute bars give the same weeks and months as the days built from them; validation of the base and bucket offsets; `HistoricalDataConnector` with `1M`, `1W` and `1D` (fired highest first, only once closed) and the warm-up start for them. Not part of this suite: the live Deribit connector and the engine start-up checks (the second half of #155) |
 
 Since T17 (issue #62) the rules these tests reach through `TradingLogic` live in pure modules under `src/engine/`
 and the order side in `src/engine/trademanager.js`; see [architecture.md](architecture.md) for which module holds
@@ -148,8 +149,8 @@ was closed by issue #134 with no expiry rule (the engine's readers of old bars w
 
 | Rule | Spec section | Test file | Task |
 |---|---|---|---|
-| Weekly bars (HTF of the `weekly` preset) can be supplied | 2 | market | needs weekly bars in the aggregator and the connector |
-| Monthly bars (HTF of the `monthly` preset) can be supplied | 2 | market | needs monthly bars in the aggregator and the connector |
+| Weekly bars (HTF of the `weekly` preset) can be supplied | 2 | market | the backtest aggregator and `HistoricalDataConnector` build them (#155, first PR); needs the live connector and `supplyProblem` |
+| Monthly bars (HTF of the `monthly` preset) can be supplied | 2 | market | the backtest aggregator and `HistoricalDataConnector` build them (#155, first PR); needs the live connector and `supplyProblem` |
 | A 240-minute LTF (`weekly` preset default) can be supplied live | 2 | market | needs the connector to build 240-minute bars (Deribit has no 4h) |
 
 ## Driving the engine in a test or a replay
@@ -217,6 +218,7 @@ instrument and `market`.
 | The replay connector fills a close at the next bar's open and keeps a repeat close before then from opening a second order; live the close fills within milliseconds | Not an order-stream difference: the engine sends the same closes on both paths, and the fake exchange applies the same guard. It cannot change a result because a repeat close finds the position already closed live |
 | A refused `editStopOrder` | Same on both sides since issue #151: Deribit and `SimBroker` resolve `false` and neither throws. `TradeManager.moveStop` alerts on `false` or a throw and the next poll retries; `fitStopToPosition` closes the rest at market |
 | An order type outside the six strings | Same on both sides since issue #156: `Deribit.placeOrder` and `SimBroker` reject with an error that ends `unsupported order type <type>`, and Deribit sends nothing. A direct test pins it. The engine takes its types from `getOrderTypes()`, so it cannot send one today. `TradeManager` treats the rejection like any refused order (`getOrderPromise` rejects): a failed entry is cancelled by its label and the bracket released when nothing of it is armed, a failed protective leg flattens the bracket, and a failed time-stop close is retried on the next poll |
+| A malformed argument: a missing or blank label, a size that is not a finite number above 0, or a price that is not one for a type that takes a price (every type but the two market types) | Same on both sides since issue #258: both call `validateOrderArgs` (`src/interfaces/orderargs.js`) before building a request, and reject with `<Broker>: missing order label`, `<Broker>: invalid order size <size>: must be a finite number above 0` or `<Broker>: invalid order price <price> for <type>: must be a finite number above 0`. Deribit sends nothing and `SimBroker` queues nothing. Exchange-side grid rules (tick, contract size) stay in `SimBroker`. `TradeManager` handles these rejections as it does any other (`getOrderPromise` rejects) |
 
 **What it covers.** Place, edit, cancel and close, with the fields above, over six scenarios: spec rules with limit
 entries, plan 2 exits with the technical trail, the zone-target plan, the backtest-only legacy exit rules, confirmation

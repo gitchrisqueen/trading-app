@@ -87,11 +87,14 @@ describe('timeframe presets and warm-up arithmetic', () => {
         expect(() => resolveTimeframes(tf)).toThrow();
     });
 
-    test('timeframe values map to minutes; months and weeks are refused', () => {
+    test('timeframe values map to minutes; one week and one calendar month are accepted (#155)', () => {
         const m = HistoricalDataConnector.timeframeMinutes;
         expect([m(15), m('15'), m('1H'), m('1D'), m('1d')]).toEqual([15, 15, 60, 60 * 24, 60 * 24]);
-        expect(() => m('1W')).toThrow(RangeError);
-        expect(() => m('1M')).toThrow(RangeError);
+        expect([m('1W'), m('1w'), m('1M')]).toEqual([7 * 1440, 7 * 1440, 30 * 1440]);
+        expect(['1M', '1m', ' 1M '].map(HistoricalDataConnector.isCalendarMonth)).toEqual([true, true, true]);
+        expect([43200, '30D', '1W'].map(HistoricalDataConnector.isCalendarMonth)).toEqual([false, false, false]);
+        expect(() => m('2W')).toThrow(RangeError);
+        expect(() => m('3M')).toThrow(RangeError);
         expect(() => m(0)).toThrow(RangeError);
     });
 
