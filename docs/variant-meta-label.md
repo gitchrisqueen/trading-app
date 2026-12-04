@@ -96,8 +96,10 @@ shape of the other entry filters' results. `blocked` is null when the trade is t
 One pair, at most, to show that the wiring runs end to end. It is not a result about the strategy.
 
 - BTC-PERPETUAL, daily preset, 2024-12-01 to 2025-12-01 (the lane's one-year range; nothing after 2025-12-01, the
-  holdout boundary, is read), default costs, every other setting at its default.
-- Two configurations: the filter off (no key) and the filter on. No other runs.
+  holdout boundary, is read), default costs with the Deribit funding history (`fundingHistory`, as the other one-year
+  zone runs use), every other setting at its default, through `npm run backtest` on the V07b branch.
+- Two configurations: the filter off (no key; family `zone-baseline`) and the filter on (`"metaLabel": "on"`; family
+  `v07-meta-label`). No other runs.
 - Expected before running: the filter-on run cannot reach the minimum training size, because the baseline halted
   after 35 trades (on an earlier master), well under the 140 closed trades it needs at best (70 wins and 70 losses;
   about 280 at a 25% win rate). If so, both runs take
