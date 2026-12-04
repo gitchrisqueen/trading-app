@@ -28,7 +28,7 @@ const MODULES = {
     matrix: ['engine.modules', 'engine.context'],
     oddsenhancers: ['engine.oddsenhancers', 'engine.modules'],
     sizing: ['engine.sizing', 'engine.modules'],
-    exits: ['engine.exits', 'engine.exits.v08a'],
+    exits: ['engine.exits', 'engine.exits.v08a', 'engine.exits.v08b'],
     tradeplan: ['engine.modules', 'engine.zones', 'engine.zonebreak', 'engine.trademanager.zonepair'],
 };
 

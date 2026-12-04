@@ -17,7 +17,7 @@ npm run eval:mutation -- all         # every module, one after another (hours)
 
 `scripts/eval/mutation.js` runs Stryker (`stryker.config.json`) on `src/engine/<module>.js` with a Jest config (`jest.mutation.config.js`) whose test set is only that module's unit suites. The suites per module are the `MODULES` table in the script: the module's own tests plus the direct consumers that reach it. The replay, tradinglogic and `eval.golden` suites are not in any set, so a module's own tests have to kill its mutants. It also keeps the run cheap: Stryker runs the whole selected test set once for every static mutant (one that runs when the file is loaded), and the full 3,771-test set takes about four minutes for one dry run.
 
-The script waits while the one-minute load average is above 12, runs with `concurrency: 2`, and exits non-zero when a score is under the 70% break threshold. It writes `reports/mutation/<module>.json` and `reports/mutation/index.html` (the `reports/` folder is gitignored). A module takes from a few minutes to about 25 minutes (exits, the longest, took 21). Run it detached, not in a foreground call that may be killed:
+The script waits while the one-minute load average is above 12, runs with `concurrency: 2`, and exits non-zero when a score is under the 70% break threshold. It writes `reports/mutation/<module>.json` and `reports/mutation/index.html` (the `reports/` folder is gitignored). A module takes from a few minutes to about 40 minutes (exits, the longest, took 36). Run it detached, not in a foreground call that may be killed:
 
 ```bash
 nohup npm run eval:mutation -- all > mutation.log 2>&1 &
@@ -33,7 +33,7 @@ A run that is killed leaves Stryker's sandbox copies in `.stryker-tmp/` (gitigno
 
 ## Scores
 
-Measured on 2026-12-03 and 2026-12-04, one module per run. Source: the merge of `origin/master` at `a0bd226` into this branch, commit `d8a9101`. Not reproduced by CI. Stryker's `RuntimeError` mutants (ones that crash the runner and cannot be tested) are not in the score.
+Measured on 2026-12-03 and 2026-12-04, one module per run, not reproduced by CI. Source: this branch with `origin/master` merged. Nine modules were measured at commit `d8a9101` (master `a0bd226` merged). Master then changed `exits.js` and its tests, so exits was measured again at commit `3d0c464` (master `7f0d35f` merged), with the `engine.exits.v08b` suite added to its test set. The other nine source files and their test suites are identical between the two commits. Stryker's `RuntimeError` mutants (ones that crash the runner and cannot be tested) are not in the score.
 
 | Module | Score | Killed | Survived | Timeout | No coverage | Runtime error | Mutants |
 |---|---|---|---|---|---|---|---|
@@ -42,7 +42,7 @@ Measured on 2026-12-03 and 2026-12-04, one module per run. Source: the merge of 
 | matrix.js | 90.4% | 94 | 10 | 0 | 0 | 84 | 188 |
 | oddsenhancers.js | 87.7% | 236 | 33 | 0 | 0 | 0 | 269 |
 | sizing.js | 82.6% | 256 | 43 | 0 | 11 | 38 | 348 |
-| exits.js | 78.4% | 531 | 141 | 11 | 8 | 0 | 691 |
+| exits.js | 80.6% | 714 | 165 | 5 | 8 | 0 | 892 |
 | tradeplan.js | 76.6% | 128 | 39 | 0 | 0 | 1 | 168 |
 | curve.js | 62.5% | 160 | 39 | 0 | 57 | 0 | 256 |
 | zones.js | 59.9% | 314 | 148 | 16 | 73 | 0 | 551 |
@@ -50,7 +50,7 @@ Measured on 2026-12-03 and 2026-12-04, one module per run. Source: the merge of 
 
 Seven of ten modules are at 70% or more. The three below it are the follow-up work (E06f-a for curve and trend, E06f-b for zones). Most of the trend gap is no coverage: the legacy trend path and `specRetainFromIndex` have no test in the trend set. Most of curve's is `pickZonesLegacy` and the placement code that follows it.
 
-Before master was merged (head `7ae25d7`, the same runner), the scores were candles 78.0, zones 84.4, freshness 90.5, curve 62.5, trend 49.4, matrix 90.4, oddsenhancers 87.7, sizing 82.6, exits 84.1 and tradeplan 70.3. Master added code to zones, freshness, exits, trend and tradeplan faster than it added tests that kill its mutants, which is what the lower numbers there show.
+Before master was merged (head `7ae25d7`, the same runner), the scores were candles 78.0, zones 84.4, freshness 90.5, curve 62.5, trend 49.4, matrix 90.4, oddsenhancers 87.7, sizing 82.6, exits 84.1 and tradeplan 70.3 (that tradeplan test set lacked the master zonebreak and zonepair suites). Master added code to zones, freshness, exits, trend and tradeplan faster than it added tests that kill its mutants, which is what the lower numbers there show.
 
 ## Equivalent mutants
 
