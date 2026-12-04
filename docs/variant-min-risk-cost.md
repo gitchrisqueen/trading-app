@@ -348,9 +348,21 @@ node --max-old-space-size=12000 scripts/backtest/portfolio.js \
 files that are not git-ignored, so the log must not sit in it. Each portfolio run writes one folder per leg and a
 pooled folder under `runs/` (git-ignored), and one trial per leg to the ledger. Per-leg figures come from each leg's
 `report.md`, `metrics.json` and `tradelog.csv`; pooled figures from `runs/<id>-pooled/summary.md`; halts and pauses
-from the log's `RISK LIMIT` lines, which follow the leg's `[portfolio] leg <n>` progress lines. The runs had a
-watchdog that sends `SIGTERM` after 6 hours; each took 910 to 963 s (the two legs' `wall_seconds` added). The
-configs were committed after the runs; they are byte-for-byte the files that ran (the same config hashes).
+from the log's `RISK LIMIT` lines, which follow the leg's `[portfolio] leg <n>` progress lines. The runs were wrapped
+in a watchdog outside the repo that would send `SIGTERM` after 6 hours; it never fired, and each run took 910 to 964 s
+(the two legs' `wall_seconds` added), so a rerun needs no watchdog. `--max-old-space-size=12000` lets Node use up to
+about 12 GB of memory. When the runs were made, identical copies of the four configs sat in `$CFG` and were passed
+to `--config`; they were committed here after the runs, byte for byte (the same config hashes). To reproduce, run at
+master after this pull request: the code merged since e8dcf03 adds variants that are off unless a config sets them.
+The check is each leg's `ledger_sha256` in its `finished` record: a different hash means that the data, the code or
+the config differs.
+
+**Data.** Fetch both instruments with `npm run fetch:deribit -- --instrument <BTC-PERPETUAL or ETH-PERPETUAL>
+--resolution 1 --to 2025-12-01` ([data.md](data.md)). The runs read data manifests with sha256
+`6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1` (BTC-PERPETUAL) and
+`eb267d43af8421857c293f10c97f9a33c3f13fdbc5f877dcd5a57af8a40a0f73` (ETH-PERPETUAL), recorded as
+`data.manifest_sha256` in each trial's `started` record. Compare them with
+`shasum -a 256 data/deribit/<instrument>/1/manifest.json`; if a hash differs, the results will not match.
 
 The split of the off run's trades comes from this script, saved as `$CFG/split.js` and run from the repo root after
 the off run (`node "$CFG/split.js"`):
@@ -403,7 +415,7 @@ N=20 removed 86 (BTC 21, ETH 65) gross -0.198 net -0.336 | kept 2 gross -1.006 n
 Four portfolio runs, as fixed above, on commit e8dcf03 (master e874e56 plus the documentation commit above), made on
 2026-12-04. Eight trials, all finished with a clean tree, none failed: `eval/trials/v13b-min-risk-cost-full-range.jsonl`.
 BTC legs replay 2019-05-01 to 2025-12-01, ETH legs 2019-06-17 to 2025-12-01. Figures as described under "Results
-before #193" below; the off run's trades are split by the rule with `minRiskCost.check`, as fixed under "Runs".
+before #193" above; the off run's trades are split by the rule with `minRiskCost.check`, as fixed under "Runs".
 Measured on one machine, not reproduced by CI. Not one table with the one-year results, which cover another period.
 
 **Every leg of every configuration was halted by the drawdown limit.** Each log has exactly one `RISK LIMIT |
@@ -432,6 +444,10 @@ No entry filled as taker (0 of 331 entry fills).
 | N = 10 | 94 | -0.244 | -0.497 to 0.049 | 0.474 |
 | N = 20 | 44 | -0.762 | -0.960 to -0.570 | 0.376 |
 
+The smallest-edge figures for N = 20 BTC (0.223 R on 18 trades) and the N = 20 pool (0.376 R on 44) are small
+because almost every one of those trades lost about 1 R, so the spread of R is small. They are not evidence of
+power, like the one-year N = 20 ETH figure above that the page marks as not meaningful.
+
 **The off run's trades, split by the rule** (in the off run's periods, BTC to 2019-07-22 and ETH to 2019-09-15; not
 the trades the N runs made):
 
@@ -443,12 +459,14 @@ the trades the N runs made):
 
 **What it shows.**
 
-- **No configuration shows an edge.** No interval of net mean R lies above zero; the off pool and the N = 20 pool lie
-  below it. The best figure, N = 5 on ETH (+0.012 R over 66 trades), is far inside the smallest edge its count can
-  show (0.781 R).
+- **No configuration shows an edge before its first drawdown halt.** Every leg stopped at a halt; the last leg of
+  each configuration stopped on 2019-09-15 (off), 2020-02-14 (N = 5), 2021-03-01 (N = 10) and 2021-06-25 (N = 20),
+  and no run traded after 2021-06-25. Within those windows no interval of net mean R lies above zero; the off pool and
+  the N = 20 pool lie below it. The best figure, N = 5 on ETH (+0.012 R over 66 trades), is far inside the smallest
+  edge its count can show (0.781 R).
 - **Every configuration fails under the go/no-go rules** (the halts, above).
-- **Fees fell as the rule states** (pooled per leg from 0.10 to 0.15 R a trade off, to 0.03 to 0.04 R at N = 20), but
-  gross R stayed below zero on every leg except N = 5 ETH (+0.068 R).
+- **Fees fell as the rule states:** from 0.104 R (BTC) and 0.147 R (ETH) a trade with the filter off to 0.035 R and
+  0.030 R at N = 20. Gross R stayed below zero on every leg except N = 5 ETH (+0.068 R).
 - **The split is not evidence for the filter.** At every N the trades the rule would keep did worse than the ones it
   would remove, before and after costs.
 - **Different periods.** The N runs traded longer before their halts (N = 20 into 2021), so the configurations cover
@@ -461,15 +479,19 @@ the trades the N runs made):
 
 - Zone entries filling as taker (issue #179) do not arise here: #179's fix (PR #184) is in the code these runs used,
   and no entry filled as taker. Results made before that fix are not comparable.
-- One year, one market regime, two instruments that move together. It cannot show whether a result holds in other
-  years (issue #204) or out of sample. The pooled intervals resample whole weeks but do not remove the dependence
-  between BTC and ETH, so they are narrower than the evidence: a pooled interval below zero is weaker than it reads.
-- The risk limits end a run at its first drawdown halt. A "one-year" figure is the figure up to the halt. Under the
-  go/no-go rules a halt in a test window fails the candidate.
+- Few market regimes, two instruments that move together. The one-year runs cover 2024-12 to 2025-12; the full-range
+  runs (issue #204) were set for 2019-05 (ETH 2019-06-17) to 2025-12 but each leg stopped at its first drawdown halt,
+  the last on 2021-06-25, so 2021-07 to 2025-11 is untested by them and no result here is out of sample. The pooled
+  intervals resample whole weeks but do not remove the dependence between BTC and ETH, so they are narrower than the
+  evidence: a pooled interval below zero is weaker than it reads.
+- The risk limits end a run at its first drawdown halt. Every figure, one-year or full-range, is the figure up to the
+  halt. Under the go/no-go rules a halt in a test window fails the candidate.
 - Removing trades shrinks the sample: the smallest edge a run can prove grows as the count falls. A filter that keeps
   few trades can look better per trade and prove nothing.
-- Three values of N are three looks at the same data, and each was run on two engine versions (before and after
-  #193): twelve counted trials of the filter on, besides the four of the off configuration.
+- Three values of N are three looks at the same data. Each was run on two legs in three run sets (one year before
+  #193, one year after it, and the full range at e8dcf03): 3 x 2 x 3 = 18 counted trials of the filter on, besides
+  2 x 3 = 6 of the off configuration (`eval/trials/v13-cost-aware-min-risk.jsonl` and
+  `eval/trials/v13b-min-risk-cost-full-range.jsonl`).
 - The inverse-contract approximation above (a factor E / S).
 - It filters the reversal trades of `TradingLogic.determineTrades` only. Variant V03's break trades
   (`zoneTradeMode: "break_retest"`) take another path, so the run command refuses the two settings together.
