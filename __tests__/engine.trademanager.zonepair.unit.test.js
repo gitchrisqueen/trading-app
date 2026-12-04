@@ -554,6 +554,52 @@ describe('reading 3: a zone pair may trade again when its score allows', () => {
     });
 });
 
+// Issue #206, ruling of 2026-12-04: keep this behaviour. The placement line (queuedEntryReadyFraction, 1/3 of the
+// reward) and the missed-entry line (missedEntryFraction, 1/3, item 25) are the same distance from the entry, so a
+// fresh zone's limit entry can be sent, cancelled as missed and sent again. A re-sent entry is a real entry and can
+// fill. Holding re-sends back is a strategy change, deferred to #319 until after the go/no-go verdict.
+describe('a fresh zone\'s entry sent, missed and sent again (#206, kept as strategy behaviour)', () => {
+    const entryUpdate = (uid, state, filled) =>
+        ({label: uid + '|entry', order_state: state, filled_amount: filled, amount: 30, direction: 'buy'});
+
+    test('the zone is never visited, so the pair is sent again under a repeat label and the repeat can fill',
+        async () => {
+            const c = makeConnector();
+            const {tl, tm} = makeLogic(c);
+            const first = uidOf(9900);
+            const second = first + '|r2';
+
+            // Price is 50 from the entry, inside 1/3 of the 300 reward (100): the limit is sent
+            decide(tl, 9900, OE_WIDE, 0);
+            await tm.placeQueuedBracketOrders();
+            expect(entryCalls(c)).toEqual([first + '|entry']);
+
+            // Price runs to 10250, past the item 25 line (10100): the entry is cancelled, nothing filled
+            c.getCurrentPriceStored.mockReturnValue(10250);
+            await tl.handleOpenOrders();
+            expect(c.cancelByLabel.mock.calls.map((call) => call[0])).toEqual([first + '|entry']);
+            await tl.handleOrderUpdates([entryUpdate(first, 'cancelled', 0)]);
+            expect(tl.activeBracket).toBeNull();
+
+            // Price comes back inside the placement line. The zone was not visited, so its score is unchanged
+            // and the same pair is decided again: it is sent under a repeat label
+            c.getCurrentPriceStored.mockReturnValue(10050);
+            expect(decide(tl, 9900, OE_WIDE, 0)).toBe(second);
+            await tm.placeQueuedBracketOrders();
+            expect(entryCalls(c)).toEqual([first + '|entry', second + '|entry']);
+
+            // Price falls to the entry and the repeat fills: the re-send is a trade, not only order churn
+            c.getCurrentPriceStored.mockReturnValue(10000);
+            c.live.delete(second + '|entry');
+            c.position.size = 30;
+            await tl.handleOrderUpdates([entryUpdate(second, 'filled', 30)]);
+
+            expect(tl.activeBracket).not.toBeNull();
+            expect(c.live.has(second + '|stop')).toBe(true);
+            expect(c.live.has(second + '|target')).toBe(true);
+        });
+});
+
 describe('legacy exit rules: the queue before #193 (backtest comparison only)', () => {
     test('two stops a tick apart are two brackets in the queue', () => {
         const {tl, tm} = makeLogic(makeConnector(), {legacy: true});
@@ -693,12 +739,17 @@ describe('seeded backtest replays: trades and brackets per zone pair', () => {
             {staleQueuedDropped: 0, staleEntriesCancelled: 0, queuedReplaced: 18, pairBusySkipped: 2});
     }, 120000);
 
-    test('seed 34: a pair never has two entries on the exchange; each entry goes after the last one ended',
-        async () => {
-            // On master 426a942 this pair, buy|1706979000|1707082800, was sent under two uids whose stops were a tick
-            // apart (936 and 936.5). Each entry was later cancelled by the missed-entry rule (item 25) without a
-            // fill. Now one bracket per pair is queued or resting; after each missed-entry cancel the zone, never
-            // visited, still scores 3, and the next decision is sent again under a repeat label.
+    test('seed 34 pins #206: the same zone pair is sent six times, each cancelled by item 25, none filled; a pair' +
+        ' never has two entries on the exchange at once', async () => {
+            // KEPT ON PURPOSE (#206 ruling, 2026-12-04): this is current strategy behaviour, not a defect. The
+            // pair buy|1706979000|1707082800 is sent six times in about two hours on the hourly preset, each time
+            // cancelled by the missed-entry rule (item 25) without a fill. The zone is never visited, so it still
+            // scores 3 after each cancel, and the placement line and the missed-entry line are both 1/3 of the
+            // reward, so the next decision sends it again under a repeat label. Re-sent entries elsewhere do fill
+            // (see the synthetic case above). The one-placement-per-visit alternative is #319, deferred until
+            // after the go/no-go verdict: when it lands, this list shrinks and this test changes with it.
+            // History: on master 426a942 this pair was sent under two uids whose stops were a tick apart (936 and
+            // 936.5), before #193 held one bracket per pair in the queue or on the exchange.
             const {result, entries, fills} = await replay(34);
             const pair = 'buy|1706979000|1707082800';
             const live = new Set();
