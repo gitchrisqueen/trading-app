@@ -126,8 +126,9 @@ function pairedBaseline(row, rows) {
 }
 
 function tableFor(rows, all, ctx) {
-    const lines = ['| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% interval] | ' +
-        'Smallest detectable edge (R) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |',
+    const lines = ['| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% t interval on per-trade R, ' +
+        'no adjustment for dependence] | Smallest detectable edge (R, same standard error) | ' +
+        'Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |',
     '|---|---|---|---|---|---|---|---|---|---|---|---|'];
     for (const r of rows) {
         const iv = interval(r.n_trades, r.mean_r, r.sd_r);
@@ -190,7 +191,7 @@ function renderReport({rows, board, halts, epochs, snapshot, date}) {
         if (!done.length) out.push('No finished trial in this snapshot.', '');
         const withR = done.map(r => interval(r.n_trades, r.mean_r, r.sd_r)).filter(iv => iv.low !== null);
         if (withR.length) {
-            out.push(`Of ${withR.length} finished trials with an interval, the 95% interval lies wholly above zero ` +
+            out.push(`Of ${withR.length} finished trials with an interval, the 95% t interval lies wholly above zero ` +
                 `for ${withR.filter(iv => iv.low > 0).length} and wholly below zero for ` +
                 `${withR.filter(iv => iv.high < 0).length} (every epoch below; a count, not a comparison).`, '');
         }

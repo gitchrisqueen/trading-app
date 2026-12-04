@@ -118,7 +118,8 @@ describe('renderReport', () => {
         expect(text).toContain('| n/a (no R trades) | n/a | n/a | not recorded |');
         expect(text).toContain('| drawdown, 2025-01-21 (a trade open) |');
         expect(text).toContain('| none |');
-        expect(text).toContain('Of 2 finished trials with an interval, the 95% interval lies wholly above zero for 0 ' +
+        expect(text).toContain('Of 2 finished trials with an interval, the 95% t interval lies wholly above zero ' +
+            'for 0 ' +
             'and wholly below zero for 0 (every epoch below');
         const sure = row({mean_r: 1, sd_r: 0.1});
         const lost = row({mean_r: -1, sd_r: 0.1});

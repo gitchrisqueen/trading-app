@@ -41,7 +41,7 @@ promotion rule therefore changes the regenerated report, and its check then fail
 |---|---|
 | The trial ledger (`eval/trials/`), pinned | Every started trial: family, run id, commit, market, range, status; for finished trials the trade count, mean R, standard deviation of R, R series hash and weekly R |
 | The leaderboard, rebuilt from the pinned ledger and cards | Promoted or not, the failed promotion conditions, N, the holdout start, a row's note |
-| `docs/reports/variant-comparison/halts.json` | The risk-limit halt of a trial (limit, date, drawdown at the halt), copied from the committed result doc named in its `source`. The ledger does not hold halts: they come from each run's log, which is not committed |
+| `docs/reports/variant-comparison/halts.json` | The risk-limit halt of a trial (limit, date, drawdown at the halt), copied from the committed result doc named in its `source`. The ledger does not hold halts yet (issue #245): they come from each run's log, which is not committed |
 | git history, when writing | Which epoch boundaries each commit contains (`git merge-base --is-ancestor`). Every trial commit must be present: a squash-merged branch commit is fetched from its PR head (`git fetch origin pull/<n>/head`). Pinned in the report; the check compares the pin with git whenever the full history is there (a shallow CI checkout has none, so CI checks the rest) |
 
 A halt record must name a finished trial with the same run id, and a halt date must lie in the trial's range, or both
@@ -65,7 +65,7 @@ the command and the check refuse. A trial with no record shows `not recorded`.
 | Column | Meaning |
 |---|---|
 | Trades | The ledger's `n_trades`: trades with an R multiple. 0 for the benchmarks, which trade positions without a stop |
-| Mean R net [95% interval] | The ledger's mean R, net of costs, with a plain t interval: mean +/- t(0.975, n-1) x sd / sqrt(n). `(small)` marks fewer than 30 trades, where the spread itself is poorly estimated |
+| Mean R net [95% t interval on per-trade R, no adjustment for dependence] | The ledger's mean R, net of costs, with a plain t interval: mean +/- t(0.975, n-1) x sd / sqrt(n). It treats trades as independent. It is not the leaderboard's score or the variant docs' interval, which are weekly block bootstraps (see Decisions). `(small)` marks fewer than 30 trades, where the spread itself is poorly estimated |
 | Smallest detectable edge (R) | (t(0.975, n-1) + 0.8416) x sd / sqrt(n): the smallest true mean this count would tell from zero with 80% power |
 | Weekly-close drawdown (R) | The largest fall of cumulative R between weekly closes of the ledger's weekly R series. In R, not in percent of equity, and a lower bound on the trade-by-trade drawdown |
 | Halt | From `halts.json`: the limit, the drawdown at the halt and the date; `none` (with the source's note) or `not recorded` |
@@ -78,9 +78,9 @@ Under each table, a row with a leaderboard note (for example a benchmark with no
 | Decision | Reason | To undo |
 |---|---|---|
 | A report pins its inputs instead of always following master | Trials land from several machines through the day; an always-current report would fail every PR that adds a trial, in a file that PR never touched | Check against the whole ledger, as the leaderboard does |
-| A plain t interval, not the run report's weekly block bootstrap | The bootstrap needs the trade times, which are not committed; the ledger holds n, mean and sd. The run reports in the variant docs give the bootstrap interval and a smallest edge that uses the larger of the two standard errors, so theirs can be wider | Commit trade times, or read score cards when they exist |
+| A t interval on per-trade R, not the weekly block bootstrap of the leaderboard's score and the run reports | The bootstrap resamples weeks of trades, so it needs each trade's R and week. The ledger holds only n, mean, sd and the R sum per week (no trade count per week), and the trade lists live in run folders and score cards; the snapshot has no score card. So the bootstrap cannot run from committed inputs. The t interval ignores serial dependence between trades (for example a losing streak inside one regime), so it can be narrower than the bootstrap; the variant docs' intervals and the leaderboard's score are the ones to quote. The smallest detectable edge here uses the same plain standard error; the run reports use the larger of it and the bootstrap's, so theirs can be larger | Read the trades from score cards once they are committed, and call `blockBootstrap` of `src/backtest/metrics.js` |
 | Drawdown in R from weekly closes | The ledger has weekly R, not an equity curve; the halt column gives the percent drawdown where a doc records it | Add an equity drawdown to the ledger's metrics |
-| Halts from a sourced input file | The halt is in the run log only. A file that names its source for every record can be checked against the docs by a reviewer, and the command checks it against the ledger | Record halts in the ledger's `finished` record |
+| Halts from a sourced input file | The halt is in the run log only. A file that names its source for every record can be checked against the docs by a reviewer, and the command checks it against the ledger | Issue [#245](https://github.com/gitchrisqueen/trading-app/issues/245) makes the ledger record halts itself; then read them from the ledger and retire `halts.json` |
 | An epoch is ancestry of the boundary's merge commit | It is exact for trials run on master or on branches made from it. A branch that carried a change before its merge (for example a PR head used for a before-and-after check) is placed before that boundary. The baselines agree at the 2026-12-04 snapshot: every one-year BTC-PERPETUAL daily `zone-baseline` trial without #184 has 35 trades, every one with #184 and without #207 has 91, and every one with #207 has 67 | List exceptions by commit |
 
 ## What this report cannot tell you

@@ -19,11 +19,11 @@ Snapshot: 20 ledger files, 238 records (pinned above); 0 score cards. Leaderboar
 
 ## One year, 2024-12-01 to 2025-12-01
 
-Of 35 finished trials with an interval, the 95% interval lies wholly above zero for 0 and wholly below zero for 15 (every epoch below; a count, not a comparison).
+Of 35 finished trials with an interval, the 95% t interval lies wholly above zero for 0 and wholly below zero for 15 (every epoch below; a count, not a comparison).
 
 ### Engine before #149, #145, #184, #207
 
-| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% interval] | Smallest detectable edge (R) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
+| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% t interval on per-trade R, no adjustment for dependence] | Smallest detectable edge (R, same standard error) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `tr_93fd67ab88983277` | `v01-breadth` | `v01-breadth-2025-01-BTC-PERPETUAL-daily` | 2003bd4 | `BTC-PERPETUAL` `daily` | 351 | -0.167 [-0.350 to 0.016] | 0.262 | 58.623 | none (made before PR \#145\: the engine had no risk limits) | none on this commit | no (A) |
 | `tr_76001e718f2759a4` | `v01-breadth` | `v01-breadth-2025-03-BTC-PERPETUAL-hourly` | 2003bd4 | `BTC-PERPETUAL` `hourly` | 823 | -0.805 [-0.929 to -0.680] | 0.179 | 662.125 | none (made before PR \#145\: the engine had no risk limits) | none on this commit | no (A) |
@@ -32,7 +32,7 @@ Of 35 finished trials with an interval, the 95% interval lies wholly above zero 
 
 ### Engine with #149, #145; without #184, #207
 
-| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% interval] | Smallest detectable edge (R) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
+| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% t interval on per-trade R, no adjustment for dependence] | Smallest detectable edge (R, same standard error) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `tr_af2ba45e8182ce4e` | `zone-baseline` | `v03y-reversal` | 52190f3 | `BTC-PERPETUAL` `daily` | 35 | -0.933 [-1.415 to -0.450] | 0.682 | 32.640 | drawdown 15.51%, 2025-01-21 | is a baseline | no (A) |
 | `tr_f1405eb584e8cbd8` | `v03-zone-break` | `v03y-break` | 52190f3 | `BTC-PERPETUAL` `daily` | 91 | -0.067 [-0.463 to 0.329] | 0.563 | 20.948 | drawdown 15.45%, 2025-04-22 | `tr_af2ba45e8182ce4e` | no (A) |
@@ -47,7 +47,7 @@ Of 35 finished trials with an interval, the 95% interval lies wholly above zero 
 
 ### Engine with #149, #145, #184; without #207
 
-| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% interval] | Smallest detectable edge (R) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
+| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% t interval on per-trade R, no adjustment for dependence] | Smallest detectable edge (R, same standard error) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `tr_a93f877baeccbb5c` | `diag-192-resting-entry` | `v02-gate-on-after184` | 8adb303 | `BTC-PERPETUAL` `daily` | 97 | -0.238 [-0.583 to 0.107] | 0.491 | 25.116 | not recorded | none on this commit | no (A) |
 | `tr_d61f6e526babe1ca` | `zone-baseline` | `v08b-1y-baseline` | b48190c | `BTC-PERPETUAL` `daily` | 91 | -0.063 [-0.445 to 0.319] | 0.544 | 13.949 | drawdown, 2025-03-21 | is a baseline | no (A) |
@@ -63,7 +63,7 @@ Of 35 finished trials with an interval, the 95% interval lies wholly above zero 
 
 ### Engine with #149, #145, #184, #207
 
-| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% interval] | Smallest detectable edge (R) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
+| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% t interval on per-trade R, no adjustment for dependence] | Smallest detectable edge (R, same standard error) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `tr_d7075806793ca0ae` | `zone-baseline` | `v13-off-2025-m193-01-BTC-PERPETUAL-daily` | 01836b7 | `BTC-PERPETUAL` `daily` | 67 | -0.117 [-0.573 to 0.340] | 0.649 | 14.199 | drawdown 15.33%, 2025-03-22 | is a baseline | no (A) |
 | `tr_01cfa89dbde3ec67` | `v13-cost-aware-min-risk` | `v13-n10-2025-m193-01-BTC-PERPETUAL-daily` | 01836b7 | `BTC-PERPETUAL` `daily` | 19 | -0.317 [-1.058 to 0.424] (small) | 1.038 (small) | 8.789 | none | `tr_d7075806793ca0ae` | no (A) |
@@ -78,11 +78,11 @@ Of 35 finished trials with an interval, the 95% interval lies wholly above zero 
 
 ## Full research range, 2019-05-01 to 2025-12-01
 
-Of 2 finished trials with an interval, the 95% interval lies wholly above zero for 0 and wholly below zero for 1 (every epoch below; a count, not a comparison).
+Of 2 finished trials with an interval, the 95% t interval lies wholly above zero for 0 and wholly below zero for 1 (every epoch below; a count, not a comparison).
 
 ### Engine before #149, #145, #184, #207
 
-| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% interval] | Smallest detectable edge (R) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
+| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% t interval on per-trade R, no adjustment for dependence] | Smallest detectable edge (R, same standard error) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `tr_de28070d71a19360` | `v05-tsmom` | `v05a-lo-945d378` | 945d378 | `BTC-PERPETUAL` `custom` | 0 | n/a (no R trades) | n/a | n/a | none (made before PR \#145\: no risk limits; max drawdown 18\.5% in BTC) | none on this commit | no (A) |
 | `tr_470803881dd1e3c9` | `v05-tsmom` | `v05a-ls-945d378` | 945d378 | `BTC-PERPETUAL` `custom` | 0 | n/a (no R trades) | n/a | n/a | none (made before PR \#145\: no risk limits; max drawdown 19\.8% in BTC) | none on this commit | no (A) |
@@ -92,7 +92,7 @@ Of 2 finished trials with an interval, the 95% interval lies wholly above zero f
 
 ### Engine with #149, #145; without #184, #207
 
-| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% interval] | Smallest detectable edge (R) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
+| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% t interval on per-trade R, no adjustment for dependence] | Smallest detectable edge (R, same standard error) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `tr_ff20c349cd2eafea` | `v06-funding-carry` | `v06-carry-61e05b3` | 61e05b3 | `BTC-PERPETUAL` `custom` | 0 | n/a (no R trades) | n/a | n/a | none (no halt reported; daily decisions to the end of the range; max drawdown 82\.53% in BTC, 59\.67% in USD) | none on this commit | no (A) |
 
@@ -100,7 +100,7 @@ Of 2 finished trials with an interval, the 95% interval lies wholly above zero f
 
 ### Engine with #149, #145, #184, #207
 
-| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% interval] | Smallest detectable edge (R) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
+| Trial | Family | Run | Commit | Market | Trades | Mean R net [95% t interval on per-trade R, no adjustment for dependence] | Smallest detectable edge (R, same standard error) | Weekly-close drawdown (R) | Halt | Paired baseline (same commit) | Promoted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `tr_a19c7420c61d42a2` | `zone-baseline` | `v03b-reversal` | 45d7464 | `BTC-PERPETUAL` `daily` | 23 | -0.593 [-1.197 to 0.011] (small) | 0.849 (small) | 15.839 | drawdown 15.23%, 2019-07-22 | is a baseline | no (A) |
 | `tr_4e2f135285c616b0` | `v03-zone-break` | `v03b-break` | 45d7464 | `BTC-PERPETUAL` `daily` | 45 | -0.488 [-0.972 to -0.004] | 0.686 | 21.973 | drawdown 15.15%, 2019-08-10 | `tr_a19c7420c61d42a2` | no (A) |
@@ -158,8 +158,10 @@ named with it.
    "one-year" figure is therefore the figure up to the halt, and two rows that halted on different dates cover
    different periods. Under [the pre-registration](../go-no-go/preregistration.md), section 1, a halt in a test
    window fails a candidate.
-3. **No interval lies above zero.** No finished one-year trial has a 95% interval wholly above zero; 15 lie wholly
-   below it (the count above pools every epoch and repeats the same baseline on several commits). For the one-year
+3. **No interval lies above zero.** No finished one-year trial has a 95% t interval wholly above zero; 15 lie wholly
+   below it (the count above pools every epoch and repeats the same baseline on several commits). These t intervals
+   treat trades as independent and can be narrower than the weekly block-bootstrap intervals of the variant docs,
+   which are the ones to quote ([variant-comparison.md](../variant-comparison.md), Decisions). For the one-year
    rows with 30 trades or more, the smallest edge the trade count can detect runs from 0.18 R (823 trades) to 0.76 R,
    so a smaller real edge could not show at these counts. The rows under 30 trades are marked `(small)` and say
    little either way.
