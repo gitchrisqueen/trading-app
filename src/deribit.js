@@ -43,6 +43,9 @@ class Deribit extends iDataConnector {
         // is subscribed: only those are re-read by refreshAccountIfOlderThan (issue #284)
         this._portfolioTimes = new Map();
         this._trackedCurrencies = new Set();
+        // The error of the last stop edit that failed, {orderId, code, message}, null after an accepted one (issue
+        // #252). editStopOrder keeps its Promise<boolean> contract; the engine reads this for its alert line.
+        this.lastStopEditError = null;
 
         if (this._debug) {
             process.on("unhandledRejection", function (reason, promise) {
@@ -802,22 +805,27 @@ class Deribit extends iDataConnector {
      * @param orderId
      * @param orderSizeUSD
      * @param stopPrice
-     * @returns {Promise<boolean>} true when the exchange accepted the edit, false on error
+     * @returns {Promise<boolean>} true when the exchange accepted the edit, false on error. On false the error is kept
+     *     in `lastStopEditError` as {orderId, code, message} (code null when there is none); true clears it.
      */
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
+        const failed = (error) => {
+            this.log(`Could Not Edit Stop Order: ${orderId}`, error);
+            const e = error !== null && typeof error === 'object' ? error : {message: error};
+            this.lastStopEditError = {orderId: orderId, code: e.code !== undefined ? e.code : null,
+                message: e.message !== undefined ? String(e.message) : JSON.stringify(e)};
+            return false;
+        };
         return await this._deribitApi.editOrder(orderId, orderSizeUSD, false, stopPrice)
             .then((data) => {
                 // The client resolves JSON-RPC errors instead of rejecting them
                 if (data && data['error']) {
-                    this.log(`Could Not Edit Stop Order: ${orderId}`, data['error']);
-                    return false;
+                    return failed(data['error']);
                 }
+                this.lastStopEditError = null;
                 return true;
             })
-            .catch((error) => {
-                this.log(`Could Not Edit Stop Order: ${orderId}`, error);
-                return false;
-            });
+            .catch(failed);
     }
 
     /**

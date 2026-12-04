@@ -542,6 +542,8 @@ describe('after the partial fill', () => {
         x.editMode = 'false';
         await partialFills(tl, x);
         expect(tl.tradeManager._stopFitRetry.has(UID)).toBe(true);
+        // Another uid is not the active bracket: nothing is done for it
+        expect(await tl.tradeManager.refitStopIfLarger('other', leg(x, 'stop'))).toBeNull();
         tl.markBracketFinished(UID);
         expect(tl.tradeManager._stopFitRetry.has(UID)).toBe(false);
     });

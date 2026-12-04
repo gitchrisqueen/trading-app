@@ -250,7 +250,8 @@ class iDataConnector {
     }
 
     /**
-     * Change size and stop price of an existing stop order. Must not throw for an exchange refusal.
+     * Change size and stop price of an existing stop order. Must not throw for an exchange refusal. Optionally, on a
+     * failure, keep the error in `this.lastStopEditError` as {orderId, code, message} for the alert line (issue #252).
      * @param {string} orderId
      * @param {number} orderSizeUSD
      * @param {number} stopPrice

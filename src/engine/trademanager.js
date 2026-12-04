@@ -55,6 +55,36 @@ const oddsEnhancers = require('./oddsenhancers');
  *                                               engine no longer holds the zone (issue #193)
  */
 
+// Issue #252 (docs/risk-limits.md, "Failed stop edits"): a trail or breakeven stop edit that keeps failing is retried
+// on every poll. Its alert prints on failures 1 and 3 and on every STOP_EDIT_ESCALATE_AT-th; at STOP_EDIT_ESCALATE_AT
+// in a row the engine halts new entries through the risk limits.
+const STOP_EDIT_ESCALATE_AT = 10;
+// Issue #252: after a refused stop cut (fitStopToPosition) the cut is tried once more, on a poll at least this long
+// after the refusal, before the rest is closed at market
+const STOP_FIT_RETRY_MS = 1000;
+// The longest exchange error message put on an alert line
+const ALERT_REASON_MAX = 200;
+
+/** An error message on one line: whitespace runs made one space, at most ALERT_REASON_MAX characters. */
+function alertReason(text) {
+    return String(text).replace(/\s+/g, ' ').trim().slice(0, ALERT_REASON_MAX);
+}
+
+/**
+ * Why a stop edit that resolved false failed: 'refused', plus the error the connector kept when it is for this order
+ * (`lastStopEditError`, issue #252: the Deribit connector keeps one, the simulated broker does not).
+ * @param {{orderId: *, code: *, message: *}|null|undefined} kept - the broker's lastStopEditError
+ * @param orderId - the order just edited
+ * @returns {string}
+ */
+function stopEditRefusal(kept, orderId) {
+    if (!kept || kept.orderId !== orderId) {
+        return 'refused';
+    }
+    let code = [null, undefined].includes(kept.code) ? '' : ` ${kept.code}`;
+    return `refused, ${code ? 'exchange ' : ''}error${code} ${alertReason(kept.message)}`;
+}
+
 class TradeManager {
 
     /**
@@ -109,6 +139,8 @@ class TradeManager {
         this._stopFitSent = new Map();
         // Issue #151: failed trail or breakeven stop edits in a row, per uid (moveStop), for the alert line
         this._stopEditFailures = new Map();
+        // Issue #252: per uid whose stop cut was refused once, the time from which the one retry may run
+        this._stopFitRetry = new Map();
         // Variant V03 (zoneTradeMode 'break_retest'): the setup of each queued break bracket, by uid, until its retest
         // window ends (expireBreakRetests). Always empty under the reversal rules.
         this.breakRetests = new Map();
@@ -919,15 +951,16 @@ class TradeManager {
     /**
      * Always printed, whatever the debug setting: a position may be open without protection.
      * @param message
+     * @param {string} [tag] - 'BRACKET ESCALATION' for a failure that halted entries (issue #252)
      */
-    alert(message) {
+    alert(message, tag = 'BRACKET ALERT') {
         let instrument = '';
         try {
             instrument = this.host.getInstrumentByTimeFrame(this.host.LTF);
         } catch (e) {
             instrument = 'unknown';
         }
-        console.error(`[TradingLogic.js] BRACKET ALERT | ${instrument} | ${message}`);
+        console.error(`[TradingLogic.js] ${tag} | ${instrument} | ${message}`);
     }
 
     /**
@@ -997,6 +1030,7 @@ class TradeManager {
         this._partial.delete(uid);
         this._stopFitSent.delete(uid);
         this._stopEditFailures.delete(uid);
+        this._stopFitRetry.delete(uid);
         this._finishedUids.delete(uid);
         this._finishedUids.add(uid);
         while (this._finishedUids.size > this.params.finishedUidsLimit) {
@@ -1570,7 +1604,10 @@ class TradeManager {
      * - Position flat: the trade is over. Every leg is cancelled and the instrument freed (as on a stop or target
      *   fill).
      * - Position unknown, or the open orders unknown: nothing is changed; the next poll checks again.
-     * - Position open against the bracket, no stop resting, or the edit refused: the rest is closed at market.
+     * - Position open against the bracket, or no stop resting: the rest is closed at market.
+     * - The edit refused or thrown (issue #252): the old stop stays resting. It is reduce_only, so it still closes the
+     *   whole rest at its old price. The cut is tried once more, on a poll at least STOP_FIT_RETRY_MS later
+     *   (refitStopIfLarger); refused again, the rest is closed at market.
      * @param uid
      * @returns {Promise<boolean>} true when the stop fits the position (or the trade ended flat and was released)
      */
@@ -1618,23 +1655,35 @@ class TradeManager {
         }
         this._armedAmounts.set(uid, amount);
         if (Math.abs(parseFloat(stopOrder['amount']) - amount) < 1e-9 && next.stop === currentStop) {
+            this._stopFitRetry.delete(uid);
             return true;
         }
         this.log(`Bracket UID: ${uid} | Fitting the stop to the position: ${stopOrder['amount']} at ${currentStop}` +
             ` -> ${amount} at ${next.stop} (${next.reason})`);
         let edited;
+        let reason;
         try {
             edited = await this.broker.editStopOrder(stopOrder['order_id'], amount, next.stop);
+            reason = stopEditRefusal(this.broker.lastStopEditError, stopOrder['order_id']);
         } catch (error) {
             this.log(`Bracket UID: ${uid} | Stop edit threw`, error);
             edited = false;
+            reason = alertReason((error && error.message) || String(error));
         }
         if (edited === false) {
-            this.alert(`UID ${uid} | Could not cut the stop to the position ${amount} after the partial target.` +
-                ` Closing the rest at market.`);
+            let failure = `UID ${uid} | Could not cut the stop to the position ${amount} after the partial target:` +
+                ` ${reason}`;
+            if (!this._stopFitRetry.has(uid)) {
+                this._stopFitRetry.set(uid, this.host.clock.now() + STOP_FIT_RETRY_MS);
+                this.alert(`${failure}. The old stop (reduce_only) stays; the cut is tried once more on a poll at` +
+                    ` least ${STOP_FIT_RETRY_MS} ms from now, then the rest is closed at market.`);
+                return false;
+            }
+            this.alert(`${failure}, again. Closing the rest at market.`);
             await this.flattenBracket(uid);
             return false;
         }
+        this._stopFitRetry.delete(uid);
         this._stopFitSent.set(uid, amount);
         return true;
     }
@@ -1645,15 +1694,22 @@ class TradeManager {
      * fitStopToPosition. When an edit to this very size was already sent and the stop is still larger (an exchange
      * adapter that drops a failed edit silently), the rest is closed at market instead, so the stop is never left
      * larger than the position for more than one poll.
+     * A cut that was refused once (issue #252) waits for its retry time (false, nothing done), then is tried again,
+     * whether the stop is still larger or only its breakeven move is missing.
      * @param uid
      * @param stopOrder - the resting stop from the open orders
      * @returns {Promise<boolean|null>} null when the stop already fits (nothing done)
      */
     async refitStopIfLarger(uid, stopOrder) {
         let ab = this.activeBracket;
+        if (!ab || ab.uid !== uid || ab.state !== 'armed') {
+            return null;
+        }
+        if (this._stopFitRetry.has(uid)) {
+            return this.host.clock.now() < this._stopFitRetry.get(uid) ? false : await this.fitStopToPosition(uid);
+        }
         let size = this.readPositionSize();
-        if (!ab || ab.uid !== uid || ab.state !== 'armed' || !size ||
-            !(parseFloat(stopOrder['amount']) > Math.abs(size) + 1e-9)) {
+        if (!size || !(parseFloat(stopOrder['amount']) > Math.abs(size) + 1e-9)) {
             return null;
         }
         if (this._stopFitSent.get(uid) === Math.abs(size)) {
@@ -2224,9 +2280,16 @@ class TradeManager {
 
     /**
      * Send one trail or breakeven stop edit (issue #151). A refused edit (`false`) and a throw are handled the same
-     * way: one alert, always printed, naming the uid, the old stop, the wanted stop and the failures in a row for
-     * this uid. The old stop stays resting and still protects the position. There is no cap and no backoff: the
-     * next poll computes the stop again and retries, and a success resets the count.
+     * way: an alert naming the uid, the old stop, the wanted stop, the reason (with the exchange error code and
+     * message when the connector keeps one, issue #252) and the failures in a row for this uid. The old stop stays
+     * resting and still protects the position. There is no cap and no backoff: the next poll computes the stop again
+     * and retries. No refusal is classed as transient or permanent: each one counts the same.
+     *
+     * Issue #252 (docs/risk-limits.md, "Failed stop edits"): the alert prints on failures 1 and 3, then on every
+     * STOP_EDIT_ESCALATE_AT-th. At STOP_EDIT_ESCALATE_AT in a row (and again on any later failure while no halt is in
+     * force), one BRACKET ESCALATION line prints and the risk limits halt with `failed-stop-edits`: new entries are
+     * refused until an operator clears the halt, and the open position keeps its old stop (or is closed at market
+     * when `flattenOnHalt` is on). A success after failures prints one line and resets the count.
      * @param uid
      * @param orderId
      * @param amount
@@ -2236,22 +2299,39 @@ class TradeManager {
      */
     async moveStop(uid, orderId, amount, fromStop, toStop) {
         let edited;
-        let reason = 'refused';
+        let reason;
         try {
             edited = await this.broker.editStopOrder(orderId, amount, toStop);
+            reason = stopEditRefusal(this.broker.lastStopEditError, orderId);
         } catch (error) {
             edited = false;
-            reason = (error && error.message) || String(error);
+            reason = alertReason((error && error.message) || String(error));
         }
-        if (edited === false) {
-            let failures = (this._stopEditFailures.get(uid) || 0) + 1;
-            this._stopEditFailures.set(uid, failures);
-            this.alert(`UID ${uid} | Stop edit ${fromStop} -> ${toStop} failed: ${reason} (${failures} in a row).` +
-                ` The old stop stays; the next poll retries.`);
-            return false;
+        let edit = `UID ${uid} | Stop edit ${fromStop} -> ${toStop}`;
+        let failures = this._stopEditFailures.get(uid) || 0;
+        if (edited !== false) {
+            if (failures > 0) {
+                this.alert(`${edit} accepted after ${failures} failure${failures === 1 ? '' : 's'} in a row.`);
+            }
+            this._stopEditFailures.delete(uid);
+            return true;
         }
-        this._stopEditFailures.delete(uid);
-        return true;
+        failures++;
+        this._stopEditFailures.set(uid, failures);
+        if (failures === 1 || failures === 3 || failures % STOP_EDIT_ESCALATE_AT === 0) {
+            this.alert(`${edit} failed: ${reason} (${failures} in a row). The old stop stays; the next poll retries.`);
+        }
+        let risk = this.host.riskLimits;
+        if (failures === STOP_EDIT_ESCALATE_AT || (failures > STOP_EDIT_ESCALATE_AT && risk && !risk.isHalted())) {
+            this.alert(`${edit} failed ${failures} times in a row (last: ${reason}). ` + (risk ?
+                'Halting new entries (risk limit failed-stop-edits)' : 'There are no risk limits to halt') +
+                '; the old stop stays and every poll retries.', 'BRACKET ESCALATION');
+            if (risk) {
+                risk.halt('failed-stop-edits', `${failures} stop edits failed in a row`, `${STOP_EDIT_ESCALATE_AT}`,
+                    `${edit}, last: ${reason}`);
+            }
+        }
+        return false;
     }
 
     /**

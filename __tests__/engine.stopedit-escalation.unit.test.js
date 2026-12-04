@@ -59,6 +59,12 @@ describe('repeated stop-edit failures (issue #252)', () => {
         expect(alerts().map((m) => m.match(/failed: (.*) \(\d+ in a row\)/)[1])).toEqual(['refused', 'refused']);
     });
 
+    test('an error without a code (a lost connection) is shown without the word exchange', async () => {
+        const {tl} = makeLogic({connector: {editStopRefusal: {code: null, message: 'connection lost'}}});
+        await fail(tl, 1);
+        expect(alerts()[0]).toContain('failed: refused, error connection lost (1 in a row)');
+    });
+
     test('an exchange message is kept to one short line on the alert', async () => {
         const {tl} = makeLogic({connector: {editStopRefusal: {code: 11044, message: 'bad\nstate ' + 'x'.repeat(300)}}});
         await fail(tl, 1);
@@ -108,7 +114,7 @@ describe('repeated stop-edit failures (issue #252)', () => {
     test('with no risk limits on the host, the escalation line still prints', async () => {
         const {tl} = makeLogic({connector: {editStopRefusal: RATE_LIMIT}});
         tl.riskLimits = null;
-        await fail(tl, 10);
+        await fail(tl, 11);
         expect(lines('BRACKET ESCALATION')).toEqual([expect.stringContaining('no risk limits to halt')]);
     });
 });

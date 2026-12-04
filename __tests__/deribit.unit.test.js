@@ -429,6 +429,12 @@ describe('editStopOrder reports whether the exchange took the edit (issue #151)'
         api.editOrder = jest.fn(() => Promise.reject('timeout'));
         await expect(d.editStopOrder('ord-4', 30, 10000)).resolves.toBe(false);
         expect(d.lastStopEditError).toEqual({orderId: 'ord-4', code: null, message: 'timeout'});
+        api.editOrder = jest.fn(() => Promise.resolve({error: {code: 10001}}));
+        await expect(d.editStopOrder('ord-4', 30, 10000)).resolves.toBe(false);
+        expect(d.lastStopEditError).toEqual({orderId: 'ord-4', code: 10001, message: '{"code":10001}'});
+        api.editOrder = jest.fn(() => Promise.reject(null));
+        await expect(d.editStopOrder('ord-4', 30, 10000)).resolves.toBe(false);
+        expect(d.lastStopEditError).toEqual({orderId: 'ord-4', code: null, message: 'null'});
         api.editOrder = jest.fn(() => Promise.resolve({result: {}}));
         await expect(d.editStopOrder('ord-4', 30, 10000)).resolves.toBe(true);
         expect(d.lastStopEditError).toBeNull();
