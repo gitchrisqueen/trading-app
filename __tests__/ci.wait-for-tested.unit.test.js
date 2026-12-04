@@ -212,6 +212,15 @@ describe('scripts/ci/wait-for-tested.sh', () => {
         expect(wait(b).out).toBe(`skip ${b} missing`);
     });
 
+    test('release.yml calls the script and releases the HEAD it judged', () => {
+        const wf = fs.readFileSync(path.join(__dirname, '..', '.' + 'github', 'workflows', 'release.yml'), 'utf8');
+        expect(wf).toMatch(/VERDICT=\$\(bash scripts\/ci\/wait-for-tested\.sh "\$HEAD_SHA"\)/);
+        expect(wf).toMatch(/read -r DECISION JUDGED_SHA STATE FINAL_HEAD <<<"\$VERDICT"/);
+        expect(wf).toMatch(/echo "source_sha=\$FINAL_HEAD" >> "\$GITHUB_OUTPUT"/);
+        // The pre-check job holds the 20 minute wait; no other job's timeout changed.
+        expect(wf).toMatch(/precheck:[\s\S]*?timeout-minutes: 30[\s\S]*?release:[\s\S]*?timeout-minutes: 15/);
+    });
+
     test('rejects bad arguments', () => {
         const a = commit({ 'src/a.js': '1' }, 'feat: a');
         setup({ [a]: ['completed:success'] }, [a]);

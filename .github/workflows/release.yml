@@ -140,7 +140,7 @@ jobs:
           VERDICT=$(bash scripts/ci/wait-for-tested.sh "$HEAD_SHA")
           read -r DECISION JUDGED_SHA STATE FINAL_HEAD <<<"$VERDICT"
           if [ "$DECISION" != "go" ]; then
-            echo "::notice::$COUNT releasable commit(s), but not releasing: Jest on master is '${STATE:-missing}' for ${JUDGED_SHA:-HEAD $HEAD_SHA}. The next run tries again."
+            echo "::notice::$COUNT releasable commit(s), but not releasing: ${STATE:-missing} (judged ${JUDGED_SHA:-HEAD $HEAD_SHA}). The next run tries again."
             echo "go=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

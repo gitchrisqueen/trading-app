@@ -23,6 +23,11 @@ Run workflow, branch master). A cheap first job checks two things and stops befo
    Jest is running. A run that failed, was cancelled or was skipped stays "not yet" until Jest is re-run on
    that commit (Actions, TradingApp Workflow CI, Re-run) or a newer commit lands. The pre-check job's
    `timeout-minutes` is 30 for this reason.
+   A skip is a green run with one notice, `... but not releasing: <reason> (judged <sha>)`. The reasons:
+   `missing` (no Jest run vouches for HEAD, for example right after a push), `completed:<conclusion>`
+   (`failure`, `cancelled`, `skipped`), `time-limit:<state>` (still running after 20 minutes) and
+   `master-moved` (master moved a second time). A `gh` or `git` error during the wait fails the pre-check
+   step red, because the script runs under `set -e`: nothing is released, and the next hour decides again.
 
 When both hold, the release job runs `semantic-release`, which picks the version, pushes tag `vX.Y.Z` and
 creates a GitHub Release with generated notes. The pre-check is deliberately a little wider than
