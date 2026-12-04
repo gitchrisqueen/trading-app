@@ -13776,7 +13776,7 @@
     "failed": 0,
     "finished": 127,
     "n": 108,
-    "n_definition": "family, strategy, parameter hash, plain-run window, and repeat or result evidence",
+    "n_definition": "family, strategy, parameter hash, plain-run window or walk-forward fold layout, and repeat or result evidence",
     "new_trials": 144,
     "param_sets": 31,
     "repeats": 1,
