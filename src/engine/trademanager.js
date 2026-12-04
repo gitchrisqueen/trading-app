@@ -107,6 +107,8 @@ class TradeManager {
         this._partial = new Map();
         // Partial target (V08b): the stop size last sent per uid when the stop was cut to the position
         this._stopFitSent = new Map();
+        // Issue #151: failed trail or breakeven stop edits in a row, per uid (moveStop), for the alert line
+        this._stopEditFailures = new Map();
         // Variant V03 (zoneTradeMode 'break_retest'): the setup of each queued break bracket, by uid, until its retest
         // window ends (expireBreakRetests). Always empty under the reversal rules.
         this.breakRetests = new Map();
@@ -917,16 +919,20 @@ class TradeManager {
             this._bracketSeq++;
         }
         this._armedAmounts.delete(uid);
+        const riskFraction = this._openRisk.get(uid);
         this._openRisk.delete(uid);
-        this.recordTradeResult(uid);
+        this.recordTradeResult(uid, riskFraction);
     }
 
     /**
      * Risk limits (T24): a bracket whose legs were armed is finished; its result (the equity change since its
-     * legs were armed, fees included) feeds the loss streak. Unknown equity records nothing.
+     * legs were armed, fees included) feeds the loss streak. Unknown equity records nothing. With the share of equity
+     * the trade risked, the result also goes to the host's V09 sizing (recordSizingTrade), which ignores it unless
+     * params.riskSizing is set.
      * @param uid
+     * @param {number} [riskFraction] - the trade's loss at the stop as a share of equity, as recorded at its entry
      */
-    recordTradeResult(uid) {
+    recordTradeResult(uid, riskFraction) {
         if (!this._tradeEquity.has(uid)) {
             return;
         }
@@ -936,6 +942,9 @@ class TradeManager {
         this.observeRiskEquity();
         if (Number.isFinite(risk.equity) && Number.isFinite(start)) {
             risk.recordTradeResult(risk.equity - start);
+            if (typeof this.host.recordSizingTrade === 'function') {
+                this.host.recordSizingTrade({pnl: risk.equity - start, startEquity: start, riskFraction: riskFraction});
+            }
         }
     }
 
@@ -953,6 +962,7 @@ class TradeManager {
         this._filledAt.delete(uid);
         this._partial.delete(uid);
         this._stopFitSent.delete(uid);
+        this._stopEditFailures.delete(uid);
         this._finishedUids.delete(uid);
         this._finishedUids.add(uid);
         while (this._finishedUids.size > this.params.finishedUidsLimit) {
@@ -2041,7 +2051,8 @@ class TradeManager {
      * trail, or with `trailMode: 'structure'` the structure trail (V08a). A stop only moves toward profit, never to
      * or past the current price, and never closer to it than `minStopDistanceTicks` (exits.nextStop). R is the
      * label's risk (the stop the trade was planned with).
-     * An edit that fails leaves the old stop resting, which still protects the position; the next poll retries.
+     * An edit that fails leaves the old stop resting, which still protects the position; moveStop alerts and the next
+     * poll retries.
      * With `timeStopBars` above 0 (V08a), a bracket whose stop and target rest (an entry remainder may still rest)
      * is first checked for its time stop (closeAtTimeStop); a due time stop replaces the stop move.
      * @param bracketOrderMap
@@ -2103,13 +2114,40 @@ class TradeManager {
                 continue;
             }
             this.log(`Bracket UID: ${uid} | Moving stop ${currentStop} -> ${next.stop} (${next.reason})`);
-            try {
-                await this.broker.editStopOrder(stopOrder['order_id'], stopOrder['amount'], next.stop);
-            } catch (error) {
-                this.log(`Bracket UID: ${uid} | Stop edit failed; the old stop stays and the next poll retries`,
-                    error);
-            }
+            await this.moveStop(uid, stopOrder['order_id'], stopOrder['amount'], currentStop, next.stop);
         }
+    }
+
+    /**
+     * Send one trail or breakeven stop edit (issue #151). A refused edit (`false`) and a throw are handled the same
+     * way: one alert, always printed, naming the uid, the old stop, the wanted stop and the failures in a row for
+     * this uid. The old stop stays resting and still protects the position. There is no cap and no backoff: the
+     * next poll computes the stop again and retries, and a success resets the count.
+     * @param uid
+     * @param orderId
+     * @param amount
+     * @param fromStop - the stop resting now
+     * @param toStop - the stop wanted
+     * @returns {Promise<boolean>} true when the edit was accepted
+     */
+    async moveStop(uid, orderId, amount, fromStop, toStop) {
+        let edited;
+        let reason = 'refused';
+        try {
+            edited = await this.broker.editStopOrder(orderId, amount, toStop);
+        } catch (error) {
+            edited = false;
+            reason = (error && error.message) || String(error);
+        }
+        if (edited === false) {
+            let failures = (this._stopEditFailures.get(uid) || 0) + 1;
+            this._stopEditFailures.set(uid, failures);
+            this.alert(`UID ${uid} | Stop edit ${fromStop} -> ${toStop} failed: ${reason} (${failures} in a row).` +
+                ` The old stop stays; the next poll retries.`);
+            return false;
+        }
+        this._stopEditFailures.delete(uid);
+        return true;
     }
 
     /**
@@ -2326,7 +2364,7 @@ class TradeManager {
 
                     if (currentPrice >= nextStop) {
                         this.log(`^^^ Updating Sell Stop Market Order to ${nextStop} ^^^`);
-                        await this.broker.editStopOrder(orderId, tradeSize, nextStop);
+                        await this.moveStop(uid, orderId, tradeSize, stopPrice, nextStop);
                     }
 
 
@@ -2346,7 +2384,7 @@ class TradeManager {
 
                     if (currentPrice <= nextStop) {
                         this.log(`VVV Updating Buy Stop Market Order to ${nextStop} VVV`);
-                        await this.broker.editStopOrder(orderId, tradeSize, nextStop);
+                        await this.moveStop(uid, orderId, tradeSize, stopPrice, nextStop);
                     }
                 }
             }

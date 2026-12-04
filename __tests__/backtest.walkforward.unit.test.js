@@ -265,6 +265,7 @@ describe('candidates', () => {
         ['tsmom', {}, /fixed.*account risk/],
         ['carry', {}, /fixed.*benchmark/],
         ['sizingMode', 'legacy', /fixed.*account risk/],
+        ['riskSizing', {kelly: {}}, /fixed.*account risk/],
         ['instrumentSpec', {}, /fixed.*market/],
         ['startingEquity', 100, /fixed.*account/],
         ['someNewKey', true, /not a run-config key \(check the spelling\)/],

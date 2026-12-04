@@ -1,0 +1,31 @@
+{
+  "family": "v13-cost-aware-min-risk",
+  "purpose": "V13 (#180): skip trades whose planned risk is under 10 round-trip costs; full research range 2019-05-01 to 2025-12-01 (issue #204)",
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "minRiskCostMultiple": 10,
+  "portfolio": {
+    "id": "v13-n10-full",
+    "legs": [
+      {
+        "instrument": "BTC-PERPETUAL",
+        "timeframes": "daily",
+        "data": {
+          "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"
+        },
+        "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv"
+      },
+      {
+        "instrument": "ETH-PERPETUAL",
+        "timeframes": "daily",
+        "instrumentSpec": "data/deribit/ETH-PERPETUAL/instrument.json",
+        "startingEquity": 1,
+        "data": {
+          "manifest": "data/deribit/ETH-PERPETUAL/1/manifest.json"
+        },
+        "fundingHistory": "data/deribit/ETH-PERPETUAL/funding.csv",
+        "from": "2019-06-17"
+      }
+    ]
+  }
+}

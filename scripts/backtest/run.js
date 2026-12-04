@@ -23,6 +23,8 @@ const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, SCORING_RULES, SCORE_MOD
 const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
+// V09 (issue #104): volatility target and capped fractional Kelly, written only when set (docs/sizing.md)
+const {resolveRiskSizing} = require('../../src/engine/risksizing');
 const tsmom = require('../../src/strategies/tsmom');
 const fundingFilter = require('../../src/engine/fundingfilter');
 const slowTrend = require('../../src/engine/slowtrend');
@@ -52,8 +54,11 @@ const OPTIONAL_EXIT_KEYS = ['timeStopBars', 'partialTarget'];
 const OPTIONAL_EXIT_OFF = {timeStopBars: 0, partialTarget: null};
 // Entry filters (variants, each off by default and absent from the normalised config when off)
 const GATE_KEYS = ['slowTrendGate', 'fundingFilter', 'minRiskCostMultiple'];
+// Sizing keys written into the normalised config and the engine parameters only when set (V09)
+const OPTIONAL_SIZING_KEYS = ['riskSizing'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
-    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
+    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS,
+    OPTIONAL_SIZING_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 // Every key the run command accepts. A test requires each one to be classified as tunable or fixed for a walk-forward
@@ -68,7 +73,7 @@ const RUN_CONFIG_KEYS = Object.freeze([
     'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
     'zoneTradeMode', 'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory', 'carry', 'instrumentSpec',
     'startingEquity',
-].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS));
+].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS, OPTIONAL_SIZING_KEYS));
 
 function usage() {
     return 'Usage: npm run backtest -- --config <file.json> [--out <dir>] [--run-id <name>] [--quiet] ' +
@@ -210,6 +215,16 @@ function normaliseConfig(raw) {
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
+    // riskSizing (V09): every setting written out; a missing key is fixed-fraction sizing and stays out of the hash
+    const sizingParams = {};
+    if (raw.riskSizing !== undefined) {
+        try {
+            sizingParams.riskSizing = resolveRiskSizing(raw.riskSizing);
+        } catch (e) {
+            throw new Error(`Config ${e.message}`);
+        }
+        if (sizingMode !== 'spec') throw new Error("Config riskSizing needs sizingMode 'spec'");
+    }
     const timeframes = resolveTimeframes(raw.timeframes || 'daily', marketSetup);
     // The slow-trend gate (docs/variant-slow-trend.md) is written only when on, so an 'off' config hashes as master
     try {
@@ -229,7 +244,7 @@ function normaliseConfig(raw) {
         scoreMode: scoreMode,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
-    }, exitParams, funding, zoneMode,
+    }, exitParams, sizingParams, funding, zoneMode,
     gate,
     normaliseFundingFilter(raw),
     normaliseMinRiskCost(raw));
@@ -383,6 +398,8 @@ function engineParams(config) {
         ...zoneBreak.configEntry(config.zoneTradeMode),
         ...(config.slowTrendGate ? {slowTrendGate: config.slowTrendGate} : {}),
         ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {}),
+        ...Object.fromEntries(OPTIONAL_SIZING_KEYS.filter((key) => config[key] !== undefined)
+            .map((key) => [key, config[key]])),
         ...minRiskCostParams(config)};
 }
 
