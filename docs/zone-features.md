@@ -27,9 +27,10 @@ V10b (#239) adds the liquidity sweep, the volume ratio and the nesting, and exte
 ## No look-ahead
 
 A feature reads only bars of the zone's own timeframe that were closed at the decision time `now` (`bar.time + length
-<= now`). The bar still forming and every later bar are never read. The newest zone is detected again on every bar (a new array), so its features are computed again as its leg-out
-grows; once a newer zone exists the older one keeps the features it had. A test changes every bar after a cut time and
-checks that no decision before it changes.
+<= now`). The bar still forming and every later bar are never read. The newest zone is detected again on every bar (a
+new array), so its features are computed again as its leg-out grows; once a newer zone exists the older one keeps the
+features it had, so a feature describes the zone as known when it was last detected. A test changes every bar after a
+cut time and checks that no decision before it changes.
 
 ## Definitions
 
@@ -46,7 +47,8 @@ over the leg-out is above 0 (wicks that only touch are not a gap). `fvgSizeRatio
 zone height; 0 when there is none; null (empty in the CSV) when the height is 0. Reads: the last base bar, the leg-out
 bars and the bar after them, all closed. A leg-out candle whose next bar has not closed is skipped.
 
-**Order block.** True when the last base candle is the last candle of the opposite colour before the leg-out: for a
-demand zone a down candle (close below open), for a supply zone an up candle. A doji is not one. Reads: the last base
-bar only. Candles between the last base candle and the leg-out do not exist, because the base is the run of boring
-candles that ends where the leg-out begins.
+**Order block.** A narrow reading, not the search-back one some practitioners use: true when the last base candle
+itself is of the opposite colour to the leg-out, a down candle (close below open) for a demand zone and an up candle for
+a supply zone. A doji is not one. An opposite-coloured candle earlier in the base, or in the leg-in, is not looked for.
+Reads: the last base bar only. No candle lies between the last base candle and the leg-out, because the base is the run
+of boring candles that ends where the leg-out begins.
