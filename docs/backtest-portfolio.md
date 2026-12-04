@@ -236,3 +236,47 @@ while the run was in progress and changes the zone rules' scoring. So these tria
 are not comparable with zone runs made after it. Master's first `zone-baseline` trials (three-month A/B runs of T21's
 scoring, BTC daily, 2025-03-01 to 2025-06-01) arrived in that same merge, after this run had started, so they could
 not set the settings here. They are not the as-is baseline report of #61.
+
+
+## Breadth runs, full history to 2025-12-01 (V01d, issue #174, fixed before the first run)
+
+Written and committed on 2026-12-04 (UTC), before any run of this configuration. One portfolio run, the
+configuration committed as [examples/v01-breadth/full.portfolio.json](examples/v01-breadth/full.portfolio.json),
+portfolio id `v01-breadth-full`, family `v01-breadth`, on master c466503 plus this documentation commit.
+
+- **Legs, in this order** (as in the one-year run): 1 BTC-PERPETUAL daily, 2 ETH-PERPETUAL daily, 3 BTC-PERPETUAL
+  hourly, 4 ETH-PERPETUAL hourly.
+- **Rules: the current spec rules, not `scoringRules: "legacy"`.** No rule key is set, so every switch is at the
+  value `normaliseConfig` writes out on current master, T21's scoring (#149) included. The one-year run above is not
+  a comparison target either way: besides predating T21, it predates the risk limits (#145), the in-zone limit entry
+  fix (#184) and one bracket per zone pair (#207), so pinning the old scoring would not make the two comparable.
+  Decided before any run of this configuration.
+- **Range: from the first date each leg's data allows, to 2025-12-01** (the holdout boundary). Each leg needs its
+  1-minute bars for the warm-up and its funding history for the whole range, and starts on the first day that has
+  both:
+
+  | Leg | `from` | Binding data |
+  |---|---|---|
+  | 1 BTC daily | 2019-05-01 | Funding starts 2019-04-30 11:00 UTC, so 2019-05-01 is the first full day with funding. The 1-minute bars (from 2018-08-14 10:34) would allow 2018-11-17. |
+  | 2 ETH daily | 2019-06-17 | ETH 1-minute bars start 2019-03-14 13:03 UTC; the daily warm-up then starts 2019-03-15 08:00. |
+  | 3 BTC hourly | 2019-05-01 | Funding, as leg 1. The bars would allow 2018-11-16. |
+  | 4 ETH hourly | 2019-06-16 | ETH 1-minute bars; the hourly warm-up then starts 2019-03-15 00:00. |
+
+  A start before the funding history would replay months with no funding charged, which no venue had. The dates come
+  from the data alone; no result of these legs existed when they were fixed. Legs 2 and 4 set their own `from`; the
+  shared `from` is 2019-05-01.
+- **Shared trials.** On c466503, leg 1 has the config hash and parameter hash of the shared baseline
+  `tr_a19c7420c61d42a2` (issue #187), and leg 2 those of the off run's ETH leg of issue #204
+  (`adbee39f…`). They are run again in this portfolio because the pooled figures come only from one portfolio run of
+  all four legs; each counts as one more trial. Legs 3 and 4 (`8ae5c435…`, `ec2ded0f…`) have no earlier trial.
+- **Costs, equity, data.** As in the one-year run above: default broker costs, each instrument's own commissions,
+  funding from each `funding.csv`, 1 BTC or 1 ETH per leg, the 1-minute and funding files fetched with
+  `--to 2025-12-01`.
+- **Risk limits.** On, as in every backtest. A leg's figures are up to its first drawdown halt; each halt's limit
+  and date are quoted from the run log. A halt in a test window fails a go/no-go candidate.
+- **Run time.** The portfolio replays its legs one after another in one process. The first minutes of each leg give
+  its replay speed, from which the leg's time is projected. A watchdog outside the repo stops the run after 6 hours;
+  a stopped run stays in the ledger as abandoned trials.
+- **What is reported**, per leg and pooled: the trade count with an R multiple, mean R with its 95% weekly
+  block-bootstrap interval, the smallest edge the count can tell from zero, the halt and pauses, the first and last
+  entry, results by year, and the weekly overlap. Nothing is tuned or re-run with other settings.
