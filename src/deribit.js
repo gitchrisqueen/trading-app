@@ -8,6 +8,8 @@ const utils = require('./utils');
 const iDataConnector = require('./interfaces/iDataConnector');
 const liveGate = require('./engine/livegate');
 
+const MAX_REJECTIONS = 1000;
+
 const chalk = import("chalk").then(m => m.default || m);
 
 class Deribit extends iDataConnector {
@@ -29,6 +31,9 @@ class Deribit extends iDataConnector {
             (options && options.env) || process.env);
         this._chalk = null;
         this.loadChalk();
+        // Orders the exchange or the connector refused (issue #299), newest last, capped: a long live run must not
+        // grow it without bound. Same fields as the backtest's rejections.json, with the wall-clock time.
+        this._rejections = [];
         // Settlement currencies other than BTC whose account total is tracked (issue #154), each with its own
         // portfolio, filled by its account summary and its portfolio channel. BTC stays in `this.portfolio`.
         this._accountCurrencies = [...new Set(((options && options.accountCurrencies) || [])
@@ -802,7 +807,31 @@ class Deribit extends iDataConnector {
         return Object.assign({}, this._liveGate);
     }
 
+    /** The recorded order rejections, oldest first: {time, uid, label, order_type, reason}. A copy. */
+    getRejections() {
+        return this._rejections.map((r) => Object.assign({}, r));
+    }
+
+    _recordRejection(label, orderType, error) {
+        const parts = String(label).split('|');
+        parts.pop();
+        this._rejections.push({time: Date.now(), uid: parts.join('|'), label: label, order_type: orderType,
+            reason: error && error.message ? error.message : String(error)});
+        if (this._rejections.length > MAX_REJECTIONS) {
+            this._rejections.shift();
+        }
+    }
+
     async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false) {
+        try {
+            await this._placeOrder(instrument, orderType, orderSizeUSD, price, label, reduceOnly);
+        } catch (error) {
+            this._recordRejection(label, orderType, error);
+            throw error;
+        }
+    }
+
+    async _placeOrder(instrument, orderType, orderSizeUSD, price, label, reduceOnly) {
         if (!this._liveGate.allowed) {
             // Live gate (T24): refuse before anything reaches the exchange
             throw new Error(this._liveGate.message);

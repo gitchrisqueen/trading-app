@@ -290,7 +290,9 @@ function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies, 
     if (anomalies.length) {
         lines.push('## Ledger anomalies', '');
         anomalies.forEach(a => {
-            const detail = a.type === 'entry_open_at_end' ?
+            const detail = a.type === 'entry_rejected' ?
+                `: ${a.order_type} ${a.price}, refused by the broker: ${a.reason}` :
+                a.type === 'entry_open_at_end' ?
                 `: ${a.order_type} ${a.price}, rested ${Math.round(a.rested_minutes * 10) / 10} minutes to the ` +
                 `${a.rest_basis} (${a.note})` : '';
             lines.push(`- ${a.type} at ${new Date(a.time).toISOString()}${detail}`);
@@ -332,6 +334,13 @@ function generateReport(runDir, options = {}) {
     const requests = readJson(path.join(runDir, 'requests.json'), 'the order record');
     const caveats = [];
     checkHash('requests.json', requests, manifest.requests_sha256, caveats);
+    // Runs from before issue #299 have no rejections.json: null, so the log keeps its old wording
+    let rejections = null;
+    const rejectionsFile = path.join(runDir, 'rejections.json');
+    if (fs.existsSync(rejectionsFile)) {
+        rejections = readJson(rejectionsFile, 'the rejection record');
+        checkHash('rejections.json', rejections, manifest.rejections_sha256, caveats);
+    }
     let decisions = [];
     const decisionsFile = path.join(runDir, 'decisions.json');
     if (fs.existsSync(decisionsFile)) {
@@ -372,7 +381,7 @@ function generateReport(runDir, options = {}) {
         caveats.push('The replay window holds no 1-minute bars: MAE and MFE are empty.');
     }
 
-    const log = buildTradeLog({ledger, requests, decisions, spec, bars, markToMarket: mark});
+    const log = buildTradeLog({ledger, requests, rejections, decisions, spec, bars, markToMarket: mark});
     const funding = manifest.summary.account.funding_modelled;
     const metrics = computeMetrics(log.trades, {seed: options.seed, bootstrapReps: options.bootstrapReps, window,
         unfilledBrackets: log.unfilled.length, fundingModelled: funding});

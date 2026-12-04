@@ -183,6 +183,7 @@ class HistoricalDataConnector extends iDataConnector {
         this.clock = Object.freeze({now: () => this._now});
         this._barCallbacks = new Map();   // minutes -> [{timeframe, callback}]
         this.requests = [];               // every order call the engine made, with the simulated time
+        this.rejections = [];             // every placeOrder the simulated broker refused (issue #299)
         this.trace = options.trace ? [] : null;
         this.fatalError = null;           // first lookahead or warm-up error; the runner stops on it
         this._closePending = false;       // a market close was sent and has not reached a bar yet
@@ -418,7 +419,17 @@ class HistoricalDataConnector extends iDataConnector {
 
     async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false) {
         this._record('placeOrder', [instrument, orderType, orderSizeUSD, price, label, reduceOnly]);
-        return this.broker.placeOrder(instrument, orderType, orderSizeUSD, price, label, reduceOnly);
+        try {
+            return await this.broker.placeOrder(instrument, orderType, orderSizeUSD, price, label, reduceOnly);
+        } catch (error) {
+            // One record per refused request, beside requests (which stay as they were): the request's label and
+            // simulated time are the key. The error still reaches the engine.
+            const parts = String(label).split('|');
+            parts.pop();
+            this.rejections.push({time: this._now, uid: parts.join('|'), label: label, order_type: orderType,
+                reason: error && error.message ? error.message : String(error)});
+            throw error;
+        }
     }
 
     async cancelByLabel(label) {

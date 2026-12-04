@@ -11,6 +11,9 @@
 const {buildTradeLog} = require('../src/backtest/tradelog');
 const {renderReport} = require('../src/backtest/report');
 const HistoricalDataConnector = require('../src/backtest/historicalconnector');
+const Deribit = require('../src/deribit');
+const Connection = require('deribit-v2-ws-gitchrisqueen');
+const {computeMetrics} = require('../src/backtest/metrics');
 const {runBacktest} = require('../src/backtest/runner');
 const {MINUTE, TIMEFRAMES, INSTRUMENT, scenarioStore} = require('./fixtures/backtest-scenario');
 
@@ -76,8 +79,12 @@ describe('entry_rejected anomaly', () => {
 
     test('the report lists the reason', () => {
         const a = [{type: 'entry_rejected', time: at(40), order_type: 'buy_limit', price: 30, reason: 'invalid_price'}];
-        const text = renderReport({manifest: {run_id: 'x', config: {}, data: {}, summary: {}}, metrics: null,
-            trades: [], unfilled: [], caveats: [], anomalies: a, risk: null});
+        const manifest = {run_id: 'r', config_sha256: 'c', ledger_sha256: 'l', git: {}, data: {loaded_from: 'x',
+            manifest_sha256: 'm'}, summary: {bars_replayed: 1, account: {funding_modelled: true}},
+        config: {instrument: 'X', venue: 'v', from: 'a', to: 'b', timeframes: {HTF: 1, ITF: 1, LTF: 1},
+            broker: {}, startingEquityBTC: 1}};
+        const text = renderReport({manifest, metrics: computeMetrics([], {}), trades: [], unfilled: [], caveats: [],
+            anomalies: a});
         expect(text).toContain('- entry_rejected at 2024-01-10T00:40:00.000Z: buy_limit 30, refused by the broker: ' +
             'invalid_price');
     });
@@ -103,5 +110,41 @@ describe('the simulated broker connector records rejections', () => {
         const result = await runBacktest({connector, replayTo: replayFrom + MINUTE, engineFactory: () => ({
             init: async () => {}, drain: () => Promise.resolve()})});
         expect(result.rejections).toEqual([]);
+    });
+});
+
+describe('the live connector records rejections (issue #299)', () => {
+    let api, d;
+    beforeEach(() => {
+        api = new Connection();
+        api.WSdomain = 'test.deribit.com';
+        d = new Deribit(api, false);
+    });
+
+    test('an exchange error is recorded once with uid, time and reason, and still rejects', async () => {
+        api.buy = jest.fn(() => Promise.resolve({error: {code: 10001, message: 'post_only_reject'}}));
+        await expect(d.placeOrder('BTC-PERPETUAL', 'buy_limit', 100, 99, `${UID}|entry`, false)).rejects.toThrow();
+        const rejections = d.getRejections();
+        expect(rejections).toHaveLength(1);
+        expect(rejections[0]).toEqual({time: expect.any(Number), uid: UID, label: `${UID}|entry`,
+            order_type: 'buy_limit', reason: expect.stringContaining('post_only_reject')});
+    });
+
+    test('a refusal before anything is sent is recorded too, and an accepted order is not', async () => {
+        api.sell = jest.fn(() => Promise.resolve({result: {}}));
+        await expect(d.placeOrder('BTC-PERPETUAL', 'bogus', 100, 99, `${LATE}|entry`, false)).rejects.toThrow();
+        await d.placeOrder('BTC-PERPETUAL', 'sell_limit', 100, 99, `${UID}|entry`, false);
+        expect(d.getRejections().map(r => r.uid)).toEqual([LATE]);
+    });
+
+    test('the record is capped and getRejections returns a copy', async () => {
+        for (let i = 0; i < 1005; i++) {
+            await d.placeOrder('BTC-PERPETUAL', 'bogus', 1, 1, `u${i}|entry`, false).catch(() => {});
+        }
+        const list = d.getRejections();
+        expect(list).toHaveLength(1000);
+        expect(list[0].uid).toBe('u5');
+        list.pop();
+        expect(d.getRejections()).toHaveLength(1000);
     });
 });
