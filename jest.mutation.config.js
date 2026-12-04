@@ -1,9 +1,12 @@
 /*
  * Jest config for the mutation run only (docs/eval-mutation.md). `npm test` never reads it.
- * It runs the unit suites that reach the rule modules, with no coverage collection (Stryker does its own
- * per-test coverage analysis) and no notifications.
+ * scripts/eval/mutation.js sets MUTATION_TESTS to the unit suites of one module; with it unset, every
+ * engine and tradinglogic suite runs. No coverage collection (Stryker does its own per-test coverage
+ * analysis) and no notifications.
  */
 const base = require('./jest.config.js');
+
+const only = process.env.MUTATION_TESTS;
 
 module.exports = {
     ...base,
@@ -11,7 +14,7 @@ module.exports = {
     coverageThreshold: undefined,
     notify: false,
     verbose: false,
-    testMatch: [
+    testMatch: only ? only.split(',').map((file) => `**/${file}`) : [
         '**/__tests__/engine.*.unit.test.js',
         '**/__tests__/tradinglogic.*.unit.test.js',
         '**/__tests__/mutation.*.unit.test.js',
