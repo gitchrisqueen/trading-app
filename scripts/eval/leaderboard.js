@@ -56,8 +56,6 @@ function generate(dirs = {}) {
     const config = holdout.loadConfig(d.evalDir);
     const board = lb.buildLeaderboard({view, cards: readCards(d.cardsDir), holdoutStartMs: config.holdoutStartMs,
         holdoutStart: config.holdoutStart});
-    // The ledger tally includes amend records in its started total. The file reports those separately.
-    board.trials.started -= board.trials.amended;
     return {board, json: lb.stableStringify(board), markdown: lb.renderMarkdown(board)};
 }
 
@@ -74,7 +72,8 @@ function check(dirs = {}) {
 
         const {trialsDir} = Object.assign({}, DEFAULTS, dirs);
         const {records} = trials.loadLedgers(trialsDir);
-        const started = records.filter(record => record.stage === 'started').length;
+        // The board's started total counts amend records too (each stands for a trial that lost its record)
+        const started = records.filter(record => record.stage === 'started' || record.stage === 'amend').length;
         const counted = first.board.inputs.ledger_files.reduce((total, file) => total + file.records, 0);
         if (first.board.trials.started !== started) {
             problems.push(`Expected ${started} started records, counted ${first.board.trials.started}`);

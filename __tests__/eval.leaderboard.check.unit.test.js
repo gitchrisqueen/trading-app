@@ -24,7 +24,8 @@ test('the live ledger generates identical JSON and Markdown twice', () => {
 test('the live leaderboard counts every ledger record', () => {
     const {records} = trials.loadLedgers(cli.DEFAULTS.trialsDir);
     const {board} = live;
-    expect(board.trials.started).toBe(records.filter(record => record.stage === 'started').length);
+    const startedOrAmended = records.filter(record => record.stage === 'started' || record.stage === 'amend');
+    expect(board.trials.started).toBe(startedOrAmended.length);
     expect(board.inputs.ledger_files.reduce((sum, file) => sum + file.records, 0)).toBe(records.length);
     expect(board.trials.n).toBe(board.trials.distinct_configurations);
 });
