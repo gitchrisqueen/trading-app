@@ -19,6 +19,7 @@
 
 const candles = require('./candles');
 const {DEFAULT_PARAMS} = require('./params');
+const {compareKeys} = require('./barseries');
 
 const ZONE_TYPE = Object.freeze({DEMAND: 'demand', SUPPLY: 'supply'});
 const DETECTION = Object.freeze({SPEC: 'spec', LEGACY: 'legacy'});
@@ -355,12 +356,245 @@ function updateZoneMap(previous, bars, scanStart, p = DEFAULT_PARAMS, removedKey
 }
 
 /**
+ * Every spec structure the zone updates of one timeframe have found, with its first invalidating bar once it has one
+ * (issue #134). With it a zone update can start below the bars still held and give exactly what a scan of every bar
+ * from its start would give (`updateZoneMapBounded`). Keys are the zones' first base bar times.
+ */
+class ZoneRegistry {
+    constructor() {
+        this.entries = new Map();   // key -> {zone, invalidation: ({time, close, reason}|null), pendingFrom}
+        this.keys = [];             // the keys, ascending
+        this.pending = new Set();   // keys whose pendingFrom is set
+    }
+
+    get size() {
+        return this.keys.length;
+    }
+
+    get(key) {
+        return this.entries.get(key);
+    }
+
+    /** Store a structure's latest zone; its invalidation is kept when it already has one. */
+    setZone(key, zone) {
+        let entry = this.entries.get(key);
+        if (entry) {
+            entry.zone = zone;
+            return entry;
+        }
+        // pendingFrom: set while the invalidation (or its absence) rests on the newest bar, which may still change; the
+        // next update checks the structure again from that bar
+        entry = {zone: zone, invalidation: null, pendingFrom: null};
+        this.entries.set(key, entry);
+        let i = lowerBoundKeys(this.keys, key);
+        this.keys.splice(i, 0, key);
+        return entry;
+    }
+
+    /** Keys with `from <= key < to`, ascending. */
+    keysBetween(from, to) {
+        let out = [];
+        for (let i = lowerBoundKeys(this.keys, from); i < this.keys.length && this.keys[i] < to; i++) {
+            out.push(this.keys[i]);
+        }
+        return out;
+    }
+
+    /** Forget the structures with a key at or after `from` that are not in `keep`. */
+    deleteFromExcept(from, keep) {
+        // Only the tail from `from` on is touched, so the cost does not grow with the registry
+        let start = lowerBoundKeys(this.keys, from);
+        let tail = this.keys.splice(start);
+        for (const key of tail) {
+            if (keep.has(key)) {
+                this.keys.push(key);
+            } else {
+                this.entries.delete(key);
+                this.pending.delete(key);
+            }
+        }
+    }
+
+    /**
+     * Record a structure's first invalidating bar (or none) as of `bars`. When it is the newest bar, or there is none,
+     * the answer may change with the newest bar, so the structure is checked again from the newest bar next time.
+     * @private
+     */
+    settle(key, hit, bars) {
+        let entry = this.entries.get(key);
+        let newest = bars.length > 0 ? bars[bars.length - 1].time : undefined;
+        entry.invalidation = hit;
+        entry.pendingFrom = hit === null ? (newest === undefined ? entry.pendingFrom : newest) :
+            (hit.time === newest ? hit.time : null);
+        if (entry.pendingFrom === null) {
+            this.pending.delete(key);
+        } else {
+            this.pending.add(key);
+        }
+    }
+
+    /** A structure the zone map holds: its own update checks it on every bar. @private */
+    markValid(key) {
+        let entry = this.entries.get(key);
+        entry.invalidation = null;
+        entry.pendingFrom = null;
+        this.pending.delete(key);
+    }
+
+    /**
+     * Check again the structures outside the zone map whose invalidation (or its absence) rested on the newest bar,
+     * over `bars` from that bar on (the bars before it are final and did not invalidate them).
+     * @param {Array<Object>} bars - in time order, starting at or before every pending bar
+     * @param {Object} p - parameters
+     */
+    recheckPending(bars, p) {
+        for (const key of Array.from(this.pending)) {
+            let entry = this.entries.get(key);
+            let from = entry.pendingFrom;
+            this.settle(key, zoneInvalidation(entry.zone, bars.filter((bar) => bar.time >= from), p), bars);
+        }
+    }
+}
+
+/** First index in ascending `keys` whose key is >= `t`. @private */
+function lowerBoundKeys(keys, t) {
+    let lo = 0;
+    let hi = keys.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (keys[mid] < t) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/**
+ * `updateZoneMap` when the bars before `cut` may have been evicted (issue #134). `bars` are the bars from
+ * max(scanStart, cut) on. The part of the scan below `cut` comes from `registry`, so the answer is the same as
+ * `updateZoneMap(previous, <every bar from scanStart on>, scanStart, p, removedKeys)`, in the same order:
+ *
+ * - `cut` is a scan start already used (the first leg-in bar of a zone, so the bar before it is boring): no structure
+ *   with a key at or after it has a leg-in that starts before it, so a scan of the held bars from `cut` finds those
+ *   structures exactly, and the registry holds every structure with a key before it.
+ * - A structure below `cut` that the scan would find again is either the zone that starts the scan (still valid: the
+ *   same zone, its measures kept) or one removed earlier whose key was since forgotten. The bars before `cut` are
+ *   final (only the newest bar of a timeframe changes, as the freshness counter assumes, T20), so its first
+ *   invalidating bar is the one recorded when it was removed, and the zones still held have no invalidating bar
+ *   before `cut`.
+ *
+ * Changes `registry`: it records the structures the held bars give and the invalidations found.
+ * @param {Map<number, Array<Object>>} previous
+ * @param {Map<*, Object>|Array<Object>} bars - the bars from max(scanStart, cut) on, in time order
+ * @param {number|undefined} scanStart - `getScanStartTime(previous)`
+ * @param {number} cut - the oldest bar time the bars cover in full (-Infinity when none was evicted)
+ * @param {ZoneRegistry} registry
+ * @param {Object} [p] - parameters
+ * @param {Set<number>} [removedKeys]
+ * @returns {{zones: Map<number, Array<Object>>, invalidated: Array<Object>}}
+ */
+function updateZoneMapBounded(previous, bars, scanStart, cut, registry, p = DEFAULT_PARAMS, removedKeys = new Set()) {
+    let start = scanStart === undefined ? -Infinity : scanStart;
+    let list = Array.from(bars.values());
+    // Removed structures whose invalidation rested on the bar that was newest: that bar is final now
+    registry.recheckPending(list, p);
+    let merged = new Map();
+    for (const [key, zone] of previous) {
+        if (scanStart !== undefined && key < scanStart) {
+            merged.set(key, zone);
+        }
+    }
+    // Below the cut: the structures the scan would find again, from the registry, oldest first
+    let known = new Map();
+    if (start < cut) {
+        for (const key of registry.keysBetween(start, cut)) {
+            if (!removedKeys.has(key)) {
+                let entry = registry.get(key);
+                merged.set(key, previous.has(key) ? previous.get(key) : entry.zone);
+                if (entry.invalidation !== null) {
+                    known.set(key, entry.invalidation);
+                }
+            }
+        }
+    }
+    // From the cut (or the scan start) on: the bars themselves
+    let found = findSpecZones(list, p);
+    registry.deleteFromExcept(Math.max(start, cut), found);
+    for (const [key, zone] of found) {
+        registry.setZone(key, zone);
+        if (!removedKeys.has(key)) {
+            merged.set(key, zone);
+        } else if (registry.get(key).invalidation === null && !registry.pending.has(key)) {
+            // Removed before the registry knew it: check it like the other removed structures
+            registry.settle(key, zoneInvalidation(zone, list, p), list);
+        }
+    }
+    let kept = new Map();
+    let invalidated = [];
+    for (const [key, zone] of merged) {
+        let hit = known.has(key) ? known.get(key) : (isSpecZone(zone) ? zoneInvalidation(zone, list, p) : null);
+        if (!registry.get(key)) {
+            registry.setZone(key, zone);
+        }
+        if (hit) {
+            registry.settle(key, hit, list);
+            invalidated.push(Object.assign({key: key, zone: zone}, hit));
+        } else {
+            registry.markValid(key);
+            kept.set(key, zone);
+        }
+    }
+    return {zones: kept, invalidated: invalidated, found: found};
+}
+
+/**
+ * A scan cut for a timeframe with no zone (issue #134): the first bar of the newest run of exciting bars that follows
+ * a boring bar and is itself followed by a boring bar that is not the newest bar. No structure with a key before it
+ * reads a bar from it on except that run, which is final, and none with a key at or after it has a leg-in that starts
+ * before it, so `updateZoneMapBounded` may take the structures before it from the registry. Undefined when there is
+ * none.
+ * @param {Array<Object>} bars - bars in time order, the newest last
+ * @param {Object} [p] - parameters (`excitingBodyFraction`)
+ * @returns {number|undefined}
+ */
+function getStructureBoundary(bars, p = DEFAULT_PARAMS) {
+    let exciting = (i) => candles.isExcitingBar(bars[i], p.excitingBodyFraction);
+    // i: the boring bar that ends the run; it must not be the newest bar
+    for (let i = bars.length - 2; i >= 2; i--) {
+        if (exciting(i) || !exciting(i - 1)) {
+            continue;
+        }
+        let start = i - 1;
+        while (start > 0 && exciting(start - 1)) {
+            start--;
+        }
+        if (start > 0) {
+            return bars[start].time;
+        }
+    }
+    return undefined;
+}
+
+/**
  * Time key of the newest base in a base map, compared as numbers; undefined for an empty map.
  * @param {Map<number, Array<Object>>} baseMap
  * @returns {number|undefined}
  */
 function getNewestBaseTime(baseMap) {
-    return Array.from(baseMap.keys()).sort((a, b) => a - b).pop();
+    // The largest key, in one pass (issue #134). Keys are finite numbers (bar times); for any other key the old
+    // numeric sort decides, so the answer is the same in every case
+    let newest;
+    for (const key of baseMap.keys()) {
+        if (typeof key !== 'number' || !Number.isFinite(key)) {
+            return Array.from(baseMap.keys()).sort((a, b) => a - b).pop();
+        }
+        if (newest === undefined || key > newest) {
+            newest = key;
+        }
+    }
+    return newest;
 }
 
 /**
@@ -412,10 +646,17 @@ function classifyZones(bases, currentPrice, isFresh, zones = getZoneTypes()) {
  * @returns {Array<Object>|false}
  */
 function getLatestZone(zoneTypeMap) {
-    let mapDesc = new Map([...zoneTypeMap.entries()].sort());
-    let desc = Array.from(mapDesc.values());
-    let zone = desc.pop();
-    return (zone) ? zone : false;
+    // One pass instead of a sort (issue #134). `[...entries].sort()` orders the entries by their strings, "key,zone";
+    // Map keys are distinct, so the string of the key followed by a comma decides (barseries.compareKeys)
+    let latest;
+    let latestKey;
+    for (const [key, zone] of zoneTypeMap) {
+        if (latest === undefined || compareKeys(key, latestKey) > 0) {
+            latest = zone;
+            latestKey = key;
+        }
+    }
+    return (latest) ? latest : false;
 }
 
 /**
@@ -426,15 +667,26 @@ function getLatestZone(zoneTypeMap) {
  * @returns {Array<Object>|false}
  */
 function getOpposingZoneFrom(zoneTypeMap, zoneFirstTime) {
-    let mapDesc = new Map([...zoneTypeMap.entries()].sort());
-    let desc = Array.from(mapDesc.values());
-    let zone = false;
-    if (desc.length > 0) {
-        do {
-            zone = desc.pop();
-        } while (desc.length > 0 && zone[0].time >= zoneFirstTime);
+    // One pass instead of a sort (issue #134), in the order of `getLatestZone`: the last zone in that order whose
+    // first bar is before zoneFirstTime, else the first zone in that order
+    let first;
+    let firstKey;
+    let best;
+    let bestKey;
+    for (const [key, zone] of zoneTypeMap) {
+        if (first === undefined || compareKeys(key, firstKey) < 0) {
+            first = zone;
+            firstKey = key;
+        }
+        if (zone[0].time < zoneFirstTime && (best === undefined || compareKeys(key, bestKey) > 0)) {
+            best = zone;
+            bestKey = key;
+        }
     }
-    return zone;
+    if (best !== undefined) {
+        return best;
+    }
+    return first === undefined ? false : first;
 }
 
 module.exports = {
@@ -455,6 +707,9 @@ module.exports = {
     getScanStartTime,
     getOldestRetainedTime,
     updateZoneMap,
+    updateZoneMapBounded,
+    getStructureBoundary,
+    ZoneRegistry,
     getNewestBaseTime,
     getZoneTypes,
     classifyZones,

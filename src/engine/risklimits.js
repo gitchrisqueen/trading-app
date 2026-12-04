@@ -21,11 +21,20 @@
 
 const fs = require('fs');
 const path = require('path');
+const {performance} = require('perf_hooks');
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const STATE_VERSION = 1;
+
+/**
+ * The default monotonic clock, in ms: performance.now(). Setting or stepping the host's wall clock does not move it,
+ * so the clock-jump check (#168) compares the wall clock with it.
+ */
+const MONOTONIC_CLOCK = Object.freeze({now: () => performance.now()});
+/** The default for `maxClockJumpMs`: one hour. */
+const DEFAULT_MAX_CLOCK_JUMP_MS = HOUR_MS;
 
 /** Lock files this process holds (fileStore with `lock`). */
 const HELD_LOCKS = new Set();
@@ -189,8 +198,10 @@ function fileStore(file, io = {}) {
     const lockPath = `${resolved}.lock`;
     const held = io.heldLocks || HELD_LOCKS;
     let locked = false;
+    let token = null;
     if (io.lock) {
-        // One engine per state file: a second one would overwrite the first one's halt. The lock file holds the pid.
+        // One engine per state file: a second one would overwrite the first one's halt. The lock file holds the pid
+        // and a token unique to this store (`<pid>:<tag>`), so a lock is told apart from a later one with the same pid.
         // A second store in this process is refused from the in-process set. A lock left by a process that no
         // longer runs is taken over, and so is one holding this process's own pid that this process does not hold
         // (a container restarted with the same pid).
@@ -207,18 +218,101 @@ function fileStore(file, io = {}) {
                 return e.code === 'EPERM';
             }
         });
-        try {
-            fsys.writeFileSync(lockPath, String(pid), {flag: 'wx', mode: 0o600});
-        } catch (e) {
-            if (e.code !== 'EEXIST') {
+        const sleep = io.wait || ((ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms));
+        const tag = `${pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+        token = `${pid}:${tag}`;
+        const removeQuietly = (target) => {
+            try {
+                fsys.unlinkSync(target);
+            } catch (e) {
+                // already gone
+            }
+        };
+        // Creates `target` holding this store's token, or returns false when it exists. The token is written to a
+        // private file first and hard-linked to `target`; link fails with EEXIST when `target` exists, so exactly one
+        // process creates it, and it is never seen empty or half written.
+        const publish = (target) => {
+            const tmp = `${target}.${tag}.tmp`;
+            try {
+                fsys.writeFileSync(tmp, token, {flag: 'wx', mode: 0o600});
+                try {
+                    fsys.linkSync(tmp, target);
+                    return true;
+                } catch (e) {
+                    if (e.code === 'EEXIST') {
+                        return false;
+                    }
+                    throw e;
+                }
+            } finally {
+                removeQuietly(tmp);
+            }
+        };
+        const readRaw = (target) => {
+            try {
+                return String(fsys.readFileSync(target, 'utf8')).trim();
+            } catch (e) {
+                if (e.code === 'ENOENT') {
+                    return null;
+                }
                 throw e;
             }
-            const holder = parseInt(String(fsys.readFileSync(lockPath, 'utf8')).trim(), 10);
+        };
+        // An empty or unparsable lock may be a writer between its create and its write (versions before #167 wrote
+        // in two steps): read it again after a short bounded wait before judging it.
+        const readSettled = () => {
+            let raw = readRaw(lockPath);
+            for (let i = 0; raw !== null && !(parseInt(raw, 10) > 0) && i < 3; i += 1) {
+                sleep(10);
+                raw = readRaw(lockPath);
+            }
+            return raw;
+        };
+        const takeoverPath = `${lockPath}.takeover`;
+        let acquired = false;
+        for (let attempt = 0; !acquired && attempt < 4; attempt += 1) {
+            if (publish(lockPath)) {
+                acquired = true;
+                break;
+            }
+            const seen = readSettled();
+            if (seen === null) {
+                continue; // released meanwhile: try to create it again
+            }
+            const holder = parseInt(seen, 10);
             if (Number.isInteger(holder) && holder > 0 && holder !== pid && alive(holder)) {
                 throw new Error(`the risk state file ${resolved} is in use by process ${holder}` +
                     ` (lock ${lockPath}); run one engine per state file`);
             }
-            fsys.writeFileSync(lockPath, String(pid), {mode: 0o600});
+            // A stale lock is removed only by the process that holds `<lock>.takeover`, and only while it still
+            // holds what was judged stale: the same content, and every lock this version writes carries a unique
+            // token, so a lock created meanwhile by a process with the stale pid differs. A lock is never replaced
+            // in place: a fresh one appears only through publish, which fails if any lock exists. So two takers
+            // cannot both win, and a live lock created meanwhile is never removed.
+            if (!publish(takeoverPath)) {
+                sleep(10);
+                continue;
+            }
+            try {
+                if (readRaw(lockPath) === seen) {
+                    fsys.unlinkSync(lockPath);
+                    acquired = publish(lockPath); // false: another process created it after the unlink
+                }
+            } finally {
+                try {
+                    fsys.unlinkSync(takeoverPath);
+                } catch (e) {
+                    // Left behind, it makes every later start that finds a stale lock refuse: say why
+                    console.error(`[risklimits] could not remove the takeover file ${takeoverPath}: ${e.message};` +
+                        ' remove it by hand once no other engine is starting');
+                }
+            }
+        }
+        if (!acquired) {
+            const taker = readRaw(takeoverPath);
+            throw new Error(`could not take the lock ${lockPath} of the risk state file ${resolved}` +
+                (taker === null ? '; try again' : `: a takeover is in progress or was interrupted (${takeoverPath}` +
+                    ` names process ${parseInt(taker, 10) || taker}); if no engine runs, remove that file by hand`));
         }
         locked = true;
         held.add(lockPath);
@@ -226,15 +320,17 @@ function fileStore(file, io = {}) {
     return {
         kind: 'file',
         path: resolved,
-        /** Remove the lock (a clean stop). */
+        /** Remove the lock (a clean stop), only while it still holds this store's token. */
         release: () => {
             if (locked) {
                 locked = false;
                 held.delete(lockPath);
                 try {
-                    fsys.unlinkSync(lockPath);
+                    if (String(fsys.readFileSync(lockPath, 'utf8')).trim() === token) {
+                        fsys.unlinkSync(lockPath);
+                    }
                 } catch (e) {
-                    // already gone
+                    // already gone, or unreadable: never remove a lock that may not be ours
                 }
             }
         },
@@ -286,15 +382,34 @@ class RiskLimits {
      * @param {Object} [o.store] - {load(), save(state)}; default memoryStore()
      * @param {function(): (string|null)} [o.killSwitch] - default: never set
      * @param {function(Object): void} [o.onAlert] - called with every alert; errors in it are ignored
+     * @param {{now: function(): number}} [o.monotonicClock] - a clock in ms that changes to the host's wall clock do
+     *     not move; default performance.now(). A backtest passes its simulated clock, which then never disagrees
+     * @param {number} [o.maxClockJumpMs] - the most, in ms, that `clock` and `monotonicClock` may move apart between
+     *     two checks before the engine halts with `clock-skew`; above 0 and at most one day; default one hour
      */
-    constructor({clock, params, store = memoryStore(), killSwitch = () => null, onAlert = null} = {}) {
+    constructor({clock, params, store = memoryStore(), killSwitch = () => null, onAlert = null,
+        monotonicClock = MONOTONIC_CLOCK, maxClockJumpMs = DEFAULT_MAX_CLOCK_JUMP_MS} = {}) {
         if (!clock || typeof clock.now !== 'function') {
             throw new TypeError('RiskLimits: clock must have a now() method');
         }
         if (onAlert !== null && typeof onAlert !== 'function') {
             throw new TypeError('RiskLimits: onAlert must be a function');
         }
+        // The clock-jump check fails closed: no way to turn it off, and a bad setting stops the start
+        const mono = monotonicClock && typeof monotonicClock.now === 'function' ? monotonicClock.now() : undefined;
+        if (!isNum(mono)) {
+            throw new TypeError('RiskLimits: monotonicClock must have a now() method that returns a finite number' +
+                ' of ms');
+        }
+        if (!(isNum(maxClockJumpMs) && maxClockJumpMs > 0 && maxClockJumpMs <= DAY_MS)) {
+            throw new TypeError(`RiskLimits: maxClockJumpMs must be a number of ms above 0 and at most ${DAY_MS}` +
+                ` (one day); got ${String(maxClockJumpMs)}`);
+        }
         this.clock = clock;
+        this.monotonicClock = monotonicClock;
+        this.maxClockJumpMs = maxClockJumpMs;
+        // Both clocks at the last check; moved to every check (see _checkClock)
+        this._clockAnchor = {wall: clock.now(), mono: mono};
         this.params = params;
         this.store = store;
         this.killSwitch = killSwitch;
@@ -411,6 +526,42 @@ class RiskLimits {
         return true;
     }
 
+    /**
+     * The clock-jump check (#168), run before the trading day or a pause is read. Compares how far the wall clock
+     * and the monotonic clock moved since the last check. When they differ by more than `maxClockJumpMs`, either
+     * way, the wall clock jumped (or the host was suspended), so the trading day and the pauses cannot be trusted:
+     * halt with `clock-skew`. A reading that is not a finite number also halts. The anchor moves to every check, so
+     * slow drift between the two clocks never adds up, and a halt does not trip again on the next check. A halt
+     * already in force is kept and not alerted again (`halt`). Returns true when the clocks disagree.
+     * @returns {boolean}
+     */
+    _checkClock() {
+        const wall = this.clock.now();
+        let mono;
+        try {
+            mono = this.monotonicClock.now();
+        } catch (e) {
+            mono = NaN;
+        }
+        const wallMoved = wall - this._clockAnchor.wall;
+        const monoMoved = mono - this._clockAnchor.mono;
+        const drift = wallMoved - monoMoved;
+        const threshold = `${this.maxClockJumpMs} ms either way`;
+        if (!isNum(drift)) {
+            // A reading that is not a finite number: the anchor stays, and the clocks cannot be trusted (fail closed)
+            this.halt('clock-skew', 'not a number', threshold, 'a clock reading is not a finite number');
+            return true;
+        }
+        this._clockAnchor = {wall: wall, mono: mono};
+        if (Math.abs(drift) <= this.maxClockJumpMs) {
+            return false;
+        }
+        const direction = drift > 0 ? 'forward' : 'back';
+        this.halt('clock-skew', `${drift} ms`, threshold, `the wall clock moved ${direction} ${Math.abs(drift)} ms` +
+            ' against the monotonic clock since the last check (a clock jump, or a suspended host)');
+        return true;
+    }
+
     /** Check the kill switch; set means halt. Returns true when it is set. */
     checkKillSwitch() {
         let tripped = this.killSwitch();
@@ -437,6 +588,10 @@ class RiskLimits {
         const p = this.params;
         const s = this.state;
         let changed = false;
+        if (this._checkClock()) {
+            // The wall clock cannot be trusted: do not roll the trading day on it
+            return;
+        }
         const day = tradingDayStart(now, p.dayStartHourUtc);
         if (s.dayStart !== null && s.dayStart - day > DAY_MS) {
             // The saved trading day is more than a day ahead of the clock: the clock jumped forward once (and the
@@ -565,6 +720,7 @@ class RiskLimits {
      */
     activeTrip() {
         this.checkKillSwitch();
+        this._checkClock();
         const s = this.state;
         if (s.halt) {
             return `halted (${s.halt.limit}${s.halt.reason ? `: ${s.halt.reason}` : ''})`;
@@ -660,5 +816,6 @@ function clearHalt(state, {by, now, resetHighWater = false}) {
 
 module.exports = {
     RiskLimits, RISK_PARAM_RULES, assertRiskParams, tradingDayStart, freshState, validateState, memoryStore,
-    fileStore, assertStatePath, killSwitchCheck, clearHalt, releaseOnExit, REPO_ROOT, DAY_MS
+    fileStore, assertStatePath, killSwitchCheck, clearHalt, releaseOnExit, REPO_ROOT, DAY_MS, MONOTONIC_CLOCK,
+    DEFAULT_MAX_CLOCK_JUMP_MS
 };

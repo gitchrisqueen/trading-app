@@ -272,7 +272,9 @@ function exchange() {
 
 /** An engine on the fake, with a settable clock and a settable list of closed LTF bars. */
 function engine(x, params, clock = {t: T}) {
-    const tl = new TradingLogic(x, false, {params, clock: {now: () => clock.t}});
+    // The settable clock is simulated time, so it is also the monotonic clock of the clock-jump check (#168)
+    const fake = {now: () => clock.t};
+    const tl = new TradingLogic(x, false, {params, clock: fake, monotonicClock: fake});
     tl.LTF = LTF;
     tl.insturmentTimeframeMap = new Map([[LTF, INSTRUMENT]]);
     tl.bracketReleaseGraceMs = 0;

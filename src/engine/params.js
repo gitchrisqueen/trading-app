@@ -32,6 +32,9 @@ const DEFAULT_PARAMS = Object.freeze({
     invalidateDepth: 0.5,
     // Invalidated zones kept per timeframe for logging (not traded)
     invalidatedZoneHistory: 50,
+    // Variant V03 (src/engine/zonebreak.js, docs/variant-zone-break.md): `zoneTradeMode: 'break_retest'` trades the
+    // retest of a fresh zone that broke instead of the reversal at it. Deliberately not a default here: absent means
+    // 'reversal', so every parameter set and parameter hash without it is unchanged.
 
     // --- Freshness (T20, spec section 5) ---
     // 'spec' (default): count visits to the zone after its leg-out (src/engine/freshness.js). 'legacy': the count
@@ -54,6 +57,10 @@ const DEFAULT_PARAMS = Object.freeze({
     // timeframe, untested). 'legacy': the behaviour before T22, kept for backtest comparison only. A live
     // start-up refuses it (assertContextRules).
     contextRules: 'spec',
+
+    // --- Slow-trend gate (variant V02, src/engine/slowtrend.js, docs/variant-slow-trend.md) ---
+    // `slowTrendGate: 'on'` blocks a zone trade against the slow trend. It is deliberately not a default here: absent
+    // means off, so every parameter set and parameter hash without it is unchanged.
 
     // --- Curve (HTF) ---
     // The range between supply and demand proximal lines is split into this many parts

@@ -6,7 +6,8 @@
 // removeFirstBarFromMap, addSubscribedBarToMap), plus init() and the bar callback it subscribes.
 
 const f = require('./fixtures/candles');
-const {makeLogic, useFixedClock, HTF, ITF, LTF, INSTRUMENT, LEGACY_RULES, LEGACY_ZONES} = require('./fixtures/harness');
+const {makeLogic, useFixedClock, HTF, ITF, LTF, INSTRUMENT, LEGACY_RULES, LEGACY_ZONES, LEGACY_SCORING} =
+    require('./fixtures/harness');
 
 beforeEach(useFixedClock);
 afterEach(() => jest.useRealTimers());
@@ -71,10 +72,13 @@ describe('addBarToMap', () => {
     });
 });
 
+// The eviction rule before #134 (every bar from the oldest known zone onward). It still applies under any legacy rule
+// set, so these tests run under `scoringRules: 'legacy'`; the rule under the spec rules is tested in
+// engine.boundedbars.unit.test.js.
 describe('removeFirstBarFromMap', () => {
     test('removes the oldest bar of that timeframe and nothing else', () => {
         // T11: it used to delete from this.barMap, keyed by timeframe, so no bar was ever evicted.
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR, [ITF]: f.DBR}});
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR, [ITF]: f.DBR}, logic: LEGACY_SCORING});
         expect(tl.removeFirstBarFromMap(LTF)).toBe(true);
         expect(keyIndexes(tl.barMap.get(LTF))).toEqual([1, 2, 3, 4, 5]);
         expect(keyIndexes(tl.barMap.get(ITF))).toEqual([0, 1, 2, 3, 4, 5]);
@@ -82,7 +86,7 @@ describe('removeFirstBarFromMap', () => {
     });
 
     test('picks the oldest bar by time, not by insertion order', () => {
-        const {tl} = makeLogic({bars: {[LTF]: [f.DBR[3], f.DBR[1], f.DBR[2]]}});
+        const {tl} = makeLogic({bars: {[LTF]: [f.DBR[3], f.DBR[1], f.DBR[2]]}, logic: LEGACY_SCORING});
         tl.removeFirstBarFromMap(LTF);
         expect(keyIndexes(tl.barMap.get(LTF))).toEqual([3, 2]);
     });
@@ -92,7 +96,8 @@ describe('removeFirstBarFromMap', () => {
         // zone keeps its bars from its first leg-in bar, so a rescan can find it again with its legs.
         const flat = (i) => f.bar(i, 50, 51, 49, 50.2);
         const shifted = f.DBR.map((b, i) => f.bar(i + 2, b.open, b.high, b.low, b.close));
-        const {tl} = makeLogic({bars: {[LTF]: [flat(0), flat(1)].concat(shifted)}, price: 105});
+        const {tl} = makeLogic({bars: {[LTF]: [flat(0), flat(1)].concat(shifted)}, price: 105,
+            logic: LEGACY_SCORING});
         tl.assessTimeFrame(LTF); // one zone: base bars 4-5, leg-in from bar 2
         expect(tl.removeFirstBarFromMap(LTF)).toBe(true); // bar 0
         expect(tl.removeFirstBarFromMap(LTF)).toBe(true); // bar 1
@@ -143,7 +148,7 @@ describe('addSubscribedBarToMap', () => {
 
     test('the map keeps the size it was loaded with: each new bar evicts the oldest', () => {
         // T11: retention rule in the code is one bar out for one bar in.
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}});
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, logic: LEGACY_SCORING});
         for (let i = 6; i < 10; i++) {
             expect(tl.addSubscribedBarToMap(LTF, update(i, 2))).toBe(true);
         }
@@ -157,7 +162,8 @@ describe('addSubscribedBarToMap', () => {
     });
 
     test('a long run of new bars holds the count steady when no zone needs the old bars', () => {
-        const {tl} = makeLogic({bars: {[LTF]: [f.bar(0, 10, 11, 0, 1), f.bar(1, 1, 12, 0, 11)]}});
+        const {tl} = makeLogic({bars: {[LTF]: [f.bar(0, 10, 11, 0, 1), f.bar(1, 1, 12, 0, 11)]},
+            logic: LEGACY_SCORING});
         for (let i = 2; i < 52; i++) {
             tl.addSubscribedBarToMap(LTF, update(i, i % 2 ? 2 : 10));
             tl.assessTimeFrame(LTF);
@@ -195,7 +201,7 @@ describe('addSubscribedBarToMap', () => {
     test('an invalidated zone is reported once and no longer holds bars back (T19)', () => {
         // DBR, then the full retest (bars 6-8: a second DBR with a one-candle base at bar 7), then flat bars
         // closing at 50.2, below both distal lines (88 and 89): bar 9 invalidates both zones (spec section 5.1).
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 110});
+        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 110, logic: LEGACY_SCORING});
         tl.assessTimeFrame(LTF);
         const tail = f.DBR_FULL_RETEST.slice(6).concat([flat(9), flat(10), flat(11), flat(12)]);
         const sizes = [];
@@ -386,22 +392,47 @@ describe('init and the subscribed callbacks (legacy market setup: orders to the 
     });
 });
 
-describe('spec rules (not implemented yet)', () => {
-    // Not a spec rule: no document states how long a zone, and the bars behind it, are kept. T11 keeps
-    // every bar from the oldest known zone onward, so the map outgrows the loaded window. Since T19 an
-    // invalidated zone (spec section 5.1) is removed and stops holding bars (see the addSubscribedBarToMap
-    // tests), but a zone that is never invalidated is kept forever. Here no assessment runs after the DBR, so
-    // its zone is never re-checked. A general expiry rule still needs the spec owner.
-    test.failing('the bar map holds its loaded size even while an old zone exists', () => {
-        const {tl} = makeLogic({bars: {[LTF]: f.DBR}, price: 105});
-        tl.assessTimeFrame(LTF);
-        for (let i = 6; i < 56; i++) {
-            const tick = f.T0 + i * f.MINUTE;
-            tl.addSubscribedBarToMap(LTF, {status: 'ok', tick: tick, open: 1, high: 3, low: 0, close: 2});
-        }
-        expect(tl.barMap.get(LTF).size).toBe(6);
-    });
+describe('bounded bar maps (issue #134)', () => {
+    // Not a spec rule: no document states how long a zone is kept, and none is added. Since #134 no reader needs the
+    // bars behind an old zone (see TradingLogic.getRetainedFromTime), so under the spec rules the bar map holds its
+    // loaded size while the zone stays. Before #134 every bar from the oldest known zone onward was kept, and this
+    // test was a test.failing spec rule.
+    // One cycle per four bars, each 20 higher: a drop, a boring base, two rallies. Each cycle is a DBR demand zone
+    // that later prices never reach, so every zone stays valid and fresh.
+    function cycle(k) {
+        const b = 100 + 20 * k;
+        const i = 4 * k;
+        return [f.bar(i, b + 10, b + 11, b, b + 1), f.bar(i + 1, b + 1, b + 2.5, b - 0.5, b + 1.5),
+            f.bar(i + 2, b + 1.5, b + 12, b + 1, b + 11), f.bar(i + 3, b + 11, b + 31, b + 10, b + 30)];
+    }
 
+    test('the bar map holds its loaded size even while an old zone exists', () => {
+        const clock = {t: f.T0 + 24 * f.MINUTE, now() { return this.t; }};
+        let loaded = [];
+        for (let k = 0; k < 6; k++) {
+            loaded = loaded.concat(cycle(k));
+        }
+        const {tl, connector} = makeLogic({bars: {[LTF]: loaded}, price: 220, logic: {clock: clock}});
+        tl.barMapFloor.set(LTF, loaded.length); // what init records after loading the bars
+        tl.assessTimeFrame(LTF);
+        const firstZone = tl.getBasesTimeFrame(LTF)[0][0].time;
+        const sizes = [];
+        for (let k = 6; k < 40; k++) {
+            for (const b of cycle(k)) {
+                clock.t = b.time + f.MINUTE;
+                connector.setPrice(INSTRUMENT, b.close);
+                tl.addSubscribedBarToMap(LTF, {status: 'ok', tick: b.time, open: b.open, high: b.high, low: b.low,
+                    close: b.close});
+                tl.assessTimeFrame(LTF);
+                sizes.push(tl.barMap.get(LTF).size);
+            }
+        }
+        // Every zone, the first included, is still known; the bars behind the first one are gone
+        expect(tl.getBasesTimeFrame(LTF)).toHaveLength(40);
+        expect(tl.getBasesTimeFrame(LTF)[0][0].time).toBe(firstZone);
+        expect(tl.getOldestBarTime(LTF)).toBeGreaterThan(firstZone);
+        expect(new Set(sizes)).toEqual(new Set([24]));
+    });
 });
 
 describe('init under the spec market setup (decision D1, T25)', () => {

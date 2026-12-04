@@ -328,6 +328,9 @@ function planTarget(direction, entry, stop, zoneTarget, p, tick) {
  * @param {number} market.tick - tick size
  * @param {number} market.atr - ATR of the zone's timeframe (0 when unknown)
  * @param {Array<Object>} [market.barsAfterLegOut] - closed bars after the zone's first leg-out bar (confirmation)
+ * @param {function(string, number, number): ({price: number, time: number}|null)} [market.confirmEntry] - when
+ *        given, used instead of `confirmationEntry(direction, proximal, distal, market.barsAfterLegOut)`; it must give
+ *        the same answer (TradingLogic passes a confirmation tracker, issue #134)
  * @param {{buymarket: string, sellmarket: string}} [market.orderTypes] - order-type strings (confirmation)
  * @returns {Object|false} bo, or false when a confirmation entry has no confirming bar
  */
@@ -336,7 +339,9 @@ function applySpecPlan(bo, p, market) {
     const zoneTarget = bo.target.price;
     let entry;
     if (p.entryMode === 'confirmation') {
-        const confirmed = confirmationEntry(direction, bo.entry.price, bo.stop.price, market.barsAfterLegOut);
+        const confirmed = typeof market.confirmEntry === 'function' ?
+            market.confirmEntry(direction, bo.entry.price, bo.stop.price) :
+            confirmationEntry(direction, bo.entry.price, bo.stop.price, market.barsAfterLegOut);
         const types = market.orderTypes || {};
         const marketType = direction === 'buy' ? types.buymarket : types.sellmarket;
         if (confirmed === null || !marketType) {
@@ -588,27 +593,98 @@ function confirmationEntry(direction, proximal, distal, bars) {
     if (!bars || bars.length === 0) {
         return null;
     }
-    const buy = direction === 'buy';
-    const confirms = (i) => {
-        const bar = bars[i];
-        const prev = i > 0 ? bars[i - 1] : null;
-        const closedBack = buy ? bar.close > proximal : bar.close < proximal;
-        const prevInside = prev !== null && (buy ? prev.close <= proximal && prev.close >= distal :
-            prev.close >= proximal && prev.close <= distal);
-        return closedBack && (prevInside || (buy ? bar.low <= proximal : bar.high >= proximal));
-    };
     for (let i = 0; i < bars.length; i++) {
         // A close beyond the distal line breaks the zone: no confirmation after it
-        if (buy ? bars[i].close < distal : bars[i].close > distal) {
+        if (breaksDistal(direction, distal, bars[i])) {
             return null;
         }
-        if (confirms(i)) {
+        if (confirmsBar(direction, proximal, distal, bars[i], i > 0 ? bars[i - 1] : null)) {
             // Only the first confirming bar is a signal, and only while it is the last closed bar
             const last = bars[bars.length - 1];
             return i === bars.length - 1 ? {price: last.close, time: last.time} : null;
         }
     }
     return null;
+}
+
+/** True when the bar closes beyond the distal line (confirmationEntry). @private */
+function breaksDistal(direction, distal, bar) {
+    return direction === 'buy' ? bar.close < distal : bar.close > distal;
+}
+
+/** True when the bar confirms the entry, given the bar before it or null (confirmationEntry). @private */
+function confirmsBar(direction, proximal, distal, bar, prev) {
+    const buy = direction === 'buy';
+    const closedBack = buy ? bar.close > proximal : bar.close < proximal;
+    const prevInside = prev !== null && (buy ? prev.close <= proximal && prev.close >= distal :
+        prev.close >= proximal && prev.close <= distal);
+    return closedBack && (prevInside || (buy ? bar.low <= proximal : bar.high >= proximal));
+}
+
+/**
+ * A confirmation tracker (issue #134): `confirmationEntry` for one zone, carried forward bar by bar so it never reads a
+ * bar twice and needs no bar older than the last one it examined. Every bar but the newest closed one can only end
+ * the search (a break, or a confirming bar that is no longer the last), so the tracker keeps just whether that has
+ * happened and the bar before the newest. It assumes, as the freshness counter does (T20), that a closed bar does not
+ * change and that closed bars arrive in time order.
+ * @param {'buy'|'sell'} direction
+ * @param {number} proximal
+ * @param {number} distal
+ * @param {number} baseEnd - time of the zone's last base bar
+ * @returns {Object}
+ */
+function createConfirmationTracker(direction, proximal, distal, baseEnd) {
+    return {direction: direction, proximal: proximal, distal: distal,
+        // Time of the last bar taken in; the first bar after the base (the first leg-out bar) is skipped
+        lastTime: baseEnd, skipped: false, prev: null, done: false};
+}
+
+/**
+ * Take in the closed bars after the tracker's last bar, except the newest one, which stays open for
+ * `confirmationFromTracker`. Changes the tracker.
+ * @param {Object} tracker - from `createConfirmationTracker`
+ * @param {Array<Object>} closed - closed bars of the zone's timeframe, oldest first: every one after the tracker's
+ *        last bar, and any number before it
+ * @returns {Object} the same tracker
+ */
+function advanceConfirmationTracker(tracker, closed) {
+    for (let i = 0; i < closed.length - 1; i++) {
+        const bar = closed[i];
+        if (bar.time <= tracker.lastTime) {
+            continue;
+        }
+        tracker.lastTime = bar.time;
+        if (!tracker.skipped) {
+            tracker.skipped = true;
+            continue;
+        }
+        if (!tracker.done && (breaksDistal(tracker.direction, tracker.distal, bar) ||
+            confirmsBar(tracker.direction, tracker.proximal, tracker.distal, bar, tracker.prev))) {
+            tracker.done = true;
+        }
+        tracker.prev = bar;
+    }
+    return tracker;
+}
+
+/**
+ * `confirmationEntry(direction, proximal, distal, barsAfterLegOut)` from a tracker: the same answer, reading only the
+ * bars after the tracker's last bar. Advances the tracker.
+ * @param {Object} tracker
+ * @param {Array<Object>} closed - as in `advanceConfirmationTracker`
+ * @returns {{price: number, time: number}|null}
+ */
+function confirmationFromTracker(tracker, closed) {
+    advanceConfirmationTracker(tracker, closed);
+    const last = closed.length > 0 ? closed[closed.length - 1] : null;
+    if (tracker.done || !tracker.skipped || last === null || !(last.time > tracker.lastTime)) {
+        return null;
+    }
+    if (breaksDistal(tracker.direction, tracker.distal, last) ||
+        !confirmsBar(tracker.direction, tracker.proximal, tracker.distal, last, tracker.prev)) {
+        return null;
+    }
+    return {price: last.close, time: last.time};
 }
 
 module.exports = {
@@ -636,5 +712,8 @@ module.exports = {
     stopAfterPartial,
     isMissedEntry,
     isLimitEntryMissed,
-    confirmationEntry
+    confirmationEntry,
+    createConfirmationTracker,
+    advanceConfirmationTracker,
+    confirmationFromTracker
 };

@@ -68,6 +68,10 @@ Choosing parameters on one window and testing them on the next, unseen one is [b
    | `carry` | the defaults in [benchmark-carry.md](benchmark-carry.md) | `strategy: "carry"` runs the funding-carry benchmark. This block overrides its parameters; the normalised config records every one, so the hash covers them. `carry` needs `fundingHistory` (its signal), refuses the zone-only keys above and a `tsmom` block; a `carry` block is refused on `zones` and `tsmom` |
    | `timeStopBars` | none (off) | Variant V08a ([exit-engineering.md](exit-engineering.md)): close a position still open this many closed LTF bars after its fill, with a reduce_only market order. An integer; 0 is the same as leaving it out and is not written into the normalised config, so the config hash is unchanged. `trailMode: "structure"` is the same variant's structure trail. Both are refused with `exitRules: "legacy"` and under `tsmom` |
    | `partialTarget` | none (off) | Variant V08b ([exit-engineering.md](exit-engineering.md), "Part 2"): `{"atR": <R>, "fraction": <0 to 1>, "breakeven": <true or false>}` takes `fraction` of the position off with a reduce_only limit at `atR` x risk, then cuts the stop to the rest (and moves it to the entry when `breakeven` is true). `null` is the same as leaving it out and is not written into the normalised config, so the config hash is unchanged. Refused with `exitRules: "legacy"`, with `atR` at or above the plan's target, and under `tsmom` and `carry` |
+   | `zoneTradeMode` | `reversal` | `break_retest` trades the continuation on the retest of a fresh zone that broke, instead of the reversal at it, variant V03 ([variant-zone-break.md](variant-zone-break.md)). Written to the normalised config, the engine parameters and their hashes only when `break_retest`, so `reversal` or absent hashes as before. Refused with `tsmom` and `carry`, and in break mode with `exitRules: legacy`, an exit plan with no R target, `entryMode: confirmation` or `sizingMode: legacy`. Each break bracket's record in `decisions.json` carries `breakRetest` (the broken zone and the break) |
+   | `slowTrendGate` | off | `on` blocks a zone trade against the slow trend (the benchmark's direction on closed daily bars), variant V02 ([variant-slow-trend.md](variant-slow-trend.md)). Written to the normalised config, the engine parameters and their hashes only when `on`, so `off` or absent hashes as before. Refused with a preset that has no daily bar (`hourly`) and with `tsmom`. With it on, `decisions.json` also holds one record per blocked bracket (`uid: null`, `blockedUid`) |
+   | `fundingFilter` | off | `on` keeps a new zone long out of the queue when the funding of the last 8 hours is in the top decile of the trailing year, variant V04 ([variant-funding-decile.md](variant-funding-decile.md)). Written to the normalised config, the engine parameters and their hashes only when `on`, so `off` or absent hashes as before. Needs `fundingHistory` (the rows from a year before `from` are read through the holdout guard and given to the engine; the manifest records `filter_rows` and `filter_from`). Refused with `tsmom`, `carry` and `zoneTradeMode: "break_retest"`. With it on, `decisions.json` also holds one record per blocked bracket (`uid: null`, `blockedUid`) |
+   | `minRiskCostMultiple` | none (off) | Variant V13 ([variant-min-risk-cost.md](variant-min-risk-cost.md)): skip a zone trade whose planned risk is under N round-trip costs. A number above 0; `null` is the same as leaving it out and is not written into the normalised config, so the config hash is unchanged. When on, the run command passes N and the fees and slippage the simulated broker will charge to the engine. Refused under `tsmom` and `carry` |
 
    Unknown keys are refused, so a typo cannot silently fall back to a default.
 
@@ -95,7 +99,7 @@ Choosing parameters on one window and testing them on the next, unseen one is [b
 | `ledger.json` | The broker ledger: every deposit, fill, fee and funding payment, oldest first (`docs/backtest-simbroker.md`, "Account") |
 | `requests.json` | Every order call the engine made (`placeOrder`, `cancelByLabel`, `editStopOrder`, `closeOpenPosition`) with its arguments and the simulated time |
 | `decisions.json` | One record each time the engine added a bracket to its queue: uid, time, direction, zone type, timeframe role and value, odds-enhancer breakdown and score, curve and trend keys, reward-to-risk (`docs/backtest-metrics.md`). Reporting only: it changes no decision |
-| `manifest.json` | The trial id, the normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit (and whether tracked files were modified), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, account) and timings |
+| `manifest.json` | The trial id, the normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit and `dirty` flag (the same git state as the trial's `started` record, so `eval/trials/` is excluded), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, account) and timings |
 | `error.json` | Only when the run failed: the trial id, the error, the simulated time reached and the bars replayed. A run that fails during the replay writes no ledger and no manifest, and gets a `failed` record in the trial ledger. If the ledger cannot be written after the results were (a lock or disk error), `ledger.json` and `manifest.json` sit beside `error.json`, and the trial stays `started` (abandoned) or, when the `failed` write works, `failed` |
 
 Run ids are never reused. The id is checked and its folder created before any data is read; an id that is `.`,
@@ -271,10 +275,46 @@ daily candle the live bot receives. Hourly and smaller bars are epoch-aligned, a
   (`src/engine/barseries.js`): range reads are binary searches and touch counts are extended bar by bar. At
   commit 643271b the same run takes 2.67 s (7,539 bars per second) and writes the same ledger and requests, byte
   for byte. `npm run bench:replay` replays a seeded synthetic data set (the one the replay-equivalence test pins)
-  and prints bars per second, to compare later changes on one machine. The speed still falls as a run goes on,
-  because the bar and base maps grow without bound (issue #134): over six weeks of the daily preset, the replay
-  slowed from about 7,900 to about 1,100 bars per second. A multi-year replay needs the zone expiry rule that
-  issue asks for.
+  and prints bars per second, to compare later changes on one machine. Until #134 the speed still fell as a run
+  went on, because each bar map kept every bar from its oldest zone onward.
+- **Bounded bar maps (#134).** Measured on 2026-12-03 on one shared 8-core machine, not reproduced by CI. Master
+  c07ffec against this change at bd78c06 (master c07ffec merged in), daily preset, every rule at its default,
+  `npm run backtest` with `scripts/backtest/growth-probe.js` preloaded. The probe prints, every
+  `GROWTH_PROBE_EVERY` replayed bars (default 10,080, one week of 1-minute bars), that interval's bars per second,
+  the heap, the bars held and the zones held per timeframe. The table below shows selected rows of a run with
+  `GROWTH_PROBE_EVERY=43200` (30 days of 1-minute bars), run from the repo root on each checkout:
+  `GROWTH_PROBE_EVERY=43200 NODE_OPTIONS="--require ./scripts/backtest/growth-probe.js" npm run backtest -- --config <config> --quiet`,
+  with a config of `"timeframes": "daily"`, `"from": "2024-11-01"`, `"to": "2025-11-01"` and the defaults (on
+  master, pass the probe's path from this branch). One year, 2024-11-01 to 2025-11-01 (525,600 bars). The 1-minute
+  load average was 6.3 at the start and 5.1 at the end of the master run, and 5.1 and 5.7 for this change:
+
+  | 30 days ending | Master bars/s | Master bars held HTF / ITF / LTF | This change bars/s | This change bars held | Zones HTF / ITF / LTF (both) |
+  |---|---|---|---|---|---|
+  | 2024-11-30 | 33,398 | 119 / 1,234 / 2,506 | 39,501 | 92 / 744 / 288 | 7 / 34 / 37 |
+  | 2025-01-29 | 7,006 | 179 / 2,674 / 8,266 | 33,649 | 92 / 744 / 288 | 9 / 36 / 49 |
+  | 2025-03-30 | 2,327 | 239 / 4,114 / 14,026 | 11,343 | 92 / 744 / 288 | 12 / 45 / 62 |
+  | 2025-06-28 | 1,042 | 329 / 6,274 / 22,666 | 23,019 | 92 / 744 / 288 | 10 / 43 / 47 |
+  | 2025-10-26 | 2,820 | 449 / 9,154 / 34,186 | 26,353 | 92 / 744 / 288 | 10 / 39 / 48 |
+
+  The whole year took 178.1 s on master (2,951 bars per second) and 22.4 s with this change (23,435), the run
+  manifests' replay timing, with the same ledger, order calls and decisions (the run manifests' hashes: ledger sha256
+  `e139ea8b...`, requests `5f0bdd08...`, decisions `55f8ae1d...`). Peak RSS was 270 MB and 241 MB: memory was never
+  the limit. The bars held stay at the size `init` loaded (the daily preset's 93-day, 31-day and 3-day windows gave 92
+  or 93, 744 and 288 closed bars, by window). The six-week replay of the issue (2025-08-03 08:00 UTC to 2025-09-15)
+  gives the same ledger on both (sha256 `89d71837...`); on master it no longer slows much over six weeks, because far
+  fewer zones stay valid than when the issue was written (25 LTF zones after six weeks, against 428 then). The full
+  history before the holdout, 2019-01-01 to 2025-12-01 (3,637,440 bars), replays in 426 s at 504a65e (8,537 bars per
+  second; peak RSS 944 MB). The engine changes since then are 20ec019 (one helper per reader in the retention rule),
+  b307e55 (merges master's V08a exits and keeps the bars they read), d1f1d9d (merges #179's limit-entry rule), 3650b3c
+  (the trend retention's sentinel) and bd78c06 (merges #193's zone-pair queue); that run was not repeated on them.
+  Under the zone-break variant V03 (`"zoneTradeMode": "break_retest"`), the same one-year window on master f575d46
+  and on this change at 0053738 gives the same ledger, order calls and decisions (ledger sha256 `1825ee70...`, 214
+  fills; 46.4 s and 37.3 s of replay): under V03 the LTF keeps each held zone's bars from the start of counting, so
+  it gains less. What still grows is
+  the number of valid zones (LTF 116 after six months, 333 after six and a half years), because zones never expire,
+  and the work per bar over them (classifying each zone, checking each for invalidation, the zone registry): the
+  monthly speed fell from about 24,000 to about 6,300 bars per second over that run. A multi-year replay is
+  feasible; a zone expiry rule would still be a spec decision, not needed for speed.
 - **Engine defects show up in results.** The smoke run hit a defect where a finished bracket is re-placed and its
   fill is never protected (issue #121, fixed: a finished uid is no longer queued again), and the zone-type defect
   that T19 fixed (issue #64: the type followed the price, so a broken zone flipped). A backtest of today's engine

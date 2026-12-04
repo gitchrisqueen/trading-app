@@ -31,6 +31,7 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `market.js` | The market setup (T25): the instrument, the timeframe presets (`daily`, `hourly`, `weekly`, `monthly`, or a custom triple), the history window per preset, and the start-up checks that refuse an unknown instrument, a preset whose bars cannot be supplied, and `marketSetup: 'legacy'` outside a backtest | parameters, the connector's instrument list | `{HTF, ITF, LTF}`, days of history, or an error |
 | `candles.js` | Bar body and range, boring and exciting bars, base extremes, zone time, true range and ATR | a bar, a base or bars | numbers, booleans |
 | `zones.js` | Zone detection (spec and legacy), zone type, proximal and distal lines, invalidation, the bar-eviction rule, zone maps, latest and opposing zone | bars, zones, current price, parameters | zones, zone maps, invalidated zones |
+| `zonebreak.js` | Variant V03, off by default: break-and-retest trades on the same zones instead of reversal trades (`zoneTradeMode: 'break_retest'`): which invalidations are tradable breaks, fresh when broken, the bracket (limit at the broken distal line, stop beyond the proximal line plus the buffer, the plan's R target), the retest window ([variant-zone-break.md](variant-zone-break.md)). Called from `TradingLogic.determineBreakTrades`, `StrategyEngine.decideBreakTrades` and `TradeManager.expireBreakRetests` | the zone update's invalidated zones, closed bars, tick and ATR, parameters | break brackets with their setup; why a setup ends, or null |
 | `freshness.js` | Visit count (spec) with an incremental per-zone counter, fresh test, freshness score; the pre-T20 count (whole range, or a counter fed one bar at a time) as `legacyGetZoneTouchCount` | a zone, the bars, a counter kept per zone | `{count, fresh, score}` |
 | `barseries.js` | `BarSeries`: the bar map of one timeframe, a Map kept in time order, with binary-search range reads and per-zone touch counts that are extended, not recounted (issue #123) | bars | the same ranges and counts as the old copy-and-sort code |
 | `curve.js` | Nearest fresh supply and demand, curve placement, HTF reward and risk; the pre-T22 curve as `placeOnCurveLegacy` | HTF zone maps, HTF bars, price | `{placement, htfReward, htfRisk}` |
@@ -40,10 +41,13 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `tradeplan.js` | Entry, stop and target; bracket order object (refused when the stop or target is on the wrong side of the entry); uid and label; reward-to-risk | zones, price, odds enhancers, order types | bracket orders, numbers, strings |
 | `sizing.js` | `positionSize` (size from the stop distance, tick form and inverse form, round down, leverage check), config checks, the instrument-spec view, and the legacy sizing kept for backtests | entry, stop, equity, instrument spec, parameters | `{size, reason, ...}`, numbers |
 | `exits.js` | Entries and exits (T23): stop buffer, limit and confirmation entries, the exit plans and their targets, the reward-to-risk filter per plan, the stop moves (breakeven, technical trail), the missed-entry rule, the parameter checks | a bracket, prices, bars, zone lines, parameters | prices, `{stop, reason}` or null, booleans |
+| `minriskcost.js` | Variant V13 ([variant-min-risk-cost.md](variant-min-risk-cost.md)), off by default: the cost-aware minimum risk, an entry filter applied when a bracket is queued, and its start-up check | a bracket's planned entry, stop and entry order type, the tick size, parameters | `null` (off) or `{blocked, minRiskCost}` |
 | `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
 | `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, stop moves (spec and legacy), broken-bracket clean-up, and the risk-limit choke point (`entryRiskRefusal`, `enforceRiskLimits`, T24) | a Broker and its host (TradingLogic) | orders on the broker |
 | `risklimits.js` | Risk limits (T24): daily loss, drawdown, open positions and open risk, loss streak, engine health, kill switch, the risk state file; see [risk-limits.md](risk-limits.md) | equity, trade results, handler and close outcomes, the clock, parameters | `null` or why an entry is refused; pause or halt |
 | `livegate.js` | The live-trading gate (T24): test network free, any other host only with both settings | the API host, the environment | allowed or refused, with a message |
+| `slowtrend.js` | Variant V02, off by default: the slow trend (the benchmark's 28, 56 and 84-day direction on closed daily bars) and the gate that keeps a bracket against it out of the queue ([variant-slow-trend.md](variant-slow-trend.md)). Called from `TradingLogic.entryFilter` and `StrategyEngine.entryFilter` | `slowTrendGate`, the bracket's side, the daily bars, the current time | null when off, else `{blocked, slowTrend}` |
+| `fundingfilter.js` | Variant V04, off by default: the 8-hour funding measure, its decile in the trailing year, and the veto that keeps a new long out of the queue when it is in the top decile ([variant-funding-decile.md](variant-funding-decile.md)). Called from `TradingLogic.entryFilter` and `StrategyEngine.entryFilter`; refuses to start with the filter on and no funding rows (none live) | `fundingFilter`, the bracket's side, the funding rows (`fundingRows`), the current time | null when off, else `{blocked, fundingFilter}` |
 
 ## Data that flows between modules
 
@@ -133,6 +137,9 @@ split, while `__tests__/engine.strategyengine.unit.test.js` only checks that Str
 | T23 (landed) | `exits.js`, `trademanager.js` (entries and exits) | Preset plans, technical trail, stop buffer, entry modes, missed-entry parameter; the old rules stay as `exitRules: 'legacy'` |
 | T24 (landed) | `risklimits.js`, `livegate.js`, `trademanager.js` (the choke point) | Daily loss limit, drawdown stop, max open positions and open risk, loss-streak pause, engine-health limits, kill switch, live-trading gate ([risk-limits.md](risk-limits.md)) |
 | T25 (landed) | `market.js`, `params.js` (`instrument`, `timeframePreset`, `marketSetup`), `tradinglogic.js` `init` | One instrument and the D3 timeframe presets; the old map and the Daily / 180 / 60 set stay as `marketSetup: 'legacy'` |
+| V03 (landed) | `zonebreak.js`, `tradinglogic.js` (`determineBreakTrades`, `expireBreakRetests`), `strategyengine.js` (`decideBreakTrades`), `trademanager.js` (the retest window) | Break-and-retest trades on the same zones, `zoneTradeMode: 'break_retest'`; absent or `reversal` is the engine before it. Rolled back by reverting its PR |
+| V02 (landed) | `slowtrend.js`, the `entryFilter` of `tradinglogic.js` and `strategyengine.js` | The slow-trend gate, `slowTrendGate: 'on'`; absent or `off` is the engine before it. Rolled back by reverting its PR |
+| V04 (landed) | `fundingfilter.js`, the `entryFilter` of `tradinglogic.js` and `strategyengine.js`, `fundingRows` through `runner.js` | The funding-decile filter, `fundingFilter: 'on'`; absent or `off` is the engine before it. Rolled back by reverting its PR |
 
 Each task changes the defaults it owns in `params.js`. A changed default is a behaviour change and follows
 [testing.md](testing.md): the matching known-defect and spec tests move in the same PR.
@@ -436,8 +443,8 @@ the curve's `legOutDirection` (every fresh HTF zone scans the HTF bar array for 
 base), `determineTrend` (every ITF bar on every ITF bar), the exit rules' market (`getExitMarket` and the engine's
 `closedBars`: every closed bar of the zone's timeframe is read for the ATR of the stop buffer, on each trade
 decision), and the zone rescan, which reads only the bars from the newest zone's first leg-in. Under `scoringRules:
-'legacy'` `getLegsOut` also reads from the opposing zone's end. The bar map is still not trimmed
-(`removeFirstBarFromMap` keeps every bar from the oldest zone's leg-in), because of those readers.
+'legacy'` `getLegsOut` also reads from the opposing zone's end. Each of these was bounded later by issue #134 (see
+"Bounded bar maps" below), and the bar map is now trimmed under the spec rules.
 
 **Measured by hand, not reproduced by CI.** Measured on 2026-12-03 with the code of commit 90b59d0 (this branch merged
 with T23, V05a and E03; the commits after it change only docs and the ledger). BTC-PERPETUAL 1-minute Deribit candles,
@@ -565,9 +572,8 @@ The rules, as `freshness.js` implements them:
   last one it examined. The engine still keeps every bar from the first leg-in bar of its oldest zone
   (`zones.getOldestRetainedTime`), and that is not for freshness: `getLegsOut` (the strength enhancer) and the curve's
   `legOutDirection` read a zone's leg-out from the bar map, and the zone scan restarts from the newest zone's leg-in.
-  So issue #134 is not closed by this change. It can be closed by engineering alone, with no zone-expiry rule: store
-  what those readers need on the zone when it is detected (its leg-out bars or their summary), and keep only the
-  window the zone scan and the trend need. That belongs to the bar-storage work.
+  So issue #134 was not closed by this change. It was closed later by engineering alone, with no zone-expiry rule
+  (see "Bounded bar maps" below).
 
 **Real-data replay, `legacy` against `spec` freshness.** Measured on 2026-12-03, not reproduced by CI. BTC-PERPETUAL
 1-minute Deribit candles, daily preset (1D / 60 / 15), replay 2025-03-01 to 2025-06-01 (132,480 bars, all before the
@@ -726,3 +732,60 @@ without it are unchanged. A final target fill that leaves a position open (the p
 rest with `flattenBracket`. Each poll's `specUpdateStops` first cuts a stop larger than the position
 (`refitStopIfLarger`); one still larger after an edit to that size was sent closes the rest. `StrategyEngine` only
 validates the setting: it acts on the order side.
+
+### Bounded bar maps (#134)
+
+Before #134 the bar map of a timeframe kept every bar from the first leg-in bar of its oldest zone, and zones do not
+expire, so each map grew by one bar per bar for the whole run and several readers walked it on every bar. No trading
+rule changed: no zone expires and every result is the same. Each reader of old bars was bounded instead, under the
+spec rules (zone detection, freshness, scoring, context and exit rules all `spec`, `TradingLogic.usesBoundedBars`):
+
+| Reader | Before | Now | Why the result is the same |
+|---|---|---|---|
+| Zone rescan (`updateSpecZoneMap`) | from the newest zone's first leg-in bar; when that zone is invalidated, from the next older zone's, which can be far back | from the scan cut (the newest scan start used so far); the part below it comes from the zone registry (`zones.ZoneRegistry`, `updateZoneMapBounded`) | the registry holds every structure found with its first invalidating bar; a structure below the cut has only final bars, so a scan of every bar would find it again with the same lines and the same invalidation. A test runs both on random series where the newest bar changes before the next one arrives |
+| Zone measures (T21) | read at detection | unchanged; the `atrPeriod` + 1 bars before the cut are kept for zones the next scan finds | the ATR window is set by `atrPeriod` |
+| Freshness (T20) | visit counter per zone | unchanged; each counter's last bar is kept | the counter already reads only new bars |
+| Curve leg-out direction | every HTF bar, for each fresh zone | the zone's type, fixed from its first leg-out bar when found | that bar is the first exciting bar after the base; the newest zone was found again just before the curve, older ones when their leg-out was final |
+| Trend (`determineTrend`) | every ITF bar on every ITF bar | the bars from the left bars of the third newest pivot of each side (`trend.specRetainFromIndex`) | only the newest pivot of a side can vanish when the newest bar changes; new bars only add pivots |
+| ATR of the exits and the trend | every closed bar | the newest `atrPeriod` + 2 bars | the simple ATR reads `atrPeriod` + 1 bars |
+| Confirmation entry (`confirmationEntry`) | every closed bar after the zone's leg-out | a tracker per zone, carried forward on each update while entries may be confirmed | every bar but the newest closed one can only end the search |
+| Technical trail | closed LTF bars after each opposing zone | the bars since the position's fill are kept | a zone still held has no close beyond its distal line in the bars evicted, or the update would have removed it |
+| Structure trail and time stop (V08a) | closed LTF bars from `pivotLen` bars before the fill | the same bars are kept while the position is open | they read nothing older |
+| Zone break (V03, `zoneTradeMode: 'break_retest'`) | the LTF zones the last update removed, and each broken zone's visits counted from scratch on the bars before the break (`zoneBreak.freshBeforeBreak`) | the bounded zone update records what it removed, as the full update does; the LTF keeps each held zone's bars from the start of counting (`retainedForBreaks`) | it reads the bars it read before. Under this variant the LTF map is bounded by its oldest zone, as before #134 |
+| Zone selection (`getLatestZone`, `getOpposingZoneFrom`, `getNewestBaseTime`) | a sort of the zone map on each call | one pass in the same order | the order of the old sort is decided by the key's string followed by a comma |
+
+`getRetainedFromTime` takes the oldest bar any of them needs; after a new bar, `trimBarMap` evicts the bars before it,
+but never below the size `init` loaded. Bound per timeframe: the loaded size (on the daily preset with the default
+windows of 93, 31 and 3 days, a replay loads 92 HTF, 744 ITF and 288 LTF bars), or the bars since the oldest time a reader needs, if
+more: the scan cut less `atrPeriod` + 1 bars, the trend's third newest pivots, an open position's fill less `pivotLen`
+bars. None of these depends on how
+long the run is, except under the zone-break variant V03, where the LTF also keeps every held zone's bars from the
+start of counting. Until a timeframe's first zone is found, every bar is kept (the first scan reads them all).
+
+Under a legacy rule set (backtest comparison only) the old rule stands: every bar from the oldest zone on, read as
+before. The assumption all incremental state here shares with the T20 counter: only the newest bar of a timeframe
+changes, and bars arrive in time order. In a replay every bar arrives closed. A restart rebuilds everything from the
+window `init` loads, as before #134: the registry, the trackers and the scan cut start empty, and a zone older than
+the window is not known again, so a restarted engine is not the same as one that ran on.
+
+**Proof.** `__tests__/backtest.replay-equivalence.unit.test.js` passes with its pinned values unchanged.
+`__tests__/engine.boundedbars.unit.test.js` replays 20 synthetic days under five rule sets (V03 among them) twice, evicting and keeping
+every bar (`retainAllBars`, a property for tests that no configuration can set), and requires the same ledger, order
+calls and decisions. The six-week real-data check and the measurements are in `docs/backtest.md`, "Known limits".
+
+**What still grows.** Zones still never expire, so the zone maps, the freshness counters and the registry grow with
+the run, and each bar still classifies every zone (`discoverZones`) and checks every zone for invalidation. That work
+per bar grows with the number of zones. Over the full history before the holdout (2019 to 2025) the LTF held 116
+valid zones after six months and 333 at the end, and the replay took 426 s; see `docs/backtest.md`, "Known limits".
+
+### Cost-aware minimum risk variant V13
+
+An entry filter, off by default, documented in [variant-min-risk-cost.md](variant-min-risk-cost.md). Not a course
+rule.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `minRiskCostMultiple` | not set (off) | N: a bracket whose risk fraction \|E - S\| / E is under N times the cost of its stop-out path is not queued (`minriskcost.filterBracket`, called by `TradingLogic.entryFilter` and `StrategyEngine.entryFilter`) |
+| `minRiskMakerFee`, `minRiskTakerFee`, `minRiskSlippageTicks` | not set | the cost figures, written by the backtest run command from the resolved broker settings when the filter is on. Missing while on: the engine refuses to start |
+
+None of the four is in `DEFAULT_PARAMS`, so the recorded parameters of a run without the filter are unchanged.

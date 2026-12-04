@@ -38,19 +38,27 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # Jest's Babel transform cache (coverage instrumentation included). Jest keys each entry by file
+      # content and config, so a stale entry is never used; the key only decides which cache to restore.
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ runner.temp }}/jest-cache
+          key: jest-${{ runner.os }}-${{ hashFiles('package-lock.json', 'babel.config.js', 'jest.config.js') }}-${{ github.sha }}
+          restore-keys: |
+            jest-${{ runner.os }}-${{ hashFiles('package-lock.json', 'babel.config.js', 'jest.config.js') }}-
       - name: Run Jest
         # Integration tests (*.int.test.js) skip themselves unless Deribit testnet
         # credentials are set. They are only passed on pushes, never to PR code.
         env:
           DERIBIT_TEST_KEY: ${{ github.event_name == 'push' && secrets.DERIBIT_TEST_KEY || '' }}
           DERIBIT_TEST_SECRET: ${{ github.event_name == 'push' && secrets.DERIBIT_TEST_SECRET || '' }}
-        run: npm test
+        run: npm test -- --cacheDirectory=${{ runner.temp }}/jest-cache
       - name: Upload coverage to Codecov
-        if: ${{ !cancelled() && hashFiles('coverage/clover.xml') != '' }}
+        if: ${{ !cancelled() && hashFiles('coverage/coverage-final.json') != '' }}
         uses: codecov/codecov-action@5975040f7f7d40edaff8d784b576fd65ae95c073 # v5.5.5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage/clover.xml
+          files: coverage/coverage-final.json
           flags: unittests
           name: codecov-umbrella
           fail_ci_if_error: false

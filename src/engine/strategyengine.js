@@ -21,6 +21,10 @@ const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./params');
 const exits = require('./exits');
+const fundingFilter = require('./fundingfilter');
+const slowTrend = require('./slowtrend');
+const zoneBreak = require('./zonebreak');
+const minRiskCost = require('./minriskcost');
 const candles = require('./candles');
 const tlUtils = require('../utils');
 const barseries = require('./barseries');
@@ -87,7 +91,7 @@ function getBarsFrom(barMap, from, now) {
         return [];
     }
     if (barMap instanceof barseries.BarSeries && barMap.isRegular()) {
-        return Array.from(barMap.range(from, now, now).values()).filter((bar) => bar.time >= from);
+        return barMap.rangeValues(from, now, now).filter((bar) => bar.time >= from);
     }
     let bars = [];
     for (const bar of barMap.values()) {
@@ -168,6 +172,35 @@ function toBarMap(bars) {
     return new Map((bars || []).map((bar) => [bar.time, bar]));
 }
 
+/** The facts of an entry-filter result: every key but `blocked`. */
+function filterFacts(result) {
+    let facts = Object.assign({}, result);
+    delete facts.blocked;
+    return facts;
+}
+
+/**
+ * The entry filters' results for one bracket as one: null when no filter is on, else `{blocked, ...facts}`, where
+ * `blocked` is the reason of the first filter that blocks, in the order given (slow trend, then funding), or null, and
+ * the facts are every filter's. A filter can only keep a bracket out of the queue, so with several on a bracket is
+ * queued only when none blocks it. Used by StrategyEngine.entryFilter and TradingLogic.entryFilter.
+ * @param {Array<{blocked: (string|null)}>} results
+ * @returns {{blocked: (string|null)}|null}
+ */
+function combineFilters(results) {
+    if (results.length === 0) {
+        return null;
+    }
+    let out = {blocked: null};
+    for (const result of results) {
+        Object.assign(out, filterFacts(result));
+        if (out.blocked === null && result.blocked !== null) {
+            out.blocked = result.blocked;
+        }
+    }
+    return out;
+}
+
 class StrategyEngine {
 
     /**
@@ -179,11 +212,15 @@ class StrategyEngine {
     constructor(params, options = {}) {
         this.params = createParams(params);
         this.isBacktest = !!(options && options.backtest === true);
+        zoneBreak.assertZoneTradeMode(this.params);
         assertContextRules(this.params, this.isBacktest);
         assertZoneDetection(this.params, this.isBacktest);
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
         assertScoringRules(this.params, this.isBacktest);
+        minRiskCost.assertMinRiskCost(this.params);
+        slowTrend.assertSlowTrendGate(this.params);
+        fundingFilter.assertMode(this.params);
     }
 
     /**
@@ -207,6 +244,8 @@ class StrategyEngine {
      * @param {Object} [snapshot.params] - parameter overrides for this call only
      * @param {number} [snapshot.tickSize] - tick size of the order instrument for the stop buffer and plan targets
      *        (T23; default: `params.minTickSize`)
+     * @param {Array<{time_ms: number, interest_1h: number}>} [snapshot.fundingRows] - hourly funding history for the
+     *        funding-decile filter (variant V04); required when `fundingFilter` is 'on'
      * @returns {{baseMaps: Object, freshnessStates: Object, zones: Object, curve: string, trend: string,
      *          htfReward: number, htfRisk: number, intents: Array<Object>}}
      * @throws {Error} Under `contextRules: 'legacy'` only: "Trend is not known" when the ITF has too few pivots and
@@ -215,11 +254,15 @@ class StrategyEngine {
      */
     evaluate(snapshot) {
         let p = snapshot.params ? Object.assign({}, this.params, snapshot.params) : this.params;
+        zoneBreak.assertZoneTradeMode(p);
         assertContextRules(p, this.isBacktest);
         assertZoneDetection(p, this.isBacktest);
         exits.assertExitRules(p, this.isBacktest);
         assertFreshnessRules(p, this.isBacktest);
         assertScoringRules(p, this.isBacktest);
+        minRiskCost.assertMinRiskCost(p);
+        slowTrend.assertSlowTrendGate(p, snapshot.timeframes);
+        fundingFilter.assertFundingFilter(p, snapshot.fundingRows);
         let now = snapshot.now;
         let result = {
             baseMaps: {},
@@ -232,12 +275,15 @@ class StrategyEngine {
             intents: []
         };
         let barMaps = {};
+        // The zones each role's update removed (variant V03 reads the LTF's)
+        let invalidated = {};
 
         for (const role of ROLES) {
             let barMap = toBarMap(snapshot.bars[role]);
             barMaps[role] = barMap;
             let previous = snapshot.baseMaps && snapshot.baseMaps[role];
-            result.baseMaps[role] = this.updateBases(barMap, previous, now, p);
+            invalidated[role] = [];
+            result.baseMaps[role] = this.updateBases(barMap, previous, now, p, invalidated[role]);
 
             let bases = Array.from(result.baseMaps[role].values());
             let trackers = this.trackersFor(snapshot, result, role, result.baseMaps[role]);
@@ -254,6 +300,9 @@ class StrategyEngine {
                 if (found.trend !== null) {
                     result.trend = found.trend;
                 }
+            } else if (zoneBreak.isOn(p)) {
+                // Variant V03: break-and-retest intents replace the reversal intents (TradingLogic.determineTrades)
+                result.intents = this.decideBreakTrades(invalidated.LTF, barMap, snapshot, p);
             } else {
                 result.intents = this.decideTrades(result, barMaps, snapshot, p);
             }
@@ -266,22 +315,24 @@ class StrategyEngine {
      * the first bar of the newest previous base onward merged in (TradingLogic.updateBaseMap).
      * @private
      */
-    updateBases(barMap, previous, now, p) {
-        let found = this.findBases(barMap, previous, now, p);
+    updateBases(barMap, previous, now, p, invalidated = []) {
+        let found = this.findBases(barMap, previous, now, p, invalidated);
         // Measure each new zone once, now that it is detected (T21); later scoring reads the stored measures
         oddsEnhancers.measureZones(found, previous, barSource(barMap, now), p);
         return found;
     }
 
     /** @private */
-    findBases(barMap, previous, now, p) {
+    findBases(barMap, previous, now, p, invalidated = []) {
         if (p.zoneDetection !== zones.DETECTION.LEGACY) {
             // Spec detection (T19), as TradingLogic.updateSpecZoneMap. Invalidated zones are dropped here; the
-            // engine keeps no history of them.
+            // engine keeps no history of them, only this update's list in `invalidated` (variant V03).
             let prev = previous || new Map();
             let scanStart = zones.getScanStartTime(prev);
             let bars = getBarsMapped(barMap, scanStart === undefined ? 0 : scanStart, now, now);
-            return zones.updateZoneMap(prev, bars, scanStart, p).zones;
+            let updated = zones.updateZoneMap(prev, bars, scanStart, p);
+            invalidated.push(...updated.invalidated);
+            return updated.zones;
         }
         if (previous) {
             // An empty previous map has no newest base: start at the first bar, as updateBaseMap's default does
@@ -359,7 +410,12 @@ class StrategyEngine {
                 // The confirmation order is part of the spec exit rules (T23); the legacy exit rules have none
                 reason = 'Confirmation entry needs exitRules spec';
             }
-            intents.push({
+            // Entry filters (variants, off by default) see only a bracket that passed every rule, as in TradingLogic
+            let filter = reason === null ? this.entryFilter(bo, barMaps, snapshot, p) : null;
+            if (filter !== null && filter.blocked !== null) {
+                reason = filter.blocked;
+            }
+            let intent = {
                 uid: tradePlan.getBOUID(bo, tradeOrder.targetZoneTimeStampMilli, tradeOrder.entryZoneTimeStampMilli),
                 timeframe: cell.timeframe,
                 zone: cell.zone,
@@ -374,6 +430,55 @@ class StrategyEngine {
                 // setup is not accepted.
                 entryMode: reason === null ? decision.entryMode : null,
                 reason: reason
+            };
+            // Every filter's facts go on the intent; `blocked` is already in `reason`
+            intents.push(filter === null ? intent : Object.assign(intent, filterFacts(filter)));
+        }
+        return intents;
+    }
+
+    /**
+     * Variant V03 (TradingLogic.determineBreakTrades): one intent per LTF zone the bar that closed last broke and that
+     * was fresh before that bar (src/engine/zonebreak.js). The curve, the trend, the decision table and the
+     * odds-enhancer minimum do not gate it; the reward-to-risk filter reads the plan's own R target. Each intent
+     * carries the setup the retest window reads (`breakRetest`).
+     * @private
+     */
+    decideBreakTrades(invalidated, barMap, snapshot, p) {
+        let now = snapshot.now;
+        let hits = zoneBreak.newBreaks(invalidated, now,
+            tlUtils.getTimeFrameInMinutes(snapshot.timeframes.LTF) * 60 * 1000);
+        if (hits.length === 0) {
+            return [];
+        }
+        let market = {tick: snapshot.tickSize > 0 ? snapshot.tickSize : p.minTickSize,
+            atr: candles.getAtr(closedBars(barMap, snapshot.timeframes.LTF, now), p.atrPeriod, p.atrSmoothing)};
+        let intents = [];
+        for (const hit of hits) {
+            let before = Array.from(getBarsMapped(barMap, hit.zone[0].time, hit.time - 1, now).values());
+            if (!zoneBreak.freshBeforeBreak(hit.zone, before, hit.time, p)) {
+                continue;
+            }
+            let order = zoneBreak.buildBreakOrder(hit, p, market,
+                tradePlan.getBracketOrderBlank(snapshot.orderTypes, p.contractMultiple), 'pending');
+            if (!order) {
+                continue;
+            }
+            let bo = order.bracketOrder;
+            let pass = exits.rewardRiskCheck(bo, p).pass;
+            intents.push({
+                uid: tradePlan.getBOUID(bo, order.targetZoneTimeStampMilli, order.entryZoneTimeStampMilli),
+                timeframe: 'LTF',
+                zone: hit.zone.zoneType,
+                bracketOrder: bo,
+                entryZoneTimeStampMilli: order.entryZoneTimeStampMilli,
+                targetZoneTimeStampMilli: order.targetZoneTimeStampMilli,
+                rewardRisk: tradePlan.getBORRratio(bo),
+                score: null,
+                accepted: pass,
+                entryMode: pass ? 'limit' : null,
+                reason: pass ? null : 'RR was too low',
+                breakRetest: order.setup
             });
         }
         return intents;
@@ -416,6 +521,31 @@ class StrategyEngine {
             reward: reward,
             risk: Math.abs(planned.entry - planned.stop)
         }, p);
+    }
+
+    /**
+     * The entry filters for a bracket that passed every rule (TradingLogic.entryFilter): null when none is on, else
+     * `{blocked, ...facts}` (combineFilters). The slow-trend gate (V02) reads the closed bars of the daily role; the
+     * funding-decile filter (V04) reads `snapshot.fundingRows`; the cost-aware minimum risk (V13) the bracket's
+     * planned entry, stop and entry order type.
+     * @private
+     */
+    entryFilter(bo, barMaps, snapshot, p) {
+        let results = [];
+        if (slowTrend.isOn(p)) {
+            let role = slowTrend.dailyRole(snapshot.timeframes);
+            results.push(slowTrend.check(p, bo.direction,
+                closedBars(barMaps[role], snapshot.timeframes[role], snapshot.now), snapshot.now));
+        }
+        if (fundingFilter.isOn(p)) {
+            results.push(fundingFilter.check(bo.direction, snapshot.fundingRows, snapshot.now));
+        }
+        // V13 reads the tick size the stop buffer uses (`snapshot.tickSize`, else `minTickSize`)
+        if (minRiskCost.isOn(p)) {
+            results.push(minRiskCost.filterBracket(bo, snapshot.orderTypes, snapshot.tickSize > 0 ? snapshot.tickSize :
+                p.minTickSize, p));
+        }
+        return combineFilters(results);
     }
 
     /** Entry zone to trade order (TradingLogic.getTradeOrder). @private */
@@ -467,5 +597,6 @@ StrategyEngine.getBarsTail = getBarsTail;
 StrategyEngine.barSource = barSource;
 StrategyEngine.assessFreshness = assessFreshness;
 StrategyEngine.toBarMap = toBarMap;
+StrategyEngine.combineFilters = combineFilters;
 
 module.exports = StrategyEngine;
