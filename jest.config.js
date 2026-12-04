@@ -169,6 +169,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // metalabel (V07, issue #102): measured 100 / 100 / 100 / 100
+        "**/src/engine/metalabel.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // minriskcost (V13, issue #180): measured 100 / 100 / 100 / 100
         "**/src/engine/minriskcost.js": {
             "statements": 99,
@@ -379,6 +386,13 @@ module.exports = {
             "branches": 88,
             "functions": 99,
             "lines": 98
+        },
+        // Variant comparison report (issue #106). Measured 99.4 / 96.89 / 100 / 100 with its test file.
+        "**/src/backtest/variantcompare.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
         },
         // Local path finder for the trial ledger (issue #147). Measured locally: 100 / 100 / 100 / 100.
         "**/src/backtest/localpaths.js": {
