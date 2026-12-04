@@ -318,6 +318,44 @@ describe('realisedBalance', () => {
         expect(sizing.realisedBalance(NaN, {floating_profit_loss: 0}, 'BTC')).toBeNaN();
         expect(sizing.realisedBalance(undefined, null, 'BTC')).toBeNaN();
     });
+
+    describe('every open position (issue #231)', () => {
+        const btc = (size, pnl) => ({size: size, floating_profit_loss: pnl, settlement_currency: 'BTC'});
+        const eth = (size, pnl) => ({size: size, floating_profit_loss: pnl, settlement_currency: 'ETH'});
+
+        test('two open positions in the account currency: both floating P&Ls come off', () => {
+            expect(sizing.realisedBalance(3, [btc(100, 0.5), btc(-50, 0.25)], 'BTC')).toBe(2.25);
+            expect(sizing.realisedBalance(3, [btc(100, 0.5), btc(-50, -0.25)], 'BTC')).toBe(2.75);
+        });
+
+        test('a one-entry array gives the same result as the bare position', () => {
+            const p = btc(100, 0.3);
+            expect(sizing.realisedBalance(1.5, [p], 'BTC')).toBe(sizing.realisedBalance(1.5, p, 'BTC'));
+            expect(sizing.realisedBalance(1.5, [p], 'BTC')).toBe(1.5 - 0.3);
+        });
+
+        test('a position in another currency is not mixed in, known or not', () => {
+            expect(sizing.realisedBalance(3, [btc(100, 0.5), eth(10, 7)], 'BTC')).toBe(2.5);
+            expect(sizing.realisedBalance(3, [btc(100, 0.5), eth(null, null)], 'BTC')).toBe(2.5);
+            expect(sizing.realisedBalance(3, [eth(10, 7)], 'BTC')).toBe(3);
+        });
+
+        test('one unknown floating P&L among known ones fails closed, never a partial sum', () => {
+            expect(sizing.realisedBalance(3, [btc(100, 0.5), btc(null, null)], 'BTC')).toBeNaN();
+            expect(sizing.realisedBalance(3, [btc(100, undefined), btc(-50, 0.25)], 'BTC')).toBeNaN();
+            expect(sizing.realisedBalance(3, [{size: 5, floating_profit_loss: 'x'}, btc(-50, 0.25)], 'BTC'))
+                .toBeNaN();
+        });
+
+        test('a flat position with no P&L figure does not block the sum', () => {
+            expect(sizing.realisedBalance(3, [btc(100, 0.5), btc(0, null)], 'BTC')).toBe(2.5);
+        });
+
+        test('no positions, or an unknown total, behave as before', () => {
+            expect(sizing.realisedBalance(3, [], 'BTC')).toBe(3);
+            expect(sizing.realisedBalance(NaN, [btc(100, 0.5), btc(-50, 0.25)], 'BTC')).toBeNaN();
+        });
+    });
 });
 
 describe('normalizeSizingSpec', () => {
