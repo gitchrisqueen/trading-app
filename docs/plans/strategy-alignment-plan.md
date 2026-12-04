@@ -270,7 +270,8 @@ Overfitting controls:
 - Hansen's SPA test at p <= 0.05 against random entry
 - a locked 12-month holdout that only the go/no-go command can read
 
-CI checks leaderboard determinism and ledger counts. Generate the board locally with
+CI checks only that the leaderboard generates deterministically and counts every ledger record (removal of ledger
+lines or cards is caught only by `eval:trials -- --against`, run by hand). Generate the board locally with
 `npm run eval:leaderboard`. Eval code and strategy code never
 change in the same PR. Costs are locked.
 

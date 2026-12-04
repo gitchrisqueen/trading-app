@@ -41,7 +41,19 @@ the leaderboard.
 The CI test generates both files twice in memory and compares their bytes. It checks that the board counts every
 ledger record and pins counts, statistics and a promotion outcome on a synthetic fixture. The top-level started
 count covers `started` records, with amendments counted separately. The `--check` command verifies determinism
-and ledger counts without writing either file.
+and ledger counts without writing either file. It has no caller in CI: it is a manual tool, and the Jest test is the
+CI control.
+
+**What CI no longer catches.** Until PR #268 a CI test compared the committed board with a regeneration, so it failed
+on a hand-edited board, a removed entry, and a ledger file or card added without a regeneration, and the committed
+board carried the head hash of every ledger file for review. No committed copy exists now, so none of that is checked
+by CI. The generated-twice and count checks are self-consistency checks: they cannot see a removed ledger line, a
+removed card or a changed head hash. The only detection of a removed or rewritten ledger or card is
+`npm run eval:trials -- --against origin/master`, which a reviewer or the merge lane runs by hand on any PR that
+touches `eval/`; no workflow runs it yet.
+
+To roll this back, revert PR #268 and run `npm run eval:leaderboard`: the restored committed files are stale until
+regenerated.
 
 ## Publishing
 
