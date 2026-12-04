@@ -231,6 +231,27 @@ describe('getBracketTradeSize (spec mode)', () => {
         expect(tl.getBracketTradeSize(bracket(tl)).size).toBe(9330);
     });
 
+    test('equity takes out the floating profit of every open position the connector reports (issue #231)', () => {
+        // Total 2 BTC, floating 0.5 and 0.5 BTC: sized from 1 BTC, the same 9330 as the single position above
+        const {tl, connector} = makeLogic({price: 10000, connector: {accountTotalBTC: 2}});
+        connector.getPositions = () => [
+            {size: 10, leverage: 1, floating_profit_loss: 0.5, settlement_currency: 'BTC'},
+            {size: -10, leverage: 1, floating_profit_loss: 0.5, settlement_currency: 'BTC'}
+        ];
+        expect(tl.getBracketTradeSize(bracket(tl)).size).toBe(9330);
+    });
+
+    test('one open position with an unknown P&L among several: no trade (issue #231)', () => {
+        const {tl, connector} = makeLogic({price: 10000, connector: {accountTotalBTC: 2}});
+        connector.getPositions = () => [
+            {size: 10, leverage: 1, floating_profit_loss: 0.5, settlement_currency: 'BTC'},
+            {size: null, leverage: 1, floating_profit_loss: null, settlement_currency: 'BTC'}
+        ];
+        const r = tl.getBracketTradeSize(bracket(tl));
+        expect(r.size).toBe(0);
+        expect(r.reason).toMatch(/equity is zero, unknown or stale/);
+    });
+
     test('the leverage check cuts the size to maxLeverage times equity', () => {
         // A 1-tick stop (entry 10000, stop 9999.5) would size to over $1m on 1 BTC; 3 x $10,000 = 30000 USD
         // riskFraction (T24): fill 9998.5, (1/9998.5 - 1/10000) + 0.0005 / 9998.5 = 6.50098e-8 BTC per USD, x 30000
