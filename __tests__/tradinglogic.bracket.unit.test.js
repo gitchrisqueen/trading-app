@@ -982,6 +982,31 @@ describe('resting entries of finished or non-active brackets (issue #153)', () =
         expect(tl.canOpenNewBracket()).toBe(true);
     });
 
+    test('during a risk trip only enforceRiskLimits cancels the entry; the sweep sends no second cancel', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        tl._finishedUids.add(OTHER);
+        restEntry(c, OTHER);
+        jest.spyOn(tl.riskLimits, 'activeTrip').mockReturnValue('halted (test)');
+
+        await tl.handleOpenOrders();
+
+        expect(cancelled(c)).toEqual([OTHER + '|entry']);
+    });
+
+    test('while the cancel backoff runs the sweep waits: no cancel, the instrument stays held', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        tl._finishedUids.add(OTHER);
+        restEntry(c, OTHER);
+        jest.spyOn(tl.riskLimits, 'closeRetryAllowed').mockReturnValue(false);
+
+        await polls(tl, 2);
+
+        expect(cancelled(c)).toEqual([]);
+        expect(tl.canOpenNewBracket()).toBe(false);
+    });
+
     test('an error in the sweep is logged and the rest of the poll still runs', async () => {
         const c = makeConnector();
         const tl = makeLogic(c);
