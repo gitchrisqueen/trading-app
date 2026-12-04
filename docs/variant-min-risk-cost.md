@@ -150,8 +150,10 @@ They wrote eight trials, all finished, none failed or repeated: records 17 to 32
 say `dirty: true` because the ledger file, tracked since the first runs were committed, had been appended to by the
 runs themselves when each manifest was written. Every leg replayed the same 525,600 1-minute bars. The figures are
 derived as described under "Results before #193" below. Master merged into this branch after these runs (through
-f575d46, including V03, #178) changes no rule or order code these runs use: V03 is a separate trade path, off unless
-`zoneTradeMode: "break_retest"` is set, and the runs were not repeated for it.
+06b2f61) changes no rule or order code these runs use with their settings: V03 (#178), V02 (#159) and V04 (#183) are
+each off unless set, and #134's bounded bar maps (PR #177) state that they change no result. The runs were not
+repeated. With V02 and V04 merged, V13 is the third filter in the same hook (slow trend, then funding, then minimum
+risk); a run with more than one on is a different configuration from these.
 
 ### Per leg
 
