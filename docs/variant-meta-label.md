@@ -112,9 +112,11 @@ One pair, at most, to show that the wiring runs end to end. It is not a result a
 Trials `tr_59a3801abc6a2e08` (off, family `zone-baseline`) and `tr_c147098c370e5101` (on, family `v07-meta-label`),
 both finished, in `eval/trials/v07b-meta-label-filter.jsonl`. No other run was made.
 
-**The two runs are the same run.** Ledger sha256 `6d7f48c400287ce8...` and order-call sha256 `657d43ea1ad6672f...` are
-equal; the 1,528 decision records are equal once the filter-on records' `metaLabel` facts and `blocked: null` are
-removed; no bracket was blocked. The model never trained: at the last decision 66 trades had closed before it, 18 of
+**The two runs are the same run.** Both trials' `finished` records carry the ledger sha256
+`6d7f48c400287ce88260ce39a0a5477152424893d4011ca7bb294d195d317254`. The order calls are equal too (the run manifests'
+`requests_sha256`, and the 1,528 decision records are equal once the filter-on records' `metaLabel` facts and
+`blocked: null` are removed: both checked on 2026-12-04 in the run folders, which are not committed). No bracket was
+blocked. The model never trained: at the last decision 66 trades had closed before it, 18 of
 them wins and 48 losses, both under the 70 it needs. As fixed before the run, the pair shows only that the filter
 runs end to end and takes every trade while untrained. It says nothing about whether the zone features predict
 anything.
