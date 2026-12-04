@@ -245,13 +245,16 @@ function summarise({id, legs, metricsOptions = {}}) {
 const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) ? 'n/a' : x.toFixed(d));
 const ci = (c) => (c ? `${fmt(c[0])} to ${fmt(c[1])}` : 'n/a');
 
-/** summary.md text. */
 /**
- * One Markdown table cell: a backslash, a pipe or a line break in the text would otherwise end the cell or the row
- * (issue #308). The backslash goes first, so a text that ends in one cannot escape the separator after it.
+ * Text written into summary.md (a table cell, or the line that says why the pool was not computed). A backslash, a pipe
+ * or a line break would otherwise end the cell or the row (issue #308); a bracket, an ampersand or a less-than sign
+ * would let a label or an error text become a link, an image or HTML. The backslash goes first, so a text that ends in
+ * one cannot escape what follows. Underscores and asterisks are left alone, so an ordinary label is written as it is.
  */
-const md = (v) => String(v).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r\n|\r|\n/g, '<br>');
+const md = (v) => String(v).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[[\]]/g, '\\$&')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\r\n|\r|\n/g, '<br>');
 
+/** summary.md text. */
 function renderSummary(s) {
     const lines = [`# Portfolio ${s.portfolio_id}`, '',
         'Independent accounts per leg; the pooled row pools R multiples by exit time (docs/backtest-portfolio.md).', '',
@@ -269,7 +272,7 @@ function renderSummary(s) {
     const p = s.pooled;
     lines.push('');
     if (!p.complete) {
-        lines.push(`Pooled: not computed. ${p.reason}.`, '');
+        lines.push(`Pooled: not computed. ${md(p.reason)}.`, '');
     } else {
         lines.push(`| Pooled | | | | ${md(p.from)} to ${md(p.to)} | | ${p.trades_with_r} | ${fmt(p.expectancy_r)} | ` +
             `${ci(p.bootstrap_ci95)} | ${fmt(p.min_detectable_edge_r)} |`, '');

@@ -3,8 +3,9 @@
  */
 
 /*
- * Issue #308: every cell `renderSummary` writes into a Markdown table has its backslash, pipe and newline escaped, so
- * a leg label or an error text cannot break the table. The summaries are built by hand.
+ * Issue #308: every cell `renderSummary` writes into a Markdown table, and the line that says why the pool was not
+ * computed, has its backslash, pipe, bracket, ampersand, less-than sign and line break escaped, so a leg label or an
+ * error text cannot break the table or become a link or HTML. The summaries are built by hand.
  */
 
 const {renderSummary} = require('../src/backtest/portfolio');
@@ -87,5 +88,33 @@ describe('renderSummary table cells', () => {
         expect(row).toContain('I\\|X (C\\|Y)');
         expect(row).toContain('p\\|q');
         expect(row).toContain('f\\|1 to t\\|2');
+    });
+    test('HTML, a link, an image and a comment in a label or an error text are written as plain text', () => {
+        const label = 'a<img src=x>[x](http://e.example)![i](http://e.example)<!-- c -->&amp;';
+        const text = renderSummary(summary([leg(label, {status: 'failed', error: label})]));
+        const row = rows(text)[2];
+        expect(cells(row)).toHaveLength(10);
+        expect(row).not.toMatch(/<(?!br>)/);                      // no raw tag or comment: the only `<` is a `<br>`
+        expect(row).not.toMatch(/(?<!\\)\[/);                       // no unescaped bracket, so no link or image
+        expect(row).toContain('a&lt;img src=x>\\[x\\](http://e.example)!\\[i\\](http://e.example)' +
+            '&lt;!-- c -->&amp;amp;');
+    });
+
+    test('underscores and asterisks are left alone, so an ordinary label is written as it is', () => {
+        const row = rows(renderSummary(summary([leg('leg_1*x')])))[2];
+        expect(row.startsWith('| leg_1*x | ')).toBe(true);
+    });
+
+    test('the line that says why the pool was not computed is escaped, and a line break cannot start a heading', () => {
+        const a = leg('A');
+        const b = leg('x\n# injected\n[y](http://e.example)', {status: 'failed', error: 'E: <b>bad</b>'});
+        const s = summary([a, b]);
+        s.pooled = {complete: false, reason: `${b.label} did not finish with a trade log: ${b.error}`};
+        s.overlap = null;
+        const text = renderSummary(s);
+        const line = text.split('\n').find(l => l.startsWith('Pooled: not computed.'));
+        expect(line).toBe('Pooled: not computed. x<br># injected<br>\\[y\\](http://e.example) did not finish with ' +
+            'a trade log: E: &lt;b>bad&lt;/b>.');
+        expect(text.split('\n').some(l => l.startsWith('# injected'))).toBe(false);
     });
 });
