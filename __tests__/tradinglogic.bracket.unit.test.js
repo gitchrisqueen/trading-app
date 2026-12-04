@@ -981,6 +981,18 @@ describe('resting entries of finished or non-active brackets (issue #153)', () =
         expect(tl.activeBracket).toBeNull();
         expect(tl.canOpenNewBracket()).toBe(true);
     });
+
+    test('an error in the sweep is logged and the rest of the poll still runs', async () => {
+        const c = makeConnector();
+        const tl = makeLogic(c);
+        restEntry(c, OTHER);
+        jest.spyOn(tl.tradeManager, 'cancelUnownedEntries').mockRejectedValue(new Error('boom'));
+        const missed = jest.spyOn(tl.tradeManager, 'handleMissedEntries');
+
+        await expect(tl.handleOpenOrders()).resolves.toBeUndefined();
+
+        expect(missed).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe('Deribit.placeOrder reduce_only', () => {
