@@ -60,6 +60,13 @@ class Deribit extends iDataConnector {
 
         // The position is unknown (size null) until the exchange reports it
         this.position = {'leverage': 1, 'size': null, 'floating_profit_loss': null};
+        // Issue #169: when the position cache was last written (ms), size-carrying subscription messages received,
+        // failed reads in a row and when the last one failed, and the read in flight (getInitialPosition)
+        this._positionUpdatedAt = 0;
+        this._positionMessages = 0;
+        this._positionReadFailures = 0;
+        this._positionReadFailedAt = 0;
+        this._positionRead = null;
 
         this.portfolio = {
             "total_pl": 0,
@@ -334,29 +341,73 @@ class Deribit extends iDataConnector {
     }
 
     /**
-     * Get the initial position of the account for the given instrument from the _DataConnector API
+     * Get the initial position of the account for the given instrument from the _DataConnector API.
+     * One read at a time (issue #169): a call while a read is in flight waits for that read instead of sending another.
+     * When a subscription message with a size arrives while the read is in flight, the message is kept and the read's
+     * answer, or its failure, is dropped: the message is at least as new as the answer, and any later change arrives
+     * as its own message or is read by the age refresh. A failed read marks the size unknown, never a stale value.
      * @param instrument
      * @returns {Promise<void>}
      */
     async getInitialPosition(instrument) {
+        if (!this._positionRead) {
+            this._positionRead = this._readPosition(instrument).finally(() => {
+                this._positionRead = null;
+            });
+        }
+        return this._positionRead;
+    }
+
+    async _readPosition(instrument) {
+        let messagesBefore = this._positionMessages;
+        let failed = (message, error) => {
+            this.log(message, error);
+            this._positionReadFailures++;
+            this._positionReadFailedAt = Date.now();
+            if (this._positionMessages === messagesBefore) {
+                // A failed read is not a flat position: mark the size unknown
+                this.setPositionUnknown();
+            }
+        };
         await this._deribitApi.getPosition(instrument)
             .then((data) => {
-                if (data && data['result'] && !data['error']) {
+                if (!(data && data['result'] && !data['error'])) {
+                    failed(`Position read failed. Position unknown.`, data && data['error']);
+                } else if (this._positionMessages === messagesBefore) {
                     this.position = data['result'];
-                } else {
-                    // A failed read is not a flat position: mark the size unknown
-                    this.log(`Position read failed. Position unknown.`, data && data['error']);
-                    this.setPositionUnknown();
+                    this._positionUpdatedAt = Date.now();
+                    this._positionReadFailures = 0;
                 }
             })
             .catch((error) => {
-                this.log(`Could not Get Initial Position Error:`, error);
-                this.setPositionUnknown();
+                failed(`Could not Get Initial Position Error:`, error);
             });
     }
 
     setPositionUnknown() {
         this.position = Object.assign({}, this.position, {'size': null, 'floating_profit_loss': null});
+    }
+
+    /**
+     * Optional method (issue #169): re-read the position through `getInitialPosition` when its size is unknown, or
+     * when the cache was last written (a REST read, or a subscription message that carried a size) more than
+     * `maxAgeMs` ago, so a lost update or a failed subscription is not trusted for long. After failed reads it waits
+     * 1 s, then 2 s, 4 s and so on up to `maxAgeMs`, before it reads again, so a throttled or failing endpoint is not
+     * asked once per poll. A failed read leaves the size unknown, never the old number. Never rejects.
+     * @param {string} instrument
+     * @param {number} maxAgeMs
+     * @returns {Promise<void>}
+     */
+    async refreshPositionIfOlderThan(instrument, maxAgeMs) {
+        let now = Date.now();
+        let failures = this._positionReadFailures;
+        if (failures > 0 && now - this._positionReadFailedAt < Math.min(1000 * 2 ** (failures - 1), maxAgeMs)) {
+            return;
+        }
+        let size = this.position['size'];
+        if (size === null || size === undefined || now - this._positionUpdatedAt > maxAgeMs) {
+            await this.getInitialPosition(instrument);
+        }
     }
 
     /**
@@ -438,7 +489,11 @@ class Deribit extends iDataConnector {
         let channel = 'user.changes.' + instrument + '.100ms';
 
         await this._deribitApi.subscribe('private', channel)
-            .then(() => {
+            .then((data) => {
+                    // The client resolves JSON-RPC errors instead of rejecting them
+                    if (data && data['error']) {
+                        throw new Error(data['error']['message'] || JSON.stringify(data['error']));
+                    }
                     this.log(`Subscribed To Channel: ${channel}`);
                 }
             )
@@ -455,6 +510,10 @@ class Deribit extends iDataConnector {
                                     this.position[key] = position[key];
                                 }
                             }
+                            if (position['size'] !== undefined && position['size'] !== null) {
+                                this._positionUpdatedAt = Date.now();
+                                this._positionMessages++;
+                            }
                             await this.log(`Position Update: ${JSON.stringify(this.position)}`);
                         } else {
                             await this.log(`No Positions Returned. Getting Directly.`);
@@ -467,7 +526,10 @@ class Deribit extends iDataConnector {
             })
             .catch(async (error) => {
                 await this.log(`Could Not Subscribe to Channel: ${channel}`, error);
-
+                // Issue #169: always printed, whatever the debug setting. Position updates will not arrive, so the
+                // cache is kept current only by the engine's age refresh (refreshPositionIfOlderThan).
+                console.error(`[Deribit.js] ALERT | Could not subscribe to ${channel}: ` +
+                    `${(error && error.message) || error}. The position is re-read when older than the age limit.`);
             });
     }
 
