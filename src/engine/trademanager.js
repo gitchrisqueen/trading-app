@@ -102,6 +102,11 @@ class TradeManager {
         // Risk limits (T24): true once the open position was closed for the current halt (flattenOnHalt)
         this._haltFlattened = false;
         this._riskRefusalLogged = null;
+        // Partial target (V08b): per bracket uid whose partial leg has filled, {entryFilled, filled, complete}: the
+        // entry amount the legs were armed for, the partial leg's cumulative fill, and whether it filled completely
+        this._partial = new Map();
+        // Partial target (V08b): the stop size last sent per uid when the stop was cut to the position
+        this._stopFitSent = new Map();
         // Variant V03 (zoneTradeMode 'break_retest'): the setup of each queued break bracket, by uid, until its retest
         // window ends (expireBreakRetests). Always empty under the reversal rules.
         this.breakRetests = new Map();
@@ -113,6 +118,27 @@ class TradeManager {
         // (queued, or an entry resting on the exchange), queued brackets replaced by a newer decision for their zone
         // pair, and decisions not queued because their zone pair already had a bracket on the exchange
         this.zonePairCounts = {staleQueuedDropped: 0, staleEntriesCancelled: 0, queuedReplaced: 0, pairBusySkipped: 0};
+    }
+
+    /**
+     * The partial target leg's label for a uid (V08b), or false when partial targets are off, so every cancel call
+     * of a run without them is unchanged.
+     * @param uid
+     * @returns {string|false}
+     */
+    partialLabel(uid) {
+        return exits.partialTarget(this.params) === null ? false : uid + '|ptgt';
+    }
+
+    /** Size step of the order instrument (contract size): the host's sizing spec, else `contractMultiple`. */
+    sizeStep() {
+        let spec = null;
+        try {
+            spec = typeof this.host.getSizingSpec === 'function' ? this.host.getSizingSpec() : null;
+        } catch (e) {
+            spec = null;
+        }
+        return spec && spec.sizeStep > 0 ? spec.sizeStep : this.params.contractMultiple;
     }
 
     /**
@@ -891,16 +917,20 @@ class TradeManager {
             this._bracketSeq++;
         }
         this._armedAmounts.delete(uid);
+        const riskFraction = this._openRisk.get(uid);
         this._openRisk.delete(uid);
-        this.recordTradeResult(uid);
+        this.recordTradeResult(uid, riskFraction);
     }
 
     /**
      * Risk limits (T24): a bracket whose legs were armed is finished; its result (the equity change since its
-     * legs were armed, fees included) feeds the loss streak. Unknown equity records nothing.
+     * legs were armed, fees included) feeds the loss streak. Unknown equity records nothing. With the share of equity
+     * the trade risked, the result also goes to the host's V09 sizing (recordSizingTrade), which ignores it unless
+     * params.riskSizing is set.
      * @param uid
+     * @param {number} [riskFraction] - the trade's loss at the stop as a share of equity, as recorded at its entry
      */
-    recordTradeResult(uid) {
+    recordTradeResult(uid, riskFraction) {
         if (!this._tradeEquity.has(uid)) {
             return;
         }
@@ -910,6 +940,9 @@ class TradeManager {
         this.observeRiskEquity();
         if (Number.isFinite(risk.equity) && Number.isFinite(start)) {
             risk.recordTradeResult(risk.equity - start);
+            if (typeof this.host.recordSizingTrade === 'function') {
+                this.host.recordSizingTrade({pnl: risk.equity - start, startEquity: start, riskFraction: riskFraction});
+            }
         }
     }
 
@@ -925,6 +958,8 @@ class TradeManager {
     markBracketFinished(uid) {
         this._bestPrice.delete(uid);
         this._filledAt.delete(uid);
+        this._partial.delete(uid);
+        this._stopFitSent.delete(uid);
         this._finishedUids.delete(uid);
         this._finishedUids.add(uid);
         while (this._finishedUids.size > this.params.finishedUidsLimit) {
@@ -995,6 +1030,30 @@ class TradeManager {
     }
 
     /**
+     * The partial target leg for a filled amount (exits.partialLeg, V08b), or null: partial targets off, a label
+     * that cannot be read, or an amount or price that leaves no room for a partial (logged).
+     * @param uid
+     * @param legs - getProtectiveLegs' result (the final target's price)
+     * @param filledAmount
+     * @returns {{price: number, amount: number, rest: number}|null}
+     */
+    partialLegFor(uid, legs, filledAmount) {
+        if (exits.partialTarget(this.params) === null) {
+            return null;
+        }
+        let label = this.host.getBracketOrderLabelAsArray(uid + '|entry');
+        let entry = parseFloat(label.entryPrice);
+        let stop = parseFloat(label.stopPrice);
+        let leg = exits.partialLeg({direction: stop < entry ? 'buy' : 'sell', entry: entry, stop: stop,
+            target: legs.target.price, filled: filledAmount}, this.params, this.tickSize(), this.sizeStep());
+        if (leg === null) {
+            this.log(`Bracket UID: ${uid} | No partial target leg for ${filledAmount}: the amount cannot be split` +
+                ` into whole size steps, or the final target is not beyond the partial price`);
+        }
+        return leg;
+    }
+
+    /**
      * Place (or resize) the reduce_only stop and target for the filled part of an entry.
      * Calls for the same uid run one after another.
      * @param uid
@@ -1029,6 +1088,16 @@ class TradeManager {
             return false;
         }
         let armed = this._armedAmounts.get(uid) || 0;
+        if (this._partial.has(uid)) {
+            // V08b: the partial target has filled and the stop was cut to what is left. The entry remainder was
+            // cancelled then, so a larger entry fill now is not added to the legs: the position is closed instead
+            if (!(filledAmount > this._partial.get(uid).entryFilled)) {
+                return true;
+            }
+            this.alert(`UID ${uid} | Entry fill ${filledAmount} after the partial target filled. Closing position.`);
+            await this.flattenBracket(uid);
+            return false;
+        }
         if (!(filledAmount > armed)) {
             return true;
         }
@@ -1069,7 +1138,7 @@ class TradeManager {
         if (armed > 0) {
             // Resize: cancel the legs sized to the earlier fill, then place legs for the full filled amount
             this.log(`Bracket UID: ${uid} | Resizing protective legs from ${armed} to ${filledAmount}`);
-            let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', false);
+            let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', false, this.partialLabel(uid));
             if (!cancelled) {
                 // The old legs may still rest: placing new ones would stack them. Close the position instead.
                 this.alert(`UID ${uid} | Could not cancel the old legs to resize from ${armed} to ${filledAmount}.` +
@@ -1081,16 +1150,30 @@ class TradeManager {
             this.log(`Bracket UID: ${uid} | Entry filled ${filledAmount}. Placing reduce_only stop and target.`);
         }
 
-        let results = await Promise.allSettled([
-            this.getOrderPromise(legs.stop, uid, 'stop', filledAmount, true),
-            this.getOrderPromise(legs.target, uid, 'target', filledAmount, true)
-        ]);
+        // V08b: with a partial target, a second reduce_only limit takes `partial.amount` off at the earlier price and
+        // the final target is cut to the rest, so the two target legs together are the filled amount, never more.
+        // The partial leg is sent before the final target, so on a bar that reaches both it fills first.
+        let partial = this.partialLegFor(uid, legs, filledAmount);
+        let orders = [this.getOrderPromise(legs.stop, uid, 'stop', filledAmount, true)];
+        if (partial) {
+            orders.push(this.getOrderPromise({price: partial.price, orderType: legs.target.orderType}, uid, 'ptgt',
+                partial.amount, true));
+        }
+        orders.push(this.getOrderPromise(legs.target, uid, 'target', partial ? partial.rest : filledAmount, true));
+        let results = await Promise.allSettled(orders);
+        let partialResult = partial ? results.splice(1, 1)[0] : null;
 
         if (results.some((r) => r.status === 'rejected')) {
             this.alert(`UID ${uid} | Protective leg failed to place (filled: ${filledAmount}).` +
                 ` Cancelling bracket and closing position.`);
             await this.flattenBracket(uid);
             return false;
+        }
+        if (partialResult && partialResult.status === 'rejected') {
+            // The stop protects the whole position and the final target rests for the rest. If the final target
+            // fills, the amount the partial leg would have taken is closed at market (handleBracketOrderUpdate)
+            this.alert(`UID ${uid} | Partial target leg rejected (amount ${partial.amount}). The trade carries on` +
+                ` with its stop for ${filledAmount} and the final target for ${partial.rest}.`);
         }
 
         this._armedAmounts.set(uid, filledAmount);
@@ -1147,7 +1230,7 @@ class TradeManager {
      */
     async flattenBracket(uid) {
         this.markBracketFinished(uid);
-        let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry');
+        let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry', this.partialLabel(uid));
         let closed = false;
         try {
             closed = await this.broker.closeOpenPosition(this.host.getInstrumentByTimeFrame(this.host.LTF));
@@ -1203,7 +1286,8 @@ class TradeManager {
             await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
             return;
         }
-        let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', ab.uid + '|entry');
+        let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', ab.uid + '|entry',
+            this.partialLabel(ab.uid));
         if (!cancelled) {
             this.alert(`UID ${ab.uid} | ${ab.state}: order cancels failed again. Holding the instrument.`);
             return;
@@ -1315,7 +1399,7 @@ class TradeManager {
         let labelArray = order['label'].split('|');
         let orderType = labelArray.pop();
         let uid = labelArray.join('|');
-        if (!['entry', 'stop', 'target'].includes(orderType)) {
+        if (!['entry', 'stop', 'target', 'ptgt'].includes(orderType)) {
             return;
         }
         let orderState = order['order_state'] + '';
@@ -1326,6 +1410,19 @@ class TradeManager {
             // An entry fill for a finished bracket still goes through the fill path below, which closes any
             // position it left open (closeFinishedFill). Every other update for a finished bracket is ignored.
             this.log(`Bracket UID: ${uid} | ${orderType} ${orderState} update for a finished bracket ignored`);
+            return;
+        }
+
+        if (orderType === 'ptgt') {
+            // V08b: the partial target leg. A fill (whole or in part) cuts the stop to what is left; the leg gone
+            // without a fill leaves the stop and the final target as they are
+            if (filledAmount > 0) {
+                await this.serializeForUid(uid, () => this.onPartialTargetFill(uid, filledAmount,
+                    orderState === 'filled'));
+            } else if (['cancelled', 'rejected'].includes(orderState)) {
+                this.log(`Bracket UID: ${uid} | Partial target leg ${orderState} without a fill. The stop and the` +
+                    ` final target stay; if the final target fills, the rest is closed at market.`);
+            }
             return;
         }
 
@@ -1353,10 +1450,165 @@ class TradeManager {
                 let otherLeg = (orderType === 'stop') ? 'target' : 'stop';
                 this.log(`Bracket UID: ${uid} | ${orderType} filled. Cancelling ${otherLeg} and entry remainder.`);
                 this.markBracketFinished(uid);
-                let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry');
+                let partial = this.partialLabel(uid);
+                let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry', partial);
+                if (partial && orderType === 'target' && await this.positionStillOpen()) {
+                    // V08b: the final target is sized to the position less the partial leg. When the partial leg
+                    // never filled (rejected, or cancelled by the exchange), that amount is still open and its stop
+                    // was just cancelled: close it at market now
+                    this.alert(`UID ${uid} | Final target filled with position ${this.readPositionSize()} left` +
+                        ` (the partial target did not fill). Closing the rest at market.`);
+                    await this.flattenBracket(uid);
+                    return;
+                }
                 this.releaseOrHold(uid, cancelled);
             });
         }
+    }
+
+    /**
+     * True when a fresh read of the position shows it open (V08b). Unknown counts as not open: the orphan-position
+     * poll closes anything left with no bracket.
+     * @returns {Promise<boolean>}
+     */
+    async positionStillOpen() {
+        await this.refreshPosition();
+        let size = this.readPositionSize();
+        return size !== null && size !== 0;
+    }
+
+    /**
+     * The partial target leg filled, whole or in part (V08b; runs serialized for the uid). Records the fill and cuts
+     * the stop to the open position (fitStopToPosition), moving it to breakeven when the setting says so and the leg
+     * has filled completely. A repeated update with no new fill changes nothing.
+     * @param uid
+     * @param {number} filledAmount - the leg's cumulative fill
+     * @param {boolean} complete - the leg filled completely
+     * @returns {Promise<boolean>} true when the stop fits the position (or the trade ended flat and was released)
+     */
+    async onPartialTargetFill(uid, filledAmount, complete) {
+        let ab = this.activeBracket;
+        if (this._finishedUids.has(uid) || !ab || ab.uid !== uid) {
+            this.log(`Bracket UID: ${uid} | Partial target fill ignored: not the active bracket`);
+            return false;
+        }
+        let state = this._partial.get(uid);
+        if (!state) {
+            state = {entryFilled: this._armedAmounts.get(uid) || 0, filled: 0, complete: false};
+            this._partial.set(uid, state);
+        } else if (!(filledAmount > state.filled) && (state.complete || !complete)) {
+            return true;
+        }
+        state.filled = Math.max(state.filled, filledAmount);
+        state.complete = state.complete || complete;
+        this.log(`Bracket UID: ${uid} | Partial target filled ${filledAmount}${complete ? '' : ' (in part)'}.`);
+        return await this.fitStopToPosition(uid);
+    }
+
+    /**
+     * Cut the active bracket's stop to the open position after a partial exit (V08b), so it is never larger than the
+     * position, and move it to breakeven when `partialTarget.breakeven` is on, the partial leg filled completely and
+     * exits.stopAfterPartial allows it. One editStopOrder changes size and price together. An entry remainder still
+     * resting is cancelled: nothing is added to a trade after a partial exit.
+     *
+     * - Position flat: the trade is over. Every leg is cancelled and the instrument freed (as on a stop or target
+     *   fill).
+     * - Position unknown, or the open orders unknown: nothing is changed; the next poll checks again.
+     * - Position open against the bracket, no stop resting, or the edit refused: the rest is closed at market.
+     * @param uid
+     * @returns {Promise<boolean>} true when the stop fits the position (or the trade ended flat and was released)
+     */
+    async fitStopToPosition(uid) {
+        await this.refreshPosition();
+        let size = this.readPositionSize();
+        if (size === null) {
+            this.log(`Bracket UID: ${uid} | Position unknown after the partial target; the next poll fits the stop`);
+            return false;
+        }
+        if (size === 0) {
+            this.log(`Bracket UID: ${uid} | Flat after the partial target. Cancelling the other legs.`);
+            this.markBracketFinished(uid);
+            let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', uid + '|entry', uid + '|ptgt');
+            this.releaseOrHold(uid, cancelled);
+            return cancelled;
+        }
+        let buy = (this.activeBracket.direction + '').toLowerCase().indexOf('buy') !== -1;
+        let open = await this.getOpenOrdersAsBracketOrdersMap();
+        if (open === null) {
+            this.log(`Bracket UID: ${uid} | Open orders unknown after the partial target; the next poll` +
+                ` fits the stop`);
+            return false;
+        }
+        let legs = open.get(uid) || new Map();
+        let stopOrder = legs.get('stop');
+        if ((size > 0) !== buy || !stopOrder) {
+            this.alert(`UID ${uid} | After the partial target: position ${size}, ` +
+                `${stopOrder ? 'open against the bracket' : 'no stop resting'}. Closing the rest at market.`);
+            await this.flattenBracket(uid);
+            return false;
+        }
+        if (legs.has('entry')) {
+            await this.closeBracket(false, false, uid + '|entry');
+        }
+        let amount = Math.abs(size);
+        let currentStop = parseFloat(stopOrder['stop_price']);
+        let state = this._partial.get(uid);
+        let next = {stop: currentStop, reason: 'size only'};
+        if (state && state.complete) {
+            let label = this.host.getBracketOrderLabelAsArray(uid + '|entry');
+            next = exits.stopAfterPartial({direction: buy ? 'buy' : 'sell', entry: parseFloat(label.entryPrice),
+                currentStop: currentStop, price: this.host.getCurrentPrice(this.host.LTF)}, this.params,
+            this.tickSize());
+        }
+        this._armedAmounts.set(uid, amount);
+        if (Math.abs(parseFloat(stopOrder['amount']) - amount) < 1e-9 && next.stop === currentStop) {
+            return true;
+        }
+        this.log(`Bracket UID: ${uid} | Fitting the stop to the position: ${stopOrder['amount']} at ${currentStop}` +
+            ` -> ${amount} at ${next.stop} (${next.reason})`);
+        let edited;
+        try {
+            edited = await this.broker.editStopOrder(stopOrder['order_id'], amount, next.stop);
+        } catch (error) {
+            this.log(`Bracket UID: ${uid} | Stop edit threw`, error);
+            edited = false;
+        }
+        if (edited === false) {
+            this.alert(`UID ${uid} | Could not cut the stop to the position ${amount} after the partial target.` +
+                ` Closing the rest at market.`);
+            await this.flattenBracket(uid);
+            return false;
+        }
+        this._stopFitSent.set(uid, amount);
+        return true;
+    }
+
+    /**
+     * Polling check (V08b): the active bracket's resting stop is larger than the open position (a partial target
+     * fill whose update was missed or whose stop edit did not take, or a restart after one). Cuts it with
+     * fitStopToPosition. When an edit to this very size was already sent and the stop is still larger (an exchange
+     * adapter that drops a failed edit silently), the rest is closed at market instead, so the stop is never left
+     * larger than the position for more than one poll.
+     * @param uid
+     * @param stopOrder - the resting stop from the open orders
+     * @returns {Promise<boolean|null>} null when the stop already fits (nothing done)
+     */
+    async refitStopIfLarger(uid, stopOrder) {
+        let ab = this.activeBracket;
+        let size = this.readPositionSize();
+        if (!ab || ab.uid !== uid || ab.state !== 'armed' || !size ||
+            !(parseFloat(stopOrder['amount']) > Math.abs(size) + 1e-9)) {
+            return null;
+        }
+        if (this._stopFitSent.get(uid) === Math.abs(size)) {
+            this.alert(`UID ${uid} | Stop ${stopOrder['amount']} still larger than position ${size} after an edit` +
+                ` to fit it. Closing the rest at market.`);
+            await this.flattenBracket(uid);
+            return false;
+        }
+        this.alert(`UID ${uid} | Stop ${stopOrder['amount']} larger than position ${size}.` +
+            ` Cutting it to the position.`);
+        return await this.fitStopToPosition(uid);
     }
 
     /**
@@ -1406,7 +1658,8 @@ class TradeManager {
             if (sameDirection && positionSize > armed) {
                 this.alert(`UID ${ab.uid} | Position ${positionSize} exceeds protected amount ${armed}` +
                     ` with no fill update. Arming legs from the position.`);
-                if (this._finishedUids.has(ab.uid)) {
+                if (this._finishedUids.has(ab.uid) || this._partial.has(ab.uid)) {
+                    // A finished bracket, or (V08b) one whose partial target has filled: nothing more is protected
                     await this.serializeForUid(ab.uid, () => this.flattenBracket(ab.uid));
                     return;
                 }
@@ -1420,7 +1673,8 @@ class TradeManager {
             // Entry filled but its update was missed, or the legs disappeared: protect the position now
             this.log(`Bracket UID: ${ab.uid} | Entry gone and position open without legs. Arming from position size.`);
             if (armed > 0) {
-                let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false);
+                let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false,
+                    this.partialLabel(ab.uid));
                 if (!cancelled) {
                     // Old legs may still rest: do not stack new ones on top
                     this.alert(`UID ${ab.uid} | Could not cancel missing legs before re-arming. Closing position.`);
@@ -1448,7 +1702,8 @@ class TradeManager {
             if (graceOver && this.activeBracket === ab) {
                 let cancelled = true;
                 if (hasLegs) {
-                    cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false);
+                    cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', false,
+                        this.partialLabel(ab.uid));
                 }
                 this.markBracketFinished(ab.uid);
                 this.releaseOrHold(ab.uid, cancelled);
@@ -1695,19 +1950,30 @@ class TradeManager {
                 continue;
             }
             let currentBracketOrder = bracketOrderMap.get(uid);
-            if (tlUtils.myXOR(currentBracketOrder.has('stop'), currentBracketOrder.has('target'))) {
+            // V08b: a partial target leg resting with no stop is broken too (it exists only next to a stop)
+            if (tlUtils.myXOR(currentBracketOrder.has('stop'), currentBracketOrder.has('target')) ||
+                (currentBracketOrder.has('ptgt') && !currentBracketOrder.has('stop'))) {
                 // Remove lingering trail stops that have no targets and no entries
                 this.log(`Found Broken Bracket Order: Removing it Now!`);
                 let stopLabel = (currentBracketOrder.has('stop')) ? uid + '|stop' : false;
                 let targetLabel = currentBracketOrder.has('target') ? uid + '|target' : false;
                 let entryLabel = currentBracketOrder.has('entry') ? uid + '|entry' : false;
-                await this.closeBracket(stopLabel, targetLabel, entryLabel);
+                let partialLabel = currentBracketOrder.has('ptgt') ? uid + '|ptgt' : false;
+                await this.closeBracket(stopLabel, targetLabel, entryLabel, partialLabel);
             }
         }
         this.log(`Finished Removing Broken Bracket Orders`);
     }
 
-    async closeBracket(stop = false, target = false, entry = false) {
+    /**
+     * Cancel the bracket orders with these labels (false skips one).
+     * @param {string|false} [stop]
+     * @param {string|false} [target]
+     * @param {string|false} [entry]
+     * @param {string|false} [partial] - the partial target leg (V08b, `partialLabel`)
+     * @returns {Promise<boolean>} true when every cancel was accepted
+     */
+    async closeBracket(stop = false, target = false, entry = false, partial = false) {
         let promises = [];
         let bracketOrdersClosing = [];
         if (stop) {
@@ -1721,6 +1987,10 @@ class TradeManager {
         if (entry) {
             promises.push(this.getClosePromise(entry));
             bracketOrdersClosing.push(entry);
+        }
+        if (partial) {
+            promises.push(this.getClosePromise(partial));
+            bracketOrdersClosing.push(partial);
         }
 
         let allClosed = true;
@@ -1788,8 +2058,14 @@ class TradeManager {
         let currentPrice = this.host.getCurrentPrice(this.host.LTF);
         let tick = this.tickSize();
         let timeStopBars = exits.timeStopBars(this.params);
+        let partialOn = exits.partialTarget(this.params) !== null;
         for (const uid of bracketOrderMap.keys()) {
             let legs = bracketOrderMap.get(uid);
+            // V08b: a stop larger than the position (after a partial exit) is cut to it before anything else
+            if (partialOn && legs.has('stop') && !this._finishedUids.has(uid) && !this._arming.has(uid) &&
+                await this.serializeForUid(uid, () => this.refitStopIfLarger(uid, legs.get('stop'))) !== null) {
+                continue;
+            }
             // The time stop (V08a) comes first: a due time stop closes the trade, and no stop is moved for it
             if (timeStopBars > 0 && legs.has('stop') && legs.has('target') && !this._finishedUids.has(uid) &&
                 !this._arming.has(uid) && this.timeStopDue(uid, timeStopBars)) {
@@ -1973,7 +2249,7 @@ class TradeManager {
         let entryCancelled = await this.closeBracket(false, false, uid + '|entry');
         await this.refreshPosition();
         if (entryCancelled && this.readPositionSize() === 0) {
-            let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', false);
+            let cancelled = await this.closeBracket(uid + '|stop', uid + '|target', false, this.partialLabel(uid));
             this._armedAmounts.delete(uid);
             this.releaseOrHold(uid, cancelled);
             return cancelled;
@@ -1998,7 +2274,8 @@ class TradeManager {
             return;
         }
         if (size === 0) {
-            let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', ab.uid + '|entry');
+            let cancelled = await this.closeBracket(ab.uid + '|stop', ab.uid + '|target', ab.uid + '|entry',
+                this.partialLabel(ab.uid));
             this._armedAmounts.delete(ab.uid);
             this.releaseOrHold(ab.uid, cancelled);
             return;
