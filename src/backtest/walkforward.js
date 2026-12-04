@@ -36,7 +36,8 @@ const THIN_TEST_TRADES = 10;
 // Keys of the run config that the walk-forward sets itself, so neither `base` nor a candidate may carry them
 const WINDOW_KEYS = ['from', 'to', 'family', 'purpose'];
 // Classify every run-config key here, in one of the two lists below; a test fails until a key that the run command
-// accepts (RUN_CONFIG_KEYS in scripts/backtest/run.js) is in one of them. The rule: a key that changes the market, the
+// accepts (RUN_CONFIG_KEYS in scripts/backtest/run.js) is in one of them (the tests 'every accepted run config key is
+// classified' and 'every classified key is accepted by the run command'). The rule: a key that changes the market, the
 // data, the costs, the funding, the account, the sizing or the strategy hypothesis is FIXED, with its reason (it is
 // set in `base` and shared by every candidate). Only a zones rule, filter, entry or exit parameter is TUNABLE. Then
 // update the list in docs/backtest-walkforward.md ("Candidate keys") and the allow and refuse tables in the tests.
@@ -99,10 +100,16 @@ function intInRange(value, label, min, max) {
 function checkCandidateKeys(keys, number) {
     for (const key of keys) {
         if (TUNABLE_KEYS.includes(key)) continue;
-        const reason = Object.prototype.hasOwnProperty.call(FIXED_KEYS, key) ?
-            `fixed because ${FIXED_KEYS[key]}; set it in base` :
-            'not classified: check the spelling, or, for a new run-config key, add it to TUNABLE_KEYS or FIXED_KEYS ' +
-            'in src/backtest/walkforward.js';
+        let reason;
+        if (Object.prototype.hasOwnProperty.call(FIXED_KEYS, key)) {
+            reason = `fixed because ${FIXED_KEYS[key]}; set it in base`;
+        } else if (require('../../scripts/backtest/run').RUN_CONFIG_KEYS.includes(key)) {
+            // Required here, not at the top: the run command is a script, and only a refusal needs its key list
+            reason = 'a run-config key that nobody has classified: add it to TUNABLE_KEYS or FIXED_KEYS in ' +
+                'src/backtest/walkforward.js';
+        } else {
+            reason = 'not a run-config key (check the spelling)';
+        }
         throw new WalkForwardError(`Candidate ${number} may not set ${key}: ${reason}`, 'BAD_CONFIG');
     }
 }

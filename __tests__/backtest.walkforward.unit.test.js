@@ -267,10 +267,10 @@ describe('candidates', () => {
         ['sizingMode', 'legacy', /fixed.*account risk/],
         ['instrumentSpec', {}, /fixed.*market/],
         ['startingEquity', 100, /fixed.*account/],
-        ['someNewKey', true, /not classified/],
-        ['__proto__', {}, /not classified/],
-        ['constructor', {}, /not classified/],
-        ['prototype', {}, /not classified/],
+        ['someNewKey', true, /not a run-config key \(check the spelling\)/],
+        ['__proto__', {}, /not a run-config key \(check the spelling\)/],
+        ['constructor', {}, /not a run-config key \(check the spelling\)/],
+        ['prototype', {}, /not a run-config key \(check the spelling\)/],
     ])('refuses %s in an explicit candidate and in a grid', (key, value, reason) => {
         const message = new RegExp(`Candidate 1 may not set ${key}: ${reason.source}`);
         expect(() => wf.expandCandidates({candidates: [{[key]: value}]}, 32)).toThrow(message);
@@ -279,7 +279,7 @@ describe('candidates', () => {
 
     test('validates all grid keys before sizing or building the product', () => {
         const grid = {entryMode: Array(33).fill('limit'), someNewKey: [true]};
-        expect(() => wf.expandCandidates({grid}, 32)).toThrow(/Candidate 1 may not set someNewKey: not classified/);
+        expect(() => wf.expandCandidates({grid}, 32)).toThrow(/Candidate 1 may not set someNewKey: not a run-config/);
     });
 
     test.each([
@@ -326,10 +326,20 @@ describe('run config candidate classifications', () => {
         expect({stale, fix: removeFix}).toEqual({stale: [], fix: removeFix});
     });
 
-    test('the refusal of an unclassified key says where to classify it', () => {
-        expect(() => wf.expandCandidates({candidates: [{someNewKey: 1}]}, 32)).toThrow(
-            /check the spelling, or, for a new run-config key, add it to TUNABLE_KEYS or FIXED_KEYS in src\/backtest/);
+    test('a fixed key is refused with its reason and where to set it', () => {
         expect(() => wf.expandCandidates({candidates: [{broker: {}}]}, 32)).toThrow(/fixed because .*; set it in base/);
+    });
+
+    test('a run-config key that nobody classified is refused with where to classify it', () => {
+        jest.isolateModules(() => {
+            const real = jest.requireActual('../scripts/backtest/run');
+            jest.doMock('../scripts/backtest/run', () => ({RUN_CONFIG_KEYS: [...real.RUN_CONFIG_KEYS, 'brandNewKey']}));
+            const fresh = require('../src/backtest/walkforward');
+            expect(() => fresh.expandCandidates({candidates: [{brandNewKey: 1}]}, 32)).toThrow(
+                /a run-config key that nobody has classified: add it to TUNABLE_KEYS or FIXED_KEYS in src\/backtest/);
+            expect(() => fresh.expandCandidates({candidates: [{typoKey: 1}]}, 32)).toThrow(/not a run-config key/);
+        });
+        jest.dontMock('../scripts/backtest/run');
     });
 
     test('tunable and fixed keys are disjoint', () => {
@@ -346,11 +356,16 @@ describe('run config candidate classifications', () => {
         for (const file of files) {
             const config = JSON.parse(fs.readFileSync(path.join(folder, file), 'utf8'));
             if (!config.candidates && !config.grid) continue;       // a plain run config, not a walk-forward
-            const keys = config.candidates ? config.candidates.flatMap(candidate => Object.keys(candidate)) :
-                Object.keys(config.grid);
+            let sets;
+            try {
+                sets = wf.expandCandidates(config, config.maxCandidates ?? wf.MAX_CANDIDATES);
+            } catch (e) {
+                throw new Error(`${file}: ${e.message}`);
+            }
+            const keys = sets.flatMap(set => Object.keys(set.overrides));
             const refused = keys.filter(key => !wf.TUNABLE_KEYS.includes(key));
             expect({file, refused}).toEqual({file, refused: []});
-            expect(wf.expandCandidates(config, config.maxCandidates ?? wf.MAX_CANDIDATES).length).toBeGreaterThan(0);
+            expect(sets.length).toBeGreaterThan(0);
         }
     });
 });

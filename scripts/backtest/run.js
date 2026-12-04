@@ -55,7 +55,10 @@ const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnes
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 // Every key the run command accepts. A test requires each one to be classified as tunable or fixed for a walk-forward
-// candidate (TUNABLE_KEYS and FIXED_KEYS in src/backtest/walkforward.js); add a new key there too.
+// candidate (TUNABLE_KEYS and FIXED_KEYS in src/backtest/walkforward.js); add a new key there too. A key that changes
+// the market, data, costs, funding, account, sizing or strategy is FIXED; only a zones rule, filter, entry or exit
+// parameter is TUNABLE. The tests 'every accepted run config key is classified' and 'every classified key is accepted
+// by the run command' (__tests__/backtest.walkforward.unit.test.js) enforce it; update the walk-forward doc too.
 // `family` and `purpose` describe the trial and stay out of the normalised config and its hash.
 // `instrumentSpec` and `startingEquity` are handled by normaliseSpecConfig.
 const RUN_CONFIG_KEYS = Object.freeze([
