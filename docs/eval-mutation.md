@@ -44,17 +44,36 @@ Measured on 2026-12-03 and 2026-12-04, one module per run, not reproduced by CI.
 | sizing.js | 82.6% | 256 | 43 | 0 | 11 | 38 | 348 |
 | exits.js | 80.6% | 714 | 165 | 5 | 8 | 0 | 892 |
 | tradeplan.js | 76.6% | 128 | 39 | 0 | 0 | 1 | 168 |
-| curve.js | 62.5% | 160 | 39 | 0 | 57 | 0 | 256 |
+| curve.js | 94.1% | 241 | 15 | 0 | 0 | 0 | 256 |
 | zones.js | 59.9% | 314 | 148 | 16 | 73 | 0 | 551 |
 | trend.js | 36.4% | 120 | 55 | 0 | 155 | 0 | 330 |
 
-Seven of ten modules are at 70% or more. The three below it are the follow-up work (E06f-a for curve and trend, E06f-b for zones). Most of the trend gap is no coverage: the legacy trend path and `specRetainFromIndex` have no test in the trend set. Most of curve's is `pickZonesLegacy` and the placement code that follows it.
+Eight of ten modules are at 70% or more. The two below it are the follow-up work (E06f-a for trend, E06f-b for zones). Most of the trend gap is no coverage: the legacy trend path and `specRetainFromIndex` have no test in the trend set.
+
+**curve.js, E06f-a (issue #262), measured on 2026-12-04, not reproduced by CI.** The row above is the score of `src/engine/curve.js` with the new `engine.curve` suite in its test set, measured at commit `1ccab91` (master `c76526b` plus this change; `curve.js` itself is unchanged). It was 62.5% before (160 killed, 39 survived, 57 no coverage). The new suite covers the placement code after `pickZonesLegacy`, the nearest-zone choice for both sides (every tier and tie-break in both storage orders) and the leg-out reading. Every one of the 15 survivors is classed as equivalent below; none is left as a gap.
 
 Before master was merged (head `7ae25d7`, the same runner), the scores were candles 78.0, zones 84.4, freshness 90.5, curve 62.5, trend 49.4, matrix 90.4, oddsenhancers 87.7, sizing 82.6, exits 84.1 and tradeplan 70.3 (that tradeplan test set lacked the master zonebreak and zonepair suites). Master added code to zones, freshness, exits, trend and tradeplan. The lower numbers there are most likely code that its tests do not kill, but the test sets changed too (zonebreak and zonepair were added to the zones and tradeplan sets), so the drop is not pinned on one cause.
 
 ## Equivalent mutants
 
-An equivalent mutant changes the code without changing any behaviour a test could see, so no test can kill it. None are classed yet. They are classed module by module in the follow-up PRs, each with the line, the mutation and the reason, never with a blanket ignore (no `// Stryker disable` comment and no `mutator.excludedMutations` entry exists). The seven modules at 70% or more were not worked through for equivalents, and their surviving mutants are counted as survivors above.
+An equivalent mutant changes the code without changing any behaviour a test could see, so no test can kill it. They are classed module by module in the follow-up PRs, each with the line, the mutation and the reason, never with a blanket ignore (no `// Stryker disable` comment and no `mutator.excludedMutations` entry exists). The equivalents stay in the score's denominator as survivors. The seven modules that were at 70% or more before E06f-a were not worked through for equivalents, and their surviving mutants are counted as survivors above.
+
+### curve.js (15 survivors, all equivalent; lines as at `1ccab91`)
+
+| Line | Mutation | Why no test can see it |
+|---|---|---|
+| 61 | `bars \|\| []` becomes `["Stryker was here"]` | With no bars the loop reads one string; its `.time` is undefined, `undefined > lastTime` is false, so it is skipped like an empty list. |
+| 62 | `bar.time < first.time` becomes `<=` | Differs only for two bars with the same time. A bar series has one bar per time. |
+| 67 | `first.close === first.open` becomes `false` | A bar is exciting only when its body is more than `range * fraction`, so a bar with no body (close equal to open) is never exciting for a fraction of 0 or more. The guard cannot be reached. |
+| 70 | `first.close > first.open` becomes `>=` | Same reason: line 67 has already returned for `close === open`. |
+| 83 | the `'demand'` label of the demand map becomes `""` | `engineType` is only compared with `'supply'` (line 90); anything else goes to the demand list. |
+| 89 | the `'demand'` result becomes `""` | Same: only `'supply'` is tested, so `""` and `'demand'` both go to the demand list. |
+| 103 | `bestTime = -Infinity` becomes `+Infinity` | `bestTime` is read only when `bestRank` is not null, and it is set whenever `bestRank` is set. The first zone always wins on `bestRank === null`. |
+| 108 | `time > bestTime` becomes `>=` | Differs only for two zones that start on the same bar with the same distance to price. Two zones are two bases, which start on different bars. |
+| 139 | `getMinBaseBody(zone) - price` becomes `+ price` | The rank is compared only between zones for one call, with the same `price`, so adding `price` instead of subtracting it keeps the order. |
+| 157 | `getZoneTimeStampMilli(supply) < ...(demand)` becomes `<=` | Differs only when the supply and the demand start on the same bar; they are different bases. |
+| 256 | the same comparison in `placeOnCurveLegacy` | Same reason. |
+| 264, 265, 266, 267 | the labels `'supplyProx'`, `'equLow'`, `'equHigh'`, `'demandProx'` become `""` | Only the label `'currentPrice'` is looked up (line 270); the other four are never read. |
 
 ## Reading a result
 
