@@ -14,10 +14,32 @@ no search for a good model is made. Every setting below was fixed before any run
 
 Split under the four-hour PR rule:
 
-- **V07a (this part):** the model as pure functions in `src/engine/metalabel.js`, its tests, and this
-  pre-registration. Nothing calls it: no engine, run command or config changes.
-- **V07b (next):** the wiring as an optional entry filter beside V02, V04 and V13, off by default, its run-config key
-  and walk-forward classification, and one smoke-test pair (below).
+- **V07a (PR #261):** the model as pure functions in `src/engine/metalabel.js`, its tests, and this
+  pre-registration.
+- **V07b:** the wiring as an optional entry filter beside V02, V04 and V13, off by default, its run-config key and
+  walk-forward classification, and one smoke-test pair (below).
+
+## The wiring (V07b)
+
+- **Setting.** Run config `"metaLabel": "on"` (engine parameter `metaLabel: 'on'`); absent or `"off"` is off and is
+  not written to the normalised config, the engine parameters or their hashes, so such a config hashes as before.
+  Refused with `zoneTradeMode: "break_retest"` (it filters the reversal trades only) and with the benchmarks.
+- **Where it acts.** `TradingLogic.entryFilter`, after the other entry filters, on a bracket that passed every rule:
+  it can only keep the bracket out of the queue. A blocked bracket is reported once to the decision record
+  (`uid: null`, `blockedUid`, `blocked`, `metaLabel`); a kept one carries `metaLabel` and `blocked: null`.
+- **What it reads.** The zone features of the bracket's entry zone (the decision's `zoneFeatures`) and the run's own
+  zone trades so far, which `runBacktest` builds with the trade log's definitions from the broker's ledger, the order
+  requests and the decision records as they stand at the call (`closedTradesSource` in `src/backtest/runner.js`).
+  The ledger holds only what has happened, and the model keeps only trades that closed strictly before the decision.
+  A test replays a synthetic market with the filter on and checks, for every decision, that the model's count of
+  training trades and wins equals the trades of the final trade log that closed before it.
+- **Backtest only.** The engine refuses to start with the filter on unless it is a backtest with a trade source and
+  a decision callback, so the live engine cannot run it. `StrategyEngine` refuses it: it has neither the zone features
+  nor closed trades.
+- **Walk-forward.** `metaLabel` is a tunable candidate key, like the other entry filters. It learns only from its own
+  run, so in a fold's test window it starts with no trades and takes every trade until 70 wins and 70 losses close.
+- **Cost.** The trade source rebuilds the trade log each time the ledger has grown, and a trained model is refitted
+  at every candidate. Neither cost was measured at scale: in the smoke pair the model never trained.
 
 ## The model (fixed)
 
@@ -76,14 +98,53 @@ shape of the other entry filters' results. `blocked` is null when the trade is t
 One pair, at most, to show that the wiring runs end to end. It is not a result about the strategy.
 
 - BTC-PERPETUAL, daily preset, 2024-12-01 to 2025-12-01 (the lane's one-year range; nothing after 2025-12-01, the
-  holdout boundary, is read), default costs, every other setting at its default.
-- Two configurations: the filter off (no key) and the filter on. No other runs.
+  holdout boundary, is read), default costs with the Deribit funding history (`fundingHistory`, as the other one-year
+  zone runs use), every other setting at its default, through `npm run backtest` on the V07b branch.
+- Two configurations: the filter off (no key; family `zone-baseline`) and the filter on (`"metaLabel": "on"`; family
+  `v07-meta-label`). No other runs.
 - Expected before running: the filter-on run cannot reach the minimum training size, because the baseline halted
   after 35 trades (on an earlier master), well under the 140 closed trades it needs at best (70 wins and 70 losses;
   about 280 at a 25% win rate). If so, both runs take
   the same trades, and the pair shows only that a config with the filter on runs and takes every trade while
   untrained. The trade set the model reads is the one fixed under Limits (selection feedback). The pair is reported
   as it comes out, with each run's halt reason and date.
+
+## Smoke test result (run 2026-12-04 on commit 5007caa, master 5c097c7 plus V07b)
+
+Trials `tr_59a3801abc6a2e08` (off, family `zone-baseline`) and `tr_c147098c370e5101` (on, family `v07-meta-label`),
+both finished, in `eval/trials/v07b-meta-label-filter.jsonl`. No other run was made. Each trial's `started` record
+holds its full config (`config`) and config hash (off
+`d728fb812c03af3c201feb14ae6ae721af129e8a2abd4da974816f2cc5b41312`, on
+`7e2fcd5e5ce6b0f674750ce9f36230da3e34d02101f80cac919e5d4ff5ce6bb0`); add `family` and `purpose` to rebuild a config
+file. The data manifest and funding file it names are local inputs fetched with the repo's fetcher.
+
+**The two runs are the same run.** Both trials' `finished` records carry the ledger sha256
+`6d7f48c400287ce88260ce39a0a5477152424893d4011ca7bb294d195d317254`. The order calls are equal too (the run manifests'
+`requests_sha256`, and the 1,528 decision records are equal once the filter-on records' `metaLabel` facts and
+`blocked: null` are removed: both checked on 2026-12-04 in the run folders, which are not committed). No bracket was
+blocked. The model never trained: at the last decision 66 trades had closed before it, 18 of
+them wins and 48 losses, both under the 70 it needs. As fixed before the run, the pair shows only that the filter
+runs end to end and takes every trade while untrained. It says nothing about whether the zone features predict
+anything.
+
+| | Filter off | Filter on |
+|---|---|---|
+| How the run ended | **Halted by the drawdown limit**: 15.33% against 15%, equity 1.0204 BTC against a high-water mark of 1.2052, with the last trade's stop exit, 2025-03-22 13:28 UTC. No entry after that | the same |
+| Pauses | five loss-streak pauses (5 losses in a row), to 2025-01-06, 2025-03-06, 2025-03-11, 2025-03-16 and 2025-03-22 | the same |
+| Period the trades cover | first entry 2024-12-20 17:56 UTC, last entry 2025-03-22 11:52 UTC | the same |
+| Trades | 67, all closed, 18 wins | the same |
+| Mean net R | -0.117 | the same |
+| Mean fees, in R | 0.226 | the same |
+| Mean R before fees and funding | 0.109 | the same |
+| Entries filled as taker | 0 of 67 | the same |
+
+The halt is the drawdown limit, not the clock check. Under the go/no-go rules a halt in a test window fails a
+candidate, so neither configuration is a candidate. The trade count (67) differs from the 35 of the earlier-master
+baseline the expectation above was based on. The engine has changed since that baseline (for example issues #179 and
+#193), so the two counts are not comparable; both runs of this pair ran on the same commit. Since issue #179 a limit
+entry is no longer re-sent as a stop-market order, which is why no entry filled as taker. Fees (0.226R a trade) are
+about twice the mean R before costs (0.109R). One year, one market and one regime (the trades end in March 2025) can
+show nothing about a model that has not trained.
 
 ## Limits
 
@@ -102,5 +163,11 @@ One pair, at most, to show that the wiring runs end to end. It is not a result a
   regime change is averaged in, not detected.
 - The training trades are the run's own earlier trades. Their outcomes depend on the same risk limits, costs and exit
   rules as the candidate's; a change to any of those changes the training set.
-- Closed trades overlap in time with each other, so the trades are not independent draws; the events-per-feature
-  floor does not correct for that.
+- The trades are not independent draws. With the default `maxOpenPositions: 1` two positions never overlap, but
+  consecutive trades share zones, market regimes and the account's risk-limit state; the events-per-feature floor
+  does not correct for that.
+- **A block-everything state.** If the training trades win less often than their break-even rate (the one-year
+  baseline above has a mean net R below 0), a trained model shrunk toward the base rate can block almost every
+  candidate. A blocked candidate never becomes a closed trade, so the training set stops growing and the model stays
+  in that state. Any later filter-on result must report the share of candidates blocked and the training set's win
+  rate against its break-even rate.

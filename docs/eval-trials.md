@@ -187,8 +187,11 @@ Keep the entries file (in `eval/amendments/`, outside the ledger folder) in the 
 **What it counts as.** Every amend enters `started`, `amended` and the historical raw tally `new_trials`.
 Amends lack metrics and supply no observation to Sharpe dispersion or column to PBO or SPA.
 
-An amend adds zero configurations when its known `config_hash` or `run_id` matches a recorded
-trial in its family. Each other amend adds one, including a match on `param_hash` alone.
+An amend adds zero configurations when its known `run_id` matches a recorded trial in its family (any commit),
+or when its known `config_hash` and `commit` both match a recorded trial in its family (the same code commit). A
+`config_hash` match on another commit, or with an unknown commit, adds one: it is a run of the configuration on
+other code, and a later-commit run counts separately unless its results are identical (issue #272). Each other
+amend adds one, including a match on `param_hash` alone.
 Ledger validation separately rejects an amend that names a recorded run ID.
 
 **Repeats.** An amended run never has `repeat_of` and never serves as the earlier run for a repeat.

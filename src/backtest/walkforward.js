@@ -44,7 +44,7 @@ const WINDOW_KEYS = ['from', 'to', 'family', 'purpose'];
 const TUNABLE_KEYS = Object.freeze([
     'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'exitRules', 'exitPlan',
     'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr', 'timeStopBars', 'partialTarget',
-    'slowTrendGate', 'zoneTradeMode', 'fundingFilter', 'minRiskCostMultiple', 'timeframes',
+    'slowTrendGate', 'zoneTradeMode', 'fundingFilter', 'minRiskCostMultiple', 'metaLabel', 'timeframes',
 ]);
 const FIXED_KEYS = Object.freeze({
     ...Object.fromEntries(WINDOW_KEYS.map(key => [key, 'the walk-forward sets it per window'])),

@@ -80,6 +80,43 @@ test('an amend with only a parameter hash match adds a configuration', () => {
     expect(counts(dir).overall.distinct_configurations).toBe(2);
 });
 
+describe('an amend collapses across commits only on a run id match (#272)', () => {
+    const real = () => input();
+
+    test('a config hash match on another commit raises N by one', () => {
+        const dir = freshDir();
+        trials.finishTrial(start(dir), FINISH, {time: at(1)});
+        expect(counts(dir).overall.distinct_configurations).toBe(1);
+        amend(dir, [entry({config_hash: real().configHash, commit: COMMIT_B, param_hash: real().paramHash})]);
+        expect(counts(dir).overall.distinct_configurations).toBe(2);
+    });
+
+    test('a config hash match on the same commit adds nothing', () => {
+        const dir = freshDir();
+        trials.finishTrial(start(dir), FINISH, {time: at(1)});
+        amend(dir, [entry({config_hash: real().configHash, commit: COMMIT_A, param_hash: real().paramHash})]);
+        expect(counts(dir).overall.distinct_configurations).toBe(1);
+    });
+
+    test('a config hash match with an unknown commit cannot prove the same commit, so it adds one', () => {
+        const dir = freshDir();
+        trials.finishTrial(start(dir), FINISH, {time: at(1)});
+        amend(dir, [entry({config_hash: real().configHash, commit: undefined, commit_unknown: 'not noted'})]);
+        expect(counts(dir).overall.distinct_configurations).toBe(2);
+    });
+
+    test('a run id match on another commit adds nothing', () => {
+        const dir = freshDir();
+        trials.finishTrial(start(dir), FINISH, {time: at(1)});
+        amend(dir, [entry({config_hash: hex('9'), commit: COMMIT_B, run_id: 'other-run'})]);
+        const all = list(dir);
+        expect(trials.countTrials(all).overall.distinct_configurations).toBe(2);
+        // a verified ledger refuses an amend that names a recorded run, so the match is set up on the trials
+        all[1].started = Object.assign({}, all[1].started, {run_id: all[0].started.run_id});
+        expect(trials.countTrials(all).overall.distinct_configurations).toBe(1);
+    });
+});
+
 test('unmatched amends count separately, including shared and unknown parameter hashes', () => {
     const dir = freshDir();
     const paramHash = input().paramHash;
