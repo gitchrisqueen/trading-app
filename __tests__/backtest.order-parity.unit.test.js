@@ -290,4 +290,54 @@ describe('order parity, the two brokers directly (what the engine runs do not re
         await expect(replay.broker.placeOrder('BTC-PERPETUAL', 'buy_stop_limit', 100, 99, 'x|entry', false))
             .rejects.toThrow('unsupported order type buy_stop_limit');
     });
+
+    describe('malformed arguments are rejected the same way by both brokers (issue #258)', () => {
+        const CASES = [
+            // An omitted label (undefined) takes the interface default 'tradingapp' on both brokers, so it is not here
+            ['a null label', 'buy_limit', 100, 99, null, 'missing order label'],
+            ['an empty label', 'buy_limit', 100, 99, '', 'missing order label'],
+            ['a blank label', 'buy_limit', 100, 99, '  ', 'missing order label'],
+            ['a NaN size', 'buy_limit', NaN, 99, 'x|entry', 'invalid order size NaN'],
+            ['an undefined size', 'buy_market', undefined, 0, 'x|entry', 'invalid order size undefined'],
+            ['a zero size', 'sell_limit', 0, 99, 'x|entry', 'invalid order size 0'],
+            ['a negative size', 'sell_market', -10, 0, 'x|entry', 'invalid order size -10'],
+            ['an infinite size', 'buy_limit', Infinity, 99, 'x|entry', 'invalid order size Infinity'],
+            ['a NaN limit price', 'buy_limit', 100, NaN, 'x|entry', 'invalid order price NaN for buy_limit'],
+            ['a zero stop price', 'sell_stop_market', 100, 0, 'x|stop', 'invalid order price 0 for sell_stop_market'],
+            ['a negative limit price', 'sell_limit', 100, -5, 'x|target', 'invalid order price -5 for sell_limit'],
+            ['a missing stop price', 'buy_stop_market', 100, undefined, 'x|stop',
+                'invalid order price undefined for buy_stop_market'],
+        ];
+
+        test.each(CASES)('%s', async (name, type, size, price, label, message) => {
+            const tail = message.startsWith('missing') ? '' : ': must be a finite number above 0';
+            const {adapter, exchange, replay} = adapterOnFakeExchange();
+            const call = (broker) => broker.placeOrder('BTC-PERPETUAL', type, size, price, label, false);
+            const live = await call(adapter).then(() => null, (e) => e.message);
+            const sim = await call(replay.broker).then(() => null, (e) => e.message);
+            expect(live).toBe(`Deribit: ${message}${tail}`);
+            expect(sim).toBe(`SimBroker: ${message}${tail}`);
+            expect(exchange.wire.filter((w) => /^private\/(buy|sell)$/.test(w.method))).toEqual([]);
+            expect((await replay.broker.getOpenOrders('BTC-PERPETUAL')).result).toEqual([]);
+        });
+
+        test('a market order carries no price, so a missing price is accepted by both', async () => {
+            const {adapter, exchange, replay} = adapterOnFakeExchange();
+            await adapter.loadChalk();
+            await expect(adapter.placeOrder('BTC-PERPETUAL', 'buy_market', 100, undefined, 'x|entry', false))
+                .resolves.toBeUndefined();
+            await expect(replay.broker.placeOrder('BTC-PERPETUAL', 'buy_market', 100, undefined, 'x|entry', false))
+                .resolves.toBeUndefined();
+            expect(exchange.wire.filter((w) => w.method === 'private/buy')).toHaveLength(1);
+        });
+
+        test('numeric strings are read as numbers by both', async () => {
+            const {adapter, replay} = adapterOnFakeExchange();
+            await adapter.loadChalk();
+            await expect(adapter.placeOrder('BTC-PERPETUAL', 'buy_limit', '100', '99', 'x|entry', false))
+                .resolves.toBeUndefined();
+            await expect(replay.broker.placeOrder('BTC-PERPETUAL', 'buy_limit', '100', '99', 'x|entry', false))
+                .resolves.toBeUndefined();
+        });
+    });
 });

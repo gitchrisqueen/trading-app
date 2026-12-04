@@ -7,6 +7,7 @@
 const utils = require('./utils');
 const iDataConnector = require('./interfaces/iDataConnector');
 const liveGate = require('./engine/livegate');
+const {validateOrderArgs} = require('./interfaces/orderargs');
 
 const MAX_REJECTIONS = 1000;
 
@@ -894,6 +895,8 @@ class Deribit extends iDataConnector {
             // Reject before anything is sent, as SimBroker does, so the caller never records an order that is not there
             throw new Error(`Deribit: unsupported order type ${orderType}`);
         }
+        // Same checks, same messages as SimBroker (issue #258), before any request is built
+        validateOrderArgs('Deribit', orderType, orderSizeUSD, price, label);
 
         let orderLabelArray = label.split('|');
         let orderSETType = orderLabelArray.pop(); // Is this a stop, entry, or target
@@ -975,6 +978,9 @@ class Deribit extends iDataConnector {
                         throw new Error(error.message);
                     });
                 break;
+            default:
+                // Unreachable while the type check above and this switch agree; fails loudly if they drift apart
+                throw new Error(`Deribit: unsupported order type ${orderType}`);
         }
     }
 

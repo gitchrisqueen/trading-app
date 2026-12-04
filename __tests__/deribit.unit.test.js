@@ -465,6 +465,14 @@ describe('placeOrder rejects an order type it does not know (issue #156)', () =>
         await expect(d.placeOrder('BTC-PERPETUAL', 'buy_limit', 100, 99, 'x|entry', false)).resolves.toBeUndefined();
         expect(api.buy).toHaveBeenCalledTimes(1);
     });
+
+    test('a type the switch does not handle throws and sends nothing (issue #258)', async () => {
+        d.orderTypes.extra = 'buy_extra';
+        await expect(d.placeOrder('BTC-PERPETUAL', 'buy_extra', 100, 99, 'x|entry', false))
+            .rejects.toThrow('Deribit: unsupported order type buy_extra');
+        expect(api.buy).not.toHaveBeenCalled();
+        expect(api.sell).not.toHaveBeenCalled();
+    });
 });
 
 describe('getAccountTotal(currency) for coins other than BTC (issue #154)', () => {
