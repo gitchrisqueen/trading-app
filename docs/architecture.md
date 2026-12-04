@@ -41,6 +41,7 @@ ChartHelper    (src/charthelper.js)              old helper class, now delegates
 | `tradeplan.js` | Entry, stop and target; bracket order object (refused when the stop or target is on the wrong side of the entry); uid and label; reward-to-risk | zones, price, odds enhancers, order types | bracket orders, numbers, strings |
 | `sizing.js` | `positionSize` (size from the stop distance, tick form and inverse form, round down, leverage check), config checks, the instrument-spec view, and the legacy sizing kept for backtests | entry, stop, equity, instrument spec, parameters | `{size, reason, ...}`, numbers |
 | `exits.js` | Entries and exits (T23): stop buffer, limit and confirmation entries, the exit plans and their targets, the reward-to-risk filter per plan, the stop moves (breakeven, technical trail), the missed-entry rule, the parameter checks | a bracket, prices, bars, zone lines, parameters | prices, `{stop, reason}` or null, booleans |
+| `minriskcost.js` | Variant V13 ([variant-min-risk-cost.md](variant-min-risk-cost.md)), off by default: the cost-aware minimum risk, an entry filter applied when a bracket is queued, and its start-up check | a bracket's planned entry, stop and entry order type, the tick size, parameters | `null` (off) or `{blocked, minRiskCost}` |
 | `strategyengine.js` | `evaluate(snapshot)`: the modules above, run in `init`'s order | bars per timeframe, prices, existing bases, parameters, current time | curve, trend, zones, trade intents |
 | `trademanager.js` | Queue, bracket placement and state machine, reconcile, missed entries, stop moves (spec and legacy), broken-bracket clean-up, and the risk-limit choke point (`entryRiskRefusal`, `enforceRiskLimits`, T24) | a Broker and its host (TradingLogic) | orders on the broker |
 | `risklimits.js` | Risk limits (T24): daily loss, drawdown, open positions and open risk, loss streak, engine health, kill switch, the risk state file; see [risk-limits.md](risk-limits.md) | equity, trade results, handler and close outcomes, the clock, parameters | `null` or why an entry is refused; pause or halt |
@@ -317,6 +318,14 @@ rounded up, a leverage multiplier with an inverted clamp) so a backtest can comp
 construction and in `init`, and `getBracketTradeSize` returns no size if the mode changes later. Run configs and
 hashes made before T18 will not match new ones, because the normalised run config gained a `sizingMode` key. To
 undo T18, `git revert` its squash commit on `master`; nothing is deployed, so a revert needs no migration.
+
+### Risk sizing (V09, issue #104)
+
+An optional engine parameter, `riskSizing`, replaces the fixed `riskPct` with a risk share from a volatility target
+(closed HTF bars only) and a capped fractional Kelly estimate (closed trades only), never above the 2% hard cap. It is
+not in `DEFAULT_PARAMS`, so a run without it is unchanged, and the engine refuses it outside a backtest and with
+`sizingMode: 'legacy'`. The TradeManager hands each closed trade's equity change and recorded risk share to
+`TradingLogic.recordSizingTrade`. Rules, defaults and pre-registered runs: [sizing.md](sizing.md).
 
 ### Context rules (T22)
 
@@ -715,6 +724,23 @@ reduce_only legs resting (`TradeManager.settleTimeStop`): flat, they are cancell
 still open after `bracketReleaseGraceMs`, the rest is closed with `flattenBracket`. `StrategyEngine` only validates
 the two settings: they act on the order side.
 
+### Exit engineering variant V08b (partial target)
+
+A research exit, off by default, documented in [exit-engineering.md](exit-engineering.md), "Part 2". Not a course
+rule.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `partialTarget` | not set (`null`, off) | `{atR, fraction, breakeven}`: a third reduce_only leg, a limit labelled `<uid>|ptgt` for `fraction` of the fill (whole size steps) at `atR` x risk, placed between the stop and the final target, which is cut to the rest (`TradeManager.partialLegFor`, `exits.partialLeg`). Its fill cuts the stop to the position and, with `breakeven`, moves it to the entry in one `editStopOrder` (`TradeManager.fitStopToPosition`, `exits.stopAfterPartial`). Not in `DEFAULT_PARAMS`, so the recorded parameters of a run without it are unchanged. Research default `{atR: 1, fraction: 0.5, breakeven: true}` |
+
+`exits.assertExitRules` refuses a malformed group, an `atR` at or above the plan's take-profit level, and the setting
+with `exitRules: 'legacy'`. `TradeManager.closeBracket` takes the partial leg's label as a fourth argument, and every
+cancel of a bracket passes `partialLabel(uid)`, which is `false` when the setting is off, so the order calls of a run
+without it are unchanged. A final target fill that leaves a position open (the partial leg never filled) closes the
+rest with `flattenBracket`. Each poll's `specUpdateStops` first cuts a stop larger than the position
+(`refitStopIfLarger`); one still larger after an edit to that size was sent closes the rest. `StrategyEngine` only
+validates the setting: it acts on the order side.
+
 ### Bounded bar maps (#134)
 
 Before #134 the bar map of a timeframe kept every bar from the first leg-in bar of its oldest zone, and zones do not
@@ -759,3 +785,15 @@ calls and decisions. The six-week real-data check and the measurements are in `d
 the run, and each bar still classifies every zone (`discoverZones`) and checks every zone for invalidation. That work
 per bar grows with the number of zones. Over the full history before the holdout (2019 to 2025) the LTF held 116
 valid zones after six months and 333 at the end, and the replay took 426 s; see `docs/backtest.md`, "Known limits".
+
+### Cost-aware minimum risk variant V13
+
+An entry filter, off by default, documented in [variant-min-risk-cost.md](variant-min-risk-cost.md). Not a course
+rule.
+
+| Parameter | Value | Used by |
+|---|---|---|
+| `minRiskCostMultiple` | not set (off) | N: a bracket whose risk fraction \|E - S\| / E is under N times the cost of its stop-out path is not queued (`minriskcost.filterBracket`, called by `TradingLogic.entryFilter` and `StrategyEngine.entryFilter`) |
+| `minRiskMakerFee`, `minRiskTakerFee`, `minRiskSlippageTicks` | not set | the cost figures, written by the backtest run command from the resolved broker settings when the filter is on. Missing while on: the engine refuses to start |
+
+None of the four is in `DEFAULT_PARAMS`, so the recorded parameters of a run without the filter are unchanged.

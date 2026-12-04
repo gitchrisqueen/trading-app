@@ -23,10 +23,14 @@ const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, SCORING_RULES, SCORE_MOD
 const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
+// V09 (issue #104): volatility target and capped fractional Kelly, written only when set (docs/sizing.md)
+const {resolveRiskSizing} = require('../../src/engine/risksizing');
 const tsmom = require('../../src/strategies/tsmom');
 const fundingFilter = require('../../src/engine/fundingfilter');
 const slowTrend = require('../../src/engine/slowtrend');
 const zoneBreak = require('../../src/engine/zonebreak');
+const minRiskCost = require('../../src/engine/minriskcost');
+const SimBroker = require('../../src/backtest/simbroker');
 const carry = require('../../src/strategies/carry');
 const {loadFundingSeries, loadFundingRows} = require('../../src/backtest/fundinghistory');
 const {writeJsonArray} = require('../../src/backtest/jsonarray');
@@ -45,13 +49,31 @@ const BENCHMARKS = {tsmom: tsmom, carry: carry};
 // Entry and exit parameters a run may set (T23); missing keys take the engine defaults
 const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr'];
 // Exit keys written into the normalised config and the engine parameters only when set and not the default (V08a)
-const OPTIONAL_EXIT_KEYS = ['timeStopBars'];
+const OPTIONAL_EXIT_KEYS = ['timeStopBars', 'partialTarget'];
+// The value of each optional exit key that means off, the same as a missing key (V08a, V08b)
+const OPTIONAL_EXIT_OFF = {timeStopBars: 0, partialTarget: null};
 // Entry filters (variants, each off by default and absent from the normalised config when off)
-const GATE_KEYS = ['slowTrendGate', 'fundingFilter'];
+const GATE_KEYS = ['slowTrendGate', 'fundingFilter', 'minRiskCostMultiple'];
+// Sizing keys written into the normalised config and the engine parameters only when set (V09)
+const OPTIONAL_SIZING_KEYS = ['riskSizing'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
-    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
+    'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS,
+    OPTIONAL_SIZING_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
+// Every key the run command accepts. A test requires each one to be classified as tunable or fixed for a walk-forward
+// candidate (TUNABLE_KEYS and FIXED_KEYS in src/backtest/walkforward.js); add a new key there too. A key that changes
+// the market, data, costs, funding, account, sizing or strategy is FIXED; only a zones rule, filter, entry or exit
+// parameter is TUNABLE. The tests 'every accepted run config key is classified' and 'every classified key is accepted
+// by the run command' (__tests__/backtest.walkforward.unit.test.js) enforce it; update the walk-forward doc too.
+// `family` and `purpose` describe the trial and stay out of the normalised config and its hash.
+// `instrumentSpec` and `startingEquity` are handled by normaliseSpecConfig.
+const RUN_CONFIG_KEYS = Object.freeze([
+    'instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
+    'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
+    'zoneTradeMode', 'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory', 'carry', 'instrumentSpec',
+    'startingEquity',
+].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS, OPTIONAL_SIZING_KEYS));
 
 function usage() {
     return 'Usage: npm run backtest -- --config <file.json> [--out <dir>] [--run-id <name>] [--quiet] ' +
@@ -97,15 +119,8 @@ function parseTime(value, label) {
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
     if (raw.instrumentSpec !== undefined || raw.startingEquity !== undefined) return normaliseSpecConfig(raw);
-    // `family` and `purpose` describe the trial for the trial ledger (docs/eval-trials.md). They are not engine
-    // settings, so they are accepted here and left out of the normalised config and its hash.
-    const known = ['instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
-        'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
-        'zoneTradeMode',
-        'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory',
-        'carry'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
     for (const key of Object.keys(raw)) {
-        if (!known.includes(key)) throw new Error(`Unknown config key ${key}`);
+        if (!RUN_CONFIG_KEYS.includes(key)) throw new Error(`Unknown config key ${key}`);
     }
     if (raw.zoneTradeMode !== undefined && raw.strategy !== undefined && raw.strategy !== 'zones') {
         throw new Error('Config zoneTradeMode applies to the zones strategy only');
@@ -182,8 +197,9 @@ function normaliseConfig(raw) {
         exitParams[key] = raw[key] === undefined ? DEFAULT_PARAMS[key] : raw[key];
     }
     // timeStopBars 0 is off, the same as a missing key: left out, so the config hash does not change
+    // (partialTarget null likewise)
     for (const key of OPTIONAL_EXIT_KEYS) {
-        if (raw[key] !== undefined && raw[key] !== 0) exitParams[key] = raw[key];
+        if (raw[key] !== undefined && raw[key] !== OPTIONAL_EXIT_OFF[key]) exitParams[key] = raw[key];
     }
     try {
         exits.assertExitRules(Object.assign({}, DEFAULT_PARAMS, exitParams), true);
@@ -198,6 +214,16 @@ function normaliseConfig(raw) {
             zoneMode));
     } catch (e) {
         throw new Error(`Config ${e.message}`);
+    }
+    // riskSizing (V09): every setting written out; a missing key is fixed-fraction sizing and stays out of the hash
+    const sizingParams = {};
+    if (raw.riskSizing !== undefined) {
+        try {
+            sizingParams.riskSizing = resolveRiskSizing(raw.riskSizing);
+        } catch (e) {
+            throw new Error(`Config ${e.message}`);
+        }
+        if (sizingMode !== 'spec') throw new Error("Config riskSizing needs sizingMode 'spec'");
     }
     const timeframes = resolveTimeframes(raw.timeframes || 'daily', marketSetup);
     // The slow-trend gate (docs/variant-slow-trend.md) is written only when on, so an 'off' config hashes as master
@@ -218,9 +244,10 @@ function normaliseConfig(raw) {
         scoreMode: scoreMode,
         sizingMode: sizingMode,
         marketSetup: marketSetup,
-    }, exitParams, funding, zoneMode,
+    }, exitParams, sizingParams, funding, zoneMode,
     gate,
-    normaliseFundingFilter(raw));
+    normaliseFundingFilter(raw),
+    normaliseMinRiskCost(raw));
 }
 
 /**
@@ -243,6 +270,24 @@ function normaliseFundingFilter(raw) {
             'has none');
     }
     return {fundingFilter: 'on'};
+}
+
+/**
+ * The cost-aware minimum risk (V13, docs/variant-min-risk-cost.md): `{minRiskCostMultiple: N}` when on, else nothing,
+ * so an absent or null setting hashes as before.
+ */
+function normaliseMinRiskCost(raw) {
+    const n = raw.minRiskCostMultiple;
+    if (n === undefined || n === null) return {};
+    if (!(typeof n === 'number' && Number.isFinite(n) && n > 0)) {
+        throw new Error('Config minRiskCostMultiple must be null (off) or a number above 0');
+    }
+    // The filter sits on the reversal trades (TradingLogic.determineTrades); V03's break trades would pass unfiltered
+    if (raw.zoneTradeMode === 'break_retest') {
+        throw new Error('Config minRiskCostMultiple filters the reversal trades only: not with zoneTradeMode ' +
+            "'break_retest'");
+    }
+    return {minRiskCostMultiple: n};
 }
 
 /**
@@ -352,7 +397,21 @@ function engineParams(config) {
             .map((key) => [key, config[key]])),
         ...zoneBreak.configEntry(config.zoneTradeMode),
         ...(config.slowTrendGate ? {slowTrendGate: config.slowTrendGate} : {}),
-        ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {})};
+        ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {}),
+        ...Object.fromEntries(OPTIONAL_SIZING_KEYS.filter((key) => config[key] !== undefined)
+            .map((key) => [key, config[key]])),
+        ...minRiskCostParams(config)};
+}
+
+/**
+ * V13: N and the fees and slippage the simulated broker will charge, from the same resolved settings
+ * (`resolveCosts`), so the filter and the broker cannot disagree. Nothing when the setting is off.
+ */
+function minRiskCostParams(config) {
+    if (config.minRiskCostMultiple === undefined) return {};
+    const costs = resolveCosts(config);
+    return minRiskCost.runParams(config.minRiskCostMultiple, costs.broker, costs.instrument_spec,
+        SimBroker.DEFAULT_FEES);
 }
 
 /** The SimBroker settings a config resolves to, written out so the trial record does not rely on defaults. */
@@ -749,6 +808,6 @@ if (require.main === module) {
 }
 
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
-    portableConfig, STRATEGIES, trialInput, replay, createRunDir};
+    portableConfig, STRATEGIES, trialInput, replay, createRunDir, RUN_CONFIG_KEYS};
 module.exports.checkRun = checkRun;
 module.exports.summariseRun = summariseRun;
