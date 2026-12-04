@@ -179,7 +179,7 @@ function renderReport({rows, board, halts, epochs, snapshot, date}) {
     out.push(fullZone.length === 0 ? '**Full range:** no zone configuration has a finished full-range trial in this ' +
         'snapshot.' : `**Full range:** ${in2019.length} of ${fullZone.length} finished full-range zone trials ` +
         'halted on the drawdown limit during 2019' + (in2019.length === fullZone.length ?
-        ': every zone configuration on the full range halted in 2019.' : '.'), '');
+        ': every zone configuration with a finished full-range trial in this snapshot halted in 2019.' : '.'), '');
     for (const range of RANGES) {
         out.push(`## ${range.title}`, '');
         const here = inRange.filter(r => rangeOf(r) === range);

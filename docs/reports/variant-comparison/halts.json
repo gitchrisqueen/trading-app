@@ -66,6 +66,15 @@
       "note": "made before PR #145: no risk limits; max drawdown 19.8% in BTC",
       "source": "docs/benchmark-tsmom.md, results table (\"Max drawdown in BTC\")"
     },
+    "tr_4e2f135285c616b0": {
+      "run_id": "v03b-break",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-08-10",
+        "drawdown_pct": 15.15
+      },
+      "source": "docs/variant-zone-break.md, V03b full-range results table (\"Halt\")"
+    },
     "tr_4ff208d844515e53": {
       "run_id": "v13-n5-2025-m193-02-ETH-PERPETUAL-daily",
       "halt": {
@@ -142,6 +151,15 @@
         "drawdown_pct": 15.52
       },
       "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
+    },
+    "tr_a19c7420c61d42a2": {
+      "run_id": "v03b-reversal",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2019-07-22",
+        "drawdown_pct": 15.23
+      },
+      "source": "docs/variant-zone-break.md, V03b full-range results table (\"Halt\")"
     },
     "tr_a4c25e76fadb1070": {
       "run_id": "v01-breadth-2025-02-ETH-PERPETUAL-daily",
