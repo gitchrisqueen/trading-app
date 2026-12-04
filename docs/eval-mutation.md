@@ -83,13 +83,13 @@ Rows 62, 108, 157 and 256 are equivalent under two engine invariants, not for ev
 
 | Line | Mutation | Why no test can see it |
 |---|---|---|
-| 55 | `barRange = []` becomes `["Stryker was here"]` | The extra element sits at the end of the window and is the first thing popped (line 62). Until then a window that reaches the full length contains it, `Math.max` over it is NaN, and NaN never equals a bar's high or low, so it is never a pivot. The first window checked after the pop holds only real bars. |
+| 55 | `barRange = []` becomes `["Stryker was here"]` | For integer pivot sizes (a non-integer one fails in both versions) the extra element sits at the end of the window and is the first thing popped (line 63). Until then a window that reaches the full length contains it, `Math.max` over it is NaN, and NaN never equals a bar's high or low, so it is never a pivot. The first window checked after the pop holds only real bars. |
 | 79 (four rows) | the `break` is never taken: the condition becomes `false`, `highs > count`, `lows > count`, or the block is emptied | Lines 69 and 74 already stop adding a pivot once a side holds `pivotCount`, so scanning on changes nothing. The `break` only saves time. |
 | 98 (two rows) | `if (LH)` becomes `false`, or its block is emptied | The block that follows (line 102, `if (LH)`, with its own `if (HL)` giving Sideways) sets Sideways for higher lows with lower highs anyway, so the first one is redundant. |
 | 167 | `tolerance < 0` becomes `<= 0` | A tolerance of exactly 0 is replaced by 0. |
-| 199 | `bars.length === 0` becomes `false` | An empty array runs no loop, finds no pivot and returns 0 on line 213, as the guard does. |
+| 199 | `bars.length === 0` becomes `false` | An empty array runs no loop, finds no pivot and returns 0 on line 214, as the guard does. |
 | 205 | `index = -1` becomes `+1` | `index` is read only after at least 3 pivots were found, and each one sets it. |
-| 207 | `i >= len` becomes `i > len` | A third pivot at index `len` gives `index - len = 0`; missing it returns 0 from line 213. Either way the answer is 0. |
+| 207 | `i >= len` becomes `i > len` | A third pivot at index `len` gives `index - len = 0`; missing it returns 0 from line 214. Either way the answer is 0. |
 
 ## Reading a result
 

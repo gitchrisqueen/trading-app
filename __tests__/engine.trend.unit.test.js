@@ -3,13 +3,17 @@
  */
 
 // Task E06f-a (issue #262): the trend rules that engine.context.unit.test.js leaves unpinned, found by mutation
-// testing (docs/eval-mutation.md). Four groups: the pivot reading (spec section 7, image7: a pivot has `len` lower
-// bars on each side), the spec trend at its edges (a flag per side, a tolerance that cannot be read), the legacy
-// trend (before T22, only the backtest comparison runs it) and the oldest bar the spec trend can read next
+// testing (docs/eval-mutation.md). Four groups: the pivot reading, the spec trend at its edges, the legacy trend
+// (before T22, only the backtest comparison runs it) and the oldest bar the spec trend can read next
 // (`specRetainFromIndex`, issue #134). Hand-built bars, no engine.
+// What comes from a diagram: image35, image7 and image10 give the trend from 2 pivot highs and 2 pivot lows, as
+// higher or lower lows and highs. Everything else is a research default of src/engine/trend.js (see its header and
+// wiki/StrategyRulesFromDiagrams.md, which lists them as open questions), pinned so a change is deliberate: the pivot
+// width of 2, a flat top being one pivot, the tolerance of 0.25 x ATR and a move of exactly the tolerance being
+// equal, the Sideways mixes, and the fallback for a tolerance that cannot be read.
 
 const trend = require('../src/engine/trend');
-const {createParams, DEFAULT_PARAMS} = require('../src/engine/params');
+const {createParams} = require('../src/engine/params');
 const {swings} = require('./fixtures/golden/trend');
 
 const MINUTE = 60 * 1000;
@@ -130,7 +134,8 @@ describe('determineTrendSpec: edges of the rule', () => {
     });
 
     test('pivotLen of exactly 1 is read as 1; a value under 1 or no value gives the default of 2', () => {
-        // swings of one bar each side: lows 2, 4 and highs 8, 10 (range 2 each bar, ATR 2, tolerance 0.5)
+        // swings of one bar each side: lows 2, 4 and highs 8, 10. Range 2 each bar, ATR 3.5, tolerance 0.875; both
+        // pivot gaps are 2
         const tight = fromPairs([[5, 3], [7, 5], [4, 2], [8, 6], [6, 4], [10, 8], [7, 5], [6, 4]]);
         expect(trend.determineTrendSpec(tight, createParams({pivotLen: 1})).trend).toBe('UP');
         expect(trend.determineTrendSpec(tight, createParams({pivotLen: 1.9})).trend).toBe('UP');
@@ -178,15 +183,13 @@ describe('determineTrendLegacy (before T22: strict comparisons, no tolerance, St
         expect(trend.determineTrendLegacy(rows([4, 6], [16, 18]), 2, 3)).toEqual(
             {trend: null, HL: false, HH: false, LL: false, LH: false});
         expect(trend.determineTrendLegacy(rows([4, 6], [16, 18]), 2, 2).trend).toBe('STRONGUP');
-        // the default is DEFAULT_PARAMS.pivotCount
+        // the default is 2
         expect(trend.determineTrendLegacy(rows([4, 6], [16, 18]), 2).trend).toBe('STRONGUP');
-        expect(DEFAULT_PARAMS.pivotCount).toBe(2);
     });
 
     describe('pivots one bar each side, found from the newest bar back', () => {
-        // lows have two pivots (5 at bar 2, 6 at bar 4) and then only rise; highs have none before bar 6, then two
-        // pivots (34 at bar 8, 36 at bar 10). The newest two of each side are the ones used.
-        // (older pivot highs, 40 at bar 6 and 50 at bar 3, come before the two used and must not be read)
+        // lows have two pivots (5 at bar 2, 6 at bar 4) and then only rise. Highs have four pivots: 50 at bar 3, 40 at
+        // bar 6, 34 at bar 8 and 36 at bar 10. The newest two of each side are the ones used (34 and 36; 5 and 6).
         const seriesA = fromPairs([[12, 9], [11, 7], [9, 5], [50, 8], [10, 6], [30, 9], [40, 10], [28, 11], [34, 12],
             [29, 13], [36, 14], [25, 15]]);
         // the same series upside down: the highs have the early pivots, the lows the late ones
@@ -288,7 +291,8 @@ describe('specRetainFromIndex: the oldest bar the spec trend can read on its nex
         expect(trend.specRetainFromIndex(flipped, P1({atrPeriod: 1}))).toBe(0);
         // 8 bars: pivot lows at 6, 4, 2 and pivot highs at 5, 3, 1: three of each is enough; the third highs is bar 1
         expect(trend.specRetainFromIndex(zigzag(8), P1({atrPeriod: 1}))).toBe(0);
-        // 9 bars: lows 6, 4, 2 (bar 7 is too new) and highs 7, 5, 3: the third lows is bar 2, less 1 left bar
+        // 9 bars: lows 6, 4, 2 (bar 8, the last, is too new) and highs 7, 5, 3: the third low is bar 2, less 1 left
+        // bar
         expect(trend.specRetainFromIndex(zigzag(9), P1({atrPeriod: 1}))).toBe(1);
     });
 
