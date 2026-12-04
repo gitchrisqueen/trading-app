@@ -295,6 +295,7 @@ describe('candidates', () => {
         ['stopBufferTicks', 2],
         ['stopBufferAtr', 0.25],
         ['timeStopBars', 10],
+        ['partialTarget', null],
         ['slowTrendGate', 'on'],
         ['fundingFilter', 'on'],
         ['minRiskCostMultiple', 3],

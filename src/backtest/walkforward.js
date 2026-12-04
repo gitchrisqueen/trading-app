@@ -43,8 +43,8 @@ const WINDOW_KEYS = ['from', 'to', 'family', 'purpose'];
 // update the list in docs/backtest-walkforward.md ("Candidate keys") and the allow and refuse tables in the tests.
 const TUNABLE_KEYS = Object.freeze([
     'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'exitRules', 'exitPlan',
-    'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr', 'timeStopBars', 'slowTrendGate', 'zoneTradeMode',
-    'fundingFilter', 'minRiskCostMultiple', 'timeframes',
+    'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr', 'timeStopBars', 'partialTarget',
+    'slowTrendGate', 'zoneTradeMode', 'fundingFilter', 'minRiskCostMultiple', 'timeframes',
 ]);
 const FIXED_KEYS = Object.freeze({
     ...Object.fromEntries(WINDOW_KEYS.map(key => [key, 'the walk-forward sets it per window'])),

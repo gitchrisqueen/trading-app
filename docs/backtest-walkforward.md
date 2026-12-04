@@ -67,7 +67,7 @@ candidate lists and grids accept only these overrides:
   the fees and slippage that `base` sets (the run command passes the same resolved costs the simulated broker uses); neither
   can change them.
 - Entry and exit parameters: `entryMode`, `exitRules`, `exitPlan`, `trailMode`, `stopBufferTicks`, `stopBufferAtr`,
-  `timeStopBars`.
+  `timeStopBars`, `partialTarget`.
 
 The walk-forward sets `from`, `to`, `family` and `purpose` for each run. The shared `base` sets the market and data
 (`data`, `instrument`, `instrumentSpec`, `venue`, `marketSetup`), costs and funding (`broker`, `fundingHistory`), and
