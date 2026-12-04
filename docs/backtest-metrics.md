@@ -20,6 +20,12 @@ npm run backtest:report -- runs/try-1 --seed 7 --reps 20000
 | `metrics.json` | Every metric with its sample size, the exclusions, the warnings, the never-filled brackets, the ledger anomalies and the caveats |
 | `report.md` | The same in a short readable report: config hash, data range, cost settings, funding yes or no, every caveat |
 
+Every backtest CSV (`tradelog.csv`, the walk-forward `trades.csv` and `equity.csv`, the trial table) goes through one
+cell writer, `src/backtest/csvcell.js`. A text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return
+gets a leading `'`, so a spreadsheet shows it and does not run it as a formula; a program that reads the file back
+strips that one `'`. A number is never changed (a negative R stays a number). The trade log's own text cells (ids,
+exit reasons) never start with one of those characters, so no result file changes.
+
 The report is built only from the run folder. It refuses a ledger, order record or decision record whose sha256
 differs from `manifest.json`, so a report is never made from edited run files. A run from before the order and
 decision hashes were recorded is read with a caveat that says so. The manifest itself is trusted: anyone who can edit
