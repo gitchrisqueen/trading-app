@@ -51,7 +51,8 @@ in request order after the ledger anomalies. It holds `uid`, `order_type`, `amou
 `time`, the same in ms), `rested_minutes` (from placement to the end), `rest_ends` and `rest_basis`. The end is the end
 of the replay (the last replayed close) when the 1-minute bars could be read again (`rest_basis` "end of the
 replay"); otherwise it is the last time in the ledger or the requests ("last recorded event"), which can understate
-the rest. `report.md` lists it under "Ledger anomalies" with its order type, price and rest time. This is the same
+the rest. `report.md` lists it under "Ledger anomalies" with its order type, price, rest time (to a tenth of a minute) and
+`rest_basis`. This is the same
 set as the `unfilled_brackets` rows that were not cancelled, with a rest time added; trades, R and equity do not
 change. One limit: a broker rejection of the order is not recorded in the run files, so this anomaly means "sent, no
 fill, no cancel", and the files cannot say whether the order rested or was refused (its `note` says so).

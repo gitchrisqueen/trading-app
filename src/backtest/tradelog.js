@@ -277,7 +277,13 @@ function restingEntryAnomalies(entries, ledger, requests, markToMarket) {
         end = markToMarket.time;
         basis = 'end of the replay';
     } else {
-        end = Math.max(...ledger.map(r => r.time), ...requests.map(r => r.time));
+        end = -Infinity;                  // a loop, not Math.max(...rows): a long run has more rows than a call takes
+        for (const r of ledger) {
+            end = Math.max(end, r.time);
+        }
+        for (const r of requests) {
+            end = Math.max(end, r.time);
+        }
         basis = 'last recorded event';
     }
     return entries.map(e => ({

@@ -291,7 +291,8 @@ function renderReport({manifest, metrics, trades, unfilled, caveats, anomalies, 
         lines.push('## Ledger anomalies', '');
         anomalies.forEach(a => {
             const detail = a.type === 'entry_open_at_end' ?
-                `: ${a.order_type} ${a.price}, rested ${a.rested_minutes} minutes (${a.note})` : '';
+                `: ${a.order_type} ${a.price}, rested ${Math.round(a.rested_minutes * 10) / 10} minutes to the ` +
+                `${a.rest_basis} (${a.note})` : '';
             lines.push(`- ${a.type} at ${new Date(a.time).toISOString()}${detail}`);
         });
         lines.push('');

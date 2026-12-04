@@ -52,6 +52,16 @@ describe('entry_open_at_end anomaly', () => {
         expect(open(later.anomalies)[0].rested_minutes).toBe(30);
     });
 
+    test('a very long ledger and request list, with no mark, does not overflow the argument limit', () => {
+        const deposits = Array.from({length: 300000}, (_, i) => ({type: 'deposit', time: at(i % 50), label: null,
+            price: null, amount: 1, fee: 0}));
+        const requests = Array.from({length: 300000}, (_, i) => cancel(i % 70, `${OTHER}${i}`));
+        requests.push(entryRequest(10, LATE));
+        const {anomalies} = buildTradeLog({ledger: deposits, requests, spec: LINEAR});
+        expect(open(anomalies)).toEqual([expect.objectContaining({uid: LATE, rested_minutes: 59,
+            rest_basis: 'last recorded event'})]);
+    });
+
     test('a filled entry, and an entry the engine cancelled, are not anomalies', () => {
         const requests = [entryRequest(0, UID), entryRequest(10, OTHER), cancel(20, OTHER)];
         const ledger = [fill(1, `${UID}|entry`, 'buy', 100, 2, 0, 2)];
@@ -96,9 +106,11 @@ describe('report text for entry_open_at_end', () => {
         config: {instrument: 'X', venue: 'v', from: 'a', to: 'b', timeframes: {HTF: 1, ITF: 1, LTF: 1},
             broker: {}, startingEquityBTC: 1}};
         const anomalies = [{type: 'entry_open_at_end', time: at(40), order_type: 'stop_market', price: 30,
-            rested_minutes: 60}, {type: 'position_flipped', time: at(1)}];
+            rested_minutes: 60.04999, rest_basis: 'end of the replay', note: 'n'},
+        {type: 'position_flipped', time: at(1)}];
         const text = renderReport({manifest, metrics, trades: [], unfilled: [], caveats: [], anomalies});
         expect(text).toMatch(/- entry_open_at_end at 2024-01-10T00:40:00.000Z: stop_market 30, rested 60 minutes/);
+        expect(text).toMatch(/to the end of the replay \(n\)/);
         expect(text).toMatch(/- position_flipped at 2024-01-10T00:01:00.000Z\n/);
     });
 });
