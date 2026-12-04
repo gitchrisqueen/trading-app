@@ -10,8 +10,8 @@ const TradingLogic = require('./tradinglogic.js');
 const logicType = process.argv[2] || process.env.LOGIC_TYPE || 'none';
 
 // Environment Variables
-const {deribit_api_url, deribit_api_key, deribit_api_secret, port, host, risk_state_file, kill_switch_file} =
-    require('../config');
+const {deribit_api_url, deribit_api_key, deribit_api_secret, port, host, risk_state_file, kill_switch_file,
+    trust_proxy_hops} = require('../config');
 const liveGate = require('./engine/livegate');
 const riskLimits = require('./engine/risklimits');
 
@@ -20,7 +20,7 @@ const debug = true;
 function startDeribitLogic(app) {
     // UDF Directory
     const {udfapp, udf} = require('./udf/deribit/index');
-    app.use('/udf', udfapp);
+    app.use('/udf', udfLimiter, udfapp);
 
 
     if (deribit_api_url && deribit_api_key && deribit_api_secret) {
@@ -95,7 +95,12 @@ function startDeribitLogic(app) {
 const express = require('express');
 const {rateLimit} = require('express-rate-limit');
 const createRateLimitStore = require('./rate-limit-store');
+const parseTrustProxyHops = require('./trust-proxy');
 const app = express();
+
+// Number of proxy hops that set X-Forwarded-For (TRUST_PROXY_HOPS). Without it Express trusts no proxy, so req.ip is
+// the socket address and a client cannot pick its own rate-limit key. Never `true`; a bad value stops the start.
+app.set('trust proxy', parseTrustProxyHops(trust_proxy_hops));
 
 const cors = require('cors');
 app.use(cors());
@@ -121,6 +126,14 @@ function handlePromise(res, next, promise) {
 // A chart load can fetch many assets. Keep their budget separate from the strategy page.
 const chartPageLimiter = rateLimit({windowMs: 60_000, limit: 120, store: createRateLimitStore()});
 const chartAssetLimiter = rateLimit({windowMs: 60_000, limit: 1200, store: createRateLimitStore()});
+
+// /udf/history and /udf/search call the exchange, so this limit also guards its API quota. Budget per client IP:
+// the datafeed's data pulse (src/tradingview/datafeeds/udf/lib/udf-compatible-datafeed.js, default 10 s, one
+// in-flight round at a time) sends one /udf/history request per subscribed series per tick, so 60 / 10 = 6 per minute
+// per series. A chart load adds about 10 requests (config, symbols, 3 to 5 history, a few search). One chart with 4
+// series is 6 * 4 + 10 = 34 per minute, and 120 per minute (2 per second) leaves about 3.5 times that for scrolling
+// back through history and for several tabs behind one address.
+const udfLimiter = rateLimit({windowMs: 60_000, limit: 120, store: createRateLimitStore()});
 
 // Endpoints
 app.all('/', chartPageLimiter, (req, res) => {
