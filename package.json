@@ -37,6 +37,7 @@
     "eval:code": "node scripts/eval/code-eval.js",
     "eval:costs": "jest --runInBand --coverage=false __tests__/eval.costs.unit.test.js",
     "eval:lookahead": "jest --runInBand --coverage=false __tests__/eval.lookahead.unit.test.js",
+    "eval:determinism": "jest --runInBand --coverage=false __tests__/eval.determinism.unit.test.js",
     "eval:costs:check": "node scripts/eval/cost-fixtures-calc.js --check",
     "backtest": "node scripts/backtest/run.js",
     "backtest:report": "node scripts/backtest/report.js",
