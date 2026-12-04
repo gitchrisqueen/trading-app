@@ -1,0 +1,29 @@
+{
+  "family": "zone-baseline",
+  "purpose": "V13 (#180) baseline: the zone rules with the filter off",
+  "from": "2024-12-01",
+  "to": "2025-12-01",
+  "portfolio": {
+    "id": "v13-off-2025",
+    "legs": [
+      {
+        "instrument": "BTC-PERPETUAL",
+        "timeframes": "daily",
+        "data": {
+          "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"
+        },
+        "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv"
+      },
+      {
+        "instrument": "ETH-PERPETUAL",
+        "timeframes": "daily",
+        "instrumentSpec": "data/deribit/ETH-PERPETUAL/instrument.json",
+        "startingEquity": 1,
+        "data": {
+          "manifest": "data/deribit/ETH-PERPETUAL/1/manifest.json"
+        },
+        "fundingHistory": "data/deribit/ETH-PERPETUAL/funding.csv"
+      }
+    ]
+  }
+}

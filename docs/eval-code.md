@@ -197,6 +197,64 @@ timeout, which is the failure to expect on a very slow runner.
 - Strategy logic that is correct today and not exercised: the `zones` scenario runs the default parameters, and a leak
   that only a legacy rule set or a non-default exit plan would show needs its own scenario.
 
+## Determinism test (E06c)
+
+```bash
+npm run eval:determinism
+npm run eval:determinism -- -t 'walk-forward'   # walk-forward, doubled costs and stitched score
+npm run eval:determinism -- -t 'comparison catches'   # clock and randomness negative controls
+```
+
+The suite took 5.977 s in CI (run 47230032702, 2026-12-03, with coverage) and 3.3 s in a local run without
+coverage (Jest time, 2026-12-03, not reproduced by CI). It needs Node 22 and `npm ci`, like the rest of the suite. It runs
+`__tests__/eval.determinism.unit.test.js`, an ordinary Jest suite included in `npm test` and CI. Run it separately
+from the golden-fixture command, `npm run eval:code`.
+
+**What it does.** It replays fixed synthetic data with the real run command for `zones`, `tsmom`, and `carry`.
+Each case must place orders, fill them and record decisions. A roster check requires a case for every name in
+`STRATEGIES`. It compares the full manifest, including the config, ledger, request and decision hashes, and the
+replay files, trade log, report, metrics and trial records. The two-fold zones walk-forward compares both
+training and test runs, `folds.json`, the stitched trades, equity and metrics, `costs2x.json` and its replays,
+and the stitched scorer's `score.json` and `stitched-baselines.json`. Both cost levels must produce a finite
+score. The small sample fails the trade-count floor.
+
+The baseline test exercises `runRandomEntry` through the baseline writer for broker fills and the maker-entry
+cost bound. It compares whole files at master seed 17, then uses seed 23 and requires both expectancy
+distributions to change. It checks that the remaining baseline fields, the rest of the report and all replay
+files stay equal. Each same-seed pair changes the host `Date` and the ambient `Math.random()` stream while
+keeping the simulated clock and configured inputs fixed. Two test-only strategy stubs record either
+`Date.now()` or `Math.random()` during a replay. The same file comparison must catch each in `decisions.json`.
+
+**What is held fixed.** Each pair shares the input files and explicit run, walk-forward, costs and score IDs.
+The trial writer, synthetic Git provenance and injected trial time are fixed so trial IDs and references can
+be compared as written. Each pass has its own temporary output root and trial ledger. The test captures the
+actual fold and risk-limit lines for the scorer's log input, omitting command banners with output paths.
+The workspace is removed after each test.
+
+**What is normalised.** The comparison replaces only the run manifest's `created_at`, `timing.load_seconds`,
+`timing.replay_seconds` and `timing.bars_per_second`, and the trial ledger's `wall_seconds` and `prev` links.
+The ledger chain is validated first because its links hash records that include wall time. The test retains
+the byte order of the rest of every file, including keys, rows, whitespace, market timestamps, numeric
+precision and hashes. Outputs are compared by relative filename so separate output roots can be used.
+
+**Reading a failure.** A byte mismatch names the file and first differing offset and shows nearby text from
+each run. Start with `decisions.json`, `requests.json` or `ledger.json` to trace differences in signals, orders
+or fills. For differences in folds, metrics or scores, follow the fold, trial and hash references back to
+the producing run. A roster or activity failure means a case is missing or no longer exercises its intended
+path. If a negative control fails, check that its injected decision reaches the file comparator.
+
+**Limits.** The pairs run in one Jest process on one host. The suite does not establish reproducibility
+across Node versions, operating systems, machines or input datasets. It exercises the scorer on a small
+research fixture and does not run leaderboard generation, the locked holdout or the live exchange.
+
+The ambient perturbation is narrow: the faked clock differs between passes only by the day of the month, and it
+is frozen inside a run, so elapsed-time deltas, month or year logic, `crypto.randomUUID`, `randomBytes` and a
+`Math.random` reference captured at import time are not perturbed. Object key order, directory listing order and
+input file order are the same in both passes, and only two passes are compared, so a rare ordering effect can
+pass. The negative controls cover the `tsmom` replay and its `decisions.json` byte comparison only. The go/no-go
+path, which defaults to the current time, is not run. A hard kill of Jest (out of memory, SIGKILL) leaves its
+temporary folders in the system temp directory; they are safe to delete.
+
 ## Not covered
 
 These spec rules have no fixture yet, with the reason:

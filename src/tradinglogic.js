@@ -14,8 +14,10 @@ const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
 const exits = require('./engine/exits');
+const fundingFilter = require('./engine/fundingfilter');
 const slowTrend = require('./engine/slowtrend');
 const zoneBreak = require('./engine/zonebreak');
+const minRiskCost = require('./engine/minriskcost');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./engine/params');
 const market = require('./engine/market');
@@ -66,6 +68,9 @@ class TradingLogic {
      * @param {Object} [options.instrumentSpec] - the instrument facts for sizing (tick size, contract size,
      *        inverse or linear, minimum size, taker fee), see sizing.normalizeSizingSpec. Defaults to the
      *        connector's optional `getInstrumentSpec(instrument)`. With neither, no trade is sized.
+     * @param {Array<{time_ms: number, interest_1h: number}>} [options.fundingRows] - hourly funding history for the
+     *        funding-decile filter (variant V04, src/engine/fundingfilter.js); a backtest passes it. With
+     *        `fundingFilter: 'on'` and no rows the constructor and `init` refuse to start.
      */
     constructor(dataConnector, debug = false, options = {}) {
         // One parameters object. The old public fields (minRewardRiskRatio, tickValue, ...) read and write it.
@@ -81,6 +86,8 @@ class TradingLogic {
         sizing.validateSizingConfig(this.params, this.runMode);
         // The timeframes come from the preset parameter; setIncomeLevel() can change them before init()
         this._setTimeframes(market.assertMarketSetup(this.params, this.isBacktest));
+        // Cost-aware minimum risk (V13): on without its cost figures, the engine refuses to start
+        minRiskCost.assertMinRiskCost(this.params);
         slowTrend.assertSlowTrendGate(this.params, {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF});
         // Instrument per timeframe, built by init() and read only under marketSetup 'legacy'
         this.insturmentTimeframeMap = new Map();
@@ -105,6 +112,9 @@ class TradingLogic {
             throw new TypeError('TradingLogic: options.onDecision must be a function');
         }
         this.onDecision = (options && options.onDecision) || null;
+        // Funding history for the funding-decile filter (V04); none live, so the filter on without it is refused
+        this.fundingRows = (options && options.fundingRows) || null;
+        fundingFilter.assertFundingFilter(this.params, this.fundingRows);
         // Uids of brackets an entry filter blocked, so each is reported once (reportBlocked)
         this._blockedReported = new Set();
 
@@ -361,7 +371,9 @@ class TradingLogic {
         // Likewise the pre-T25 market setup, a preset whose bars cannot be supplied, and the timeframes in use
         market.assertTimeframesSupplied({HTF: this.HTF, ITF: this.ITF, LTF: this.LTF}, this.isBacktest);
         market.assertMarketSetup(this.params, this.isBacktest);
+        minRiskCost.assertMinRiskCost(this.params);
         slowTrend.assertSlowTrendGate(this.params, {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF});
+        fundingFilter.assertFundingFilter(this.params, this.fundingRows);
         this.log('Started');
         this.assertZoneDetectionAllowed();
         zoneBreak.assertZoneTradeMode(this.params);
@@ -1925,6 +1937,8 @@ class TradingLogic {
                         zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
                         curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal,
                         entryMode: decision.entryMode};
+                    // Entry filters (variants, off by default) see only a bracket that passed every rule. A blocked
+                    // bracket is not queued, so it replaces no queued bracket of its zone pair either
                     let filter = this.entryFilter(bracketOrder);
                     if (filter !== null && filter.blocked !== null) {
                         this.reportBlocked(bracketOrder, targetZoneTimeStampMilli, entryZoneTimeStampMilli,
@@ -1965,20 +1979,32 @@ class TradingLogic {
     /**
      * The entry filters (variants, each off by default) for a bracket that passed every rule of the strategy: null
      * when none is on, else `{blocked, ...facts}` where `blocked` is the reason it may not be queued, or null. A filter
-     * can only stop a bracket from being queued. Today the one filter is the slow-trend gate
-     * (src/engine/slowtrend.js); StrategyEngine.entryFilter applies the same ones.
+     * can only stop a bracket from being queued. The filters: the slow-trend gate (V02, src/engine/slowtrend.js) and
+     * the funding-decile filter (V04, src/engine/fundingfilter.js) and the cost-aware minimum risk (V13,
+     * src/engine/minriskcost.js). With several on, the first that blocks gives the reason (slow trend, then funding,
+     * then minimum risk) and the facts of all are kept. StrategyEngine.entryFilter applies the same.
      * @param {Object} bracketOrder
      * @returns {{blocked: (string|null)}|null}
      */
     entryFilter(bracketOrder) {
-        if (!slowTrend.isOn(this.params)) {
-            return null;
+        let results = [];
+        if (slowTrend.isOn(this.params)) {
+            let timeframes = {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF};
+            // Throws when no timeframe is the daily bar (the constructor and init refuse such a set already)
+            slowTrend.assertSlowTrendGate(this.params, timeframes);
+            results.push(slowTrend.check(this.params, bracketOrder.direction,
+                this.getClosedBars(this[slowTrend.dailyRole(timeframes)]), this.clock.now()));
         }
-        let timeframes = {HTF: this.HTF, ITF: this.ITF, LTF: this.LTF};
-        // Throws when no timeframe is the daily bar (the constructor and init refuse such a set already)
-        slowTrend.assertSlowTrendGate(this.params, timeframes);
-        return slowTrend.check(this.params, bracketOrder.direction,
-            this.getClosedBars(this[slowTrend.dailyRole(timeframes)]), this.clock.now());
+        if (fundingFilter.isOn(this.params)) {
+            // Throws when the filter was turned on after construction without a funding source
+            fundingFilter.assertFundingFilter(this.params, this.fundingRows);
+            results.push(fundingFilter.check(bracketOrder.direction, this.fundingRows, this.clock.now()));
+        }
+        if (minRiskCost.isOn(this.params)) {
+            results.push(minRiskCost.filterBracket(bracketOrder, this._DataConnector.getOrderTypes(),
+                this.getTickSize(), this.params));
+        }
+        return StrategyEngine.combineFilters(results);
     }
 
     /**
@@ -2479,8 +2505,8 @@ class TradingLogic {
         return this.tradeManager.removeBrokenBracketOrders(bracketOrderMap);
     }
 
-    closeBracket(stop = false, target = false, entry = false) {
-        return this.tradeManager.closeBracket(stop, target, entry);
+    closeBracket(stop = false, target = false, entry = false, partial = false) {
+        return this.tradeManager.closeBracket(stop, target, entry, partial);
     }
 
     getClosePromise(label) {
@@ -2518,6 +2544,35 @@ class TradingLogic {
 
     settleTimeStop(ab) {
         return this.tradeManager.settleTimeStop(ab);
+    }
+
+    // Variant V08b (docs/exit-engineering.md): the partial target
+    partialLabel(uid) {
+        return this.tradeManager.partialLabel(uid);
+    }
+
+    sizeStep() {
+        return this.tradeManager.sizeStep();
+    }
+
+    positionStillOpen() {
+        return this.tradeManager.positionStillOpen();
+    }
+
+    partialLegFor(uid, legs, filledAmount) {
+        return this.tradeManager.partialLegFor(uid, legs, filledAmount);
+    }
+
+    onPartialTargetFill(uid, filledAmount, complete) {
+        return this.tradeManager.onPartialTargetFill(uid, filledAmount, complete);
+    }
+
+    fitStopToPosition(uid) {
+        return this.tradeManager.fitStopToPosition(uid);
+    }
+
+    refitStopIfLarger(uid, stopOrder) {
+        return this.tradeManager.refitStopIfLarger(uid, stopOrder);
     }
 
     specHandleMissedEntries(bracketOrderMap) {
