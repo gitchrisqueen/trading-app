@@ -24,13 +24,28 @@ function days(from, to, set = {}) {
     return out;
 }
 
-/** A faked client: chart data answers from `history` (daily bars) for '1D', and channels through an EventEmitter. */
+/**
+ * A faked client: chart data answers from `history` (daily bars) for '1D', and channels through an EventEmitter.
+ * `api.failNext` holds the outcomes of the next chart requests in turn: 'reject', 'error' (a JSON-RPC error) or
+ * 'status' (a result whose status is neither ok nor no_data).
+ */
 function makeApi(history = []) {
     const emitter = new EventEmitter();
     const api = {
         WSdomain: 'test.deribit.com',
         authenticated: true,
+        failNext: [],
         get_tradingview_chart_data: jest.fn((instrument, start, stop, resolution) => {
+            const fail = api.failNext.shift();
+            if (fail === 'reject') {
+                return Promise.reject(new Error('Not connected.'));
+            }
+            if (fail === 'error') {
+                return Promise.resolve({error: {code: 10028, message: 'too_many_requests'}});
+            }
+            if (fail === 'status') {
+                return Promise.resolve({result: {status: 'error'}});
+            }
             const bars = resolution === '1D' ? history.filter((b) => b.time >= start && b.time <= stop) : [];
             return Promise.resolve({result: {status: bars.length ? 'ok' : 'no_data', ticks: bars.map((b) => b.time),
                 open: bars.map((b) => b.open), high: bars.map((b) => b.high), low: bars.map((b) => b.low),
@@ -39,7 +54,8 @@ function makeApi(history = []) {
         subscribe: jest.fn((scope, channel) => Promise.resolve({result: [channel]})),
         on: jest.fn((channel, cb) => emitter.on(channel, cb)),
         listeners: (channel) => emitter.listeners(channel),
-        deliver: (channel, data) => Promise.all(emitter.listeners(channel).map((cb) => cb(data)))
+        deliver: (channel, data) => Promise.all(emitter.listeners(channel).map((cb) => cb(data))),
+        history: history
     };
     return api;
 }
@@ -109,6 +125,28 @@ describe('getBars for 1W and 1M', () => {
         const dbit = connector(api);
         expect(await dbit.getBars(INSTRUMENT, D8(2024, 0, 1), D8(2024, 0, 9), '1W')).toEqual([]);
         expect(dbit.log).toHaveBeenCalledWith(expect.stringMatching(/weekly bars from daily bars/), expect.anything());
+    });
+
+    test.each([['reject'], ['error'], ['status']])('a failed request (%s) in a later chunk gives no bars, not part',
+        async (mode) => {
+            const api = makeApi(days(D8(2019, 0, 1), D8(2024, 0, 1)));
+            api.failNext = [undefined, mode];
+            const dbit = connector(api);
+            expect(await dbit.getBars(INSTRUMENT, D8(2019, 0, 1), D8(2024, 0, 1), '1M')).toEqual([]);
+            expect(dbit.log).toHaveBeenCalledWith('No monthly bars: a daily bar request failed.');
+        });
+
+    test('a day missing between the first and the last day read gives no bars', async () => {
+        const api = makeApi(days(D8(2024, 0, 1), D8(2024, 0, 20)).filter((d) => d.time !== D8(2024, 0, 10)));
+        const dbit = connector(api);
+        expect(await dbit.getBars(INSTRUMENT, D8(2024, 0, 1), D8(2024, 0, 19), '1W')).toEqual([]);
+        expect(dbit.log).toHaveBeenCalledWith('No weekly bars: a day is missing from the daily bars.');
+    });
+
+    test('no data before the instrument existed is not a failure: the bars start with its first day', async () => {
+        const api = makeApi(days(D8(2024, 0, 10), D8(2024, 0, 20)));
+        const bars = await connector(api).getBars(INSTRUMENT, D8(2023, 11, 1), D8(2024, 0, 19), '1W');
+        expect(bars.map((b) => b.time)).toEqual([D8(2024, 0, 8), D8(2024, 0, 15)]);
     });
 
     test('any other resolution is asked of Deribit as before', async () => {
@@ -186,6 +224,73 @@ describe('subscribeBars for 1W and 1M', () => {
         expect(seen).toEqual({D: [-D8(2024, 0, 10)], W: [D8(2024, 0, 8)], M: [D8(2024, 0, 1)]});
     });
 
+    test.each([
+        ['throws', () => {
+            throw new Error('1D listener broke');
+        }],
+        ['rejects', () => Promise.reject(new Error('1D listener broke'))],
+    ])('a 1D listener that %s does not stop 1W or 1M, and the handler never rejects', async (name, bad) => {
+        jest.useFakeTimers().setSystemTime(D8(2024, 0, 10) + 1000);
+        const api = makeApi(days(D8(2024, 0, 1), D8(2024, 0, 11)));
+        const dbit = connector(api);
+        const seen = [];
+        await dbit.subscribeBars(INSTRUMENT, '1D', bad);
+        await dbit.subscribeBars(INSTRUMENT, '1W', (bar) => seen.push(['1W', bar.tick]));
+        await dbit.subscribeBars(INSTRUMENT, '1M', (bar) => seen.push(['1M', bar.tick]));
+
+        await expect(api.deliver(CHANNEL, update(D8(2024, 0, 10), 120))).resolves.toBeDefined();
+
+        expect(seen).toEqual([['1W', D8(2024, 0, 8)], ['1M', D8(2024, 0, 1)]]);
+        expect(dbit.log).toHaveBeenCalledWith('The 1D bar listener failed on a daily update.', expect.any(Error));
+    });
+
+    test.each([['reject'], ['error']])('a first read that fails (%s) mid-week: no one-day bar; the next update reads ' +
+        'the days again and sends the whole week', async (mode) => {
+        jest.useFakeTimers().setSystemTime(D8(2024, 0, 10) + 1000);   // Wednesday
+        const api = makeApi(days(D8(2024, 0, 1), D8(2024, 0, 12)));
+        api.failNext = [mode, mode];                                   // the first read and the first re-read
+        const dbit = connector(api);
+        const seen = [];
+        await dbit.subscribeBars(INSTRUMENT, '1W', (bar) => seen.push(bar));
+
+        await api.deliver(CHANNEL, update(D8(2024, 0, 10), 250));
+        expect(seen).toEqual([]);
+        expect(dbit.log).toHaveBeenCalledWith(expect.stringMatching(/^1W bar not sent: .* incomplete/));
+
+        await api.deliver(CHANNEL, update(D8(2024, 0, 10), 260));
+        // Monday i = 7, Tuesday i = 8, Wednesday's update
+        expect(seen).toEqual([{tick: D8(2024, 0, 8), open: 107, high: 261, low: 106, close: 260, volume: 1}]);
+    });
+
+    test('a first read with no data mid-week sends no one-day bar', async () => {
+        jest.useFakeTimers().setSystemTime(D8(2024, 0, 10) + 1000);
+        const api = makeApi([]);
+        const seen = [];
+        await connector(api).subscribeBars(INSTRUMENT, '1W', (bar) => seen.push(bar));
+        await api.deliver(CHANNEL, update(D8(2024, 0, 10), 250));
+        expect(seen).toEqual([]);
+    });
+
+    test('a new week whose first update is Wednesday reads Monday and Tuesday first', async () => {
+        jest.useFakeTimers().setSystemTime(D8(2024, 0, 12) + 1000);   // Friday of the week of 2024-01-08
+        const api = makeApi(days(D8(2024, 0, 1), D8(2024, 0, 18)));
+        const seen = [];
+        await connector(api).subscribeBars(INSTRUMENT, '1W', (bar) => seen.push(bar));
+        await api.deliver(CHANNEL, update(D8(2024, 0, 17), 500));
+        // Monday 2024-01-15 i = 14, Tuesday i = 15, then Wednesday's update
+        expect(seen).toEqual([{tick: D8(2024, 0, 15), open: 114, high: 501, low: 113, close: 500, volume: 1}]);
+    });
+
+    test('a day missed inside the week (a reconnect) is read before the bar is sent', async () => {
+        jest.useFakeTimers().setSystemTime(D8(2024, 0, 9) + 1000);    // Tuesday
+        const api = makeApi(days(D8(2024, 0, 1), D8(2024, 0, 12), {[D8(2024, 0, 10)]: {high: 900}}));
+        const seen = [];
+        await connector(api).subscribeBars(INSTRUMENT, '1W', (bar) => seen.push(bar));
+        // Wednesday's updates were missed; Thursday's arrives
+        await api.deliver(CHANNEL, update(D8(2024, 0, 11), 300));
+        expect(seen).toEqual([{tick: D8(2024, 0, 8), open: 107, high: 900, low: 106, close: 300, volume: 1}]);
+    });
+
     test('a daily update off the 08:00 UTC grid gives no bar and a log line', async () => {
         jest.useFakeTimers().setSystemTime(D8(2024, 0, 10) + 1000);
         const api = makeApi([]);
@@ -194,8 +299,7 @@ describe('subscribeBars for 1W and 1M', () => {
         await dbit.subscribeBars(INSTRUMENT, '1W', (bar) => seen.push(bar));
         await api.deliver(CHANNEL, update(Date.UTC(2024, 0, 10), 1));
         expect(seen).toEqual([]);
-        expect(dbit.log).toHaveBeenCalledWith(expect.stringMatching(/weekly bar from a daily update/),
-            expect.anything());
+        expect(dbit.log).toHaveBeenCalledWith(expect.stringMatching(/^1W bar not sent: .* incomplete/));
     });
 
     test('other timeframes keep their own channel', async () => {

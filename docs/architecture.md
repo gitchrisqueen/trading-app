@@ -237,7 +237,13 @@ bars"). In a backtest the aggregator builds them from 1-minute bars. Live, the `
 and builds them with the same aggregator (`barsFromDays`): `getBars` for history, and `subscribeBars` on Deribit's daily
 channel, where 1D, 1W and 1M share one handler and each update gives the whole week or month so far. A month bar is
 closed at the next month's start (`utils.getBarCloseTime`); `utils.getTimeFrameInMinutes('1M')` is a nominal 30
-days (before #155 it was the length of the wall clock's month). Only `1W` and `1M` are supplied above one day.
+days (before #155 it was the length of the wall clock's month), so whatever divides one timeframe by another (the
+trend pivot size from HTF / ITF) reads a month as 30/7 weeks. Only `1W` and `1M` are supplied above one day. The live
+connector never builds a week or month from part of its days: `getBars` returns no bars when a daily request failed or
+a day is missing, and a subscription sends a bar only when it holds every day from the period's first day to the
+update, reading the days again first when it does not (a failed first read, a new period, days missed during a
+reconnect); otherwise it logs a line and sends nothing. One listener on the shared daily channel that throws or
+rejects is logged and does not stop the others.
 
 Start-up refuses a preset that cannot be supplied, with the role and the reason, instead of approximating it:
 

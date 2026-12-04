@@ -15,6 +15,17 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DAYS_PER_REQUEST = 1000;
 
 /**
+ * Issue #155: true when the daily bars start at `first` and follow each other one day apart with none missing.
+ * @param {Array<{time: number}>} days
+ * @param {number} first
+ * @returns {boolean}
+ */
+function daysContiguous(days, first) {
+    let times = [...new Set(days.map((day) => day.time))].sort((a, b) => a - b);
+    return times.every((time, i) => time === first + i * DAY_MS);
+}
+
+/**
  * Issue #155: Deribit's chart data stops at 1D, so the connector builds one week ('1W') and one calendar month ('1M')
  * from its daily bars, with the venue boundaries the backtest uses (`HistoricalDataConnector.VENUES.deribit`: Deribit's
  * day opens at 08:00 UTC, a week on Monday at 08:00 UTC, a month on the 1st at 08:00 UTC). Null for any other
@@ -401,14 +412,25 @@ class Deribit extends iDataConnector {
     /**
      * Issue #155: weekly or monthly bars with `start <= time <= stop`, built from Deribit's daily bars through the
      * backtest's aggregator (`barsFromDays`). The days are read from the start of the period that holds `start`, so
-     * the first bar is whole. The last bar may still be forming, as Deribit's own last daily bar may be. Daily bars off
-     * the 08:00 UTC grid give no bars and a log line.
+     * the first bar is whole. The last bar may still be forming, as Deribit's own last daily bar may be. It fails
+     * closed with a log line and no bars when a request failed, when a day is missing between the first and the last
+     * day read, or when the days are off the 08:00 UTC grid: a week or month built from part of its days would have the
+     * wrong open, high or low. No data before the instrument existed is not a failure.
      */
     async _getCalendarBars(instrument, start, stop, frame) {
         let days = [];
         for (let from = bucketBounds(start, frame).open; from <= stop; from += DAYS_PER_REQUEST * DAY_MS) {
-            days.push(...await this._getChartBars(instrument, from,
-                Math.min(from + (DAYS_PER_REQUEST - 1) * DAY_MS, stop), '1D'));
+            let read = await this._readChartBars(instrument, from,
+                Math.min(from + (DAYS_PER_REQUEST - 1) * DAY_MS, stop), '1D');
+            if (read === null) {
+                this.log(`No ${frame.month ? 'monthly' : 'weekly'} bars: a daily bar request failed.`);
+                return [];
+            }
+            days.push(...read);
+        }
+        if (!daysContiguous(days, days.length ? Math.min(...days.map((d) => d.time)) : 0)) {
+            this.log(`No ${frame.month ? 'monthly' : 'weekly'} bars: a day is missing from the daily bars.`);
+            return [];
         }
         let bars;
         try {
@@ -422,6 +444,15 @@ class Deribit extends iDataConnector {
     }
 
     async _getChartBars(instrument, start, stop, resolution) {
+        let bars = await this._readChartBars(instrument, start, stop, resolution);
+        return bars === null ? [] : bars;
+    }
+
+    /**
+     * Chart bars as `getBars` returns them, or null when the request failed (rejected, no result, or a status other
+     * than ok or no_data), so a caller can tell a failure from an empty answer (issue #155). Logs the failure.
+     */
+    async _readChartBars(instrument, start, stop, resolution) {
         let date = new Date();
         date.setTime(start);
         let startUTC = date.toUTCString();
@@ -437,7 +468,7 @@ class Deribit extends iDataConnector {
 
                 if (!response.result) {
                     this.log(`Error Getting Bars from API No Results. Error: `, response.error);
-                    return bars;
+                    return null;
                 }
                 const data = response.result;
 
@@ -447,7 +478,7 @@ class Deribit extends iDataConnector {
                 let nodata = data.status === 'no_data';
 
                 if (data.status !== 'ok' && !nodata) {
-                    return bars;
+                    return null;
                 }
 
 
@@ -483,7 +514,7 @@ class Deribit extends iDataConnector {
             })
             .catch(async (error) => {
                 this.log(`Error Getting Bars from API.`, error);
-                return [];
+                return null;
             });
     }
 
@@ -752,24 +783,34 @@ class Deribit extends iDataConnector {
         let listeners = this._dayListeners.get(channel);
         listeners.set(frame ? String(timeframe).trim().toUpperCase() : '1D',
             frame ? await this._calendarListener(instrument, frame, onCallback) : onCallback);
-        await this._subscribeChannel(channel,
-            (data) => Promise.all([...listeners.values()].map((listener) => listener(data))));
+        // Each listener runs on its own: one that throws or rejects is logged and never stops or fails the others
+        await this._subscribeChannel(channel, (data) => Promise.all([...listeners].map(([name, listener]) =>
+            Promise.resolve().then(() => listener(data))
+                .catch((error) => this.log(`The ${name} bar listener failed on a daily update.`, error)))));
     }
 
     /**
      * Issue #155: a daily-channel listener that turns each daily update into the update of the week or month that
-     * holds it, built with `barsFromDays` from the days of that period. The days of the current period so far are read
-     * first, so the first update is a whole period bar. An update for an earlier period is ignored; the first day of a
-     * new period starts a new bar.
+     * holds it, built with `barsFromDays` from the days of that period. A bar is sent only when the days held run from
+     * the period's first day to the update with none missing. Otherwise (a failed or empty first read, the first update
+     * of a new period that is not its first day, days missed during a reconnect) the days are read again first; if they
+     * are still incomplete, no bar is sent and a line is logged, and the next update tries again. An update for an
+     * earlier period is ignored.
      * @returns {Promise<function(Object)>}
      */
     async _calendarListener(instrument, frame, onCallback) {
+        let name = frame.month ? '1M' : '1W';
         let days = new Map();
-        let now = Date.now();
-        for (const day of await this._getChartBars(instrument, bucketBounds(now, frame).open, now, '1D')) {
-            days.set(day.time, day);
-        }
-        return (data) => {
+        // Days from the period open to `to` that the listener does not hold yet (a live update is never overwritten)
+        let read = async (to) => {
+            for (const day of (await this._readChartBars(instrument, bucketBounds(to, frame).open, to, '1D')) || []) {
+                if (!days.has(day.time)) {
+                    days.set(day.time, day);
+                }
+            }
+        };
+        await read(Date.now());
+        return async (data) => {
             let tick = data ? Number(data.tick) : NaN;
             if (!Number.isFinite(tick)) {
                 return undefined;
@@ -784,13 +825,16 @@ class Deribit extends iDataConnector {
             }
             days.set(tick, {time: tick, open: data.open, high: data.high, low: data.low, close: data.close,
                 volume: data.volume});
-            let bars;
-            try {
-                bars = barsFromDays([...days.values()], frame);
-            } catch (error) {
-                this.log(`Error building the ${frame.month ? 'monthly' : 'weekly'} bar from a daily update.`, error);
-                return undefined;
+            if (!daysContiguous([...days.values()], period)) {
+                await read(tick);
+                if (!daysContiguous([...days.values()], period)) {
+                    this.log(`${name} bar not sent: the daily bars from the period open to ${tick} are incomplete.`);
+                    return undefined;
+                }
             }
+            // The days run from the period open one day apart: they are on the daily grid, so barsFromDays accepts
+            // them
+            let bars = barsFromDays([...days.values()], frame);
             let bar = bars[bars.length - 1];
             return onCallback({tick: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close,
                 volume: bar.volume});
