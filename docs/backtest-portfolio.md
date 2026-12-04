@@ -333,7 +333,7 @@ few for the weekly correlations in `summary.md` (-0.115 to 0.341) to mean anythi
 
 **What it shows.** The zone rules lost money on every leg, before and after costs, in the weeks of 2019 each traded
 before its halt. Three of the four interval tops and the pooled one lie below zero (ETH daily's holds zero). No leg
-shows an edge before its halt. The evidence is short: 157 trades between 2019-05-02 and 2019-09-15 (19 weeks with an exit), every leg stopped by the
-drawdown limit within four months of its start, and BTC and ETH trading the same moves. The full history does not
-answer the question #174 asked (does the one-year result hold in other years): with the risk limits on, as they
-always are, no leg reached 2020.
+shows an edge before its halt. The evidence is short: 157 trades between 2019-05-02 and 2019-09-15 (19 weeks with an
+exit), every leg stopped by the drawdown limit within four months of its start, and BTC and ETH trading the same moves.
+The full history does not answer the question #174 asked (does the one-year result hold in other years): with the risk
+limits on, as they always are, no leg reached 2020.
