@@ -677,6 +677,19 @@ How they apply:
   any entry. A connector without market order types cannot take confirmation entries: no bracket is built.
 - **Missed entries** (`TradeManager.specHandleMissedEntries`): only the entry is cancelled; legs placed for a partial
   fill stay and protect it.
+- **A fresh zone's entry can be sent again (issue #206, kept on purpose).** The placement line
+  (`queuedEntryReadyFraction`, 1/3 of the reward from the entry) and the missed-entry line (`missedEntryFraction`, 1/3
+  of the way to the target, item 25) are the same distance, so they meet. While a zone is never visited its score does
+  not change, so price that crosses that line back and forth sends the limit, cancels it as missed and sends it again
+  under a repeat label (`<uid>|r2`, `|r3`, ...). A re-sent entry is a real entry and can fill, so this is strategy
+  behaviour, not only order churn. The behaviour is kept as it is and pinned by
+  `__tests__/engine.trademanager.zonepair.unit.test.js` (a small synthetic case where the re-send fills, and replay
+  seed 34 where one pair is sent six times in about two hours, each cancelled by item 25, none filled). Evidence,
+  measured on 2026-12-04 and not reproduced by CI: in synthetic seeds 1-200, holding re-sends back changes the results
+  of 10 seeds; on an uncommitted diagnostic run on BTC-PERPETUAL, daily preset, 2024-12-01 to 2025-02-01, holding them
+  back changes fills from 62 to 50 and trades from 31 to 25. Neither sample says whether the hold is better or worse.
+  The alternative, one limit-entry placement per zone pair per visit-free stretch, is issue #319, deferred until after
+  the go/no-go verdict; it would be a strategy change with its own pre-registered trial family.
 
 Limits. After a restart the best price starts again from the current price, so a breakeven level reached before
 the restart and given back is not applied until price reaches it again; the stop stays where it rests, which is the
