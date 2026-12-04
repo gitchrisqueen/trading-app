@@ -81,6 +81,7 @@ const METHOD_NAMES = [
     'getCurrentPriceStored',
     'isLoggedIn',
     'getAccountTotalBTC',
+    'getAccountTotal',
     'getPosition',
     'getOpenOrders',
     'placeOrder',
@@ -192,6 +193,19 @@ class iDataConnector {
      */
     getAccountTotalBTC() {
         throw notImplemented(this, 'getAccountTotalBTC');
+    }
+
+    /**
+     * Account total in one settlement currency, with the same meaning as `getAccountTotalBTC` (equity including
+     * the open P&L); `getAccountTotal('BTC')` equals `getAccountTotalBTC()`. Synchronous. The engine calls it for
+     * an instrument that does not settle in BTC. A currency the connector has no total for is NaN, never 0
+     * (`Deribit`, the fake), or throws (`SimBroker` and `HistoricalDataConnector`, for a currency no instrument
+     * settles in); the sizing treats NaN as no trade.
+     * @param {string} currency  e.g. 'ETH', 'USDC'
+     * @returns {number}
+     */
+    getAccountTotal(currency) {
+        throw notImplemented(this, 'getAccountTotal');
     }
 
     /**

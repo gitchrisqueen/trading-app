@@ -31,6 +31,7 @@ const {execFileSync} = require('child_process');
 const {GENESIS_PREV} = require('./holdout');
 const {findLocalPaths, redactLocalPaths} = require('./localpaths');
 const {parsePurpose} = require('./walkforward-trials');
+const {csvCell} = require('./csvcell');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const TRIALS_REL = 'eval/trials';
@@ -854,18 +855,6 @@ function summaryTable(trials) {
     });
 }
 
-// A spreadsheet runs a cell that starts with one of these as a formula (OWASP, CSV injection): = + - @, a tab, a CR.
-const FORMULA_START = /^[=+\-@\t\r]/;
-
-const csvCell = (v) => {
-    if (v === null || v === undefined) return '';
-    let text = String(v);
-    // A real number stays as it is (a negative mean_r must stay a number). Any other value is text to a spreadsheet,
-    // so a string, or an object or array that prints as text, gets a leading apostrophe before the quoting below.
-    if (typeof v !== 'number' && FORMULA_START.test(text)) text = `'${text}`;
-    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-};
-
 /**
  * The summary table as CSV text (the weekly series is left out: it is in the JSON form). A text cell that starts
  * with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so a spreadsheet shows it and does not run
@@ -1098,10 +1087,6 @@ function endTrial(handle, stage, fields, options) {
     });
 }
 
-/**
- * Write the `finished` record: {ledgerSha256, wallSeconds, metrics (an object from summariseReturns, or null),
- * metricsError (text, optional), summary (optional counts)}.
- */
 /** A halt record with local paths removed from its engine-written text fields (`measured`, `threshold`, `reason`). */
 function redactHaltText(halt) {
     const out = Object.assign({}, halt);
@@ -1113,6 +1098,10 @@ function redactHaltText(halt) {
     return out;
 }
 
+/**
+ * Write the `finished` record: {ledgerSha256, wallSeconds, metrics (an object from summariseReturns, or null),
+ * metricsError (text, optional), summary (optional counts)}.
+ */
 function finishTrial(handle, fields, options = {}) {
     const extra = {ledger_sha256: fields.ledgerSha256, wall_seconds: fields.wallSeconds,
         summary: fields.summary || null, metrics: fields.metrics || null};

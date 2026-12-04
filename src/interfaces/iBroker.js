@@ -21,6 +21,11 @@
  * when the position reads unknown. A failed read must leave the size unknown (null), never a stale value. `Deribit`
  * has it; the others do not need it.
  *
+ * Optional: `refreshPositionIfOlderThan(instrument, maxAgeMs)` (issue #169). When a broker has it, the TradeManager
+ * calls it once per poll instead of reading an unknown size itself, so a position that is unknown or older than
+ * `maxAgeMs` is read again. The same rule holds: a failed read leaves the size unknown. `Deribit` has it; SimBroker's
+ * position is always current.
+ *
  * Plain JS with JSDoc, like iDataConnector: the base methods throw so a missing override fails loudly.
  */
 
@@ -32,6 +37,7 @@ const METHOD_NAMES = Object.freeze([
     'getOrderTypes',
     'isLoggedIn',
     'getAccountTotalBTC',
+    'getAccountTotal',
     'getPosition',
     'getOpenOrders',
     'placeOrder',
@@ -68,6 +74,15 @@ class iBroker {
      */
     getAccountTotalBTC() {
         throw notImplemented(this, 'getAccountTotalBTC');
+    }
+
+    /**
+     * Account total in one settlement currency, synchronous; BTC equals `getAccountTotalBTC()`.
+     * @param {string} currency
+     * @returns {number}
+     */
+    getAccountTotal(currency) {
+        throw notImplemented(this, 'getAccountTotal');
     }
 
     /**

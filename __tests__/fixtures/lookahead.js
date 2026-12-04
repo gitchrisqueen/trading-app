@@ -90,6 +90,9 @@ const hourBegins = (row) => row.time_ms - HOUR;
 /** The kinds of change. `truncate` removes the data at and after T; the others change it. */
 const KINDS = Object.freeze(['shift', 'reflect', 'nudge', 'truncate']);
 
+/** Trades closed strictly before the cut. End-of-run marks do not close trades. */
+const closedTradesBefore = (trades, cut) => trades.filter(t => !t.open_at_end && t.exit_ms < cut);
+
 /**
  * Change every bar at or after `from`. `shift`: every price x 1.4 (a large gap up at T, on the tick grid). `reflect`:
  * every price mirrored around the close before T (every move the other way, high and low swapped). `nudge`: the
@@ -305,8 +308,7 @@ function firstDifference(reference, other, cut) {
     found.push(firstRecordDifference('ledger row', refLedger, early, cut));
     found.push(firstRecordDifference('order request', reference.requests, other.requests, cut));
     found.push(firstRecordDifference('decision', reference.decisions, other.decisions, cut));
-    const closed = (run) => run.trades.filter(t => !t.open_at_end);
-    const closedBefore = (run) => closed(run).filter(t => t.exit_ms < cut);
+    const closedBefore = (run) => closedTradesBefore(run.trades, cut);
     found.push(firstRowDifference('trade-log row', closedBefore(reference), closedBefore(other), t => t.exit_ms));
     const refTimes = new Map(reference.equity.map(p => [p.time, p]));
     const points = other.equity.filter(p => p.time <= cut);
@@ -333,4 +335,4 @@ function activityBefore(run, cut) {
 }
 
 module.exports = {MINUTE, HOUR, DAY, KINDS, Workspace, writeStore, writeFunding, changeBars, changeFunding, run,
-    runOriginal, runChanged, firstDifference, activityBefore, hourBegins};
+    runOriginal, runChanged, firstDifference, activityBefore, hourBegins, closedTradesBefore};
