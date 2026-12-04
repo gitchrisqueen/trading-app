@@ -2,7 +2,7 @@
   "name": "trading-app-release-tooling",
   "version": "0.0.0",
   "private": true,
-  "description": "semantic-release and its plugins, installed only by the release workflow. Kept apart from the app so the app lockfile and Docker image do not change.",
+  "description": "semantic-release and its plugins, installed only by the release workflow. Kept apart from the app so the app lockfile and Docker image do not change. The overrides entry aliases @semantic-release/npm to the small @semantic-release/error package so the bundled npm tree (tar, glob, minimatch advisories) is not installed; .releaserc.json lists its plugins explicitly and nothing here publishes to npm. If @semantic-release/npm is ever added to .releaserc.json, the release job fails at plugin load before any tag. To undo: delete the overrides block, run npm install --package-lock-only --ignore-scripts here, commit both files in a build: PR.",
   "engines": {
     "node": "22"
   },
