@@ -24,6 +24,7 @@ const exits = require('./exits');
 const fundingFilter = require('./fundingfilter');
 const slowTrend = require('./slowtrend');
 const zoneBreak = require('./zonebreak');
+const minRiskCost = require('./minriskcost');
 const candles = require('./candles');
 const tlUtils = require('../utils');
 const barseries = require('./barseries');
@@ -217,6 +218,7 @@ class StrategyEngine {
         exits.assertExitRules(this.params, this.isBacktest);
         assertFreshnessRules(this.params, this.isBacktest);
         assertScoringRules(this.params, this.isBacktest);
+        minRiskCost.assertMinRiskCost(this.params);
         slowTrend.assertSlowTrendGate(this.params);
         fundingFilter.assertMode(this.params);
     }
@@ -258,6 +260,7 @@ class StrategyEngine {
         exits.assertExitRules(p, this.isBacktest);
         assertFreshnessRules(p, this.isBacktest);
         assertScoringRules(p, this.isBacktest);
+        minRiskCost.assertMinRiskCost(p);
         slowTrend.assertSlowTrendGate(p, snapshot.timeframes);
         fundingFilter.assertFundingFilter(p, snapshot.fundingRows);
         let now = snapshot.now;
@@ -523,7 +526,8 @@ class StrategyEngine {
     /**
      * The entry filters for a bracket that passed every rule (TradingLogic.entryFilter): null when none is on, else
      * `{blocked, ...facts}` (combineFilters). The slow-trend gate (V02) reads the closed bars of the daily role; the
-     * funding-decile filter (V04) reads `snapshot.fundingRows`.
+     * funding-decile filter (V04) reads `snapshot.fundingRows`; the cost-aware minimum risk (V13) the bracket's
+     * planned entry, stop and entry order type.
      * @private
      */
     entryFilter(bo, barMaps, snapshot, p) {
@@ -535,6 +539,11 @@ class StrategyEngine {
         }
         if (fundingFilter.isOn(p)) {
             results.push(fundingFilter.check(bo.direction, snapshot.fundingRows, snapshot.now));
+        }
+        // V13 reads the tick size the stop buffer uses (`snapshot.tickSize`, else `minTickSize`)
+        if (minRiskCost.isOn(p)) {
+            results.push(minRiskCost.filterBracket(bo, snapshot.orderTypes, snapshot.tickSize > 0 ? snapshot.tickSize :
+                p.minTickSize, p));
         }
         return combineFilters(results);
     }

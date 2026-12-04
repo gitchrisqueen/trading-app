@@ -27,6 +27,8 @@ const tsmom = require('../../src/strategies/tsmom');
 const fundingFilter = require('../../src/engine/fundingfilter');
 const slowTrend = require('../../src/engine/slowtrend');
 const zoneBreak = require('../../src/engine/zonebreak');
+const minRiskCost = require('../../src/engine/minriskcost');
+const SimBroker = require('../../src/backtest/simbroker');
 const carry = require('../../src/strategies/carry');
 const {loadFundingSeries, loadFundingRows} = require('../../src/backtest/fundinghistory');
 const {writeJsonArray} = require('../../src/backtest/jsonarray');
@@ -47,7 +49,7 @@ const EXIT_KEYS = ['exitRules', 'exitPlan', 'trailMode', 'entryMode', 'stopBuffe
 // Exit keys written into the normalised config and the engine parameters only when set and not the default (V08a)
 const OPTIONAL_EXIT_KEYS = ['timeStopBars'];
 // Entry filters (variants, each off by default and absent from the normalised config when off)
-const GATE_KEYS = ['slowTrendGate', 'fundingFilter'];
+const GATE_KEYS = ['slowTrendGate', 'fundingFilter', 'minRiskCostMultiple'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
     'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
@@ -223,7 +225,8 @@ function normaliseConfig(raw) {
         marketSetup: marketSetup,
     }, exitParams, funding, zoneMode,
     gate,
-    normaliseFundingFilter(raw));
+    normaliseFundingFilter(raw),
+    normaliseMinRiskCost(raw));
 }
 
 /**
@@ -246,6 +249,24 @@ function normaliseFundingFilter(raw) {
             'has none');
     }
     return {fundingFilter: 'on'};
+}
+
+/**
+ * The cost-aware minimum risk (V13, docs/variant-min-risk-cost.md): `{minRiskCostMultiple: N}` when on, else nothing,
+ * so an absent or null setting hashes as before.
+ */
+function normaliseMinRiskCost(raw) {
+    const n = raw.minRiskCostMultiple;
+    if (n === undefined || n === null) return {};
+    if (!(typeof n === 'number' && Number.isFinite(n) && n > 0)) {
+        throw new Error('Config minRiskCostMultiple must be null (off) or a number above 0');
+    }
+    // The filter sits on the reversal trades (TradingLogic.determineTrades); V03's break trades would pass unfiltered
+    if (raw.zoneTradeMode === 'break_retest') {
+        throw new Error('Config minRiskCostMultiple filters the reversal trades only: not with zoneTradeMode ' +
+            "'break_retest'");
+    }
+    return {minRiskCostMultiple: n};
 }
 
 /**
@@ -355,7 +376,19 @@ function engineParams(config) {
             .map((key) => [key, config[key]])),
         ...zoneBreak.configEntry(config.zoneTradeMode),
         ...(config.slowTrendGate ? {slowTrendGate: config.slowTrendGate} : {}),
-        ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {})};
+        ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {}),
+        ...minRiskCostParams(config)};
+}
+
+/**
+ * V13: N and the fees and slippage the simulated broker will charge, from the same resolved settings
+ * (`resolveCosts`), so the filter and the broker cannot disagree. Nothing when the setting is off.
+ */
+function minRiskCostParams(config) {
+    if (config.minRiskCostMultiple === undefined) return {};
+    const costs = resolveCosts(config);
+    return minRiskCost.runParams(config.minRiskCostMultiple, costs.broker, costs.instrument_spec,
+        SimBroker.DEFAULT_FEES);
 }
 
 /** The SimBroker settings a config resolves to, written out so the trial record does not rely on defaults. */
