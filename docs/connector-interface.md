@@ -90,12 +90,15 @@ summary or subscription for one currency is printed with `console.error` and lea
 affected.
 The client resolves an exchange error as `{error}` rather than rejecting, so a rejection, an `{error}` reply, a summary
 without a finite equity, and a subscribe reply that does not list the channel all count as failures. After a failed
-subscription no listener is added. Limit: a currency other than BTC records no receive time and has no refresh, so a
-total keeps its last value while its channel is quiet; the client re-subscribes its channels on reconnect. The
-freshness check and the refresh for these currencies are part of #284.
+subscription no listener is added. Each currency other than BTC records when its portfolio was last received, and
+`refreshAccountIfOlderThan` re-reads every currency whose channel is subscribed once its own portfolio is older than
+the age it is given (#284). A failed re-read keeps the old figure and its old time, so the risk limits keep treating
+it as stale.
 The fake returns its `accountTotals` entry or `NaN`. `SimBroker` and `HistoricalDataConnector` throw for a currency
-no instrument settles in. The risk limits still read `Deribit`'s equity from `getEquitySnapshot`, which is BTC only,
-so with risk limits on, an instrument settled in another coin still has every entry refused there (equity unknown).
+no instrument settles in. The risk limits read `Deribit`'s equity from `getEquitySnapshot(currency)`, asked for the
+instrument's settlement currency (BTC without a spec). A currency that is not tracked, has not reported, or is older
+than `maxEquityAgeMs` is unknown, so every entry on that instrument is refused (equity unknown); the figure of another
+currency is never used.
 
 ## Known gap in `Deribit`
 

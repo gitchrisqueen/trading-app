@@ -2491,19 +2491,21 @@ class TradingLogic {
         }
         if (typeof this._DataConnector.getEquitySnapshot === 'function') {
             // A connector that says what its equity is and when it last heard it (the exchange connector): an
-            // equity older than maxEquityAgeMs is unknown, so every entry is refused until a fresh one arrives
-            let snap = this._DataConnector.getEquitySnapshot();
-            let age = snap && Number.isFinite(snap.time) ? this.clock.now() - snap.time : Infinity;
-            if (!snap || !(age <= this.params.maxEquityAgeMs) || age < -this.params.maxEquityAgeMs) {
-                return NaN;
-            }
+            // equity older than maxEquityAgeMs is unknown, so every entry is refused until a fresh one arrives.
+            // It is asked for the instrument's settlement currency (BTC without a spec, issue #284)
             let snapSpec = null;
             try {
                 snapSpec = this.getSizingSpec();
             } catch (e) {
                 return NaN;
             }
-            if (snapSpec && snapSpec.settlementCurrency !== snap.currency) {
+            const currency = snapSpec ? snapSpec.settlementCurrency : 'BTC';
+            let snap = this._DataConnector.getEquitySnapshot(currency);
+            let age = snap && Number.isFinite(snap.time) ? this.clock.now() - snap.time : Infinity;
+            if (!snap || !(age <= this.params.maxEquityAgeMs) || age < -this.params.maxEquityAgeMs) {
+                return NaN;
+            }
+            if (snap.currency !== currency) {
                 // The equity is in another currency than the instrument settles in
                 return NaN;
             }
