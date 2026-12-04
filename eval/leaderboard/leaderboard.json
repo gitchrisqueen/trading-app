@@ -2484,7 +2484,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 2.56218631292e-13
+          "value": 9.02052604275e-13
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -3131,7 +3131,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 5.8877618019e-38
+          "value": 7.54250242749e-37
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
@@ -5615,7 +5615,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 7.17935953566e-12
+          "value": 1.32080305925e-11
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -6046,7 +6046,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 5.75384810969e-91
+          "value": 3.57715664198e-88
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
@@ -7748,7 +7748,7 @@
           },
           {
             "condition": "deflated_sharpe",
-            "detail": "value 0.036 does not meet the threshold"
+            "detail": "value 0.042 does not meet the threshold"
           },
           {
             "condition": "backtest_overfitting",
@@ -7773,7 +7773,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 0.0359494429325
+          "value": 0.0418266120786
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -7880,7 +7880,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 0.0000821094400392
+          "value": 0.000108016272937
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -8095,7 +8095,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 8.31485117546e-14
+          "value": 1.58142146642e-13
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -9174,7 +9174,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 4.36960323291e-7
+          "value": 6.48712279229e-7
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -9389,7 +9389,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 1.04583091627e-11
+          "value": 9.72687556766e-11
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -11332,7 +11332,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 4.6946666056e-36
+          "value": 5.99595976143e-35
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
@@ -11547,7 +11547,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 0.0000223252583959
+          "value": 0.0000299711084303
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
@@ -11654,7 +11654,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 0.000074821799823
+          "value": 0.00010257684901
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
@@ -12789,7 +12789,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 8.31485117546e-14
+          "value": 1.58142146642e-13
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -12842,7 +12842,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 0.0359494429325
+          "value": 0.0418266120786
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -12919,7 +12919,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 0.0000821094400392
+          "value": 0.000108016272937
         },
         "pbo": {
           "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
@@ -12972,7 +12972,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 5.8877618019e-38
+          "value": 7.54250242749e-37
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
@@ -13025,7 +13025,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 0.0000223252583959
+          "value": 0.0000299711084303
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
@@ -13078,7 +13078,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 5.75384810969e-91
+          "value": 3.57715664198e-88
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
@@ -13268,7 +13268,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 4.36960323291e-7
+          "value": 6.48712279229e-7
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -13345,7 +13345,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 4.6946666056e-36
+          "value": 5.99595976143e-35
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
@@ -13398,7 +13398,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 7.17935953566e-12
+          "value": 1.32080305925e-11
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -13491,7 +13491,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 0.000074821799823
+          "value": 0.00010257684901
         },
         "pbo": {
           "detail": "the parameter sets were run over different weeks",
@@ -13707,7 +13707,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 1.04583091627e-11
+          "value": 9.72687556766e-11
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -13760,7 +13760,7 @@
           "passes": false,
           "status": "ok",
           "trials": 110,
-          "value": 2.56218631292e-13
+          "value": 9.02052604275e-13
         },
         "pbo": {
           "detail": "1 parameter set(s): ranking needs at least 2",
@@ -14017,7 +14017,7 @@
     "dispersion": {
       "all_windows": {
         "trials": 89,
-        "variance": 0.0413087531163
+        "variance": 0.0397992673368
       },
       "one_per_set": {
         "trials": 89,
@@ -14049,7 +14049,7 @@
     "failed": 0,
     "finished": 129,
     "n": 110,
-    "n_definition": "family, strategy, parameter hash, plain-run window, and repeat or result evidence",
+    "n_definition": "family, strategy, parameter hash, plain-run window or walk-forward fold layout, and repeat or result evidence",
     "new_trials": 146,
     "param_sets": 32,
     "repeats": 1,
