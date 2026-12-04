@@ -722,8 +722,8 @@ function buildLeaderboard({view, cards, holdoutStartMs, holdoutStart}) {
             holdout_start: holdoutStart,
         },
         trials: {
-            n: o.distinct_configurations, n_definition: 'family, strategy, parameter hash, plain-run window, ' +
-                'and repeat or result evidence',
+            n: o.distinct_configurations, n_definition: 'family, strategy, parameter hash, plain-run window or ' +
+                'walk-forward fold layout, and repeat or result evidence',
             distinct_configurations: o.distinct_configurations, new_trials: o.new_trials,
             duplicate_records: o.duplicate_records,
             started: o.started, finished: o.finished, failed: o.failed, abandoned: o.abandoned,

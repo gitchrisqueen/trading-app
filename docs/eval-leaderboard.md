@@ -191,17 +191,23 @@ The leaderboard reports `distinct_configurations` across the merged ledger, the 
 The family table reports the same counts per family. B1 floors N at the candidate's parameter-set
 count (C for a walk-forward). The effective number of trials is reported separately.
 
-The base key uses family, strategy (default `zones`), and `param_hash`. It includes the
-started record's `from` and `to` for plain runs. Walk-forward train and test windows share a key
-for the same parameter set and code revision (commit and dirty diff).
+The base key uses family, strategy (default `zones`), and `param_hash`. A plain run adds the started
+record's `from` and `to`. A walk-forward window adds its fold layout instead: the config hash and fold
+count its purpose carries. The config hash covers train and test months, mode, range, candidates and
+selection, so a change to any of them is another layout. Two layouts of one parameter set and revision
+count twice. The train and test windows of one layout share a key for the same code revision (commit
+and dirty diff).
 
-For plain runs with the same key, a ledger repeat can retain its configuration when its config,
+For plain runs with the same key, a finished ledger repeat can retain its configuration when its config,
 commit, dirty diff and data manifest match. Other later runs collapse only on proof of equivalence
 to the earliest record in merged start order. Both records must have finished and have matching
-result hashes. Use `r_sha256` when both have nonempty trade R, otherwise use `ledger_sha256`.
+result hashes. Use `r_sha256` when both have nonempty trade R. Otherwise (a strategy without R) use
+`ledger_sha256`, and only when both runs recorded fills (`summary.fills` above zero): the hash of an
+empty ledger is the same on every commit, so two zero-trade runs on different commits count twice.
 Walk-forward windows on a new revision also need matching results to collapse across revisions.
-Separate failed and abandoned runs count, including those on later commits. Diagnostic runs count
-under the same rules.
+A failed or abandoned run counts as its own configuration, whether it repeats a finished run's config
+and code, runs on a later commit or is a walk-forward window: it has no result to match. Diagnostic
+runs count under the same rules.
 
 An amend adds zero configurations when its known `config_hash` or `run_id` matches a recorded
 trial in its family. Each other amend adds one, including a match on `param_hash` alone.
