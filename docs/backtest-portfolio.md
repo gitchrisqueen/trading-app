@@ -172,6 +172,10 @@ This section was written and committed before any real-data portfolio run.
 
 ### Result
 
+**Not comparable with a baseline on current master.** This run was made before PRs #149 (T21: the odds
+enhancers and the score threshold) and #145 (T24: the risk limits, which now run in every backtest and can halt
+it). Its 351 BTC daily trades and mean R of -0.167 are therefore not a baseline for runs made on master after them.
+
 One portfolio run, `v01-breadth-2025`, on commit 2003bd4 (the pre-registration commit), made on 2026-12-03. It wrote
 four trials, all finished, none failed or repeated: `eval/trials/v01c-portfolio-runner.jsonl`, records 1 to 8.
 Nothing else was run on real data in this task. Figures are from the run's `summary.md`. The intervals are the 95%

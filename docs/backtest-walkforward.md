@@ -48,13 +48,51 @@ folds can be reviewed before anything runs. `--allow-dirty` and `--writer` are p
 | `to` | the holdout start | The research end, a UTC date. The last fold ends at or before it. Never later than the holdout start: a later value is refused (below) |
 | `mode` | `anchored` | `anchored` (the training window starts at `from` and grows) or `rolling` (it keeps `trainMonths` and slides) |
 | `trainMonths`, `testMonths` | 12, 3 | Whole calendar months. The step between folds is `testMonths` |
-| `candidates` or `grid` | one required | A list of override objects, or a grid whose keys each list values (the cartesian product, keys sorted, values in the order written). An override may set a run-config key except `from`, `to`, `family`, `purpose`, `data`, `instrument`, `venue`, `broker`, `startingEquityBTC`, `marketSetup` and `fundingHistory`: a candidate is a parameter set, and the costs, the funding series, the account and the market setup are in `base`, shared by every candidate. The strategy keys (`strategy`, `tsmom`, the rule switches, the exit and entry parameters, `timeframes`) may vary. (Selection is by the training score, so a candidate allowed to lower its own costs would tend to win and pass the cheaper execution to the out-of-sample log.) The keys `__proto__`, `constructor` and `prototype` are refused |
+| `candidates` or `grid` | one required | A list of overrides or a grid of values for the tunable keys below |
 | `maxCandidates` | 32 | May be lowered, never raised. A list or a grid above the limit is refused before anything runs |
 | `selection` | `profit_score` | The selection rule (below): `profit_score` or `expectancy_r` |
 | `minTrainTrades`, `minTrainExpectancyR` | 30, 0 | The floors a candidate must meet on the training window to be selectable: at least `minTrainTrades` trades, and a selection score above `minTrainExpectancyR` (in R, whichever rule is used) |
 
 Unknown keys are refused. The normalised config is hashed (sha256 of its JSON) and the hash is in `report.md`,
 `metrics.json` and the purpose of every run.
+
+### Candidate keys
+
+A grid takes the Cartesian product of its values, with keys sorted and values taken in the order written. Both
+candidate lists and grids accept only these overrides:
+
+- Zones rules and filters: `contextRules`, `zoneDetection`, `freshnessRules`, `scoringRules`, `scoreMode`,
+  `slowTrendGate`, `fundingFilter`, `minRiskCostMultiple`, `zoneTradeMode`, `timeframes`. The three entry filters only keep
+  brackets out of the queue. `fundingFilter` reads the funding series that `base` sets, and `minRiskCostMultiple` reads
+  the fees and slippage that `base` sets (the run command passes the same resolved costs the simulated broker uses); neither
+  can change them.
+- Entry and exit parameters: `entryMode`, `exitRules`, `exitPlan`, `trailMode`, `stopBufferTicks`, `stopBufferAtr`,
+  `timeStopBars`, `partialTarget`.
+
+The walk-forward sets `from`, `to`, `family` and `purpose` for each run. The shared `base` sets the market and data
+(`data`, `instrument`, `instrumentSpec`, `venue`, `marketSetup`), costs and funding (`broker`, `fundingHistory`), and
+account (`startingEquityBTC`, `startingEquity`, `sizingMode`, `riskSizing`). Sizing changes position size, account risk
+and fee drag in R. The `legacy` sizing mode exists for A/B comparisons and has known defects.
+
+Order type choices in `entryMode` and `exitPlan` can vary because `base` fixes the cost model per order type, including
+maker and taker fees and slippage. The pre-registered grid varies `entryMode`.
+
+A candidate can still win partly on order type: the simulator has no queue model, so maker fills are optimistic, and the
+doubled-cost run scales maker and taker fees together. Read a selected set whose order-type mix differs from the others
+against that limit.
+
+**Adding a run-config key.** Add it to `RUN_CONFIG_KEYS` in `scripts/backtest/run.js`, then classify it in
+`src/backtest/walkforward.js`: `TUNABLE_KEYS` for a zones rule, filter, entry or exit parameter, `FIXED_KEYS` (with its
+reason) for anything that changes the market, the data, the costs, the funding, the account, the sizing or the strategy
+hypothesis. Update the list above and add the key to the allow or refuse table in
+`__tests__/backtest.walkforward.unit.test.js`. The tests "every accepted run config key is classified" and "every
+classified key is accepted by the run command" fail until the lists agree with the run command. Only top-level keys are
+classified; a tunable key's own value (for example a `timeframes` object) is validated by the run command.
+
+The base's `strategy` applies to every candidate, and the benchmark blocks `tsmom` and `carry` are fixed in `base`.
+The `tsmom` block also sets account risk through `maxLeverage` and `targetVol`. The selection score uses R multiples,
+which the benchmarks lack. The pre-registered walk-forward configs keep strategy fixed, and the G2 benchmarks use
+fixed-parameter `.run.json` configs without a grid. [Go/no-go pre-registration](go-no-go/preregistration.md)
 
 ## The fold table rule
 
@@ -109,6 +147,9 @@ Every window run is one call of the backtest command's own code (`runFromConfig`
 
 - each candidate on each training window: `folds x candidates` trials;
 - the selected candidate on each test window: one trial per fold that traded.
+
+Mixed strategies would pool distinct hypotheses into one trial count and one family. Use a separate family for
+each strategy hypothesis. [Trial ledger family rules](eval-trials.md#families)
 
 A fold that is flat adds no test trial. The purpose of every run reads
 `walk-forward <id> config <hash12>: <F> folds x <C> candidates; fold <k>/<F> <train|test>, candidate <cNN>`, so the
@@ -206,6 +247,65 @@ testing, and the gap. Read it this way:
 - Test figures above training ones, on a handful of trades, are luck. Do not tune on that.
 - `folds.json` has every candidate's training figures. If the selected candidate beat the others by little, the choice
   was close to arbitrary and its test result is close to a draw from the candidates.
+
+## The doubled-cost run
+
+The profit score's doubled-cost floor needs the same walk-forward at doubled costs (`docs/eval-profit.md`). For a
+walk-forward that is not a second walk-forward: selection must not be redone at doubled costs, because a candidate
+chosen at the harsher costs would be a second selection from the same data. So the doubled-cost command
+`scripts/backtest/walkforward-costs2x.js` re-runs only the parameter set each fold's test run used, on that fold's test
+window, with the maker fee, the taker fee and the slippage ticks doubled (the fees written out first, so the doubled
+config states the numbers it ran with) and funding left alone: funding comes from the funding history series, which the
+run config cannot scale. There is no training run. A flat fold has no test run and so no doubled-cost run. Each doubled
+run is one run of the run command's own code, a ledger trial of the family `<walk-forward family>-costs2x` with a purpose
+that names the walk-forward, the fold and the candidate (it is not a walk-forward purpose, so it is never a window of one).
+
+```bash
+node scripts/backtest/walkforward-costs2x.js walkforward/<id> --id <name> --writer <name>
+```
+
+It reads the finished walk-forward folder, the trial ledger and the test run manifests. It writes
+`<walk-forward folder>/costs2x/<costs2x id>/` with `runs/<test run id>-costs2x/` and `progress.json`. When every fold
+finishes, it writes `costs2x.json` beside them. A failed run stops the command before it writes `costs2x.json`.
+
+**If it stops partway.** What is left: `progress.json` (status `failed`, the folds done and the one that failed), the run
+folders of the folds done, and their finished trials in the ledger; there is no `costs2x.json`. The ledger is append
+only, so nothing is rolled back, and the output folder blocks its own `--id`. If no doubled-cost trial finished before
+the failure, `trash` the folder or take a new `--id`. If any fold's trial finished, a plain new `--id` is refused (below):
+the only route is the one permitted `-a2` re-run. The command refuses to run a walk-forward that already has a finished doubled-cost trial in the ledger (at most one
+finished run per fold), unless its `--id` ends in `-a2`: the pre-registration's one permitted re-run, which starts from
+fold 1 and is allowed only for a cause outside the strategy and the code, after the coordinator's comment on issue #71
+that section 4 requires (the coordinator decides; the command cannot check the comment). After an `-a2` re-run the walk-forward holds two
+`costs2x/<id>/costs2x.json` files, and the reader refuses to choose: pass `--costs2x <folder>` to name the one to use.
+Both attempts' trials count in N,
+and the card names the doubled trial of each fold it uses. Failed and abandoned
+doubled-cost trials do not block a re-run and, like every trial, count in N. A walk-forward whose doubled-cost run
+cannot be completed has no A6 and fails it ("incomplete"); it is not scored on the folds that finished. The command is
+safe to remove: reverting its code changes nothing in the ledger, and no service runs it.
+
+### The doubled-cost output file
+
+The stitched score, walk-forward score card and risk-based bar read
+`<walk-forward folder>/costs2x/<costs2x id>/costs2x.json`. The file lists one entry per fold in fold order.
+
+```json
+{
+  "kind": "walkforward-costs2x", "version": 1, "id": "<--id>", "writer": "<--writer>", "status": "done",
+  "walkforward": {"id": "<walk-forward id>", "config_sha256": "<metrics.json config_sha256>",
+                  "folds_sha256": "<sha256 of the bytes of folds.json>"},
+  "costs": {"makerFee": 0.0003, "takerFee": 0.0007, "slippageTicks": 4, "funding_doubled": false},
+  "folds": [
+    {"fold": 1, "test_from": "<ISO>", "test_to": "<ISO>", "flat": false, "selected": "c03",
+     "source_run_id": "f01-test-c03", "run_id": "f01-test-c03-costs2x", "trial_id": "tr_...",
+     "ledger_sha256": "<64 hex>"},
+    {"fold": 2, "test_from": "<ISO>", "test_to": "<ISO>", "flat": true, "selected": null,
+     "source_run_id": null, "run_id": null, "trial_id": null, "ledger_sha256": null}
+  ]
+}
+```
+
+Each doubled run lives in `runs/<run_id>/` beside the file. Its manifest records `trial_id` and `ledger_sha256`.
+A flat fold adds a zero return for each daily point of `test_from` to `test_to` in the risk-based series.
 
 ## What walk-forward does not protect against
 

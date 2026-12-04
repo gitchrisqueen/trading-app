@@ -273,6 +273,26 @@ describe('trades still open, unfilled brackets, odd ledgers', () => {
         const without = buildTradeLog({ledger: [entry, x], requests, spec: LINEAR}).trades[0];
         expect(without).toMatchObject({decision_recorded: false, zone: null, oe_score: null, curve: null});
     });
+
+    test('zone features (V10) are columns after the old ones, and null when the decision has none', () => {
+        const zoneFeatures = {fvgPresent: true, fvgSizeRatio: 1.5, orderBlock: false, sweep: true,
+            legOutVolumeRatio: 2.5, baseVolumeRatio: 0.5, nested: null};
+        const x = fill(3, `${UID}|target`, 'sell', 130, 2, 0, 60, 0, 'SIM-3');
+        const log = (decision) => buildTradeLog({ledger: [entry, x], requests, spec: LINEAR,
+            decisions: [decision]}).trades[0];
+        expect(log({uid: UID, time: at(0), zoneFeatures})).toMatchObject({zf_fvg_present: true,
+            zf_fvg_size_ratio: 1.5, zf_order_block: false, zf_sweep: true, zf_legout_volume_ratio: 2.5,
+            zf_base_volume_ratio: 0.5, zf_nested: null});
+        for (const decision of [{uid: UID, time: at(0)}, {uid: UID, time: at(0), zoneFeatures: null}]) {
+            expect(log(decision)).toMatchObject({zf_fvg_present: null, zf_fvg_size_ratio: null,
+                zf_order_block: null, zf_sweep: null, zf_legout_volume_ratio: null, zf_base_volume_ratio: null,
+                zf_nested: null});
+        }
+        expect(CSV_COLUMNS.slice(-7)).toEqual(['zf_fvg_present', 'zf_fvg_size_ratio', 'zf_order_block', 'zf_sweep',
+            'zf_legout_volume_ratio', 'zf_base_volume_ratio', 'zf_nested']);
+        const row = toCsv([log({uid: UID, time: at(0), zoneFeatures})]).split('\n')[1];
+        expect(row).toMatch(/,true,1\.5,false,true,2\.5,0\.5,$/);
+    });
 });
 
 describe('excursions in R from the 1-minute bars', () => {
