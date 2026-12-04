@@ -25,6 +25,8 @@ nohup npm run eval:mutation -- all > mutation.log 2>&1 &
 
 `engine.boundedbars` is left out of the zones, trend and tradeplan sets on purpose. It builds a whole `TradingLogic` when it loads, so every mutant it reaches is static, and a zones run with it had not finished after an hour, against 2 minutes without it. Its consequence is that `specRetainFromIndex` in `trend.js` has no test in the trend set (see the trend row below).
 
+A run that is killed leaves Stryker's sandbox copies in `.stryker-tmp/` (gitignored). `engine.risklimits` scans the repository for live-trading settings and would find them there, so delete that folder before `npm test` after an interrupted run.
+
 `ignoreStatic` is off. No module was skipped.
 
 `babel.config.js` and `.babelrc.js` return an empty config only when `STRYKER_PARSE_ONLY=1` is set and the caller has no name. Stryker's own Babel 8 parses sources that way. Jest's `babel-jest` names itself and `npm run build` sets neither, so both behave as before. `jest.config.js` ignores `.stryker-tmp/` so that Stryker's sandbox copy is never picked up as tests.
