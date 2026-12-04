@@ -147,28 +147,35 @@ function roundDownToStep(value, step) {
 
 /**
  * Account balance in the settlement currency without the unrealised P&L of open trades: the connector's total
- * less the position's floating P&L (the engine opens one bracket at a time, so this is the balance the new
- * trade is sized from). The position's P&L is removed only when it is in the same currency.
- * A position that may be open (size not a known 0) with a floating P&L that is not a number, as the exchange
- * connector reports until it knows the position, gives NaN: the unrealised part of the total is unknown.
+ * less the floating P&L of every open position in that currency (a portfolio run holds one per instrument).
+ * A position in another currency is left out. A position in this currency that may be open (size not a known 0)
+ * with a floating P&L that is not a number, as the exchange connector reports until it knows the position, gives
+ * NaN for the whole balance: the unrealised part of the total is unknown, so never a partial sum.
  * @param {number} total - connector account total, settlement currency
- * @param {Object} [position] - the connector's position
+ * @param {Object|Object[]} [positions] - the connector's position, or every open position it holds
  * @param {string} currency
  * @returns {number} NaN when the total, or the realised part of it, is not known
  */
-function realisedBalance(total, position, currency) {
+function realisedBalance(total, positions, currency) {
     if (!Number.isFinite(total)) {
         return NaN;
     }
-    let floating = position ? position.floating_profit_loss : 0;
-    let sameCurrency = !position || !position.settlement_currency || position.settlement_currency === currency;
-    if (!sameCurrency) {
-        return total;
+    const list = Array.isArray(positions) ? positions : [positions];
+    let floating = 0;
+    for (const position of list) {
+        if (!position) {
+            continue;
+        }
+        if (position.settlement_currency && position.settlement_currency !== currency) {
+            continue;
+        }
+        if (Number.isFinite(position.floating_profit_loss)) {
+            floating += position.floating_profit_loss;
+        } else if (position.size !== 0) {
+            return NaN;
+        }
     }
-    if (Number.isFinite(floating)) {
-        return total - floating;
-    }
-    return (position && position.size !== 0) ? NaN : total;
+    return total - floating;
 }
 
 /**

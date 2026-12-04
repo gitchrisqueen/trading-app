@@ -2816,7 +2816,7 @@ class TradingLogic {
 
     /**
      * Balance the risk is taken from: the connector's account total in the spec's settlement currency, without the
-     * unrealised P&L of the open position. NaN when it is unknown (not logged in, or no total for that currency).
+     * unrealised P&L of every open position. NaN when it is unknown (not logged in, or no total for that currency).
      * @returns {{equity: number, equityUsd: number}}
      */
     getSizingEquity(spec, price) {
@@ -2828,7 +2828,10 @@ class TradingLogic {
                 total = this._DataConnector.getAccountTotal(spec.settlementCurrency);
             }
         }
-        const equity = sizing.realisedBalance(total, this._DataConnector.getPosition(), spec.settlementCurrency);
+        // Every open position when the connector holds more than one (optional getPositions), else the one position
+        const positions = typeof this._DataConnector.getPositions === 'function' ?
+            this._DataConnector.getPositions() : this._DataConnector.getPosition();
+        const equity = sizing.realisedBalance(total, positions, spec.settlementCurrency);
         return {equity: equity, equityUsd: spec.quoteSettled ? equity : equity * price};
     }
 
