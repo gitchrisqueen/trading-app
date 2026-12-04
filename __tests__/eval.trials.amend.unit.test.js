@@ -71,6 +71,33 @@ const view = (dir) => trials.loadLedgers(dir);
 const list = (dir) => trials.buildTrials(view(dir));
 const counts = (dir) => trials.countTrials(list(dir));
 
+test('an amend with only a parameter hash match adds a configuration', () => {
+    const dir = freshDir();
+    start(dir);
+    amend(dir, [entry({param_hash: input().paramHash})]);
+    expect(counts(dir).overall.distinct_configurations).toBe(2);
+    amend(dir, [entry({config_hash: input().configHash, param_hash: input().paramHash})], {time: at(11)});
+    expect(counts(dir).overall.distinct_configurations).toBe(2);
+});
+
+test('unmatched amends count separately, including shared and unknown parameter hashes', () => {
+    const dir = freshDir();
+    const paramHash = input().paramHash;
+    start(dir);
+    amend(dir, [
+        entry({param_hash: paramHash}),
+        entry({run_label: 'unmatched one'}),
+        entry({run_label: 'unmatched two'}),
+        entry({param_hash: undefined, param_hash_unknown: 'lost', run_label: 'unknown one'}),
+        entry({param_hash: undefined, param_hash_unknown: 'lost', run_label: 'unknown two'}),
+    ]);
+    expect(counts(dir).overall).toMatchObject({new_trials: 6, distinct_configurations: 6, duplicate_records: 0});
+
+    start(dir, {config: {strategy: 'tsmom'}, runId: 'other-strategy'}, {time: at(11)});
+    amend(dir, [entry({param_hash: paramHash, run_label: 'another ambiguous amend'})], {time: at(12)});
+    expect(counts(dir).overall).toMatchObject({new_trials: 8, distinct_configurations: 8, duplicate_records: 0});
+});
+
 function copyDir(from, to) {
     fs.mkdirSync(to, {recursive: true});
     for (const f of fs.readdirSync(from)) fs.copyFileSync(path.join(from, f), path.join(to, f));

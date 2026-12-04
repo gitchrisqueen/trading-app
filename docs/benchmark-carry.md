@@ -167,9 +167,8 @@ Fixed before the first run and committed with this document:
 - **Period:** `from` 2019-05-01 to `to` 2025-12-01 (end excluded), the period of the tsmom reference runs, so the two
   benchmarks can be compared like for like. The holdout starts at 2025-12-01 and is not read.
 - **Costs:** the simulated broker's defaults (taker 0.035%, 2 ticks of slippage), funding from the fetched history.
-- **Configurations: one.** The defaults above (`"carry": {}`), 1 BTC starting equity. One trial in the family
-  `v06-funding-carry`. No other configuration is run, so the trial count of this family is 1 unless a run fails and is
-  repeated; any such run stays in the ledger and is named here.
+- **Configurations: one.** The defaults above (`"carry": {}`), 1 BTC starting equity, in the family
+  `v06-funding-carry`. A failed run and its re-run each have a ledger record and share a configuration.
 - **Wall-clock cap:** 6 hours. A run that passes it is stopped (it stays in the ledger as an abandoned trial and is
   named here), and the fallback range 2024-12-01 to 2025-12-01 is reported instead. One year and one market regime
   could not show whether the carry holds across bull, bear and quiet funding periods. The tsmom benchmark ran the full
