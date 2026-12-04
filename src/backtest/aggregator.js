@@ -227,9 +227,9 @@ class Aggregator {
     }
 
     /**
-     * The bucket of timeframe `tf` still forming (not emitted), as a frozen bar like the closed ones, or null. Live only:
-     * the Deribit connector shows the forming week or month as Deribit shows its forming day. The lookahead-guarded
-     * reads (`getBars`) never return it.
+     * The bucket of timeframe `tf` still forming (not emitted), as a frozen bar like the closed ones, or null. Live
+     * only: the Deribit connector shows the forming week or month as Deribit shows its forming day. The
+     * lookahead-guarded reads (`getBars`) never return it.
      */
     forming(tf) {
         const f = this._frames.get(tf);
