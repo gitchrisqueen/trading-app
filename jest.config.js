@@ -168,6 +168,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // metalabel (V07, issue #102): measured 100 / 100 / 100 / 100
+        "**/src/engine/metalabel.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // minriskcost (V13, issue #180): measured 100 / 100 / 100 / 100
         "**/src/engine/minriskcost.js": {
             "statements": 99,
