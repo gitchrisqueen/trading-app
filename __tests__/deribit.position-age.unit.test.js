@@ -9,6 +9,7 @@
 //
 // These tests drive a real TradingLogic and a real Deribit connector on a faked client (`_deribitApi`): no network.
 
+const EventEmitter = require('events');
 const Deribit = require('../src/deribit');
 const TradingLogic = require('../src/tradinglogic');
 const TradeManager = require('../src/engine/trademanager');
@@ -120,7 +121,8 @@ describe('a stale position cache is re-read by age (issue #169)', () => {
         await makeEngine(api);
 
         expect(alertLines().filter((m) => m.includes(CHANNEL))).toHaveLength(1);
-        expect(api.on).not.toHaveBeenCalledWith(CHANNEL, expect.any(Function));
+        // Issue #289: the handler is registered whatever the subscribe result, so a later re-subscribe is applied
+        expect(api.on).toHaveBeenCalledWith(CHANNEL, expect.any(Function));
     });
 
     test.each([
@@ -184,6 +186,83 @@ describe('a stale position cache is re-read by age (issue #169)', () => {
         await dbit.refreshPositionIfOlderThan(INSTRUMENT, 30000);
 
         expect(api.getPosition).toHaveBeenCalledTimes(2);
+    });
+});
+
+// Issue #289: the handler for the channel was registered only after a subscribe that worked. The client keeps a failed
+// channel in its list and subscribes it again after a reconnect, so its messages could arrive with no handler to
+// apply them. The handler is now registered once per channel, whatever the subscribe result.
+describe('the position handler is registered once per channel (issue #289)', () => {
+    /** makeApi with an EventEmitter in place of `on`, so duplicate handlers are counted like the client counts them. */
+    function emitterApi(options) {
+        const api = makeApi(options);
+        const emitter = new EventEmitter();
+        api.on = jest.fn((channel, cb) => emitter.on(channel, cb));
+        api.listeners = () => emitter.listeners(CHANNEL);
+        // Delivers one channel message to every registered handler and waits for each
+        api.deliver = (data) => Promise.all(api.listeners().map((cb) => cb(data)));
+        return api;
+    }
+
+    /** A subscribe that fails first (`Not connected.`), then works. */
+    function failsOnce() {
+        let calls = 0;
+        return () => (++calls === 1) ? Promise.reject(new Error('Not connected.')) :
+            Promise.resolve({result: [CHANNEL]});
+    }
+
+    test('the first subscribe rejects: a later message on the channel still updates the position', async () => {
+        const api = emitterApi({subscribe: 'reject'});
+        const dbit = new Deribit(api, false);
+        await dbit.subscribePositionChanges(INSTRUMENT);
+
+        // The client subscribes the channel again after a reconnect and its messages arrive
+        await api.deliver({positions: [{size: 30, floating_profit_loss: 2}]});
+
+        expect(api.listeners()).toHaveLength(1);
+        expect(dbit.getPosition()).toMatchObject({size: 30, floating_profit_loss: 2});
+    });
+
+    test('a failed subscribe followed by one that works leaves one handler', async () => {
+        const api = emitterApi({subscribe: failsOnce()});
+        const dbit = new Deribit(api, false);
+        await dbit.subscribePositionChanges(INSTRUMENT);
+        await dbit.subscribePositionChanges(INSTRUMENT);
+
+        expect(api.subscribe).toHaveBeenCalledTimes(2);
+        expect(api.listeners()).toHaveLength(1);
+        await api.deliver({positions: [{size: 30, floating_profit_loss: 0}]});
+        expect(dbit._positionMessages).toBe(1);
+    });
+
+    test('two subscribes that work do not handle a message twice', async () => {
+        const api = emitterApi();
+        const dbit = new Deribit(api, false);
+        await dbit.subscribePositionChanges(INSTRUMENT);
+        await dbit.subscribePositionChanges(INSTRUMENT);
+
+        expect(api.listeners()).toHaveLength(1);
+        await api.deliver({positions: [{size: 30, floating_profit_loss: 0}]});
+        expect(dbit._positionMessages).toBe(1);
+        expect(dbit.getPosition().size).toBe(30);
+    });
+
+    test.each([
+        ['rejects', 'reject', /ALERT.*Not connected\./],
+        ['resolves with a JSON-RPC error', 'error', /ALERT.*bad_request/]
+    ])('a subscribe that %s still prints the alert line, and the handler is registered', async (name, mode, alert) => {
+        const api = emitterApi({subscribe: mode});
+        const dbit = new Deribit(api, false);
+        const logSpy = jest.spyOn(dbit, 'log');
+        await dbit.subscribePositionChanges(INSTRUMENT);
+
+        const lines = alertLines().filter((m) => m.includes(CHANNEL));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(alert);
+        expect(logSpy).not.toHaveBeenCalledWith(`Subscribed To Channel: ${CHANNEL}`);
+        expect(api.listeners()).toHaveLength(1);
+        await api.deliver({positions: [{size: 0, floating_profit_loss: 0}]});
+        expect(dbit.getPosition().size).toBe(0);
     });
 });
 
