@@ -60,6 +60,13 @@ class Deribit extends iDataConnector {
 
         // The position is unknown (size null) until the exchange reports it
         this.position = {'leverage': 1, 'size': null, 'floating_profit_loss': null};
+        // Issue #169: when the position cache was last written (ms), size-carrying subscription messages received,
+        // failed reads in a row and when the last one failed, and the read in flight (getInitialPosition)
+        this._positionUpdatedAt = 0;
+        this._positionMessages = 0;
+        this._positionReadFailures = 0;
+        this._positionReadFailedAt = 0;
+        this._positionRead = null;
 
         this.portfolio = {
             "total_pl": 0,
@@ -334,25 +341,46 @@ class Deribit extends iDataConnector {
     }
 
     /**
-     * Get the initial position of the account for the given instrument from the _DataConnector API
+     * Get the initial position of the account for the given instrument from the _DataConnector API.
+     * One read at a time (issue #169): a call while a read is in flight waits for that read instead of sending another.
+     * When a subscription message with a size arrives while the read is in flight, the message is kept and the read's
+     * answer, or its failure, is dropped: the message is at least as new as the answer, and any later change arrives
+     * as its own message or is read by the age refresh. A failed read marks the size unknown, never a stale value.
      * @param instrument
      * @returns {Promise<void>}
      */
     async getInitialPosition(instrument) {
+        if (!this._positionRead) {
+            this._positionRead = this._readPosition(instrument).finally(() => {
+                this._positionRead = null;
+            });
+        }
+        return this._positionRead;
+    }
+
+    async _readPosition(instrument) {
+        let messagesBefore = this._positionMessages;
+        let failed = (message, error) => {
+            this.log(message, error);
+            this._positionReadFailures++;
+            this._positionReadFailedAt = Date.now();
+            if (this._positionMessages === messagesBefore) {
+                // A failed read is not a flat position: mark the size unknown
+                this.setPositionUnknown();
+            }
+        };
         await this._deribitApi.getPosition(instrument)
             .then((data) => {
-                if (data && data['result'] && !data['error']) {
+                if (!(data && data['result'] && !data['error'])) {
+                    failed(`Position read failed. Position unknown.`, data && data['error']);
+                } else if (this._positionMessages === messagesBefore) {
                     this.position = data['result'];
                     this._positionUpdatedAt = Date.now();
-                } else {
-                    // A failed read is not a flat position: mark the size unknown
-                    this.log(`Position read failed. Position unknown.`, data && data['error']);
-                    this.setPositionUnknown();
+                    this._positionReadFailures = 0;
                 }
             })
             .catch((error) => {
-                this.log(`Could not Get Initial Position Error:`, error);
-                this.setPositionUnknown();
+                failed(`Could not Get Initial Position Error:`, error);
             });
     }
 
@@ -361,16 +389,23 @@ class Deribit extends iDataConnector {
     }
 
     /**
-     * Optional method (issue #169): re-read the position through `getInitialPosition` when the cache was last
-     * written (a REST read, or a subscription message that carried a size) more than `maxAgeMs` ago, so a lost
-     * update or a failed subscription is not trusted for long. A failed read leaves the size unknown, never the old
-     * number, and does not count as a write. Never rejects.
+     * Optional method (issue #169): re-read the position through `getInitialPosition` when its size is unknown, or
+     * when the cache was last written (a REST read, or a subscription message that carried a size) more than
+     * `maxAgeMs` ago, so a lost update or a failed subscription is not trusted for long. After failed reads it waits
+     * 1 s, then 2 s, 4 s and so on up to `maxAgeMs`, before it reads again, so a throttled or failing endpoint is not
+     * asked once per poll. A failed read leaves the size unknown, never the old number. Never rejects.
      * @param {string} instrument
      * @param {number} maxAgeMs
      * @returns {Promise<void>}
      */
     async refreshPositionIfOlderThan(instrument, maxAgeMs) {
-        if (Date.now() - (this._positionUpdatedAt || 0) > maxAgeMs) {
+        let now = Date.now();
+        let failures = this._positionReadFailures;
+        if (failures > 0 && now - this._positionReadFailedAt < Math.min(1000 * 2 ** (failures - 1), maxAgeMs)) {
+            return;
+        }
+        let size = this.position['size'];
+        if (size === null || size === undefined || now - this._positionUpdatedAt > maxAgeMs) {
             await this.getInitialPosition(instrument);
         }
     }
@@ -477,6 +512,7 @@ class Deribit extends iDataConnector {
                             }
                             if (position['size'] !== undefined && position['size'] !== null) {
                                 this._positionUpdatedAt = Date.now();
+                                this._positionMessages++;
                             }
                             await this.log(`Position Update: ${JSON.stringify(this.position)}`);
                         } else {

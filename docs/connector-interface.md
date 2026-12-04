@@ -70,12 +70,15 @@ have it; `Deribit` does not, so an ETH-settled instrument is not sized there.
 
 `getInitialPosition(instrument)` is called only when the connector has it (trademanager.js `refreshPosition`), to re-read the position after a market close or while it is unknown. A connector without it keeps the position its subscriptions report.
 
-`refreshPositionIfOlderThan(instrument, maxAgeMs)` (issue #169) is called once per poll, when the connector has it
-and the position size is known (trademanager.js `refreshStalePosition`). It re-reads the position through
-`getInitialPosition` when the cache was last written more than `maxAgeMs` ago, so a lost subscription update or a
-failed subscribe is not trusted for long. A failed read leaves the size unknown, never the old number. The limit is
-the engine parameter `maxPositionAgeMs` (1 s to 1 h, default 30 s; a missing key is the default). `Deribit` has it;
-`SimBroker`, whose position is always current, does not.
+`refreshPositionIfOlderThan(instrument, maxAgeMs)` (issue #169) is called once per poll when the connector has it
+(trademanager.js `refreshStalePosition`), in place of the unknown-size `refreshPosition` call. It re-reads the
+position through `getInitialPosition` when the size is unknown or the cache was last written more than `maxAgeMs`
+ago, so a lost subscription update or a failed subscribe is not trusted for long. A failed read leaves the size
+unknown, never the old number. After failed reads it waits 1 s, 2 s, 4 s and so on, up to `maxAgeMs`, before the next
+read, so a throttled endpoint is not asked once per poll. The limit is the engine parameter `maxPositionAgeMs` (1 s to
+1 h, default 30 s; a missing key is the default). `Deribit` has it; `SimBroker`, whose position is always current,
+does not. In `Deribit`, `getInitialPosition` sends one read at a time, and a subscription message that arrives while a
+read is in flight is kept over the read's answer or failure.
 
 ## Known gap in `Deribit`
 

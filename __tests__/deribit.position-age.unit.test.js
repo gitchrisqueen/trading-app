@@ -205,7 +205,7 @@ describe('Deribit.refreshPositionIfOlderThan', () => {
         expect(dbit.getPosition().size).toBe(20);
     });
 
-    test('a failed re-read leaves the size unknown, never the old number, and the next call tries again',
+    test('a failed re-read leaves the size unknown, never the old number, and a call 1 s later tries again',
         async () => {
             const api = makeApi({size: 10});
             const dbit = new Deribit(api, false);
@@ -217,8 +217,12 @@ describe('Deribit.refreshPositionIfOlderThan', () => {
             await expect(dbit.refreshPositionIfOlderThan(INSTRUMENT, 30000)).resolves.toBeUndefined();
             expect(dbit.getPosition().size).toBeNull();
 
-            now += 1;
+            // The next read waits 1 s after the failure
+            now += 999;
             api.readFails = false;
+            await dbit.refreshPositionIfOlderThan(INSTRUMENT, 30000);
+            expect(dbit.getPosition().size).toBeNull();
+            now += 1;
             await dbit.refreshPositionIfOlderThan(INSTRUMENT, 30000);
             expect(dbit.getPosition().size).toBe(10);
         });
@@ -233,6 +237,91 @@ describe('Deribit.refreshPositionIfOlderThan', () => {
         await dbit.refreshPositionIfOlderThan(INSTRUMENT, 30000);
 
         expect(dbit.getPosition().size).toBeNull();
+    });
+});
+
+describe('Deribit position reads: one at a time, messages win, back off after failures', () => {
+    function deferred() {
+        let resolve;
+        let reject;
+        const promise = new Promise((res, rej) => {
+            resolve = res;
+            reject = rej;
+        });
+        return {promise, resolve, reject};
+    }
+
+    async function subscribed(api) {
+        const dbit = new Deribit(api, false);
+        await dbit.subscribePositionChanges(INSTRUMENT);
+        return {dbit, onChange: api.handlers.get(CHANNEL)};
+    }
+
+    test('two calls while a read is in flight send one request', async () => {
+        const api = makeApi({size: 10});
+        const dbit = new Deribit(api, false);
+        const pending = deferred();
+        api.getPosition.mockImplementationOnce(() => pending.promise);
+
+        const first = dbit.refreshPositionIfOlderThan(INSTRUMENT, 30000);
+        const second = dbit.refreshPositionIfOlderThan(INSTRUMENT, 30000);
+        pending.resolve({result: {size: 10, leverage: 1, floating_profit_loss: 0}});
+        await Promise.all([first, second]);
+
+        expect(api.getPosition).toHaveBeenCalledTimes(1);
+        expect(dbit.getPosition().size).toBe(10);
+    });
+
+    test.each([
+        ['answer', (p) => p.resolve({result: {size: 0, leverage: 1, floating_profit_loss: 0}})],
+        ['failure', (p) => p.reject(new Error('socket closed'))]
+    ])('a message that arrives while a read is in flight is kept over the read\'s %s', async (name, settle) => {
+        const api = makeApi();
+        const {dbit, onChange} = await subscribed(api);
+        const pending = deferred();
+        api.getPosition.mockImplementationOnce(() => pending.promise);
+
+        const read = dbit.getInitialPosition(INSTRUMENT);
+        await onChange({positions: [{size: 30, floating_profit_loss: 0}]});
+        settle(pending);
+        await read;
+
+        expect(dbit.getPosition().size).toBe(30);
+    });
+
+    test('after failed reads it waits 1 s, then 2 s, capped at the limit; a success resets the wait', async () => {
+        const api = makeApi({size: 10});
+        const dbit = new Deribit(api, false);
+        api.readFails = true;
+        const calls = () => api.getPosition.mock.calls.length;
+        const pollFor = async (ms, stepMs) => {
+            for (let t = 0; t < ms; t += stepMs) {
+                await dbit.refreshPositionIfOlderThan(INSTRUMENT, 3000);
+                now += stepMs;
+            }
+        };
+
+        await pollFor(1000, 100);
+        expect(calls()).toBe(1);
+        expect(dbit.getPosition().size).toBeNull();
+        await pollFor(2000, 100);
+        expect(calls()).toBe(2);
+        // The third wait would be 4 s; the limit (3 s) caps it
+        await pollFor(3000, 100);
+        expect(calls()).toBe(3);
+        await pollFor(3000, 100);
+        expect(calls()).toBe(4);
+
+        api.readFails = false;
+        await pollFor(3000, 100);
+        expect(calls()).toBe(5);
+        expect(dbit.getPosition().size).toBe(10);
+        // After the success, read again only once the cache is older than the limit (3 s after that read)
+        await dbit.refreshPositionIfOlderThan(INSTRUMENT, 3000);
+        expect(calls()).toBe(5);
+        now += 1;
+        await dbit.refreshPositionIfOlderThan(INSTRUMENT, 3000);
+        expect(calls()).toBe(6);
     });
 });
 
@@ -288,15 +377,25 @@ describe('TradeManager: the age refresh in the poll', () => {
         expect(c.refreshPositionIfOlderThan).toHaveBeenCalledWith(INSTRUMENT, 5000);
     });
 
-    test('an unknown size is read once through getInitialPosition, not also by age', async () => {
+    test('an unknown size is left to the broker\'s refresh: the poll does not also read it directly', async () => {
         const c = makeConnector(true);
         const tl = makeLogic(c);
         c.position.size = null;
 
         await tl.tradeManager.handleOpenOrders();
 
+        expect(c.refreshPositionIfOlderThan).toHaveBeenCalledTimes(1);
+        expect(c.getInitialPosition).not.toHaveBeenCalled();
+    });
+
+    test('a broker without the method still reads an unknown size directly, as before', async () => {
+        const c = makeConnector(false);
+        const tl = makeLogic(c);
+        c.position.size = null;
+
+        await tl.tradeManager.handleOpenOrders();
+
         expect(c.getInitialPosition).toHaveBeenCalledTimes(1);
-        expect(c.refreshPositionIfOlderThan).not.toHaveBeenCalled();
     });
 
     test('a broker without the method is not asked, and the poll is unchanged', async () => {

@@ -888,15 +888,13 @@ class TradeManager {
     }
 
     /**
-     * Issue #169: ask the broker to re-read the position when its cache is older than `maxPositionAgeMs`, so a lost
-     * update or a failed subscription is not trusted for long. Only brokers that offer `refreshPositionIfOlderThan`
-     * (the exchange connector); SimBroker's position is always current. Never throws.
+     * Issue #169: ask the broker to re-read the position when it is unknown or its cache is older than
+     * `maxPositionAgeMs`, so a lost update or a failed subscription is not trusted for long. Called each poll, only
+     * for brokers that offer `refreshPositionIfOlderThan` (the exchange connector); SimBroker's position is always
+     * current. Never throws.
      * @returns {Promise<void>}
      */
     async refreshStalePosition() {
-        if (typeof this.broker.refreshPositionIfOlderThan !== 'function') {
-            return;
-        }
         try {
             await this.broker.refreshPositionIfOlderThan(this.host.getInstrumentByTimeFrame(this.host.LTF),
                 TradeManager.maxPositionAgeMs(this.params));
@@ -1818,11 +1816,11 @@ class TradeManager {
         }
         this._ordersKnown = true;
         this.orders = orders;
-        if (this.readPositionSize() === null) {
-            await this.refreshPosition();
-        } else {
-            // Issue #169: a cached number older than the age limit is read again (one read per poll at most)
+        if (typeof this.broker.refreshPositionIfOlderThan === 'function') {
+            // Issue #169: the broker re-reads a position that is unknown or older than the age limit
             await this.refreshStalePosition();
+        } else if (this.readPositionSize() === null) {
+            await this.refreshPosition();
         }
 
         // Risk limits (T24): a pause or halt empties the queue and cancels resting entries before anything else
@@ -2506,7 +2504,7 @@ TradeManager.STATE_FIELDS = Object.freeze([
 ]);
 
 // Issue #169: 30 s, the same rhythm as the account summary re-read (half of maxEquityAgeMs). The check runs once per
-// poll, so however often polls come the exchange sees at most one position read per 30 s from it.
+// poll, so however often polls come, a known position is read by age at most once per 30 s.
 TradeManager.DEFAULT_MAX_POSITION_AGE_MS = 30000;
 
 module.exports = TradeManager;
