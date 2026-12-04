@@ -238,6 +238,14 @@ function segment(ledger) {
         const flip = Math.abs(after) >= EPS && Math.sign(before) !== Math.sign(after);
         const closing = flip ? Math.abs(before) : e.amount;
         const share = e.amount > 0 ? closing / e.amount : 1;
+        const label = splitLabel(e.label);
+        if (label.role === 'entry') {
+            // The broker nets: another zone's entry filled against this open position (#307). It still counts as an
+            // exit here, as before; the anomaly only says that the "exit" was really an entry.
+            anomalies.push({type: 'netted_entry', time: e.time, uid: label.uid,
+                open_uid: splitLabel(open.entries[0].fill.label).uid, amount: closing,
+                outcome: flip ? 'flipped' : (Math.abs(after) < EPS ? 'closed' : 'reduced')});
+        }
         open.exits.push({fill: e, amount: closing, fee: e.fee * share});
         open.fees += e.fee * share;
         open.realised += e.realized_pnl;
