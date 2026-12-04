@@ -328,7 +328,8 @@ The statistics task (deflated Sharpe ratio and probability of backtest overfitti
   records omitted. Walk-forward statistics use the windows defined in [eval-stats.md](eval-stats.md).
 - **Provenance.** `commit`, `dirty_sha256`, `data` hashes and `config_hash` say whether two trials are the same experiment.
 
-The leaderboard ([eval-leaderboard.md](eval-leaderboard.md), `npm run eval:leaderboard`) counts every trial of the merged ledger and records the head hash of every ledger file it was built from.
+The generated leaderboard counts every trial in the merged ledger and records the head hash of each ledger file.
+Trial PRs leave the generated files out of the commit. See [eval-leaderboard.md](eval-leaderboard.md).
 
 ## What the ledger cannot prevent
 
