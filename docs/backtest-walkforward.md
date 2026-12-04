@@ -48,13 +48,51 @@ folds can be reviewed before anything runs. `--allow-dirty` and `--writer` are p
 | `to` | the holdout start | The research end, a UTC date. The last fold ends at or before it. Never later than the holdout start: a later value is refused (below) |
 | `mode` | `anchored` | `anchored` (the training window starts at `from` and grows) or `rolling` (it keeps `trainMonths` and slides) |
 | `trainMonths`, `testMonths` | 12, 3 | Whole calendar months. The step between folds is `testMonths` |
-| `candidates` or `grid` | one required | A list of override objects, or a grid whose keys each list values (the cartesian product, keys sorted, values in the order written). An override may set a run-config key except `from`, `to`, `family`, `purpose`, `data`, `instrument`, `venue`, `broker`, `startingEquityBTC`, `marketSetup` and `fundingHistory`: a candidate is a parameter set, and the costs, the funding series, the account and the market setup are in `base`, shared by every candidate. The strategy keys (`strategy`, `tsmom`, the rule switches, the exit and entry parameters, `timeframes`) may vary. (Selection is by the training score, so a candidate allowed to lower its own costs would tend to win and pass the cheaper execution to the out-of-sample log.) The keys `__proto__`, `constructor` and `prototype` are refused |
+| `candidates` or `grid` | one required | A list of overrides or a grid of values for the tunable keys below |
 | `maxCandidates` | 32 | May be lowered, never raised. A list or a grid above the limit is refused before anything runs |
 | `selection` | `profit_score` | The selection rule (below): `profit_score` or `expectancy_r` |
 | `minTrainTrades`, `minTrainExpectancyR` | 30, 0 | The floors a candidate must meet on the training window to be selectable: at least `minTrainTrades` trades, and a selection score above `minTrainExpectancyR` (in R, whichever rule is used) |
 
 Unknown keys are refused. The normalised config is hashed (sha256 of its JSON) and the hash is in `report.md`,
 `metrics.json` and the purpose of every run.
+
+### Candidate keys
+
+A grid takes the Cartesian product of its values, with keys sorted and values taken in the order written. Both
+candidate lists and grids accept only these overrides:
+
+- Zones rules and filters: `contextRules`, `zoneDetection`, `freshnessRules`, `scoringRules`, `scoreMode`,
+  `slowTrendGate`, `fundingFilter`, `minRiskCostMultiple`, `zoneTradeMode`, `timeframes`. The three entry filters only keep
+  brackets out of the queue. `fundingFilter` reads the funding series that `base` sets, and `minRiskCostMultiple` reads
+  the fees and slippage that `base` sets (the run command passes the same resolved costs the simulated broker uses); neither
+  can change them.
+- Entry and exit parameters: `entryMode`, `exitRules`, `exitPlan`, `trailMode`, `stopBufferTicks`, `stopBufferAtr`,
+  `timeStopBars`, `partialTarget`.
+
+The walk-forward sets `from`, `to`, `family` and `purpose` for each run. The shared `base` sets the market and data
+(`data`, `instrument`, `instrumentSpec`, `venue`, `marketSetup`), costs and funding (`broker`, `fundingHistory`), and
+account (`startingEquityBTC`, `startingEquity`, `sizingMode`, `riskSizing`). Sizing changes position size, account risk
+and fee drag in R. The `legacy` sizing mode exists for A/B comparisons and has known defects.
+
+Order type choices in `entryMode` and `exitPlan` can vary because `base` fixes the cost model per order type, including
+maker and taker fees and slippage. The pre-registered grid varies `entryMode`.
+
+A candidate can still win partly on order type: the simulator has no queue model, so maker fills are optimistic, and the
+doubled-cost run scales maker and taker fees together. Read a selected set whose order-type mix differs from the others
+against that limit.
+
+**Adding a run-config key.** Add it to `RUN_CONFIG_KEYS` in `scripts/backtest/run.js`, then classify it in
+`src/backtest/walkforward.js`: `TUNABLE_KEYS` for a zones rule, filter, entry or exit parameter, `FIXED_KEYS` (with its
+reason) for anything that changes the market, the data, the costs, the funding, the account, the sizing or the strategy
+hypothesis. Update the list above and add the key to the allow or refuse table in
+`__tests__/backtest.walkforward.unit.test.js`. The tests "every accepted run config key is classified" and "every
+classified key is accepted by the run command" fail until the lists agree with the run command. Only top-level keys are
+classified; a tunable key's own value (for example a `timeframes` object) is validated by the run command.
+
+The base's `strategy` applies to every candidate, and the benchmark blocks `tsmom` and `carry` are fixed in `base`.
+The `tsmom` block also sets account risk through `maxLeverage` and `targetVol`. The selection score uses R multiples,
+which the benchmarks lack. The pre-registered walk-forward configs keep strategy fixed, and the G2 benchmarks use
+fixed-parameter `.run.json` configs without a grid. [Go/no-go pre-registration](go-no-go/preregistration.md)
 
 ## The fold table rule
 
@@ -109,6 +147,9 @@ Every window run is one call of the backtest command's own code (`runFromConfig`
 
 - each candidate on each training window: `folds x candidates` trials;
 - the selected candidate on each test window: one trial per fold that traded.
+
+Mixed strategies would pool distinct hypotheses into one trial count and one family. Use a separate family for
+each strategy hypothesis. [Trial ledger family rules](eval-trials.md#families)
 
 A fold that is flat adds no test trial. The purpose of every run reads
 `walk-forward <id> config <hash12>: <F> folds x <C> candidates; fold <k>/<F> <train|test>, candidate <cNN>`, so the
