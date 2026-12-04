@@ -683,3 +683,103 @@ b48190c, on `master` 426a942, before PR #207 changed which entries the engine ta
 run id `v08b-1y-baseline`) and `tr_1049ccf71dbdf1bc` (partial target, `v08b-1y-partial`). Both finished; they stay in
 the ledger. Both halted on 2025-03-21 after the same trade; the variant's mean net R was -0.31 against the baseline's
 -0.06, the same direction as above. They are named here so the ledger's four V08b trials are all accounted for.
+
+### Full research range (V08d, issue #209)
+
+Fixed on 2026-12-04, before the partial-target run started. No code and no parameter changes: the two V08b
+configurations above, with only the range changed to 2019-05-01 to 2025-12-01, the holdout boundary. `purpose` names
+the range; it is not in the config hash.
+
+- **Partial target on**, family `v08-exit-engineering`, run id `v08d-partial`: one new run on this branch, master
+  e36300c plus this documentation commit.
+- **Partial target off is not run again.** Its full-range config has the same config hash (`9077656d…`) and
+  parameter hash (`383fcc92…`) on e36300c as the reversal run of issue #187 (`tr_a19c7420c61d42a2`, on master
+  6da8ac0 plus a documentation commit), which is cited instead. The code between the two commits adds variants that
+  are off unless set (V02, V04, V13, V08b, each pinned by tests), issue #168's clock-jump check (fed the simulated
+  clock in a backtest), and V10a's zone features, which add fields to the decision records and the trade log but no
+  rule reads them. The two commits differ, so the pairing rests on that reading of the diff, and the results say so.
+- **Engine.** Both sides run with PRs #177, #184 and #207, like the one-year rerun above (made at 24e1f15).
+- **Reported:** the list in "What is reported" above, plus results by year.
+
+**How the run was made.** The partial-target config, `$CFG/v08d-partial.json`, exactly as run:
+
+```json
+{
+  "family": "v08-exit-engineering",
+  "purpose": "V08d partial target on: research default atR 1, fraction 0.5, breakeven true; full research range 2019-05-01 to 2025-12-01 (issue #209)",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1,
+  "partialTarget": {"atR": 1, "fraction": 0.5, "breakeven": true}
+}
+```
+
+Its config hash is `f94ad1c9ff7305c052b6ab7cd401409a06685df26a0331648f6dc132293138fc` (`family` and `purpose` are
+not in it); a rerun writes it as `config_hash` in the trial's `started` record. The partial-target-off side is the
+reversal config of [variant-zone-break.md](variant-zone-break.md), "Full research range (V03b, issue #187)", config
+hash `9077656dde795d43cf890c12c403986145402a154349aa107597cdad82d12856`; its trial `tr_a19c7420c61d42a2` ran on
+commit 45d7464 (master 6da8ac0 plus that page's documentation commit), and that page gives its command. Both read
+the BTC-PERPETUAL data manifest with sha256 `6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1`
+(`data.manifest_sha256` in each `started` record; compare with `shasum -a 256
+data/deribit/BTC-PERPETUAL/1/manifest.json`).
+
+`$CFG` is any folder outside the repo (`export CFG=<folder>`); the config file and the log live there, because the
+run command refuses a working tree with changes or untracked files that are not git-ignored (the trial ledger aside)
+unless `--allow-dirty` is given, which this run did not use:
+
+```bash
+node --max-old-space-size=12000 scripts/backtest/run.js --config "$CFG/v08d-partial.json" --run-id v08d-partial \
+  > "$CFG/v08d-partial.log" 2>&1
+node scripts/backtest/report.js runs/v08d-partial --seed 1 --reps 10000
+```
+
+The halt and pauses are the log's `RISK LIMIT` lines (the log is not committed); trades that took the partial are the
+trades whose bracket has a fill labelled `|ptgt` in `ledger.json`; the rest comes from `tradelog.csv` and `report.md`.
+The run was wrapped in a watchdog outside the repo that would send `SIGTERM` after 6 hours; it never fired, and the
+run took 294 s, so a rerun needs no watchdog.
+
+#### Results (V08d, full range, 2019-05-01 to 2025-12-01)
+
+Partial target on: trial `tr_3eeee86dd5765216` (`eval/trials/v08d-partial-targets-full-range.jsonl`), finished with a
+clean tree at commit 773346f (master e36300c plus the documentation commit above), all 3,464,640 bars replayed.
+Partial target off: the shared baseline `tr_a19c7420c61d42a2` (issue #187), not run again (above). Measured on one
+machine, not reproduced by CI. Not one table with the one-year results above, which cover another period.
+
+**Both configurations were halted by the drawdown limit in 2019, so neither covers the range.** The halt lines are
+`RISK LIMIT | drawdown` in both logs; no trade happened after 2019. Under
+[go-no-go/preregistration.md](go-no-go/preregistration.md) (section 1, "Risk limits in force during every backtest",
+item 2) a halt in a test window fails a candidate.
+
+| | Partial target off (shared baseline) | Partial target on |
+|---|---|---|
+| Trial | `tr_a19c7420c61d42a2` | `tr_3eeee86dd5765216` |
+| Ledger sha256 | `8919bd1c…` | `ad3de9e8…` |
+| Halt | drawdown 15.23% (limit 15%), equity 0.8716 BTC against a high-water mark of 1.0281, after the exit at 2019-07-22 17:04 UTC | drawdown 15.37%, equity 0.8640 against 1.0209, after the exit at 2019-09-02 20:18 UTC |
+| Pauses before the halt | 1 daily-loss (3%), 2 loss-streak (5 losses in a row) | 3 loss-streak, no daily-loss; a fourth loss-streak pause was logged with the halting trade, after the halt |
+| First and last entry | 2019-06-04 13:05 to 2019-07-22 16:31 UTC | 2019-06-04 13:05 to 2019-09-02 20:15 UTC |
+| Trades (wins) | 23 (3) | 75 (30) |
+| Weekly blocks | 7 | 13 |
+| Exits by reason | stop 20, target 3 | stop 45, breakeven_stop 16, target 14 |
+| Trades that took the partial | none | 30: 16 then left on the breakeven stop, 14 then reached the target |
+| Mean R before fees and funding | -0.49 | -0.13 |
+| Fees, mean R per trade | 0.10 | 0.17 |
+| Expectancy, net, R | -0.59 | -0.30 |
+| 95% block-bootstrap interval | -0.95 to -0.04 (too few weeks to rely on) | -0.55 to -0.05 (too few weeks to rely on) |
+| Win rate (95% Wilson) | 13.0% (4.5% to 32.1%) | 40.0% (29.7% to 51.3%) |
+| Profit factor | 0.39 | 0.60 |
+| Max drawdown, cumulative R | 16.91 | 25.27 |
+| Entries filled as taker | 0 of 23 | 0 of 75 |
+| Results by year (exit year) | 2019: 23 trades, -13.65 R; 2020 to 2025: none | 2019: 75 trades, -22.43 R; 2020 to 2025: none |
+| Smallest edge the count can tell from zero | 0.85 R | 0.42 R |
+
+**What this shows.** Both lost money before and after costs over the part of 2019 each traded. The partial target
+changed the trades: 30 of its 75 took the partial, it won more often with smaller wins (mean winner 1.13 R), and it
+halted six weeks later than the baseline, so the two cover different periods (about 13 weeks of trading against 7).
+"Halted later" and "better per trade" are different claims; the difference in net R (0.29 R) is inside the smallest
+edge the baseline's count can detect, both intervals rest on too few weeks, and the samples come from different
+periods, so the second claim is not shown. With the risk limits on, as they always are, neither run reached 2020: six
+of the 6.6 years were not traded, and the full range adds no evidence about them.
