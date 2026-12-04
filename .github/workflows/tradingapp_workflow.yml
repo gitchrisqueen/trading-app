@@ -38,14 +38,16 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Trial ledger stays append-only
-        # Fails when a committed ledger line is removed or changed. It compares eval/trials/ with the base
-        # branch's copy, so it needs that one commit: a depth-1 fetch is enough, no full history.
+        # Fails when a committed ledger line is removed or changed. It compares eval/trials/ with the copy in
+        # the PR's base commit (the one the merge ref was built from, so a re-run after other PRs merge compares
+        # like with like). That one commit is enough: a depth-1 fetch, no full history. The fetch is
+        # unauthenticated (persist-credentials is false), which works while the repo is public.
         if: github.event_name == 'pull_request'
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          npm run eval:trials -- --against "origin/${BASE_REF}"
+          git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+          npm run eval:trials -- --against "${BASE_SHA}"
       - run: npm run build
       # Jest's Babel transform cache (coverage instrumentation included). Jest keys each entry by file
       # content and config, so a stale entry is never used; the key only decides which cache to restore.
