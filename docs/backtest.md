@@ -93,6 +93,30 @@ Choosing parameters on one window and testing them on the next, unseen one is [b
    Several instruments or timeframe sets in one command, with one pooled result: `npm run backtest:portfolio`
    ([backtest-portfolio.md](backtest-portfolio.md)).
 
+## Default fees and their source
+
+The simulated broker's default fees are maker 0.00015 (0.015% of the traded value) and taker 0.00035 (0.035%)
+(`DEFAULT_MAKER_FEE` and `DEFAULT_TAKER_FEE` in `src/backtest/simbroker.js`). A full instrument spec takes its own
+rates from `instrument.json` (`docs/data.md`).
+
+Checked on 2026-12-04 against Deribit's public API, `public/get_instrument` for `BTC-PERPETUAL` and
+`ETH-PERPETUAL` (`https://www.deribit.com/api/v2/public/get_instrument?instrument_name=<name>`, documented at
+`https://docs.deribit.com/api-reference/market-data/public-get_instrument`): both instruments returned
+`maker_commission` 0.00015 and `taker_commission` 0.00035. The defaults match.
+
+What this check does not show:
+
+- Deribit's human-readable fee schedule (`https://www.deribit.com/kb/fees`, and the support article on fees)
+  could not be read on that date: the first returned a page with no rates in it to a plain fetch (it appears to
+  draw them in the browser), and the second answered with a bot challenge. The rates above are therefore the API's,
+  not a quote from the schedule page. The API's documentation does not say whether the fields are the base rate before any
+  account tier or volume discount; it describes them only as "Maker commission for instrument" and "Taker
+  commission for instrument".
+- The API gives today's values and does not version them (`docs/data.md`), so a backtest of an older period
+  assumes today's rates. The default fees carry no maker rebate and no volume discount.
+
+If Deribit's rates change, a change to the defaults alters every later result and is its own change.
+
 ## Output (`runs/<run id>/`, git-ignored)
 
 | File | Contents |

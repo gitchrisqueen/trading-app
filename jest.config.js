@@ -34,6 +34,7 @@ module.exports = {
         "**/src/strategies/*.js",
         "!**/node_modules/**",
         "!**/lib/**",
+        "!**/.stryker-tmp/**",
         "!**/vendor/**",
         "!**/src/*old*",
         "!**/src/*copy*",
@@ -547,7 +548,8 @@ module.exports = {
     // repo. Hide them from the module map so their tests, coverage files and duplicate modules are not seen
     // (issue #150). Anchored to <rootDir>: a pattern like "/.claude/" would also match this checkout's own files
     // when the checkout is itself a worktree below .claude/worktrees/.
-    modulePathIgnorePatterns: ["<rootDir>/.claude/"],
+    // The mutation tool's sandbox copy (.stryker-tmp, npm run eval:mutation) is hidden the same way.
+    modulePathIgnorePatterns: ["<rootDir>/.claude/", "<rootDir>/.stryker-tmp/"],
 
     // Activates notifications for test results
     notify: true,
@@ -614,7 +616,8 @@ module.exports = {
     // "/node_modules/" is Jest's default and is kept. "<rootDir>/.claude/" skips nested worktrees (issue #150).
     testPathIgnorePatterns: [
         "/node_modules/",
-        "<rootDir>/.claude/"
+        "<rootDir>/.claude/",
+        "<rootDir>/.stryker-tmp/"
     ],
 
     // The regexp pattern or array of patterns that Jest uses to detect test files

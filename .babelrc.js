@@ -3,7 +3,15 @@
  */
 //'use strict';
 
-module.exports = {
+module.exports = (api) => {
+    // Same gate as babel.config.js: the mutation tool's own Babel 8 parses sources with no caller name.
+    if (api.caller((caller) => !caller) && process.env.STRYKER_PARSE_ONLY === '1') {
+        return {};
+    }
+    return config;
+};
+
+const config = {
     presets: ['@babel/preset-env', '@babel/preset-flow'],
     plugins: ["@babel/plugin-transform-modules-commonjs"],
     compact: false, // Enable compact mode
