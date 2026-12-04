@@ -1,0 +1,296 @@
+{
+  "about": "Risk-limit halts of finished trials, copied from the committed result docs named in each source (read from the run logs' RISK LIMIT lines by the PR that ran the trial). The ledger does not hold halts. Read by npm run report:variants; a halt of null means the source says the run was not halted. A trial missing here is shown as 'not recorded'.",
+  "trials": {
+    "tr_01cfa89dbde3ec67": {
+      "run_id": "v13-n10-2025-m193-01-BTC-PERPETUAL-daily",
+      "halt": null,
+      "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
+    },
+    "tr_0de27b061c779981": {
+      "run_id": "v08a-1y-baseline",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-01-21",
+        "drawdown_pct": 15.51
+      },
+      "source": "docs/exit-engineering.md, V08a results table (\"Halt\")"
+    },
+    "tr_1049ccf71dbdf1bc": {
+      "run_id": "v08b-1y-partial",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-03-21",
+        "drawdown_pct": null
+      },
+      "source": "docs/exit-engineering.md, V08b \"Trials run before #193\" (halt date only)"
+    },
+    "tr_10a38e26fa3250ec": {
+      "run_id": "v04-off-1y",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-01-21",
+        "drawdown_pct": 15.51
+      },
+      "source": "docs/variant-funding-decile.md, Results (\"Both runs cover 2024-12-01 to the halt\")"
+    },
+    "tr_18fc709d15e3ccfd": {
+      "run_id": "v13-n5-2025-02-ETH-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-05-20",
+        "drawdown_pct": 15.11
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
+    },
+    "tr_1a1325c6dbdc5663": {
+      "run_id": "v13-n5-2025-01-BTC-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-03-28",
+        "drawdown_pct": 15.08
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
+    },
+    "tr_2c66c17e7d3a6c64": {
+      "run_id": "v08b-1y-partial-m24e1f15",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-04-16",
+        "drawdown_pct": 15.29
+      },
+      "source": "docs/exit-engineering.md, V08b results table (\"Halt\")"
+    },
+    "tr_470803881dd1e3c9": {
+      "run_id": "v05a-ls-945d378",
+      "halt": null,
+      "note": "made before PR #145: no risk limits; max drawdown 19.8% in BTC",
+      "source": "docs/benchmark-tsmom.md, results table (\"Max drawdown in BTC\")"
+    },
+    "tr_4ff208d844515e53": {
+      "run_id": "v13-n5-2025-m193-02-ETH-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-04-02",
+        "drawdown_pct": 15.03,
+        "note": "a trade open"
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
+    },
+    "tr_53cbd44384f194be": {
+      "run_id": "v08a-1y-timestop",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-01-21",
+        "drawdown_pct": 15.51
+      },
+      "source": "docs/exit-engineering.md, V08a results table (\"Halt\") (\"as baseline\")"
+    },
+    "tr_63785e625793c509": {
+      "run_id": "v08a-1y-structure",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-03-17",
+        "drawdown_pct": 15.12
+      },
+      "source": "docs/exit-engineering.md, V08a results table (\"Halt\")"
+    },
+    "tr_72f4e8cb45d5a088": {
+      "run_id": "v08a-1y-both",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-03-17",
+        "drawdown_pct": 15.12
+      },
+      "source": "docs/exit-engineering.md, V08a results table (\"Halt\") (\"as structure trail\")"
+    },
+    "tr_76001e718f2759a4": {
+      "run_id": "v01-breadth-2025-03-BTC-PERPETUAL-hourly",
+      "halt": null,
+      "note": "made before PR #145: the engine had no risk limits",
+      "source": "docs/backtest-portfolio.md, Result (\"Not comparable with a baseline on current master\")"
+    },
+    "tr_760ff3755a5a972d": {
+      "run_id": "v13-n10-2025-m193-02-ETH-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-06-04",
+        "drawdown_pct": 15.05,
+        "note": "2025-06-04 or 05, a trade open"
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
+    },
+    "tr_881a58a77645e177": {
+      "run_id": "v13-off-2025-m193-02-ETH-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-01-25",
+        "drawdown_pct": 15.51
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
+    },
+    "tr_93fd67ab88983277": {
+      "run_id": "v01-breadth-2025-01-BTC-PERPETUAL-daily",
+      "halt": null,
+      "note": "made before PR #145: the engine had no risk limits",
+      "source": "docs/backtest-portfolio.md, Result (\"Not comparable with a baseline on current master\")"
+    },
+    "tr_98bc54faae144337": {
+      "run_id": "v13-n5-2025-m193-01-BTC-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-04-06",
+        "drawdown_pct": 15.52
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
+    },
+    "tr_a4c25e76fadb1070": {
+      "run_id": "v01-breadth-2025-02-ETH-PERPETUAL-daily",
+      "halt": null,
+      "note": "made before PR #145: the engine had no risk limits",
+      "source": "docs/backtest-portfolio.md, Result (\"Not comparable with a baseline on current master\")"
+    },
+    "tr_a5fa23236f3f83c5": {
+      "run_id": "v13-n20-2025-m193-02-ETH-PERPETUAL-daily",
+      "halt": null,
+      "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
+    },
+    "tr_af2ba45e8182ce4e": {
+      "run_id": "v03y-reversal",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-01-21",
+        "drawdown_pct": 15.51
+      },
+      "source": "docs/variant-zone-break.md, Results table (\"Halt\")"
+    },
+    "tr_b2dcec065881cac3": {
+      "run_id": "v02-off-1y-6ea4b31",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-01-21",
+        "drawdown_pct": 15.51
+      },
+      "source": "docs/variant-slow-trend.md, Results table (\"How the run ended\")"
+    },
+    "tr_be13efe4bebb9d0b": {
+      "run_id": "v08b-1y-baseline-m24e1f15",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-03-22",
+        "drawdown_pct": 15.33
+      },
+      "source": "docs/exit-engineering.md, V08b results table (\"Halt\")"
+    },
+    "tr_d61f6e526babe1ca": {
+      "run_id": "v08b-1y-baseline",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-03-21",
+        "drawdown_pct": null
+      },
+      "source": "docs/exit-engineering.md, V08b \"Trials run before #193\" (halt date only)"
+    },
+    "tr_d7075806793ca0ae": {
+      "run_id": "v13-off-2025-m193-01-BTC-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-03-22",
+        "drawdown_pct": 15.33
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
+    },
+    "tr_dc67a95a75cd2eca": {
+      "run_id": "v01-breadth-2025-04-ETH-PERPETUAL-hourly",
+      "halt": null,
+      "note": "made before PR #145: the engine had no risk limits",
+      "source": "docs/backtest-portfolio.md, Result (\"Not comparable with a baseline on current master\")"
+    },
+    "tr_de28070d71a19360": {
+      "run_id": "v05a-lo-945d378",
+      "halt": null,
+      "note": "made before PR #145: no risk limits; max drawdown 18.5% in BTC",
+      "source": "docs/benchmark-tsmom.md, results table (\"Max drawdown in BTC\")"
+    },
+    "tr_df7d992157d154f7": {
+      "run_id": "v13-off-2025-02-ETH-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-01-11",
+        "drawdown_pct": 15.12
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
+    },
+    "tr_e51d50ddfcfd34e3": {
+      "run_id": "v13-n10-2025-02-ETH-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-06-22",
+        "drawdown_pct": 15.06
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
+    },
+    "tr_f1405eb584e8cbd8": {
+      "run_id": "v03y-break",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-04-22",
+        "drawdown_pct": 15.45
+      },
+      "source": "docs/variant-zone-break.md, Results table (\"Halt\")"
+    },
+    "tr_f27f80b4be7b182b": {
+      "run_id": "v13-n20-2025-m193-01-BTC-PERPETUAL-daily",
+      "halt": null,
+      "source": "docs/variant-min-risk-cost.md, \"Results on master 24e1f15\", Per leg"
+    },
+    "tr_f49dca58d878a4ce": {
+      "run_id": "v02-on-1y-6ea4b31",
+      "halt": null,
+      "note": "no entry after 2025-04-11, a resting entry never filled or cancelled (issue #192)",
+      "source": "docs/variant-slow-trend.md, Results table (\"How the run ended\")"
+    },
+    "tr_f9407dba8f629258": {
+      "run_id": "v13-off-2025-01-BTC-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-03-21",
+        "drawdown_pct": 15.4
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
+    },
+    "tr_fbafd0f3fd03351b": {
+      "run_id": "v13-n20-2025-01-BTC-PERPETUAL-daily",
+      "halt": null,
+      "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
+    },
+    "tr_fd53cee813757e70": {
+      "run_id": "v13-n20-2025-02-ETH-PERPETUAL-daily",
+      "halt": null,
+      "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
+    },
+    "tr_fe3102dd04f94283": {
+      "run_id": "v13-n10-2025-01-BTC-PERPETUAL-daily",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-04-09",
+        "drawdown_pct": 15.26
+      },
+      "source": "docs/variant-min-risk-cost.md, \"Results before #193\", Per leg"
+    },
+    "tr_ff20c349cd2eafea": {
+      "run_id": "v06-carry-61e05b3",
+      "halt": null,
+      "note": "no halt reported; daily decisions to the end of the range; max drawdown 82.53% in BTC, 59.67% in USD",
+      "source": "docs/benchmark-carry.md, results tables (\"Decisions\", \"Max drawdown\")"
+    },
+    "tr_ffecc13af09bf947": {
+      "run_id": "v04-on-1y",
+      "halt": {
+        "limit": "drawdown",
+        "date": "2025-01-21",
+        "drawdown_pct": 15.51
+      },
+      "source": "docs/variant-funding-decile.md, Results (\"Both runs cover 2024-12-01 to the halt\")"
+    }
+  }
+}
