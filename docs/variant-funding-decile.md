@@ -244,6 +244,27 @@ an order: the order requests and the ledger are identical. The run manifests say
 run appends to the tracked ledger file before it writes the manifest. The trial records leave `eval/trials/` out of
 that check and say `dirty: false`.
 
+## Full research range (V04b, issue #189)
+
+Fixed on 2026-12-04, before the filter-on run started. No code and no parameter changes: the two configurations of
+"Real-data runs" above, with only the range changed back to the first registration's, 2019-05-01 to 2025-12-01,
+ending at the holdout boundary. `purpose` names the range; it is not in the config hash.
+
+- **Filter on**, family `v04-funding-decile`, run id `v04b-on`: one new run on this branch.
+- **Filter off is not run again.** Its full-range config has the same config hash (`9077656d…`) and parameter hash
+  (`383fcc92…`) as the reversal run of issue #187, computed with master's code at 06b2f61. That trial is cited
+  instead of a repeat: `tr_a19c7420c61d42a2` (issue #187), on master 6da8ac0 plus a documentation commit. The code
+  between 6da8ac0 and 06b2f61 adds V02 and this variant (both off by default, their hashes and replays pinned by
+  tests), issue #168's clock-jump check (fed the simulated clock in a backtest) and evaluation code outside the
+  replay. The two commits differ, so the pairing rests on that reading of the diff, and the results say so.
+- **When the filter can act.** It blocks nothing until it has 7,884 hourly measures (90% of a year, `MIN_MEASURES`),
+  and the funding history starts on 2019-04-30, so its first possible veto is at the decision hour 2020-03-24 05:00
+  UTC (issue #189). A run halted by the risk
+  limits before then gives the filter no chance to act; that is reported as it is.
+- **Engine.** Both sides run with PRs #177, #184 and #207. The one-year results above were made before #184 and
+  #207, so the two ranges differ in engine too and are not one table.
+- **Reported:** the list in "Real-data runs" above, plus each run's halt (limit, date, equity) and pauses.
+
 ## Rolling back
 
 `git revert` the pull request: it adds the module, the switch and tests; with the switch absent the engine and every
