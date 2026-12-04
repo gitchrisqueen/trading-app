@@ -17,6 +17,7 @@ class FakeDataConnector extends iDataConnector {
      * @param {Array} [options.openOrders]
      * @param {boolean} [options.loggedIn]
      * @param {number} [options.accountTotalBTC]
+     * @param {Object} [options.accountTotals]  currency -> total for getAccountTotal (BTC is accountTotalBTC)
      * @param {Object} [options.instrumentSpec]  what getInstrumentSpec returns (default: BTC-PERPETUAL as Deribit
      *        lists it: inverse, tick 0.5 USD, contract 10 USD, taker fee 0.05%)
      */
@@ -29,6 +30,7 @@ class FakeDataConnector extends iDataConnector {
         this.openOrders = options.openOrders || [];
         this.loggedIn = options.loggedIn !== undefined ? options.loggedIn : true;
         this.accountTotalBTC = options.accountTotalBTC !== undefined ? options.accountTotalBTC : 1;
+        this.accountTotals = options.accountTotals || {};
         this.instrumentSpec = options.instrumentSpec || {
             name: 'BTC-PERPETUAL', inverse: true, tickSize: 0.5, contractSize: 10, settlementCurrency: 'BTC',
             takerFee: 0.0005
@@ -126,6 +128,15 @@ class FakeDataConnector extends iDataConnector {
     getAccountTotalBTC() {
         this._record('getAccountTotalBTC', arguments);
         return this.accountTotalBTC;
+    }
+
+    /** BTC is accountTotalBTC; any other currency is its accountTotals entry, NaN when it has none. */
+    getAccountTotal(currency) {
+        this._record('getAccountTotal', arguments);
+        if (currency === 'BTC') {
+            return this.accountTotalBTC;
+        }
+        return Object.prototype.hasOwnProperty.call(this.accountTotals, currency) ? this.accountTotals[currency] : NaN;
     }
 
     getPosition() {

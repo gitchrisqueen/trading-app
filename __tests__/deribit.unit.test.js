@@ -440,3 +440,134 @@ describe('placeOrder rejects an order type it does not know (issue #156)', () =>
         expect(api.buy).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('getAccountTotal(currency) for coins other than BTC (issue #154)', () => {
+    let api, handlers, summaries, errorSpy;
+
+    // Recorded-shape private/get_account_summary results; equity already includes the open P&L
+    const summary = (currency, equity) => ({currency: currency, balance: equity - 0.5, equity: equity, total_pl: 0.5});
+
+    function connector(currencies) {
+        const options = currencies ? {accountCurrencies: currencies} : {};
+        return new Deribit(api, false, options);
+    }
+
+    beforeEach(() => {
+        handlers = {};
+        summaries = {BTC: summary('BTC', 2), ETH: summary('ETH', 30), USDC: summary('USDC', 5000)};
+        api = new Connection();
+        api.connect = jest.fn(() => Promise.resolve());
+        api.disable_cancel_on_disconnect = jest.fn(() => Promise.resolve());
+        api.get_instruments = jest.fn(() => Promise.resolve({result: []}));
+        api.get_account_summary = jest.fn((currency) => Promise.resolve({result: summaries[currency]}));
+        api.subscribe = jest.fn(() => Promise.resolve());
+        api.on = jest.fn((channel, callback) => {
+            handlers[channel] = callback;
+        });
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        errorSpy.mockRestore();
+    });
+
+    test('after init, ETH and USDC report their own equity from their account summary', async () => {
+        const d = connector(['ETH', 'USDC']);
+        await d.init();
+        expect(api.get_account_summary).toHaveBeenCalledWith('ETH', true);
+        expect(api.get_account_summary).toHaveBeenCalledWith('USDC', true);
+        expect(d.getAccountTotal('ETH')).toBe(30);
+        expect(d.getAccountTotal('USDC')).toBe(5000);
+        expect(d.getAccountTotalBTC()).toBe(2);
+    });
+
+    test('a currency that was never fetched is NaN, never 0', async () => {
+        const d = connector(['ETH']);
+        expect(d.getAccountTotal('ETH')).toBeNaN();
+        await d.init();
+        expect(d.getAccountTotal('SOL')).toBeNaN();
+        expect(d.getAccountTotal('USDC')).toBeNaN();
+        expect(d.getAccountTotal(undefined)).toBeNaN();
+    });
+
+    test('a summary without a result, or a non-finite equity, leaves the currency NaN', async () => {
+        summaries.ETH = undefined;
+        summaries.USDC = {currency: 'USDC', equity: null};
+        const d = connector(['ETH', 'USDC']);
+        await d.init();
+        expect(d.getAccountTotal('ETH')).toBeNaN();
+        expect(d.getAccountTotal('USDC')).toBeNaN();
+    });
+
+    test('getAccountTotal(\'BTC\') is getAccountTotalBTC(), before and after init', async () => {
+        const d = connector(['ETH']);
+        expect(d.getAccountTotal('BTC')).toBe(d.getAccountTotalBTC());
+        await d.init();
+        expect(d.getAccountTotal('BTC')).toBe(2);
+        expect(d.getAccountTotal('BTC')).toBe(d.getAccountTotalBTC());
+        handlers['user.portfolio.btc'](summary('BTC', 2.5));
+        expect(d.getAccountTotal('BTC')).toBe(2.5);
+        expect(d.getAccountTotal('BTC')).toBe(d.getAccountTotalBTC());
+    });
+
+    test('each currency keeps its own portfolio from its own channel', async () => {
+        const d = connector(['ETH', 'USDC']);
+        await d.init();
+        expect(api.subscribe).toHaveBeenCalledWith('private', 'user.portfolio.eth');
+        expect(api.subscribe).toHaveBeenCalledWith('private', 'user.portfolio.usdc');
+        handlers['user.portfolio.eth'](summary('ETH', 31));
+        expect(d.getAccountTotal('ETH')).toBe(31);
+        expect(d.getAccountTotal('USDC')).toBe(5000);
+        expect(d.getAccountTotalBTC()).toBe(2);
+        handlers['user.portfolio.eth']({currency: 'ETH', equity: undefined});
+        expect(d.getAccountTotal('ETH')).toBeNaN();
+    });
+
+    test('without extra currencies the BTC path makes the same calls as before', async () => {
+        const d = connector();
+        await d.init();
+        expect(api.get_account_summary.mock.calls).toEqual([['BTC', true]]);
+        expect(api.subscribe.mock.calls).toEqual([['private', 'user.portfolio.btc']]);
+    });
+
+    test('the BTC summary and subscription finish before any other currency is asked for', async () => {
+        const d = connector(['ETH']);
+        await d.init();
+        const btcSubscribe = api.subscribe.mock.calls.findIndex((c) => c[1] === 'user.portfolio.btc');
+        const ethSummary = api.get_account_summary.mock.calls.findIndex((c) => c[0] === 'ETH');
+        expect(api.subscribe.mock.invocationCallOrder[btcSubscribe])
+            .toBeLessThan(api.get_account_summary.mock.invocationCallOrder[ethSummary]);
+    });
+
+    test('a failed subscription is alerted and leaves only that currency NaN', async () => {
+        api.subscribe = jest.fn((scope, channel) => (channel === 'user.portfolio.eth' ?
+            Promise.reject(new Error('subscribe refused')) : Promise.resolve()));
+        const d = connector(['ETH', 'USDC']);
+        await expect(d.init()).resolves.toBeUndefined();
+        expect(d.getAccountTotal('ETH')).toBeNaN();
+        expect(d.getAccountTotal('USDC')).toBe(5000);
+        expect(d.getAccountTotalBTC()).toBe(2);
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect(errorSpy.mock.calls[0][0]).toMatch(/user\.portfolio\.eth.*ETH account total is unknown/);
+    });
+
+    test('a failed summary is alerted, does not stop init, and the channel can still fill it', async () => {
+        api.get_account_summary = jest.fn((currency) => (currency === 'ETH' ?
+            Promise.reject(new Error('timeout')) : Promise.resolve({result: summaries[currency]})));
+        const d = connector(['ETH']);
+        await expect(d.init()).resolves.toBeUndefined();
+        expect(d.getAccountTotal('ETH')).toBeNaN();
+        expect(d.getAccountTotalBTC()).toBe(2);
+        expect(errorSpy.mock.calls[0][0]).toMatch(/ETH account summary/);
+        handlers['user.portfolio.eth'](summary('ETH', 29));
+        expect(d.getAccountTotal('ETH')).toBe(29);
+    });
+
+    test('currency names are matched without regard to case', async () => {
+        const d = connector(['eth']);
+        await d.init();
+        expect(api.get_account_summary).toHaveBeenCalledWith('ETH', true);
+        expect(d.getAccountTotal('eth')).toBe(30);
+        expect(d.getAccountTotal('ETH')).toBe(30);
+    });
+});

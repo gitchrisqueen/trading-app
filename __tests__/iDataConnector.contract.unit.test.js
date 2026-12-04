@@ -54,4 +54,18 @@ describe.each(Object.keys(connectors))('%s satisfies iDataConnector', (connector
         // Same number of required parameters as the interface.
         expect(connector[name].length).toBe(iDataConnector.prototype[name].length);
     });
+
+    test('getAccountTotal(\'BTC\') equals getAccountTotalBTC() (issue #154)', () => {
+        expect(Number.isFinite(connector.getAccountTotalBTC())).toBe(true);
+        expect(connector.getAccountTotal('BTC')).toBe(connector.getAccountTotalBTC());
+    });
+});
+
+describe('FakeDataConnector.getAccountTotal (issue #154)', () => {
+    test('another currency is its accountTotals entry, NaN without one', () => {
+        const fake = new FakeDataConnector({accountTotalBTC: 2, accountTotals: {ETH: 30}});
+        expect(fake.getAccountTotal('ETH')).toBe(30);
+        expect(fake.getAccountTotal('USDC')).toBeNaN();
+        expect(fake.getAccountTotal('BTC')).toBe(2);
+    });
 });

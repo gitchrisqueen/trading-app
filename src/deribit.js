@@ -29,6 +29,11 @@ class Deribit extends iDataConnector {
             (options && options.env) || process.env);
         this._chalk = null;
         this.loadChalk();
+        // Settlement currencies other than BTC whose account total is tracked (issue #154), each with its own
+        // portfolio, filled by its account summary and its portfolio channel. BTC stays in `this.portfolio`.
+        this._accountCurrencies = [...new Set(((options && options.accountCurrencies) || [])
+            .map((c) => String(c).toUpperCase()))].filter((c) => c !== 'BTC');
+        this._portfolios = new Map();
 
         if (this._debug) {
             process.on("unhandledRejection", function (reason, promise) {
@@ -153,6 +158,9 @@ class Deribit extends iDataConnector {
 
         // Subscribe to portfolio updates so we have current amounts
         await this.subscribePortfolioUpdates();
+
+        // Other settlement currencies only after BTC is set up, so a slow or failed one cannot delay or break it
+        await Promise.all(this._accountCurrencies.map((c) => this.trackAccountCurrency(c)));
     }
 
     /**
@@ -189,6 +197,53 @@ class Deribit extends iDataConnector {
      */
     getAccountTotalBTC() {
         return this.getPortfolioEquityBTC();
+    }
+
+    /**
+     * Account total in one settlement currency: the portfolio's `equity` alone, the same meaning as
+     * `getAccountTotalBTC` (Deribit's equity already includes the open P&L). BTC is `getAccountTotalBTC()`. Any other
+     * currency is NaN, never 0, until its account summary or portfolio channel has reported a finite equity; only
+     * the currencies passed as `options.accountCurrencies` are fetched. Synchronous.
+     * @param {string} currency
+     * @returns {number}
+     */
+    getAccountTotal(currency) {
+        const code = String(currency).toUpperCase();
+        if (code === 'BTC') {
+            return this.getAccountTotalBTC();
+        }
+        const portfolio = this._portfolios.get(code);
+        return portfolio && Number.isFinite(portfolio.equity) ? portfolio.equity : NaN;
+    }
+
+    /**
+     * Fetch one currency's account summary, then subscribe to its portfolio channel (issue #154). A failure is
+     * printed with console.error, even when debug is off, and never rejects; a failed subscription clears the
+     * currency so it reads NaN rather than a total that no longer updates.
+     * @param {string} currency  upper case, not BTC
+     * @returns {Promise<void>}
+     */
+    async trackAccountCurrency(currency) {
+        const alert = (what, error) => console.error(`[Deribit.js] ERROR ${what}: ${currency} account total is ` +
+            `unknown until it reports: ${error && error.message ? error.message : error}`);
+        try {
+            const data = await this._deribitApi.get_account_summary(currency, true);
+            if (data && data['result']) {
+                this._portfolios.set(currency, data['result']);
+            }
+        } catch (error) {
+            alert(`Could not get ${currency} account summary`, error);
+        }
+        const channel = 'user.portfolio.' + currency.toLowerCase();
+        try {
+            await this._deribitApi.subscribe('private', channel);
+            this._deribitApi.on(channel, (data) => {
+                this._portfolios.set(currency, data);
+            });
+        } catch (error) {
+            this._portfolios.delete(currency);
+            alert(`Could Not Subscribe Channel: ${channel}`, error);
+        }
     }
 
     /**

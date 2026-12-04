@@ -65,4 +65,9 @@ describe.each(Object.keys(brokers))('%s satisfies iBroker', (brokerName) => {
         // Same number of required parameters as the interface.
         expect(broker[name].length).toBe(iBroker.prototype[name].length);
     });
+
+    test('getAccountTotal(\'BTC\') equals getAccountTotalBTC() (issue #154)', () => {
+        expect(Number.isFinite(broker.getAccountTotalBTC())).toBe(true);
+        expect(broker.getAccountTotal('BTC')).toBe(broker.getAccountTotalBTC());
+    });
 });

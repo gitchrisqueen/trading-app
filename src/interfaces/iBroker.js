@@ -32,6 +32,7 @@ const METHOD_NAMES = Object.freeze([
     'getOrderTypes',
     'isLoggedIn',
     'getAccountTotalBTC',
+    'getAccountTotal',
     'getPosition',
     'getOpenOrders',
     'placeOrder',
@@ -68,6 +69,15 @@ class iBroker {
      */
     getAccountTotalBTC() {
         throw notImplemented(this, 'getAccountTotalBTC');
+    }
+
+    /**
+     * Account total in one settlement currency, synchronous; BTC equals `getAccountTotalBTC()`.
+     * @param {string} currency
+     * @returns {number}
+     */
+    getAccountTotal(currency) {
+        throw notImplemented(this, 'getAccountTotal');
     }
 
     /**
