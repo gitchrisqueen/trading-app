@@ -644,7 +644,8 @@ describe('from the ledger table to the statistics', () => {
         const tally = (rs) => ({started: rs.length, finished: rs.filter(r => r.status === 'finished').length,
             failed: rs.filter(r => r.status === 'failed').length,
             abandoned: rs.filter(r => r.status === 'abandoned').length,
-            repeats: rs.filter(r => r.repeat_of).length, new_trials: rs.filter(r => !r.repeat_of).length});
+            repeats: rs.filter(r => r.repeat_of).length, new_trials: rs.filter(r => !r.repeat_of).length,
+            distinct_configurations: new Set(rs.map(r => r.param_hash)).size});
         const families = {};
         for (const f of new Set(rows.map(r => r.family))) families[f] = tally(rows.filter(r => r.family === f));
         return {overall: tally(rows), families};
@@ -680,7 +681,8 @@ describe('from the ledger table to the statistics', () => {
     test('a repeat is not a new trial and is not in the dispersion', () => {
         const g = gauss(52);
         const a = row('fam', noise(g, WEEKS, 0.2));
-        const rows = [a, row('fam', noise(g, WEEKS)), row('fam', a.weekly_r.values, {repeat_of: a.trial_id})];
+        const replay = row('fam', a.weekly_r.values, {repeat_of: a.trial_id, param_hash: a.param_hash});
+        const rows = [a, row('fam', noise(g, WEEKS)), replay];
         const out = S.ledgerStatistics(rows, counts(rows));
         expect(out.trials.n).toBe(2);
         expect(out.families.fam.dsr.finished_trials).toBe(2);

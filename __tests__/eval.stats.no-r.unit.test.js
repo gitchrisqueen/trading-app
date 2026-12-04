@@ -187,6 +187,8 @@ describe('B1 and B3 for a strategy without R: weekly return on equity in BTC', (
             expect(f[k]).toMatchObject({status: 'cannot_compute', reason: 'no_weekly_return_series', value: null});
         }
         expect(f.dsr.detail).toMatch(/recorded before the ledger held a weekly return series \(issue #163\)/);
+        expect(f.pbo.duplicate_records).toBe(0);
+        expect(f.spa.duplicate_records).toBe(0);
         expect(f.spa.benchmark).toBe('zero');
         expect(result.trials.n).toBe(7);
         expect(result.dispersion_weekly_return.all_windows.trials).toBe(5);
@@ -231,8 +233,8 @@ describe('families that cannot be judged on one basis', () => {
             weeklyReturn: weeklyReturn(series(47, 0.004, 0.02))});
         const {rows, counts} = load(dir);
         const f = stats.ledgerStatistics(rows, counts, {reps: 99}).families.twice;
-        expect(f.pbo).toMatchObject({status: 'cannot_compute', reason: 'too_few_parameter_sets'});
-        expect(f.spa.models).toBe(1);
+        expect(f.pbo).toMatchObject({status: 'cannot_compute', reason: 'too_few_parameter_sets', duplicate_records: 1});
+        expect(f.spa).toMatchObject({models: 1, duplicate_records: 1});
         expect(f.spa.model_runs).toEqual([rows[0].run_id]);
         expect(f.spa.value).toBe(stats.superiorPredictiveAbility({differentials: [first], random: seededRandom(1)},
             {reps: 99}).p_consistent);
@@ -335,6 +337,18 @@ describe('the funding-carry benchmark: its judged daily series, compounded by we
         expect(f.dsr).toMatchObject({status: 'cannot_compute', reason: 'judged_series_missing'});
         expect(f.dsr.detail).toContain(carry.runId);
         expect(f.spa.benchmark).toBe('zero');
+    });
+
+    test('a carry configuration can take its judged series from the next finished run', () => {
+        const {dir, runs} = carryLedger('carry-fallback', null);
+        const rerun = writeTrial(dir, {family: 'bench-carry', key: 'c', strategy: 'carry'});
+        writeJudged(runs, rerun.runId, rerun.ledgerSha256, judgedPoints(i => i % 11 === 0 ? 0.001 : -0.0001));
+        const {rows, counts} = load(dir);
+        const f = stats.ledgerStatistics(rows, counts, {reps: 99, judgedFor: judgedReader(runs)})
+            .families['bench-carry'];
+        expect(f.counts).toMatchObject({distinct_configurations: 1, new_trials: 2});
+        expect(f.pbo).toMatchObject({parameter_sets: 1, duplicate_records: 0});
+        expect(f.spa).toMatchObject({status: 'ok', model_runs: [rerun.runId], duplicate_records: 0});
     });
 });
 

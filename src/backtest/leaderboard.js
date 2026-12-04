@@ -591,8 +591,11 @@ function promotionTable() {
 
 /** A statistic of ledgerStatistics (always present there) in the leaderboard's form. */
 function statSummary(s) {
-    return s.status === 'ok' ? {status: 'ok', value: s.value, passes: s.passes === true} :
+    const summary = s.status === 'ok' ? {status: 'ok', value: s.value, passes: s.passes === true} :
         {status: 'cannot_compute', reason: s.reason, detail: s.detail, value: null, passes: false};
+    if (s.duplicate_records !== undefined) summary.duplicate_records = s.duplicate_records;
+    if (s.trials !== undefined) summary.trials = s.trials;
+    return summary;
 }
 
 function scoreSummary(scored) {
@@ -719,8 +722,10 @@ function buildLeaderboard({view, cards, holdoutStartMs, holdoutStart}) {
             holdout_start: holdoutStart,
         },
         trials: {
-            n: o.new_trials, n_definition: 'new_trials over every family of the merged ledger: every trial started ' +
-                '(finished, failed, abandoned or amended) minus repeats of a finished trial',
+            n: o.distinct_configurations, n_definition: 'distinct (family, strategy, parameter-set hash) ' +
+                'configurations across the merged ledger',
+            distinct_configurations: o.distinct_configurations, new_trials: o.new_trials,
+            duplicate_records: o.duplicate_records,
             started: o.started, finished: o.finished, failed: o.failed, abandoned: o.abandoned,
             amended: o.amended || 0, repeats: o.repeats, param_sets: o.param_sets, variants: o.variants,
             walk_forwards: walkForwards.length,
@@ -817,8 +822,11 @@ function renderMarkdown(board) {
         'how to add a result: [docs/eval-leaderboard.md](../../docs/eval-leaderboard.md).', '',
         `**Promoted: ${board.summary.promoted} of ${board.summary.entries} entries.** ${board.promotion_meaning}`, '',
         '## Trials counted', '',
-        `N = ${t.n} (${t.n_definition}). Started ${t.started}: finished ${t.finished}, failed ${t.failed}, ` +
-        `abandoned ${t.abandoned}, amended ${t.amended}; repeats ${t.repeats}; parameter sets ${t.param_sets}; ` +
+        `N = ${t.n} (${t.n_definition}).`,
+        `${t.new_trials} raw records, ${t.duplicate_records} duplicate records.`, '',
+        `Started ${t.started}: finished ${t.finished}, failed ${t.failed}, ` +
+        `abandoned ${t.abandoned}, amended ${t.amended}.`,
+        `Repeats ${t.repeats}; parameter sets ${t.param_sets}; ` +
         `variants ${t.variants}; walk-forwards ${t.walk_forwards}.`, '',
         '| Ledger file | Records | Head (sha256 of the last line) |', '|---|---|---|',
     ];
@@ -868,17 +876,20 @@ function renderMarkdown(board) {
     }
 
     lines.push('', '## Families', '',
-        '| Family | Started | Finished | Failed | Abandoned | Amended | Repeats | New | Parameter sets | ' +
-        'Walk-forwards | DSR | PBO | SPA p |',
-        '|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+        '| Family | Started | Finished | Failed | Abandoned | Amended | Repeats | Raw records | ' +
+        'Distinct configurations | Duplicate records | Parameter sets | Walk-forwards | DSR | PBO | SPA p | ' +
+        'Duplicate candidate records |',
+        '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
     for (const f of board.families) {
         const c = f.counts;
         lines.push(`| ${escapeMd(f.family)} | ${c.started} | ${c.finished} | ${c.failed} | ${c.abandoned} | ` +
-            `${c.amended || 0} | ${c.repeats} | ${c.new_trials} | ${c.param_sets} | ${f.walk_forwards} | ` +
-            `${statCell(f.statistics.dsr)} | ${statCell(f.statistics.pbo)} | ${statCell(f.statistics.spa)} |`);
+            `${c.amended || 0} | ${c.repeats} | ${c.new_trials} | ${c.distinct_configurations} | ` +
+            `${c.duplicate_records} | ${c.param_sets} | ${f.walk_forwards} | ${statCell(f.statistics.dsr)} | ` +
+            `${statCell(f.statistics.pbo)} | ${statCell(f.statistics.spa)} | ` +
+            `${f.statistics.pbo.duplicate_records ?? 'n/a'} |`);
     }
     const amended = [].concat(...board.families.map(f => f.amended.map(a => Object.assign({family: f.family}, a))));
-    lines.push('', '## Amended trials (counted in N, no metrics)', '');
+    lines.push('', '## Amended trials (no metrics)', '');
     if (amended.length) {
         lines.push('| Trial | Family | Reason |', '|---|---|---|');
         for (const a of amended) {

@@ -918,6 +918,26 @@ describe('the committed ledger', () => {
         expect(trials.findLocalPathRecords(trials.loadLedgers(trials.DEFAULT_TRIALS_DIR))).toEqual([]);
     });
 
+    test('the committed ledger has 35 configurations and t134 adds one', () => {
+        const view = trials.loadLedgers(trials.DEFAULT_TRIALS_DIR);
+        const list = trials.buildTrials(view);
+        const withoutT134 = list.filter(t => !t.writer.startsWith('t134-bounded-bars'));
+        expect(list.length - withoutT134.length).toBe(42);
+        expect(trials.countTrials(list).overall).toMatchObject({
+            distinct_configurations: 35, new_trials: 125, duplicate_records: 90,
+        });
+        expect(trials.countTrials(withoutT134).overall).toMatchObject({
+            distinct_configurations: 34, new_trials: 84, duplicate_records: 50,
+        });
+        const key = row => JSON.stringify([row.family, row.strategy, row.param_hash]);
+        const earlier = new Set(trials.summaryTable(withoutT134).filter(row => !row.amended).map(key));
+        const added = new Set(trials.summaryTable(list).filter(row => !row.amended).map(key)
+            .filter(config => !earlier.has(config)));
+        const hash = 'cbe724c664978ae0977e32c8faf061c5a1034742f181dcc09d023a5b67346aef';
+        expect(added).toEqual(new Set([key({family: 'zone-baseline', strategy: 'zones', param_hash: hash})]));
+        expect(earlier.has(key({family: 'v03-zone-break', strategy: 'zones', param_hash: hash}))).toBe(true);
+    });
+
     test('the benchmark trials committed with PR #142 are unchanged, and are not amend records', () => {
         const view = trials.loadLedgers(trials.DEFAULT_TRIALS_DIR);
         const own = view.records.filter(r => r.writer === 'v05a-tsmom-benchmark');

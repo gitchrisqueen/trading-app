@@ -561,7 +561,7 @@ function buildTrials(view) {
         for (const rec of file.records) {
             if (rec.stage === AMEND_STAGE) {
                 // A run that happened outside the ledger. `started` holds the amend record (it has no `git` or
-                // `data`). It is never a repeat and never the first run of anything, so it can only raise a count.
+                // `data`). The raw tally counts every amend. Configuration counting resolves its hash separately.
                 trials.push({trial_id: rec.trial_id, writer: rec.writer, family: rec.family, purpose: rec.reason,
                     status: 'amended', amended: true, started: rec, ended: null, repeat_of: null,
                     repeat_of_recorded: null, amend_duplicate_of: null});
@@ -585,7 +585,7 @@ function buildTrials(view) {
     for (const t of trials) {
         if (t.amended) {
             // Two amend records with the same facts are likely the same run written twice (two writers each
-            // amended it). Both still count, so the count errs high; the later one is only marked.
+            // amended it). Both enter the raw tally. The marker is informational.
             const key = amendDuplicateKey(t.started);
             if (firstAmend.has(key)) t.amend_duplicate_of = firstAmend.get(key);
             else firstAmend.set(key, t.trial_id);
@@ -604,6 +604,31 @@ function amendDuplicateKey(rec) {
         rec.run_label]);
 }
 
+const strategyOf = config => config && typeof config.strategy === 'string' ? config.strategy : 'zones';
+const configurationKey = (family, strategy, paramHash) => JSON.stringify([family, strategy, paramHash]);
+
+function distinctConfigurations(trials) {
+    const strategiesBySet = new Map();
+    const knownAmends = new Set();
+    let unknownAmends = 0;
+    for (const {family, started, amended} of trials) {
+        const key = configurationKey(family, null, started.param_hash);
+        if (amended) {
+            if (started.param_hash === null) unknownAmends++;
+            else knownAmends.add(key);
+        } else {
+            if (!strategiesBySet.has(key)) strategiesBySet.set(key, new Set());
+            strategiesBySet.get(key).add(strategyOf(started.config));
+        }
+    }
+    let distinct = unknownAmends;
+    for (const strategies of strategiesBySet.values()) distinct += strategies.size;
+    for (const key of knownAmends) {
+        if (strategiesBySet.get(key)?.size !== 1) distinct++;
+    }
+    return distinct;
+}
+
 function tally(trials) {
     const out = {started: trials.length, finished: 0, failed: 0, abandoned: 0, amended: 0, repeats: 0, new_trials: 0,
         param_sets: 0, variants: 0};
@@ -611,7 +636,7 @@ function tally(trials) {
     const variants = new Set();
     for (const t of trials) {
         out[t.status]++;
-        // An amended run is never a repeat: a run that was really made always raises the count (errs high)
+        // Preserve the raw tally. Amend records always enter it.
         if (t.repeat_of) out.repeats++;
         else out.new_trials++;
         const s = t.started;
@@ -623,13 +648,16 @@ function tally(trials) {
     }
     out.param_sets = params.size;
     out.variants = variants.size;
+    out.distinct_configurations = distinctConfigurations(trials);
+    out.duplicate_records = out.new_trials - out.distinct_configurations;
     return out;
 }
 
 /**
  * Counts overall and per family: started, finished, failed, abandoned (a started with no end), repeats (same config
- * and code as an earlier finished trial), new_trials (the rest), param_sets (distinct parameter sets) and variants
- * (distinct parameter sets on distinct code). Every started trial counts, whatever became of it.
+ * and code as an earlier finished trial), new_trials (the raw tally after repeats), param_sets (distinct parameter
+ * sets) and variants (distinct parameter sets on distinct code). B1 uses distinct_configurations, including failed,
+ * abandoned and amended configurations. duplicate_records is new_trials minus distinct_configurations.
  */
 function countTrials(trials) {
     const families = {};
@@ -749,7 +777,7 @@ function summaryTable(trials) {
             n_trades: pick('n_trades'), mean_r: pick('mean_r'), sd_r: pick('sd_r'), skew: pick('skew'),
             kurtosis: pick('kurtosis'), sharpe_per_trade: pick('sharpe_per_trade'), r_sha256: pick('r_sha256'),
             weekly_r: pick('weekly_r'), weekly_return: pick('weekly_return'),
-            strategy: s.config && typeof s.config.strategy === 'string' ? s.config.strategy : 'zones',
+            strategy: strategyOf(s.config),
             metrics_error: e && e.stage === 'finished' && e.metrics_error ? e.metrics_error : null,
             error: e && e.stage === 'failed' ? `${e.error.name || 'Error'}: ${e.error.message}` : null,
         };
@@ -1091,7 +1119,8 @@ module.exports = {
     // Primitives for the amend command (scripts/eval/amend.js), which writes the records
     internals: {withLock, resolveWriter, toIso, isObject, isText, sha256, validateAmend, amendIdFor,
         AMEND_UNKNOWABLE, AMEND_INPUT_KEYS, MAX_UNKNOWN_WHY},
-    loadLedgers, checkChainText, checkAgainst, buildTrials, countTrials, parameterSets, summaryTable, tableToCsv,
+    loadLedgers, checkChainText, checkAgainst, buildTrials, countTrials, configurationKey, parameterSets,
+    summaryTable, tableToCsv,
     summariseReturns, summariseEquityReturns, weekGrid, auditRuns, readGitState, readRefFiles, branchWriter, trialIdFor,
     DEFAULT_TRIALS_DIR, TRIALS_REL, FILE_EXT, TABLE_COLUMNS, STAGES, FAMILY_RE, WRITER_RE,
 };

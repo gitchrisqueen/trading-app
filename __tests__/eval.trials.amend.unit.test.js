@@ -71,6 +71,24 @@ const view = (dir) => trials.loadLedgers(dir);
 const list = (dir) => trials.buildTrials(view(dir));
 const counts = (dir) => trials.countTrials(list(dir));
 
+test('amends resolve against every recorded strategy in their family, including unfinished starts', () => {
+    const dir = freshDir();
+    const paramHash = input().paramHash;
+    start(dir);
+    amend(dir, [
+        entry({param_hash: paramHash}),
+        entry({run_label: 'unmatched one'}),
+        entry({run_label: 'unmatched two'}),
+        entry({param_hash: undefined, param_hash_unknown: 'lost', run_label: 'unknown one'}),
+        entry({param_hash: undefined, param_hash_unknown: 'lost', run_label: 'unknown two'}),
+    ]);
+    expect(counts(dir).overall).toMatchObject({new_trials: 6, distinct_configurations: 4, duplicate_records: 2});
+
+    start(dir, {config: {strategy: 'tsmom'}, runId: 'other-strategy'}, {time: at(11)});
+    amend(dir, [entry({param_hash: paramHash, run_label: 'another ambiguous amend'})], {time: at(12)});
+    expect(counts(dir).overall).toMatchObject({new_trials: 8, distinct_configurations: 6, duplicate_records: 2});
+});
+
 function copyDir(from, to) {
     fs.mkdirSync(to, {recursive: true});
     for (const f of fs.readdirSync(from)) fs.copyFileSync(path.join(from, f), path.join(to, f));

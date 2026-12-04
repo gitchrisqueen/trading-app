@@ -194,9 +194,20 @@ followed or opened as a path built from its content.
 
 ## Entries and the same scoring for every entry
 
-Every trial of the merged ledger is counted: the file carries the totals the statistics use (N = `new_trials` over every
-family, and how it is counted), the per-family counts (finished, failed, abandoned, amended, repeats, parameter sets),
-the amended trials with their reasons, and the ledger head hashes it was built from.
+The leaderboard reports `distinct_configurations` across the merged ledger, the historical raw tally
+`new_trials` (starts and amends minus ledger repeats), and `duplicate_records` (raw minus distinct).
+The family table reports the same counts per family. The key is `(family, strategy, param_hash)`,
+with strategy from the started config and `zones` as the default. Failed, abandoned and diagnostic
+configurations count even if they have no result. B1 floors N at the candidate's parameter-set count
+(C for a walk-forward). The effective number of trials is reported separately.
+
+An amend with a known hash matching exactly one recorded strategy in its family adds zero configurations.
+A known hash matching no strategy or several strategies adds one unknown-strategy configuration per family
+and hash. Each amend with an unknown hash adds its own configuration. Amends carry no PBO or SPA series.
+
+The family's plain-trial PBO and SPA use the earliest finished record with a usable weekly series for each
+configuration in merged start order. Later usable records of the same configuration are counted in the
+family table's duplicate candidate records and in each statistic's JSON `duplicate_records`.
 
 The rows ("entries") are of two kinds, and every row says which it is (`out_of_sample`):
 
@@ -205,9 +216,9 @@ The rows ("entries") are of two kinds, and every row says which it is (`out_of_s
 | A walk-forward (one per id and config hash) | `stitched_test_windows`: the stitched test windows are out-of-sample by construction (the parameters were chosen on the training windows only) | The walk-forward's own (`walkForwardStatistics`): DSR of the stitched series, PBO over the candidates' last-fold training windows, SPA against random entry; its status (`complete`, `incomplete`, `ambiguous`) and `flat_folds` |
 | A finished trial that is not a walk-forward window (every one, repeats included) | `declared_not_proven`: the run's periods are the caller's word; nothing records which data a parameter was tuned on | The family's (`ledgerStatistics`): PBO and SPA over the family's plain trials; DSR for the family's best weekly Sharpe ratio only (other rows say `not_family_candidate`) |
 
-Failed, abandoned and amended trials have no metrics: they appear as counts (and amended ones by reason), and they count
-in N. A benchmark with no R trades (the time-series momentum runs) is a row with its ledger trade count of 0 and the note
-that the score and the statistics cannot cover it until issue #163 gives it a weekly series.
+Failed, abandoned and amended trials have no metrics. The leaderboard reports their counts and amend reasons.
+A benchmark with no R trades has a ledger trade count of 0. Older records without weekly return on equity
+cannot be scored on that basis.
 
 Every scored entry is scored by the same function, `scoreRun` in `src/backtest/score.js`, at `DEFAULT_CONFIG`: the rank
 key is the profit score, the lower bound of the weekly block bootstrap of out-of-sample expectancy in R, net of costs.

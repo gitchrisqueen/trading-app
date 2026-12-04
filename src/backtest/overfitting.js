@@ -31,7 +31,7 @@
 const {seededRandom} = require('./metrics');
 const wft = require('./walkforward-trials');
 const {trainingMatrix} = require('./walkforward-pbo');
-const {summariseEquityReturns} = require('./trials');
+const {configurationKey, summariseEquityReturns} = require('./trials');
 
 const EULER_GAMMA = 0.5772156649015329;
 const THRESHOLDS = Object.freeze({dsr_min: 0.95, pbo_max: 0.25, spa_p_max: 0.05});
@@ -239,7 +239,7 @@ function probabilisticSharpe({sharpe, benchmark, weeks, skew, kurtosis}) {
  * @param {number} input.weeks      T, the number of periods behind it
  * @param {number} input.skew
  * @param {number} input.kurtosis   raw, not excess
- * @param {number} input.trials     N, every distinct trial run, failed and abandoned included
+ * @param {number} input.trials     N, the number of distinct configurations, with the candidate's floor
  * @param {number} input.variance   the variance of the trial Sharpe ratios, per period
  */
 function deflatedSharpeFromMoments({sharpe, weeks, skew, kurtosis, trials, variance}) {
@@ -252,11 +252,11 @@ function deflatedSharpeFromMoments({sharpe, weeks, skew, kurtosis, trials, varia
  * Deflated Sharpe ratio of a candidate's weekly R series.
  * @param {Object} input
  * @param {number[]} input.weekly        the candidate's net R per week (`weekly_r.values`)
- * @param {number} input.trials          N: every distinct trial run (the ledger's `new_trials`), failed, abandoned
- *                                       and metric-less ones included. Never fewer than the trials in trialSharpes.
+ * @param {number} input.trials          N, including failed, abandoned and metric-less configurations
  * @param {number[]} input.trialSharpes  the weekly Sharpe ratio of every finished trial that has one (the candidate
  *                                       included): their sample variance is V
- * @param {Object} [options]  {minWeeks}
+ * @param {Object} [options]  {minWeeks, configurationCount}; with configurationCount the run-based
+ *        dispersion pool can contain several observations per configuration
  * @returns {Object} {status, reason, value, z, expected_max_sharpe, trials, variance, finished_trials, moments, ...}
  */
 function deflatedSharpe({weekly, trials, trialSharpes}, options = {}) {
@@ -267,7 +267,7 @@ function deflatedSharpe({weekly, trials, trialSharpes}, options = {}) {
     if (!Array.isArray(trialSharpes) || trialSharpes.some(v => !finite(v))) {
         throw new StatsError('BAD_INPUT', 'trialSharpes must be an array of finite numbers');
     }
-    if (trialSharpes.length > trials) {
+    if (!options.configurationCount && trialSharpes.length > trials) {
         throw new StatsError('TRIALS_UNDERCOUNTED', `N = ${trials} is below the ${trialSharpes.length} ` +
             'finished trials with a Sharpe ratio: N must count every trial run, failed and abandoned ones included');
     }
@@ -279,7 +279,7 @@ function deflatedSharpe({weekly, trials, trialSharpes}, options = {}) {
     if (m.sharpe === null) {
         return cannot('zero_return_variance', 'the candidate\'s weekly R does not vary: no Sharpe ratio', base);
     }
-    let variance = 0;
+    const variance = sampleVariance(trialSharpes) ?? 0;
     let note = null;
     if (trials === 1) {
         note = 'single_trial';                 // nothing was selected: the deflated ratio is PSR against 0
@@ -288,7 +288,6 @@ function deflatedSharpe({weekly, trials, trialSharpes}, options = {}) {
             return cannot('too_few_finished_trials', `${trialSharpes.length} finished trial(s) with a Sharpe ratio: ` +
                 'the variance across trials needs at least 2', base);
         }
-        variance = sampleVariance(trialSharpes);
         if (!(variance > 1e-15)) {
             return cannot('zero_trial_variance', 'every finished trial has the same Sharpe ratio', base);
         }
@@ -661,6 +660,23 @@ const isUsable = (r) => r.status === 'finished' && !r.repeat_of && hasSeries(r);
 const equitySeries = (row) => (row.weekly_return && Array.isArray(row.weekly_return.values) &&
     row.weekly_return.values.length > 0 ? row.weekly_return : null);
 const SERIES = {r: (row) => (hasSeries(row) ? row.weekly_r : null), equity: equitySeries};
+const keyOf = row => configurationKey(row.family, row.strategy ?? 'zones', row.param_hash);
+
+/** The ledger supplies start order. Count extra usable series even when the ledger marks them as repeats. */
+function firstConfigurations(usable) {
+    const first = new Map();
+    for (const entry of usable) {
+        const key = keyOf(entry.row);
+        if (!first.has(key)) first.set(key, entry);
+    }
+    return {sets: Array.from(first.values()), duplicateRecords: usable.length - first.size};
+}
+
+function reportCandidates(out, sets, duplicateRecords) {
+    Object.assign(out.pbo, {duplicate_records: duplicateRecords, columns: sets.map(x => x.row.trial_id)});
+    Object.assign(out.spa, {duplicate_records: duplicateRecords, model_runs: sets.map(x => x.row.run_id)});
+    return out;
+}
 
 /** The weekly Sharpe ratios of the rows that have one, on the basis `seriesOf` picks (SERIES.r or SERIES.equity). */
 function sharpesOf(rows, seriesOf) {
@@ -669,12 +685,12 @@ function sharpesOf(rows, seriesOf) {
 
 /**
  * The trial Sharpe ratios whose variance is V (docs/eval-stats.md, "Walk-forward trials"). Two pools are defensible:
- * every finished non-repeat trial (`all_windows`: each walk-forward window is a trial, as N counts it), and one trial
+ * every finished non-repeat trial (`all_windows`), and one trial
  * per parameter set tried (`one_per_set`: the plain trials, plus each walk-forward candidate's widest finished training
  * window, with no test window and no overlapping window of the same set). The pool with the larger variance is used:
  * a larger V raises SR0, so this is the reading less likely to pass a lucky strategy. `seriesOf` picks the basis:
  * weekly R (the default) or the weekly return on equity (SERIES.equity, the pool of a strategy without R). A trial
- * without a series on that basis is left out of the pool, as a failed trial is, and still counts in N.
+ * without a series on that basis stays out of the pool. The pools retain their run-based observations for V.
  */
 function dispersionPool(rows, walkForwards, seriesOf = SERIES.r) {
     const inWalkForward = new Set();
@@ -694,7 +710,7 @@ function dispersionPool(rows, walkForwards, seriesOf = SERIES.r) {
 /**
  * The three statistics for every family of the trial ledger, and for every walk-forward found in it.
  * @param {Object[]} rows   `trials.summaryTable(...)` rows (what `npm run eval:trials -- --table json` prints)
- * @param {Object} counts   `trials.countTrials(...)`; N is `counts.overall.new_trials`
+ * @param {Object} counts   `trials.countTrials(...)`; N starts at `counts.overall.distinct_configurations`
  * @param {Object} [options]
  * @param {function(Object): ?{week_start, values}} [options.benchmarkFor]  the random-entry weekly mean R of a row's
  *        run (from its baselines.json), or null when there is none
@@ -711,7 +727,7 @@ function ledgerStatistics(rows, counts, options = {}) {
     const seed = options.seed === undefined ? DEFAULTS.seed : options.seed;
     const benchmarkFor = options.benchmarkFor || (() => null);
     const judgedFor = options.judgedFor || (() => null);
-    const n = counts.overall.new_trials;
+    const {distinct_configurations: n, new_trials, duplicate_records} = counts.overall;
     const walkForwards = wft.groupWalkForwards(rows);
     const pool = dispersionPool(rows, walkForwards);
     const trialSharpes = pool.sharpes;
@@ -728,7 +744,8 @@ function ledgerStatistics(rows, counts, options = {}) {
             walkForwards: walkForwards.filter(w => w.family === family)});
     }
     return {
-        trials: {n: n, started: counts.overall.started, finished: counts.overall.finished,
+        trials: {n, distinct_configurations: n, new_trials, duplicate_records,
+            started: counts.overall.started, finished: counts.overall.finished,
             failed: counts.overall.failed, abandoned: counts.overall.abandoned,
             amended: counts.overall.amended || 0, repeats: counts.overall.repeats,
             with_sharpe: withSharpe.length, walk_forwards: walkForwards.length},
@@ -769,10 +786,10 @@ const namedForAll = (reason, detail) => ({dsr: cannot(reason, detail), pbo: cann
     spa: cannot(reason, detail)});
 
 function plainStatistics(rows, {n, trialSharpes, benchmarkFor, seed, options, equitySharpes, judgedFor}) {
-    const finished = rows.filter(r => r.status === 'finished' && !r.repeat_of);
-    const usable = finished.filter(hasSeries).map(r => ({row: r, m: weeklyMoments(r.weekly_r.values)}));
-    const scored = usable.filter(x => x.m.sharpe !== null);
-    if (!finished.length) return namedForAll('no_finished_trials', 'the family has no finished trial');
+    const finished = rows.filter(r => r.status === 'finished');
+    if (!finished.length) {
+        return reportCandidates(namedForAll('no_finished_trials', 'the family has no finished trial'), [], 0);
+    }
     const noR = finished.filter(r => NO_R_STRATEGIES.includes(r.strategy));
     if (noR.length) {
         const kinds = Array.from(new Set(finished.map(r => r.strategy || 'zones'))).sort();
@@ -782,30 +799,30 @@ function plainStatistics(rows, {n, trialSharpes, benchmarkFor, seed, options, eq
         }
         return returnStatistics(finished, kinds[0], {n, equitySharpes, judgedFor, seed, options});
     }
+    const usable = finished.filter(hasSeries).map(row => ({row, m: weeklyMoments(row.weekly_r.values)}));
+    const {sets, duplicateRecords} = firstConfigurations(usable);
     if (finished.every(r => r.n_trades === 0)) {
-        return namedForAll('no_r_trades', 'no finished trial has a trade with an R multiple, so its weekly R is ' +
-            'all zero (a benchmark that does not trade in R): see docs/eval-stats.md, "Benchmarks"');
+        return reportCandidates(namedForAll('no_r_trades', 'no finished trial has a trade with an R multiple, so its ' +
+            'weekly R is all zero (a benchmark that does not trade in R): see docs/eval-stats.md, "Benchmarks"'),
+        sets, duplicateRecords);
     }
-    if (!scored.length) return namedForAll('no_weekly_series', 'no finished trial has a weekly R series that varies');
+    const best = bestSharpe(usable);
+    if (!best) return reportCandidates(namedForAll('no_weekly_series',
+        'no finished trial has a weekly R series that varies'), sets, duplicateRecords);
     const out = {};
-    const best = scored.reduce((a, b) => (b.m.sharpe > a.m.sharpe ? b : a));
     out.candidate = {trial_id: best.row.trial_id, run_id: best.row.run_id, param_hash: best.row.param_hash,
         weekly_sharpe: best.m.sharpe, weeks: best.m.weeks};
-    out.dsr = deflatedSharpe({weekly: best.row.weekly_r.values, trials: n, trialSharpes},
-        {minWeeks: options.minWeeks});
+    out.dsr = deflatedSharpe({weekly: best.row.weekly_r.values, trials: Math.max(n, 1), trialSharpes},
+        {minWeeks: options.minWeeks, configurationCount: true});
 
-    // One column per parameter set: its first finished trial (rows are in ledger order)
-    const firstBySet = new Map();
-    for (const x of usable) if (!firstBySet.has(x.row.param_hash)) firstBySet.set(x.row.param_hash, x.row);
-    const sets = Array.from(firstBySet.values());
-    const alignedSets = sets.every(r => sameWeeks(r.weekly_r, sets[0].weekly_r));
-    out.pbo = alignedSets ? pbo(sets.map(r => r.weekly_r.values), seed, options) :
+    const alignedSets = sets.every(({row}) => sameWeeks(row.weekly_r, sets[0].row.weekly_r));
+    out.pbo = alignedSets ? pbo(sets.map(({row}) => row.weekly_r.values), seed, options) :
         cannot('misaligned_weeks', 'the parameter sets were run over different weeks', {parameter_sets: sets.length});
 
     const missing = [];
     const differentials = [];
     let misaligned = !alignedSets;
-    for (const r of sets) {
+    for (const {row: r} of sets) {
         const bench = benchmarkFor(r);
         if (!bench) {
             missing.push(r.run_id);
@@ -826,17 +843,22 @@ function plainStatistics(rows, {n, trialSharpes, benchmarkFor, seed, options, eq
             {models: sets.length});
     } else {
         out.spa = spa(differentials, seed, options);
-        out.spa.model_runs = sets.map(r => r.run_id);
     }
     out.spa.benchmark = 'random_entry';
-    return out;
+    return reportCandidates(out, sets, duplicateRecords);
+}
+
+function bestSharpe(usable) {
+    const scored = usable.filter(x => x.m.sharpe !== null);
+    const nonRepeats = scored.filter(x => !x.row.repeat_of);
+    return (nonRepeats.length ? nonRepeats : scored).reduce((a, b) => !a || b.m.sharpe > a.m.sharpe ? b : a, null);
 }
 
 /**
  * The three statistics of a family of strategies without R multiples (docs/eval-stats.md, "Benchmarks: two
  * bases"; go/no-go pre-registration 4B and 4C): each trial's weekly return on equity in BTC from the ledger
  * (`weekly_return`), or for carry the weekly compounding of its judged daily series. DSR against N and the pool of
- * weekly return Sharpe ratios; PBO over its parameter sets; SPA against zero (holding the BTC collateral), so the
+ * weekly return Sharpe ratios; PBO over its configurations; SPA against zero (holding the BTC collateral), so the
  * differential is the series.
  */
 function returnStatistics(finished, strategy, {n, equitySharpes, judgedFor, seed, options}) {
@@ -849,54 +871,54 @@ function returnStatistics(finished, strategy, {n, equitySharpes, judgedFor, seed
     };
     let series;
     if (carry) {
-        const missing = [];
         series = new Map();
         for (const r of finished) {
             const judged = judgedFor(r);
-            if (!judged) {
-                missing.push(r.run_id);
-                continue;
-            }
+            if (!judged) continue;
             const window = {from_ms: Date.parse(r.from), to_ms: Date.parse(r.to)};
             series.set(r.trial_id, summariseEquityReturns(judged.points, window, 'USD'));
-        }
-        if (missing.length) {
-            return named('judged_series_missing', `no judged daily series for run(s) ${missing.join(', ')} ` +
-                '(write judged-daily.json in each run folder with the command of issue #194 and pass --runs)');
-        }
-        const allZero = Array.from(series.values()).every(w => w.values.every(v => v === 0));
-        if (allZero) {
-            return named('judged_series_all_zero', 'the judged series is 0 on every day (the run was never short ' +
-                'at two consecutive daily points): its Sharpe ratio is not defined, which is not a pass');
         }
     } else {
         series = new Map(finished.filter(r => equitySeries(r)).map(r => [r.trial_id, r.weekly_return]));
         if (!series.size) {
-            return named('no_weekly_return_series', `finished trial(s) ${finished.map(r => r.trial_id).join(', ')} ` +
+            const result = named('no_weekly_return_series',
+                `finished trial(s) ${finished.map(r => r.trial_id).join(', ')} ` +
                 'were recorded before the ledger held a weekly return series (issue #163): they count in N and ' +
                 'are left out of V; run the trial again to score it');
+            return reportCandidates(result, [], 0);
         }
     }
     const usable = finished.filter(r => series.has(r.trial_id))
         .map(r => ({row: r, w: series.get(r.trial_id), m: weeklyMoments(series.get(r.trial_id).values)}));
-    const scored = usable.filter(x => x.m.sharpe !== null);
-    if (!scored.length) {
-        return named('no_weekly_series', 'no finished trial has a weekly return series that varies');
+    const {sets, duplicateRecords} = firstConfigurations(usable);
+    if (carry) {
+        const represented = new Set(sets.map(x => keyOf(x.row)));
+        const missing = finished.filter(r => !represented.has(keyOf(r)));
+        if (missing.length) {
+            return reportCandidates(named('judged_series_missing', 'no judged daily series for run(s) ' +
+                `${missing.map(r => r.run_id).join(', ')} (write judged-daily.json and pass --runs)`),
+            sets, duplicateRecords);
+        }
+        if (usable.every(x => x.w.values.every(v => v === 0))) {
+            return reportCandidates(named('judged_series_all_zero', 'the judged series is 0 on every day ' +
+                '(the run was never short at two consecutive daily points): its Sharpe ratio is not defined, ' +
+                'which is not a pass'),
+            sets, duplicateRecords);
+        }
     }
+    const best = bestSharpe(usable);
+    if (!best) return reportCandidates(named('no_weekly_series',
+        'no finished trial has a weekly return series that varies'), sets, duplicateRecords);
     const out = {basis};
-    const best = scored.reduce((a, b) => (b.m.sharpe > a.m.sharpe ? b : a));
     out.candidate = {trial_id: best.row.trial_id, run_id: best.row.run_id, param_hash: best.row.param_hash,
         weekly_sharpe: best.m.sharpe, weeks: best.m.weeks};
-    out.dsr = deflatedSharpe({weekly: best.w.values, trials: n, trialSharpes: equitySharpes},
-        {minWeeks: options.minWeeks});
+    out.dsr = deflatedSharpe({weekly: best.w.values, trials: Math.max(n, 1), trialSharpes: equitySharpes},
+        {minWeeks: options.minWeeks, configurationCount: true});
     if (carry) {
         out.dsr.basis_note = 'cross-basis: SR, skew, kurtosis and T are the judged USD series; V is the pool of ' +
             'weekly BTC return Sharpe ratios. A screen for selection bias, not a like-for-like deflation: never rank ' +
             'it against another family\'s DSR';
     }
-    const firstBySet = new Map();
-    for (const x of usable) if (!firstBySet.has(x.row.param_hash)) firstBySet.set(x.row.param_hash, x);
-    const sets = Array.from(firstBySet.values());
     const aligned = sets.every(x => sameWeeks(x.w, sets[0].w));
     if (!aligned) {
         out.pbo = cannot('misaligned_weeks', 'the parameter sets were run over different weeks',
@@ -905,10 +927,9 @@ function returnStatistics(finished, strategy, {n, equitySharpes, judgedFor, seed
     } else {
         out.pbo = pbo(sets.map(x => x.w.values), seed, options);
         out.spa = spa(sets.map(x => x.w.values.slice()), seed, options);
-        out.spa.model_runs = sets.map(x => x.row.run_id);
     }
     out.spa.benchmark = 'zero';
-    return out;
+    return reportCandidates(out, sets, duplicateRecords);
 }
 
 function pbo(columns, seed, options) {
@@ -927,7 +948,7 @@ function spa(differentials, seed, options) {
 
 /**
  * The statistics of each walk-forward of one family (docs/eval-stats.md, "Walk-forward trials"):
- *  - DSR of the stitched out-of-sample series, N = max(the ledger's new_trials, C), V as for every candidate;
+ *  - DSR of the stitched out-of-sample series, N = max(distinct ledger configurations, C), V as for every candidate;
  *  - PBO over the C candidates' non-overlapping training windows when given the fold table for B2;
  *  - SPA of the stitched series against the stitched random-entry series of the same test runs, with every complete
  *    walk-forward of the family over the same weeks as a model.
@@ -947,7 +968,8 @@ function walkForwardsStatistics(walkForwards, {n, trialSharpes, benchmarkFor, se
                 flat_folds: series.flat_folds};
             const m = weeklyMoments(series.values);
             out.candidate = {weekly_sharpe: m.sharpe, weeks: m.weeks};
-            out.dsr = deflatedSharpe({weekly: series.values, trials, trialSharpes}, {minWeeks: options.minWeeks});
+            out.dsr = deflatedSharpe({weekly: series.values, trials, trialSharpes},
+                {minWeeks: options.minWeeks, configurationCount: true});
             out.spa = walkForwardSpa(walkForwards, stitched, series, {benchmarkFor, seed, options});
         }
         out.pbo = walkForwardPbo(w, seed, options);

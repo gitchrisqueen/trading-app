@@ -81,12 +81,13 @@ function ledgerRunner(dir, behave = () => ({})) {
         let trades = tradesFor(req, mu[req.candidate.id]);
         if (how.few) trades = trades.slice(0, 2);
         const cfg = {key: req.candidate.overrides, from: req.from, to: req.to};
+        const params = how.params || req.candidate.overrides;
         tick++;
         const time = (k) => new Date(Date.UTC(2026, 11, 3, 0, 0, 0) + tick * 60000 + k);
         const handle = trials.startTrial({
             family: 'wf-stats', purpose: req.purpose, runId: req.run_id, config: cfg,
-            configHash: sha256(JSON.stringify(cfg)), paramHash: sha256(JSON.stringify(req.candidate.overrides)),
-            params: req.candidate.overrides, instrument: 'BTC-PERPETUAL', venue: 'deribit', from: req.from,
+            configHash: sha256(JSON.stringify(cfg)), paramHash: sha256(JSON.stringify(params)),
+            params, instrument: 'BTC-PERPETUAL', venue: 'deribit', from: req.from,
             to: req.to, timeframes: {HTF: '1D'}, timeframePreset: 'daily', costs: {broker: {}},
             data: {manifest_sha256: sha256('m'), files: {}},
         }, {trialsDir: dir, writer: 'wf', git: CLEAN, time: time(0)});
@@ -271,14 +272,15 @@ describe('the statistics of a walk-forward', () => {
 
     const findWf = (out, id) => out.families['wf-stats'].walk_forwards.find(w => w.id === id);
 
-    test('DSR: the stitched out-of-sample series, N = the ledger\'s new trials, V from the larger pool', () => {
+    test('DSR: the stitched out-of-sample series, distinct N, V from the larger pool', () => {
         const {rows, counts} = full;
         const out = S.ledgerStatistics(rows, counts);
         const w = findWf(out, 'wf-main');
         const series = wft.stitchedSeries(wft.groupWalkForwards(rows)[0]);
         expect(w.series).toMatchObject({week_start: series.week_start, weeks: series.weeks});
         expect(w.series.weeks).toBeGreaterThanOrEqual(30);
-        expect(w.dsr.trials).toBe(24);                                  // 16 training + 8 test trials
+        expect(out.trials).toMatchObject({new_trials: 24, distinct_configurations: 2, duplicate_records: 22});
+        expect(w.dsr.trials).toBe(2);
         // The pool: every window (24) or one per parameter set (the 2 candidates' widest windows)
         expect(out.dispersion.all_windows.trials).toBe(24);
         expect(out.dispersion.one_per_set.trials).toBe(2);
@@ -287,7 +289,8 @@ describe('the statistics of a walk-forward', () => {
             r.weekly_r.values).sharpe);
         const larger = S.sampleVariance(widest) > S.sampleVariance(all) ? widest : all;
         expect(out.dispersion.used).toBe(larger === widest ? 'one_per_set' : 'all_windows');
-        const direct = S.deflatedSharpe({weekly: series.values, trials: 24, trialSharpes: larger});
+        const direct = S.deflatedSharpeFromMoments({...S.weeklyMoments(series.values), trials: 2,
+            variance: S.sampleVariance(larger)});
         expect(w.dsr.status).toBe('ok');
         expect(w.dsr.value).toBe(direct.value);
         expect(w.dsr.variance).toBe(Math.max(S.sampleVariance(widest), S.sampleVariance(all)));
@@ -315,15 +318,23 @@ describe('the statistics of a walk-forward', () => {
     test('N never falls below the number of candidates tried', () => {
         const {rows, counts} = full;
         const at = (n, rs = rows) => findWf(S.ledgerStatistics(rs, {overall: Object.assign({}, counts.overall,
-            {new_trials: n}), families: counts.families}), 'wf-main');
+            {distinct_configurations: n}), families: counts.families}), 'wf-main');
         expect(at(30).dsr.trials).toBe(30);
-        // Every window a repeat of an earlier identical run: the ledger counts no new trial, N is still C = 2
+        // A distinct ledger count of one still deflates against both candidates.
         const repeats = rows.map(r => Object.assign({}, r, {repeat_of: 'tr_0000000000000000'}));
-        const w = at(0, repeats);
+        const w = at(1, repeats);
         expect(w.status).toBe('complete');
         expect(w.dsr.trials).toBe(2);
         expect(w.dsr.reason).toBe('too_few_finished_trials');            // repeats are not in the dispersion
     });
+
+    test('the declared walk-forward candidate count floors B1 even when the ledger records one configuration',
+        async () => {
+            const {rows, counts} = await walkForward(config(), {id: 'wf-floor', behave: () => ({params: {}})});
+            expect(counts.overall).toMatchObject({distinct_configurations: 1, new_trials: 24});
+            const out = S.ledgerStatistics(rows, counts);
+            expect(findWf(out, 'wf-floor').dsr).toMatchObject({status: 'ok', trials: 2});
+        });
 
     test('PBO: one column per candidate, its training trial on the last fold', () => {
         const {rows, counts} = full;
@@ -383,7 +394,7 @@ describe('the statistics of a walk-forward', () => {
         expect(p.spa.model_walk_forwards).toEqual(['wf-p', 'wf-q']);
         expect(p.spa.models).toBe(2);
         expect(p.spa.not_aligned).toEqual(['wf-r']);
-        expect(findWf(out, 'wf-q').dsr.trials).toBe(counts.overall.new_trials);
+        expect(findWf(out, 'wf-q').dsr.trials).toBe(counts.overall.distinct_configurations);
         // A missing training window makes the walk-forward incomplete, named for every statistic (a missing test
         // window alone would read as a flat fold, which is what it is when the later folds ran)
         const cut = rows.filter(r => !(r.purpose.startsWith('walk-forward wf-q') &&
@@ -395,7 +406,7 @@ describe('the statistics of a walk-forward', () => {
     test('walkForwardStatistics returns one walk-forward\'s trial-adjusted result, or null', () => {
         const {rows, counts} = full;
         const w = S.walkForwardStatistics(rows, counts, 'wf-main');
-        expect(w).toMatchObject({id: 'wf-main', status: 'complete', trials: {n: 24}});
+        expect(w).toMatchObject({id: 'wf-main', status: 'complete', trials: {n: 2, new_trials: 24}});
         expect(w.dsr.status).toBe('ok');
         expect(S.walkForwardStatistics(rows, counts, 'wf-main', {config12: w.config12}).id).toBe('wf-main');
         expect(S.walkForwardStatistics(rows, counts, 'wf-main', {config12: '000000000000'})).toBeNull();

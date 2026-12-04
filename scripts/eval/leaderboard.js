@@ -101,7 +101,9 @@ function run(argv, out = console.log, dirs = {}) {
     }
     const board = write(dirs);
     out(`Wrote eval/leaderboard/${JSON_FILE} and ${MD_FILE}: ${board.summary.entries} entries, ` +
-        `${board.summary.scored} scored, ${board.summary.promoted} promoted; N = ${board.trials.n}; ` +
+        `${board.summary.scored} scored, ${board.summary.promoted} promoted; N = ${board.trials.n} distinct ` +
+        `configurations; ${board.trials.new_trials} raw records, ` +
+        `${board.trials.duplicate_records} duplicate records; ` +
         `${board.summary.refused_cards} refused card(s).`);
     return 0;
 }
