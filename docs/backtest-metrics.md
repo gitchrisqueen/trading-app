@@ -88,6 +88,7 @@ the trade log uses the latest report at or before the entry order. A run made be
 | `r_multiple`, `r_null_reason`, `fees_r`, `funding_r` | R and its parts; the reason when R is empty |
 | `holding_minutes`, `bars_in_position` | Exit minus entry; the same plus the bar the exit happened in |
 | `mae_r`, `mfe_r`, `excursion_reason` | Worst and best excursion in R; the reason when empty |
+| `zf_fvg_present`, `zf_fvg_size_ratio`, `zf_order_block` | Zone features of the entry zone (V10, [zone-features.md](zone-features.md)). Empty for a run without them and for a decision with none |
 
 Times are 1-minute bar open times: a fill is dated to the bar it happened in.
 

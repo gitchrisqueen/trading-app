@@ -354,6 +354,7 @@ function buildTradeLog({ledger, requests, decisions = [], spec, bars = null, mar
         const exc = complete ? excursions(bars, trip.long, entryMs, exitMs, entryPrice, exitPrice, riskPrice) :
             {mae_r: null, mfe_r: null, excursion_reason: 'trade has no exit'};
         const oe = decision && decision.oddsEnhancer ? decision.oddsEnhancer : null;
+        const zf = decision && decision.zoneFeatures ? decision.zoneFeatures : null;     // V10, docs/zone-features.md
 
         trades.push({
             trade_id: trades.length + 1,
@@ -402,6 +403,9 @@ function buildTradeLog({ledger, requests, decisions = [], spec, bars = null, mar
             mae_r: exc.mae_r,
             mfe_r: exc.mfe_r,
             excursion_reason: exc.excursion_reason,
+            zf_fvg_present: zf ? zf.fvgPresent : null,
+            zf_fvg_size_ratio: zf ? zf.fvgSizeRatio : null,
+            zf_order_block: zf ? zf.orderBlock : null,
         });
     }
 
@@ -432,6 +436,7 @@ const CSV_COLUMNS = Object.freeze([
     'entry_time', 'entry_price', 'entry_amount', 'exit_time', 'exit_price', 'exit_reason', 'open_at_end',
     'fees_ccy', 'funding_ccy', 'gross_pnl_ccy', 'net_pnl_ccy', 'net_pnl_usd', 'r_multiple', 'r_null_reason',
     'fees_r', 'funding_r', 'holding_minutes', 'bars_in_position', 'mae_r', 'mfe_r', 'excursion_reason',
+    'zf_fvg_present', 'zf_fvg_size_ratio', 'zf_order_block',
 ]);
 
 function csvCell(value) {

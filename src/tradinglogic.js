@@ -17,6 +17,7 @@ const exits = require('./engine/exits');
 const fundingFilter = require('./engine/fundingfilter');
 const slowTrend = require('./engine/slowtrend');
 const zoneBreak = require('./engine/zonebreak');
+const zoneFeatures = require('./engine/zonefeatures');
 const minRiskCost = require('./engine/minriskcost');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
     require('./engine/params');
@@ -1045,6 +1046,12 @@ class TradingLogic {
      */
     measureNewZones(timeframe, zoneMap, previous) {
         oddsEnhancers.measureZones(zoneMap, previous, this.getBarSource(timeframe), this.params);
+        if (this.onDecision) {
+            // V10: zone features for the decision record (docs/zone-features.md); nothing reads them, so a run
+            // without a decision callback skips them
+            zoneFeatures.featureZones(zoneMap, this.getBarSource(timeframe),
+                tlUtils.getTimeFrameInMinutes(timeframe) * 60 * 1000, this.clock.now());
+        }
     }
 
     /**
@@ -1936,7 +1943,8 @@ class TradingLogic {
                     let facts = {
                         zone: sources[i].zone, role: sources[i].timeframe, timeframe: this[sources[i].timeframe],
                         curve: curveKey, trend: trendKey, rewardRisk: rr, oddsEnhancerScore: oeScoreTotal,
-                        entryMode: decision.entryMode};
+                        entryMode: decision.entryMode,
+                        zoneFeatures: entryZones[i].zone.features || null};
                     // Entry filters (variants, off by default) see only a bracket that passed every rule. A blocked
                     // bracket is not queued, so it replaces no queued bracket of its zone pair either
                     let filter = this.entryFilter(bracketOrder);
