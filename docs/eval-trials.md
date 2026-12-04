@@ -46,6 +46,8 @@ one timeframe set. The rule for the ledger:
 
 - Lower case letters, digits, `.`, `_` and `-`, starting with a letter or digit, at most 64 characters.
 - One family per hypothesis, named after the plan's variant id and a short slug: `zone-baseline`, `v02-slow-trend`, `v03-zone-break`, `v05-tsmom`. All the parameter sets you try for that hypothesis share the family; a new hypothesis gets a new family.
+- Every candidate in a walk-forward uses the strategy from its base config. A different strategy is a separate
+  hypothesis and gets its own family. [Walk-forward candidate keys](backtest-walkforward.md#candidate-keys)
 - Do not rename a family to make its count smaller, and do not split one hypothesis across families so each looks small. The overall count across families is recorded too, and the statistics use it.
 - `purpose` is free text (at most 500 characters): why this trial was run.
 

@@ -918,17 +918,18 @@ describe('the committed ledger', () => {
         expect(trials.findLocalPathRecords(trials.loadLedgers(trials.DEFAULT_TRIALS_DIR))).toEqual([]);
     });
 
-    test('the committed ledger has 35 configurations and t134 adds one', () => {
+    test('t134 adds one configuration and 41 raw records to the committed ledger', () => {
+        // Deltas, not totals: later ledger files must not break this test
         const view = trials.loadLedgers(trials.DEFAULT_TRIALS_DIR);
         const list = trials.buildTrials(view);
         const withoutT134 = list.filter(t => !t.writer.startsWith('t134-bounded-bars'));
         expect(list.length - withoutT134.length).toBe(42);
-        expect(trials.countTrials(list).overall).toMatchObject({
-            distinct_configurations: 35, new_trials: 125, duplicate_records: 90,
-        });
-        expect(trials.countTrials(withoutT134).overall).toMatchObject({
-            distinct_configurations: 34, new_trials: 84, duplicate_records: 50,
-        });
+        const all = trials.countTrials(list).overall;
+        const rest = trials.countTrials(withoutT134).overall;
+        expect(all.distinct_configurations - rest.distinct_configurations).toBe(1);
+        expect(all.new_trials - rest.new_trials).toBe(41);
+        expect(all.duplicate_records).toBe(all.new_trials - all.distinct_configurations);
+        expect(all.distinct_configurations).toBeLessThan(all.new_trials);
         const key = row => JSON.stringify([row.family, row.strategy, row.param_hash]);
         const earlier = new Set(trials.summaryTable(withoutT134).filter(row => !row.amended).map(key));
         const added = new Set(trials.summaryTable(list).filter(row => !row.amended).map(key)

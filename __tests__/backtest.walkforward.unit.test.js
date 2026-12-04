@@ -8,8 +8,11 @@
  * engine and no data are needed; the engine adapter has its own test (backtest.walkforward-command.unit.test.js).
  */
 
+const fs = require('fs');
+const path = require('path');
 const wf = require('../src/backtest/walkforward');
 const {HoldoutError, loadConfig} = require('../src/backtest/holdout');
+const {RUN_CONFIG_KEYS} = require('../scripts/backtest/run');
 
 const HOUR_MS = 3600 * 1000;
 const BOUNDARY = loadConfig().holdoutStartMs;
@@ -215,7 +218,8 @@ describe('candidates', () => {
         const many = Array.from({length: 33}, (_, i) => ({stopBufferTicks: i}));
         expect(() => norm({candidates: many}))
             .toThrow(/Too many candidates: 33 candidates were given, and the limit is 32/);
-        expect(() => norm({candidates: undefined, grid: {a: [1, 2, 3, 4, 5, 6], b: [1, 2, 3, 4, 5, 6]}}))
+        const values = [1, 2, 3, 4, 5, 6];
+        expect(() => norm({candidates: undefined, grid: {stopBufferTicks: values, stopBufferAtr: values}}))
             .toThrow(/Too many candidates: the grid has more than 32/);
         expect(norm({candidates: many.slice(0, 32)}).candidates).toHaveLength(32);
         try {
@@ -238,7 +242,8 @@ describe('candidates', () => {
         [{candidates: []}, /must not be empty/],
         [{candidates: [1]}, /Candidate 1 must be an object/],
         [{candidates: [{exitPlan: 'plan1'}, {exitPlan: 'plan1'}]}, /repeats an earlier candidate/],
-        [{candidates: [{a: 1, b: 2}, {b: 2, a: 1}]}, /repeats an earlier candidate/],
+        [{candidates: [{exitPlan: 'plan1', stopBufferTicks: 2}, {stopBufferTicks: 2, exitPlan: 'plan1'}]},
+            /repeats an earlier candidate/],
         [{candidates: [{from: '2022-02-01'}]}, /may not set from/],
         [{candidates: [{data: {manifest: 'other'}}]}, /may not set data/],
         [{candidates: [{instrument: 'ETH-PERPETUAL'}]}, /may not set instrument/],
@@ -248,13 +253,121 @@ describe('candidates', () => {
         [{candidates: [{fundingHistory: 'funding.csv'}]}, /may not set fundingHistory/],
         [{candidates: undefined, grid: {marketSetup: ['spec', 'legacy']}}, /may not set marketSetup/],
         [{candidates: undefined, grid: {fundingHistory: [null]}}, /may not set fundingHistory/],
-        [{candidates: [JSON.parse('{"__proto__": {"x": 1}}')]}, /may not use the key __proto__/],
-        [{candidates: undefined, grid: JSON.parse('{"constructor": [1]}')}, /grid may not use the key/],
         [{candidates: undefined, grid: {broker: [{}]}}, /may not set broker/],
         [{candidates: undefined, grid: {}}, /grid must be an object/],
-        [{candidates: undefined, grid: {a: []}}, /grid.a must be a non-empty list/],
+        [{candidates: undefined, grid: {exitPlan: []}}, /grid.exitPlan must be a non-empty list/],
     ])('refuses a bad candidate set %j', (extra, message) => {
         expect(() => norm(extra)).toThrow(message);
+    });
+
+    test.each([
+        ['strategy', 'tsmom', /fixed.*hypothesis/],
+        ['tsmom', {}, /fixed.*account risk/],
+        ['carry', {}, /fixed.*benchmark/],
+        ['sizingMode', 'legacy', /fixed.*account risk/],
+        ['instrumentSpec', {}, /fixed.*market/],
+        ['startingEquity', 100, /fixed.*account/],
+        ['someNewKey', true, /not a run-config key \(check the spelling\)/],
+        ['__proto__', {}, /not a run-config key \(check the spelling\)/],
+        ['constructor', {}, /not a run-config key \(check the spelling\)/],
+        ['prototype', {}, /not a run-config key \(check the spelling\)/],
+    ])('refuses %s in an explicit candidate and in a grid', (key, value, reason) => {
+        const message = new RegExp(`Candidate 1 may not set ${key}: ${reason.source}`);
+        expect(() => wf.expandCandidates({candidates: [{[key]: value}]}, 32)).toThrow(message);
+        expect(() => wf.expandCandidates({grid: {[key]: [value]}}, 32)).toThrow(message);
+    });
+
+    test('validates all grid keys before sizing or building the product', () => {
+        const grid = {entryMode: Array(33).fill('limit'), someNewKey: [true]};
+        expect(() => wf.expandCandidates({grid}, 32)).toThrow(/Candidate 1 may not set someNewKey: not a run-config/);
+    });
+
+    test.each([
+        ['contextRules', 'spec'],
+        ['zoneDetection', 'spec'],
+        ['freshnessRules', 'spec'],
+        ['scoringRules', 'spec'],
+        ['scoreMode', 'threshold'],
+        ['exitRules', 'spec'],
+        ['exitPlan', 'plan1'],
+        ['trailMode', 'technical'],
+        ['entryMode', 'limit'],
+        ['stopBufferTicks', 2],
+        ['stopBufferAtr', 0.25],
+        ['timeStopBars', 10],
+        ['partialTarget', null],
+        ['slowTrendGate', 'on'],
+        ['fundingFilter', 'on'],
+        ['minRiskCostMultiple', 3],
+        ['zoneTradeMode', 'break_retest'],
+        ['timeframes', 'daily'],
+    ])('allows %s in an explicit candidate and in a grid', (key, value) => {
+        const expected = [{id: 'c01', overrides: {[key]: value}}];
+        expect(wf.expandCandidates({candidates: [{[key]: value}]}, 32)).toEqual(expected);
+        expect(wf.expandCandidates({grid: {[key]: [value]}}, 32)).toEqual(expected);
+    });
+});
+
+describe('run config candidate classifications', () => {
+    const addFix = 'add each key to TUNABLE_KEYS (a zones rule, entry or exit parameter) or to FIXED_KEYS (anything ' +
+        'that touches the market, data, costs, funding, account, sizing or strategy, with its reason) in ' +
+        'src/backtest/walkforward.js, then update docs/backtest-walkforward.md';
+    const removeFix = 'remove each key from TUNABLE_KEYS or FIXED_KEYS in src/backtest/walkforward.js: the run ' +
+        'command (RUN_CONFIG_KEYS in scripts/backtest/run.js) no longer accepts it';
+
+    test('every accepted run config key is classified', () => {
+        const classified = [...wf.TUNABLE_KEYS, ...Object.keys(wf.FIXED_KEYS)];
+        const unclassified = RUN_CONFIG_KEYS.filter(key => !classified.includes(key));
+        expect({unclassified, fix: addFix}).toEqual({unclassified: [], fix: addFix});
+    });
+
+    test('every classified key is accepted by the run command', () => {
+        const classified = [...wf.TUNABLE_KEYS, ...Object.keys(wf.FIXED_KEYS)];
+        const stale = classified.filter(key => !RUN_CONFIG_KEYS.includes(key));
+        expect({stale, fix: removeFix}).toEqual({stale: [], fix: removeFix});
+    });
+
+    test('a fixed key is refused with its reason and where to set it', () => {
+        expect(() => wf.expandCandidates({candidates: [{broker: {}}]}, 32)).toThrow(/fixed because .*; set it in base/);
+    });
+
+    test('a run-config key that nobody classified is refused with where to classify it', () => {
+        jest.isolateModules(() => {
+            const real = jest.requireActual('../scripts/backtest/run');
+            jest.doMock('../scripts/backtest/run', () => ({RUN_CONFIG_KEYS: [...real.RUN_CONFIG_KEYS, 'brandNewKey']}));
+            const fresh = require('../src/backtest/walkforward');
+            expect(() => fresh.expandCandidates({candidates: [{brandNewKey: 1}]}, 32)).toThrow(
+                /a run-config key that nobody has classified: add it to TUNABLE_KEYS or FIXED_KEYS in src\/backtest/);
+            expect(() => fresh.expandCandidates({candidates: [{typoKey: 1}]}, 32)).toThrow(/not a run-config key/);
+        });
+        jest.dontMock('../scripts/backtest/run');
+    });
+
+    test('tunable and fixed keys are disjoint', () => {
+        expect(wf.TUNABLE_KEYS.filter(key => Object.keys(wf.FIXED_KEYS).includes(key))).toEqual([]);
+    });
+
+    test.each([
+        ['backtests/go-no-go', '.walkforward.json'],
+        ['docs/examples', '.json'],
+    ])('committed walk-forward configs in %s use only tunable candidate keys', (dir, suffix) => {
+        const folder = path.join(__dirname, '..', dir);
+        const files = fs.readdirSync(folder).filter(file => file.endsWith(suffix));
+        expect(files.length).toBeGreaterThan(0);
+        for (const file of files) {
+            const config = JSON.parse(fs.readFileSync(path.join(folder, file), 'utf8'));
+            if (!config.candidates && !config.grid) continue;       // a plain run config, not a walk-forward
+            let sets;
+            try {
+                sets = wf.expandCandidates(config, config.maxCandidates ?? wf.MAX_CANDIDATES);
+            } catch (e) {
+                throw new Error(`${file}: ${e.message}`);
+            }
+            const keys = sets.flatMap(set => Object.keys(set.overrides));
+            const refused = keys.filter(key => !wf.TUNABLE_KEYS.includes(key));
+            expect({file, refused}).toEqual({file, refused: []});
+            expect(sets.length).toBeGreaterThan(0);
+        }
     });
 });
 
