@@ -17,6 +17,7 @@
 
 const {PRESETS} = require('./runner');
 const {computeMetrics} = require('./metrics');
+const {csvCell} = require('./csvcell');
 
 const DAY_MS = 24 * 3600 * 1000;
 const WEEK_MS = 7 * DAY_MS;
@@ -288,10 +289,10 @@ function weeksCsv(s) {
     const labels = s.legs.map(l => l.label);
     const header = ['week_start'].concat(...labels.map(l => [`${l} trades`, `${l} r`]),
         ['trades', 'legs_with_trades']);
-    const rows = [header.map(h => (/[",]/.test(h) ? `"${h}"` : h)).join(',')];
+    const rows = [header.map(csvCell).join(',')];        // every cell goes through the formula guard (#301)
     for (const w of (s.overlap ? s.overlap.weeks : [])) {
         rows.push([w.week_start].concat(...w.legs.map(c => [c.trades, Math.round(c.r * 1e6) / 1e6]),
-            [w.trades, w.legs_with_trades]).join(','));
+            [w.trades, w.legs_with_trades]).map(csvCell).join(','));
     }
     return rows.join('\n') + '\n';
 }
