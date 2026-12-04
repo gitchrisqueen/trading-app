@@ -1,0 +1,65 @@
+# Mutation testing on the rule modules
+
+Mutation testing checks the tests, not the code. [Stryker](https://stryker-mutator.io) makes small changes to a source file one at a time (a `<` turned into `<=`, a `+` into a `-`, a condition forced to `true`). Each change is a mutant. A mutant is killed when a test fails on it, and survives when every test still passes. The score is `(killed + timeout) / (killed + timeout + survived + no coverage)`. A surviving mutant is a behaviour the tests do not pin.
+
+This is task E06f of [the strategy alignment plan](plans/strategy-alignment-plan.md). The target is a score of 70% or more on each rule module under `src/engine/`: candles, zones, freshness, curve, trend, matrix, oddsenhancers, sizing, exits and tradeplan.
+
+CI does not run it. It takes hours for all modules, so it is a measurement made by hand, and the scores below are "measured on a date at a SHA, not reproduced by CI". `npm test` and `npm run build` are unchanged by it.
+
+## Running it
+
+Prerequisites: Node 22 and `npm ci`. No network, credentials or exchange account are needed.
+
+```bash
+npm run eval:mutation -- sizing      # one module
+npm run eval:mutation -- all         # every module, one after another (hours)
+```
+
+`scripts/eval/mutation.js` runs Stryker (`stryker.config.json`) on `src/engine/<module>.js` with a Jest config (`jest.mutation.config.js`) whose test set is only that module's unit suites. The suites per module are the `MODULES` table in the script: the module's own tests plus the direct consumers that reach it. The replay, tradinglogic and `eval.golden` suites are not in any set, so a module's own tests have to kill its mutants. It also keeps the run cheap: Stryker runs the whole selected test set once for every static mutant (one that runs when the file is loaded), and the full 3,771-test set takes about four minutes for one dry run.
+
+The script waits while the one-minute load average is above 12, runs with `concurrency: 2`, and exits non-zero when a score is under the 70% break threshold. It writes `reports/mutation/<module>.json` and `reports/mutation/index.html` (the `reports/` folder is gitignored). A module takes from a few minutes to about 25 minutes (exits, the longest, took 21). Run it detached, not in a foreground call that may be killed:
+
+```bash
+nohup npm run eval:mutation -- all > mutation.log 2>&1 &
+```
+
+`engine.boundedbars` is left out of the zones, trend and tradeplan sets on purpose. It builds a whole `TradingLogic` when it loads, so every mutant it reaches is static, and a zones run with it had not finished after an hour, against 2 minutes without it. Its consequence is that `specRetainFromIndex` in `trend.js` has no test in the trend set (see the trend row below).
+
+`ignoreStatic` is off. No module was skipped.
+
+`babel.config.js` and `.babelrc.js` return an empty config only when `STRYKER_PARSE_ONLY=1` is set and the caller has no name. Stryker's own Babel 8 parses sources that way. Jest's `babel-jest` names itself and `npm run build` sets neither, so both behave as before. `jest.config.js` ignores `.stryker-tmp/` so that Stryker's sandbox copy is never picked up as tests.
+
+## Scores
+
+Measured on 2026-12-03 and 2026-12-04, one module per run. Source: the merge of `origin/master` at `a0bd226` into this branch, commit `d8a9101`. Not reproduced by CI. Stryker's `RuntimeError` mutants (ones that crash the runner and cannot be tested) are not in the score.
+
+| Module | Score | Killed | Survived | Timeout | No coverage | Runtime error | Mutants |
+|---|---|---|---|---|---|---|---|
+| candles.js | 78.0% | 78 | 15 | 0 | 7 | 0 | 100 |
+| freshness.js | 80.7% | 179 | 37 | 5 | 7 | 0 | 228 |
+| matrix.js | 90.4% | 94 | 10 | 0 | 0 | 84 | 188 |
+| oddsenhancers.js | 87.7% | 236 | 33 | 0 | 0 | 0 | 269 |
+| sizing.js | 82.6% | 256 | 43 | 0 | 11 | 38 | 348 |
+| exits.js | 78.4% | 531 | 141 | 11 | 8 | 0 | 691 |
+| tradeplan.js | 76.6% | 128 | 39 | 0 | 0 | 1 | 168 |
+| curve.js | 62.5% | 160 | 39 | 0 | 57 | 0 | 256 |
+| zones.js | 59.9% | 314 | 148 | 16 | 73 | 0 | 551 |
+| trend.js | 36.4% | 120 | 55 | 0 | 155 | 0 | 330 |
+
+Seven of ten modules are at 70% or more. The three below it are the follow-up work (E06f-a for curve and trend, E06f-b for zones). Most of the trend gap is no coverage: the legacy trend path and `specRetainFromIndex` have no test in the trend set. Most of curve's is `pickZonesLegacy` and the placement code that follows it.
+
+Before master was merged (head `7ae25d7`, the same runner), the scores were candles 78.0, zones 84.4, freshness 90.5, curve 62.5, trend 49.4, matrix 90.4, oddsenhancers 87.7, sizing 82.6, exits 84.1 and tradeplan 70.3. Master added code to zones, freshness, exits, trend and tradeplan faster than it added tests that kill its mutants, which is what the lower numbers there show.
+
+## Equivalent mutants
+
+An equivalent mutant changes the code without changing any behaviour a test could see, so no test can kill it. None are classed yet. They are classed module by module in the follow-up PRs, each with the line, the mutation and the reason, never with a blanket ignore (no `// Stryker disable` comment and no `mutator.excludedMutations` entry exists). The seven modules at 70% or more were not worked through for equivalents, and their surviving mutants are counted as survivors above.
+
+## Reading a result
+
+Open `reports/mutation/index.html`, or print the survivors of a module:
+
+```bash
+node -e "const d=require('./reports/mutation/zones.json');for(const f of Object.values(d.files))for(const m of f.mutants)if(m.status==='Survived')console.log(m.location.start.line,m.mutatorName,m.replacement)"
+```
+
+A survivor is fixed by a test that asserts a result the mutant would change. A survivor is not fixed by a test that calls the line and asserts nothing about it.
