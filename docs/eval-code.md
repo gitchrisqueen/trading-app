@@ -192,10 +192,34 @@ timeout, which is the failure to expect on a very slow runner.
   (above), not perturbed.
 - Leaks that act only on data shapes the fixtures lack: bars with gaps, a manifest with recorded gaps, a different
   venue or an instrument with a spec of its own.
-- The portfolio runner and the walk-forward runner. They run every leg and window through the same `runFromConfig`
-  that is covered here, but the pooling and the window selection are not: issue #182.
+- Anything the runner test below does not reach: it uses `tsmom` on sparse daily bars only, so the R-based overlap
+  rows of the portfolio summary are empty there and no zones leg or window is run. A leak that only the zones engine
+  would show inside a leg or window is covered by the single-run test above, not by this one. The walk-forward
+  selection with several candidates runs on a small stand-in window runner, not on the engine (a `tsmom` base takes
+  one candidate), and its training scores for the real windows use a fixed risk unit that the test chooses.
 - Strategy logic that is correct today and not exercised: the `zones` scenario runs the default parameters, and a leak
   that only a legacy rule set or a non-default exit plan would show needs its own scenario.
+
+### The portfolio and walk-forward runners (issue #182)
+
+`__tests__/eval.lookahead.runners.unit.test.js` (also run by `npm run eval:lookahead`) applies the same idea to the two
+runners that call `runFromConfig` once per leg or window. It uses `tsmom` on sparse daily synthetic bars, so each test
+runs in seconds. It changes no code in `src/` or `scripts/`.
+
+- **Portfolio** (`runPortfolio`, two legs on different paths). One leg's bars are changed (`shift`, `reflect`, `nudge`)
+  from a cut time T on. The other leg's trades, ledger hash and summary row must be identical to the original run. The
+  changed leg's trades that closed before T must be identical, and so must the pooled summary rebuilt from those
+  trades and the weekly overlap rows that start before T's week. Trial ids carry the wall clock, so the test pins the
+  trial start time to make summary rows comparable.
+- **Walk-forward** (`runWalkForward`). Changing the bars after a fold's training window ends must change none of that
+  fold's candidate scores or its selected candidate. Changing them after its test window ends must also change none of
+  its test trades, while the next fold's trades do change. The stitched out-of-sample trades of the first fold must
+  equal those of a walk-forward whose data and `to` end at that fold's test boundary. This runs on the real window
+  runner (one candidate) and on a stand-in window runner with three candidates, so that selection compares different
+  scores.
+- **Negative controls.** The portfolio check must fail when leg 1 is made to read leg 2's bars one day ahead, and
+  must pass on the clean run. The walk-forward check must fail for a stand-in that scores candidates in training
+  with bars from the next window, and must pass for the honest stand-in.
 
 ## Determinism test (E06c)
 
