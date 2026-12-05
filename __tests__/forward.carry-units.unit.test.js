@@ -1,0 +1,179 @@
+'use strict';
+
+// The public systemd unit templates for the carry paper test (issue #340). The files are parsed, never installed.
+
+const fs = require('fs');
+const path = require('path');
+
+const DIR = path.join(__dirname, '..', 'scripts', 'forward', 'systemd');
+const read = (name) => fs.readFileSync(path.join(DIR, name), 'utf8');
+
+/** Parses a unit file: {Section: [[key, value], ...]}. Comments and blank lines are dropped. */
+function parseUnit(text) {
+    const out = {};
+    let section = null;
+    for (const raw of text.split('\n')) {
+        const line = raw.trim();
+        if (line === '' || line.startsWith('#') || line.startsWith(';')) {
+            continue;
+        }
+        const head = /^\[([A-Za-z]+)\]$/.exec(line);
+        if (head) {
+            section = head[1];
+            out[section] = out[section] || [];
+            continue;
+        }
+        const eq = line.indexOf('=');
+        if (section === null || eq < 1) {
+            throw new Error(`not a unit line: ${raw}`);
+        }
+        out[section].push([line.slice(0, eq), line.slice(eq + 1)]);
+    }
+    return out;
+}
+const values = (unit, section, key) => (unit[section] || []).filter((kv) => kv[0] === key).map((kv) => kv[1]);
+const one = (unit, section, key) => {
+    const v = values(unit, section, key);
+    expect(v).toHaveLength(1);
+    return v[0];
+};
+
+const FILES = ['carry-fwd-paper.service', 'carry-fwd-watch.service', 'carry-fwd-watch.timer',
+    'carry-fwd-watch.service.d/10-paths.conf.example', 'README.md'];
+
+describe('carry-fwd-paper.service', () => {
+    const unit = parseUnit(read('carry-fwd-paper.service'));
+
+    test('restarts on failure after 60 s, at most 5 starts an hour', () => {
+        expect(one(unit, 'Service', 'Restart')).toBe('on-failure');
+        expect(one(unit, 'Service', 'RestartSec')).toBe('60');
+        expect(one(unit, 'Unit', 'StartLimitIntervalSec')).toBe('3600');
+        expect(one(unit, 'Unit', 'StartLimitBurst')).toBe('5');
+    });
+
+    test('is sandboxed and writes only to the state folder', () => {
+        expect(one(unit, 'Service', 'NoNewPrivileges')).toBe('yes');
+        expect(one(unit, 'Service', 'ProtectSystem')).toBe('strict');
+        expect(one(unit, 'Service', 'PrivateTmp')).toBe('yes');
+        expect(one(unit, 'Service', 'ReadWritePaths')).toBe('<STATE_DIR>');
+    });
+
+    test('runs the runner from the checkout', () => {
+        expect(one(unit, 'Service', 'WorkingDirectory')).toBe('<CHECKOUT>');
+        expect(one(unit, 'Service', 'ExecStart')).toBe('/usr/bin/env node scripts/forward/carry-paper.js');
+    });
+
+    test('sets only the four variables section 5.1 allows', () => {
+        const names = values(unit, 'Service', 'Environment').map((v) => v.split('=')[0]).sort();
+        expect(names).toEqual(['CARRY_FWD_CONFIG_SHA256', 'CARRY_FWD_EXPECTED_COMMIT', 'CARRY_FWD_POINT0',
+            'TRADING_KILL_SWITCH_FILE']);
+    });
+
+    test('is installable as a user unit', () => {
+        expect(one(unit, 'Install', 'WantedBy')).toBe('default.target');
+    });
+
+    test('does not pass --scratch-state: that flag belongs to the rehearsal copy', () => {
+        expect(one(unit, 'Service', 'ExecStart')).not.toContain('--scratch-state');
+    });
+});
+
+describe('carry-fwd-watch.service and its timer', () => {
+    const service = parseUnit(read('carry-fwd-watch.service'));
+    const timer = parseUnit(read('carry-fwd-watch.timer'));
+    const dropin = parseUnit(read('carry-fwd-watch.service.d/10-paths.conf.example'));
+
+    test('the service is a one-shot run of the watcher, sandboxed, writing only to its status folder', () => {
+        expect(one(service, 'Service', 'Type')).toBe('oneshot');
+        expect(one(service, 'Service', 'WorkingDirectory')).toBe('<CHECKOUT>');
+        expect(one(service, 'Service', 'ExecStart')).toBe('/usr/bin/env node scripts/forward/carry-watch.js');
+        expect(one(service, 'Service', 'NoNewPrivileges')).toBe('yes');
+        expect(one(service, 'Service', 'ProtectSystem')).toBe('strict');
+        expect(one(service, 'Service', 'PrivateTmp')).toBe('yes');
+        expect(one(service, 'Service', 'ReadWritePaths')).toBe('<WATCH_STATE_DIR>');
+    });
+
+    test('the service itself sets no watcher variable: the drop-in does', () => {
+        expect(values(service, 'Service', 'Environment')).toEqual([]);
+    });
+
+    test('the timer fires at 08:15 UTC and hourly after, and catches up after downtime', () => {
+        expect(one(timer, 'Timer', 'OnCalendar')).toBe('*-*-* *:15:00 UTC');
+        expect(one(timer, 'Timer', 'Persistent')).toBe('true');
+        expect(one(timer, 'Timer', 'Unit')).toBe('carry-fwd-watch.service');
+        expect(one(timer, 'Install', 'WantedBy')).toBe('timers.target');
+    });
+
+    test('the drop-in example sets the three watcher variables and nothing else', () => {
+        const env = values(dropin, 'Service', 'Environment');
+        expect(env.map((v) => v.split('=')[0]).sort()).toEqual(['CARRY_FWD_WATCH_LEDGER', 'CARRY_FWD_WATCH_STATUS',
+            'CARRY_FWD_WATCH_UNIT']);
+        expect(env).toContain('CARRY_FWD_WATCH_UNIT=carry-fwd-paper.service');
+        expect(Object.keys(dropin)).toEqual(['Service']);
+        expect(dropin.Service).toHaveLength(3);
+    });
+});
+
+describe('every template', () => {
+    test.each(FILES)('%s exists', (name) => {
+        expect(fs.existsSync(path.join(DIR, name))).toBe(true);
+    });
+
+    test.each(FILES)('%s: no EnvironmentFile, and no key, host name or channel', (name) => {
+        const text = read(name);
+        expect(text).not.toMatch(/^\s*EnvironmentFile\s*=/im);
+        expect(text).not.toMatch(/API_KEY|API_SECRET|SECRET|PASSWORD|TOKEN|1password|discord|webhook/i);
+        expect(text).not.toMatch(/localhost|\.ts\.net|\b10\.\d+\.\d+\.\d+|192\.168\.|100\.\d+\.\d+\.\d+/);
+    });
+
+    test.each(FILES)('%s: every absolute path is a placeholder path or /usr/bin/env', (name) => {
+        const text = read(name).split('\n').filter((l) => !/^\s*[#;]/.test(l)).join('\n');
+        const paths = [...text.matchAll(/(?:^|[\s=`("'])(\/[A-Za-z0-9_.<>\-/*~]+)/gm)].map((m) => m[1]);
+        for (const p of paths) {
+            expect(p).toBe('/usr/bin/env');
+        }
+        expect(text).not.toMatch(/\/home\/|\/Users\/|\/opt\/|\/srv\/|\/var\/|\/etc\/|\/root\/|\/mnt\/|\/tmp\/|~\//);
+    });
+
+    test('lines of the README are at most 120 characters', () => {
+        for (const line of read('README.md').split('\n')) {
+            expect(line.length).toBeLessThanOrEqual(120);
+        }
+    });
+
+    test('no template is a live unit: the drop-in carries the .example suffix', () => {
+        expect(fs.readdirSync(path.join(DIR, 'carry-fwd-watch.service.d'))).toEqual(['10-paths.conf.example']);
+    });
+});
+
+describe('README', () => {
+    const text = read('README.md');
+
+    test('covers install with npm ci', () => {
+        expect(text).toMatch(/npm ci/);
+    });
+
+    test('fixes the run order of the rehearsal unit, the watcher and the real unit', () => {
+        const order = ['rehearsal unit', 'watcher', 'remove', 'drop-in', 'disable', 'freeze', 'real unit', 'enable'];
+        const steps = (text.match(/^\d+\. .+$/gm) || []).join('\n').toLowerCase();
+        let at = -1;
+        for (const word of order) {
+            const i = steps.indexOf(word, at + 1);
+            expect({word, found: i > at}).toEqual({word, found: true});
+            at = i;
+        }
+    });
+
+    test('explains each inactive_reason and each failing check of the status file', () => {
+        for (const word of ['stopped-by-runner', 'failed', 'start-limit-hit', 'stopped-by-operator', 'not-loaded',
+            'unknown', 'unit-inactive', 'no-status-today', 'snapshot-stale', 'stood_down',
+            'carry-fwd-watch-status/1']) {
+            expect(text).toContain(word);
+        }
+    });
+
+    test('names the source of the STATUS check', () => {
+        expect(text).toMatch(/decision/);
+        expect(text).toMatch(/ledger/);
+    });
+});

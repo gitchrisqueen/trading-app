@@ -32,6 +32,7 @@ module.exports = {
         "**/src/backtest/simbroker.js",
         "**/src/engine/*.js",
         "**/src/strategies/*.js",
+        "**/scripts/forward/carry-watch.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/.stryker-tmp/**",
@@ -350,6 +351,14 @@ module.exports = {
             "statements": 99,
             "branches": 89,
             "functions": 99,
+            "lines": 99
+        },
+        // Carry paper test liveness watcher (issue #340). Floors just under measured 2026-12-05
+        // (99.14 / 91.47 / 93.93 / 99.54); the uncovered code is the default clock and stderr arrows of main().
+        "**/scripts/forward/carry-watch.js": {
+            "statements": 99,
+            "branches": 91,
+            "functions": 93,
             "lines": 99
         },
         // Funding-carry benchmark (issue #101). Measured 100 / 100 / 100 / 100 (statements / branches / functions /

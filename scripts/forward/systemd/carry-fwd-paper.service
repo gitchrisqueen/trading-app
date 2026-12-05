@@ -1,0 +1,37 @@
+# Template of the carry paper test runner's systemd user unit (issue #340; section 6 of
+# docs/go-no-go/forward-test-carry-testnet.md). Copy it, replace every <PLACEHOLDER>, and install the copy as a user
+# unit. See README.md in this folder. The runner holds no key: there is no EnvironmentFile= here, and none may be added.
+#
+#   <CHECKOUT>                  the dedicated clean checkout, at the forward frozen commit
+#   <STATE_DIR>                 the attempt's state folder (it holds ledger.jsonl); the only path the unit may write
+#   <KILL_SWITCH_FILE>          the kill-switch path of the runner config
+#   <FORWARD_FROZEN_COMMIT>     the forward frozen commit (40 hex), from the freeze block
+#   <RUNNER_CONFIG_SHA256>      the sha256 of scripts/forward/carry-paper.config.json (64 hex), from the freeze block
+#   <POINT0_ISO_UTC>            point 0, e.g. 2026-12-09T08:00:00Z, set by the operator after the freeze PR merges
+#
+# Section 5.1 allows these four Environment= lines and no other; the host is in the hashed config.
+
+[Unit]
+Description=Carry paper test runner (public market data only, no orders, no key)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=<CHECKOUT>
+Environment=CARRY_FWD_EXPECTED_COMMIT=<FORWARD_FROZEN_COMMIT>
+Environment=CARRY_FWD_CONFIG_SHA256=<RUNNER_CONFIG_SHA256>
+Environment=CARRY_FWD_POINT0=<POINT0_ISO_UTC>
+Environment=TRADING_KILL_SWITCH_FILE=<KILL_SWITCH_FILE>
+ExecStart=/usr/bin/env node scripts/forward/carry-paper.js
+Restart=on-failure
+RestartSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=<STATE_DIR>
+
+[Install]
+WantedBy=default.target

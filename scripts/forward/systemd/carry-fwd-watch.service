@@ -1,0 +1,18 @@
+# Template of the liveness watcher's systemd user unit (issue #340; section 6 of
+# docs/go-no-go/forward-test-carry-testnet.md). It holds no key and makes no network call. The unit, the ledger and the
+# status file are set in a drop-in, see carry-fwd-watch.service.d/10-paths.conf.example.
+#
+#   <CHECKOUT>          the dedicated clean checkout, the same one the runner uses
+#   <WATCH_STATE_DIR>   the folder of the status file; the only path this unit may write
+
+[Unit]
+Description=Carry paper test liveness watcher (reads the unit state and the ledger, no key, no network)
+
+[Service]
+Type=oneshot
+WorkingDirectory=<CHECKOUT>
+ExecStart=/usr/bin/env node scripts/forward/carry-watch.js
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=<WATCH_STATE_DIR>
