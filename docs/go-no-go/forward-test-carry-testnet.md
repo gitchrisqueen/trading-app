@@ -199,8 +199,10 @@ checked against A's own equity instead (E2).
 - **Start, fixed by the calendar:** point 0 is the first 08:00 UTC decision at least 24 hours after the freeze PR
   (section 10) merges, and never before 2026-12-09 08:00 UTC, so that the signal's 8-day warm-up starts after the
   spent holdout (section 4.3). After the merge the operator sets it in the unit as `CARRY_FWD_POINT0` (an ISO UTC
-  time, outside the config hash like the two values of section 5.1). The runner refuses to start without it, places no
-  order and records no decision before it, and writes it as the first line of the attempt's ledger. The runner must be
+  time, outside the config hash like the two values of section 5.1). The runner refuses to start without it, or unless
+  it is exactly 08:00:00 UTC and not before 2026-12-09T08:00:00Z. It places no order and records no decision before
+  it, and writes it as the first line of the attempt's ledger; on every restart it refuses to run if the value differs
+  from that line. At point 0 it refuses to decide, as OF5, if the subaccount holds under 2 BTC. The runner must be
   running for point 0. If it is not, that day counts as missed (OF1), and point 0 does not move; a second miss stops
   the attempt (OF1). The freeze block records the main market's 7-day signal and the rule's state (flat or short) when
   the block is written, and the result reports the time from the freeze PR's opening to its merge, so any choice of
@@ -296,19 +298,31 @@ retried.
 **How to stop it**, in this order:
 
 1. Create the kill-switch file: the absolute path in `TRADING_KILL_SWITCH_FILE`, set in the unit's environment and
-   held in the runner config, so its value is covered by the config hash. A running runner sees it within 5 minutes,
-   cancels any open order, closes the position with one reduce-only market order and exits (RL6).
+   held in the runner config, so its value is covered by the config hash (the runner refuses to start if the two
+   differ). Write the cause on its first line: `owner`, or `operator:RL<n>` or `operator:OF<n>` for the condition
+   that held. A running runner sees it within 5 minutes, cancels any open order, closes the position with one
+   reduce-only market order and exits.
 2. If the runner does not report `stopped` within 10 minutes, or is not running: stop the unit
    (`systemctl --user stop carry-fwd-testnet.service`).
-3. If the subaccount still holds a position: run the flatten command (section 9, item 9). It sends one reduce-only
-   market order to `test.deribit.com` only, for the whole position, and appends it to the ledger as `manual-flatten`.
+3. If the subaccount still holds a position: run the flatten command (section 9, item 9) with its required
+   `--cause` argument (the same string as the file's first line). It sends one reduce-only market order to
+   `test.deribit.com` only, for the whole position, and appends it to the ledger as `manual-flatten`, with the
+   `stopped` record if the runner wrote none.
    The owner, or the operator under the condition above, may run it. RL4 and the "Never" row of section 1.5 exempt it.
 4. Leave the kill-switch file in place. The attempt is over. A later attempt never reuses it (section 3.3).
 
-Every stop writes a `stopped` record with a `cause`: the limit (`RL1` to `RL6`) or failure (`OF1` to `OF6`) that
-tripped, `end` at point P, `owner`, or `operator:<RL or OF id>` when an operator used the kill switch because that
-condition held and the runner had not stopped. The runner writes it; the flatten command writes it when the runner
-could not. Section 7 reads the verdict row from it.
+Every stop writes a `stopped` record with a `cause`, so that each way of stopping maps to exactly one row of section 7:
+
+| How it stopped | `cause` written | Section 7 row |
+|---|---|---|
+| The runner trips RL1 to RL5, or RL6 from a halt in the risk state file | `RL<n>` | Stopped by a risk limit |
+| The runner trips OF1 to OF6 | `OF<n>` | Incomplete |
+| Point P | `end` | judged on the criteria |
+| Kill-switch file, first line `operator:RL<n>` or `operator:OF<n>` | that string | Stopped by a risk limit, or Incomplete |
+| Kill-switch file, first line `owner`, empty or unreadable | the RL or OF condition the runner finds on its next check, if one holds (whoever made the file); otherwise `owner` | as that condition, or Incomplete |
+| Flatten command with the runner dead | its `--cause` argument, checked against the same list | as above |
+
+The condition decides, not who acted: an owner stop while RL3 holds is recorded as `RL3`.
 
 ## 4. The pass bar
 
@@ -445,8 +459,10 @@ nothing else. That PR's merge starts the clock for point 0 (section 3.1). The ru
 tree. It reads the two values OF4 compares against from the unit's environment: `CARRY_FWD_EXPECTED_COMMIT` (the
 forward frozen commit) and `CARRY_FWD_CONFIG_SHA256` (the runner config's sha256). The operator copies both from the
 block into the unit before the pre-start checks; both are known before the freeze PR opens. The runner checks them at
-every start and at every daily check. The unit file itself is not hashed; what it may change is limited to those two
-values, the key file and the paths the runner config already fixes. The block names:
+every start and at every daily check. The unit file itself is not hashed. The operator may set in it only
+`CARRY_FWD_EXPECTED_COMMIT`, `CARRY_FWD_CONFIG_SHA256`, `CARRY_FWD_POINT0` (section 3.1),
+`TRADING_KILL_SWITCH_FILE` (which must equal the config's value) and the `EnvironmentFile=` path of the key. The block
+names:
 
 - the forward frozen commit and the code it holds: the runner, the watcher, the flatten command, the evaluation command
   and the guard purpose, each with the merge commit of its PR;
@@ -553,7 +569,9 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
     operator's secret helper, `agent-secret run "Deribit Testnet" <field> <variable> -- <command>`, nested once for
     each of the two variables, so the key never appears in the shell, its history or a log.
   - **The smoke subaccount.** The pre-start smoke order and flatten check run on a second, separate test subaccount,
-    with its own key (trade scope on that subaccount only), kept in two other fields of the same 1Password item. That
+    with its own key (trade scope on that subaccount only). The 1Password item "Deribit Testnet" holds four fields:
+    `API_KEY` and `API_SECRET` for the account under test, `SMOKE_API_KEY` and `SMOKE_API_SECRET` for the smoke
+    subaccount. That
     key never touches the account under test, and the runner never holds it.
   - The key is never written to the repository, the unit file, the ledger or a log. Rotating or revoking it is the
     owner's: the owner updates the item and the file together. A rejected key (OF5) or an unexpected account reset
@@ -561,9 +579,10 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
 - **Who may stop it:** section 3.4.
 - **Pre-start checks**, run on the forward frozen commit before the freeze PR opens, each recorded with its evidence
   in the freeze block:
-  - the reproduction check of section 5.1;
+  - the reproduction check of section 5.1, `scripts/forward/carry-evaluate.js --reproduce`;
   - the subaccount is flat, has no open order, holds BTC only, and holds at least 2 BTC;
-  - a start with `CARRY_FWD_POINT0` unset, or set in the future, places no order and records no decision;
+  - a start with `CARRY_FWD_POINT0` unset, in the future, at 08:30, or on 2026-12-08, places no order and records no
+    decision, and a restart after the value is changed from the ledger's first line refuses to run;
   - the unit refuses a non-test host (a dry start with a wrong host);
   - after a reboot with no login session, the unit starts and reads the key from its `EnvironmentFile=`;
   - the runner refuses to start when `CARRY_FWD_EXPECTED_COMMIT` or `CARRY_FWD_CONFIG_SHA256` does not match;
@@ -571,8 +590,11 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
     exist;
   - the kill switch halts it (one start with the file present);
   - stopping the unit makes the watcher post its `ALERT` within about an hour;
-  - one manual smoke order and its reversal, and one run of the flatten command, on the smoke subaccount, so that the
-    account under test starts untouched.
+  - the smoke check, `scripts/forward/carry-flatten.js --smoke` (section 9, item 9), on the smoke subaccount: one
+    10 USD market order, its reversal, and one flatten. It reads the smoke key only, writes only to its own smoke log
+    (never to the attempt's ledger), and the order ids and fills from that log go into the freeze block. The account
+    under test starts untouched;
+  - for an attempt after the first, every check above is repeated.
 
 ## 7. The verdict table
 
@@ -583,7 +605,7 @@ Taken in this order; the first row that applies is the result.
 | **Stopped by a risk limit** | The `stopped` cause is `RL1` to `RL5`, `RL6` from a halt in the risk state file, or `operator:RL<n>` |
 | **Incomplete** | The cause is `OF1` to `OF6`, `operator:OF<n>` or `owner` (the owner's kill switch with no RL or OF condition holding), or the evaluation command could not compute the criteria |
 | **Fails execution** | Any of E1 to E4 fails |
-| **Too few to tell** | No completed round trip, and no entry fill at least 14 days before P (section 3.1) |
+| **Too few to tell** | No completed round trip, no entry fill at least 14 days before P (section 3.1), and F1 holds. An F1 failure is never hidden here: it falls to "Fails" |
 | **Fails on market path** | F5 is the only failed criterion, and C's own drawdown also passed 30% in the same currency |
 | **Fails** | Any of F1 to F5 fails |
 | **Passes** | Every criterion holds |
@@ -615,7 +637,7 @@ reported in the same words and with the same prominence. Testing carry again nee
 |---|---|---|---|
 | O1 | Which version runs (section 1.4) | Option 1: main-market signal, test-network orders, judged on the restated account B | The test network's funding is not the main market's (hourly correlation 0.05); judging A would measure it |
 | O2 | One approval id for the single post-test read of main-market data over the window (section 4.3), and the guard purpose `forward` that reads only at or after 2026-12-01 08:00 UTC | Issue it now, recorded in the freeze block | Fixing it before the test means the read cannot be chosen after the results are seen |
-| O3 | A dedicated test-network subaccount holding at least 2 BTC, and its API key (account read and trade only, no wallet or withdrawal scope); a second smoke subaccount with its own key; both keys in the 1Password item "Deribit Testnet", one field per value; and the unit's `EnvironmentFile=` filled from the first | Create them before the pre-start checks | Keys are the owner's to create; the subaccount keeps this test apart from any zone-engine testnet run |
+| O3 | A dedicated test-network subaccount holding at least 2 BTC, and its API key (account read and trade only, no wallet or withdrawal scope); a second smoke subaccount with its own key; both keys in the 1Password item "Deribit Testnet" as fields `API_KEY`, `API_SECRET`, `SMOKE_API_KEY` and `SMOKE_API_SECRET`; and the unit's `EnvironmentFile=` filled from the first two | Create them before the pre-start checks | Keys are the owner's to create; the subaccount keeps this test apart from any zone-engine testnet run |
 
 ## 9. What must be built before the start
 
@@ -628,10 +650,10 @@ Each item is its own reviewed PR. Sizes: S under a day, M one to two days, L thr
 | 3 | Ledger and snapshots (section 5.3): hash-chained JSON Lines, transaction-log reconciliation, an allowlist of stored fields per ledger file with a test that fails on any other key (so no account identity reaches the public result) | M | 2 |
 | 4 | Risk limits RL1 to RL6, the stop procedure, operational checks OF1 to OF6, `ALERT` and `STATUS` lines | M | 2, 3 |
 | 5 | Holdout guard purpose `forward`: one call per approval id, ranges only at or after 2026-12-01 08:00 UTC, logged in `eval/holdout-access.jsonl` | S | |
-| 6 | Evaluation command `scripts/forward/carry-evaluate.js` (section 4.3): C through `run.js`, B from the ledger, A, F1 to F5, E1 to E4, the verdict row | L | 3, 5 |
+| 6 | Evaluation command `scripts/forward/carry-evaluate.js` (section 4.3): C through `run.js`, B from the ledger, A, F1 to F5, E1 to E4, the verdict row; and its `--reproduce` mode for the reproduction check of section 5.1 (runs `g2-carry.run.json` on the research period and compares fills and the hedged-day series with the committed G2 outputs) | L | 3, 5 |
 | 7 | The unit and runbook: a public template of `carry-fwd-testnet.service` with systemd sandboxing (`NoNewPrivileges`, `ProtectSystem`, `PrivateTmp`, writes only to the state folder) and a lockfile install (`npm ci`); the private runbook names the host, paths, the alert channel, the secret helper call, and the install, start, stop and removal commands | S | 2 |
 | 8 | Liveness watcher `carry-fwd-watch.timer` and its script (section 6) | S | 3, 7 |
-| 9 | Flatten command `scripts/forward/carry-flatten.js` (section 3.4): one reduce-only market order on `test.deribit.com` only, appended to the ledger | S | 2, 3 |
+| 9 | Flatten command `scripts/forward/carry-flatten.js` (section 3.4): one reduce-only market order on `test.deribit.com` only, a required `--cause`, appended to the ledger; and its `--smoke` mode for the pre-start check (smoke key and smoke log only) | S | 2, 3 |
 | 10 | #313 (open) | M | |
 
 Then the pre-start checks of section 6 on the forward frozen commit, the freeze PR (section 10), and point 0.
