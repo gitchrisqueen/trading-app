@@ -248,13 +248,15 @@ function createLimits({ledger}) {
             const closesPoint = line.kind === 'decision' || (line.kind === 'snapshot' && line.reason === 'end');
             return evaluate(line, which, closesPoint ? {line: S.point.line, count: inARow()} : null);
         },
-        /** The RL condition that the next check would find, the account unchanged (section 3.4). */
+        /**
+         * The RL condition that holds now, the account unchanged (section 3.4). RL1 holds only on its own rule: two
+         * consecutive daily points over the limit, counted per point (J4, #383); one point over is not RL1 (#390).
+         */
         conditionNow() {
             if (!S.lastLine) {
                 return null;
             }
-            const next = S.point && overHedged(S.point.line) ? {line: S.point.line, count: inARow() + 1} : null;
-            return evaluate(S.lastLine, CHECKS.snapshot, next);
+            return evaluate(S.lastLine, CHECKS.snapshot, S.point ? {line: S.point.line, count: inARow()} : null);
         },
     };
 }
