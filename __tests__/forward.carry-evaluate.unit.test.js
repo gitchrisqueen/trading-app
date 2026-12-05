@@ -521,6 +521,49 @@ describe('E1 to E4', () => {
         expect(restart(null).pass).toBe(false);
         expect(restart(daily.positionUsd, false).pass).toBe(false);
     });
+
+    describe('E4 under errata 2: the alert holds the whole-ledger position', () => {
+        // A restart just after a paper fill that was recorded after the last snapshot (the 08:00 snapshot precedes its
+        // own day's fill). The OF3-rule position (fills before that snapshot) equals the snapshot; the alert carries
+        // the position after the fill.
+        const afterFill = (alertPosition, tamper) => {
+            const b = inMemory({days: 20, rate: always});
+            const fill = b.records.paperFill[0];
+            const prior = b.records.snapshot.filter((s) => s.reason === 'daily' && s.seq < fill.seq).pop();
+            if (tamper) {
+                tamper(b, prior, fill);
+            }
+            b.records.alert.push({seq: fill.seq + 0.5, kind: 'alert', atMs: 1, code: 'restart', pointMs: prior.pointMs,
+                positionUsd: alertPosition === undefined ? fill.positionAfter : alertPosition, values: []});
+            b.records.snapshot.push(Object.assign({}, prior, {seq: fill.seq + 0.6, reason: 'restart',
+                positionUsd: fill.positionAfter}));
+            return {r: evaluate(b).criteria.E4, fill, prior};
+        };
+
+        test('a paper fill after the last snapshot, then a restart: the post-fill alert position passes', () => {
+            const {r, fill, prior} = afterFill();
+            expect(Math.abs(fill.positionAfter - prior.positionUsd)).toBeGreaterThan(10);
+            expect(r).toMatchObject({pass: true, exceptions: [], restarts: 1});
+        });
+
+        test('a snapshot that differs from the OF3-rule position is flagged', () => {
+            const {r} = afterFill(undefined, (b, prior) => {
+                prior.positionUsd += 25;
+            });
+            expect(r.pass).toBe(false);
+            expect(r.exceptions.map((x) => x.what)).toEqual(['rebuilt position differs from the last snapshot']);
+        });
+
+        test('an alert position that differs from the whole-ledger position is flagged', () => {
+            const {r, fill, prior} = afterFill(0);
+            expect(r.pass).toBe(false);
+            expect(r.exceptions.map((x) => x.what))
+                .toEqual(['restart alert position differs from the whole-ledger position']);
+            // The old rule (alert equals the last snapshot) would have passed this alert.
+            expect(Math.abs(prior.positionUsd - 0)).toBeLessThanOrEqual(10);
+            expect(Math.abs(fill.positionAfter - 0)).toBeGreaterThan(10);
+        });
+    });
 });
 
 describe('how an attempt ended', () => {
