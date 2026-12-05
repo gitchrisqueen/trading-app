@@ -545,6 +545,147 @@ describe('E1 to E4', () => {
         expect(restart(null).pass).toBe(false);
         expect(restart(daily.positionUsd, false).pass).toBe(false);
     });
+
+    describe('E4 under errata 2: the alert holds the whole-ledger position', () => {
+        // A restart just after a paper fill that was recorded after the last snapshot (the 08:00 snapshot precedes its
+        // own day's fill). The OF3-rule position (fills before that snapshot) equals the snapshot; the alert carries
+        // the position after the fill.
+        const afterFill = (alertPosition, tamper) => {
+            const b = inMemory({days: 20, rate: always});
+            const fill = b.records.paperFill[0];
+            const prior = b.records.snapshot.filter((s) => s.reason === 'daily' && s.seq < fill.seq).pop();
+            if (tamper) {
+                tamper(b, prior, fill);
+            }
+            b.records.alert.push({seq: fill.seq + 0.5, kind: 'alert', atMs: 1, code: 'restart', pointMs: prior.pointMs,
+                positionUsd: alertPosition === undefined ? fill.positionAfter : alertPosition, values: []});
+            b.records.snapshot.push(Object.assign({}, prior, {seq: fill.seq + 0.6, reason: 'restart',
+                positionUsd: fill.positionAfter}));
+            return {r: evaluate(b).criteria.E4, fill, prior};
+        };
+
+        test('a paper fill after the last snapshot, then a restart: the post-fill alert position passes', () => {
+            const {r, fill, prior} = afterFill();
+            expect(Math.abs(fill.positionAfter - prior.positionUsd)).toBeGreaterThan(10);
+            expect(r).toMatchObject({pass: true, exceptions: [], restarts: 1});
+        });
+
+        test('a snapshot that differs from the OF3-rule position is flagged', () => {
+            const {r} = afterFill(undefined, (b, prior) => {
+                prior.positionUsd += 25;
+            });
+            expect(r.pass).toBe(false);
+            expect(r.exceptions.map((x) => x.what)).toEqual(['rebuilt position differs from the last snapshot']);
+        });
+
+        test('an alert position that differs from the whole-ledger position is flagged', () => {
+            const {r, fill, prior} = afterFill(0);
+            expect(r.pass).toBe(false);
+            expect(r.exceptions.map((x) => x.what))
+                .toEqual(['restart alert position differs from the whole-ledger position']);
+            // The old rule (alert equals the last snapshot) would have passed this alert.
+            expect(Math.abs(prior.positionUsd - 0)).toBeLessThanOrEqual(10);
+            expect(Math.abs(fill.positionAfter - 0)).toBeGreaterThan(10);
+        });
+
+        test('an alert position that is null, missing or not a finite number is flagged (fail closed)', () => {
+            [null, undefined, NaN, Infinity, '5'].forEach((bad) => {
+                const b = inMemory({days: 20, rate: always});
+                const fill = b.records.paperFill[0];
+                const prior = b.records.snapshot.filter((s) => s.reason === 'daily' && s.seq < fill.seq).pop();
+                const alert = {seq: fill.seq + 0.5, kind: 'alert', atMs: 1, code: 'restart', pointMs: prior.pointMs,
+                    values: []};
+                if (bad !== undefined) {
+                    alert.positionUsd = bad;
+                }
+                b.records.alert.push(alert);
+                b.records.snapshot.push(Object.assign({}, prior, {seq: fill.seq + 0.6, reason: 'restart'}));
+                const r = evaluate(b).criteria.E4;
+                expect(r.pass).toBe(false);
+                expect(r.exceptions.map((x) => x.what))
+                    .toEqual(['restart alert position differs from the whole-ledger position']);
+            });
+        });
+
+        test('a snapshot position that is not a finite number is flagged (fail closed)', () => {
+            const {r} = afterFill(undefined, (b, prior) => {
+                prior.positionUsd = undefined;
+            });
+            expect(r.pass).toBe(false);
+            expect(r.exceptions.map((x) => x.what)).toEqual(['rebuilt position differs from the last snapshot']);
+        });
+
+        test('a restart before any non-restart snapshot: OF3 position against 0, alert against the ledger', () => {
+            const run = (alertPosition) => {
+                const b = inMemory({days: 20, rate: always});
+                const first = Math.min(...b.records.snapshot.map((s) => s.seq),
+                    ...b.records.paperFill.map((f) => f.seq));
+                b.records.alert.push({seq: first - 0.5, kind: 'alert', atMs: 1, code: 'restart', pointMs: null,
+                    positionUsd: alertPosition, values: []});
+                b.records.snapshot.push(Object.assign({}, b.records.snapshot[0], {seq: first - 0.4,
+                    reason: 'restart', positionUsd: 0}));
+                return evaluate(b).criteria.E4;
+            };
+            expect(run(0)).toMatchObject({pass: true, exceptions: [], restarts: 1});
+            expect(run(50).exceptions.map((x) => x.what))
+                .toEqual(['restart alert position differs from the whole-ledger position']);
+        });
+
+        test('a flat ledger (expected 0): a coercible bad value is flagged, exactly 10 off passes', () => {
+            const flat = (alertPosition, snapshotPosition) => {
+                const b = inMemory({days: 20, rate: always});
+                const first = b.records.snapshot.find((s) => s.reason === 'daily');
+                expect(b.records.paperFill.every((f) => f.seq > first.seq)).toBe(true);
+                if (snapshotPosition !== undefined) {
+                    first.positionUsd = snapshotPosition;
+                }
+                b.records.alert.push({seq: first.seq + 0.1, kind: 'alert', atMs: 1, code: 'restart',
+                    pointMs: first.pointMs, positionUsd: alertPosition, values: []});
+                b.records.snapshot.push(Object.assign({}, first, {seq: first.seq + 0.2, reason: 'restart'}));
+                return evaluate(b).criteria.E4;
+            };
+            expect(flat(0)).toMatchObject({pass: true, exceptions: []});
+            [null, '0', '', undefined].forEach((bad) => {
+                expect(flat(bad).exceptions.map((x) => x.what))
+                    .toEqual(['restart alert position differs from the whole-ledger position']);
+            });
+            [null, '0', ''].forEach((bad) => {
+                expect(flat(0, bad).exceptions.map((x) => x.what))
+                    .toEqual(['rebuilt position differs from the last snapshot']);
+            });
+            expect(flat(10).pass).toBe(true);
+            expect(flat(10.01).pass).toBe(false);
+            expect(flat(0, 10).pass).toBe(true);
+            expect(flat(0, 10.01).pass).toBe(false);
+        });
+
+        test('two restarts with a later fill between them: each alert against its own ledger position', () => {
+            const b = inMemory({days: 20, rate: always});
+            const [f0, f1] = b.records.paperFill;
+            const snaps = b.records.snapshot.filter((s) => s.reason === 'daily');
+            const priorOf = (f) => snaps.filter((s) => s.seq < f.seq).pop();
+            [f0, f1].forEach((f, i) => {
+                b.records.alert.push({seq: f.seq + 0.5, kind: 'alert', atMs: 1, code: 'restart',
+                    pointMs: priorOf(f).pointMs, positionUsd: f.positionAfter, values: []});
+                b.records.snapshot.push(Object.assign({}, priorOf(f), {seq: f.seq + 0.6 + i / 100,
+                    reason: 'restart', positionUsd: f.positionAfter}));
+            });
+            expect(evaluate(b).criteria.E4).toMatchObject({pass: true, exceptions: [], restarts: 2});
+        });
+
+        test('the tolerance is 10 USD: 9.99 off passes, 10.01 off fails, for both comparisons', () => {
+            const {fill} = afterFill();
+            expect(afterFill(fill.positionAfter + 9.99).r.pass).toBe(true);
+            expect(afterFill(fill.positionAfter - 9.99).r.pass).toBe(true);
+            expect(afterFill(fill.positionAfter + 10.01).r.pass).toBe(false);
+            expect(afterFill(undefined, (b, prior) => {
+                prior.positionUsd += 9.99;
+            }).r.pass).toBe(true);
+            expect(afterFill(undefined, (b, prior) => {
+                prior.positionUsd += 10.01;
+            }).r.pass).toBe(false);
+        });
+    });
 });
 
 describe('how an attempt ended', () => {

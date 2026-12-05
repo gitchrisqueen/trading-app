@@ -379,16 +379,25 @@ function checkE4(records) {
     if (restartSnaps.length !== restarts.length) {
         exceptions.push({what: 'restart snapshots and restart alerts differ in number'});
     }
+    const within = (expected, recorded) => typeof recorded === 'number' && Number.isFinite(recorded) &&
+        Math.abs(recorded - expected) <= SIZE_TOL_USD;
+    // The position after the last paperFill recorded before `seq` (0 when none): the whole-ledger position.
     const positionAt = (seq) => {
         const before = records.paperFill.filter((f) => f.seq < seq);
         return before.length ? before[before.length - 1].positionAfter : 0;
     };
     for (const a of restarts) {
+        // The OF3 rule (section 3.3): the position rebuilt from the paperFill records before the last snapshot that
+        // precedes the alert (a restart snapshot is skipped), against that snapshot's positionUsd.
         const prior = records.snapshot.filter((s) => s.seq < a.seq && s.reason !== 'restart').pop();
-        const ok = a.positionUsd !== null && Math.abs(a.positionUsd - (prior ? prior.positionUsd : 0)) <=
-            SIZE_TOL_USD && Math.abs(a.positionUsd - positionAt(a.seq)) <= SIZE_TOL_USD;
-        if (!ok) {
+        const of3Position = prior ? positionAt(prior.seq) : 0;
+        // Both comparisons fail closed: a value that is not a finite number is an exception.
+        if (!within(of3Position, prior ? prior.positionUsd : 0)) {
             exceptions.push({seq: a.seq, what: 'rebuilt position differs from the last snapshot'});
+        }
+        // Errata 2: the alert stores the position rebuilt from the whole ledger, what the account holds.
+        if (!within(positionAt(a.seq), a.positionUsd)) {
+            exceptions.push({seq: a.seq, what: 'restart alert position differs from the whole-ledger position'});
         }
     }
     return {pass: exceptions.length === 0, exceptions, restarts: restarts.length};
