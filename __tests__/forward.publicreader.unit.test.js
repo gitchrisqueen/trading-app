@@ -668,3 +668,77 @@ describe('static require graph of the reader', () => {
         }
     });
 });
+
+describe('hardening before the freeze (#353)', () => {
+    /** A fetch double that records the abort signal and the number of body cancels. */
+    function overCap(makeBody, headers = {get: () => null}) {
+        const seen = {signal: null, cancels: 0};
+        const f = async (url, init) => {
+            seen.signal = init.signal;
+            return {status: 200, headers, body: makeBody(seen)};
+        };
+        return {f, seen};
+    }
+
+    test('an over-cap content-length cancels the body and aborts the request before it throws', async () => {
+        const {f, seen} = overCap(s => ({cancel: async () => { s.cancels += 1; }}),
+            {get: n => (n === 'content-length' ? '5000001' : null)});
+        expect(await thrown(reader(f).serverTime())).toMatchObject({retriable: false, code: 'too-large'});
+        expect(seen.cancels).toBe(1);
+        expect(seen.signal.aborted).toBe(true);
+    });
+
+    test('a body whose cancel rejects or throws does not change the over-cap error', async () => {
+        for (const cancel of [() => Promise.reject(new Error('x')), () => { throw new Error('y'); }]) {
+            const {f, seen} = overCap(() => ({cancel}), {get: () => '5000001'});
+            expect(await thrown(reader(f).serverTime())).toMatchObject({retriable: false, code: 'too-large'});
+            expect(seen.signal.aborted).toBe(true);
+        }
+    });
+
+    test('an over-cap content-length with no cancelable body still aborts the request', async () => {
+        const {f, seen} = overCap(() => undefined, {get: () => '5000001'});
+        expect(await thrown(reader(f).serverTime())).toMatchObject({code: 'too-large'});
+        expect(seen.signal.aborted).toBe(true);
+    });
+
+    test('a streamed body that passes the cap is cancelled and the request aborted', async () => {
+        const chunk = new Uint8Array(3000000);
+        const {f, seen} = overCap(s => ({getReader: () => {
+            let n = 0;
+            return {read: async () => (n++ < 3 ? {done: false, value: chunk} : {done: true}),
+                cancel: () => { s.cancels += 1; return Promise.reject(new Error('x')); }};
+        }}));
+        expect(await thrown(reader(f).serverTime())).toMatchObject({retriable: false, code: 'too-large'});
+        expect(seen.cancels).toBe(1);
+        expect(seen.signal.aborted).toBe(true);
+    });
+
+    test('a body under the cap is not cancelled and the request is not aborted', async () => {
+        const {f, seen} = overCap(s => ({cancel: async () => { s.cancels += 1; }, getReader: () => {
+            let sent = false;
+            return {read: async () => (sent ? {done: true} : (sent = true,
+                {done: false, value: new TextEncoder().encode('{"result":1764894000123}')})),
+            cancel: async () => { s.cancels += 1; }};
+        }}));
+        expect(await reader(f).serverTime()).toEqual({ms: 1764894000123});
+        expect(seen.cancels).toBe(0);
+        expect(seen.signal.aborted).toBe(false);
+    });
+
+    test('the RPC error message carries at most 64 characters of the code', async () => {
+        const long = 'c'.repeat(5000);
+        const err = await thrown(reader(fakeFetch(() => ({body: {error: {code: long}}}))).serverTime());
+        expect(err).toMatchObject({code: 'rpc-error', retriable: false});
+        expect(err.message).toBe('public/get_time answered a JSON-RPC error (code ' +
+            `${JSON.stringify(long).slice(0, 64)})`);
+        expect(err.message.length).toBeLessThan(120);
+    });
+
+    test('a short code is shown whole and a missing code is still named', async () => {
+        const short = await thrown(reader(fakeFetch(() => ({body: {error: {code: 10028}}}))).serverTime());
+        expect(short.message).toBe('public/get_time answered a JSON-RPC error (code 10028)');
+        const none = await thrown(reader(fakeFetch(() => ({body: {error: {}}}))).serverTime());
+        expect(none.message).toBe('public/get_time answered a JSON-RPC error (code undefined)');
+    });
+});
