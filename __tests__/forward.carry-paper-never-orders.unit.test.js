@@ -10,9 +10,13 @@
  *      src/engine/livegate.js, a package, or a network module (http, https, net, tls, ...). Every require takes a
  *      string literal, so the graph read from the source is the whole graph. One process module is in it: the frozen
  *      strategy's holdout guard (src/backtest/holdout.js) runs `git rev-parse HEAD`, and that is its only call.
- *   2. No module of that graph holds a `private/` method string, or reads DERIBIT_API_KEY or DERIBIT_API_SECRET.
- *   3. Only the market-data client calls fetch, and it allows only an allowlist of `public/` methods on exactly
- *      www.deribit.com: any other method is refused before any network call.
+ *   2. The graph includes the data build's modules (scripts/forward/carry-paper-modules.js, MODULE_PATHS): the public
+ *      data reader (#343), the ledger and the paper-account module (#345). A module whose file does not exist yet is
+ *      listed as pending, and only those three paths may be pending. Once a file lands, the walk reads it like any
+ *      other, so every check below then covers it with no change to this test.
+ *   3. No module of that graph holds a `private/` method string, reads DERIBIT_API_KEY or DERIBIT_API_SECRET, or reads
+ *      an environment key matching /KEY|SECRET|TOKEN/i.
+ *   4. No runner module calls fetch: the only network call may be in the reader module.
  *
  * A node child process also loads the runner and lists what it actually loaded, as a cross-check of (1). No network.
  */
@@ -22,8 +26,7 @@ const path = require('path');
 const Module = require('module');
 const {execFileSync} = require('child_process');
 
-const {createPublicMarketData, PUBLIC_METHODS} = require('../scripts/forward/carry-paper-market');
-const {fakeFetch} = require('../__mocks__/carryPaperDoubles');
+const {MODULE_PATHS} = require('../scripts/forward/carry-paper-modules');
 
 const ROOT = path.join(__dirname, '..');
 const ENTRY = path.join(ROOT, 'scripts', 'forward', 'carry-paper.js');
@@ -32,6 +35,9 @@ const FORBIDDEN_NAME = /deribit-v2-ws/;
 const ALLOWED_BUILTINS = new Set(['fs', 'path', 'crypto', 'os', 'url']);
 // The one exception, in frozen backtest code the strategy file loads: the holdout guard reads the commit with git
 const PROCESS_EXCEPTION = {file: path.join(ROOT, 'src', 'backtest', 'holdout.js'), builtin: 'child_process'};
+// The data build's modules, by absolute path; the only requires allowed to be unresolved (not landed yet)
+const DATA_BUILD = Object.values(MODULE_PATHS).map(p => path.join(ROOT, p));
+const READER_FILE = path.join(ROOT, MODULE_PATHS.reader);
 
 /** Strip comments so a word in a comment is neither a require nor a hit. Strings stay. */
 function code(src) {
@@ -57,6 +63,7 @@ function graph(entry) {
     const builtinsBy = {};
     const packages = new Set();
     const dynamic = [];
+    const pending = [];
     const stack = [entry];
     while (stack.length) {
         const file = stack.pop();
@@ -81,14 +88,20 @@ function graph(entry) {
                 builtins.add(name);
                 (builtinsBy[name] = builtinsBy[name] || []).push(file);
             } else if (r.spec.startsWith('.') || r.spec.startsWith('/')) {
-                stack.push(require.resolve(r.spec, {paths: [path.dirname(file)]}));
+                const target = path.resolve(path.dirname(file), r.spec);
+                const asJs = target.endsWith('.js') ? target : `${target}.js`;
+                if (DATA_BUILD.includes(asJs) && !fs.existsSync(asJs)) {
+                    pending.push(path.relative(ROOT, asJs));
+                } else {
+                    stack.push(require.resolve(r.spec, {paths: [path.dirname(file)]}));
+                }
             } else {
                 packages.add(r.spec);
             }
         }
     }
     return {files: [...files].sort(), builtins: [...builtins].sort(), builtinsBy, packages: [...packages].sort(),
-        dynamic};
+        dynamic, pending: pending.sort()};
 }
 
 const G = graph(ENTRY);
@@ -99,8 +112,37 @@ describe('1. the require graph', () => {
         const names = G.files.map(rel);
         expect(names).toEqual(expect.arrayContaining(['scripts/forward/carry-paper.js',
             'scripts/forward/carry-paper-core.js', 'scripts/forward/carry-paper-checks.js',
-            'scripts/forward/carry-paper-market.js', 'scripts/forward/carry-paper-interfaces.js',
-            'src/strategies/carry.js', 'src/strategies/tsmom.js']));
+            'scripts/forward/carry-paper-loop.js', 'scripts/forward/carry-paper-modules.js',
+            'scripts/forward/carry-paper-interfaces.js', 'src/strategies/carry.js', 'src/strategies/tsmom.js']));
+        expect(names).not.toContain('scripts/forward/carry-paper-market.js');
+    });
+
+    test('it walks the data build\'s modules: each is in the graph once its file exists, pending until then', () => {
+        const names = G.files.map(rel);
+        for (const p of Object.values(MODULE_PATHS)) {
+            if (fs.existsSync(path.join(ROOT, p))) {
+                expect(names).toContain(p);
+                expect(G.pending).not.toContain(p);
+            } else {
+                expect(G.pending).toContain(p);
+            }
+        }
+        // only those three paths may be pending
+        expect(G.pending.filter(p => !Object.values(MODULE_PATHS).includes(p))).toEqual([]);
+    });
+
+    test('a pending path that lands is walked: the walk reads a stand-in file at that path', () => {
+        const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'graph-'));
+        try {
+            const entry = path.join(tmp, 'entry.js');
+            fs.writeFileSync(entry, "require('./b');");
+            fs.writeFileSync(path.join(tmp, 'b.js'), "require('https');");
+            const g = graph(entry);
+            expect(g.builtins).toEqual(['https']);
+            expect(g.pending).toEqual([]);
+        } finally {
+            fs.rmSync(tmp, {recursive: true, force: true});
+        }
     });
 
     test('every require takes a string literal, and there is no import(), so the graph is complete', () => {
@@ -154,7 +196,7 @@ describe('1. the require graph', () => {
     });
 });
 
-describe('2. no private method and no key in the graph', () => {
+describe('3. no private method and no key in the graph', () => {
     test.each(G.files.map(rel))('%s holds no private/ method string and reads no API key', (file) => {
         const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
         expect(src).not.toMatch(/private\//);
@@ -162,109 +204,30 @@ describe('2. no private method and no key in the graph', () => {
         expect(src).not.toMatch(/client_credentials|client_secret|public\/auth/);
     });
 
-    test('only the market-data client calls fetch', () => {
-        const callers = G.files.filter(f => /\bfetch\s*\(|globalThis\.fetch/.test(code(fs.readFileSync(f, 'utf8'))));
-        expect(callers.map(rel)).toEqual(['scripts/forward/carry-paper-market.js']);
+    test.each(G.files.map(rel))('%s reads no environment key matching /KEY|SECRET|TOKEN/i', (file) => {
+        const src = code(fs.readFileSync(path.join(ROOT, file), 'utf8'));
+        const reads = [...src.matchAll(/\benv\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*['"`]([^'"`]+)['"`]\s*\])/g)]
+            .map(m => m[1] || m[2]);
+        expect(reads.filter(k => /KEY|SECRET|TOKEN/i.test(k))).toEqual([]);
+        // no computed read of process.env either (a name built at run time could be anything)
+        expect(src).not.toMatch(/process\.env\s*\[\s*[^'"`\s]/);
+    });
+
+    test('the runner itself reads only CARRY_FWD_* names', () => {
+        const src = code(fs.readFileSync(ENTRY, 'utf8'));
+        const reads = [...src.matchAll(/\benv\.([A-Za-z_$][\w$]*)/g)].map(m => m[1]);
+        expect(reads.length).toBeGreaterThan(0);
+        expect(reads.filter(k => !/^CARRY_FWD_/.test(k))).toEqual([]);
     });
 });
 
-describe('3. the market-data client: public methods on www.deribit.com only', () => {
-    const routes = {
-        '/api/v2/public/get_time': 1591084800123,
-        '/api/v2/public/get_funding_rate_history': [
-            {timestamp: 1591081200000, interest_1h: 0.00001, interest_8h: 0.00008, index_price: 1, prev_index_price: 1},
-            {timestamp: 1591084800000, interest_1h: 0.00002, interest_8h: 0.00009, index_price: 1, prev_index_price: 1},
-        ],
-        '/api/v2/public/get_tradingview_chart_data': {status: 'ok', ticks: [1591084740000], open: [1], high: [1],
-            low: [1], close: [10125.5], volume: [1]},
-    };
-
-    test('the allowlist is three public/ methods', () => {
-        expect(PUBLIC_METHODS).toEqual(['public/get_time', 'public/get_funding_rate_history',
-            'public/get_tradingview_chart_data']);
-        expect(Object.isFrozen(PUBLIC_METHODS)).toBe(true);
+describe('4. the network', () => {
+    test('no runner module calls fetch; only the reader module may', () => {
+        const callers = G.files.filter(f => /\bfetch\s*\(|globalThis\.fetch/.test(code(fs.readFileSync(f, 'utf8'))));
+        expect(callers.filter(f => f !== READER_FILE).map(rel)).toEqual([]);
     });
 
-    test.each(['private/buy', 'private/sell', 'private/get_account_summary', 'public/auth', 'public/get_instruments',
-        'private/../public/get_time', 'public/get_time?x=1', 'PUBLIC/GET_TIME', '', 'get_time'])(
-        '%p is refused before any network call', async (method) => {
-            const f = fakeFetch(routes);
-            const client = createPublicMarketData({host: 'www.deribit.com', fetchImpl: f});
-            await expect(client.call(method, {})).rejects.toThrow(/not an allowed public method/);
-            expect(f.urls).toEqual([]);
-        });
-
-    test.each(['test.deribit.com', 'www.deribit.com.evil.io', 'WWW.DERIBIT.COM', 'www.deribit.com:443',
-        'www.deribit.com.'])('a client for %p cannot be built', (host) => {
-        const f = fakeFetch(routes);
-        expect(() => createPublicMarketData({host, fetchImpl: f})).toThrow(/must be exactly www\.deribit\.com/);
-        expect(f.urls).toEqual([]);
-    });
-
-    test('server time, funding rows and the 1-minute close, over https://www.deribit.com/api/v2/public/ only',
-        async () => {
-            const f = fakeFetch(routes);
-            const client = createPublicMarketData({host: 'www.deribit.com', fetchImpl: f});
-            expect(await client.getServerTime()).toBe(1591084800123);
-            expect(await client.getFundingRows('BTC-PERPETUAL', 1591077600000, 1591084800000)).toEqual([
-                {time_ms: 1591081200000, interest_1h: 0.00001}, {time_ms: 1591084800000, interest_1h: 0.00002}]);
-            expect(await client.getMinuteClose('BTC-PERPETUAL', 1591084740000)).toBe(10125.5);
-            expect(f.urls.every(u => u.startsWith('https://www.deribit.com/api/v2/public/'))).toBe(true);
-            expect(f.urls[1]).toContain('start_timestamp=1591077600000');
-            expect(f.urls[1]).toContain('end_timestamp=1591084800000');
-            expect(f.urls[2]).toContain('resolution=1');
-            // No credentials ride along: no header, no auth parameter
-            expect(f.inits.every(i => !i || i.headers === undefined)).toBe(true);
-            expect(f.urls.some(u => /auth|key|secret|token/i.test(u))).toBe(false);
-        });
-
-    test('funding rows outside (from, to], malformed or out of order are dropped or refused', async () => {
-        const f = fakeFetch({'/api/v2/public/get_funding_rate_history': [
-            {timestamp: 1591077600000, interest_1h: 9},
-            {timestamp: 1591084800000, interest_1h: 0.00002},
-            {timestamp: 1591081200000, interest_1h: 0.00001},
-            {timestamp: 1591081200000, interest_1h: 0.00001},
-            {timestamp: 1591082000000, interest_1h: 0.00001},
-            {timestamp: 1591088400000, interest_1h: 9},
-            {timestamp: 'x', interest_1h: 1},
-            {timestamp: 1591084800000 - 3600000 * 2, interest_1h: 'NaN'},
-            null,
-        ]});
-        const client = createPublicMarketData({host: 'www.deribit.com', fetchImpl: f});
-        expect(await client.getFundingRows('BTC-PERPETUAL', 1591077600000, 1591084800000)).toEqual([
-            {time_ms: 1591081200000, interest_1h: 0.00001}, {time_ms: 1591084800000, interest_1h: 0.00002}]);
-    });
-
-    test('a window longer than one request is refused, not truncated', async () => {
-        const client = createPublicMarketData({host: 'www.deribit.com', fetchImpl: fakeFetch(routes)});
-        await expect(client.getFundingRows('BTC-PERPETUAL', 0, 31 * 24 * 3600000)).rejects.toThrow(/at most/);
-        await expect(client.getFundingRows('BTC-PERPETUAL', 10, 5)).rejects.toThrow(/at most|before/);
-    });
-
-    test('a missing minute is null; a wrong instrument name is refused', async () => {
-        const f = fakeFetch({'/api/v2/public/get_tradingview_chart_data': {status: 'no_data'}});
-        const client = createPublicMarketData({host: 'www.deribit.com', fetchImpl: f});
-        expect(await client.getMinuteClose('BTC-PERPETUAL', 1591084740000)).toBeNull();
-        await expect(client.getMinuteClose('BTC-PERPETUAL&x=1', 0)).rejects.toThrow(/instrument/);
-        await expect(client.getFundingRows('btc', 0, 1)).rejects.toThrow(/instrument/);
-        await expect(client.getMinuteClose('BTC-PERPETUAL', 1591084740001)).rejects.toThrow(/whole minute/);
-    });
-
-    test('exchange errors, HTTP errors and bad bodies are errors, never guesses', async () => {
-        const errClient = createPublicMarketData({host: 'www.deribit.com',
-            fetchImpl: fakeFetch({'/api/v2/public/get_time': {__error: {code: 13009, message: 'nope'}}})});
-        await expect(errClient.getServerTime()).rejects.toThrow(/Deribit error 13009: nope/);
-        const http = createPublicMarketData({host: 'www.deribit.com', fetchImpl: fakeFetch({})});
-        await expect(http.getServerTime()).rejects.toThrow(/HTTP 404/);
-        const bad = createPublicMarketData({host: 'www.deribit.com',
-            fetchImpl: fakeFetch({'/api/v2/public/get_time': 'noon'})});
-        await expect(bad.getServerTime()).rejects.toThrow(/server time/);
-        const badRows = createPublicMarketData({host: 'www.deribit.com',
-            fetchImpl: fakeFetch({'/api/v2/public/get_funding_rate_history': {}})});
-        await expect(badRows.getFundingRows('BTC-PERPETUAL', 0, 3600000)).rejects.toThrow(/not a list/);
-    });
-
-    test('needs a fetch implementation', () => {
-        expect(() => createPublicMarketData({host: 'www.deribit.com', fetchImpl: null})).toThrow(/fetch/);
+    test('the runner\'s own market client is gone: the reader of section 5.3 replaces it', () => {
+        expect(fs.existsSync(path.join(ROOT, 'scripts', 'forward', 'carry-paper-market.js'))).toBe(false);
     });
 });

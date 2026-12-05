@@ -11,7 +11,8 @@
  *   b. point0   CARRY_FWD_POINT0 is an ISO UTC time at exactly 08:00:00, not before 2026-12-09T08:00:00Z;
  *   c. host     the public host is exactly www.deribit.com;
  *   d. clock    the exchange's clock (public/get_time) is within the tolerance of the host's clock;
- *   e. ledger   the ledger's hash chain verifies, and its first line's point 0 equals CARRY_FWD_POINT0.
+ *   e. ledger   the ledger's hash chain verifies, and its POINT0 line is this start's (point 0, attempt, commit,
+ *               config hash).
  */
 
 const START_CHECKS = Object.freeze(['frozen', 'point0', 'host', 'clock', 'ledger']);
@@ -91,19 +92,30 @@ function checkClock({serverMs, before, after, toleranceMs}) {
     return ok({offsetMs});
 }
 
-/** e. The ledger's chain, and on a restart the point 0 it was started with. */
-function checkLedger({chain, firstLine, point0}) {
+/**
+ * e. The ledger: its chain verifies (section 5.3, `verifyChain()` gives `{ok, lines, headSha256, firstBadSeq}`), and
+ * its POINT0 line is this start's: the same point 0, attempt, commit and config hash. A ledger of another point 0 is
+ * refused (section 3.1); one of another commit or config is another attempt's.
+ */
+function checkLedger({chain, firstLine, expected}) {
     if (!chain || chain.ok !== true) {
-        const where = chain && chain.line !== undefined ? ` at line ${chain.line}` : '';
-        return no(`the hash chain does not verify${where}: ${(chain && chain.reason) || 'no reason given'}`);
+        const where = chain && Number.isInteger(chain.firstBadSeq) ? ` at seq ${chain.firstBadSeq}` : '';
+        return no(`the hash chain does not verify${where}`);
     }
-    if (firstLine) {
-        const recorded = firstLine.record && firstLine.record.point0;
-        if (recorded !== point0) {
-            return no(`point 0 ${point0} differs from the ledger's first line (${JSON.stringify(recorded)})`);
+    if (!firstLine || firstLine.kind !== 'point0') {
+        return no('the ledger\'s first line is not a POINT0 line');
+    }
+    if (firstLine.point0Ms !== expected.point0Ms) {
+        return no(`point 0 ${expected.point0} differs from the ledger's POINT0 line (${JSON.stringify(
+            firstLine.point0)})`);
+    }
+    for (const key of ['attemptId', 'commit', 'configSha256']) {
+        if (firstLine[key] !== expected[key]) {
+            return no(`the ledger's POINT0 line has ${key} ${JSON.stringify(firstLine[key])}, this start ` +
+                `${JSON.stringify(expected[key])}`);
         }
     }
-    return ok({restart: Boolean(firstLine)});
+    return ok();
 }
 
 module.exports = {START_CHECKS, MARKET_HOST, EARLIEST_POINT0, checkFrozen, checkPoint0, checkHost, checkClock,

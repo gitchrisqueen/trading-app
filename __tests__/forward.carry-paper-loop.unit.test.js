@@ -1,0 +1,638 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/*
+ * The carry paper runner's daily loop (scripts/forward/carry-paper-loop.js, issue #338), in fake time with no
+ * network, against doubles built to section 5.3 of docs/go-no-go/forward-test-carry-testnet.md: the first try at
+ * 08:00:05, one try every 10 s until the last at or before 08:01:50, the exchange-clock check on every try, the
+ * decision at 08:02:00 on the rows held, the decision recorded within 60 s, the fill read from 08:01:10 until 08:30,
+ * the fill at the 08:00 bar's open through the paper-account module, nothing but the POINT0 line before point 0
+ * (restarts included), the OF5 start check at point 0, restarts, missed days, the end at P, and #339's seams.
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const loop = require('../scripts/forward/carry-paper-loop');
+const runner = require('../scripts/forward/carry-paper');
+const D = require('../__mocks__/carryPaperDoubles');
+
+const S = 1000;
+const MINUTE = 60 * S;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const P0 = Date.parse('2026-12-09T08:00:00Z');
+const CONFIG = runner.loadConfig(runner.CONFIG_PATH);
+const POINT0_LINE = {point0Ms: P0, point0: '2026-12-09T08:00:00Z', attemptId: 'carry-paper-a1', commit: 'a'.repeat(40),
+    configSha256: 'b'.repeat(64), startingEquityBtc: 1, approvalId: D.APPROVAL_ID, schema: 1};
+const DIR = 'state';
+const HIGH = 0.00001; // 8.76% a year: above the 5% entry threshold
+const LOW = -0.00002;
+
+/**
+ * One attempt run until the horizon. `store` carries the ledger between runs (a restart). `reader` options go to
+ * fakeReader; by default every hourly row exists at HIGH and every bar at 10,000 USD.
+ */
+async function attempt({start, horizon, store, reader = {}, hooks, paper, restart, offsetMs = 0} = {}) {
+    const clock = D.fakeClock(start, {horizonMs: horizon});
+    const s = store || D.fakeLedgerStore();
+    const opened = s.exists(DIR);
+    const ledger = opened ? s.openLedger({dir: DIR}) : s.createLedger({dir: DIR, point0: POINT0_LINE});
+    const r = D.fakeReader(Object.assign({clock, rowRate: () => HIGH, barPrice: () => 10000}, reader));
+    const p = paper || D.fakePaperAccount();
+    const out = [];
+    const err = [];
+    let code;
+    try {
+        code = await loop.runAttempt({config: CONFIG, reader: r, ledger, paper: p, clock, offsetMs,
+            restart: restart === undefined ? opened : restart, hooks, stdout: (l) => out.push(l),
+            stderr: (l) => err.push(l)});
+    } catch (e) {
+        if (e.name !== 'HorizonReached') {
+            throw e;
+        }
+        code = 'horizon';
+    }
+    return {code, store: s, lines: s.folders.get(DIR), reader: r, paper: p, clock, out, err};
+}
+
+const kinds = (lines) => lines.map(l => l.kind);
+const ofKind = (lines, k) => lines.filter(l => l.kind === k);
+const callsOf = (reader, method) => reader.calls.filter(c => c.method === method);
+
+describe('before point 0: nothing but the POINT0 line', () => {
+    test('the runner reads nothing and writes nothing until point 0', async () => {
+        const r = await attempt({start: P0 - 2 * DAY, horizon: P0 - 1});
+        expect(r.code).toBe('horizon');
+        expect(kinds(r.lines)).toEqual(['point0']);
+        expect(r.reader.calls).toEqual([]);
+    });
+
+    test('restarts included: three restarts before point 0 leave only the POINT0 line', async () => {
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - 3 * DAY, horizon: P0 - 2 * DAY, store});
+        for (const start of [P0 - 2 * DAY + HOUR, P0 - DAY, P0 - 10 * S]) {
+            const r = await attempt({start, horizon: P0 - 1, store});
+            expect(r.code).toBe('horizon');
+            expect(r.reader.calls).toEqual([]);
+        }
+        expect(kinds(store.folders.get(DIR))).toEqual(['point0']);
+    });
+
+    test('a restart inside point 0\'s window before the decision writes nothing, and point 0 still decides',
+        async () => {
+            const store = D.fakeLedgerStore();
+            await attempt({start: P0 - HOUR, horizon: P0 + 2 * S, store});
+            const r = await attempt({start: P0 + 30 * S, horizon: P0 + HOUR, store});
+            expect(kinds(r.lines)).toEqual(['point0', 'snapshot', 'decision', 'paperFill']);
+        });
+});
+
+describe('a daily point: the reads, the snapshot, the decision and the fill (sections 1.4 and 1.5)', () => {
+    const price = (t) => (t === P0 ? {open: 10010, close: 10030} : 10000);
+
+    test('point 0: first try at 08:00:05; snapshot, then decision within 60 s; fill at the 08:00 bar\'s open',
+        async () => {
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, reader: {barPrice: price}});
+            expect(kinds(r.lines)).toEqual(['point0', 'snapshot', 'decision', 'paperFill']);
+            const [snap] = ofKind(r.lines, 'snapshot');
+            const [dec] = ofKind(r.lines, 'decision');
+            const [fill] = ofKind(r.lines, 'paperFill');
+            expect(r.reader.calls[0]).toEqual({method: 'serverTime', now: P0 + 5 * S});
+            expect(snap).toMatchObject({reason: 'daily', pointMs: P0, markBarMs: P0 - MINUTE, markPrice: 10000,
+                balanceBtc: 1, equityBtc: 1, equityUsd: 10000, positionUsd: 0, peakEquityBtc: 1, peakEquityUsd: 10000,
+                drawdownBtc: 0, drawdownUsd: 0});
+            expect(dec).toMatchObject({pointMs: P0, barMs: P0 - MINUTE, price: 10000, rowsUsed: 168, coverage: 1,
+                equityBtc: 1, positionBefore: 0, direction: -1, target: -10000, action: 'trade',
+                reason: 'direction change', orderAmount: 10000, side: 'sell', lastRowMs: P0, balanceBtc: 1, retries: 0,
+                clockSkewMs: 0});
+            expect(dec.fundingRows).toHaveLength(168);
+            expect(dec.fundingRows[0]).toEqual({time_ms: P0 - 7 * DAY + HOUR, interest_1h: HIGH});
+            // recorded within 60 s of the read that made it, and by 08:03:00
+            expect(dec.atMs).toBeLessThanOrEqual(P0 + 5 * S + MINUTE);
+            expect(dec.atMs).toBeLessThanOrEqual(P0 + 3 * MINUTE);
+            expect(snap.seq).toBeLessThan(dec.seq);
+            // the fill: the 08:00 bar's open, worsened by 2 ticks; never the 07:59 close
+            expect(fill).toMatchObject({cause: 'rebalance', pointMs: P0, decisionSeq: dec.seq, barMs: P0,
+                laterBar: false, side: 'sell', amount: 10000, open: 10010, fillPrice: 10009, slippageTicks: 2,
+                tickSize: 0.5, feeRate: 0.00035, positionAfter: -10000, retries: 0});
+            expect(fill.feeBtc).toBeCloseTo(0.00035 * 10000 / 10009, 15);
+            // the fill read starts at 08:01:10 and asks for bars from 08:00
+            const fillReads = callsOf(r.reader, 'minuteBars').filter(c => c.fromMs === P0);
+            expect(fillReads[0]).toEqual({method: 'minuteBars', now: P0 + 70 * S, fromMs: P0,
+                toMs: P0 + 30 * MINUTE});
+            expect(r.paper.calls.map(c => c.method)).toEqual(['newAccount', 'advance', 'snapshotOf', 'snapshotOf',
+                'applyFill']);
+            expect(r.out).toEqual(['STATUS | carry-fwd | short | equity 1 BTC | trade']);
+            expect(r.err).toEqual([]);
+        });
+
+    test('the decision read asks for 7 days of rows to the point and the bars of the 24 hours before it',
+        async () => {
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR});
+            expect(callsOf(r.reader, 'fundingRows')[0]).toMatchObject({fromMs: P0 - 7 * DAY, toMs: P0});
+            expect(callsOf(r.reader, 'minuteBars')[0]).toMatchObject({fromMs: P0 - DAY, toMs: P0});
+        });
+
+    test('the next day reads bars from the first bar not yet charged, and holds (inside the band)', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + DAY + HOUR});
+        expect(kinds(r.lines)).toEqual(['point0', 'snapshot', 'decision', 'paperFill', 'snapshot', 'decision']);
+        const d1 = ofKind(r.lines, 'decision')[1];
+        expect(d1).toMatchObject({pointMs: P0 + DAY, action: 'hold', positionBefore: -10000, side: null});
+        const snap1 = ofKind(r.lines, 'snapshot')[1];
+        expect(snap1.fundingBtcCum).toBeGreaterThan(0);
+        // the first bar not yet charged is 08:00 of point 0, which is also 24 hours before the point
+        const read1 = callsOf(r.reader, 'minuteBars').filter(c => c.toMs === P0 + DAY)[0];
+        expect(read1.fromMs).toBe(P0);
+        expect(snap1.fundingThroughMs).toBe(P0 + DAY);
+    });
+
+    test('the 08:00 row arrives late: the runner decides at the first try that holds it', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR,
+            reader: {rowAt: (t) => (t === P0 ? P0 + 40 * S : t + 2 * S)}});
+        const [dec] = ofKind(r.lines, 'decision');
+        expect(callsOf(r.reader, 'serverTime').map(c => c.now - P0)).toEqual([5, 15, 25, 35, 45].map(x => x * S));
+        expect(dec).toMatchObject({retries: 4, rowsUsed: 168, lastRowMs: P0});
+        expect(dec.atMs).toBe(P0 + 45 * S);
+    });
+
+    test('the 08:00 row never comes by 08:01:50: decide at 08:02:00 on the rows held; later it is late-row',
+        async () => {
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + DAY + HOUR,
+                reader: {rowAt: (t) => (t === P0 ? P0 + DAY : t + 2 * S)}});
+            const tries = callsOf(r.reader, 'serverTime').filter(c => c.now < P0 + HOUR).map(c => c.now - P0);
+            expect(tries).toEqual([5, 15, 25, 35, 45, 55, 65, 75, 85, 95, 105].map(x => x * S));
+            const [dec] = ofKind(r.lines, 'decision');
+            expect(dec).toMatchObject({rowsUsed: 167, lastRowMs: P0 - HOUR, retries: 10, atMs: P0 + 120 * S});
+            const late = ofKind(r.lines, 'alert').filter(a => a.code === 'late-row');
+            expect(late).toEqual([expect.objectContaining({pointMs: P0, values: [P0]})]);
+            expect(late[0].atMs).toBeGreaterThan(P0 + DAY);
+        });
+
+    test('a try with the host clock more than 5 s off is a failed try; one clock-skew alert', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR,
+            reader: {skewMs: (now) => (now < P0 + 20 * S ? 6 * S : 0)}});
+        const skew = ofKind(r.lines, 'alert');
+        expect(skew).toEqual([expect.objectContaining({code: 'clock-skew', pointMs: P0, values: [6 * S]})]);
+        const [dec] = ofKind(r.lines, 'decision');
+        expect(dec).toMatchObject({retries: 2, clockSkewMs: 0});
+        // the skewed tries read nothing else
+        expect(callsOf(r.reader, 'fundingRows')[0].now).toBe(P0 + 25 * S);
+        expect(r.err.filter(l => /clock-skew/.test(l))).toHaveLength(1);
+    });
+
+    test('an exchange clock 3 s ahead moves the schedule and the record times to the exchange\'s', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, offsetMs: 3 * S, reader: {skewMs: 3 * S}});
+        expect(r.reader.calls[0].now).toBe(P0 + 2 * S);
+        const [dec] = ofKind(r.lines, 'decision');
+        expect(dec).toMatchObject({clockSkewMs: 3 * S, atMs: P0 + 5 * S});
+    });
+
+    test('a retriable read error is retried every 10 s', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, reader: {onCall: (m, a, now) => {
+            if (m === 'fundingRows' && now < P0 + 20 * S) {
+                throw new D.PublicReadError('HTTP 503', true);
+            }
+        }}});
+        expect(ofKind(r.lines, 'decision')[0]).toMatchObject({retries: 2});
+    });
+
+    test('a non-retriable error ends the read: no decision, a read-failed alert, a missed day', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, reader: {onCall: (m) => {
+            if (m === 'fundingRows') {
+                throw new D.PublicReadError('a redirect', false);
+            }
+        }}});
+        expect(kinds(r.lines)).toEqual(['point0', 'alert']);
+        expect(r.lines[1]).toMatchObject({code: 'read-failed', pointMs: P0});
+        expect(callsOf(r.reader, 'serverTime')).toHaveLength(1);
+    });
+
+    test('a coverage skip is a decision with action skip, a skipped-day alert, and no fill', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR,
+            reader: {rowRate: (t) => (t % (5 * HOUR) === 0 && t !== P0 ? null : HIGH)}});
+        expect(kinds(r.lines)).toEqual(['point0', 'snapshot', 'decision', 'alert']);
+        expect(ofKind(r.lines, 'decision')[0]).toMatchObject({action: 'skip', reason: 'coverage', direction: null});
+        expect(ofKind(r.lines, 'alert')[0]).toMatchObject({code: 'skipped-day', pointMs: P0});
+        expect(r.out[0]).toBe('STATUS | carry-fwd | flat | equity 1 BTC | skip');
+    });
+});
+
+describe('the 07:59 close and missed days (OF1)', () => {
+    test('no 07:59 bar by 08:01:50: no decision, read-failed, the day is missed; a second miss stops as OF1',
+        async () => {
+            const missing = new Set([P0 - MINUTE, P0 + DAY - MINUTE]);
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + 3 * DAY,
+                reader: {barPrice: (t) => (missing.has(t) ? null : 10000)}});
+            expect(r.code).toBe(0);
+            expect(kinds(r.lines)).toEqual(['point0', 'alert', 'alert', 'alert', 'stopped']);
+            expect(r.lines[1]).toMatchObject({code: 'read-failed', pointMs: P0});
+            expect(r.lines[2]).toMatchObject({code: 'read-failed', pointMs: P0 + DAY});
+            expect(r.lines[3]).toMatchObject({code: 'OF1', values: [2]});
+            expect(r.lines[4]).toMatchObject({cause: 'OF1', closeFillSeq: null, positionUsd: 0,
+                lastSnapshotSeq: null});
+            const day0 = callsOf(r.reader, 'serverTime').filter(c => c.now < P0 + HOUR).map(c => c.now - P0);
+            expect(Math.max(...day0)).toBeLessThanOrEqual(110 * S);
+            expect(r.lines[1].atMs).toBeLessThanOrEqual(P0 + 120 * S);
+        });
+
+    test('a first start after 08:01:50 records that day missed and decides the next day', async () => {
+        const r = await attempt({start: P0 + 3 * MINUTE, horizon: P0 + DAY + HOUR});
+        expect(kinds(r.lines)).toEqual(['point0', 'alert', 'snapshot', 'decision', 'paperFill']);
+        expect(r.lines[1]).toMatchObject({code: 'read-failed', pointMs: P0});
+        expect(ofKind(r.lines, 'decision')[0].pointMs).toBe(P0 + DAY);
+    });
+
+    test('a start between 08:00:05 and 08:01:50 with no decision for the day makes it', async () => {
+        const r = await attempt({start: P0 + 100 * S, horizon: P0 + HOUR});
+        expect(kinds(r.lines)).toEqual(['point0', 'snapshot', 'decision', 'paperFill']);
+        expect(r.reader.calls[0]).toEqual({method: 'serverTime', now: P0 + 100 * S});
+    });
+
+    test('a restart two days later counts both missed days and stops as OF1', async () => {
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store});
+        const r = await attempt({start: P0 + 2 * DAY + 3 * HOUR, horizon: P0 + 4 * DAY, store});
+        const alerts = ofKind(r.lines, 'alert').map(a => [a.code, a.pointMs]);
+        expect(alerts).toEqual([['restart', null], ['read-failed', P0 + DAY], ['read-failed', P0 + 2 * DAY],
+            ['OF1', null]]);
+        expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'OF1', positionUsd: -10000})]);
+    });
+});
+
+describe('the fill read (sections 1.5 and 3.3, OF6)', () => {
+    test('the 08:00 bar absent: the first later bar, laterBar true, and a missing-bar alert', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR,
+            reader: {barPrice: (t) => (t === P0 ? null : t === P0 + MINUTE ? {open: 10020, close: 10021} : 10000)}});
+        const [fill] = ofKind(r.lines, 'paperFill');
+        expect(fill).toMatchObject({barMs: P0 + MINUTE, laterBar: true, open: 10020, fillPrice: 10019});
+        expect(ofKind(r.lines, 'alert')).toEqual([expect.objectContaining({code: 'missing-bar', pointMs: P0,
+            values: [P0 + MINUTE]})]);
+    });
+
+    test('an empty reply is never absence: the runner tries again until the 08:00 bar is returned', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR,
+            reader: {barAt: (t) => (t >= P0 ? P0 + 2 * MINUTE + 5 * S : t + MINUTE + S)}});
+        const [fill] = ofKind(r.lines, 'paperFill');
+        expect(fill).toMatchObject({barMs: P0, laterBar: false, retries: 6});
+        expect(fill.atMs).toBe(P0 + 130 * S);
+    });
+
+    test('the fill bar not read by 08:30: read-failed, then the attempt stops as OF6', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + DAY,
+            reader: {barAt: (t) => (t >= P0 ? Infinity : t + MINUTE + S)}});
+        expect(r.code).toBe(0);
+        expect(kinds(r.lines)).toEqual(['point0', 'snapshot', 'decision', 'alert', 'alert', 'stopped']);
+        expect(r.lines[3]).toMatchObject({code: 'read-failed', pointMs: P0});
+        expect(r.lines[4]).toMatchObject({code: 'OF6', pointMs: P0});
+        expect(r.lines[5]).toMatchObject({cause: 'OF6', positionUsd: 0, closeFillSeq: null, lastSnapshotSeq: 1});
+        const tries = callsOf(r.reader, 'minuteBars').filter(c => c.fromMs === P0).map(c => c.now - P0);
+        expect(tries[0]).toBe(70 * S);
+        expect(tries[tries.length - 1]).toBe(1790 * S);
+        expect(tries).toHaveLength(173);
+    });
+
+    test('a non-retriable error on the fill read stops as OF6 at once', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + DAY, reader: {onCall: (m, a) => {
+            if (m === 'minuteBars' && a.fromMs === P0) {
+                throw new D.PublicReadError('a redirect', false);
+            }
+        }}});
+        expect(ofKind(r.lines, 'stopped')[0]).toMatchObject({cause: 'OF6'});
+        expect(ofKind(r.lines, 'stopped')[0].atMs).toBe(P0 + 70 * S);
+    });
+});
+
+describe('OF5: the fixed start at point 0, through the ledger and the paper-account module', () => {
+    test('a ledger holding more than its POINT0 line at point 0 refuses to decide', async () => {
+        const store = D.fakeLedgerStore();
+        store.createLedger({dir: DIR, point0: POINT0_LINE}).append('alert', {code: 'clock-skew', pointMs: null,
+            positionUsd: null, values: [], atMs: P0 - DAY});
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store, restart: false});
+        expect(kinds(r.lines)).toEqual(['point0', 'alert', 'alert', 'stopped']);
+        expect(r.lines[2]).toMatchObject({code: 'OF5', pointMs: P0, values: [2]});
+        expect(r.lines[3]).toMatchObject({cause: 'OF5'});
+        expect(r.reader.calls).toEqual([]);
+    });
+
+    test('equity other than exactly 1 BTC at point 0 refuses to decide', async () => {
+        const paper = D.fakePaperAccount();
+        const real = paper.newAccount;
+        paper.newAccount = (eq) => Object.assign({}, real(eq), {balanceBtc: 0.99});
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, paper});
+        expect(kinds(r.lines)).toEqual(['point0', 'alert', 'stopped']);
+        expect(r.lines[1]).toMatchObject({code: 'OF5', values: [0, 0.99]});
+    });
+
+    test('a position at point 0 refuses to decide', async () => {
+        const paper = D.fakePaperAccount();
+        const real = paper.newAccount;
+        paper.newAccount = (eq) => Object.assign({}, real(eq), {positionUsd: -10, averagePrice: 10000});
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, paper});
+        expect(r.lines[1]).toMatchObject({code: 'OF5'});
+        expect(ofKind(r.lines, 'decision')).toEqual([]);
+    });
+
+    test('a clock-skew alert during point 0\'s read does not trip OF5', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR,
+            reader: {skewMs: (now) => (now < P0 + 10 * S ? 9 * S : 0)}});
+        expect(kinds(r.lines)).toEqual(['point0', 'alert', 'snapshot', 'decision', 'paperFill']);
+    });
+});
+
+describe('restarts (sections 6 and 3.3: E4, OF3, OF6)', () => {
+    test('a restart rebuilds the account from the ledger, writes the restart snapshot and alert, then goes on',
+        async () => {
+            const store = D.fakeLedgerStore();
+            await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store});
+            const r = await attempt({start: P0 + 5 * HOUR, horizon: P0 + DAY + HOUR, store});
+            expect(kinds(r.lines).slice(4)).toEqual(['snapshot', 'alert', 'snapshot', 'decision']);
+            expect(r.lines[4]).toMatchObject({reason: 'restart', pointMs: null, positionUsd: -10000,
+                peakEquityBtc: 1});
+            expect(r.lines[5]).toMatchObject({code: 'restart', positionUsd: -10000, values: [-10000]});
+            expect(r.lines[7]).toMatchObject({pointMs: P0 + DAY, action: 'hold', positionBefore: -10000});
+            expect(r.paper.calls.map(c => c.method)).toContain('rebuild');
+            const restartReads = callsOf(r.reader, 'minuteBars').filter(c => c.now === P0 + 5 * HOUR);
+            expect(restartReads).toEqual([expect.objectContaining({fromMs: P0, toMs: P0 + 5 * HOUR})]);
+        });
+
+    test('a restart reads the bars since point 0 in chunks the reader can return', async () => {
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store});
+        // the runner was dead for 25 days: OF1 will trip, but the rebuild reads come first
+        const r = await attempt({start: P0 + 25 * DAY, horizon: P0 + 26 * DAY, store});
+        const reads = callsOf(r.reader, 'minuteBars').filter(c => c.now === P0 + 25 * DAY);
+        expect(reads.map(c => [c.fromMs - P0, c.toMs - P0])).toEqual([[0, 10 * DAY], [10 * DAY, 20 * DAY],
+            [20 * DAY, 25 * DAY]]);
+        expect(reads.every(c => (c.toMs - c.fromMs) / MINUTE <= CONFIG.reader.maxRowsPerRead)).toBe(true);
+    });
+
+    test('OF3: the rebuilt position differs from the last snapshot\'s by more than 10 USD', async () => {
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - MINUTE, horizon: P0 + DAY + HOUR, store});
+        const lines = store.folders.get(DIR);
+        ofKind(lines, 'snapshot')[1].positionUsd = -9980;
+        const r = await attempt({start: P0 + DAY + 2 * HOUR, horizon: P0 + 2 * DAY, store});
+        expect(kinds(r.lines).slice(-2)).toEqual(['alert', 'stopped']);
+        expect(r.lines[r.lines.length - 2]).toMatchObject({code: 'OF3', values: [-10000, -9980]});
+        // within 10 USD is not a break
+        ofKind(lines, 'snapshot')[1].positionUsd = -9990;
+        lines.splice(lines.length - 2);
+        const ok = await attempt({start: P0 + DAY + 2 * HOUR, horizon: P0 + DAY + 3 * HOUR, store});
+        expect(ofKind(ok.lines, 'stopped')).toEqual([]);
+    });
+
+    test('a restart within 30 minutes of a trade decision with no fill completes the fill', async () => {
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - MINUTE, horizon: P0 + MINUTE, store});
+        expect(kinds(store.folders.get(DIR))).toEqual(['point0', 'snapshot', 'decision']);
+        const r = await attempt({start: P0 + 10 * MINUTE, horizon: P0 + HOUR, store});
+        const fill = ofKind(r.lines, 'paperFill')[0];
+        expect(fill).toMatchObject({barMs: P0, decisionSeq: 2, positionAfter: -10000});
+        expect(fill.atMs).toBe(P0 + 10 * MINUTE);
+    });
+
+    test('a restart after 08:30 with an unfilled trade decision stops as OF6', async () => {
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - MINUTE, horizon: P0 + MINUTE, store});
+        const r = await attempt({start: P0 + 31 * MINUTE, horizon: P0 + HOUR, store});
+        expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['restart', 'read-failed', 'OF6']);
+        expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'OF6'})]);
+    });
+
+    test('restart reads that never complete: one ALERT line, exit 1, nothing written', async () => {
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store});
+        const before = store.folders.get(DIR).length;
+        const r = await attempt({start: P0 + 5 * HOUR, horizon: P0 + DAY, store, reader: {onCall: () => {
+            throw new D.PublicReadError('HTTP 503', true);
+        }}});
+        expect(r.code).toBe(1);
+        expect(store.folders.get(DIR)).toHaveLength(before);
+        expect(r.err).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| restart: the restart reads did not/)]);
+        expect(callsOf(r.reader, 'fundingRows').length).toBe(31);
+        const nonRetriable = await attempt({start: P0 + 5 * HOUR, horizon: P0 + DAY, store, reader: {onCall: () => {
+            throw new D.PublicReadError('a redirect', false);
+        }}});
+        expect(nonRetriable.code).toBe(1);
+        expect(callsOf(nonRetriable.reader, 'fundingRows').length).toBe(1);
+    });
+
+    test('a ledger whose first line is not POINT0 is refused', async () => {
+        const fake = {firstLine: () => ({kind: 'alert'})};
+        await expect(loop.runAttempt({config: CONFIG, ledger: fake, paper: D.fakePaperAccount(),
+            clock: D.fakeClock(0)})).rejects.toThrow(/not a POINT0 line/);
+    });
+});
+
+describe('#339\'s seams: limits after a decision, fill or snapshot; the poll while waiting; the stop', () => {
+    test('checkLimits is called after every snapshot, decision and paper fill line', async () => {
+        const after = [];
+        await attempt({start: P0 - MINUTE, horizon: P0 + DAY + HOUR, hooks: {checkLimits: ({after: a, line}) => {
+            after.push([a, line.kind]);
+            return null;
+        }}});
+        expect(after).toEqual([['snapshot', 'snapshot'], ['decision', 'decision'], ['paperFill', 'paperFill'],
+            ['snapshot', 'snapshot'], ['decision', 'decision']]);
+    });
+
+    test.each(['snapshot', 'decision', 'paperFill'])('a cause after a %s stops the attempt through the stop seam',
+        async (when) => {
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, hooks: {
+                checkLimits: ({after}) => (after === when ? 'RL2' : null)}});
+            expect(r.code).toBe(0);
+            expect(ofKind(r.lines, 'alert')).toEqual([expect.objectContaining({code: 'RL2', pointMs: P0})]);
+            expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'RL2', closeFillSeq: null})]);
+            expect(ofKind(r.lines, 'paperFill')).toHaveLength(when === 'paperFill' ? 1 : 0);
+        });
+
+    test('a restart snapshot also goes through checkLimits', async () => {
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store});
+        const r = await attempt({start: P0 + 5 * HOUR, horizon: P0 + DAY, store, hooks: {
+            checkLimits: ({line}) => (line.reason === 'restart' ? 'RL5' : null)}});
+        expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'RL5'})]);
+    });
+
+    test('poll runs at least every 5 minutes while the runner waits, before point 0 too', async () => {
+        const at = [];
+        await attempt({start: P0 - 2 * HOUR, horizon: P0 + HOUR, hooks: {poll: ({run}) => {
+            at.push(run.exNow());
+            return null;
+        }}});
+        const gaps = at.slice(1).map((t, i) => t - at[i]);
+        expect(Math.max(...gaps)).toBeLessThanOrEqual(CONFIG.timings.killSwitchCheckMs);
+        expect(at.filter(t => t < P0).length).toBeGreaterThanOrEqual(23);
+    });
+
+    test('a cause from poll stops the attempt; the stop seam decides what is written', async () => {
+        const seen = [];
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + 2 * DAY, hooks: {
+            poll: ({run}) => (run.exNow() >= P0 + 2 * HOUR ? 'owner' : null),
+            stop: (run, info) => {
+                seen.push(info);
+                run.append('stopped', {cause: info.cause, positionUsd: run.positionUsd(), closeFillSeq: null,
+                    lastSnapshotSeq: run.lastSnapshotSeq()});
+                return 0;
+            }}});
+        expect(r.code).toBe(0);
+        // the poll tripped while the runner waited for the next point's first try
+        expect(seen).toEqual([{cause: 'owner', pointMs: P0 + DAY, values: []}]);
+        expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'owner', positionUsd: -10000})]);
+        expect(ofKind(r.lines, 'alert')).toEqual([]);
+    });
+
+    test.each([['the decision read', P0 + 10 * S], ['the fill read', P0 + 75 * S]])(
+        'a cause from poll during %s stops it', async (name, when) => {
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, hooks: {
+                poll: ({run}) => (run.exNow() >= when ? 'owner' : null)}});
+            expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'owner'})]);
+        });
+});
+
+describe('every wait stops on a cause from poll', () => {
+    const owner = (when) => ({poll: ({run}) => (run.exNow() >= when ? 'owner' : null)});
+    const stoppedOwner = (r) => expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'owner'})]);
+
+    test('the wait for 08:02:00 when the 08:00 row has not come', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, hooks: owner(P0 + 111 * S),
+            reader: {rowAt: (t) => (t === P0 ? Infinity : t + 2 * S)}});
+        stoppedOwner(r);
+        expect(ofKind(r.lines, 'decision')).toEqual([]);
+    });
+
+    test('the restart reads', async () => {
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store});
+        const r = await attempt({start: P0 + 5 * HOUR, horizon: P0 + DAY, store, hooks: owner(P0 + 5 * HOUR + 15 * S),
+            reader: {onCall: () => {
+                throw new D.PublicReadError('HTTP 503', true);
+            }}});
+        stoppedOwner(r);
+    });
+
+    test('a scratch run\'s wait', async () => {
+        const r = await attempt({start: P0 - DAY, horizon: P0 + DAY, hooks: owner(P0 - HOUR)});
+        expect(r.lines.length).toBeGreaterThan(1);
+        const scratch = await (async () => {
+            const clock = D.fakeClock(P0 - DAY, {horizonMs: P0 + DAY});
+            const store = D.fakeLedgerStore();
+            const ledger = store.createLedger({dir: DIR, point0: POINT0_LINE});
+            const code = await loop.runAttempt({config: CONFIG, reader: D.fakeReader({clock}), ledger,
+                paper: D.fakePaperAccount(), clock, restart: false, scratch: true, hooks: owner(P0 - HOUR),
+                stdout: () => {}, stderr: () => {}});
+            return {code, lines: store.folders.get(DIR)};
+        })();
+        expect(scratch.code).toBe(0);
+        expect(kinds(scratch.lines)).toEqual(['point0', 'stopped']);
+    });
+});
+
+describe('a restart after a day already recorded as missed', () => {
+    test('does not record it again, and one miss does not stop the attempt', async () => {
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - MINUTE, horizon: P0 + DAY + HOUR, store,
+            reader: {barPrice: (t) => (t === P0 + DAY - MINUTE ? null : 10000)}});
+        const r = await attempt({start: P0 + DAY + 5 * HOUR, horizon: P0 + 2 * DAY + HOUR, store});
+        expect(ofKind(r.lines, 'alert').map(a => [a.code, a.pointMs])).toEqual([['read-failed', P0 + DAY],
+            ['restart', null]]);
+        expect(ofKind(r.lines, 'decision').map(d => d.pointMs)).toEqual([P0, P0 + 2 * DAY]);
+        expect(ofKind(r.lines, 'stopped')).toEqual([]);
+    });
+});
+
+/** A ledger short since point 0 with a hold decided every day to the cap; the restart lands one hour before P. */
+async function storeAtCap() {
+    const store = D.fakeLedgerStore();
+    const first = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store});
+    const ledger = store.ledger(DIR);
+    const hold = Object.assign({}, ofKind(first.lines, 'decision')[0], {action: 'hold', side: null,
+        orderAmount: 0, reason: 'at target', positionBefore: -10000, target: -10000});
+    for (let d = 1; d < 182; d++) {
+        const rec = Object.assign({}, hold, {pointMs: P0 + d * DAY});
+        delete rec.seq;
+        delete rec.kind;
+        delete rec.prev;
+        ledger.append('decision', rec);
+    }
+    return store;
+}
+
+describe('the end of the test (section 3.1)', () => {
+    test('at P, the first point 56 days after point 0 after a round trip: end snapshot, no decision, stopped',
+        async () => {
+            // high funding until point 0, then low: entry at point 0, exit once the 7-day mean drops below 0
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + 60 * DAY,
+                reader: {rowRate: (t) => (t <= P0 ? HIGH : LOW)}});
+            expect(r.code).toBe(0);
+            const fills = ofKind(r.lines, 'paperFill');
+            expect(fills.map(f => [f.side, loop.fillKind(f)])).toEqual([['sell', 'entry'], ['buy', 'exit']]);
+            const decisions = ofKind(r.lines, 'decision');
+            expect(decisions).toHaveLength(56);
+            expect(decisions[decisions.length - 1].pointMs).toBe(P0 + 55 * DAY);
+            expect(kinds(r.lines).slice(-2)).toEqual(['snapshot', 'stopped']);
+            expect(r.lines[r.lines.length - 2]).toMatchObject({reason: 'end', pointMs: P0 + 56 * DAY});
+            expect(r.lines[r.lines.length - 1]).toMatchObject({cause: 'end', positionUsd: 0, closeFillSeq: null});
+        });
+
+    test('without a round trip it runs to the 182-day cap and closes the short with one fill, cause end',
+        async () => {
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + 183 * DAY});
+            expect(r.code).toBe(0);
+            expect(ofKind(r.lines, 'decision')).toHaveLength(182);
+            const fills = ofKind(r.lines, 'paperFill');
+            expect(fills).toHaveLength(2);
+            const end = fills[1];
+            expect(end).toMatchObject({cause: 'end', pointMs: P0 + 182 * DAY, decisionSeq: null, barMs: P0 + 182 * DAY,
+                side: 'buy', amount: 10000, positionAfter: 0});
+            const stopped = r.lines[r.lines.length - 1];
+            expect(stopped).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: 0, closeFillSeq: end.seq});
+        }, 60000);
+
+    test('at P with the end bar unread, the stopped record keeps the open position for the evaluation', async () => {
+        const end = P0 + 182 * DAY;
+        const store = await storeAtCap();
+        const r = await attempt({start: end - HOUR, horizon: end + DAY, store, reader: {
+            barAt: (t) => (t >= end - MINUTE ? Infinity : t + MINUTE + S),
+            barPrice: (t) => (t <= P0 + HOUR || t >= end - 2 * HOUR ? 10000 : null)}});
+        expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['restart', 'read-failed', 'read-failed']);
+        expect(r.lines[r.lines.length - 1]).toMatchObject({cause: 'end', positionUsd: -10000, closeFillSeq: null});
+    });
+
+    test.each([
+        // the 07:59 bar comes late, so the decision read is still trying when the poll trips
+        ['the end decision read', 182 * DAY + 10 * S, (t, end) => (t === end - MINUTE ? end + 30 * S : t + MINUTE + S)],
+        // the end bar never comes, so the fill read is still trying when the poll trips
+        ['the end fill read', 182 * DAY + 75 * S, (t, end) => (t >= end ? Infinity : t + MINUTE + S)],
+    ])('a cause from poll during %s stops it', async (name, when, barAt) => {
+        const store = await storeAtCap();
+        const end = P0 + 182 * DAY;
+        const r = await attempt({start: end - HOUR, horizon: end + DAY, store, hooks: {
+            poll: ({run}) => (run.exNow() >= P0 + when ? 'owner' : null)},
+        reader: {barAt: (t) => barAt(t, end),
+            barPrice: (t) => (t <= P0 + HOUR || t >= end - 2 * HOUR ? 10000 : null)}});
+        expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'owner'})]);
+        expect(ofKind(r.lines, 'snapshot').filter(x => x.reason === 'end'))
+            .toHaveLength(name === 'the end fill read' ? 1 : 0);
+    });
+
+    test('fillKind: entry, exit and anything else', () => {
+        expect(loop.fillKind({side: 'sell', amount: 10, positionAfter: -10})).toBe('entry');
+        expect(loop.fillKind({side: 'buy', amount: 10, positionAfter: 0})).toBe('exit');
+        expect(loop.fillKind({side: 'sell', amount: 10, positionAfter: -20})).toBe('other');
+    });
+
+    test('pointAtOrBefore: the latest 08:00:00 UTC at or before a time', () => {
+        expect(loop.pointAtOrBefore(P0)).toBe(P0);
+        expect(loop.pointAtOrBefore(P0 - 1)).toBe(P0 - DAY);
+        expect(loop.pointAtOrBefore(P0 + DAY - 1)).toBe(P0);
+    });
+});
+
+describe('the loop never computes the account itself', () => {
+    test('its source names no fee rate, tick or funding formula: those are the paper-account module\'s', () => {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'forward', 'carry-paper-loop.js'), 'utf8');
+        expect(src).not.toMatch(/0\.00035|slippage\s*\*|interest_1h\s*\*|\/\s*\(60\s*\*/);
+    });
+});

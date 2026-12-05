@@ -4,32 +4,37 @@
  */
 
 /**
- * The carry paper runner (issue #338, phase 1: the skeleton). It runs the frozen funding-carry rule on the main
- * market's live PUBLIC data. It places no orders, holds no API key and reads no key variable: its whole require graph
- * holds no private API client (a test walks it).
+ * The carry paper runner (issue #338). It runs the frozen funding-carry rule on the main market's live PUBLIC data,
+ * as docs/go-no-go/forward-test-carry-testnet.md fixes it (merged b74351b). It places no orders, holds no API key and
+ * reads no key variable: its whole require graph holds no private API client (a test walks it).
  *
- *   node scripts/forward/carry-paper.js --preflight [--scratch-state <dir>]
+ *   node scripts/forward/carry-paper.js [--preflight] [--scratch-state <dir>]
  *
- * Start checks, in this order, each refusal one `ALERT | carry-fwd | <what> | <next action>` line on standard error
- * and a non-zero exit (scripts/forward/carry-paper-checks.js):
+ * Start checks (section 6, "Restart behaviour"), in this order; each refusal is one
+ * `ALERT | carry-fwd | <what> | <next action>` line on standard error and a non-zero exit:
  *   a. the checkout's commit and the runner config's sha256 against CARRY_FWD_EXPECTED_COMMIT and
- *      CARRY_FWD_CONFIG_SHA256 (OF4);
+ *      CARRY_FWD_CONFIG_SHA256, and package-lock.json's sha256 against the config (OF4);
  *   b. CARRY_FWD_POINT0: an ISO UTC time at exactly 08:00:00, not before 2026-12-09T08:00:00Z;
  *   c. the public host, exactly www.deribit.com;
- *   d. the exchange's clock (public/get_time), within 5 s;
- *   e. the ledger's hash chain, through the injected ledger, and on a restart the point 0 of its first line.
+ *   d. the exchange's clock (`serverTime()` of the reader), within 5 s;
+ *   e. the ledger: created with its POINT0 line at the first start (`createLedger`), otherwise opened
+ *      (`openLedger`) with its hash chain verified and its POINT0 line equal to this start's;
+ *   then, after point 0 on a restart, the paper account rebuilt from the ledger against its last snapshot (OF3).
+ * A `stopped` record or the kill-switch file at start: exit 0, so the unit never restarts a stopped test.
  *
- * `--preflight` runs every check, reads the public funding rows and the 1-minute close the next decision would use,
- * prints the results and exits. On the attempt's own state folder it opens the ledger read-only and writes nothing.
- * `--scratch-state <dir>` replaces the state folder with <dir> and the kill-switch path with <dir>/kill-switch; the
- * ledger the run gets then refuses every decision and paper-fill line, so the runner never records a decision.
+ * `--preflight` runs the checks, reads the public data (server time, the funding rows of the last 7 days, the last
+ * 1-minute bar), prints each result and exits. On the attempt's own state folder it calls neither ledger call and
+ * writes nothing: it refuses when that folder is not empty or the kill-switch path exists, else reports that a start
+ * would create the ledger. `--scratch-state <dir>` replaces the state folder with <dir> and the kill-switch path with
+ * <dir>/kill-switch, creates or opens the ledger there as a start would, and with it the runner never records a
+ * decision, in any mode (section 6).
+ *
+ * The reader, the ledger and the paper-account module are the data build's (#343, #345), loaded through
+ * scripts/forward/carry-paper-modules.js. The daily loop is scripts/forward/carry-paper-loop.js.
  *
  * The runner config is scripts/forward/carry-paper.config.json; its sha256 is CARRY_FWD_CONFIG_SHA256. Its state
  * folder and kill-switch path are relative to the home folder of the user that runs it, so no host path is
  * committed.
- *
- * Not yet here (phase 2): the daily loop, its waits, the paper fill, fee, funding and rounding rules. They are set by
- * the paper-mode amendment of the pre-registration (#336); until then the run without --preflight refuses.
  */
 
 const crypto = require('crypto');
@@ -39,20 +44,29 @@ const path = require('path');
 
 const checks = require('./carry-paper-checks');
 const core = require('./carry-paper-core');
-const {createPublicMarketData} = require('./carry-paper-market');
-const {assertLedger, assertMarketData, guardScratchLedger} = require('./carry-paper-interfaces');
+const loop = require('./carry-paper-loop');
+const modules = require('./carry-paper-modules');
+const {APPROVAL_ID, assertReader, assertLedger, assertLedgerModule, assertPaperAccount, assertHooks,
+    guardScratchLedger} = require('./carry-paper-interfaces');
 
 const ROOT = path.join(__dirname, '..', '..');
 const CONFIG_PATH = path.join(__dirname, 'carry-paper.config.json');
-const HOUR_MS = 3600000;
-const DAY_MS = 24 * HOUR_MS;
+const PACKAGE_LOCK_PATH = path.join(ROOT, 'package-lock.json');
+/** The ledger's file name in the state folder (section 5.3). */
+const LEDGER_FILE = 'ledger.jsonl';
 const MINUTE_MS = 60000;
-const DECISION_OFFSET_MS = 8 * HOUR_MS;
+const DAY_MS = 24 * 3600000;
 
 const CONFIG_KEYS = Object.freeze(['version', 'attemptId', 'label', 'instrument', 'strategyConfig', 'marketHost',
-    'stateDir', 'killSwitchFile', 'timings']);
-const TIME_KEYS = Object.freeze(['decisionUtc', 'fundingWaitUntilUtc', 'decisionDeadlineUtc']);
-const MS_KEYS = Object.freeze(['clockToleranceMs', 'checkIntervalMs']);
+    'stateDir', 'killSwitchFile', 'timings', 'reader', 'packageLockSha256']);
+/** Offsets in ms after the daily point, and periods in ms (sections 1.4, 1.5, 3.4). */
+const TIMING_KEYS = Object.freeze(['firstTryMs', 'retryEveryMs', 'decisionLastTryMs', 'decisionDeadlineMs',
+    'recordWithinMs', 'fillFirstTryMs', 'fillLastTryMs', 'fillDeadlineMs', 'clockToleranceMs', 'killSwitchCheckMs',
+    'restartReadMs']);
+/** The reader's transport limits (section 5.3), held in the hashed config (section 5.1). */
+const READER_KEYS = Object.freeze(['timeoutMs', 'maxResponseBytes', 'maxBarsPerCall', 'maxRowsPerRead']);
+/** The decision is recorded by 08:03:00, the end of the E1 window (section 1.5). */
+const RECORD_BY_MS = 3 * MINUTE_MS;
 
 // ------------------------------------------------------------------ arguments and config
 
@@ -92,6 +106,41 @@ function relativeInside(value, key) {
     }
 }
 
+function wholeMsObject(obj, keys, name) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        throw new Error(`config ${name} must be an object`);
+    }
+    for (const key of Object.keys(obj)) {
+        if (!keys.includes(key)) {
+            throw new Error(`config ${name} has an unknown key ${key}`);
+        }
+    }
+    for (const key of keys) {
+        if (!Number.isInteger(obj[key]) || obj[key] <= 0) {
+            throw new Error(`config ${name}.${key} must be a whole number above 0, got ${JSON.stringify(obj[key])}`);
+        }
+    }
+}
+
+/** The order the timings of sections 1.4 and 1.5 must keep. */
+function checkTimingOrder(t, r) {
+    const rules = [
+        [t.firstTryMs < t.decisionLastTryMs, 'firstTryMs < decisionLastTryMs'],
+        [t.decisionLastTryMs + r.timeoutMs <= t.decisionDeadlineMs,
+            'decisionLastTryMs + reader.timeoutMs <= decisionDeadlineMs'],
+        [t.decisionDeadlineMs + t.recordWithinMs <= RECORD_BY_MS, 'decisionDeadlineMs + recordWithinMs <= 08:03:00'],
+        [t.fillFirstTryMs < t.fillLastTryMs, 'fillFirstTryMs < fillLastTryMs'],
+        [t.fillLastTryMs + r.timeoutMs <= t.fillDeadlineMs, 'fillLastTryMs + reader.timeoutMs <= fillDeadlineMs'],
+        [t.retryEveryMs >= r.timeoutMs, 'retryEveryMs >= reader.timeoutMs'],
+        [loop.BAR_CHUNK_MS / MINUTE_MS <= r.maxRowsPerRead, 'one bar read stays under reader.maxRowsPerRead'],
+    ];
+    for (const [ok, rule] of rules) {
+        if (!ok) {
+            throw new Error(`config timings break the rule ${rule}`);
+        }
+    }
+}
+
 /** Validate the runner config's parsed JSON; returns a frozen copy. */
 function parseConfig(bytes, source = 'the runner config') {
     let raw;
@@ -113,37 +162,27 @@ function parseConfig(bytes, source = 'the runner config') {
             throw new Error(`${source} is missing key ${key}`);
         }
     }
-    if (raw.version !== 1) {
-        throw new Error(`${source} version must be 1`);
+    if (raw.version !== 2) {
+        throw new Error(`${source} version must be 2`);
     }
     for (const key of ['attemptId', 'label', 'instrument', 'strategyConfig', 'marketHost']) {
         if (typeof raw[key] !== 'string' || raw[key].length === 0) {
             throw new Error(`config ${key} must be a non-empty string`);
         }
     }
+    if (!/^[a-z0-9-]{1,32}$/.test(raw.attemptId)) {
+        throw new Error(`config attemptId must match ^[a-z0-9-]{1,32}$, got ${JSON.stringify(raw.attemptId)}`);
+    }
+    if (typeof raw.packageLockSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(raw.packageLockSha256)) {
+        throw new Error('config packageLockSha256 must be a sha256 in lower-case hex');
+    }
     relativeInside(raw.stateDir, 'stateDir');
     relativeInside(raw.killSwitchFile, 'killSwitchFile');
-    const t = raw.timings;
-    if (!t || typeof t !== 'object' || Array.isArray(t)) {
-        throw new Error('config timings must be an object');
-    }
-    for (const key of Object.keys(t)) {
-        if (!TIME_KEYS.includes(key) && !MS_KEYS.includes(key)) {
-            throw new Error(`config timings has an unknown key ${key}`);
-        }
-    }
-    for (const key of TIME_KEYS) {
-        if (typeof t[key] !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(t[key])) {
-            throw new Error(`config timings.${key} must be HH:MM:SS (UTC), got ${JSON.stringify(t[key])}`);
-        }
-    }
-    for (const key of MS_KEYS) {
-        if (!Number.isInteger(t[key]) || t[key] <= 0) {
-            throw new Error(`config timings.${key} must be a whole number of ms above 0, ` +
-                `got ${JSON.stringify(t[key])}`);
-        }
-    }
-    return Object.freeze(Object.assign({}, raw, {timings: Object.freeze(Object.assign({}, t))}));
+    wholeMsObject(raw.timings, TIMING_KEYS, 'timings');
+    wholeMsObject(raw.reader, READER_KEYS, 'reader');
+    checkTimingOrder(raw.timings, raw.reader);
+    return Object.freeze(Object.assign({}, raw, {timings: Object.freeze(Object.assign({}, raw.timings)),
+        reader: Object.freeze(Object.assign({}, raw.reader))}));
 }
 
 function loadConfig(file) {
@@ -203,41 +242,56 @@ function readGitHead(repo) {
 
 // ------------------------------------------------------------------ the run
 
+/** A file or folder exists. A read error other than "no such file" counts as existing (section 3.4). */
+function pathExists(p) {
+    try {
+        fs.lstatSync(p);
+        return true;
+    } catch (err) {
+        return err.code !== 'ENOENT';
+    }
+}
+
+const REAL_CLOCK = Object.freeze({
+    now: () => Date.now(),
+    sleepUntil: (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms - Date.now()))),
+});
+
 const DEFAULT_DEPS = Object.freeze({
     configPath: CONFIG_PATH,
+    packageLock: () => fs.readFileSync(PACKAGE_LOCK_PATH),
     homeDir: os.homedir(),
     gitHead: () => readGitHead(ROOT),
-    now: () => Date.now(),
-    market: (config) => createPublicMarketData({host: config.marketHost}),
-    openLedger: () => {
-        throw new Error('the forward ledger has not landed yet: there is no default ledger to open');
-    },
+    clock: REAL_CLOCK,
+    reader: (config) => modules.readerModule().createPublicReader({host: config.marketHost,
+        timeoutMs: config.reader.timeoutMs}),
+    ledgerModule: () => modules.ledgerModule(),
+    paperAccount: () => modules.paperAccountModule(),
+    files: Object.freeze({
+        ledgerExists: (dir) => pathExists(path.join(dir, LEDGER_FILE)),
+        dirEntries: (dir) => (pathExists(dir) ? fs.readdirSync(dir) : []),
+        exists: pathExists,
+    }),
+    hooks: Object.freeze({}),
     stdout: (line) => process.stdout.write(`${line}\n`),
     stderr: (line) => process.stderr.write(`${line}\n`),
     onLedger: () => {},
 });
 
 const NEXT = Object.freeze({
-    arguments: 'run with --preflight and optionally --scratch-state <dir>',
+    arguments: 'run with [--preflight] [--scratch-state <dir>]',
     config: 'restore the runner config of the forward frozen commit',
     frozen: 'run the forward frozen commit with the values of the freeze block',
     point0: 'set CARRY_FWD_POINT0 to the attempt\'s point 0, e.g. 2026-12-09T08:00:00Z',
     host: 'restore the runner config: the market host is www.deribit.com',
     clock: 'fix the host clock (NTP) or the network, then start again',
+    modules: 'run a forward frozen commit that holds the reader, the ledger and the paper-account module',
+    state: 'a new attempt needs an empty state folder and no kill-switch file (section 3.3)',
     ledger: 'do not start: report the ledger to the owner',
+    stopped: 'none: the attempt is over; a new attempt needs a new state folder (section 3.3)',
+    killSwitch: 'none: the kill-switch file stops the attempt (section 3.4)',
     read: 'check the main market\'s public API, then run the preflight again',
-    daily: 'wait for the paper-mode amendment (#336) and phase 2 of #338',
 });
-
-/** The latest daily point (08:00:00 UTC) at or before `ms`. */
-function decisionPointAtOrBefore(ms) {
-    return Math.floor((ms - DECISION_OFFSET_MS) / DAY_MS) * DAY_MS + DECISION_OFFSET_MS;
-}
-
-/** The daily run. Its waits and its paper accounting come from the #336 amendment; phase 2 writes it. */
-async function runDaily() {
-    throw new Error('set by the #336 amendment');
-}
 
 /**
  * @param {Object} options
@@ -248,12 +302,14 @@ async function runDaily() {
  */
 async function main({argv, env = process.env, deps = {}}) {
     const d = Object.assign({}, DEFAULT_DEPS, deps);
+    const files = Object.assign({}, DEFAULT_DEPS.files, deps.files);
     const alert = (what, reason, next) => {
         d.stderr(`ALERT | carry-fwd | ${what}: ${reason} | ${next}`);
         return 1;
     };
     const report = [];
     const pass = (name, detail) => report.push(`PREFLIGHT | carry-fwd | ${name} | ok${detail ? ` | ${detail}` : ''}`);
+    const flush = () => report.splice(0).forEach(line => d.stdout(line));
 
     let args;
     try {
@@ -262,7 +318,7 @@ async function main({argv, env = process.env, deps = {}}) {
         return alert('arguments', err.message, NEXT.arguments);
     }
 
-    // a. the frozen commit and the config's sha256
+    // a. the frozen commit, the config's sha256 and package-lock.json's sha256 (OF4)
     let bytes;
     try {
         bytes = fs.readFileSync(d.configPath);
@@ -287,7 +343,18 @@ async function main({argv, env = process.env, deps = {}}) {
     } catch (err) {
         return alert('config', err.message, NEXT.config);
     }
-    pass('frozen', `commit ${head.trim().toLowerCase()}, config sha256 ${configSha}`);
+    let lockSha;
+    try {
+        lockSha = crypto.createHash('sha256').update(d.packageLock()).digest('hex');
+    } catch (err) {
+        lockSha = `unreadable (${err.message})`;
+    }
+    if (lockSha !== config.packageLockSha256) {
+        return alert('OF4 package-lock', `package-lock.json's sha256 is ${lockSha}, not ${config.packageLockSha256}`,
+            NEXT.frozen);
+    }
+    const commit = head.trim().toLowerCase();
+    pass('frozen', `commit ${commit}, config sha256 ${configSha}, package-lock sha256 ${lockSha}`);
 
     // b. point 0
     const p0 = checks.checkPoint0(env.CARRY_FWD_POINT0);
@@ -303,14 +370,19 @@ async function main({argv, env = process.env, deps = {}}) {
     }
     pass('host', config.marketHost);
 
-    // d. the exchange's clock
-    let market;
+    // d. the exchange's clock, through the reader
+    let reader;
+    try {
+        reader = assertReader(d.reader(config));
+    } catch (err) {
+        return alert('modules', err.message, NEXT.modules);
+    }
     let clock;
     try {
-        market = assertMarketData(d.market(config));
-        const before = d.now();
-        const serverMs = await market.getServerTime();
-        clock = checks.checkClock({serverMs, before, after: d.now(), toleranceMs: config.timings.clockToleranceMs});
+        const before = d.clock.now();
+        const server = await reader.serverTime();
+        clock = checks.checkClock({serverMs: server && server.ms, before, after: d.clock.now(),
+            toleranceMs: config.timings.clockToleranceMs});
     } catch (err) {
         clock = {ok: false, reason: err.message};
     }
@@ -318,18 +390,50 @@ async function main({argv, env = process.env, deps = {}}) {
         return alert('clock', clock.reason, NEXT.clock);
     }
     pass('clock', `offset ${clock.offsetMs} ms, tolerance ${config.timings.clockToleranceMs} ms`);
+    const exNow = () => d.clock.now() + clock.offsetMs;
 
-    // e. the ledger's hash chain
+    // e. the ledger
     const state = resolveState(config, {homeDir: d.homeDir, scratchState: args.scratchState});
+    if (args.preflight && !state.scratch) {
+        // On the attempt's own folder: no ledger call, nothing written (sections 5.3 and 6)
+        let entries;
+        try {
+            entries = files.dirEntries(state.stateDir);
+        } catch (err) {
+            return alert('state', err.message, NEXT.state);
+        }
+        if (entries.length) {
+            return alert('state', `the attempt's state folder is not empty (${entries.length} entries)`, NEXT.state);
+        }
+        if (files.exists(state.killSwitchFile)) {
+            return alert('state', 'the attempt\'s kill-switch path exists', NEXT.state);
+        }
+        pass('ledger', 'state folder empty, no kill-switch file: a start would create the ledger');
+        return preflightReads({d, config, reader, exNow, report, flush, alert});
+    }
+    let paper = null;
+    let ledgerModule;
+    try {
+        if (!args.preflight) {
+            paper = assertPaperAccount(d.paperAccount());
+        }
+        ledgerModule = assertLedgerModule(d.ledgerModule());
+    } catch (err) {
+        return alert('modules', err.message, NEXT.modules);
+    }
+    const point0Line = {point0Ms: p0.ms, point0: env.CARRY_FWD_POINT0, attemptId: config.attemptId, commit,
+        configSha256: configSha, startingEquityBtc: 1, approvalId: APPROVAL_ID, schema: 1};
     let ledger;
+    let restart;
     let chain;
     try {
-        ledger = assertLedger(d.openLedger(state.stateDir, {readOnly: args.preflight && !state.scratch}));
+        restart = files.ledgerExists(state.stateDir);
+        ledger = assertLedger(restart ? ledgerModule.openLedger({dir: state.stateDir})
+            : ledgerModule.createLedger({dir: state.stateDir, point0: point0Line}));
         if (state.scratch) {
             ledger = guardScratchLedger(ledger);
         }
-        chain = checks.checkLedger({chain: ledger.verifyChain(), firstLine: ledger.firstLine(),
-            point0: env.CARRY_FWD_POINT0});
+        chain = checks.checkLedger({chain: ledger.verifyChain(), firstLine: ledger.firstLine(), expected: point0Line});
     } catch (err) {
         chain = {ok: false, reason: err.message};
     }
@@ -337,46 +441,67 @@ async function main({argv, env = process.env, deps = {}}) {
         return alert('ledger', chain.reason, NEXT.ledger);
     }
     d.onLedger(ledger);
-    pass('ledger', `${chain.restart ? 'restart' : 'new'}${state.scratch ? ', scratch state' : ''}`);
+    pass('ledger', `${restart ? 'opened' : 'created'}${state.scratch ? ', scratch state' : ''}`);
 
+    const stopped = ledger.last('stopped');
+    if (stopped) {
+        flush();
+        d.stderr(`ALERT | carry-fwd | stopped: the ledger holds a stopped record (cause ${stopped.cause}) | ` +
+            NEXT.stopped);
+        return 0;
+    }
+    const killSwitch = files.exists(state.killSwitchFile);
     if (args.preflight) {
-        return preflightReads({d, config, market, report, alert});
+        if (killSwitch) {
+            report.push('PREFLIGHT | carry-fwd | kill-switch | present | the runner would stop');
+            flush();
+            return 0;
+        }
+        return preflightReads({d, config, reader, exNow, report, flush, alert});
     }
-    try {
-        await runDaily({config, market, ledger, state});
-    } catch (err) {
-        return alert('daily run', err.message, NEXT.daily);
+    flush();
+    const hooks = assertHooks(d.hooks);
+    if (killSwitch) {
+        // #339 replaces this with the stop procedure of sections 3.2 and 3.4
+        if (hooks.killSwitchAtStart) {
+            return hooks.killSwitchAtStart({ledger, state});
+        }
+        d.stderr(`ALERT | carry-fwd | kill switch: the kill-switch file exists at start | ${NEXT.killSwitch}`);
+        return 0;
     }
-    /* istanbul ignore next: unreachable until phase 2 writes the daily run */
-    return 0;
+    return loop.runAttempt({config, reader, ledger, paper, clock: d.clock, offsetMs: clock.offsetMs, restart,
+        scratch: state.scratch, hooks, stdout: d.stdout, stderr: d.stderr});
 }
 
-/** The preflight's public reads: the funding rows and the 1-minute close the latest daily point would use. */
-async function preflightReads({d, config, market, report, alert}) {
-    const point = decisionPointAtOrBefore(d.now());
+/** The preflight's public reads: the funding rows of the last 7 days and the last 1-minute bar (section 6). */
+async function preflightReads({d, config, reader, exNow, report, flush, alert}) {
+    const point = loop.pointAtOrBefore(exNow());
+    const nowMinute = Math.floor(exNow() / MINUTE_MS) * MINUTE_MS;
     let rows;
-    let close;
+    let bars;
     try {
-        rows = await market.getFundingRows(config.instrument, point - core.PARAMS.lookbackDays * DAY_MS, point);
-        close = await market.getMinuteClose(config.instrument, point - MINUTE_MS);
+        rows = (await reader.fundingRows({fromMs: point - core.PARAMS.lookbackDays * DAY_MS, toMs: point}))
+            .filter(r => r.time_ms > point - core.PARAMS.lookbackDays * DAY_MS && r.time_ms <= point);
+        bars = await reader.minuteBars({fromMs: nowMinute - 10 * MINUTE_MS, toMs: nowMinute});
     } catch (err) {
+        flush();
         return alert('preflight read', err.message, NEXT.read);
     }
     const s = core.FROZEN.signal(rows, point, core.PARAMS);
     const at = new Date(point).toISOString();
-    report.push(`PREFLIGHT | carry-fwd | funding | ok | ${rows.length} rows to ${at}, coverage ` +
-        `${s.coverage.toFixed(3)}, signal ${s.annualised === null ? 'none' : s.annualised.toFixed(6)}`);
-    report.push(close === null ? `PREFLIGHT | carry-fwd | price | missing | no 1-minute bar at ` +
-        `${new Date(point - MINUTE_MS).toISOString()}` : `PREFLIGHT | carry-fwd | price | ok | ${close} at ` +
-        `${new Date(point - MINUTE_MS).toISOString()}`);
-    for (const line of report) {
-        d.stdout(line);
-    }
-    return 0;
+    const fundingOk = s.coverage >= core.PARAMS.minCoverage;
+    report.push(`PREFLIGHT | carry-fwd | funding | ${fundingOk ? 'ok' : 'fail'} | ${rows.length} of 168 rows to ` +
+        `${at}, coverage ${s.coverage.toFixed(3)}, signal ${s.annualised === null ? 'none' : s.annualised.toFixed(6)}`);
+    const last = bars.length ? bars[bars.length - 1] : null;
+    report.push(last ? `PREFLIGHT | carry-fwd | bar | ok | open ${last.open}, close ${last.close} at ` +
+        `${new Date(last.time_ms).toISOString()}` : 'PREFLIGHT | carry-fwd | bar | fail | no 1-minute bar in the ' +
+        `10 minutes to ${new Date(nowMinute).toISOString()}`);
+    flush();
+    return fundingOk && last ? 0 : 1;
 }
 
-module.exports = {main, parseArgs, parseConfig, loadConfig, resolveState, readGitHead, decisionPointAtOrBefore,
-    DEFAULT_DEPS, CONFIG_PATH};
+module.exports = {main, parseArgs, parseConfig, loadConfig, resolveState, readGitHead, pathExists, DEFAULT_DEPS,
+    CONFIG_PATH, PACKAGE_LOCK_PATH, LEDGER_FILE, TIMING_KEYS, READER_KEYS};
 
 /* istanbul ignore next: the command-line entry */
 if (require.main === module) {

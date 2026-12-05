@@ -120,9 +120,58 @@ describe('decide: a pure function', () => {
     });
 });
 
-describe('the paper fill rules wait on the #336 amendment', () => {
-    test('paperFill throws until the amendment sets the fill, fee, funding and rounding rules', () => {
-        expect(() => core.paperFill({})).toThrow('set by the #336 amendment');
+describe('decisionRecord: the ledger\'s decision fields (section 5.3)', () => {
+    const now = FIXTURE.replay_from_ms + 32 * DAY;
+    const live = {barMs: now - 60000, balanceBtc: 1, retries: 2, clockSkewMs: -12, atMs: now + 40000};
+    const KEYS = ['pointMs', 'barMs', 'price', 'rowsUsed', 'coverage', 'annualisedFunding', 'equityBtc',
+        'positionBefore', 'direction', 'target', 'action', 'reason', 'orderAmount', 'side', 'fundingRows',
+        'lastRowMs', 'balanceBtc', 'retries', 'clockSkewMs', 'atMs'];
+
+    test('a trade: every field of section 5.3, and nothing else', () => {
+        const d = core.decide({now, fundingRows: rows, equity: 1, price: 10125.5, position: 0});
+        const r = core.decisionRecord(d, live);
+        expect(Object.keys(r).sort()).toEqual(KEYS.slice().sort());
+        expect(r).toMatchObject({pointMs: now, barMs: now - 60000, price: 10125.5, rowsUsed: 168, coverage: 1,
+            equityBtc: 1, positionBefore: 0, direction: -1, target: -10120, action: 'trade',
+            reason: 'direction change', orderAmount: 10120, side: 'sell', lastRowMs: now, balanceBtc: 1, retries: 2,
+            clockSkewMs: -12, atMs: now + 40000});
+        expect(r.annualisedFunding).toBe(d.annualised_funding);
+        expect(r.fundingRows).toEqual(d.funding_used.map(([t, x]) => ({time_ms: t, interest_1h: x})));
+    });
+
+    test('an exit is a buy; a hold has no side and order amount 0', () => {
+        const neg = rows.map(r => ({time_ms: r.time_ms, interest_1h: -Math.abs(r.interest_1h)}));
+        const exit = core.decisionRecord(core.decide({now, fundingRows: neg, equity: 1, price: 10125.5,
+            position: -10120}), live);
+        expect(exit).toMatchObject({action: 'trade', side: 'buy', target: 0, direction: 0, orderAmount: 10120});
+        const hold = core.decisionRecord(core.decide({now, fundingRows: rows, equity: 1, price: 10125.5,
+            position: -10120}), live);
+        expect(hold).toMatchObject({action: 'hold', side: null, orderAmount: 0, reason: 'at target'});
+    });
+
+    test('a skipped day stores reason coverage, direction null, and keeps the position', () => {
+        const sparse = rows.filter((r, i) => i % 5 !== 0);
+        const r = core.decisionRecord(core.decide({now, fundingRows: sparse, equity: 1, price: 10125.5,
+            position: -10120}), live);
+        expect(r).toMatchObject({action: 'skip', reason: 'coverage', direction: null, side: null, orderAmount: 0,
+            target: -10120, annualisedFunding: null});
+        expect(r.rowsUsed).toBeLessThan(0.9 * 168);
+        const none = core.decisionRecord(core.decide({now, fundingRows: [], equity: 1, price: 10125.5,
+            position: 0}), live);
+        expect(none).toMatchObject({rowsUsed: 0, lastRowMs: null, fundingRows: []});
+    });
+
+    test('a reason outside the closed enum is refused', () => {
+        const d = core.decide({now, fundingRows: rows, equity: 1, price: 10125.5, position: 0});
+        expect(() => core.decisionRecord(Object.assign({}, d, {reason: 'because'}), live)).toThrow(/decision reason/);
+        expect(() => core.decisionRecord(Object.assign({}, d, {action: 'skip', reason: 'x'}), live))
+            .toThrow(/coverage text/);
+        expect(core.DECISION_REASONS).toEqual(['at target', 'direction change', 'outside band', 'inside band',
+            'coverage']);
+    });
+
+    test('the core has no paper fill of its own: that is the paper-account module\'s', () => {
+        expect(core.paperFill).toBeUndefined();
     });
 });
 

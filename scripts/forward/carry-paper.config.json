@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "attemptId": "carry-paper-a1",
   "label": "carry-fwd|paper",
   "instrument": "BTC-PERPETUAL",
@@ -8,10 +8,23 @@
   "stateDir": "carry-fwd/carry-paper-a1",
   "killSwitchFile": "carry-fwd/carry-paper-a1.kill-switch",
   "timings": {
-    "decisionUtc": "08:00:00",
-    "fundingWaitUntilUtc": "08:02:00",
-    "decisionDeadlineUtc": "08:03:00",
+    "firstTryMs": 5000,
+    "retryEveryMs": 10000,
+    "decisionLastTryMs": 110000,
+    "decisionDeadlineMs": 120000,
+    "recordWithinMs": 60000,
+    "fillFirstTryMs": 70000,
+    "fillLastTryMs": 1790000,
+    "fillDeadlineMs": 1800000,
     "clockToleranceMs": 5000,
-    "checkIntervalMs": 300000
-  }
+    "killSwitchCheckMs": 300000,
+    "restartReadMs": 300000
+  },
+  "reader": {
+    "timeoutMs": 10000,
+    "maxResponseBytes": 5000000,
+    "maxBarsPerCall": 5000,
+    "maxRowsPerRead": 20000
+  },
+  "packageLockSha256": "7eef45f609614ccef54ebd0c446681ef24209f6e6a6650eac97fece3f535948c"
 }

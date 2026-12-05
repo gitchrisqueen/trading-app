@@ -3,10 +3,12 @@
  */
 
 /*
- * The carry paper runner's start checks and CLI (scripts/forward/carry-paper.js, issue #338): the order of the
- * checks (frozen commit and config hash, CARRY_FWD_POINT0, the public host, the exchange clock, the ledger's hash
- * chain), one ALERT line and a non-zero exit per refusal, `--preflight`, and `--scratch-state`, under which no
- * decision is ever recorded. Test doubles only (__mocks__/carryPaperDoubles.js): no network, no real ledger.
+ * The carry paper runner's start checks and CLI (scripts/forward/carry-paper.js, issue #338), as sections 5.1, 5.3
+ * and 6 of docs/go-no-go/forward-test-carry-testnet.md fix them: the order of the checks (frozen commit, config and
+ * lockfile hashes, CARRY_FWD_POINT0, the public host, the exchange clock, the ledger created or opened), one ALERT
+ * line and a non-zero exit per refusal, `--preflight` (no ledger call and no write on the attempt's folder), and
+ * `--scratch-state` (the ledger created or opened there, and never a decision). Doubles built to section 5.3 only
+ * (__mocks__/carryPaperDoubles.js): no network, no real ledger.
  */
 
 const crypto = require('crypto');
@@ -16,18 +18,23 @@ const path = require('path');
 
 const runner = require('../scripts/forward/carry-paper');
 const checks = require('../scripts/forward/carry-paper-checks');
-const {guardScratchLedger, assertLedger, assertMarketData} = require('../scripts/forward/carry-paper-interfaces');
-const {fakeMarket, fakeLedger} = require('../__mocks__/carryPaperDoubles');
+const interfaces = require('../scripts/forward/carry-paper-interfaces');
+const modules = require('../scripts/forward/carry-paper-modules');
+const D = require('../__mocks__/carryPaperDoubles');
 
+const MINUTE = 60000;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
 const COMMIT = 'a'.repeat(40);
 const POINT0 = '2026-12-09T08:00:00Z';
-// 2020-06-02 08:03 UTC: a recorded day (before 2025-12-01); the runner's clock is injected
-const NOW = Date.UTC(2020, 5, 2, 8, 3);
-const CONFIG_PATH = path.join(__dirname, '..', 'scripts', 'forward', 'carry-paper.config.json');
+const P0 = Date.parse(POINT0);
+// 2026-12-05 08:03 UTC: before point 0; the runner's clock is injected
+const NOW = Date.UTC(2026, 11, 5, 8, 3);
+const CONFIG_PATH = runner.CONFIG_PATH;
 const CONFIG_BYTES = fs.readFileSync(CONFIG_PATH);
-const CONFIG_SHA = crypto.createHash('sha256').update(CONFIG_BYTES).digest('hex');
+const LOCK = Buffer.from('a lockfile');
+const LOCK_SHA = crypto.createHash('sha256').update(LOCK).digest('hex');
+const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 let tmp;
 beforeEach(() => {
@@ -37,57 +44,83 @@ afterEach(() => {
     fs.rmSync(tmp, {recursive: true, force: true});
 });
 
-function hourly(from, to, rate) {
-    const rows = [];
-    for (let t = from + HOUR; t <= to; t += HOUR) {
-        rows.push({time_ms: t, interest_1h: rate});
-    }
-    return rows;
+/** A copy of the committed config with `edit` applied and the test lockfile's hash; returns its path and sha256. */
+function configCopy(edit = (c) => c, name = 'config.json') {
+    const c = JSON.parse(CONFIG_BYTES.toString('utf8'));
+    c.packageLockSha256 = LOCK_SHA;
+    const bytes = JSON.stringify(edit(c), null, 2);
+    const p = path.join(tmp, name);
+    fs.writeFileSync(p, bytes);
+    return {path: p, sha: sha256(bytes)};
 }
 
-/** A run of main() with every dependency injected; returns the exit code, the output lines and the doubles. */
-async function run({argv = ['--preflight'], env = {}, market, ledger, configPath = CONFIG_PATH, head = COMMIT,
-    now = NOW, openLedger} = {}) {
+/**
+ * A run of main() with every dependency injected; returns the exit code, the output lines and the doubles.
+ * `readerOptions` go to fakeReader (it shares the run's clock); `reader` replaces it.
+ */
+async function run({argv = ['--preflight'], env = {}, config, readerOptions = {}, reader, store, paper,
+    head = COMMIT, now = NOW, horizon, lock = LOCK, dirEntries = {}, existing = [], hooks, ledgerModule,
+    paperAccount} = {}) {
     const out = [];
     const err = [];
-    const opened = [];
-    const decisionNow = Date.UTC(2020, 5, 2, 8);
-    const m = market || fakeMarket({serverTime: now, fundingRows: hourly(decisionNow - 8 * DAY, decisionNow, 0.00001),
-        minuteCloses: {[decisionNow - 60000]: 10125.5}});
-    const l = ledger || fakeLedger();
-    const code = await runner.main({
-        argv,
-        env: Object.assign({CARRY_FWD_EXPECTED_COMMIT: COMMIT, CARRY_FWD_CONFIG_SHA256: CONFIG_SHA,
-            CARRY_FWD_POINT0: POINT0}, env),
-        deps: {
-            configPath,
-            homeDir: tmp,
-            gitHead: typeof head === 'function' ? head : () => head,
-            now: () => now,
-            market: () => m,
-            openLedger: openLedger || ((dir, options) => {
-                opened.push({dir, options});
-                return l;
-            }),
-            stdout: (line) => out.push(line),
-            stderr: (line) => err.push(line),
-        },
-    });
-    return {code, out, err, market: m, ledger: l, opened};
+    const cfg = config || configCopy();
+    const clock = D.fakeClock(now, {horizonMs: horizon === undefined ? now + 1 : horizon});
+    const r = reader || D.fakeReader(Object.assign({clock, rowRate: () => 0.00001, barPrice: () => 10000},
+        readerOptions));
+    const s = store || D.fakeLedgerStore();
+    const p = paper || D.fakePaperAccount();
+    let code;
+    try {
+        code = await runner.main({
+            argv,
+            env: Object.assign({CARRY_FWD_EXPECTED_COMMIT: COMMIT, CARRY_FWD_CONFIG_SHA256: cfg.sha,
+                CARRY_FWD_POINT0: POINT0}, env),
+            deps: {
+                configPath: cfg.path,
+                packageLock: typeof lock === 'function' ? lock : () => lock,
+                homeDir: tmp,
+                gitHead: typeof head === 'function' ? head : () => head,
+                clock,
+                reader: () => r,
+                ledgerModule: ledgerModule || (() => s),
+                paperAccount: paperAccount || (() => p),
+                files: {ledgerExists: (dir) => s.exists(dir), dirEntries: (dir) => dirEntries[dir] || [],
+                    exists: (file) => existing.includes(file)},
+                hooks,
+                stdout: (line) => out.push(line),
+                stderr: (line) => err.push(line),
+            },
+        });
+    } catch (e) {
+        if (e.name !== 'HorizonReached') {
+            throw e;
+        }
+        code = 'horizon';
+    }
+    return {code, out, err, reader: r, store: s, paper: p, clock};
 }
 
 const alerts = (lines) => lines.filter(l => l.startsWith('ALERT | carry-fwd | '));
+const STATE = (t) => path.join(t, 'carry-fwd', 'carry-paper-a1');
 
 describe('the runner config', () => {
     test('is a committed JSON file whose keys are fixed; the market host is www.deribit.com', () => {
         const config = runner.loadConfig(CONFIG_PATH);
         expect(config.marketHost).toBe('www.deribit.com');
         expect(Object.keys(config).sort()).toEqual(['attemptId', 'instrument', 'killSwitchFile', 'label',
-            'marketHost', 'stateDir', 'strategyConfig', 'timings', 'version'].sort());
+            'marketHost', 'packageLockSha256', 'reader', 'stateDir', 'strategyConfig', 'timings', 'version'].sort());
         expect(config.instrument).toBe('BTC-PERPETUAL');
         expect(config.strategyConfig).toBe('backtests/go-no-go/g2-carry.run.json');
-        expect(config.timings).toEqual({decisionUtc: '08:00:00', fundingWaitUntilUtc: '08:02:00',
-            decisionDeadlineUtc: '08:03:00', clockToleranceMs: 5000, checkIntervalMs: 300000});
+    });
+
+    test('holds the timings of section 1.5 and the reader limits of section 5.3', () => {
+        const config = runner.loadConfig(CONFIG_PATH);
+        expect(config.timings).toEqual({firstTryMs: 5000, retryEveryMs: 10000, decisionLastTryMs: 110000,
+            decisionDeadlineMs: 120000, recordWithinMs: 60000, fillFirstTryMs: 70000, fillLastTryMs: 1790000,
+            fillDeadlineMs: 1800000, clockToleranceMs: 5000, killSwitchCheckMs: 300000, restartReadMs: 300000});
+        expect(config.reader).toEqual({timeoutMs: 10000, maxResponseBytes: 5000000, maxBarsPerCall: 5000,
+            maxRowsPerRead: 20000});
+        expect(config.packageLockSha256).toMatch(/^[0-9a-f]{64}$/);
     });
 
     test('holds no host path: state folder and kill switch are relative, inside the home folder', () => {
@@ -99,33 +132,45 @@ describe('the runner config', () => {
         expect(CONFIG_BYTES.toString('utf8')).not.toMatch(/\/home\/|\/Users\/|~\//);
     });
 
-    test('a config with an unknown key, an absolute or escaping path, or a bad timing is refused', () => {
-        const base = JSON.parse(CONFIG_BYTES.toString('utf8'));
-        const write = (obj) => {
-            const p = path.join(tmp, 'c.json');
-            fs.writeFileSync(p, JSON.stringify(obj));
-            return p;
-        };
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {extra: 1})))).toThrow(/unknown key extra/);
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {stateDir: '/var/x'})))).toThrow(/relative/);
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {killSwitchFile: '../x'})))).toThrow(/relative/);
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {stateDir: ''})))).toThrow(/stateDir/);
-        const {version, ...noVersion} = base;
-        expect(version).toBe(1);
-        expect(() => runner.loadConfig(write(noVersion))).toThrow(/missing key version/);
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {timings: Object.assign({}, base.timings,
-            {clockToleranceMs: -1})})))).toThrow(/clockToleranceMs/);
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {timings: Object.assign({}, base.timings,
-            {decisionUtc: '8:00'})})))).toThrow(/decisionUtc/);
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {timings: {}})))).toThrow(/timings/);
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {version: 2})))).toThrow(/version must be 1/);
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {label: ''})))).toThrow(/label/);
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {timings: null})))).toThrow(/timings/);
-        expect(() => runner.loadConfig(write(Object.assign({}, base, {timings: Object.assign({}, base.timings,
-            {extra: 1})})))).toThrow(/timings has an unknown key extra/);
+    test('a config with an unknown key, a bad path, id, hash or timing is refused', () => {
+        const bad = (edit) => () => runner.loadConfig(configCopy(edit).path);
+        expect(bad(c => Object.assign(c, {extra: 1}))).toThrow(/unknown key extra/);
+        expect(bad(c => Object.assign(c, {stateDir: '/var/x'}))).toThrow(/relative/);
+        expect(bad(c => Object.assign(c, {killSwitchFile: '../x'}))).toThrow(/relative/);
+        expect(bad(c => Object.assign(c, {stateDir: ''}))).toThrow(/stateDir/);
+        expect(bad(c => {
+            delete c.version;
+            return c;
+        })).toThrow(/missing key version/);
+        expect(bad(c => Object.assign(c, {version: 1}))).toThrow(/version must be 2/);
+        expect(bad(c => Object.assign(c, {label: ''}))).toThrow(/label/);
+        expect(bad(c => Object.assign(c, {attemptId: 'A1/x'}))).toThrow(/attemptId/);
+        expect(bad(c => Object.assign(c, {packageLockSha256: 'x'}))).toThrow(/packageLockSha256/);
+        expect(bad(c => Object.assign(c, {timings: null}))).toThrow(/timings must be an object/);
+        expect(bad(c => Object.assign(c, {reader: []}))).toThrow(/reader must be an object/);
+        expect(bad(c => Object.assign(c.timings, {extra: 1}) && c)).toThrow(/timings has an unknown key extra/);
+        expect(bad(c => Object.assign(c.timings, {firstTryMs: -1}) && c)).toThrow(/firstTryMs/);
+        expect(bad(c => Object.assign(c.reader, {timeoutMs: 1.5}) && c)).toThrow(/reader\.timeoutMs/);
         fs.writeFileSync(path.join(tmp, 'bad.json'), '{');
         expect(() => runner.loadConfig(path.join(tmp, 'bad.json'))).toThrow(/not valid JSON/);
-        expect(() => runner.loadConfig(write([]))).toThrow(/object/);
+        fs.writeFileSync(path.join(tmp, 'arr.json'), '[]');
+        expect(() => runner.loadConfig(path.join(tmp, 'arr.json'))).toThrow(/object/);
+    });
+
+    test.each([
+        [{decisionLastTryMs: 115000}, /decisionLastTryMs \+ reader.timeoutMs <= decisionDeadlineMs/],
+        [{decisionDeadlineMs: 130000, decisionLastTryMs: 110000}, /recordWithinMs <= 08:03:00/],
+        [{firstTryMs: 120000}, /firstTryMs < decisionLastTryMs/],
+        [{fillFirstTryMs: 1790000}, /fillFirstTryMs < fillLastTryMs/],
+        [{fillLastTryMs: 1795000}, /fillLastTryMs \+ reader.timeoutMs <= fillDeadlineMs/],
+        [{retryEveryMs: 5000}, /retryEveryMs >= reader.timeoutMs/],
+    ])('timings %p break the order of section 1.5', (change, why) => {
+        expect(() => runner.loadConfig(configCopy(c => Object.assign(c.timings, change) && c).path)).toThrow(why);
+    });
+
+    test('a reader row limit below one bar read is refused', () => {
+        expect(() => runner.loadConfig(configCopy(c => Object.assign(c.reader, {maxRowsPerRead: 10000}) && c).path))
+            .toThrow(/maxRowsPerRead/);
     });
 });
 
@@ -147,19 +192,19 @@ describe('argument parsing', () => {
         expect(r.code).not.toBe(0);
         expect(alerts(r.err)).toHaveLength(1);
         expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| arguments: unknown argument --live \| /);
-        expect(r.market.calls).toEqual([]);
+        expect(r.reader.calls).toEqual([]);
     });
 });
 
-describe('check a: frozen commit and config hash (OF4)', () => {
+describe('check a: frozen commit, config hash and lockfile hash (OF4)', () => {
     test('a missing or different commit is refused before anything else', async () => {
         for (const env of [{CARRY_FWD_EXPECTED_COMMIT: ''}, {CARRY_FWD_EXPECTED_COMMIT: 'b'.repeat(40)}]) {
             const r = await run({env});
             expect(r.code).not.toBe(0);
             expect(alerts(r.err)).toHaveLength(1);
             expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| OF4 commit/);
-            expect(r.market.calls).toEqual([]);
-            expect(r.opened).toEqual([]);
+            expect(r.reader.calls).toEqual([]);
+            expect(r.store.calls).toEqual([]);
         }
     });
 
@@ -176,35 +221,47 @@ describe('check a: frozen commit and config hash (OF4)', () => {
             expect(r.code).not.toBe(0);
             expect(alerts(r.err)).toHaveLength(1);
             expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| OF4 config sha256/);
-            expect(r.market.calls).toEqual([]);
+            expect(r.reader.calls).toEqual([]);
         }
     });
 
     test('a missing config file, or one that is not valid, is one ALERT line', async () => {
-        let r = await run({configPath: path.join(tmp, 'absent.json')});
+        let r = await run({config: {path: path.join(tmp, 'absent.json'), sha: '0'.repeat(64)}});
         expect(r.code).not.toBe(0);
         expect(alerts(r.err)).toHaveLength(1);
         expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| config: /);
         const p = path.join(tmp, 'config.json');
         fs.writeFileSync(p, '[]');
-        const sha = crypto.createHash('sha256').update('[]').digest('hex');
-        r = await run({configPath: p, env: {CARRY_FWD_CONFIG_SHA256: sha}});
+        r = await run({config: {path: p, sha: sha256('[]')}});
         expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| config: .*JSON object/);
-        expect(r.market.calls).toEqual([]);
+        expect(r.reader.calls).toEqual([]);
     });
 
     test('the sha256 is of the config file\'s bytes: one changed byte is refused', async () => {
-        const p = path.join(tmp, 'config.json');
-        fs.writeFileSync(p, CONFIG_BYTES.toString('utf8').replace('"version": 1', '"version":1'));
-        const r = await run({configPath: p});
+        const c = configCopy();
+        fs.appendFileSync(c.path, ' ');
+        const r = await run({config: c});
         expect(r.err[0]).toMatch(/OF4 config sha256/);
     });
 
+    test('package-lock.json\'s sha256 must equal the config\'s', async () => {
+        let r = await run({lock: Buffer.from('another lockfile')});
+        expect(r.code).not.toBe(0);
+        expect(alerts(r.err)).toHaveLength(1);
+        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| OF4 package-lock: .* not [0-9a-f]{64}/);
+        r = await run({lock: () => {
+            throw new Error('ENOENT');
+        }});
+        expect(r.err[0]).toMatch(/OF4 package-lock: .*unreadable \(ENOENT\)/);
+        expect(r.reader.calls).toEqual([]);
+    });
+
     test('compares the head read from the checkout itself, case-insensitively for hex only', () => {
-        expect(checks.checkFrozen({expectedCommit: COMMIT, head: COMMIT.toUpperCase(), expectedSha: CONFIG_SHA,
-            configSha: CONFIG_SHA}).ok).toBe(true);
-        expect(checks.checkFrozen({expectedCommit: 'zz', head: 'zz', expectedSha: CONFIG_SHA,
-            configSha: CONFIG_SHA}).ok).toBe(false);
+        const sha = '1'.repeat(64);
+        expect(checks.checkFrozen({expectedCommit: COMMIT, head: COMMIT.toUpperCase(), expectedSha: sha,
+            configSha: sha}).ok).toBe(true);
+        expect(checks.checkFrozen({expectedCommit: 'zz', head: 'zz', expectedSha: sha, configSha: sha}).ok)
+            .toBe(false);
     });
 });
 
@@ -225,7 +282,7 @@ describe('check b: CARRY_FWD_POINT0', () => {
         expect(alerts(r.err)).toHaveLength(1);
         expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| point 0: /);
         expect(r.err[0]).toMatch(why);
-        expect(r.market.calls).toEqual([]);
+        expect(r.reader.calls).toEqual([]);
     });
 
     test.each(['2026-12-09T08:00:00Z', '2026-12-09T08:00:00.000Z', '2027-03-01T08:00:00Z'])('%s is accepted',
@@ -237,58 +294,70 @@ describe('check b: CARRY_FWD_POINT0', () => {
 describe('check c: the public host is exactly www.deribit.com', () => {
     test.each(['www.deribit.com.evil.io', 'test.deribit.com', 'WWW.DERIBIT.COM', 'www.Deribit.com',
         'www.deribit.com:443', 'www.deribit.com:8443', 'www.deribit.com.', 'https://www.deribit.com', 'deribit.com',
-        ' www.deribit.com', 'www.deribit.com/', 'evil.io/www.deribit.com', 'www.deribit.com@evil.io', '', null, 7])(
-        '%p is refused', (host) => {
-            const r = checks.checkHost(host);
-            expect(r.ok).toBe(false);
-            expect(r.reason).toMatch(/must be exactly www\.deribit\.com/);
-        });
+        ' www.deribit.com', 'www.deribit.com/', 'evil.io/www.deribit.com', 'www.deribit.com@evil.io',
+        'www.deribit.com.example', 'www.deribit.com@x', '', null, 7])('%p is refused', (host) => {
+        const r = checks.checkHost(host);
+        expect(r.ok).toBe(false);
+        expect(r.reason).toMatch(/must be exactly www\.deribit\.com/);
+    });
 
     test('www.deribit.com is accepted', () => {
         expect(checks.checkHost('www.deribit.com')).toEqual({ok: true});
     });
 
-    test('a config naming another host is refused at start with one ALERT, before any network read', async () => {
-        const p = path.join(tmp, 'config.json');
-        const bytes = CONFIG_BYTES.toString('utf8').replace('"www.deribit.com"', '"test.deribit.com"');
-        fs.writeFileSync(p, bytes);
-        const sha = crypto.createHash('sha256').update(bytes).digest('hex');
-        const r = await run({configPath: p, env: {CARRY_FWD_CONFIG_SHA256: sha}});
-        expect(r.code).not.toBe(0);
-        expect(alerts(r.err)).toHaveLength(1);
-        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| host: /);
-        expect(r.market.calls).toEqual([]);
-    });
+    test.each(['test.deribit.com', 'www.deribit.com.example', 'www.deribit.com.', 'WWW.DERIBIT.COM',
+        'www.deribit.com:443', 'www.deribit.com@x'])(
+        'a config naming %p, with its own hash, is refused at start before any read', async (host) => {
+            const r = await run({config: configCopy(c => Object.assign(c, {marketHost: host}))});
+            expect(r.code).not.toBe(0);
+            expect(alerts(r.err)).toHaveLength(1);
+            expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| host: /);
+            expect(r.reader.calls).toEqual([]);
+        });
 });
 
-describe('check d: the exchange clock, within 5 s', () => {
+describe('check d: the exchange clock, through the reader, within 5 s', () => {
     test('5 s off either way passes; more is refused with one ALERT', async () => {
         for (const off of [5000, -5000, 0]) {
-            const r = await run({market: fakeMarket({serverTime: NOW + off, fundingRows: hourly(NOW - 8 * DAY, NOW,
-                0.00001)})});
+            const r = await run({readerOptions: {skewMs: off}});
             expect(alerts(r.err)).toEqual([]);
             expect(r.code).toBe(0);
         }
         for (const off of [5001, -5001, 60000]) {
-            const r = await run({market: fakeMarket({serverTime: NOW + off})});
+            const r = await run({readerOptions: {skewMs: off}});
             expect(r.code).not.toBe(0);
             expect(alerts(r.err)).toHaveLength(1);
             expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| clock: /);
-            expect(r.opened).toEqual([]);
+            expect(r.store.calls).toEqual([]);
         }
     });
 
     test('an unreachable clock or a bad answer is refused', async () => {
-        const down = fakeMarket();
-        down.getServerTime = async () => {
-            throw new Error('ECONNRESET');
-        };
-        let r = await run({market: down});
+        let r = await run({readerOptions: {onCall: () => {
+            throw new D.PublicReadError('ECONNRESET', true);
+        }}});
         expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| clock: .*ECONNRESET/);
-        const bad = fakeMarket();
-        bad.getServerTime = async () => 'noon';
-        r = await run({market: bad});
+        const clock = D.fakeClock(NOW);
+        const bad = D.fakeReader({clock});
+        bad.serverTime = async () => ({ms: 'noon'});
+        r = await run({reader: bad});
         expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| clock: /);
+    });
+
+    test('a reader that is missing, or misses a call of section 5.3, is refused', async () => {
+        let r = await run({reader: {serverTime() {}}});
+        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| modules: the public data reader has no fundingRows\(\)/);
+        const out = [];
+        const code = await runner.main({argv: ['--preflight'], env: {CARRY_FWD_EXPECTED_COMMIT: COMMIT,
+            CARRY_FWD_CONFIG_SHA256: configCopy().sha, CARRY_FWD_POINT0: POINT0},
+        deps: {configPath: path.join(tmp, 'config.json'), packageLock: () => LOCK, gitHead: () => COMMIT,
+            homeDir: tmp, stdout: () => {}, stderr: (l) => out.push(l), reader: () => {
+                throw new Error('the reader module has not landed (#343)');
+            }}});
+        expect(code).not.toBe(0);
+        expect(out[0]).toMatch(/modules: the reader module has not landed \(#343\)/);
+        r = await run();
+        expect(r.code).toBe(0);
     });
 
     test('measures against the midpoint of the request', () => {
@@ -297,57 +366,114 @@ describe('check d: the exchange clock, within 5 s', () => {
     });
 });
 
-describe('check e: the ledger\'s hash chain, through the injected ledger', () => {
-    test('a broken chain is refused with one ALERT', async () => {
-        const r = await run({ledger: fakeLedger({broken: true})});
+describe('check e: the ledger, created at the first start and opened after', () => {
+    test('a first start (no ledger) creates it with the POINT0 line of section 5.3', async () => {
+        const scratch = path.join(tmp, 'scratch');
+        const r = await run({argv: ['--preflight', '--scratch-state', scratch]});
+        expect(r.code).toBe(0);
+        expect(r.store.calls.filter(c => /Ledger$/.test(c.method))).toEqual([{method: 'createLedger', dir: scratch}]);
+        const [line] = r.store.folders.get(scratch);
+        expect(line).toEqual({seq: 0, kind: 'point0', prev: '0'.repeat(64), point0Ms: P0, point0: POINT0,
+            attemptId: 'carry-paper-a1', commit: COMMIT, configSha256: configCopy().sha, startingEquityBtc: 1,
+            approvalId: 'ruling-279-2026-12-05', schema: 1});
+        expect(r.out.some(l => /^PREFLIGHT \| carry-fwd \| ledger \| ok \| created, scratch state/.test(l)))
+            .toBe(true);
+    });
+
+    test('a later start opens it; a second run with another valid point 0 is refused', async () => {
+        const scratch = path.join(tmp, 'scratch');
+        const store = D.fakeLedgerStore();
+        expect((await run({argv: ['--preflight', '--scratch-state', scratch], store})).code).toBe(0);
+        let r = await run({argv: ['--preflight', '--scratch-state', scratch], store});
+        expect(r.code).toBe(0);
+        expect(r.out.some(l => /ledger \| ok \| opened, scratch state/.test(l))).toBe(true);
+        r = await run({argv: ['--preflight', '--scratch-state', scratch], store,
+            env: {CARRY_FWD_POINT0: '2026-12-10T08:00:00Z'}});
         expect(r.code).not.toBe(0);
         expect(alerts(r.err)).toHaveLength(1);
-        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| ledger: .*line 2/);
+        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| ledger: point 0 2026-12-10T08:00:00Z differs from the /);
+        expect(store.folders.get(scratch)).toHaveLength(1);
     });
 
-    test('a ledger that cannot be opened is refused', async () => {
-        const r = await run({openLedger: () => {
-            throw new Error('no ledger');
-        }});
-        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| ledger: .*no ledger/);
+    test('a ledger of another commit or config is another attempt\'s: refused', async () => {
+        const scratch = path.join(tmp, 'scratch');
+        const store = D.fakeLedgerStore();
+        await run({argv: ['--preflight', '--scratch-state', scratch], store});
+        store.folders.get(scratch)[0].commit = 'c'.repeat(40);
+        const r = await run({argv: ['--preflight', '--scratch-state', scratch], store});
+        expect(r.err[0]).toMatch(/ledger: the ledger's POINT0 line has commit/);
     });
 
-    test('a ledger missing part of the interface is refused', async () => {
-        const l = fakeLedger();
-        delete l.verifyChain;
-        const r = await run({ledger: l});
-        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| ledger: .*verifyChain/);
+    test('a broken chain, a first line that is not POINT0, or a ledger that cannot open is refused', async () => {
+        const scratch = path.join(tmp, 'scratch');
+        const store = D.fakeLedgerStore();
+        await run({argv: ['--preflight', '--scratch-state', scratch], store});
+        store.ledger(scratch).append('alert', {code: 'restart', pointMs: null, positionUsd: 0, values: [], atMs: 1});
+        store.folders.get(scratch)[1].prev = 'f'.repeat(64);
+        let r = await run({argv: ['--preflight', '--scratch-state', scratch], store});
+        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| ledger: the hash chain does not verify at seq 1/);
+        expect(checks.checkLedger({chain: {ok: true}, firstLine: {kind: 'alert'}, expected: {}}).reason)
+            .toMatch(/not a POINT0 line/);
+        expect(checks.checkLedger({chain: null, firstLine: null, expected: {}}).reason).toMatch(/does not verify$/);
+        r = await run({argv: ['--preflight', '--scratch-state', scratch], ledgerModule: () => ({
+            createLedger() {
+                throw new Error('ledger.jsonl exists');
+            },
+            openLedger() {
+                throw new Error('a symlink');
+            }})});
+        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| ledger: ledger.jsonl exists/);
     });
 
-    test('a restart with another point 0 than the ledger\'s first line is refused', async () => {
-        const l = fakeLedger({lines: [{kind: 'start', record: {point0: '2026-12-10T08:00:00Z'}}]});
-        const r = await run({ledger: l});
-        expect(r.code).not.toBe(0);
-        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| ledger: .*point 0 2026-12-09T08:00:00Z differs from the /);
-        const same = fakeLedger({lines: [{kind: 'start', record: {point0: POINT0}}]});
-        expect((await run({ledger: same})).code).toBe(0);
-    });
+    test('a ledger module or ledger missing part of section 5.3 is refused before anything is written',
+        async () => {
+            const scratch = path.join(tmp, 'scratch');
+            let r = await run({argv: ['--preflight', '--scratch-state', scratch],
+                ledgerModule: () => ({createLedger() {}})});
+            expect(r.err[0]).toMatch(/modules: the ledger module has no openLedger\(\)/);
+            const store = D.fakeLedgerStore();
+            const partial = {createLedger: (o) => {
+                const l = store.createLedger(o);
+                delete l.records;
+                return l;
+            }, openLedger: store.openLedger};
+            r = await run({argv: ['--preflight', '--scratch-state', scratch], ledgerModule: () => partial});
+            expect(r.err[0]).toMatch(/ledger: the ledger has no records\(\)/);
+        });
+
+    test('a run (not a preflight) also needs the paper-account module, loaded before the ledger is created',
+        async () => {
+            const r = await run({argv: [], paperAccount: () => {
+                throw new Error('the paperAccount module src/forward/paperaccount.js has not landed (#345)');
+            }});
+            expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| modules: .*paperaccount\.js has not landed \(#345\)/);
+            expect(r.store.calls).toEqual([]);
+            const half = await run({argv: [], paperAccount: () => ({newAccount() {}})});
+            expect(half.err[0]).toMatch(/the paper-account module has no applyFill\(\)/);
+        });
 });
 
 describe('the order of the checks', () => {
     test('a, b, c, d, e: with every check failing, only the first is reported', async () => {
-        const p = path.join(tmp, 'config.json');
-        fs.writeFileSync(p, CONFIG_BYTES.toString('utf8').replace('"www.deribit.com"', '"test.deribit.com"'));
-        const all = {env: {CARRY_FWD_EXPECTED_COMMIT: 'b'.repeat(40), CARRY_FWD_POINT0: 'x'}, configPath: p,
-            market: fakeMarket({serverTime: 0}), ledger: fakeLedger({broken: true})};
+        const bad = configCopy(c => Object.assign(c, {marketHost: 'test.deribit.com'}));
+        const all = {env: {CARRY_FWD_EXPECTED_COMMIT: 'b'.repeat(40), CARRY_FWD_POINT0: 'x',
+            CARRY_FWD_CONFIG_SHA256: '0'.repeat(64)}, config: bad, lock: Buffer.from('x'),
+        readerOptions: {skewMs: 60000}, ledgerModule: () => ({})};
         expect((await run(all)).err[0]).toMatch(/OF4 commit/);
         all.env.CARRY_FWD_EXPECTED_COMMIT = COMMIT;
         expect((await run(all)).err[0]).toMatch(/OF4 config sha256/);
-        const sha = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-        all.env.CARRY_FWD_CONFIG_SHA256 = sha;
+        all.env.CARRY_FWD_CONFIG_SHA256 = bad.sha;
+        expect((await run(all)).err[0]).toMatch(/OF4 package-lock/);
+        all.lock = LOCK;
         expect((await run(all)).err[0]).toMatch(/point 0/);
         all.env.CARRY_FWD_POINT0 = POINT0;
         expect((await run(all)).err[0]).toMatch(/host/);
-        all.configPath = CONFIG_PATH;
-        all.env.CARRY_FWD_CONFIG_SHA256 = CONFIG_SHA;
+        all.config = configCopy();
+        all.env.CARRY_FWD_CONFIG_SHA256 = all.config.sha;
         expect((await run(all)).err[0]).toMatch(/clock/);
-        all.market = undefined;
-        expect((await run(all)).err[0]).toMatch(/ledger/);
+        all.readerOptions = {};
+        all.argv = ['--preflight', '--scratch-state', path.join(tmp, 's')];
+        expect((await run(all)).err[0]).toMatch(/ledger module/);
     });
 
     test('the checks list names them in that order', () => {
@@ -355,43 +481,58 @@ describe('the order of the checks', () => {
     });
 });
 
-describe('--preflight', () => {
-    test('runs every check, reads public data, prints the results and exits 0, writing nothing', async () => {
+describe('--preflight on the attempt\'s own state folder', () => {
+    test('runs every check, calls no ledger call, reads public data, prints the results and exits 0', async () => {
         const r = await run({argv: ['--preflight']});
         expect(r.code).toBe(0);
         expect(alerts(r.err)).toEqual([]);
         expect(r.out.filter(l => /^PREFLIGHT \| carry-fwd \| (frozen|point0|host|clock|ledger) \| ok/.test(l)))
             .toHaveLength(5);
-        expect(r.out.some(l => /^PREFLIGHT \| carry-fwd \| funding \| ok \| 168 rows/.test(l))).toBe(true);
-        expect(r.out.some(l => /^PREFLIGHT \| carry-fwd \| price \| ok \| 10125\.5/.test(l))).toBe(true);
-        expect(r.ledger.calls.filter(c => c.method === 'append')).toEqual([]);
-        expect(r.opened).toEqual([{dir: path.join(tmp, 'carry-fwd', 'carry-paper-a1'), options: {readOnly: true}}]);
-        const methods = r.market.calls.map(c => c.method);
-        expect(methods).toEqual(['getServerTime', 'getFundingRows', 'getMinuteClose']);
-        // the last decision point at or before now: 2020-06-02 08:00, its 07:59 bar, 7 days of rows
-        const decisionNow = Date.UTC(2020, 5, 2, 8);
-        expect(r.market.calls[1]).toEqual({method: 'getFundingRows', instrument: 'BTC-PERPETUAL',
-            fromExclusive: decisionNow - 7 * DAY, toInclusive: decisionNow});
-        expect(r.market.calls[2]).toEqual({method: 'getMinuteClose', instrument: 'BTC-PERPETUAL',
-            minuteOpenMs: decisionNow - 60000});
-        expect(fs.readdirSync(tmp)).toEqual([]);
+        expect(r.out.some(l => /ledger \| ok \| state folder empty, no kill-switch file: a start would create/
+            .test(l))).toBe(true);
+        expect(r.out.some(l => /^PREFLIGHT \| carry-fwd \| funding \| ok \| 168 of 168 rows/.test(l))).toBe(true);
+        expect(r.out.some(l => /^PREFLIGHT \| carry-fwd \| bar \| ok \| open 10000, close 10000 at /.test(l)))
+            .toBe(true);
+        expect(r.store.calls).toEqual([]);
+        expect(r.paper.calls).toEqual([]);
+        expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime', 'fundingRows', 'minuteBars']);
+        const point = Date.UTC(2026, 11, 5, 8);
+        expect(r.reader.calls[1]).toMatchObject({fromMs: point - 7 * DAY, toMs: point});
+        expect(r.reader.calls[2]).toMatchObject({fromMs: NOW - 10 * MINUTE, toMs: NOW});
+        expect(fs.readdirSync(tmp)).toEqual(['config.json']);
+    });
+
+    test('is refused when the state folder is not empty or the kill-switch path exists', async () => {
+        let r = await run({dirEntries: {[STATE(tmp)]: ['ledger.jsonl']}});
+        expect(r.code).not.toBe(0);
+        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| state: the attempt's state folder is not empty \(1/);
+        r = await run({existing: [path.join(tmp, 'carry-fwd', 'carry-paper-a1.kill-switch')]});
+        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| state: the attempt's kill-switch path exists/);
+        expect(r.store.calls).toEqual([]);
+        r = await run({dirEntries: new Proxy({}, {get: () => {
+            throw new Error('EACCES');
+        }})});
+        expect(r.err[0]).toMatch(/state: EACCES/);
     });
 
     test('a public read that fails is one ALERT line and a non-zero exit', async () => {
-        const m = fakeMarket({serverTime: NOW});
-        m.getFundingRows = async () => {
-            throw new Error('HTTP 502');
-        };
-        const r = await run({market: m});
+        const r = await run({readerOptions: {onCall: (m) => {
+            if (m === 'fundingRows') {
+                throw new D.PublicReadError('HTTP 502', true);
+            }
+        }}});
         expect(r.code).not.toBe(0);
         expect(alerts(r.err)).toHaveLength(1);
-        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| preflight read: .*HTTP 502/);
+        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| preflight read: HTTP 502/);
     });
 
-    test('a missing 07:59 close is reported, not invented', async () => {
-        const r = await run({market: fakeMarket({serverTime: NOW, fundingRows: hourly(NOW - 8 * DAY, NOW, 0)})});
-        expect(r.code).toBe(0);
-        expect(r.out.some(l => /^PREFLIGHT \| carry-fwd \| price \| missing/.test(l))).toBe(true);
+    test('under 90% of the funding rows, or no 1-minute bar, is reported and fails the preflight', async () => {
+        let r = await run({readerOptions: {rowRate: (t) => (t % (5 * HOUR) === 0 ? null : 0.00001)}});
+        expect(r.code).not.toBe(0);
+        expect(r.out.some(l => /^PREFLIGHT \| carry-fwd \| funding \| fail \| 134 of 168 rows/.test(l))).toBe(true);
+        r = await run({readerOptions: {barPrice: () => null}});
+        expect(r.code).not.toBe(0);
+        expect(r.out.some(l => /^PREFLIGHT \| carry-fwd \| bar \| fail \| no 1-minute bar/.test(l))).toBe(true);
     });
 });
 
@@ -400,44 +541,67 @@ describe('--scratch-state <dir>', () => {
         const config = runner.loadConfig(CONFIG_PATH);
         const scratch = path.join(tmp, 'scratch');
         expect(runner.resolveState(config, {homeDir: tmp, scratchState: null})).toEqual({
-            stateDir: path.join(tmp, 'carry-fwd', 'carry-paper-a1'),
-            killSwitchFile: path.join(tmp, 'carry-fwd', 'carry-paper-a1.kill-switch'), scratch: false});
+            stateDir: STATE(tmp), killSwitchFile: path.join(tmp, 'carry-fwd', 'carry-paper-a1.kill-switch'),
+            scratch: false});
         expect(runner.resolveState(config, {homeDir: tmp, scratchState: scratch})).toEqual({
             stateDir: scratch, killSwitchFile: path.join(scratch, 'kill-switch'), scratch: true});
         expect(runner.resolveState(config, {homeDir: tmp, scratchState: 'rel'}).stateDir)
             .toBe(path.resolve('rel'));
     });
 
-    test('the preflight opens the scratch ledger, not the attempt\'s', async () => {
+    test('with the scratch kill-switch file present, the preflight reports it and exits 0', async () => {
         const scratch = path.join(tmp, 'scratch');
-        const r = await run({argv: ['--preflight', '--scratch-state', scratch]});
+        const r = await run({argv: ['--preflight', '--scratch-state', scratch],
+            existing: [path.join(scratch, 'kill-switch')]});
         expect(r.code).toBe(0);
-        expect(r.opened).toEqual([{dir: scratch, options: {readOnly: false}}]);
-        expect(r.out.some(l => /scratch state/.test(l))).toBe(true);
+        expect(r.out.some(l => /^PREFLIGHT \| carry-fwd \| kill-switch \| present/.test(l))).toBe(true);
+        expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
     });
 
     test('with it, the runner never records a decision or a paper fill, in any mode', () => {
-        const l = fakeLedger();
-        const g = guardScratchLedger(l);
+        const store = D.fakeLedgerStore();
+        const l = store.createLedger({dir: 's', point0: {point0Ms: P0, point0: POINT0, attemptId: 'a', commit: COMMIT,
+            configSha256: '1'.repeat(64), startingEquityBtc: 1, approvalId: D.APPROVAL_ID, schema: 1}});
+        const g = interfaces.guardScratchLedger(l);
         expect(() => g.append('decision', {})).toThrow(/scratch state: the runner never records a decision/);
         expect(() => g.append('paperFill', {})).toThrow(/scratch state/);
-        g.append('alert', {what: 'x'});
-        g.append('snapshot', {equity: 1});
-        expect(l.lines.map(x => x.kind)).toEqual(['alert', 'snapshot']);
+        g.append('alert', {code: 'restart', pointMs: null, positionUsd: 0, values: [], atMs: 1});
+        expect(l.lines.map(x => x.kind)).toEqual(['point0', 'alert']);
         expect(g.firstLine()).toEqual(l.firstLine());
         expect(g.last('alert')).toEqual(l.last('alert'));
-        expect(g.verifyChain()).toEqual({ok: true});
+        expect(g.records('alert')).toEqual(l.records('alert'));
+        expect(g.verifyChain()).toEqual(l.verifyChain());
+    });
+
+    test('a scratch run (the rehearsal unit) starts, passes its checks and waits, past its point 0, deciding '
+        + 'nothing', async () => {
+        const scratch = path.join(tmp, 'scratch');
+        let seen;
+        const polls = [];
+        const r = await run({argv: ['--scratch-state', scratch], now: P0 - DAY, horizon: P0 + 3 * DAY,
+            hooks: {poll: ({run: api}) => {
+                polls.push(api.exNow());
+                return null;
+            }}});
+        seen = r.store.folders.get(scratch);
+        expect(r.code).toBe('horizon');
+        expect(seen.map(l => l.kind)).toEqual(['point0']);
+        expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
+        expect(polls.length).toBeGreaterThan(4 * 24 * 12 - 2);
     });
 
     test('the scratch ledger handed to the run is the guarded one', async () => {
         const scratch = path.join(tmp, 'scratch');
-        const l = fakeLedger();
         let seen;
+        const c = configCopy();
+        const clock = D.fakeClock(NOW);
+        const store = D.fakeLedgerStore();
         const code = await runner.main({argv: ['--preflight', '--scratch-state', scratch],
-            env: {CARRY_FWD_EXPECTED_COMMIT: COMMIT, CARRY_FWD_CONFIG_SHA256: CONFIG_SHA, CARRY_FWD_POINT0: POINT0},
-            deps: {configPath: CONFIG_PATH, homeDir: tmp, gitHead: () => COMMIT, now: () => NOW,
-                market: () => fakeMarket({serverTime: NOW}), openLedger: () => l, stdout: () => {}, stderr: () => {},
-                onLedger: (ledger) => {
+            env: {CARRY_FWD_EXPECTED_COMMIT: COMMIT, CARRY_FWD_CONFIG_SHA256: c.sha, CARRY_FWD_POINT0: POINT0},
+            deps: {configPath: c.path, packageLock: () => LOCK, homeDir: tmp, gitHead: () => COMMIT, clock,
+                reader: () => D.fakeReader({clock, rowRate: () => 0.00001, barPrice: () => 1}),
+                ledgerModule: () => store, files: {ledgerExists: store.exists, exists: () => false},
+                stdout: () => {}, stderr: () => {}, onLedger: (ledger) => {
                     seen = ledger;
                 }}});
         expect(code).toBe(0);
@@ -445,24 +609,71 @@ describe('--scratch-state <dir>', () => {
     });
 });
 
-describe('the daily run waits on the #336 amendment', () => {
-    test('without --preflight the checks run, then the daily loop refuses: one ALERT, non-zero', async () => {
-        const r = await run({argv: []});
-        expect(r.code).not.toBe(0);
-        expect(alerts(r.err)).toHaveLength(1);
-        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| daily run: set by the #336 amendment \| /);
-        expect(r.ledger.calls.filter(c => c.method === 'append')).toEqual([]);
+describe('a start that finds the attempt over', () => {
+    test('a stopped record at start: one ALERT line and exit 0, nothing read or written', async () => {
+        const store = D.fakeLedgerStore();
+        await run({argv: ['--preflight', '--scratch-state', STATE(tmp)], store});
+        store.ledger(STATE(tmp)).append('stopped', {cause: 'OF6', positionUsd: 0, closeFillSeq: null,
+            lastSnapshotSeq: null, atMs: 1});
+        const r = await run({argv: [], store, now: P0 + DAY});
+        expect(r.code).toBe(0);
+        expect(alerts(r.err)).toEqual([expect.stringMatching(/stopped: the ledger holds a stopped record \(cause OF6/),
+        ]);
+        expect(store.folders.get(STATE(tmp))).toHaveLength(2);
+        expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
+    });
+
+    test('the kill-switch file at start: exit 0; #339\'s hook takes it when given', async () => {
+        const ks = path.join(tmp, 'carry-fwd', 'carry-paper-a1.kill-switch');
+        let r = await run({argv: [], existing: [ks]});
+        expect(r.code).toBe(0);
+        expect(alerts(r.err)).toEqual([expect.stringMatching(/kill switch: the kill-switch file exists at start/)]);
+        expect(r.store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0']);
+        r = await run({argv: [], existing: [ks], hooks: {killSwitchAtStart: () => 7}});
+        expect(r.code).toBe(7);
+    });
+
+    test('an unknown hook is refused', async () => {
+        await expect(run({argv: [], hooks: {onWhatever: () => null}})).rejects.toThrow(/unknown hook onWhatever/);
+        expect(() => interfaces.assertHooks({poll: 1})).toThrow(/must be a function/);
+        expect(interfaces.assertHooks(undefined)).toEqual({});
+    });
+});
+
+describe('a real start: the daily loop runs', () => {
+    test('before point 0 it creates the ledger with its POINT0 line, writes nothing else and waits', async () => {
+        const r = await run({argv: [], now: P0 - 2 * DAY, horizon: P0 - 1});
+        expect(r.code).toBe('horizon');
+        expect(r.store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0']);
+        expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
+    });
+
+    test('at point 0 it snapshots, decides and books the paper fill', async () => {
+        const r = await run({argv: [], now: P0 - MINUTE, horizon: P0 + HOUR});
+        expect(r.code).toBe('horizon');
+        expect(r.store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0', 'snapshot', 'decision',
+            'paperFill']);
+        expect(r.out.some(l => /^STATUS \| carry-fwd \| short \| equity 1 BTC \| trade$/.test(l))).toBe(true);
     });
 });
 
 describe('the default dependencies', () => {
-    test('the real ledger is lane B\'s: until it lands, the default refuses', () => {
-        expect(() => runner.DEFAULT_DEPS.openLedger('/x', {readOnly: true})).toThrow(/forward ledger/);
+    test('the reader, ledger and paper-account modules are lane B\'s: loaded from carry-paper-modules.js', () => {
+        expect(modules.MODULE_PATHS).toEqual({reader: 'src/forward/publicreader.js', ledger: 'src/forward/ledger.js',
+            paperAccount: 'src/forward/paperaccount.js'});
+        const config = runner.loadConfig(CONFIG_PATH);
+        for (const [name, load] of [['reader', () => runner.DEFAULT_DEPS.reader(config)],
+            ['ledger', runner.DEFAULT_DEPS.ledgerModule], ['paperAccount', runner.DEFAULT_DEPS.paperAccount]]) {
+            if (fs.existsSync(path.join(__dirname, '..', modules.MODULE_PATHS[name]))) {
+                expect(load()).toBeTruthy();
+            } else {
+                expect(load).toThrow(new RegExp(`has not landed \\(${modules.MODULE_ISSUES[name]}\\)`));
+            }
+        }
     });
 
     test('the git head is read from the checkout\'s files, with no child process', () => {
-        const head = runner.DEFAULT_DEPS.gitHead();
-        expect(head).toMatch(/^[0-9a-f]{40}$/);
+        expect(runner.DEFAULT_DEPS.gitHead()).toMatch(/^[0-9a-f]{40}$/);
     });
 
     test('readGitHead follows a .git file, a ref, the common dir and packed refs', () => {
@@ -487,27 +698,46 @@ describe('the default dependencies', () => {
         expect(() => runner.readGitHead(repo)).toThrow(/names no gitdir/);
     });
 
-    test('the default market-data client is the public one for the config\'s host; building it reads nothing', () => {
-        const client = runner.DEFAULT_DEPS.market(runner.loadConfig(CONFIG_PATH));
-        expect(Object.keys(client).sort()).toEqual(['call', 'getFundingRows', 'getMinuteClose', 'getServerTime']);
-        expect(() => runner.DEFAULT_DEPS.market({marketHost: 'test.deribit.com'})).toThrow(/exactly www\.deribit/);
-        expect(Math.abs(runner.DEFAULT_DEPS.now() - Date.now())).toBeLessThan(1000);
+    test('the files: the ledger file, the folder entries and a path that exists', () => {
+        const f = runner.DEFAULT_DEPS.files;
+        expect(f.ledgerExists(tmp)).toBe(false);
+        fs.writeFileSync(path.join(tmp, runner.LEDGER_FILE), '');
+        expect(f.ledgerExists(tmp)).toBe(true);
+        expect(f.dirEntries(tmp)).toEqual(['ledger.jsonl']);
+        expect(f.dirEntries(path.join(tmp, 'absent'))).toEqual([]);
+        expect(f.exists(path.join(tmp, 'absent'))).toBe(false);
+        // a read error other than "no such file" counts as existing (section 3.4)
+        expect(f.exists(`${path.join(tmp, runner.LEDGER_FILE)}/x`)).toBe(true);
+        expect(runner.PACKAGE_LOCK_PATH).toBe(path.join(__dirname, '..', 'package-lock.json'));
+        expect(runner.DEFAULT_DEPS.packageLock().length).toBeGreaterThan(0);
     });
 
-    test('decisionPointAtOrBefore: the latest 08:00:00 UTC at or before a time', () => {
-        const at8 = Date.UTC(2020, 5, 2, 8);
-        expect(runner.decisionPointAtOrBefore(at8)).toBe(at8);
-        expect(runner.decisionPointAtOrBefore(at8 - 1)).toBe(at8 - DAY);
-        expect(runner.decisionPointAtOrBefore(at8 + DAY - 1)).toBe(at8);
+    test('the clock is the host\'s, and its sleep waits until a time', async () => {
+        const c = runner.DEFAULT_DEPS.clock;
+        expect(Math.abs(c.now() - Date.now())).toBeLessThan(1000);
+        const t0 = Date.now();
+        await c.sleepUntil(t0 + 20);
+        expect(Date.now()).toBeGreaterThanOrEqual(t0 + 15);
+        await c.sleepUntil(t0 - 1000);
     });
 });
 
 describe('the injected interfaces', () => {
-    test('assertLedger and assertMarketData name the missing method', () => {
-        expect(() => assertLedger(fakeLedger())).not.toThrow();
-        expect(() => assertLedger({append() {}})).toThrow(/firstLine/);
-        expect(() => assertLedger(null)).toThrow(/ledger/);
-        expect(() => assertMarketData(fakeMarket())).not.toThrow();
-        expect(() => assertMarketData({getServerTime() {}})).toThrow(/getFundingRows/);
+    test('each assert names the missing call', () => {
+        const store = D.fakeLedgerStore();
+        expect(() => interfaces.assertReader(D.fakeReader({clock: D.fakeClock(0)}))).not.toThrow();
+        expect(() => interfaces.assertReader({serverTime() {}})).toThrow(/fundingRows/);
+        expect(() => interfaces.assertReader(null)).toThrow(/reader/);
+        expect(() => interfaces.assertReader(() => null)).toThrow(/has no serverTime/);
+        expect(() => interfaces.assertLedgerModule(store)).not.toThrow();
+        expect(() => interfaces.assertPaperAccount(D.fakePaperAccount())).not.toThrow();
+        expect(() => interfaces.assertLedger({append() {}})).toThrow(/firstLine/);
+    });
+
+    test('only a PublicReadError marked retriable is retried', () => {
+        expect(interfaces.isRetriable(new D.PublicReadError('x', true))).toBe(true);
+        expect(interfaces.isRetriable(new D.PublicReadError('x', false))).toBe(false);
+        expect(interfaces.isRetriable(Object.assign(new Error('x'), {retriable: true}))).toBe(false);
+        expect(interfaces.isRetriable(null)).toBe(false);
     });
 });

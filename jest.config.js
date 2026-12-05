@@ -355,7 +355,7 @@ module.exports = {
         },
         // Funding-carry benchmark (issue #101). Measured 100 / 100 / 100 / 100 (statements / branches / functions /
         // lines).
-        // Carry paper runner skeleton (issue #338). Floors just under measured 2026-12-05.
+        // Carry paper runner (issue #338): the skeleton and the daily loop. Floors just under measured 2026-12-05.
         "**/scripts/forward/carry-paper.js": {
             "statements": 98,
             "branches": 93,
@@ -380,9 +380,15 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        "**/scripts/forward/carry-paper-market.js": {
+        "**/scripts/forward/carry-paper-loop.js": {
             "statements": 99,
-            "branches": 91,
+            "branches": 95,
+            "functions": 96,
+            "lines": 99
+        },
+        "**/scripts/forward/carry-paper-modules.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
