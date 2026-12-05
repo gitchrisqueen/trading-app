@@ -956,12 +956,14 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
   three files, all in its own status folder, which is the only path its unit may write: the **status file**
   (`CARRY_FWD_WATCH_STATUS`, rewritten on every run), the small dedup record `<status file>.alerts.json` (as merged),
   and the **journal archive file** `<status file>.journal`. Once an hour the watcher appends to the archive file the
-  `ALERT` lines of the runner's journal and of its own, and the runner's `STATUS` lines, each line once (a line that
-  an earlier append already holds is not written again), from the previous append on, or from the last 24 hours at the
-  first append. A failed append makes the run exit 1, after the status file has been written. **The archive file is a
+  `ALERT` lines of the runner's journal and of its own, and the runner's `STATUS` lines. The window starts at an append
+  cursor: the time of the previous successful append, kept as the field `journal_cursor` of the dedup record
+  `<status file>.alerts.json`. A missing cursor, or one older than 24 hours, means the last 24 hours; a reboot or a
+  missed run resumes from the cursor, so no line is dropped; the cursor moves only after an append has succeeded, so
+  no line is written twice. A failed append makes the run exit 1, after the status file has been written. **The archive file is a
   ruling that the merged watcher does not implement yet** (the merged `scripts/forward/carry-watch.js` writes the first
-  two files only): it is added by a follow-up change to the watcher and the unit README, and no check of the archive
-  file can pass before that change is merged and is in the forward frozen commit. The coordinator's daily pass reads
+  two files only): it is added under #340 (still open), by a change to `carry-watch.js` and to the unit README, and no
+  check of the archive file can pass before that change is merged and is in the forward frozen commit. The coordinator's daily pass reads
   the status file and reports any stop to the owner, checking `checked_at` first: a missing file, or a `checked_at`
   more than 2 hours old, means the watcher is dead. Nobody is paged. The watcher runs in its own unit with the same
   sandbox directives as the runner's (section 9, item 7) except those that item 7 lists for it, the ledger folder
@@ -1020,13 +1022,17 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
     5). Each command has one pass output. (a) Enablement, in two parts. For the runner unit (`default.target`):
     `systemctl --user cat carry-fwd-paper.service` shows `WantedBy=default.target` under `[Install]`. For the watcher
     timer (`timers.target`; the watcher service has no `[Install]` section and runs only from the timer):
-    `systemctl --user cat carry-fwd-watch.timer` shows `WantedBy=timers.target`, and, while the watcher check below has
-    the timer enabled, `systemctl --user is-enabled carry-fwd-watch.timer` prints `enabled`. The rehearsal unit is
+    `systemctl --user cat carry-fwd-watch.timer` shows `WantedBy=timers.target`, and `systemctl --user is-enabled
+    carry-fwd-watch.timer` prints `enabled`; the timer is disabled until the watcher check below enables it, so this
+    command is run during the watcher check, after the timer is enabled, and not at this point of the list. The rehearsal unit is
     enabled for this check (`systemctl --user enable carry-fwd-rehearsal.service`, without `--now` if it already runs)
     and `systemctl --user is-enabled carry-fwd-rehearsal.service` prints `enabled`; it is disabled and removed
     with the rehearsal. The real runner unit is enabled only at the start (below). (b) Lingering:
     `loginctl show-user <user> -p Linger` prints `Linger=yes`. (c) Boot-failing conditions, checked on the private
-    copies with the placeholders replaced: `grep -nE '^(Condition|Assert)' <the unit and timer files>` prints nothing;
+    copies with the placeholders replaced: `grep -nE '^(Condition|Assert)' <the unit and timer files>` prints nothing
+    (the real start conditions are the runner unit's two `ExecStartPre=` lines, a plain clone and a clean checkout:
+    a failed one at a boot shows as `start-condition-failed`, and `git -C <CHECKOUT> status --porcelain` printing
+    nothing is the check of the second);
     every folder named in `BindPaths=`, `BindReadOnlyPaths=`, `ReadWritePaths=` and `ReadOnlyPaths=` exists
     (`test -d <folder>` for each); `systemd-analyze --user verify <unit files>` prints nothing except the notice that
     `network-online.target` does not exist in a user manager (the units name it and it has no effect there); and the
@@ -1038,9 +1044,12 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
     printing `enabled` twice and `loginctl show-user <user> -p Linger` printing `Linger=yes` again. A real reboot
     during the test is covered by the watcher's first run after the boot (the timer has `Persistent=true`, so it runs a
     missed check at once, or at the next quarter past): it writes `unit_active: false` and the `inactive_reason` if the
-    runner did not come back; a `unit-inactive` alert in the first hour after a boot may be the runner still starting
-    and is read again at the next run, and the same alert at the second run after the boot is acted on by the
-    coordinator's daily pass at its next read, by the recovery of the README;
+    runner did not come back. The watcher writes one `ALERT` line per distinct failure per UTC day, so the first
+    run's `unit-inactive` line is the only one that day, and it may be the runner still starting. The second run after
+    the boot is judged from the status file: `unit_active: false` with `failing_checks` holding `unit-inactive` (and
+    the `inactive_reason`) means the runner did not come back, and `unit_active: true` clears it. The coordinator's
+    daily pass reads the status file within 24 hours of the boot and, only when the ledger holds no `stopped` record
+    and the journal shows no OF2 or OF3 stop, follows the README's "Recovery after start-limit-hit";
   - watcher (rehearsal unit): the watcher reads the unit name, the ledger path and the status file path from its own
     environment, `CARRY_FWD_WATCH_UNIT`, `CARRY_FWD_WATCH_LEDGER` and `CARRY_FWD_WATCH_STATUS` (an absolute path in the
     watcher's status folder), set in a drop-in of `carry-fwd-watch.service`. With them set to the rehearsal unit, its
