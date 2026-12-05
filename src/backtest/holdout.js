@@ -9,6 +9,9 @@
  * one call per approval id, only for ranges that start at or after FORWARD_START, and every call, allowed or
  * refused, is logged (outcome and refusal code in the line). It never opens a grant and never reads pre-FORWARD_START
  * data. Refusals that precede the decision (no time, no commit, a log that does not verify) cannot be logged.
+ * A forward id must also be listed in the freeze block of the forward-test document (read at call time, see
+ * parseForwardFreeze), and no approval id of any purpose may be longer than ID_MAX_LENGTH. Every go/no-go or forward
+ * call holds an exclusive lock file around its read of the log, its decision and its append (withLogLock).
  *
  * This is a guard for honest automation inside this repo. It is not a security boundary:
  * anyone can read the CSV files directly.
@@ -25,6 +28,16 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 const DEFAULT_EVAL_DIR = path.resolve(__dirname, '..', '..', 'eval');
+const DEFAULT_FORWARD_DOC = path.resolve(
+  __dirname,
+  '..',
+  '..',
+  'docs',
+  'go-no-go',
+  'forward-test-carry-testnet.md'
+);
+const LOCK_SUFFIX = '.lock';
+const ID_MAX_LENGTH = 64;
 const CONFIG_FILE = 'holdout.json';
 const LOG_FILE = 'holdout-access.jsonl';
 const GENESIS_PREV = '0'.repeat(64);
@@ -58,6 +71,42 @@ function readTextOrNull(filePath) {
 
 function appendText(filePath, text) {
   fs.appendFileSync(filePath, text, 'utf8');
+}
+
+/**
+ * Run `work()` while holding an exclusive lock file next to the log (`<log>.lock`, created with O_EXCL).
+ * A held lock throws LOG_LOCKED before anything is read or written. The lock is removed in `finally`, after
+ * success or error. A stale lock (left by a crash) is never overridden here: see docs/eval-holdout.md.
+ */
+function withLogLock(logPath, work) {
+  const lock = `${logPath}${LOCK_SUFFIX}`;
+  let fd;
+  try {
+    fd = fs.openSync(lock, 'wx');
+  } catch (err) {
+    if (err.code === 'EEXIST') {
+      throw new HoldoutError(
+        `The holdout access log is locked (${path.basename(lock)} exists): another read is in progress, or a ` +
+          'crash left the lock. Confirm no run is active, then remove the lock file by hand. It is never removed ' +
+          'automatically.',
+        'LOG_LOCKED'
+      );
+    }
+    throw err;
+  }
+  try {
+    return work();
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } finally {
+      try {
+        fs.unlinkSync(lock);
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
+    }
+  }
 }
 
 function resolveCommitSha() {
@@ -206,6 +255,7 @@ function validateEntry(entry, index, counts) {
     typeof entry.time === 'string' &&
     Number.isFinite(Date.parse(entry.time)) &&
     typeof entry.approvalId === 'string' &&
+    entry.approvalId.length <= ID_MAX_LENGTH &&
     isIsoOrNull(entry.from) &&
     isIsoOrNull(entry.to) &&
     typeof entry.holdoutStart === 'string' &&
@@ -300,9 +350,110 @@ function normalizePurpose(purpose) {
   return value;
 }
 
+function idTooLong(request) {
+  return typeof request.approvalId === 'string' && request.approvalId.length > ID_MAX_LENGTH;
+}
+
+function assertIdLength(request) {
+  if (idTooLong(request)) {
+    throw new HoldoutError(
+      `An approval id may be at most ${ID_MAX_LENGTH} characters; this one has ${request.approvalId.length}`,
+      'ID_TOO_LONG'
+    );
+  }
+}
+
+const FREEZE_START = '<!-- forward-freeze:start -->';
+const FREEZE_END = '<!-- forward-freeze:end -->';
+const FREEZE_ID_LINE = /^- Forward-read approval id \(O2\): `([A-Za-z0-9][A-Za-z0-9._-]{0,63})`$/;
+const FREEZE_COMMIT_LINE = /^- Forward frozen commit: `?[0-9a-f]{40}`?$/;
+
+const indexesOf = (lines, needle) =>
+  lines.reduce((acc, line, i) => (line.includes(needle) ? acc.concat(i) : acc), []);
+
+/**
+ * Read the approval ids a forward read may use out of the forward-test document's freeze block. Pure; fails closed.
+ * Returns { status, ids, message }, where status is `ok`, `unfilled` (the block still says it is not yet filled:
+ * every forward call is refused) or `invalid` (the document is missing or the block is not exactly as specified).
+ *
+ * The block is the text between the two marker lines. Each marker must appear exactly once in the whole document,
+ * alone on its line, so a quoted or look-alike marker elsewhere makes the block invalid. Inside the block, an
+ * id is listed only by a line that is exactly:
+ *   - Forward-read approval id (O2): `<id>`
+ * (id: letters, digits, `.`, `_`, `-`; 1 to 64 characters; no trailing space). A filled block needs at least one
+ * such line, no repeated id, exactly one line `- Forward frozen commit: <40 hex>` (backticks optional), and no other
+ * HTML comment or code fence. Other text, including the owner's-decision line that also names an id, lists nothing.
+ */
+function parseForwardFreeze(text) {
+  const invalid = (message) => ({ status: 'invalid', ids: [], message });
+  if (typeof text !== 'string') return invalid('the forward-test document could not be read');
+  const lines = text.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
+  const starts = indexesOf(lines, 'forward-freeze:start');
+  const ends = indexesOf(lines, 'forward-freeze:end');
+  if (starts.length !== 1 || ends.length !== 1) {
+    return invalid('the freeze block markers must each appear exactly once');
+  }
+  if (lines[starts[0]] !== FREEZE_START || lines[ends[0]] !== FREEZE_END || starts[0] >= ends[0]) {
+    return invalid('the freeze block markers must be alone on their lines, start before end');
+  }
+  const block = lines.slice(starts[0] + 1, ends[0]);
+  if (block.some((line) => /not yet filled/i.test(line))) {
+    return { status: 'unfilled', ids: [], message: 'the forward freeze block is not yet filled' };
+  }
+  if (block.some((line) => line.includes('<!--') || line.includes('-->') || line.trimStart().startsWith('```'))) {
+    return invalid('the freeze block holds a comment or code fence');
+  }
+  const ids = [];
+  for (const line of block) {
+    const m = FREEZE_ID_LINE.exec(line);
+    if (m) ids.push(m[1]);
+    else if (/Forward-read approval id/i.test(line)) {
+      return invalid('a line names the forward-read approval id in the wrong format');
+    }
+  }
+  if (ids.length === 0) return invalid('the freeze block lists no forward-read approval id');
+  if (new Set(ids).size !== ids.length) return invalid('the freeze block lists an approval id twice');
+  if (block.filter((line) => FREEZE_COMMIT_LINE.test(line)).length !== 1) {
+    return invalid('the freeze block needs exactly one "- Forward frozen commit:" line with a 40-character SHA');
+  }
+  return { status: 'ok', ids, message: null };
+}
+
+function loadForwardFreeze(docPath = DEFAULT_FORWARD_DOC) {
+  let text = null;
+  try {
+    text = readTextOrNull(docPath);
+  } catch (err) {
+    text = null;
+  }
+  return parseForwardFreeze(text);
+}
+
 /** The first rule a forward read breaks, as { code, message }, or null. Pure. */
-function forwardRefusal(request, approvalId, spent) {
+function forwardRefusal(request, approvalId, spent, freeze) {
+  if (idTooLong(request)) {
+    return {
+      code: 'ID_TOO_LONG',
+      message: `An approval id may be at most ${ID_MAX_LENGTH} characters; this one has ${request.approvalId.length}`,
+    };
+  }
   if (approvalId === '') return { code: 'NO_APPROVAL', message: 'A forward read needs a non-empty approvalId' };
+  if (!freeze || freeze.status === 'invalid') {
+    const why = freeze && freeze.message ? `: ${freeze.message}` : '';
+    return { code: 'FORWARD_FREEZE_INVALID', message: `The forward freeze block cannot be read${why}` };
+  }
+  if (freeze.status === 'unfilled') {
+    return {
+      code: 'FORWARD_NOT_FROZEN',
+      message: 'A forward read is refused until the forward freeze block is filled (the test is not frozen yet)',
+    };
+  }
+  if (!freeze.ids.includes(approvalId)) {
+    return {
+      code: 'APPROVAL_NOT_LISTED',
+      message: `Approval id ${approvalId} is not listed in the forward freeze block`,
+    };
+  }
   let range;
   try {
     range = parseRange(request);
@@ -339,7 +490,7 @@ function decideForward(request, config, priorText, context) {
   const entries = splitLogLines(priorText).map((line) => JSON.parse(line));
   const spent = new Set(entries.filter(spendsApproval).map((entry) => entry.approvalId));
   const approvalId = typeof request.approvalId === 'string' ? request.approvalId.trim() : '';
-  const refusal = forwardRefusal(request, approvalId, spent);
+  const refusal = forwardRefusal(request, approvalId, spent, context.freeze);
   let range = null;
   try {
     range = parseRange(request);
@@ -351,7 +502,7 @@ function decideForward(request, config, priorText, context) {
   const record = {
     seq,
     time: toIso(toMs(context.now, 'now')),
-    approvalId,
+    approvalId: approvalId.slice(0, ID_MAX_LENGTH),
     purpose: 'forward',
     from: range === null || range.fromMs === -Infinity ? null : toIso(range.fromMs),
     to: range === null || range.toMs === Infinity ? null : toIso(range.toMs),
@@ -380,6 +531,7 @@ function decideForward(request, config, priorText, context) {
 function decideRead(request, config, priorText, context = {}) {
   const purpose = normalizePurpose(request.purpose);
   if (purpose === 'forward') return decideForward(request, config, priorText, context);
+  assertIdLength(request);
   const range = parseRange(request);
   const overlaps = overlapsHoldout(range, config);
 
@@ -394,7 +546,16 @@ function decideRead(request, config, priorText, context = {}) {
     return { purpose, overlaps, repeat: false, readCount: 0, record: null };
   }
 
-
+  // The go/no-go is finished (issue #358): no go/no-go read may reach the forward window, which only purpose
+  // `forward` reads under the id pinned in the forward-test freeze block. Ranges are half-open, so a range that ends
+  // exactly at FORWARD_START (as the committed go/no-go read does) stays allowed; an open end is refused.
+  if (range.toMs > FORWARD_START_MS) {
+    throw new HoldoutError(
+      `A go/no-go read may not reach the forward window: it must end at or before ${FORWARD_START} ` +
+        '(an open end is refused); a read after it is purpose forward',
+      'GONOGO_PAST_FORWARD_START'
+    );
+  }
   const approvalId = typeof request.approvalId === 'string' ? request.approvalId.trim() : '';
   if (approvalId === '') {
     throw new HoldoutError('A go/no-go read needs a non-empty approvalId from the owner', 'NO_APPROVAL');
@@ -496,7 +657,8 @@ async function withGonogoRead(request, options, work) {
  * the whole range. A repeat read returns `repeat: true` and a count: the caller must surface
  * that in its report.
  *
- * options: { evalDir, now, commitSha }. `now` is required for go/no-go.
+ * options: { evalDir, now, commitSha, forwardFreezeDoc }. `now` is required for go/no-go and forward;
+ * `forwardFreezeDoc` is the path of the forward-test document (default: the committed one; tests pass a temp file).
  * Returns { allowed: true, purpose, repeat, readCount, record }.
  */
 function assertRangeAllowed(request = {}, options = {}) {
@@ -504,6 +666,7 @@ function assertRangeAllowed(request = {}, options = {}) {
   const config = loadConfig(evalDir);
   const purpose = normalizePurpose(request.purpose);
   if (purpose === 'research') {
+    assertIdLength(request);
     if (activeGrant !== null && grantCovers(request, evalDir)) {
       return { allowed: true, purpose, repeat: false, readCount: 0, record: null, granted: true };
     }
@@ -511,23 +674,26 @@ function assertRangeAllowed(request = {}, options = {}) {
     return { allowed: true, purpose, repeat: decision.repeat, readCount: 0, record: null };
   }
   const logPath = path.join(evalDir, LOG_FILE);
-  const priorText = readTextOrNull(logPath);
-  const commitSha = options.commitSha || resolveCommitSha();
-  let decision;
-  try {
-    decision = decideRead(request, config, priorText, { now: options.now, commitSha });
-  } catch (err) {
-    if (err.record) appendText(logPath, `${JSON.stringify(err.record)}\n`);
-    throw err;
-  }
-  appendText(logPath, `${JSON.stringify(decision.record)}\n`);
-  return {
-    allowed: true,
-    purpose,
-    repeat: decision.repeat,
-    readCount: decision.readCount,
-    record: decision.record,
-  };
+  return withLogLock(logPath, () => {
+    const priorText = readTextOrNull(logPath);
+    const commitSha = options.commitSha || resolveCommitSha();
+    const freeze = purpose === 'forward' ? loadForwardFreeze(options.forwardFreezeDoc) : undefined;
+    let decision;
+    try {
+      decision = decideRead(request, config, priorText, { now: options.now, commitSha, freeze });
+    } catch (err) {
+      if (err.record) appendText(logPath, `${JSON.stringify(err.record)}\n`);
+      throw err;
+    }
+    appendText(logPath, `${JSON.stringify(decision.record)}\n`);
+    return {
+      allowed: true,
+      purpose,
+      repeat: decision.repeat,
+      readCount: decision.readCount,
+      record: decision.record,
+    };
+  });
 }
 
 module.exports = {
@@ -538,6 +704,8 @@ module.exports = {
   verifyLog,
   checkLog,
   checkLogText,
+  parseForwardFreeze,
+  loadForwardFreeze,
   loadConfig,
   parseConfig,
   decideRead,
@@ -547,4 +715,7 @@ module.exports = {
   LOG_FILE,
   GENESIS_PREV,
   FORWARD_START,
+  DEFAULT_FORWARD_DOC,
+  ID_MAX_LENGTH,
+  LOCK_SUFFIX,
 };
