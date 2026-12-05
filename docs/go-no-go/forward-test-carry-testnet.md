@@ -146,7 +146,7 @@ moves no threshold and changes no number of sections 1.1, 1.5 or 4. The freeze b
 
 **Errata 6 of 2026-12-05 (#379), the final reconciliation.** Made, like the others, before the freeze block is filled
 and before point 0, so no result of the test has been seen. It records what the code on master does after the last
-fixes (PRs #378, #380, #382, #385 and #386; built on master `d5735d0`), section by section, with the coordinator's
+fixes (PRs #378, #380, #382, #385, #386, #388, #392 and #393; built on master `50d4bea`), section by section, with the coordinator's
 rulings of 2026-12-05 on #379. Where an earlier errata or a section says something else, this one is later and wins.
 It adds no criterion, moves no threshold and changes no number of sections 1.1, 1.5 or 4: every edit to those
 sections says what the built code does with a rule that is already frozen. The freeze block stays unfilled. Every file
@@ -167,6 +167,11 @@ and line cite it adds was resolved at the commit it was built on.
 | 6 | O13: the lockfile hash and the kill-switch path in the start checks. Ruling (c): a day already recorded as `read-failed` stays missed after a restart. O14: no `restart` snapshot or alert before point 0 or before the first snapshot. The watcher as built (PR #378 and PR #386, O11): `journal-archive.log`, the journald cursor, the cap and the GAP line; errata 5's name `<status file>.journal` and its remark that the merged watcher does not write the file yet are replaced. The rehearsal check, written as it can now pass |
 | 9 | Item 7, O12: `SystemCallFilter=@system-service`, `SystemCallArchitectures=native`, and the watcher's `Type=oneshot` and `TimeoutStartSec=120`. Item 8: the archive file name and the fourth variable of the watcher's drop-in |
 | 10 | O10: a line inside the block that contains `<!--` or `-->`, or that starts with a code fence, invalidates the block. The three refusal codes |
+| 3.2, 3.4, 4.1 | Delta of 2026-12-05 (PR #388, issue #387): the trip alert's `atMs` is the runner's stop-bar trip time, so the stop bar is that `atMs` rounded up to the next whole minute and E2 is exact. No minute-boundary limitation exists |
+| 3.1 | Delta, item 1 (PR #393): the point-0 OF5 ledger check runs only while no `daily` snapshot of point 0 exists |
+| 3.2 | Delta, items 2 and 3, as built: RL1 is judged only at a decision or an end snapshot and no limit is checked after the stop snapshot; the kill-switch file is polled only while the runner waits |
+| 3.3 | Delta, items 6 to 9, as built: OF1 counts points with a `read-failed` alert and no decision; OF4 at a start with a config that cannot be parsed exits 0 and writes no `stopped`; the refusal reasons print the value uncut; item 8 (PR #393): a ledger error on the `clock-skew` alert stops as OF2 (exit 0), a filesystem failure exits 1 |
+| 3.4, 4.3 | Delta, items 4 and 5: an owner kill-switch stop maps to RL1 only after two consecutive points over the limit (PR #393); `operator:RL3`, `operator:RL6` and any other number are owner lines in the evaluation too (PR #392). One limitation is stated in section 3.4: RL1 at a restart between a daily snapshot and its decision |
 
 ## 1. What runs
 
@@ -352,26 +357,26 @@ of section 6.
 | The bar that starts 08:00:00, for the fill | 08:01:10 | 08:30:00 (the last try starts at 08:29:50) | If the bar cannot be read by 08:30:00 the paper fill is not recorded: the runner writes an `alert` (`read-failed`) and the attempt stops as OF6. A later read of the same bar would not be a guess, but a missing fill cannot be left open: the account would be in the wrong state at the next decision. After a restart the runner completes a trade decision of the same day that has no fill, by the same read, until 08:30:00 |
 
 **As built (errata 6).** Rulings (a) and (e) and the gaps J1 and O6 to O8 give the decision read these exact rules
-(`scripts/forward/carry-paper-loop.js:352-436`):
+(`scripts/forward/carry-paper-loop.js:353-442`):
 
-- *Gate.* A grid try starts no request after 08:01:45 (`:365`, `:391`); a try woken after that makes none. The final
+- *Gate.* A grid try starts no request after 08:01:45 (`:366`, `:392`); a try woken after that makes none. The final
   try starts at 08:01:50, or as soon as the request already open returns, which is by 08:01:55 at the latest, and its
   requests may start up to 08:02:00. The check is made before the funding request and before **every** bars call (O8),
   so a bars read that needs several calls, as after a multi-day gap, starts no call after the limit, and a refused call
-  makes the whole read unusable (`:326-331`, `:402-411`). On a slow host the decision is made at the final try on the
+  makes the whole read unusable (`:327-332`, `:403-412`). On a slow host the decision is made at the final try on the
   same values, and only the record's `atMs` and `retries` differ (ruling a).
 - *Cut-off.* A response that completes after 08:02:00 is not held: only the completion time of the last call of a read
-  is tested, and the rows and bars held from earlier tries stay held (`:411`; ruling e).
+  is tested, and the rows and bars held from earlier tries stay held (`:412`; ruling e).
 - *When the decision is made* (O7). With the 07:59 close and the row stamped 08:00 both held, at once. With the close
   held and the row not, when the final try returns: at 08:02:00, or, when a request is still in flight at 08:02:00, when
-  it returns, up to about 08:02:10 because of its 10 s timeout (`:431-435`). The record's `atMs` is the time it is
+  it returns, up to about 08:02:10 because of its 10 s timeout (`:437-441`). The record's `atMs` is the time it is
   appended and can be later still on a slow host.
-- *A non-retriable error* (J1) ends the tries at once (`:420-424`). With no 07:59 close held there is no decision and
+- *A non-retriable error* (J1) ends the tries at once (`:421-430`). With no 07:59 close held there is no decision and
   the day is missed (`read-failed`, OF1), as stated above. With the 07:59 close already held by an earlier try, it is
   not a missed day: the runner waits for 08:02:00 and decides on the rows then held, as the decision-read row says.
 - *The late-row watch* (O6) is in the runner's memory. A day whose decision lacked the row stamped 08:00 is watched; at
   the next daily point whose decision read succeeds, a `late-row` alert is written for each watched day whose row is now
-  among the rows read (`:573-578`, `:600-602`). It is not checked on the same day, on a missed day or at P, and a
+  among the rows read (`:583-588`, `:610-612`). It is not checked on the same day, on a missed day or at P, and a
   restart empties it, so no `late-row` alert follows. The alert therefore comes about 24 hours after the decision, and
   it never changes the decision.
 
@@ -434,8 +439,10 @@ does not make: it closes C's open position at P, or at a stop, as sections 3.1 a
   section 3.2 one (an `ALERT` line always, an `alert` record only for a cause that is not `owner`), and a stop at a start
   writes no `restart` alert and no restart snapshot. At point 0 it checks that the paper account is at its
   fixed start (the ledger holds only its POINT0 line, no position, equity exactly 1 BTC) and refuses to decide, as
-  OF5, if not. The ledger half of that check runs once, **before the first point-0 try** (08:00:05), and a restart after that try
-  does not repeat it; the account half (no
+  OF5, if not. The ledger half of that check runs before the first point-0 try (08:00:05) and at any restart inside point 0's window,
+  **only while the ledger holds no `daily` snapshot of point 0**: a restart after that snapshot does not repeat it, and a
+  restart before it repeats it and counts the `clock-skew` alerts of point 0's own tries as its own (errata 6, item 1;
+  PR #393; `scripts/forward/carry-paper-loop.js:559-570`); the account half (no
   position, equity exactly 1 BTC) runs **after the read**, once the decision's rows and bar are held. The runner must be running
   for point 0. If it is not, that day counts as missed (OF1), and point 0 does not move; a second miss stops the
   attempt (OF1). The freeze block records the main market's 7-day signal and the rule's state (flat or short) when the
@@ -489,8 +496,10 @@ without changing the rule.
 
 ### 3.2 Risk limits (an early stop, judged as a fail)
 
-The runner checks RL1, RL2 and RL4 after every decision and every snapshot, and RL5 after every snapshot. It checks
-the kill-switch file of section 3.4 every 5 minutes; that file is a stop, not a limit. A limit that trips stops the test. **Every stop of the runner's own, a risk limit, an operational failure or the kill
+The runner checks RL2 and RL4 after every decision and every snapshot, RL5 after every snapshot, and RL1 at a decision
+or an end snapshot only (the last record of a daily point; errata 6, item 2). No limit is checked after the stop
+snapshot, which ends the attempt. It polls the kill-switch file of section 3.4 every 5 minutes while the runner waits
+(errata 6, item 3: not during an open request, and not during the wait for the stop bar); that file is a stop, not a limit. A limit that trips stops the test. **Every stop of the runner's own, a risk limit, an operational failure or the kill
 switch, goes the same way:** the runner closes the paper position with one paper fill, cause `stop`, at the open of the
 first bar that starts at or after the trip time, the time rounded up to the next whole minute (the one stop-bar rule,
 also used by section 3.4; a trip at 08:05:00.000 uses the bar starting 08:05, a trip at 08:05:00.001 the bar starting
@@ -507,7 +516,7 @@ risk limit" (section 7).
 
 **As built (errata 6).**
 
-- *Order and records of a stop* (`scripts/forward/carry-paper-limits.js:386-438`). The `ALERT` line and, unless the
+- *Order and records of a stop* (`scripts/forward/carry-paper-limits.js:388-441`). The `ALERT` line and, unless the
   cause is `owner`, the `alert` record; then, when the account is known and a position is open, one line
   `ALERT | carry-fwd | stop pending | waiting for the stop bar (cause <cause>) | do not stop the unit`; then the read of
   the stop bar, tried every 10 s until 29 min 50 s after the trip; then the paper close, the stop snapshot (its `pointMs`
@@ -518,14 +527,22 @@ risk limit" (section 7).
   wait for the stop bar.
 - *RL1 is counted per daily point* (J4), not per check. A day's `daily` snapshot and its `decision` are one point, and
   the decision's line (the position the decision leaves) replaces the snapshot's. `restart` and `stop` snapshots are not
-  points: they neither advance nor reset the count. RL1 is judged only at a decision or an end snapshot, and trips on
-  two points in a row (`carry-paper-limits.js:170-211`, `:248`).
+  points: they neither advance nor reset the count. RL1 is judged only at a decision or an end snapshot (item 2), and
+  trips on two points in a row (`carry-paper-limits.js:170-211`, `:248`).
+- *Where the kill-switch file is polled* (item 3). Only while the runner waits (`waitUntil`, every `killSwitchCheckMs`), at a start, and
+  after a restart rebuild. An open request is not interrupted and the wait for the stop bar does not poll, so a file created then is
+  seen at the next wait (`scripts/forward/carry-paper-loop.js:304-321`).
+- *The stop's trip time is the stop bar's time* (PR #388, issue #387). The stop takes its trip time once, as a whole
+  millisecond, before it writes anything, and uses that one value both to pick the stop bar and as the `atMs` of the trip
+  `alert` record (`scripts/forward/carry-paper-limits.js:391`, `:408`, `:420`; `scripts/forward/carry-paper-loop.js:236-242`,
+  `:273-276`). The stop bar is therefore that `atMs` rounded up to the next whole minute, as the one stop-bar rule says,
+  and the evaluation finds the same bar (section 3.4; E2, section 4.1).
 - *A limit that holds at P* (J5). The end snapshot is limit-checked like any other. A limit that holds at P stops the
   attempt with that limit's cause (`RL<n>` or `OF2`), not `end`: the end close is not booked, the stop procedure above
   runs, and the verdict is "Stopped by a risk limit" (or "Incomplete" for OF2), not a judgment on the criteria
-  (`scripts/forward/carry-paper-loop.js:708-715`).
+  (`scripts/forward/carry-paper-loop.js:718-725`).
 - *A flat stop* (O2) writes no stop-bar read and no stop snapshot: the `alert` record (unless `owner`) and then
-  `stopped` with `positionUsd` 0 and a null `closeFillSeq` (`carry-paper-limits.js:410-436`).
+  `stopped` with `positionUsd` 0 and a null `closeFillSeq` (`carry-paper-limits.js:413-439`).
 - *A stop between a trade decision and its fill* (O5), by a limit that trips on the decision, a kill-switch poll during
   the fill wait, or a failed fill read (OF6), leaves a `decision` with action `trade` and no `paperFill` in the ledger.
   The stop closes the position the account held before that decision, which may be flat, and then there is no close. A
@@ -534,11 +551,11 @@ risk limit" (section 7).
 - *At a restart* (the PR #374 trio). (1) OF3 beats a kill-switch file: on a restart that has a snapshot the start's poll
   is made only after the rebuild has passed OF3. If OF3 fails, the stop is an OF3 stop with no close and the file is
   not read. If it passes and the file exists, the stop closes the rebuilt position and writes no `restart` snapshot and
-  no `restart` alert (`carry-paper-loop.js:787-802`). (2) A restart read that does not complete, or data that cannot
+  no `restart` alert (`carry-paper-loop.js:797-812`). (2) A restart read that does not complete, or data that cannot
   rebuild the account, exits 1, writes nothing and prints one `ALERT` line; the unit starts the runner again and the
-  kill-switch file is left to that start (`:835-838`). A file found between the tries of that read stops with no close,
-  as above (`:752-756`). (3) OF2 is checked after every `daily`, `end` and `restart` snapshot, after RL1 to RL5; it is
-  not checked after the stop snapshot, which ends the attempt (`carry-paper-limits.js:359-366`).
+  kill-switch file is left to that start (`:845-848`). A file found between the tries of that read stops with no close,
+  as above (`:762-766`). (3) OF2 is checked after every `daily`, `end` and `restart` snapshot, after RL1 to RL5; it is
+  not checked after the stop snapshot, which ends the attempt (`carry-paper-limits.js:361-368`).
 
 | # | Limit | Trips when | Why |
 |---|---|---|---|
@@ -580,7 +597,7 @@ the sha256 of `package-lock.json` against `packageLockSha256` in the config (`sc
   `ALERT` line (`commit unreadable` or `package-lock unreadable`), writes nothing and exits 1, so the unit starts it
   again. OF4 is a stop only when a value is readable and differs.
 - *Unreadable at a daily check* (ruling A, O3; PR #386). The same: one `ALERT` line and exit 1. The unit restarts the
-  runner, and the start check above decides (`scripts/forward/carry-paper-loop.js:535-538`).
+  runner, and the start check above decides (`scripts/forward/carry-paper-loop.js:541-544`).
 - *A mismatch at a start* (ruling b). With no ledger yet (O4), the runner prints one `ALERT` line, writes nothing,
   creates no ledger and exits 0. With a ledger that holds no `stopped` record, before point 0 it writes `stopped` only,
   after the POINT0 line; at or after point 0 it writes the `alert` record `OF4` and `stopped`, with no close, a null
@@ -589,6 +606,25 @@ the sha256 of `package-lock.json` against `packageLockSha256` in the config (`sc
   so the time of that `stopped` record, and the choice between before and at-or-after point 0, come from the host
   clock; the ruling is that the host clock is within 5 s of the exchange clock (`carry-paper.js:586`, `:737-743`).
 - *A mismatch at a daily check* is a stop of section 3.2 with cause `OF4`.
+- *A refusal after an OF4 mismatch at a start* (item 7). Once a mismatch is found at a real start, every later refusal
+  of that start exits 0 as well: a config file that cannot be parsed prints one `config` `ALERT` line, and the same holds
+  for a refused `CARRY_FWD_POINT0` or host. No `alert` and no `stopped` record is written, and the unit does not restart
+  the runner (`scripts/forward/carry-paper.js:477-480`, `:529-532`).
+- *What the refusal reasons print* (item 9). The OF4 reason, the refused `CARRY_FWD_POINT0` reason and the refused host
+  reason print the value as read, uncut (`scripts/forward/carry-paper-checks.js:37-80`). It stays in the journal, which
+  section 3.4 keeps out of public results.
+
+**OF1 and ledger errors as built (errata 6).**
+
+- *OF1 counts missed points* (item 6). A day whose decision read failed is missed: it gets a `read-failed` alert and
+  counts (`carry-paper-loop.js:522-527`). At a start, the count is rebuilt from the points that have a `read-failed`
+  alert and no `decision`, and from the days the restart finds missed (`carry-paper-loop.js:869-889`). A `read-failed`
+  alert for a point that has a `decision` (an OF6 fill read) is not a missed day.
+- *A ledger error on the `clock-skew` alert* (item 8; PR #393). A decision read that finds the clock more than 5 s off
+  appends a `clock-skew` alert (`carry-paper-loop.js:400`). A `LedgerError` raised by that append is no longer caught
+  as a read error: it goes to the top-level handler (`carry-paper-loop.js:422-426`, `:968-979`). A refusal (a broken
+  chain, a changed ledger) stops as OF2 and exits 0; a filesystem failure is rethrown and the runner exits 1, so the
+  unit restarts it.
 
 OF5 no longer covers the test network, the account balance, an account reset or a rejected key: none exists.
 
@@ -622,7 +658,8 @@ retried.
    held in the runner config, so its value is covered by the config hash (the runner refuses to start if the two
    differ). Write the cause on its first line: `owner`, or `operator:RL1`, `operator:RL2`, `operator:RL4`,
    `operator:RL5` or `operator:OF1` to `operator:OF6` for the condition that held. `operator:RL3` and `operator:RL6`
-   name conditions that do not exist in paper mode and are treated as `owner` lines; so is any other text. A running runner sees it within 5 minutes (a read error other than "no such file" counts as the file existing), closes the paper position with one paper fill, cause `stop`,
+   name conditions that do not exist in paper mode and are treated as `owner` lines, by the runner and by the evaluation
+   alike (PR #392); so is any other text, including any other number. A running runner sees it within 5 minutes (a read error other than "no such file" counts as the file existing), closes the paper position with one paper fill, cause `stop`,
    writes the `stopped` record and exits.
 2. If the runner does not report `stopped` within 10 minutes, or is not running: stop the unit
    (`systemctl --user stop carry-fwd-paper.service`). **Exception (errata 6, O1):** a runner that has tripped with a
@@ -633,7 +670,7 @@ retried.
    such line the 10 minutes apply.
 3. Nothing else is sent anywhere, because nothing was ever sent (the **flatten command is removed**). The evaluation
    reads the ledger only (no file time is used) and closes an open position notionally, in B and C, worsened by 2 ticks,
-   at the taker fee, and states that it did. The close depends on how the ledger ends (errata 6; `src/forward/evaluate.js:175-220`):
+   at the taker fee, and states that it did. The close depends on how the ledger ends (errata 6; `src/forward/evaluate.js:177-222`):
    - *No `stopped` record (the runner is dead).* The close is at the open of the bar starting at the first 08:00 UTC
      point **strictly after** the ledger's last dated snapshot: the last `snapshot` of any reason except `restart`,
      whose `pointMs` is null and which never dates anything (J6). With no such snapshot it is point 0 plus one day. The
@@ -645,7 +682,8 @@ retried.
      carries the stop's code (the cause with any `operator:` prefix removed) and rounds it up to the next whole minute.
      An owner stop writes no `alert` record, and a stop whose alert is missing has none to read; for these the trip time
      is the `atMs` of the `stopped` record. That record is written only after the runner's wait for the stop bar, up to
-     about 30 minutes after the trip, so its `atMs` is not used when an alert exists.
+     about 30 minutes after the trip, so its `atMs` is not used when an alert exists. The runner writes that alert with the
+     same trip time it used to pick its own stop bar (PR #388; section 3.2), so the evaluation's bar is the runner's bar.
    - *A `stopped` record with cause `end`:* the close is at P (ruling B), as section 3.1 says, whatever time the record
      carries.
    - *A `stopped` record with a null `closeFillSeq` and no position:* there is nothing to close.
@@ -659,10 +697,17 @@ Every stop writes a `stopped` record with a `cause`, so that each way of stoppin
 | The runner trips OF1 to OF6 | `OF<n>` | Incomplete |
 | Point P | `end` | judged on the criteria |
 | Kill-switch file, first line `operator:RL1`, `operator:RL2`, `operator:RL4`, `operator:RL5` or `operator:OF1` to `operator:OF6` | that string; for `operator:RL<n>` the `alert` written with the stop has code `RL<n>` (errata 2) | Stopped by a risk limit, or Incomplete |
-| Kill-switch file, first line `owner`, `operator:RL3`, `operator:RL6`, any other text, empty or unreadable | the RL1, RL2, RL4 or RL5 condition, or OF2 or OF4, that the runner finds on its next check, if one holds (whoever made the file); otherwise `owner` | as that condition, or Incomplete |
-| Runner dead, no `stopped` record | none is written. The evaluation reads the kill-switch file's first line when `--kill-switch` names a file (section 4.3). A first line `operator:RL<n>` (n of one or two digits) or `operator:OF1` to `operator:OF6` is the cause as written. With `owner`, any other text, an empty or unreadable file, or no file at all, the evaluation takes the first of these conditions that the ledger shows, and `owner` when none holds: RL1 (the last two snapshots, of any reason, both over 1.10 x equity x mark), RL2 (the last snapshot long), RL4 (more than one `rebalance` fill at one point), RL5 (the last snapshot's drawdown above 35% in USD or in BTC), OF1 (two or more missed days up to the close point). OF2 to OF6 are never inferred (errata 6, J7) | as above |
+| Kill-switch file, first line `owner`, `operator:RL3`, `operator:RL6`, any other text, empty or unreadable | the RL1, RL2, RL4 or RL5 condition, or OF2 or OF4, that the runner finds on its next check, if one holds (whoever made the file); otherwise `owner`. RL1 holds here only on its own rule: two consecutive daily points over the limit, counted per point; one over-limit point is not RL1 (errata 6, item 4; PR #393; `carry-paper-limits.js:251-260`, `:380`) | as that condition, or Incomplete |
+| Runner dead, no `stopped` record | none is written. The evaluation reads the kill-switch file's first line when `--kill-switch` names a file (section 4.3). A first line `operator:RL1`, `operator:RL2`, `operator:RL4`, `operator:RL5` or `operator:OF1` to `operator:OF6` is the cause as written (errata 6, item 5; PR #392; `src/forward/evaluate.js:42-44`, `:219-221`). With `owner`, `operator:RL3`, `operator:RL6` or any other number or text, an empty or unreadable file, or no file at all, the evaluation takes the first of these conditions that the ledger shows, and `owner` when none holds: RL1 (the last two snapshots, of any reason, both over 1.10 x equity x mark), RL2 (the last snapshot long), RL4 (more than one `rebalance` fill at one point), RL5 (the last snapshot's drawdown above 35% in USD or in BTC), OF1 (two or more missed days up to the close point). OF2 to OF6 are never inferred (errata 6, J7) | as above |
 
-The condition decides, not who acted: an owner stop while RL5 holds is recorded as `RL5`. The ledger accepts exactly
+The condition decides, not who acted: an owner stop while RL5 holds is recorded as `RL5`. **Stated limitation (errata 6
+delta, found in the delta check of PRs #388, #392 and #393):** `conditionNow` reads the newest point's line, which is the `daily` snapshot
+when that point's decision is not yet written. At a start with a kill-switch file present, after a restart between a
+point's `daily` snapshot and its decision, an owner line is recorded as RL1 when the previous point and that snapshot's
+position are both over 1.10 x equity x mark, although the decision of that point (which may bring the position back)
+has not been made. Direction: the verdict reads "Stopped by a risk limit" where "Incomplete: stopped by the owner" may
+be fairer. Size: one daily point, and only with a kill-switch file present at that restart; no run without a
+kill-switch file is affected, and no stop or verdict arises from it (`carry-paper-limits.js:251-260`). The ledger accepts exactly
 these causes: `RL1`, `RL2`, `RL4`, `RL5`, `OF1` to `OF6`, `end`, `owner` and `operator:` followed by one of `RL1`,
 `RL2`, `RL4`, `RL5`, `OF1` to `OF6` (`src/forward/ledger.js:91`).
 
@@ -674,14 +719,14 @@ Fixed now. Every threshold below is computed by the evaluation command of sectio
 
 | # | Criterion | Threshold | On |
 |---|---|---|---|
-| F1 | **Decision parity.** (a) For every logged decision, the frozen `signal` and `direction` on the funding rows the runner recorded give the state it recorded, with exact equality of `direction`, `annualisedFunding`, `rowsUsed` and `coverage`, and of skip against non-skip (errata 6, J15; `src/forward/evaluate.js:345-376`). (b) The logged state equals C's state at every daily point | (a) no exception. (b) at most one point differs, and only a missed decision (OF1) or a point where the logged rows and C's rows differ (each such point named, with both row sets) | the `decision` records, C |
+| F1 | **Decision parity.** (a) For every logged decision, the frozen `signal` and `direction` on the funding rows the runner recorded give the state it recorded, with exact equality of `direction`, `annualisedFunding`, `rowsUsed` and `coverage`, and of skip against non-skip (errata 6, J15; `src/forward/evaluate.js:347-378`). (b) The logged state equals C's state at every daily point | (a) no exception. (b) at most one point differs, and only a missed decision (OF1) or a point where the logged rows and C's rows differ (each such point named, with both row sets) | the `decision` records, C |
 | F2 | **Return agreement.** The whole-account return over the window, in USD and in BTC | B within ±tau of C, where tau = 0.25 percentage points + 0.65 percentage points x (number of state-change fills in B) | B, C |
 | F3 | **Drawdown agreement.** The whole-account maximum drawdown of the daily equity, in USD and in BTC | B's at most C's + tau | B, C |
 | F4 | **Income net of every cost** (judged unless the result is "Too few to tell", section 7). Funding received minus fees minus slippage, over every fill and every hour held, in USD (each item at its own price: funding per bar at that bar's own open, fees and slippage per fill; errata 6, J10) | at least 0 | B |
 | F5 | **Whole-account drawdown.** Maximum drawdown of the daily equity | at most 30%, in USD and in BTC | B |
 | E1 | Every daily decision recorded between 08:00:00 and 08:03:00 UTC (the `decision` record's `atMs`) | at most one missed | the `decision` records |
-| E2 | For every `paperFill` with cause `rebalance`: its amount equals the frozen rule's \|target - position\| from the decision's recorded equity and price, to 10 USD, and the position after it equals the target, to 10 USD. For a fill with cause `end` or `stop`: it is a buy for exactly the open short, at the bar that sections 3.1, 3.2 and 3.4 name, and the position after it is 0; an `end` fill's bar is the first bar at or after P (the bar starting at P when it exists), and an `end` snapshot for P must exist (errata 6, J13). No other fill exists. Also exceptions (errata 6, J14): a decision whose `positionBefore` differs from the position after the previous fill by more than 10 USD, and a `trade` decision that has no fill unless the `stopped` cause is exactly `OF6` | no exception | the `decision` and `paperFill` records |
-| E3 | *Replaced.* The old E3 compared the ledger with an exchange's transaction log and is removed (it needs real fills). New: B's daily equity rebuilt from the ledger's fills and the final public data equals the runner's `snapshot` for the same point within 0.01%, and every `paperFill`'s recorded price, fee and `realizedBtc` equal the rebuild's. The runner's `daily`, `end` and `stop` snapshots are compared and its `restart` snapshots are not (errata 6, J11); the comparison is of equity, in BTC within 0.01% and in USD within a relative 1e-4, and a `stop` snapshot is compared with B rebuilt after the stop fill at the stop bar. A day with no 07:59 bar by the deadline has no snapshot and no decision, only a `read-failed` alert, counts as missed under OF1, and is not compared. A day that is not missed and has no `daily` or `end` snapshot is an exception (errata 6, J12), except point 0 and, for a stopped attempt, the point at which the evaluation closes; the check applies once the ledger holds a snapshot of any kind (`src/forward/evaluate.js:453-495`) | no exception | `snapshot` and `paperFill` records, B |
+| E2 | For every `paperFill` with cause `rebalance`: its amount equals the frozen rule's \|target - position\| from the decision's recorded equity and price, to 10 USD, and the position after it equals the target, to 10 USD. For a fill with cause `end` or `stop`: it is a buy for exactly the open short, at the bar that sections 3.1, 3.2 and 3.4 name, and the position after it is 0; an `end` fill's bar is the first bar at or after P (the bar starting at P when it exists), and an `end` snapshot for P must exist (errata 6, J13). The bar of a `stop` fill is found from the newest trip `alert` of the stop's code: its `atMs` is the runner's own trip time, the same value the runner used to pick the stop bar, so that bar is the `atMs` rounded up to the next whole minute and E2 compares it exactly (PR #388; `src/forward/evaluate.js:102`, `:108-117`, `:422`, `:436`). No other fill exists. Also exceptions (errata 6, J14): a decision whose `positionBefore` differs from the position after the previous fill by more than 10 USD, and a `trade` decision that has no fill unless the `stopped` cause is exactly `OF6` | no exception | the `decision` and `paperFill` records |
+| E3 | *Replaced.* The old E3 compared the ledger with an exchange's transaction log and is removed (it needs real fills). New: B's daily equity rebuilt from the ledger's fills and the final public data equals the runner's `snapshot` for the same point within 0.01%, and every `paperFill`'s recorded price, fee and `realizedBtc` equal the rebuild's. The runner's `daily`, `end` and `stop` snapshots are compared and its `restart` snapshots are not (errata 6, J11); the comparison is of equity, in BTC within 0.01% and in USD within a relative 1e-4, and a `stop` snapshot is compared with B rebuilt after the stop fill at the stop bar. A day with no 07:59 bar by the deadline has no snapshot and no decision, only a `read-failed` alert, counts as missed under OF1, and is not compared. A day that is not missed and has no `daily` or `end` snapshot is an exception (errata 6, J12), except point 0 and, for a stopped attempt, the point at which the evaluation closes; the check applies once the ledger holds a snapshot of any kind (`src/forward/evaluate.js:455-497`) | no exception | `snapshot` and `paperFill` records, B |
 | E4 | After every restart at or after point 0, the position was rebuilt from the ledger (by the OF3 rule: the fills recorded before the last snapshot; E4's own choice, unlike OF3 in the runner, is that a restart snapshot does not count as the last snapshot) and equalled the last snapshot's before any fill, and the `restart` alert's `positionUsd` equals the position rebuilt from the whole ledger at the alert; both within 10 USD, and a value that is not a finite number is an exception; a `restart` alert whose `seq` is not an integer is an exception (errata 4); E4 also fails when the number of `restart` snapshots differs from the number of `restart` alerts, counted once for the whole ledger (the comparison uses the OF3-rule position, which the evaluation rebuilds itself from the ledger; the `alert` record with code `restart` stores the position rebuilt from the whole ledger, what the account holds, errata 2). E4 skips restart snapshots when it chooses the last snapshot because a restart snapshot is the rebuild's own output: on a later restart it would match the rebuild by construction and prove nothing. E4 is therefore stricter than the runner's OF3 on a ledger with more than one restart, since OF3 takes the newest snapshot of any reason | no exception | `paperFill`, `snapshot` and `alert` records |
 
 The test passes only if every criterion holds and the result is not "Too few to tell" (section 7).
@@ -763,7 +808,8 @@ threshold and the approval id are fixed before that data exists; the guard recor
 - It builds B from the attempt's ledger and the same main-market data with the paper-account module of section 1.5. It
   closes B's and C's open positions at P as section 3.1 says, or at a stop as section 3.4 says.
 - `--kill-switch <file>` (errata 6, J8) is optional and takes one path. The command reads the file's first line before
-  the guard call and uses it only for the dead-runner cause of section 3.4. A missing file, or no option, gives no named
+  the guard call and uses it only for the dead-runner cause of section 3.4: a line `owner`, `operator:RL3`, `operator:RL6`
+  or any other number or text names no cause, and the ledger's condition or `owner` is used (errata 6, item 5; PR #392). A missing file, or no option, gives no named
   cause; any other read error gives an empty line, which names none. No other option exists
   (`scripts/forward/carry-evaluate.js:125-189`, `:289`).
 - With `--reproduce` it runs the reproduction check of section 5.1 and makes no network call; nothing else in this
@@ -1054,7 +1100,7 @@ fields above; nothing in it is an account, a key, a token or a path.
 **Recorded as built (errata 6, cosmetic).**
 
 - A record's `atMs` is the host clock plus the offset to the exchange clock, rounded to the millisecond, taken when the
-  record is appended (`scripts/forward/carry-paper-loop.js:235-240`).
+  record is appended (`scripts/forward/carry-paper-loop.js:235-241`).
 - `CARRY_FWD_POINT0` and the POINT0 line accept `.000Z` as well as `Z`; the ledger requires the string to equal
   `point0Ms` (`scripts/forward/carry-paper-checks.js:28`, `src/forward/ledger.js:85`).
 - A decision's `fundingRows` holds at most 400 rows (`ledger.js:108`).
@@ -1066,8 +1112,8 @@ fields above; nothing in it is an account, a key, a token or a path.
 - Section 7's sentences take their words from `verdictOf`: the reason of "Incomplete" is the stop cause when the
   criteria were computed and the evaluation's own text when they could not be, the limit of "Stopped by a risk limit" is
   the cause without `operator:`, and the market-path sentence names only USD when the drawdown failed in both currencies
-  (`src/forward/evaluate.js:550-579`). The result splits B by state (`daysShort`, `daysFlat`); C has no state split
-  (`evaluate.js:683-688`).
+  (`src/forward/evaluate.js:552-581`). The result splits B by state (`daysShort`, `daysFlat`); C has no state split
+  (`evaluate.js:685-690`).
 
 ### 5.4 Issue #72's test-network checklist
 
@@ -1099,7 +1145,7 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
   read; a lookalike or `test.deribit.com` is refused), the exchange clock (within 5 s), the ledger (created at the first start, otherwise opened with its hash chain
   verified, section 5.3), and the paper account rebuilt from the ledger against its last snapshot (E4, OF3). Then it waits for the next 08:00
   point. A start between 08:00:05 and 08:01:50 with no decision for that day in the ledger makes it (the delay of errata 4 applies only to a try that is already in a request, not to a fresh start). A later start records the
-  day as missed, as a `read-failed` alert. A day already recorded as `read-failed` stays missed after a restart, even inside its window (ruling c; `scripts/forward/carry-paper-loop.js:859-870`). A restart before point 0, or after point 0 but before the first snapshot, writes no `restart` snapshot and no `restart` alert, because there is nothing to rebuild (O14; `carry-paper-loop.js:817-826`). A trade decision of the same day that has no fill is completed by the same fill read until 08:30
+  day as missed, as a `read-failed` alert. A day already recorded as `read-failed` stays missed after a restart, even inside its window (ruling c; `scripts/forward/carry-paper-loop.js:869-880`). A restart before point 0, or after point 0 but before the first snapshot, writes no `restart` snapshot and no `restart` alert, because there is nothing to rebuild (O14; `carry-paper-loop.js:827-836`). A trade decision of the same day that has no fill is completed by the same fill read until 08:30
   (section 1.5), so a restart in that window does no harm. After a host reboot the unit starts with no login session (lingering). The runner exits with code 0
   after any stop of its own (a risk limit, an operational failure, the end of the test) and when the kill-switch file
   or a `stopped` record exists at start, so `Restart=on-failure` never restarts a stopped test. A kill-switch file at
