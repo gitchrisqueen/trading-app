@@ -222,23 +222,31 @@ async function runAttempt(ctx) {
         // The frozen rule's 7 days, and any hour not yet charged before them
         const rowsFrom = Math.min(T - LOOKBACK_MS, ftm === null ? Infinity : ftm);
         const barsFrom = Math.min(T - DAY_MS, ftm === null ? Infinity : ftm);
-        let next = T + t.firstTryMs;
+        // The 10 s grid from T + 5 s (errata #351): a slot already passed while a try was open is skipped
+        const firstAt = T + t.firstTryMs;
+        const nextSlot = (afterMs) => firstAt + Math.max(0, Math.floor((afterMs - firstAt) / t.retryEveryMs) + 1) *
+            t.retryEveryMs;
+        let next = firstAt;
         let tries = 0;
         let held = null;
         let skewAlerted = false;
         let finalDone = false;
-        while (!finalDone && next <= lastTry) {
-            finalDone = next === lastTry;
+        while (!finalDone) {
             const cause = await waitUntil(next);
             if (cause) {
                 return {stop: cause};
             }
-            const started = exNow();
-            if (started > lastTry) {
-                // A slow try ran past T + 1:50: no try starts after it
+            if (tries === 0 && exNow() > lastTry) {
+                // A start after T + 1:50: no try starts this late
                 break;
             }
+            // Ruling 3: one final try at T + 1:50. It is late only when the try before it was still in a request
+            // then; the runner makes one request at a time, so it starts when that request returns
+            const isFinal = next >= lastTry || exNow() >= lastTry;
+            finalDone = isFinal;
             tries++;
+            // A grid try stops making requests at T + 1:50, so the final try is not held up by more than one
+            const pastLast = () => !isFinal && exNow() >= lastTry;
             try {
                 const before = clock.now();
                 const server = await reader.serverTime();
@@ -249,15 +257,17 @@ async function runAttempt(ctx) {
                         alert('clock-skew', {pointMs: T, values: [c.offsetMs]});
                         skewAlerted = true;
                     }
-                } else {
+                } else if (!pastLast()) {
                     S.offsetMs = c.offsetMs;
                     const rows = await reader.fundingRows({fromMs: rowsFrom, toMs: T});
-                    const bars = await readBars(barsFrom, T);
-                    held = {rows, bars, retries: tries - 1, clockSkewMs: c.offsetMs, readAtMs: exNow(),
-                        close: bars.find(b => b.time_ms === T - MINUTE_MS) || null,
-                        rowT: rows.some(r => r.time_ms === T)};
-                    if (held.close && held.rowT) {
-                        return Object.assign({ok: true}, held);
+                    const bars = pastLast() ? null : await readBars(barsFrom, T);
+                    if (bars) {
+                        held = {rows, bars, retries: tries - 1, clockSkewMs: c.offsetMs, readAtMs: exNow(),
+                            close: bars.find(b => b.time_ms === T - MINUTE_MS) || null,
+                            rowT: rows.some(r => r.time_ms === T)};
+                        if (held.close && held.rowT) {
+                            return Object.assign({ok: true}, held);
+                        }
                     }
                 }
             } catch (err) {
@@ -265,11 +275,7 @@ async function runAttempt(ctx) {
                     break;
                 }
             }
-            next = Math.max(next, started) + t.retryEveryMs;
-            // Ruling 3: after the 10 s grid, one final try at exactly T + 1:50
-            if (next > lastTry && !finalDone && started < lastTry) {
-                next = lastTry;
-            }
+            next = Math.min(nextSlot(exNow()), lastTry);
         }
         if (!held || !held.close) {
             return {ok: false, tries};

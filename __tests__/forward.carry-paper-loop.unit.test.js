@@ -163,14 +163,27 @@ describe('a daily point: the reads, the snapshot, the decision and the fill (sec
             expect(dec).toMatchObject({rowsUsed: 168, lastRowMs: P0, retries: 11, atMs: P0 + 110 * S});
         });
 
-    test('ruling 3: no try starts after 08:01:50, even when slow reads push the grid past it', async () => {
-        // each call takes 4 s, so a try (server time, rows, bars) takes 12 s and the grid drifts
+    test('ruling 3 with slow reads: grid slots passed during a try are skipped; the final try is late by at most one '
+        + 'request', async () => {
+        // each call takes 4 s, so a try (server time, rows, bars) takes 12 s; the exchange clock reads 2 s behind
         const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, reader: {latencyMs: 4 * S,
             rowAt: (t) => (t === P0 ? Infinity : t + 2 * S)}});
         const tries = callsOf(r.reader, 'serverTime').filter(c => c.now < P0 + HOUR).map(c => c.now - P0);
-        expect(tries).toEqual([5, 17, 29, 41, 53, 65, 77, 89, 101].map(x => x * S));
-        // the 07:59 close is held, so it decides at 08:02:00 on the rows held
-        expect(ofKind(r.lines, 'decision')[0]).toMatchObject({rowsUsed: 167, atMs: P0 + 120 * S});
+        // host times; in exchange time the grid tries are 08:00:05, :25, :45, 08:01:05, :25, :45
+        expect(tries).toEqual([5, 27, 47, 67, 87, 107, 115].map(x => x * S));
+        // the 08:01:45 try stopped making requests at 08:01:50 (no bar read), so the final try waited for one
+        // request only
+        const bars107 = callsOf(r.reader, 'minuteBars').filter(c => c.now > P0 + 107 * S && c.now < P0 + 115 * S);
+        expect(bars107).toEqual([]);
+        const dec = ofKind(r.lines, 'decision')[0];
+        expect(dec).toMatchObject({rowsUsed: 167, retries: 6});
+        expect(dec.atMs).toBeLessThanOrEqual(P0 + 3 * MINUTE);
+    });
+
+    test('a start after 08:01:50 makes no try that day', async () => {
+        const r = await attempt({start: P0 + 111 * S, horizon: P0 + HOUR});
+        expect(callsOf(r.reader, 'serverTime')).toEqual([]);
+        expect(ofKind(r.lines, 'alert')).toEqual([expect.objectContaining({code: 'read-failed', pointMs: P0})]);
     });
 
     test('the 08:00 row arrives late: the runner decides at the first try that holds it', async () => {
