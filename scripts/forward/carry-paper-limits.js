@@ -32,9 +32,11 @@
  * has the ALERT line only, ruling 4); with an open position, one paper fill, cause `stop`, at the open of the first
  * bar that starts at or after the trip time rounded up to the next whole minute (ruling 6: a trip at 08:05:00.000
  * uses the 08:05 bar, one at 08:05:00.001 the 08:06 bar), worsened by 2 ticks, at the taker fee, booked by the
- * paper-account module through the runner (no arithmetic here), then the `stop` snapshot, whose `pointMs` is the open
+ * paper-account module through the runner (no arithmetic here) on the account advanced through the paper-account
+ * module to that bar (funding up to the stop bar, #371), then the `stop` snapshot, whose `pointMs` is the open
  * time of that bar (errata 2); then the `stopped` record, whose `lastSnapshotSeq` is the newest snapshot's seq; exit
- * 0. That bar not read within 30 minutes of the trip: a `read-failed` alert and `stopped` with a null `closeFillSeq`
+ * 0. While it waits for that bar, one `ALERT | carry-fwd | stop pending | ...` line says so (#371). That bar not read
+ * within 30 minutes of the trip: a `read-failed` alert and `stopped` with a null `closeFillSeq`
  * and the open position. A stop during the restart check (before the rebuilt account has passed OF3) makes no close:
  * `stopped` keeps the last fill's `positionAfter` (ruling 8). A broken chain (OF2) cannot take a record: one ALERT
  * line, exit 0.
@@ -47,6 +49,7 @@
 
 const {pointAtOrBefore, alertLine} = require('./carry-paper-loop');
 const {isRetriable} = require('./carry-paper-interfaces');
+const {FROZEN_VALUE} = require('./carry-paper-checks');
 
 const MINUTE_MS = 60000;
 
@@ -66,8 +69,6 @@ const CHECKS = Object.freeze({decision: ['RL1', 'RL2', 'RL4'], snapshot: ['RL1',
 /** Every `cause` a `stopped` record may hold (sections 3.4 and 5.3). */
 const STOP_CAUSES = Object.freeze([...RISK_LIMITS, ...OF_CODES, 'end', 'owner',
     ...[...RISK_LIMITS, ...OF_CODES].map(c => `operator:${c}`)]);
-/** OF4's value for each frozen item the runner's check names (section 3.3). */
-const FROZEN_VALUE = Object.freeze({'commit': 1, 'config sha256': 2, 'package-lock': 3});
 /** The daily points of the judged series (section 2): the drawdown of RL5 is theirs. */
 const DAILY_REASONS = Object.freeze(['daily', 'end']);
 
@@ -255,10 +256,16 @@ function stopBarStart(tripMs) {
  * The read of the stop bar (`stopBarStart`): tried at that bar's start plus `fillFirstTryMs` (as the 08:00 bar is at
  * 08:01:10), then every `retryEveryMs`, the last try starting by the trip plus `fillLastTryMs` (30 minutes less
  * 10 s). An empty reply is never absence: a later bar is used only when it is returned and the first is not.
+ *
+ * Each try also reads what charging funding up to that bar needs (#371): the bars from the first bar not yet charged
+ * (`fundingThroughMs`) and the funding rows after it, so the close is booked on an account advanced to the stop bar,
+ * as the daily path advances to T before its fill and as the rebuild advances to every fill's bar (E3).
  */
 async function readStopBar(run, tripMs) {
     const t = run.config.timings;
     const startMs = stopBarStart(tripMs);
+    const ftm = run.account().fundingThroughMs;
+    const fromMs = ftm === null ? startMs : Math.min(ftm, startMs);
     let next = startMs + t.fillFirstTryMs;
     let tries = 0;
     while (next <= tripMs + t.fillLastTryMs) {
@@ -266,9 +273,12 @@ async function readStopBar(run, tripMs) {
         const started = run.exNow();
         tries++;
         try {
-            const bars = await run.reader.minuteBars({fromMs: startMs, toMs: tripMs + t.fillDeadlineMs});
-            if (bars.length) {
-                return {ok: true, bar: bars[0], laterBar: bars[0].time_ms !== startMs, retries: tries - 1, startMs};
+            const bars = await run.readBars(fromMs, tripMs + t.fillDeadlineMs);
+            const bar = bars.find(b => b.time_ms >= startMs);
+            if (bar) {
+                const rows = await run.reader.fundingRows({fromMs, toMs: Math.floor(run.exNow() / MINUTE_MS) *
+                    MINUTE_MS});
+                return {ok: true, bar, laterBar: bar.time_ms !== startMs, retries: tries - 1, startMs, rows, bars};
             }
         } catch (err) {
             if (!isRetriable(err)) {
@@ -376,8 +386,13 @@ function createHooks({ledger, killSwitchFile, files, frozenCheck, limits}) {
             let positionUsd;
             if (run.accountKnown()) {
                 if (run.positionUsd() !== 0) {
+                    // The wait for the stop bar can last up to 30 minutes: say so once, when it starts (#371)
+                    run.stderr(`ALERT | carry-fwd | stop pending | waiting for the stop bar (cause ${cause}) | ` +
+                        'do not stop the unit');
                     const read = await readStopBar(run, tripMs);
                     if (read.ok) {
+                        // Funding up to the stop bar, through the paper-account module, before the close (#371)
+                        run.advance({fundingRows: read.rows, bars: read.bars, toMs: read.bar.time_ms});
                         const pos = run.positionUsd();
                         closeFillSeq = run.bookFill({cause: 'stop', pointMs: null, decisionSeq: null,
                             side: pos < 0 ? 'buy' : 'sell', amountUsd: Math.abs(pos), read}).seq;

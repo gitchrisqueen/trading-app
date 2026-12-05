@@ -54,10 +54,17 @@ runner writes the POINT0 line of its ledger.
   with `loginctl show-user <user> -p Linger`, which must print `Linger=yes`.
 - Keep the scratch folder of the rehearsal out of the system temporary folders (the units have `PrivateTmp=yes`) and
   outside the checkout. Under the home folder it is only visible if it is bound, as step 2 and step 4 do.
-- **Do not enable `carry-fwd-paper.service` for a real attempt until #339 has merged** and the forward frozen
-  commit holds it. Until then the runner has no risk limits, no kill-switch check while it runs (only at start), no
-  stop procedure, and it does not compare `TRADING_KILL_SWITCH_FILE` with the config's kill-switch path. The forward
-  frozen commit is taken only once every section 9 item has merged, #339 included.
+- **The forward frozen commit must hold #339** (merged in PR #374): the risk limits, the kill-switch check every
+  5 minutes while the runner runs, the stop procedure, and the start check of `TRADING_KILL_SWITCH_FILE`. The runner
+  reads `TRADING_KILL_SWITCH_FILE` at every start and refuses to start, with one `ALERT` line and exit 1, when it is
+  unset or is not the config's kill-switch path (an absolute path under the home folder). Only `--scratch-state`
+  skips that check, because it moves the kill-switch path into the scratch folder. So `--preflight` without
+  `--scratch-state` also needs `TRADING_KILL_SWITCH_FILE` set to the config's kill-switch path.
+- **A stop can wait up to about 30 minutes for its stop bar.** When it has a paper position to close, the runner
+  prints one `ALERT | carry-fwd | stop pending | waiting for the stop bar (cause <c>) | do not stop the unit` line as
+  the wait starts, then writes the close, the stop snapshot and `stopped`, and exits 0. Leave the unit running until
+  then. A `systemctl --user stop` during the wait ends the runner with no `stopped` record; the evaluation then closes
+  the position notionally, as section 3.4 says for a ledger with an open position and no `stopped` record.
 - The runner unit's second `ExecStartPre=` runs `git status --porcelain` in the checkout and fails the start on any
   output (the clean-checkout part of OF4). `git` must be on the user manager's `PATH` and not under the home folder,
   which the sandbox hides, and the checkout must hold no modified or untracked file that `.gitignore` does not cover:
@@ -136,8 +143,8 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    `CARRY_FWD_EXPECTED_COMMIT=<commit> CARRY_FWD_CONFIG_SHA256=<sha> TRADING_KILL_SWITCH_FILE=<kill-switch path>
    CARRY_FWD_POINT0=<throwaway> node scripts/forward/carry-paper.js --preflight`, in the checkout. It must refuse if
    the state folder is not empty, and it writes nothing. At this point the folder is empty, so a pass is exit code 0
-   with every start check printed; the state folder must still be empty afterwards. (`TRADING_KILL_SWITCH_FILE` is
-   not read by the runner until #339 adds its comparison with the config's kill-switch path.)
+   with every start check printed; the state folder must still be empty afterwards. (`TRADING_KILL_SWITCH_FILE` must
+   be the config's kill-switch path, or the preflight is refused before point 0 is checked.)
 9. Run the freeze: open the freeze PR and merge it. Repeat the state-folder check of step 8 with the real
    `CARRY_FWD_POINT0` and record its output as a comment on the freeze PR.
 10. Once the forward frozen commit holds #339 (see Install), set `CARRY_FWD_POINT0` in the real unit, enable it and
