@@ -34,6 +34,9 @@ folder) and replace the placeholders in the copies. Install the watcher's drop-i
 the status folder first: a missing `BindPaths=` folder fails the start. The state folder stays empty until the runner
 writes the first line of its ledger.
 
+- `<WATCH_STATE_DIR>` must be its own folder, outside the checkout, outside `<STATE_DIR>` and outside `<SCRATCH>`. The
+  watcher writes into it every hour. A file in the checkout fails the clean-checkout test of OF4, and a file in the
+  state folder fails the empty-state-folder check.
 - The **kill-switch path** of the runner config must lie inside the state folder. `ProtectHome=tmpfs` hides every other
   path under the home folder, so a kill-switch file elsewhere would read as "no such file" for the whole attempt.
 - The units run `/usr/bin/env node`, so `node` must be on the user manager's `PATH`. If it is not, put the absolute path
@@ -85,10 +88,9 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
 5. Stop the rehearsal unit with `systemctl --user stop carry-fwd-rehearsal.service`. The timer fires at minute 15 of
    the hour, so wait up to an hour. The watcher's journal then shows one `ALERT` line, and the status file shows
    `unit_active: false`, `inactive_reason: "stopped-by-operator"` and `failing_checks: ["unit-inactive"]`.
-6. Remove the rehearsal drop-in and disable the timer first, so that no run starts against a folder that is gone:
-   delete `20-rehearsal-bind.conf`, run `systemctl --user daemon-reload`, then
-   `systemctl --user disable --now carry-fwd-watch.timer`. `systemctl --user list-timers carry-fwd-watch.timer` must
-   list nothing.
+6. Disable the timer and remove the rehearsal drop-in first, so that no run starts against a folder that is gone:
+   `systemctl --user disable --now carry-fwd-watch.timer`, delete `20-rehearsal-bind.conf`, then
+   `systemctl --user daemon-reload`. `systemctl --user list-timers carry-fwd-watch.timer` must list nothing.
 7. Remove the rehearsal unit and its leftovers: `systemctl --user disable --now carry-fwd-rehearsal.service`, delete its
    unit file, `systemctl --user daemon-reload`, `systemctl --user reset-failed carry-fwd-rehearsal.service`, and trash
    the scratch folder, the rehearsal's status file and its `.alerts.json` dedup record.
@@ -97,18 +99,21 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    throwaway `CARRY_FWD_POINT0` set in the shell only, never in the unit:
    `CARRY_FWD_EXPECTED_COMMIT=<commit> CARRY_FWD_CONFIG_SHA256=<sha> TRADING_KILL_SWITCH_FILE=<kill-switch path>
    CARRY_FWD_POINT0=<throwaway> node scripts/forward/carry-paper.js --preflight`, in the checkout. It must refuse if
-   the state folder is not empty, and it writes nothing.
+   the state folder is not empty, and it writes nothing. At this point the folder is empty, so a pass is exit code 0
+   with every start check printed; the state folder must still be empty afterwards.
 9. Run the freeze: open the freeze PR and merge it. Repeat the state-folder check of step 8 with the real
    `CARRY_FWD_POINT0` and record its output as a comment on the freeze PR.
 10. Set `CARRY_FWD_POINT0` in the real unit, start it, and enable the timer. Run `systemctl --user daemon-reload`, then
     `systemctl --user enable --now carry-fwd-paper.service`, check that it waits for point 0, and then run
     `systemctl --user enable --now carry-fwd-watch.timer`. After point 0's 08:20 UTC, the next hourly status file must
     show `status_line_today: true` and a `last_heartbeat` that is not `null`. If it does not, the ledger path in the
-    drop-in is wrong: fix it.
+    drop-in is wrong, or the runner missed its decision: read the unit's journal as well.
 
-If a step fails halfway, stop the unit, run `systemctl --user reset-failed <unit>`, and make sure the state folder (or
-the scratch folder) is empty again before trying the step once more: the runner refuses to create a ledger where one
-exists.
+If a step before step 10 fails halfway, stop the unit, run `systemctl --user reset-failed <unit>`, and make sure the
+scratch folder (or, for a check that never started the real unit, the state folder) is empty again before trying the
+step once more: the runner refuses to create a ledger where one exists. **Once the real unit has started in step 10,
+never empty or edit the state folder.** Stop the unit and follow section 3.3 of the pre-registration: a new attempt
+needs a new freeze PR, a new empty state folder and a new kill-switch path, and the old folder stays as the record.
 
 Step 5 expects the scratch ledger to hold no `stopped` record, so the watcher does not stand down. The rehearsal's
 point 0 is in the future, so the two ledger checks do not apply to it.

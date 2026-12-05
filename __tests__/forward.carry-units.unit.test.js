@@ -132,6 +132,12 @@ describe('carry-fwd-watch.service and its timer', () => {
         expect(one(timer, 'Install', 'WantedBy')).toBe('timers.target');
     });
 
+    test('the drop-in example and the unit say the status folder is separate from the checkout and the state folder', () => {
+        expect(read('carry-fwd-watch.service.d/10-paths.conf.example')).toMatch(/outside the checkout[\s\S]*OF4/);
+        expect(read('carry-fwd-watch.service')).toMatch(/outside the checkout[\s\S]*outside <STATE_DIR>/);
+        expect(read('README.md')).toMatch(/must be its own folder, outside the checkout/);
+    });
+
     test('the drop-in example sets the three watcher variables and nothing else', () => {
         const env = values(dropin, 'Service', 'Environment');
         expect(env.map((v) => v.split('=')[0]).sort()).toEqual(['CARRY_FWD_WATCH_LEDGER', 'CARRY_FWD_WATCH_STATUS',
@@ -213,6 +219,11 @@ describe('README', () => {
     test('tells the daily reader to treat a missing or old status file as a dead watcher', () => {
         expect(text).toMatch(/checked_at[^.]*more than 2 hours/);
         expect(text).toMatch(/not enabled until\s+step 10/);
+    });
+
+    test('says never to empty the real state folder once the real unit has started', () => {
+        expect(text).toMatch(/never empty or edit the state folder/);
+        expect(text).toMatch(/section 3\.3/);
     });
 
     test('names the source of the STATUS check', () => {

@@ -4,7 +4,8 @@
 #
 #   <CHECKOUT>          the dedicated clean checkout, the same one the runner uses; the unit sees it read-only
 #   <STATE_DIR>         the attempt's state folder, the runner's; the unit sees it read-only
-#   <WATCH_STATE_DIR>   the folder of the status file; the only path this unit may write
+#   <WATCH_STATE_DIR>   the folder of the status file; the only path this unit may write. It must be its own folder,
+#                       outside the checkout (OF4 fails an untracked file there) and outside <STATE_DIR>
 #
 # The sandbox is the runner's (section 9 item 7), with the state folder read-only (section 6) and one change: the
 # watcher runs `systemctl --user show`, which talks to the user manager over a unix socket, so it allows AF_UNIX and
