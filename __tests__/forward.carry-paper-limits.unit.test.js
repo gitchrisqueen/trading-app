@@ -136,6 +136,24 @@ describe('RL1 over-hedge: the short above 1.10 x equity x mark price, at two dai
             {cause: 'RL1', values: [-11010, 1, 10000]}]);
     });
 
+    // #390 item 2: an owner kill switch maps to RL1 only on RL1's own rule, two consecutive points over the limit
+    test.each([[1, 'owner'], [2, 'RL1']])('an owner stop with %i point(s) over the limit is recorded as %s',
+        async (points, cause) => {
+            const L = limits.createLimits({ledger: null});
+            checkAll(L, points === 1 ? over(0, 1) : [...over(0, 1), ...over(1, 3)]);
+            const hooks = limits.createHooks({ledger: null, killSwitchFile: KS, limits: L, frozenCheck: () => null,
+                files: {exists: () => true, readFirstLine: () => 'owner'}});
+            const trip = await hooks.poll({run: {}});
+            const writes = [];
+            const run = {ledger: {firstLine: () => POINT0_LINE, last: () => null}, exNow: () => day(2) + HOUR,
+                accountKnown: () => false, stderr: (l) => writes.push(['stderr', l]),
+                alert: (code) => writes.push(['alert', code]), append: (kind, r) => writes.push([kind, r]),
+                lastSnapshotSeq: () => 2 * points};
+            expect(await hooks.stop(run, trip)).toBe(0);
+            expect(writes.filter(w => w[0] === 'stopped')).toEqual([['stopped', expect.objectContaining({cause})]]);
+            expect(writes.filter(w => w[0] === 'alert')).toEqual(cause === 'RL1' ? [['alert', 'RL1']] : []);
+        });
+
     test('a day over, a day back inside the band, a day over does not trip', () => {
         const L = limits.createLimits({ledger: null});
         expect(checkAll(L, [...over(0, 1), ...inside(1, 3), ...over(2, 5)])).toEqual([null, null, null, null, null,
@@ -665,9 +683,12 @@ describe('the kill-switch file: seen within 5 minutes, its first line gives the 
 
     test.each([['owner'], [''], [null], ['nonsense'], ['operator:RL3'], ['operator:RL6']])(
         'the condition decides, not who acted: first line %j with RL1 holding records RL1', async (content) => {
-            // the runner saw one over-hedged check and did not stop (the case section 3.4 lets an operator act in)
+            // two consecutive daily points over the limit (J4, #383), and the kill switch found before the second
+            // point's decision trips it (the case section 3.4 lets an operator act in)
             const L = limits.createLimits({ledger: null});
-            L.check({after: 'snapshot', line: snap({positionUsd: -11010})});
+            L.check({after: 'snapshot', line: snap({seq: 1, positionUsd: -11010})});
+            L.check({after: 'decision', line: dec({seq: 2, positionBefore: -11010, target: -11010})});
+            L.check({after: 'snapshot', line: snap({seq: 3, pointMs: P0 + DAY, positionUsd: -11010})});
             const hooks = limits.createHooks({ledger: null, killSwitchFile: KS, limits: L, frozenCheck: () => null,
                 files: {exists: () => true, readFirstLine: () => {
                     if (content === null) {
@@ -678,15 +699,18 @@ describe('the kill-switch file: seen within 5 minutes, its first line gives the 
             expect(await hooks.poll({run: {}})).toEqual({cause: 'RL1', values: [-11010, 1, 10000]});
         });
 
-    test('the condition is found on the next check: one over check plus the kill switch is RL1', async () => {
-        const L = limits.createLimits({ledger: null});
-        L.check({after: 'snapshot', line: snap({positionUsd: -11010})});
-        expect(L.conditionNow()).toMatchObject({cause: 'RL1'});
-        const fresh = limits.createLimits({ledger: null});
-        expect(fresh.conditionNow()).toBeNull();
-        fresh.check({after: 'snapshot', line: snap({positionUsd: 10})});
-        expect(fresh.conditionNow()).toMatchObject({cause: 'RL2'});
-    });
+    test('conditionNow: RL1 needs two consecutive daily points over the limit (#390 item 2); RL2 at once',
+        async () => {
+            const L = limits.createLimits({ledger: null});
+            L.check({after: 'snapshot', line: snap({positionUsd: -11010})});
+            expect(L.conditionNow()).toBeNull();
+            L.check({after: 'snapshot', line: snap({seq: 3, pointMs: P0 + DAY, positionUsd: -11010})});
+            expect(L.conditionNow()).toMatchObject({cause: 'RL1', values: [-11010, 1, 10000]});
+            const fresh = limits.createLimits({ledger: null});
+            expect(fresh.conditionNow()).toBeNull();
+            fresh.check({after: 'snapshot', line: snap({positionUsd: 10})});
+            expect(fresh.conditionNow()).toMatchObject({cause: 'RL2'});
+        });
 
     test('`owner` with OF4 holding (the checkout changed) records OF4, valued 1, 2 or 3', async () => {
         let changed = false;
