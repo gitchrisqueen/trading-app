@@ -127,7 +127,7 @@ doubles only the costs of the 3 fills inside the series. Those 39 fills cost 1.3
 fills ($238.44 at the fill prices), plus about 0.138% in slippage (about $20.37; estimated as 2 ticks per fill). Direction: leaving them out flatters carry.
 Size, for information only: charging those fees and that slippage to the judged series on the day of each fill lowers
 its Sharpe ratio from 4.825 to 4.674. The full USD series, which includes those days, has a Sharpe ratio of 0.755. The hedge error and BTC exposure on the part of a transition day spent flat are
-not measured: no committed output separates them. Section 4C fixes the series, so none of this changes a criterion. Its distribution is skewed (daily skew 3.34,
+not measured: no committed output has a per-day hedge-error series. Section 4C fixes the series, so none of this changes a criterion. Its distribution is skewed (daily skew 3.34,
 kurtosis 39.3; weekly skew 2.98, kurtosis 13.96), and the DSR uses those moments. C3 by year (share of total log
 return): 2020 0.178, 2021 0.371, 2022 0.002, 2023 0.126, 2024 0.245, 2025 0.078.
 
@@ -262,10 +262,13 @@ timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/eval/gonogo.js 
   > gng-logs/holdout-a1.log 2>&1
 ```
 
-4. Exit codes ([eval-gonogo.md](../eval-gonogo.md)): 0 is a finished read, whatever the result says. 1 is a refusal
-   before the guard call: nothing was read or spent, so fix the cause and run it again. 2 means the read is spent
-   (`READ SPENT ... Do not rerun`): never run it again. For any other nonzero code (124, 134, 137), run
-   `npm run eval:holdout`: a new go/no-go read there means the read is spent.
+4. Exit codes ([eval-gonogo.md](../eval-gonogo.md), "The command"): 0 is a finished read, whatever the result says.
+   **After any nonzero exit code, run `npm run eval:holdout` first.** The exit code alone does not say whether the read
+   is spent: node itself exits 1 on an unhandled rejection, which can happen after the guard call, and a cap or kill
+   gives 124, 134 or 137. If `go/no-go reads` is now 1, the read is spent: never run the command again, and report what
+   the log and `runs/gng-holdout-a1-result.json` hold. Only if it is still 0, and the log shows one of the refusal codes
+   of eval-gonogo.md (`TREE_DIRTY`, `CODE_CHANGED`, `DATA_TOO_SHORT` and the others in its table), was nothing spent:
+   fix that cause and run the same command again.
 
 `--g1 none` because G1 has no parameter set (section 3). Carry has no `--g2-candidate` because it is a run config. The
 holdout access log showed 0 go/no-go reads before this PR (`gng-logs/run-checkout-state.txt`, `npm run eval:holdout`,
@@ -316,7 +319,7 @@ their trade counts and scores come from the part of the year before the halt. In
 | Stitched-score output folder set to `gng-logs/stitched-score` (operational, 2026-12-04) | None | none |
 | The costs2x command refuses an all-flat walk-forward instead of writing an all-flat result (section 1 above) | C4, A1 to A7 count as not passing instead of being computed | It affects only candidates with 0 OOS trades, which fail A2 and A3 regardless |
 | D1 assumes normal, independent daily returns (section 4D) | Daily returns are fat-tailed, so the interval may be too narrow | tsmom fails D1 even so |
-| Carry's judged series is highly skewed and fat-tailed (daily kurtosis 39.3) and holds no BTC exposure | Its Sharpe ratio (4.825) overstates what an investor holding BTC sees; its full BTC series lost 74.12% and its full USD series has a Sharpe of 0.755 | Stated beside its figures |
+| Carry's judged series is highly skewed and fat-tailed (daily kurtosis 39.3), holds no BTC exposure, and sets 832 of 2010 daily returns to 0 (section 2, "What the judged series leaves out") | Flatters carry. Its Sharpe ratio 4.825 overstates what an investor holding BTC sees: the full BTC series lost 74.12%, and the full USD series has a Sharpe of 0.755. 42 fills (20 flat to short, 19 short to flat, 3 resizes); 39 of them on zeroed days, costing $238.44 in fees (1.358% of equity) and an estimated $20.37 in slippage (0.138%) outside every criterion | With those costs charged the judged Sharpe is 4.674 (information only). Hedge error on zeroed days not measured: no committed output has a per-day hedge-error series |
 | Carry's judged series sets the 832 non-hedged days to 0, so 39 of its 42 fills (the entries to and exits from the short) and their costs are outside every criterion | Flatters carry | Fees 1.358% ($238.44) and slippage about 0.138% (about $20.37) of equity in total; the judged Sharpe 4.825 falls to 4.674 (full USD series: 0.755) when they are charged (information only). Hedge error on those days not measured |
 | Carry's DSR (B1) takes its variance pool V from the weekly BTC return-on-equity Sharpe ratios of the other no-R trials, while carry's own series is weekly USD on hedged days (`eval:stats` prints this as a cross-basis note) | Unknown sign; a screen for selection bias, not a like-for-like deflation | DSR 0.9959 to 0.9984 against the 0.95 threshold |
 | The G1 sentence's slot `<e>` (smallest detectable edge) cannot be filled with 0 trades; it is written as "not defined" | None on the verdict | A wording departure from the section 6 template, stated here |
@@ -358,11 +361,12 @@ conditional configs and the one `.gitignore` line. Output:
   `gng-logs/stitched-score/` (the one score that was written), `eval-stats-a1.json` and `.err` (the section 9 run), and
   `eval-stats-head.json` and `.err` (the frozen commit's `scripts/eval/stats.js`, run in the run checkout with the same
   `--runs`, `--walkforward` and `--json` arguments plus `--dir` pointed at this PR's ledger).
-- [2026-12-05-go-no-go-results/](2026-12-05-go-no-go-results/): the tables above, with the three scripts that made
-  them (`risk_limit_table.py`, `training_summary.py`, `count_anomalies.js`). `outputs/` holds each walk-forward's
+- [2026-12-05-go-no-go-results/](2026-12-05-go-no-go-results/): the tables above, with the four scripts that made
+  them (`risk_limit_table.py`, `training_summary.py`, `count_anomalies.js`, `carry_transition_days.py`). `outputs/` holds each walk-forward's
   `report.md`, `metrics.json`, `folds.json`, `progress.json`, `config.json`, its `risk/` output and any `costs2x.json`.
   It also holds each run's `report.md`, `metrics.json`, `manifest.json` and `risk/` output, carry's
-  `judged-daily.json`, and the portfolio's pooled summary.
+  `judged-daily.json` and `fills.json` (the 42 entries of type `fill` from its `ledger.json`, unchanged), and the
+  portfolio's pooled summary.
 - Not in this PR: the per-window run folders (ledgers, requests and trade logs, about 3.7 GB). They stay in the run
   checkout, and every ledger in them is summarised by its trial record in `eval/trials/`.
 
@@ -376,7 +380,10 @@ files decompressed by `gunzip -k gng-logs/*.log.gz`). `R` is `docs/reports/2026-
 | RISK LIMIT lines | `python3 R/risk_limit_table.py gng-logs` | `R/risk-limit-lines.md` |
 | Training summary of a walk-forward | `python3 R/training_summary.py walkforward/gng-<name>-a1/folds.json` (its `folds.json` is also in `R/outputs/walkforward/gng-<name>-a1/`) | `R/training-<name>.md` |
 | #300 and #307 counts | `node R/count_anomalies.js . <path to src/backtest/tradelog.js at a commit with #300 and #307, for example this PR's head>` | `R/anomaly-count-300-307.json` |
-| Carry's zeroed days | `python3 R/carry_transition_days.py runs/gng-g2-carry-a1` (needs `judged-daily.json`, written by `eval:risk`, also in `R/outputs/runs/gng-g2-carry-a1/`) | `R/carry-transition-days.json` |
+| Carry's zeroed days | `python3 R/carry_transition_days.py R/outputs/runs/gng-g2-carry-a1/fills.json R/outputs/runs/gng-g2-carry-a1/judged-daily.json` (both committed; in the run checkout, `runs/gng-g2-carry-a1/ledger.json` in place of `fills.json` gives the same output). `fills.json` was made with `python3 -c "import json; l=json.load(open('runs/gng-g2-carry-a1/ledger.json')); json.dump([e for e in l if e.get('type')=='fill'], open('fills.json','w'), indent=1)"` | `R/carry-transition-days.json` |
+| `gng-logs/eval-stats-a1.json`, `.err` (section 9) | in the run checkout at `05736f0`: `npm run eval:stats -- --runs runs --walkforward walkforward --json > gng-logs/eval-stats-a1.json 2> gng-logs/eval-stats-a1.err` | those two files |
+| `gng-logs/eval-stats-head.json`, `.err` | in the run checkout at `05736f0`, with this PR's `eval/trials/` checked out at `<head>`: `node --max-old-space-size=12000 scripts/eval/stats.js --dir <head>/eval/trials --runs runs --walkforward walkforward --json > gng-logs/eval-stats-head.json 2> gng-logs/eval-stats-head.err` | those two files |
+| `gng-logs/eval-leaderboard-head.txt` | in a checkout of this PR's head, after `npm ci`: `npm run -s eval:leaderboard` (standard output and error into the file, after a header line naming the command) | that file; the command also writes the git-ignored `eval/leaderboard/` |
 | Freeze diff | the commands printed at the top of each block of `R/freeze-diff-check.txt` | `R/freeze-diff-check.txt` |
 
 Each script reads only its inputs and prints to standard output. None runs a backtest or reads holdout data.

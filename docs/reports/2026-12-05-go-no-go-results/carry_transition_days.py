@@ -1,6 +1,9 @@
 """What the carry judged series leaves out: the days it sets to 0 and the costs paid on them.
 
-Usage: python3 carry_transition_days.py <carry run folder>   (it reads ledger.json and judged-daily.json)
+Usage: python3 carry_transition_days.py <ledger.json or fills.json> <judged-daily.json>
+
+The first file is the carry run's ledger.json, or fills.json, its fill entries only (committed beside this report
+under outputs/runs/gng-g2-carry-a1/); the script reads only entries of type `fill`, so both give the same result.
 
 Section 4C of the pre-registration sets the judged series to 0 on every daily return that does not start and end
 short. This script counts those days, finds every fill (the carry benchmark trades only `carry|rebalance` orders),
@@ -21,9 +24,8 @@ from pathlib import Path
 
 DAY_MS = 86_400_000
 SLIPPAGE_USD = 1.00
-run = Path(sys.argv[1])
-ledger = json.load(open(run / 'ledger.json'))
-judged = json.load(open(run / 'judged-daily.json'))
+ledger = json.load(open(Path(sys.argv[1])))
+judged = json.load(open(Path(sys.argv[2])))
 points = judged['points']
 
 fills = [e for e in ledger if e.get('type') == 'fill']
