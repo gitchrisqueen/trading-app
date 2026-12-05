@@ -198,9 +198,9 @@ checked against A's own equity instead (E2).
   block records the main market's 7-day signal and the rule's state (flat or short) when the block is written, and the
   result reports the time from the freeze PR's opening to its merge, so any choice of start date is visible.
 - **End:** the first daily point P at which both of these hold: P is at least 56 days after point 0, and a round trip
-  is complete before P (an entry fill, flat to short, and a later exit fill, short to flat, both by the live runner
-  inside the window). If no such P comes first, the end is point 0 plus 182 days. At P the runner takes the snapshot
-  and makes no decision. If it is short, it closes the position with one reduce-only market order, records it, and
+  is complete strictly before P (an entry fill, flat to short, and a later exit fill, short to flat, both by the live
+  runner inside the window). If no such P comes first, the end is point 0 plus 182 days. At P the runner takes the
+  snapshot and makes no decision. If it is short, it closes the position with one reduce-only market order, records it, and
   stops. That close is reported in A. In B and C the open position is closed notionally at P, at the main market's
   08:00 open worsened by 2 ticks, at the taker fee, so F2 to F4 count its exit cost. Anything done to the account after
   that close is outside the test.
@@ -225,7 +225,9 @@ out-of-sample decision days that replay makes 20 entries and 19 exits, the same 
 | Reaches the 182-day cap with no completed round trip | 11.9% | 59.4% |
 | Makes no entry at all by the cap | 2.6% | 0.0% |
 
-In the most recent regime the test will most likely run the full 26 weeks and end with a position open, which section
+Start days next to each other share most of their future, so these are not independent trials. The holdout-year
+column describes one regime with about two round trips, not 187 separate tests. In that regime the test will most
+likely run the full 26 weeks and end with a position open, which section
 3.1 closes and charges. "Too few to tell" (section 7) therefore means **no entry by the cap**, not "no completed round
 trip": that happened on 2.6% of out-of-sample start days and on none in the holdout year. A test with an entry and no
 exit is judged on every criterion.
@@ -346,7 +348,8 @@ node --max-old-space-size=12000 scripts/forward/carry-evaluate.js \
   --ledger <attempt ledger folder> --approval-id <the owner's forward-read id> --out forward/<attempt id>
 ```
 
-`--to` is exclusive, so P plus 1 hour includes the funding row stamped P and every 1-minute bar before P. The fetch
+`--to` is exclusive, so P plus 1 hour includes the funding row stamped P and every 1-minute bar before P. The
+evaluation command cuts every series at P and reads nothing after it. The fetch
 is not behind the holdout guard: it downloads public data and loads nothing into a backtest. The guard is a tripwire
 on the repository's own loaders, not access control ([eval-holdout.md](../eval-holdout.md), "Limits"). The window's
 main-market funding is also read every day by the runner, by design. What keeps the test blind is that every rule,
@@ -402,8 +405,11 @@ Once every item of section 9 has merged, the master commit at that moment is the
 runner runs that commit, and only that commit, from a dedicated clean checkout, for the whole attempt. The pre-start
 checks of section 6 run on it. Then a short PR, branched from it, fills the freeze block (section 10) and changes
 nothing else. That PR's merge starts the clock for point 0 (section 3.1). The runner never needs the block in its own
-tree: OF4 compares the checkout's commit with the forward frozen commit and the runner config's sha256 with the value
-in the block. The block names:
+tree. It reads the two values OF4 compares against from the unit's environment: `CARRY_FWD_EXPECTED_COMMIT` (the
+forward frozen commit) and `CARRY_FWD_CONFIG_SHA256` (the runner config's sha256). The operator copies both from the
+block into the unit before the pre-start checks; both are known before the freeze PR opens. The runner checks them at
+every start and at every daily check. The unit file itself is not hashed; any change to it is recorded in the ledger
+as an `ALERT` at the next start. The block names:
 
 - the forward frozen commit and the code it holds: the runner, the watcher, the flatten command, the evaluation command
   and the guard purpose, each with the merge commit of its PR;
@@ -412,6 +418,8 @@ in the block. The block names:
 - the sha256 of the runner's own config (the test-network host, the main-market host, the label, the state folder, the
   kill-switch path, the timings of section 1.5);
 - the main market's 7-day signal and the rule's state when the block is written (section 3.1);
+- the attempt id (point 0 itself is set by the merge time, section 3.1, and written as the first line of the attempt's
+  ledger);
 - the fee fields of BTC-PERPETUAL from `public/get_instruments` on both hosts when the block is written;
 - a **reproduction check**. The backtest code has changed since the go/no-go freeze merge `05736f0` (the simulated
   broker, runner and historical connector among others), and C runs at the forward frozen commit. So, at that commit,
@@ -421,7 +429,7 @@ in the block. The block names:
   equal to `902ba0b6f26f002dacbd72bc1959b98e55df27e019b830f3a28e5c27658a0f82` is reported but not required, because a
   ledger format change alone would alter it. If the check fails, the test does not start. A change to carry's backtest
   path since `05736f0` would be a change to the strategy that passed. It is explained and resolved in a reviewed PR
-  first;
+  first. It is the first of the pre-start checks of section 6;
 - the approval id of the one forward read (decision O2), so the read cannot be chosen after the test;
 - the owner's choice under O1.
 
@@ -471,15 +479,16 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
 ## 6. Operations
 
 - **Where.** The operator's always-on Linux host, as the systemd user unit `carry-fwd-testnet.service` running the
-  forward frozen commit from a
-  dedicated clean checkout, with lingering enabled so it survives logout (as in preregistration.md, section 9). The
-  host name and paths are in the private runbook, not here.
+  forward frozen commit from a dedicated clean checkout, with lingering enabled so it survives logout (as in
+  preregistration.md, section 9). The host name and paths are in the private runbook, not here.
 - **Restart behaviour.** `Restart=on-failure`, `RestartSec=60`, at most 5 starts an hour, then the unit stays failed.
   At every start the runner checks, in this order: the commit and config hashes (OF4), the API host is
   `test.deribit.com` (otherwise it refuses to start), the exchange clock, the ledger's hash chain, and the exchange's
   position and open orders against the ledger (E4, OF3). Then it waits for the next 08:00 point. A start between 08:00
   and 08:03 with no decision for that day in the ledger makes it. A later start records the day as missed. After a
-  host reboot the unit starts with no login session (lingering); the key must reach it then too (below).
+  host reboot the unit starts with no login session (lingering); the key reaches it then too (below). The runner exits
+  with code 0 after any stop of its own (a risk limit, an operational failure, the end of the test) and when the
+  kill-switch file or a `stopped` record exists at start, so `Restart=on-failure` never restarts a stopped test.
 - **Alerting.** One `ALERT | carry-fwd | <what> | <next action>` line on standard error for each risk limit, operational
   failure, missed or skipped day, refused order, reconcile difference and restart. One `STATUS` line a day after the
   decision: state, A's equity in BTC, the action. Both go to the unit's journal. There is no paging. The operator reads
@@ -487,24 +496,33 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
 - **Liveness watcher.** A separate timer, `carry-fwd-watch.timer` (section 9, item 8), that does not depend on the
   runner. It runs at 08:15 UTC and then every hour. It checks that the unit is active, that today's `STATUS` line
   exists after 08:15, and that the ledger's newest snapshot is under 25 hours old. If any check fails it writes one
-  `ALERT` line to its own journal and posts the same line once to the operator's existing alert channel, named in the
-  private runbook. The operator receives it; nobody is paged. A unit that hit its restart limit, or died with a
-  position open, is found within about an hour this way, not after two missed days.
+  `ALERT` line to its own journal and posts it to the operator's existing alert channel, named in the private runbook,
+  once per distinct failure per day. The operator receives it; nobody is paged. A unit that hit its restart limit, or
+  died with a position open, is found within about an hour this way, not after two missed days. The watcher stands
+  down once the ledger holds a `stopped` record and the subaccount is flat. It shares the runner's host, so a lost
+  host silences both; that limit is accepted for a test network, and the operator's daily read of the journal is the
+  backstop.
 - **The key.** A test-network API key issued on `test.deribit.com` for the dedicated subaccount, with account read and
-  trade scope only and no wallet or withdrawal scope. The owner creates it and stores it in the 1Password item
-  "Deribit Testnet" (decision O3). The unit's start command wraps the runner in the operator's secret helper
-  (`agent-secret run "Deribit Testnet" ...`), which must read 1Password without a login session, so the key reaches
-  the runner after a reboot. The helper puts the key into the runner's process environment only (`DERIBIT_API_KEY`,
-  `DERIBIT_API_SECRET`). If the helper cannot run unattended on the host, the fallback is an `EnvironmentFile=`
-  outside the repository, mode 0600, that the owner fills from the same item; the freeze block records which one is
-  used. Either way the key is never written to the repository, the unit file, the ledger or a log. Rotating or
-  revoking it is the owner's; a rejected key (OF5) or an unexpected account reset triggers a rotation review.
+  trade scope only and no wallet or withdrawal scope. The owner creates it and keeps it in the 1Password item
+  "Deribit Testnet" (decision O3), the one source of the key.
+  - **The unit** reads it through `EnvironmentFile=`: a file outside the repository, mode 0600, in the host's secrets
+    folder named in the private runbook, holding only `DERIBIT_API_KEY` and `DERIBIT_API_SECRET`. The owner fills it
+    from the 1Password item. This is how the host's unattended units read secrets, and it works after a reboot with no
+    login session.
+  - **Commands run by hand** (the flatten command of section 3.4, the smoke order of the pre-start checks) get the key
+    from the same item through the operator's secret helper, `agent-secret run "Deribit Testnet" <field> <variable> --
+    <command>`, once for each of the two variables, so the key never appears in the shell, its history or a log.
+  - The key is never written to the repository, the unit file, the ledger or a log. Rotating or revoking it is the
+    owner's: the owner updates the item and the file together. A rejected key (OF5) or an unexpected account reset
+    triggers a rotation review.
 - **Who may stop it:** section 3.4.
 - **Pre-start checks**, run on the forward frozen commit before the freeze PR opens, each recorded with its evidence
   in the freeze block:
+  - the reproduction check of section 5.1;
   - the subaccount is flat, has no open order and holds BTC only;
   - the unit refuses a non-test host (a dry start with a wrong host);
-  - after a reboot with no login session, the unit starts and reaches the key check;
+  - after a reboot with no login session, the unit starts and reads the key from its `EnvironmentFile=`;
+  - the runner refuses to start when `CARRY_FWD_EXPECTED_COMMIT` or `CARRY_FWD_CONFIG_SHA256` does not match;
   - the kill switch halts it (one start with the file present);
   - stopping the unit makes the watcher post its `ALERT` within about an hour;
   - one manual smoke order and its reversal, and one run of the flatten command, on a **different** test subaccount,
@@ -581,12 +599,12 @@ Filled by the forward freeze PR, before the first order. That PR changes nothing
 - sha256 of `g2-carry.run.json`, `src/strategies/carry.js`, `src/strategies/tsmom.js` (must equal section 1.1):
 - sha256 of the runner config:
 - Main-market 7-day signal and the rule's state when this block is written; the fee fields on both hosts:
-- Key delivery used (secret helper or `EnvironmentFile=`):
 - Reproduction check of section 5.1 (fills and hedged-day series equal the committed G2 outputs; ledger sha256
   reported):
 - Forward-read approval id (O2):
 - Pre-start checks of section 6, with their evidence:
-- Attempt id and point 0 (UTC; the first 08:00 UTC at least 24 hours after this PR merges):
+- Attempt id. Point 0 is not filled here: it is the first 08:00 UTC at least 24 hours after this PR merges, and the
+  runner writes it as the first line of the attempt's ledger; the result reports it:
 <!-- forward-freeze:end -->
 
 ## Sources
