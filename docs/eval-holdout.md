@@ -28,7 +28,7 @@ assertRangeAllowed({ from, to });                 // research (default): throws 
 const usable = clampToResearch({ from, to });     // or: keep only the part before the holdout (null if none)
 ```
 
-`HoldoutError` has `name === 'HoldoutError'` and a `code` (`HOLDOUT_LOCKED`, `NO_APPROVAL`, `APPROVAL_REUSED`, `LOG_BROKEN`, `BAD_TIME`, `BAD_RANGE`, ...). Do not catch it and retry with a smaller range to find the edge: that is probing the holdout.
+`HoldoutError` has `name === 'HoldoutError'` and a `code` (`HOLDOUT_LOCKED`, `NO_APPROVAL`, `APPROVAL_REUSED`, `LOG_BROKEN`, `BAD_TIME`, `BAD_RANGE`, `GONOGO_PAST_FORWARD_START`, ...). Do not catch it and retry with a smaller range to find the edge: that is probing the holdout.
 
 ## Requesting a go/no-go read
 
@@ -142,5 +142,5 @@ This is a guard for honest automation in this repo. It is **not a security bound
 - The guard only protects callers that use it. A loader that skips `assertRangeAllowed` is not protected. Code review must check that every data read goes through it.
 - The go/no-go record can be wrong if the caller passes a wrong range; the guard logs what it is told.
 - Two runs started at the same moment cannot both append: the second is refused with `LOG_LOCKED`. The lock covers one checkout, not two clones that each append and merge; the `--against` check and review cover that case.
-- The pin covers purpose `forward` only. The go/no-go purpose does not check its range against `FORWARD_START`, so a go/no-go call with a fresh id and a range past it would read the forward window without a listed id. That call is human-approved, logged and counted as a repeat (the holdout is then burned), but the guard does not refuse it. Tracked in issue #358.
+- A go/no-go read may not reach the forward window (issue #358). Its range must end at or before `FORWARD_START`; an open end, or an end even one millisecond later, is refused (`GONOGO_PAST_FORWARD_START`) before anything is appended to the log (the guard reads the log text first, under the lock, and writes nothing). Ranges are half-open, so the committed go/no-go read, which ends exactly at `FORWARD_START`, still verifies. Only purpose `forward`, under the id pinned in the freeze block, reads after `FORWARD_START`.
 - The pin reads the document the caller points at (`options.forwardFreezeDoc`, default the committed file), so a caller that passes a different path is outside the guard, like a loader that skips it.

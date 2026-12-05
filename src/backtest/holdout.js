@@ -546,6 +546,16 @@ function decideRead(request, config, priorText, context = {}) {
     return { purpose, overlaps, repeat: false, readCount: 0, record: null };
   }
 
+  // The go/no-go is finished (issue #358): no go/no-go read may reach the forward window, which only purpose
+  // `forward` reads under the id pinned in the forward-test freeze block. Ranges are half-open, so a range that ends
+  // exactly at FORWARD_START (as the committed go/no-go read does) stays allowed; an open end is refused.
+  if (range.toMs > FORWARD_START_MS) {
+    throw new HoldoutError(
+      `A go/no-go read may not reach the forward window: it must end at or before ${FORWARD_START} ` +
+        '(an open end is refused); a read after it is purpose forward',
+      'GONOGO_PAST_FORWARD_START'
+    );
+  }
   const approvalId = typeof request.approvalId === 'string' ? request.approvalId.trim() : '';
   if (approvalId === '') {
     throw new HoldoutError('A go/no-go read needs a non-empty approvalId from the owner', 'NO_APPROVAL');
