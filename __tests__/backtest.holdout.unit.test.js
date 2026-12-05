@@ -208,13 +208,27 @@ describe('go/no-go reads', () => {
     expect(verifyLog({ evalDir: dir })).toBe(true);
   });
 
-  test('an open-ended range is recorded as null', () => {
-    const res = assertRangeAllowed(
-      { purpose: 'gonogo', approvalId: 'CU-1' },
-      { evalDir: dir, now: new Date(NOW), commitSha: SHA }
-    );
+  // Changed on purpose (issue #358): the go/no-go is finished, so an open end, which would reach the forward window,
+  // is refused before the log is read or written. An open start is still recorded as null.
+  test('an open-ended range is refused; an open start is recorded as null', () => {
+    const options = { evalDir: dir, now: new Date(NOW), commitSha: SHA };
+    const before = fs.existsSync(logPath()) ? readLog() : null;
+    refused(() => assertRangeAllowed({ purpose: 'gonogo', approvalId: 'CU-1' }, options), 'GONOGO_PAST_FORWARD_START');
+    expect(fs.existsSync(logPath()) ? readLog() : null).toBe(before);
+    const res = assertRangeAllowed({ to: '2026-12-01', purpose: 'gonogo', approvalId: 'CU-1' }, options);
     expect(res.record.from).toBeNull();
-    expect(res.record.to).toBeNull();
+    expect(res.record.to).toBe('2026-12-01T00:00:00.000Z');
+  });
+
+  test('a go/no-go read may end at FORWARD_START but not one millisecond after (issue #358)', () => {
+    const options = { evalDir: dir, now: new Date(NOW), commitSha: SHA };
+    const ask = (to, approvalId) =>
+      assertRangeAllowed({ from: '2025-11-24T08:00:00Z', to, purpose: 'gonogo', approvalId }, options);
+    refused(() => ask('2026-12-01T08:00:00.001Z', 'CU-A'), 'GONOGO_PAST_FORWARD_START');
+    refused(() => ask('2027-01-01', 'CU-B'), 'GONOGO_PAST_FORWARD_START');
+    expect(ask('2026-12-01T08:00:00Z', 'CU-C').record.to).toBe('2026-12-01T08:00:00.000Z');
+    expect(readLog().trimEnd().split('\n')).toHaveLength(1);
+    expect(verifyLog({ evalDir: dir })).toBe(true);
   });
 
   test('a repeat read needs a new id, is flagged repeat, and carries a count', () => {
