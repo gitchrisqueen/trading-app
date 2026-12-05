@@ -89,16 +89,19 @@ sections 1.1 and 1.5. The freeze block stays unfilled.
 
 **Errata 2 of 2026-12-05 (#363).** Made, like the first, before the freeze block is filled and before point 0. It
 records the coordinator's rulings of 2026-12-05 on six gaps the reviewers of the first errata found. It adds no
-criterion, moves no threshold and changes no number of sections 1.1, 1.5 or 4. The freeze block stays unfilled.
+criterion, moves no threshold and changes no number of sections 1.1, 1.5 or 4. The freeze block stays unfilled. The
+last two rows of the table were added by #366 on the same day, also before the freeze block is filled: they are not
+among those six rulings.
 
 | Where | What errata 2 records |
 |---|---|
-| 3.1, 6 | A kill-switch file present at a start: with no ledger, nothing is written (an `ALERT` line, exit 0, no ledger created); with a ledger that has no `stopped` record, `stopped` is written with the file's cause, then exit 0 |
+| 3.1, 6 | A kill-switch file present at a start: with no ledger, nothing is written (an `ALERT` line, exit 0, no ledger created); with a ledger that has no `stopped` record, `stopped` is written with the file's cause, then exit 0 (before point 0 only; at or after point 0 the stop procedure of section 3.2 runs first, see the next-to-last row, #366) |
 | 3.3 | The clean-tree check's exact command, and what a dirty tree means before and after point 0 (the same attempt restarts; the watcher reports "start condition failed") |
 | 3.4 | A kill switch with `operator:RL<n>` writes its alert with code `RL<n>` |
 | 4.1, 5.3 | The `restart` alert's `positionUsd` is the position rebuilt from the whole ledger; the OF3 subset is used only in the OF3 and E4 comparison. A stop snapshot's `pointMs` is the open time of the stop bar |
 | 5.3, 3.2 | Confirmed as written: the reader's row-limit option is `maxRows`, and the stop-bar rule rounds the trip time up to the next whole minute |
-| 3.1, 4.1 | Added 2026-12-05 (#366), still before the freeze block is filled: a kill-switch file found at a start, with a ledger present, writes only `stopped` before point 0 and runs the full section 3.2 stop procedure at or after point 0. The E4 row's "On" column names the records E4 reads: `paperFill`, `snapshot` and `alert`. E4 compares the OF3-rule position with the last snapshot, and separately the restart alert's `positionUsd` with the whole-ledger position |
+| 3.1, 6 | Added by #366: a kill-switch file found at a start, with a ledger present, writes only `stopped` before point 0 and runs the full section 3.2 stop procedure at or after point 0. A ledger that already holds `stopped` gets no write. This replaces the older "writes `stopped`, then exit 0" wording for the at-or-after-point-0 case in sections 3.1 and 6 and in the first row above. The runner that does this is not built yet (section 9, item 4) |
+| 4.1 | Added by #366: E4 makes two checks per restart alert. It compares the OF3-rule position with the last snapshot's `positionUsd` (a restart snapshot is skipped when choosing the last snapshot), and it compares the alert's `positionUsd` with the whole-ledger position; either failing is an exception. The E4 row's "On" column names the records E4 reads: `paperFill`, `snapshot` and `alert` |
 
 ## 1. What runs
 
@@ -317,12 +320,14 @@ or at a stop, as sections 3.1 and 3.4 say.
   no alert, restarts included. The one exception is a stop: a kill switch found before point 0 writes the `stopped`
   record after the POINT0 line (section 3.3 gives the same exception for OF4 and OF5). A kill-switch file that
   already exists at a start makes the runner exit 0 as section 6 says. If no ledger exists yet, it writes nothing:
-  it prints an `ALERT` line and exits 0, and no ledger is created. If a ledger exists and holds no `stopped` record, it
-  first writes `stopped` with the file's cause (section 3.4), then exits 0 (errata 2). A kill-switch file found at a
+  it prints an `ALERT` line and exits 0, and no ledger is created. If a ledger already holds a `stopped` record, it
+  writes nothing and exits 0 (section 6); the next sentence is for a ledger that holds none. A kill-switch file found at a
   start, with a ledger present: before point 0, only `stopped` is written after the POINT0 line (its cause mapped
   through section 3.4; no position can exist yet); at or after point 0, the full section 3.2 stop procedure runs:
   ALERT, the paper close at the stop bar if a position is open, the stop snapshot, then `stopped` with the cause
-  mapped through section 3.4. With no ledger, nothing is written (errata 2). At point 0 it checks that the paper account is at its
+  mapped through section 3.4. With no ledger, nothing is written (errata 2). In that procedure the `ALERT` is the
+  section 3.2 one (an `ALERT` line always, an `alert` record only for a cause that is not `owner`), and a stop at a start
+  writes no `restart` alert and no restart snapshot. At point 0 it checks that the paper account is at its
   fixed start (the ledger holds only its POINT0 line, no position, equity exactly 1 BTC) and refuses to decide, as
   OF5, if not. The ledger half of that check runs once, **before the first point-0 try** (08:00:05), and a restart after that try
   does not repeat it; the account half (no
@@ -489,7 +494,7 @@ Fixed now. Every threshold below is computed by the evaluation command of sectio
 | E1 | Every daily decision recorded between 08:00:00 and 08:03:00 UTC (the `decision` record's `atMs`) | at most one missed | the `decision` records |
 | E2 | For every `paperFill` with cause `rebalance`: its amount equals the frozen rule's \|target - position\| from the decision's recorded equity and price, to 10 USD, and the position after it equals the target, to 10 USD. For a fill with cause `end` or `stop`: it is a buy for exactly the open short, at the bar that sections 3.1, 3.2 and 3.4 name, and the position after it is 0. No other fill exists | no exception | the `decision` and `paperFill` records |
 | E3 | *Replaced.* The old E3 compared the ledger with an exchange's transaction log and is removed (it needs real fills). New: B's daily equity rebuilt from the ledger's fills and the final public data equals the runner's `snapshot` for the same point within 0.01%, and every `paperFill`'s recorded price, fee and `realizedBtc` equal the rebuild's. Only points that have a runner `snapshot` are compared: a day with no 07:59 bar by the deadline has no snapshot and no decision, only a `read-failed` alert, counts as missed under OF1, and is not compared | no exception | `snapshot` and `paperFill` records, B |
-| E4 | After every restart at or after point 0, the position was rebuilt from the ledger (by the OF3 rule: the fills recorded before the last snapshot) and equalled the last snapshot's before any fill (the comparison uses the OF3-rule position, which the evaluation rebuilds itself from the ledger; the `alert` record with code `restart` stores the position rebuilt from the whole ledger, what the account holds, errata 2) | no exception | `paperFill`, `snapshot` and `alert` records |
+| E4 | After every restart at or after point 0, the position was rebuilt from the ledger (by the OF3 rule: the fills recorded before the last snapshot, a restart snapshot not counting as the last snapshot) and equalled the last snapshot's before any fill, and the `restart` alert's `positionUsd` equals the position rebuilt from the whole ledger at the alert; both within 10 USD, and a value that is not a finite number is an exception (the comparison uses the OF3-rule position, which the evaluation rebuilds itself from the ledger; the `alert` record with code `restart` stores the position rebuilt from the whole ledger, what the account holds, errata 2) | no exception | `paperFill`, `snapshot` and `alert` records |
 
 The test passes only if every criterion holds and the result is not "Too few to tell" (section 7).
 
@@ -848,7 +853,8 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
   after any stop of its own (a risk limit, an operational failure, the end of the test) and when the kill-switch file
   or a `stopped` record exists at start, so `Restart=on-failure` never restarts a stopped test. A kill-switch file at
   a start with no ledger writes nothing (an `ALERT` line only, no ledger created); with a ledger that holds no
-  `stopped` record it writes `stopped` with the file's cause first (section 3.1, errata 2). A failed `ExecStartPre=`
+  `stopped` record it follows section 3.1: before point 0 it writes `stopped` with the file's cause, and at or after
+  point 0 it runs the section 3.2 stop procedure first (errata 2, #366). A failed `ExecStartPre=`
   clean-tree check is not a runner exit at all: the runner never runs (section 3.3).
 - **Runner constants, held in the hashed config** (section 5.1) and so fixed for the attempt: the restart-read
   deadline is 300 s, after which the runner exits 1 with no write (so `Restart=on-failure` starts it again). The

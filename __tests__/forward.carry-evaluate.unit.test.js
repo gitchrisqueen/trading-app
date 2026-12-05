@@ -563,6 +563,76 @@ describe('E1 to E4', () => {
             expect(Math.abs(prior.positionUsd - 0)).toBeLessThanOrEqual(10);
             expect(Math.abs(fill.positionAfter - 0)).toBeGreaterThan(10);
         });
+
+        test('an alert position that is null, missing or not a finite number is flagged (fail closed)', () => {
+            [null, undefined, NaN, Infinity, '5'].forEach((bad) => {
+                const b = inMemory({days: 20, rate: always});
+                const fill = b.records.paperFill[0];
+                const prior = b.records.snapshot.filter((s) => s.reason === 'daily' && s.seq < fill.seq).pop();
+                const alert = {seq: fill.seq + 0.5, kind: 'alert', atMs: 1, code: 'restart', pointMs: prior.pointMs,
+                    values: []};
+                if (bad !== undefined) {
+                    alert.positionUsd = bad;
+                }
+                b.records.alert.push(alert);
+                b.records.snapshot.push(Object.assign({}, prior, {seq: fill.seq + 0.6, reason: 'restart'}));
+                const r = evaluate(b).criteria.E4;
+                expect(r.pass).toBe(false);
+                expect(r.exceptions.map((x) => x.what))
+                    .toEqual(['restart alert position differs from the whole-ledger position']);
+            });
+        });
+
+        test('a snapshot position that is not a finite number is flagged (fail closed)', () => {
+            const {r} = afterFill(undefined, (b, prior) => {
+                prior.positionUsd = undefined;
+            });
+            expect(r.pass).toBe(false);
+            expect(r.exceptions.map((x) => x.what)).toEqual(['rebuilt position differs from the last snapshot']);
+        });
+
+        test('a restart before any non-restart snapshot: OF3 position against 0, alert against the ledger', () => {
+            const run = (alertPosition) => {
+                const b = inMemory({days: 20, rate: always});
+                const first = Math.min(...b.records.snapshot.map((s) => s.seq),
+                    ...b.records.paperFill.map((f) => f.seq));
+                b.records.alert.push({seq: first - 0.5, kind: 'alert', atMs: 1, code: 'restart', pointMs: null,
+                    positionUsd: alertPosition, values: []});
+                b.records.snapshot.push(Object.assign({}, b.records.snapshot[0], {seq: first - 0.4,
+                    reason: 'restart', positionUsd: 0}));
+                return evaluate(b).criteria.E4;
+            };
+            expect(run(0)).toMatchObject({pass: true, exceptions: [], restarts: 1});
+            expect(run(50).exceptions.map((x) => x.what))
+                .toEqual(['restart alert position differs from the whole-ledger position']);
+        });
+
+        test('two restarts with a later fill between them: each alert against its own ledger position', () => {
+            const b = inMemory({days: 20, rate: always});
+            const [f0, f1] = b.records.paperFill;
+            const snaps = b.records.snapshot.filter((s) => s.reason === 'daily');
+            const priorOf = (f) => snaps.filter((s) => s.seq < f.seq).pop();
+            [f0, f1].forEach((f, i) => {
+                b.records.alert.push({seq: f.seq + 0.5, kind: 'alert', atMs: 1, code: 'restart',
+                    pointMs: priorOf(f).pointMs, positionUsd: f.positionAfter, values: []});
+                b.records.snapshot.push(Object.assign({}, priorOf(f), {seq: f.seq + 0.6 + i / 100,
+                    reason: 'restart', positionUsd: f.positionAfter}));
+            });
+            expect(evaluate(b).criteria.E4).toMatchObject({pass: true, exceptions: [], restarts: 2});
+        });
+
+        test('the tolerance is 10 USD: 9.99 off passes, 10.01 off fails, for both comparisons', () => {
+            const {fill} = afterFill();
+            expect(afterFill(fill.positionAfter + 9.99).r.pass).toBe(true);
+            expect(afterFill(fill.positionAfter - 9.99).r.pass).toBe(true);
+            expect(afterFill(fill.positionAfter + 10.01).r.pass).toBe(false);
+            expect(afterFill(undefined, (b, prior) => {
+                prior.positionUsd += 9.99;
+            }).r.pass).toBe(true);
+            expect(afterFill(undefined, (b, prior) => {
+                prior.positionUsd += 10.01;
+            }).r.pass).toBe(false);
+        });
     });
 });
 
