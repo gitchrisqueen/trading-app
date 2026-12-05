@@ -22,7 +22,8 @@
  * that `scripts/data/fetch-deribit-history.js` wrote. It writes no trial: C is run with the backtest's replay
  * function, which needs none, and nothing is written into eval/trials/.
  *
- * Run it from the repository root, in a clean checkout of the forward frozen commit: the guard logs `git rev-parse
+ * Run it from the repository root, in a clean checkout of the commit that merged the freeze PR (the forward frozen
+ * commit with the freeze block filled; see --help): the guard logs `git rev-parse
  * HEAD`, and the config and data paths are relative to the root. The guard's log is eval/holdout-access.jsonl.
  * The heap flag above is the doc's; the window needs far less than the `--reproduce` run.
  *
@@ -72,7 +73,16 @@ class UsageError extends Error {
 
 /** What the operator needs at 2 a.m., printed by `--help`: refusals, what each spends, and where the facts are. */
 const RUNBOOK = [
-    'Run from the repository root, in a clean git checkout of the forward frozen commit (the guard logs HEAD).',
+    'Run from the repository root, in a clean checkout of the commit that merged the freeze PR: the forward frozen',
+    'commit with only the freeze block filled. The guard reads the freeze block from this working tree (the frozen',
+    'commit itself has it unfilled and is refused with FORWARD_NOT_FROZEN) and logs HEAD. Before the first run:',
+    '`git status --porcelain` prints nothing and exits 0, and `git rev-parse HEAD` names the freeze PR\'s merge',
+    'commit on master (its PR page, or `git log --first-parent -1 -- docs/go-no-go/forward-test-carry-testnet.md`,',
+    'right for a squash merge too): write the expected value down first. If either is wrong, fix the checkout: an',
+    'allowed read through the wrong tree is spent. To run again after a refusal that the guard logged, the only',
+    'change the tree may hold is the line the guard appended to eval/holdout-access.jsonl (and the --out folder):',
+    '`git status --porcelain -- . \':!eval/holdout-access.jsonl\' \':!forward\'` must print nothing. Never revert or',
+    'edit the log.',
     '--reproduce (alone): runs g2-carry.run.json on the research period from data/deribit/BTC-PERPETUAL/ (fetched',
     'earlier with `npm run fetch:deribit -- --instrument BTC-PERPETUAL --to 2025-12-01`, kept out of the repository)',
     'and compares the fills and the hedged-day series with the committed G2 outputs. No network, no guarded read.',
@@ -84,14 +94,22 @@ const RUNBOOK = [
     'that do not reach E (the message names the fetch command); a stopped record that names a closing fill that is',
     'not in the ledger (the ledger is damaged: report it to the owner).',
     'Guard refusals (src/backtest/holdout.js). None spends the approval id; APPROVAL_REUSED says it was already',
-    'spent. FORWARD_NOT_FROZEN, FORWARD_FREEZE_INVALID, APPROVAL_NOT_LISTED, ID_TOO_LONG, NO_APPROVAL, BAD_RANGE,',
-    'FORWARD_TOO_EARLY and APPROVAL_REUSED append a "refused" line to eval/holdout-access.jsonl; the others cannot be',
-    'logged:',
+    'spent. FORWARD_NOT_FROZEN, FORWARD_FREEZE_INVALID, APPROVAL_NOT_LISTED, ID_TOO_LONG, NO_APPROVAL,',
+    'FORWARD_TOO_EARLY and APPROVAL_REUSED append a "refused" line to eval/holdout-access.jsonl. BAD_RANGE is',
+    'refused before anything is logged when the range lacks `from` or `to` or is inverted (this command always',
+    'names both, so it does not arise here). The others (NO_TIME, LOG_LOCKED, LOG_BROKEN, NO_CONFIG, BAD_CONFIG,',
+    'NO_COMMIT, READ_OPEN) cannot be logged:',
     '  FORWARD_NOT_FROZEN the freeze block of the forward-test document is not filled: the test is not frozen yet.',
     '  FORWARD_FREEZE_INVALID  the freeze block cannot be read: do not edit it here; report it to the owner.',
     '  APPROVAL_NOT_LISTED, ID_TOO_LONG, NO_APPROVAL   the id is not the one the freeze block lists: report it.',
     '  FORWARD_TOO_EARLY  the range starts before 2026-12-01T08:00Z: the ledger\'s point 0 is wrong; report it.',
-    '  BAD_RANGE, NO_TIME a fault in the command or its input (NO_TIME is not logged): report it.',
+    '  BAD_RANGE, NO_TIME a fault in the command or its input (neither is logged here): report it.',
+    '  LOG_LOCKED         the access-log lock (eval/holdout-access.jsonl.lock) is held, and nothing was appended: if',
+    '                     another forward or go/no-go run is active, wait for it; if none is, a crash left the lock:',
+    '                     check that `npm run eval:holdout` passes, then `trash eval/holdout-access.jsonl.lock` by',
+    '                     hand (never commit it) and run again. Nothing is spent.',
+    '  READ_OPEN          a read grant is already open in this process: it is a fault in the calling code, not in',
+    '                     the operator\'s input. Nothing is logged or spent: report it to the owner.',
     '  LOG_BROKEN         the access log does not verify: never edit it by hand; report it to the owner.',
     '  NO_CONFIG, BAD_CONFIG   eval/holdout.json is missing or invalid: run from the repository root; restore it.',
     '  NO_COMMIT          git cannot name HEAD: run inside a git checkout.',
@@ -190,7 +208,31 @@ function checkDataReaches(config, toMs, endMs) {
     }
 }
 
+/** Named refusal of a bar read that the open forward grant does not cover (item 4 of #370). */
+class ForwardReadError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'ForwardReadError';
+        this.code = 'BARS_OUTSIDE_GRANT';
+    }
+}
+
+/**
+ * The bar store makes no guard call of its own, so the bars are checked here, through the guard with purpose
+ * `research`, before they are read. While the forward grant is open, a range wholly inside the grant's range returns
+ * `granted: true`. A range that reaches outside it is refused by the guard (HOLDOUT_LOCKED); a range that the guard
+ * would allow as an ordinary research read, but that no grant covers, is refused here with BARS_OUTSIDE_GRANT.
+ */
+function assertBarsInsideGrant(fromMs, toMs, evalDir) {
+    const read = holdout.assertRangeAllowed({from: fromMs, to: toMs, purpose: 'research'}, {evalDir});
+    if (read.granted !== true) {
+        throw new ForwardReadError('the bar range is not inside the open forward grant: the bars are read only ' +
+            'inside the logged range of the one forward read');
+    }
+}
+
 function loadData(config, fromMs, toMs, evalDir) {
+    assertBarsInsideGrant(fromMs, toMs, evalDir);
     const store = loadBars({manifestPath: config.data.manifest, from: fromMs, to: toMs});
     const bars = Array.from({length: store.length}, (_, i) => ({time_ms: store.time[i], open: store.open[i],
         close: store.close[i]}));
@@ -315,4 +357,4 @@ if (require.main === module) {
     );
 }
 
-module.exports = {main, parseArgs, runEvaluation, usage, helpText, UsageError};
+module.exports = {main, parseArgs, runEvaluation, usage, helpText, UsageError, ForwardReadError, loadData};

@@ -56,6 +56,33 @@ function inMemory({days = 20, rate = trip, price = sim.wave, simOptions = {}} = 
 const evaluate = (a, extra = {}) => ev.evaluate(Object.assign({point0: POINT0, records: a.records, data: a.data,
     c: a.c}, extra));
 
+/**
+ * The E4 tests insert records between two seqs with a fractional seq. A real ledger's seqs are integers (E4 refuses
+ * an alert whose seq is not one), so the records are renumbered 1, 2, 3... in seq order, keeping every
+ * `...Seq` reference (decisionSeq, closingFillSeq, lastSnapshotSeq) pointing at its record.
+ */
+function renumbered(b) {
+    const kinds = Object.keys(b.records).filter((k) => Array.isArray(b.records[k]));
+    const all = [].concat(...kinds.map((k) => b.records[k])).filter((r) => r && Number.isFinite(r.seq));
+    const sorted = Array.from(new Set(all.map((r) => r.seq))).sort((x, y) => x - y);
+    const map = new Map(sorted.map((seq, i) => [seq, i + 1]));
+    const out = {};
+    for (const k of kinds) {
+        out[k] = b.records[k].map((r) => {
+            const copy = Object.assign({}, r);
+            if (map.has(r.seq)) {
+                copy.seq = map.get(r.seq);
+            }
+            for (const key of Object.keys(copy).filter((x) => /Seq$/.test(x) && map.has(copy[x]))) {
+                copy[key] = map.get(copy[key]);
+            }
+            return copy;
+        });
+    }
+    return Object.assign({}, b, {records: out});
+}
+const e4 = (b) => evaluate(renumbered(b)).criteria.E4;
+
 const block = (lines) => ['# The forward test', '', '<!-- forward-freeze:start -->', ...lines,
     '<!-- forward-freeze:end -->', ''].join('\n');
 const FREEZE = block([`- Forward frozen commit: \`${'a'.repeat(40)}\``,
@@ -279,6 +306,44 @@ describe('the verdict, through the command', () => {
             expect.objectContaining({code: 'HOLDOUT_LOCKED'}));
     });
 
+    describe('the bars are read only inside the open forward grant', () => {
+        const config = {data: {manifest: '/nonexistent/manifest.json'}, fundingHistory: '/nonexistent/funding.csv'};
+        const FROM = P0 - 8 * DAY;
+        const TO = P0 + 6 * DAY;
+        const withGrant = (evalDir, work) => holdout.withForwardRead({from: FROM, to: TO, approvalId: APPROVAL},
+            {now: new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40),
+                forwardFreezeDoc: path.join(evalDir, 'forward-test.md')}, async () => work());
+
+        test('a range wider than the grant is refused by the guard, before any file is opened', async () => {
+            const evalDir = guardDir();
+            await withGrant(evalDir, () => {
+                expect(() => cli.loadData(config, FROM - MIN, TO, evalDir)).toThrow(
+                    expect.objectContaining({code: 'HOLDOUT_LOCKED'}));
+                expect(() => cli.loadData(config, FROM, TO + MIN, evalDir)).toThrow(
+                    expect.objectContaining({code: 'HOLDOUT_LOCKED'}));
+            });
+        });
+
+        test('a range the guard would allow as research but the grant does not cover is refused by name', async () => {
+            const evalDir = guardDir();
+            const research = {from: Date.parse('2025-11-01T00:00:00Z'), to: Date.parse('2025-11-02T00:00:00Z')};
+            await withGrant(evalDir, () => {
+                expect(holdout.assertRangeAllowed(Object.assign({purpose: 'research'}, research), {evalDir}).granted)
+                    .toBeUndefined();
+                expect(() => cli.loadData(config, research.from, research.to, evalDir)).toThrow(
+                    expect.objectContaining({name: 'ForwardReadError', code: 'BARS_OUTSIDE_GRANT'}));
+            });
+        });
+
+        test('with no grant open, the bars are refused by name or by the guard, never read', () => {
+            const evalDir = guardDir();
+            expect(() => cli.loadData(config, FROM, TO, evalDir)).toThrow(
+                expect.objectContaining({code: 'HOLDOUT_LOCKED'}));
+            expect(() => cli.loadData(config, Date.parse('2025-11-01T00:00:00Z'), Date.parse('2025-11-02T00:00:00Z'),
+                evalDir)).toThrow(expect.objectContaining({code: 'BARS_OUTSIDE_GRANT'}));
+        });
+    });
+
     test('a second read with the same approval id is refused by the guard', async () => {
         const a = attempt({days: 6});
         const evalDir = guardDir();
@@ -355,9 +420,15 @@ describe('the command line and its edges', () => {
             const help = log.mock.calls[0][0];
             expect(help.startsWith(cli.usage())).toBe(true);
             for (const code of ['FORWARD_TOO_EARLY', 'LOG_BROKEN', 'NO_CONFIG', 'NO_COMMIT', 'BAD_RANGE',
-                'APPROVAL_REUSED']) {
+                'APPROVAL_REUSED', 'LOG_LOCKED', 'READ_OPEN']) {
                 expect(help).toContain(code);
             }
+            // BAD_RANGE is not a logged refusal; LOG_LOCKED and READ_OPEN say what the operator does
+            expect(help).not.toMatch(/NO_APPROVAL,\s+BAD_RANGE,/);
+            expect(help).toMatch(/BAD_RANGE is\s+refused before anything is logged/);
+            expect(help).toMatch(/LOG_LOCKED[^]*holdout-access\.jsonl\.lock[^]*trash/);
+            expect(help).toMatch(/READ_OPEN[^]*already open/);
+            expect(help).toMatch(/commit that merged the freeze PR[^]*FORWARD_NOT_FROZEN[^]*git status --porcelain/);
             const a = attempt({days: 6});
             const evalDir = guardDir();
             const out = path.join(tmp(), 'out');
@@ -536,7 +607,7 @@ describe('E1 to E4', () => {
             if (withSnapshot) {
                 b.records.snapshot.push(Object.assign({}, prior, {seq: prior.seq + 0.6, reason: 'restart'}));
             }
-            return evaluate(b).criteria.E4;
+            return e4(b);
         };
         expect(daily.positionUsd).toBeLessThan(0);
         expect(restart(daily.positionUsd)).toMatchObject({pass: true, restarts: 1});
@@ -561,7 +632,7 @@ describe('E1 to E4', () => {
                 positionUsd: alertPosition === undefined ? fill.positionAfter : alertPosition, values: []});
             b.records.snapshot.push(Object.assign({}, prior, {seq: fill.seq + 0.6, reason: 'restart',
                 positionUsd: fill.positionAfter}));
-            return {r: evaluate(b).criteria.E4, fill, prior};
+            return {r: e4(b), fill, prior};
         };
 
         test('a paper fill after the last snapshot, then a restart: the post-fill alert position passes', () => {
@@ -600,7 +671,7 @@ describe('E1 to E4', () => {
                 }
                 b.records.alert.push(alert);
                 b.records.snapshot.push(Object.assign({}, prior, {seq: fill.seq + 0.6, reason: 'restart'}));
-                const r = evaluate(b).criteria.E4;
+                const r = e4(b);
                 expect(r.pass).toBe(false);
                 expect(r.exceptions.map((x) => x.what))
                     .toEqual(['restart alert position differs from the whole-ledger position']);
@@ -624,7 +695,7 @@ describe('E1 to E4', () => {
                     positionUsd: alertPosition, values: []});
                 b.records.snapshot.push(Object.assign({}, b.records.snapshot[0], {seq: first - 0.4,
                     reason: 'restart', positionUsd: 0}));
-                return evaluate(b).criteria.E4;
+                return e4(b);
             };
             expect(run(0)).toMatchObject({pass: true, exceptions: [], restarts: 1});
             expect(run(50).exceptions.map((x) => x.what))
@@ -642,7 +713,7 @@ describe('E1 to E4', () => {
                 b.records.alert.push({seq: first.seq + 0.1, kind: 'alert', atMs: 1, code: 'restart',
                     pointMs: first.pointMs, positionUsd: alertPosition, values: []});
                 b.records.snapshot.push(Object.assign({}, first, {seq: first.seq + 0.2, reason: 'restart'}));
-                return evaluate(b).criteria.E4;
+                return e4(b);
             };
             expect(flat(0)).toMatchObject({pass: true, exceptions: []});
             [null, '0', '', undefined].forEach((bad) => {
@@ -670,7 +741,26 @@ describe('E1 to E4', () => {
                 b.records.snapshot.push(Object.assign({}, priorOf(f), {seq: f.seq + 0.6 + i / 100,
                     reason: 'restart', positionUsd: f.positionAfter}));
             });
-            expect(evaluate(b).criteria.E4).toMatchObject({pass: true, exceptions: [], restarts: 2});
+            expect(e4(b)).toMatchObject({pass: true, exceptions: [], restarts: 2});
+        });
+
+        test('a restart alert whose seq is not an integer is an exception, never compared against 0', () => {
+            [undefined, null, '7', NaN, 1.5].forEach((bad) => {
+                const b = inMemory({days: 20, rate: always});
+                const prior = b.records.snapshot.filter((s) => s.reason === 'daily')[8];
+                // positionUsd 0 would pass the whole-ledger comparison if a bad seq were read as "before every fill"
+                const alert = {kind: 'alert', atMs: 1, code: 'restart', pointMs: prior.pointMs, positionUsd: 0,
+                    values: []};
+                if (bad !== undefined) {
+                    alert.seq = bad;
+                }
+                b.records.alert.push(alert);
+                b.records.snapshot.push(Object.assign({}, prior, {seq: prior.seq + 0.6, reason: 'restart'}));
+                // not renumbered: the bad seq is the point of the test
+                const r = evaluate(b).criteria.E4;
+                expect(r.pass).toBe(false);
+                expect(r.exceptions.map((x) => x.what)).toEqual(['restart alert without an integer seq']);
+            });
         });
 
         test('the tolerance is 10 USD: 9.99 off passes, 10.01 off fails, for both comparisons', () => {
