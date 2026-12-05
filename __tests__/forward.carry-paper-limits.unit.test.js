@@ -18,6 +18,7 @@ const loop = require('../scripts/forward/carry-paper-loop');
 const limits = require('../scripts/forward/carry-paper-limits');
 const runner = require('../scripts/forward/carry-paper');
 const D = require('../__mocks__/carryPaperDoubles');
+const evaluate = require('../src/forward/evaluate');
 
 const S = 1000;
 const MINUTE = 60 * S;
@@ -36,8 +37,9 @@ const HIGH = 0.00001;
  * (its content), `{error}` (a read error) or a function of the exchange time that returns one of those. `frozen` is
  * the runner's OF4 check (null: unchanged), given to the loop and to the hooks as the runner gives it.
  */
-async function attempt({start, horizon, store, reader = {}, kill, frozen, paper, extraHooks = {}} = {}) {
-    const clock = D.fakeClock(start, {horizonMs: horizon});
+async function attempt({start, horizon, store, reader = {}, kill, frozen, paper, extraHooks = {}, clock: given,
+    beforeStop} = {}) {
+    const clock = given || D.fakeClock(start, {horizonMs: horizon});
     const s = store || D.fakeLedgerStore();
     const opened = s.exists(DIR);
     const ledger = opened ? s.openLedger({dir: DIR}) : s.createLedger({dir: DIR, point0: POINT0_LINE});
@@ -65,6 +67,13 @@ async function attempt({start, horizon, store, reader = {}, kill, frozen, paper,
         },
         frozenCheck: frozen || (() => null),
     }), extraHooks);
+    if (beforeStop) {
+        const real = hooks.stop;
+        hooks.stop = (run, a) => {
+            beforeStop(a);
+            return real(run, a);
+        };
+    }
     let code;
     try {
         code = await loop.runAttempt({config: CONFIG, reader: r, ledger, paper: p, clock, restart: opened, hooks,
@@ -480,11 +489,20 @@ describe('ruling 6: the stop bar is the first bar that starts at or after the tr
             expect(writes[5][1]).toEqual({cause: 'RL1', positionUsd: 0, closeFillSeq: 8, lastSnapshotSeq: 9});
         });
 
+    test.each([[0.4, 0], [0.5, MINUTE], [-0.5, 0]])('#387: an exchange time of 08:05:00 + %d ms (the clock offset is '
+        + 'a midpoint) is rounded once: the alert atMs and the stop bar agree', async (frac, barOffset) => {
+        const {writes} = await stopAt(at805 + frac);
+        const alert = writes.find(w => w[0] === 'alert')[1];
+        expect(alert.atMs).toBe(Math.round(at805 + frac));
+        expect(limits.stopBarStart(alert.atMs)).toBe(at805 + barOffset);
+        expect(writes.find(w => w[0] === 'paperFill')[1].read.bar.time_ms).toBe(at805 + barOffset);
+    });
+
     test('`operator:RL<n>` writes the alert code RL<n>; `owner` an ALERT line only (rulings 4, errata 2)',
         async () => {
             for (const n of ['1', '2', '4', '5']) {
                 const {writes} = await stopAt(at805, {cause: `operator:RL${n}`});
-                expect(writes[0]).toEqual(['alert', {code: `RL${n}`, pointMs: T, values: [1]}]);
+                expect(writes[0]).toEqual(['alert', {code: `RL${n}`, pointMs: T, values: [1], atMs: at805}]);
                 expect(writes[writes.length - 1][1]).toMatchObject({cause: `operator:RL${n}`});
             }
             const {writes} = await stopAt(at805, {cause: 'owner'});
@@ -1031,4 +1049,92 @@ describe('#371 item 11: one progress line while a stop waits for its bar', () =>
         expect(ofKind(r.lines, 'paperFill')).toEqual([]);
         expect(r.err.filter(l => /stop pending/.test(l))).toEqual([]);
     });
+});
+
+describe('#387: the trip alert\'s atMs is the exact time the stop bar is chosen from, on every trip path', () => {
+    /**
+     * A fake clock that moves on by 1 ms at every read once `tripAt` is called: the runner's work between taking the
+     * trip time and writing the alert takes time, as on the host.
+     */
+    function tickingClock(start, horizon) {
+        const c = D.fakeClock(start, {horizonMs: horizon});
+        const read = c.now;
+        let ticking = false;
+        c.now = () => {
+            const t = read();
+            if (ticking) {
+                c.advance(1);
+            }
+            return t;
+        };
+        c.tripAt = (ms) => {
+            c.advance(ms - read());
+            ticking = true;
+        };
+        return c;
+    }
+
+    const T = P0 + DAY;
+    const changedAfter = (ms) => (now) => (now > ms ? {which: 'commit', reason: 'moved'} : null);
+    // Each path stops while short 10,000 USD after point 0, so the stop closes at a stop bar
+    const PATHS = [
+        ...['RL1', 'RL2', 'RL4', 'RL5'].map((c) => [`${c} from the limits after the daily snapshot`, c, (k) => ({
+            extraHooks: {checkLimits: ({after, line}) => (after === 'snapshot' && line.pointMs === T ?
+                {cause: c, values: [1]} : null)}})]),
+        ['RL5 from a 40% drawdown at the daily snapshot', 'RL5', () => {
+            const p = D.fakePaperAccount();
+            const real = p.snapshotOf;
+            p.snapshotOf = (a, m) => (m.markBarMs === T - MINUTE ? Object.assign(real(a, m),
+                {drawdownUsd: 0.4, drawdownBtc: 0.4}) : real(a, m));
+            return {paper: p};
+        }],
+        ['OF4 at the daily point', 'OF4', () => {
+            let now = 0;
+            return {kill: (t) => {
+                now = t;
+                return undefined;
+            }, frozen: () => changedAfter(P0 + HOUR)(now)};
+        }],
+        ...['RL1', 'RL2', 'RL4', 'RL5', 'OF1', 'OF2', 'OF3', 'OF4', 'OF5', 'OF6'].map((c) => [
+            `the kill switch \`operator:${c}\``, `operator:${c}`, () => ({
+                kill: (now) => (now >= P0 + 3 * HOUR ? `operator:${c}` : undefined)})]),
+        ['the kill switch `owner` with OF4 holding', 'OF4', () => {
+            let now = 0;
+            return {kill: (t) => {
+                now = t;
+                return t >= P0 + 3 * HOUR ? 'owner' : undefined;
+            }, frozen: () => changedAfter(P0 + HOUR)(now)};
+        }],
+    ];
+
+    const CASES = [];
+    for (const [name, cause, setup] of PATHS) {
+        for (const [when, delta] of [['1 ms before a minute boundary', -1], ['exactly on a minute boundary', 0]]) {
+            CASES.push([`${name}, tripped ${when}`, cause, setup, delta]);
+        }
+    }
+
+    test.each(CASES)('%s: the evaluator\'s stop bar from alert.atMs is the closing fill\'s bar',
+        async (name, cause, setup, delta) => {
+            const clock = tickingClock(P0 - MINUTE, T + DAY);
+            let boundary = null;
+            const r = await attempt(Object.assign({start: P0 - MINUTE, horizon: T + DAY, clock,
+                // the trip a whole minute or more after the time the runner reached the stop
+                beforeStop: () => {
+                    boundary = Math.ceil((clock.now() + MINUTE) / MINUTE) * MINUTE;
+                    clock.tripAt(boundary + delta);
+                }}, setup()));
+            expect(r.code).toBe(0);
+            const stopped = last(r.lines);
+            expect(stopped).toMatchObject({kind: 'stopped', cause, positionUsd: 0});
+            const close = ofKind(r.lines, 'paperFill').find((f) => f.cause === 'stop');
+            expect(close).toMatchObject({seq: stopped.closeFillSeq, laterBar: false});
+            // the alert carries the trip time itself, and lane B's evaluator places the stop bar from it
+            const tripMs = evaluate.tripMsOf({stopped: [stopped], alert: ofKind(r.lines, 'alert')});
+            expect(tripMs).toBe(boundary + delta);
+            expect(evaluate.stopBarStart(tripMs)).toBe(limits.stopBarStart(boundary + delta));
+            expect(close.barMs).toBe(evaluate.stopBarStart(tripMs));
+            expect(close.barMs).toBe(boundary);
+            expect(ofKind(r.lines, 'snapshot').pop()).toMatchObject({reason: 'stop', pointMs: boundary});
+        });
 });

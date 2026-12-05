@@ -233,11 +233,12 @@ async function runAttempt(ctx) {
     // ---------------------------------------------------------------- small helpers
 
     const exNow = () => clock.now() + S.offsetMs;
-    const append = (kind, record) => {
+    /** `atMs`: the record's exchange time, now unless given (a trip alert carries its trip time, #387). */
+    const append = (kind, record, atMs = exNow()) => {
         if (S.stopped) {
             throw new Error(`the attempt has stopped: refused a ${kind} line after the stopped line`);
         }
-        const line = ledger.append(kind, Object.assign(record, {atMs: Math.round(exNow())}));
+        const line = ledger.append(kind, Object.assign(record, {atMs: Math.round(atMs)}));
         S.stopped = kind === 'stopped';
         return line;
     };
@@ -269,9 +270,9 @@ async function runAttempt(ctx) {
         },
     };
 
-    function alert(code, {pointMs = null, positionUsd = null, values = []} = {}) {
+    function alert(code, {pointMs = null, positionUsd = null, values = [], atMs} = {}) {
         ctx.stderr(alertLine(code, values));
-        return append('alert', {code, pointMs, positionUsd, values});
+        return append('alert', {code, pointMs, positionUsd, values}, atMs);
     }
 
     /** The stop: `trip` is a cause, or a hook's `{cause, values}`. */
