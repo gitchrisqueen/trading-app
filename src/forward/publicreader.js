@@ -109,11 +109,32 @@ function assertInt(name, v) {
     }
 }
 
+// The most characters of an exchange error code that a PublicReadError message carries
+const MAX_CODE_TEXT = 64;
+
+/**
+ * Give up on an over-cap response: cancel the stream (not awaited, a failure is ignored, as on the refused-reply
+ * path) and abort the request, so the connection is freed before the caller throws.
+ */
+function abandon(stream, controller) {
+    try {
+        Promise.resolve(stream.cancel()).catch(() => {});
+    } catch (err) {
+        // A stream that cannot be cancelled is dropped with the aborted request
+    }
+    controller.abort();
+}
+
 /** Read a response body as text, refusing past maxBytes. */
-async function readBody(res, maxBytes) {
+async function readBody(res, maxBytes, controller) {
     const hasHeaders = res.headers && typeof res.headers.get === 'function';
     const declared = hasHeaders ? Number(res.headers.get('content-length')) : NaN;
     if (Number.isFinite(declared) && declared > maxBytes) {
+        if (res.body && typeof res.body.cancel === 'function') {
+            abandon(res.body, controller);
+        } else {
+            controller.abort();
+        }
         throw fail(`the response is larger than ${maxBytes} bytes`, 'too-large');
     }
     let text;
@@ -129,7 +150,7 @@ async function readBody(res, maxBytes) {
             }
             size += value.byteLength;
             if (size > maxBytes) {
-                await reader.cancel();
+                abandon(reader, controller);
                 throw fail(`the response is larger than ${maxBytes} bytes`, 'too-large');
             }
             text += decoder.decode(value, {stream: true});
@@ -203,7 +224,7 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
                 }
                 throw fail(`${method} could not be reached`, 'network', true);
             }
-            return parse(method, res);
+            return parse(method, res, controller);
         })();
         // `work` may reject after the deadline already won: keep that from being an unhandled rejection
         work.catch(() => {});
@@ -214,7 +235,7 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
         }
     }
 
-    async function parse(method, res) {
+    async function parse(method, res, controller) {
         const status = res.status;
         if (!(status >= 200 && status < 300) && res.body && typeof res.body.cancel === 'function') {
             // Free the connection: the body of a refused reply is never read
@@ -230,7 +251,7 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
         }
         let text;
         try {
-            text = await readBody(res, maxResponseBytes);
+            text = await readBody(res, maxResponseBytes, controller);
         } catch (err) {
             if (err instanceof PublicReadError) {
                 throw err;
@@ -249,7 +270,9 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
         if (body.error !== undefined && body.error !== null) {
             const code = body.error.code;
             const retriable = RETRIABLE_RPC_CODES.includes(code);
-            throw fail(`${method} answered a JSON-RPC error (code ${JSON.stringify(code)})`, 'rpc-error', retriable);
+            // The exchange's code is untrusted text: bound what the message carries
+            const codeText = String(JSON.stringify(code)).slice(0, MAX_CODE_TEXT);
+            throw fail(`${method} answered a JSON-RPC error (code ${codeText})`, 'rpc-error', retriable);
         }
         if (body.result === undefined) {
             throw fail(`${method} answered no result`, 'bad-shape');

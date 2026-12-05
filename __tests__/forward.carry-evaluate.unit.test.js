@@ -701,7 +701,8 @@ describe('the evaluation never places an order', () => {
         const seen = [...graph(path.join(ROOT, 'scripts/forward/carry-evaluate.js'))].map((f) =>
             f.replace(ROOT + path.sep, ''));
         expect(seen).toEqual(expect.arrayContaining(['scripts/backtest/run.js', 'src/forward/evaluate.js',
-            'src/forward/paperaccount.js', 'src/forward/ledger.js', 'src/backtest/holdout.js']));
+            'src/forward/paperaccount.js', 'src/forward/ledger.js', 'src/backtest/holdout.js',
+            'scripts/forward/carry-reproduce.js', 'src/forward/reproduce.js']));
         for (const banned of ['src/deribit.js', 'src/app.js', 'src/engine/livegate.js',
             'deribit-v2-ws-gitchrisqueen', 'ws']) {
             expect(seen).not.toContain(banned);
