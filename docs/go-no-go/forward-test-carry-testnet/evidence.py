@@ -24,12 +24,16 @@ Sections of the output:
                    of 8 weeks and the first completed round trip, capped at 26 weeks, would last. Two sets of start
                    days: the go/no-go out-of-sample span and the holdout year. As a cross-check, the entries and exits
                    the rule makes over the out-of-sample span are counted beside those in the committed fills of the
-                   G2 carry run (the backtest).
+                   G2 carry run (the backtest). For each start day it also reports whether the result would be
+                   "too few to tell" (section 7) and the largest whole-account drawdown, in USD and in BTC, of a
+                   daily approximation of C (the frozen rule's account), using the main market's daily opens and
+                   funding: how often F5 would fail on BTC's path alone.
 
 The carry signal here re-implements src/strategies/carry.js (signal, direction) in a few lines, for this comparison
 only. Python standard library only.
 """
 
+import bisect
 import datetime as dt
 import json
 import statistics
@@ -54,7 +58,8 @@ FILLS = 'docs/reports/2026-12-05-go-no-go-results/outputs/runs/gng-g2-carry-a1/f
 OOS_FROM, OOS_TO = '2020-05-01', '2025-11-01'
 HOLDOUT_FROM = '2025-12-01'
 HISTORY_FROM = int(dt.datetime(2020, 4, 20, 8, tzinfo=dt.timezone.utc).timestamp() * 1000)
-MIN_DAYS, CAP_DAYS = 56, 182
+MIN_DAYS, CAP_DAYS, LATE_ENTRY_DAYS = 56, 182, 14
+TAKER, TICK = 0.00035, 0.5  # the frozen config's taker fee; BTC-PERPETUAL's tick in USD
 
 
 def get(host, method, **params):
@@ -194,7 +199,6 @@ def open_moves():
 
 def daily_states(rows_by_time, days):
     """The rule's signal on each day (None when under minCoverage), by prefix sums, for long spans."""
-    import bisect
     times = sorted(rows_by_time)
     prefix = [0.0]
     for t in times:
@@ -218,31 +222,89 @@ def window_length():
     days = list(range(first, FUNDING_TO + 1, DAY))
     sig = daily_states(rows, days)
 
+    bars = get('www.deribit.com', 'get_tradingview_chart_data', instrument_name='BTC-PERPETUAL',
+               start_timestamp=days[0], end_timestamp=days[-1], resolution='1D')
+    opens = dict(zip(bars['ticks'], bars['open']))
+    price, last = [], None
+    for d in days:
+        last = opens.get(d, last)
+        price.append(last)
+    times = sorted(rows)
+    day_funding = []
+    for k, d in enumerate(days):
+        nxt = days[k + 1] if k + 1 < len(days) else d + DAY
+        day_funding.append(sum(rows[t] for t in times[bisect.bisect_right(times, d):bisect.bisect_right(times, nxt)]))
+
     def run(i0):
-        """Start flat at day index i0. Returns the test length in days (capped), whether a round trip completed, and
-        whether the rule entered at all before the cap."""
-        short = False
-        for k in range(i0, min(len(days), i0 + CAP_DAYS + 1)):
+        """Start flat at day index i0; decisions on days i0 .. i0+CAP_DAYS-1 (point P makes none). Returns the
+        length to P in days, whether a round trip completed strictly before P, and the day index of the last entry
+        (or None)."""
+        short, last_entry = False, None
+        for k in range(i0, min(len(days), i0 + CAP_DAYS)):
             x = sig[k]
             if x is None:
                 continue  # a skipped day keeps the position
             if not short and x > ENTRY:
-                short = True
+                short, last_entry = True, k
             elif short and not x > EXIT:
-                return max(MIN_DAYS, k - i0), True, True
-        return CAP_DAYS, False, short
+                return max(MIN_DAYS, k + 1 - i0), True, last_entry
+        return CAP_DAYS, False, last_entry
+
+    def too_few(i0, r):
+        """Section 7: no completed round trip, and no entry at least LATE_ENTRY_DAYS before P."""
+        return not r[1] and (r[2] is None or r[2] > i0 + r[0] - LATE_ENTRY_DAYS)
+
+    def c_drawdowns(i0, length):
+        """A daily approximation of C, the frozen rule's whole account from 1 BTC, flat at i0, to point P = i0 + length.
+        Short: the USD value grows by that day's funding; flat: the BTC balance is unchanged. Each state change, and
+        the notional close at P, costs the taker fee plus 2 ticks on one equity's worth. Returns the largest drawdown
+        of the daily equity in USD and in BTC."""
+        short, btc, usd_short = False, 1.0, None
+        path_usd, path_btc = [], []
+        for k in range(i0, i0 + length + 1):
+            px = price[k]
+            if short:
+                btc = usd_short / px
+            path_usd.append(btc * px)
+            path_btc.append(btc)
+            if k == i0 + length:
+                break
+            x = sig[k]
+            new = short if x is None else x > (EXIT if short else ENTRY)
+            if new != short:
+                btc *= 1 - (TAKER + 2 * TICK / px)
+                short = new
+                usd_short = btc * px if short else None
+            if short:
+                usd_short *= 1 + day_funding[k]
+
+        def mdd(xs):
+            peak, worst = xs[0], 0.0
+            for x in xs:
+                peak = max(peak, x)
+                worst = max(worst, 1 - x / peak)
+            return worst
+        if short:
+            path_usd[-1] *= 1 - (TAKER + 2 * TICK / price[i0 + length])
+            path_btc[-1] *= 1 - (TAKER + 2 * TICK / price[i0 + length])
+        return mdd(path_usd), mdd(path_btc)
 
     def study(lo, hi):
         idx = [i for i, d in enumerate(days) if ms(lo) <= d and d + CAP_DAYS * DAY <= min(ms(hi), days[-1])]
         res = [run(i) for i in idx]
         lengths = sorted(r[0] for r in res)
+        dds = [c_drawdowns(i, r[0]) for i, r in zip(idx, res)]
         return {'start_days': len(idx),
                 'first_start_utc': dt.datetime.fromtimestamp(days[idx[0]] / 1000, dt.timezone.utc).isoformat(),
                 'last_start_utc': dt.datetime.fromtimestamp(days[idx[-1]] / 1000, dt.timezone.utc).isoformat(),
                 'median_days': lengths[len(lengths) // 2], 'p75_days': lengths[int(0.75 * (len(lengths) - 1))],
                 'mean_days': statistics.fmean(lengths),
                 'share_reaching_cap_without_round_trip': sum(1 for r in res if not r[1]) / len(res),
-                'share_with_no_entry_by_cap': sum(1 for r in res if not r[1] and not r[2]) / len(res)}
+                'share_with_no_entry_by_cap': sum(1 for r in res if not r[1] and r[2] is None) / len(res),
+                'share_too_few_to_tell': sum(1 for i, r in zip(idx, res) if too_few(i, r)) / len(res),
+                'share_c_drawdown_above_30pct_usd_or_btc': sum(1 for u, b in dds if u > 0.30 or b > 0.30) / len(dds),
+                'c_drawdown_p95': {'usd': sorted(u for u, _ in dds)[int(0.95 * (len(dds) - 1))],
+                                   'btc': sorted(b for _, b in dds)[int(0.95 * (len(dds) - 1))]}}
 
     # Cross-check against the backtest: the rule's entries and exits over the out-of-sample decision days
     oos = [i for i, d in enumerate(days) if ms(OOS_FROM) <= d < ms(OOS_TO)]

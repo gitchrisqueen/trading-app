@@ -31,8 +31,10 @@ no order, used no API key and read only Deribit's public API (`public/` methods,
   stop for success. Early stops only on the risk limits and operational failures of section 3.
 - **The pass bar** (section 4) checks five things. F1: the live decisions are the frozen rule's. F2 and F3: the
   restated account's return and drawdown agree with the frozen backtest replayed over the same weeks, within a tolerance
-  fixed here. F4: the income net of every cost is at least 0. F5: the whole-account drawdown is at most 30%, in USD and
-  in BTC. Execution checks E1 to E4 also apply.
+  fixed here; these check the live runner, not carry's economics. F4: the income net of every cost is at least 0. F5:
+  the whole-account drawdown is at most 30%, in USD and in BTC. Execution checks E1 to E4 also apply. F5 depends mostly
+  on BTC's path: replaying the rule, it would have failed on 34.4% of out-of-sample windows and on none in the
+  holdout year (section 4.2), and such a fail is reported as a market-path fail.
 - **Before the test can start**, a live carry runner, its ledger, its risk limits, a liveness watcher, a flatten
   command, a holdout-guard purpose for the post-test read and an evaluation command must be built (section 9). From
   #72's checklist, #313 must land first, and #331 only if the runner subscribes to a channel. The rest belong to the
@@ -93,8 +95,8 @@ inverse contract"). So nothing the hedge needs is missing on the test network.
 
 The main market's figures agree with the go/no-go holdout year, which overlaps this window: two round trips
 ([verdict](../reports/2026-12-05-go-no-go-verdict.md), "Carry on the holdout year"). The test network's index price
-tracks the main market's: on one snapshot (evidence.json, `ticker`) the two indexes differed by 1.19 USD on about
-44,775 USD. That is one reading, not a study. Its funding comes from its own order book's premium over that index, and
+tracks the main market's: on one snapshot (evidence.json, `ticker`) the two indexes differed by 0.10 USD on about
+44,779 USD. That is one reading, not a study. Its funding comes from its own order book's premium over that index, and
 that book is a test book.
 
 ### 1.3 Can carry run faithfully on the test network?
@@ -159,8 +161,10 @@ order.
 | Never | A long position; a second order in a day except to complete a partly filled one, or the stop and end closes of sections 3.1 to 3.4; any order to a host other than `test.deribit.com` | The runner refuses any other API host even if the live-gate variables are set |
 
 The account must be flat on BTC-PERPETUAL with no open order before the first decision. It must be used by this runner
-alone: a dedicated test-network subaccount that holds only BTC. Its starting size does not matter, because every
-figure is a return.
+alone: a dedicated test-network subaccount that holds only BTC, at least **2 BTC** at point 0. Every figure is a
+return, but size sets contract rounding: one 10 USD contract is at most 0.017% of 2 BTC at a price of 30,000 USD, and
+less at higher prices, inside the 0.03% a fill that tau allows (section 4.2). B and C start at A's BTC equity at point
+0, so all three round alike.
 
 ## 2. The judged series
 
@@ -171,8 +175,8 @@ funding.
 | Series | What it is | Built from | Role |
 |---|---|---|---|
 | **A. Test-network account** | The account as the exchange reports it | the daily snapshot of `private/get_account_summary` (BTC equity) at 08:00, valued in USD at the test network's 1-minute close; fills, fees and funding from the ledger | Reported every day. Decides E1 to E4 and the risk limits |
-| **B. Restated account (decides)** | The live runner's decisions on main-market economics | Starts at 1 BTC. State changes (flat to short, short to flat) are filled at the main market's 1-minute open after the minute of the live fill, worsened by 2 ticks, the frozen slippage. The live fill's own slippage on the test network's book is reported in A and never enters B. B's resizes come from B's own equity through the frozen band, at 08:00, filled as the backtest fills. Fees at the frozen rates (taker 0.035%). Main-market hourly funding charged as the simulated broker charges it ([backtest-simbroker.md](../backtest-simbroker.md), "Account"). Valued in USD at the main market's 1-minute close | Decides F2 to F5 |
-| **C. Expected (frozen backtest)** | What the frozen backtest says the same weeks should give | `scripts/backtest/run.js` with `g2-carry.run.json`, changed only in `family`, `purpose`, `from` and `to` (the window), at 1 BTC, on main-market data | The comparison for F1 to F3 |
+| **B. Restated account (decides)** | The live runner's decisions on main-market economics | Starts at A's BTC equity at point 0. State changes (flat to short, short to flat) are filled at the main market's 1-minute open after the minute of the live fill, worsened by 2 ticks, the frozen slippage. The live fill's own slippage on the test network's book is reported in A and never enters B. B's resizes come from B's own equity through the frozen band, at 08:00, filled as the backtest fills. Fees at the frozen rates (taker 0.035%). Main-market hourly funding charged as the simulated broker charges it ([backtest-simbroker.md](../backtest-simbroker.md), "Account"). Valued in USD at the main market's 1-minute close | Decides F2 to F5 |
+| **C. Expected (frozen backtest)** | What the frozen backtest says the same weeks should give | `scripts/backtest/run.js` with `g2-carry.run.json`, changed only in `family`, `purpose`, `from`, `to` (the window) and `startingEquityBTC` (A's BTC equity at point 0), on main-market data | The comparison for F1 to F3 |
 
 Why B and not A decides is section 1.3. B follows the live state and the live fill times, so B minus C measures what
 live execution changed: the minutes between 08:00 and the live fill, any decision that differed, and any missed day. A
@@ -193,10 +197,14 @@ checked against A's own equity instead (E2).
 ### 3.1 Length, fixed now
 
 - **Start, fixed by the calendar:** point 0 is the first 08:00 UTC decision at least 24 hours after the freeze PR
-  (section 10) merges. The runner must be running for it. If it is not, that day counts as missed (OF1), and point 0
-  does not move. If the runner has made no decision within 7 days of point 0, the attempt is "Incomplete". The freeze
-  block records the main market's 7-day signal and the rule's state (flat or short) when the block is written, and the
-  result reports the time from the freeze PR's opening to its merge, so any choice of start date is visible.
+  (section 10) merges, and never before 2026-12-09 08:00 UTC, so that the signal's 8-day warm-up starts after the
+  spent holdout (section 4.3). After the merge the operator sets it in the unit as `CARRY_FWD_POINT0` (an ISO UTC
+  time, outside the config hash like the two values of section 5.1). The runner refuses to start without it, places no
+  order and records no decision before it, and writes it as the first line of the attempt's ledger. The runner must be
+  running for point 0. If it is not, that day counts as missed (OF1), and point 0 does not move; a second miss stops
+  the attempt (OF1). The freeze block records the main market's 7-day signal and the rule's state (flat or short) when
+  the block is written, and the result reports the time from the freeze PR's opening to its merge, so any choice of
+  start date is visible.
 - **End:** the first daily point P at which both of these hold: P is at least 56 days after point 0, and a round trip
   is complete strictly before P (an entry fill, flat to short, and a later exit fill, short to flat, both by the live
   runner inside the window). If no such P comes first, the end is point 0 plus 182 days. At P the runner takes the
@@ -219,18 +227,24 @@ out-of-sample decision days that replay makes 20 entries and 19 exits, the same 
 | A test starting flat on a given day | Out of sample (start days 2020-05-01 to 2025-05-03) | Holdout year (start days 2025-12-01 to 2026-06-05) |
 |---|---|---|
 | Start days | 1,829 | 187 |
-| Median length (days) | 68 | 182 |
-| 75th percentile (days) | 129 | 182 |
-| Mean (days) | 94.2 | 140.1 |
-| Reaches the 182-day cap with no completed round trip | 11.9% | 59.4% |
-| Makes no entry at all by the cap | 2.6% | 0.0% |
+| Median length (days) | 69 | 182 |
+| 75th percentile (days) | 130 | 182 |
+| Mean (days) | 94.6 | 140.2 |
+| Reaches the 182-day cap with no completed round trip | 12.1% | 59.9% |
+| Makes no entry at all by the cap | 2.7% | 0.0% |
+| "Too few to tell" (section 7: no completed round trip and no entry at least 14 days before P) | 3.4% | 0.0% |
+| C's whole-account drawdown above 30% in USD or in BTC (F5 would fail on BTC's path alone) | 34.4% | 0.0% |
 
 Start days next to each other share most of their future, so these are not independent trials. The holdout-year
 column describes one regime with about two round trips, not 187 separate tests. In that regime the test will most
-likely run the full 26 weeks and end with a position open, which section
-3.1 closes and charges. "Too few to tell" (section 7) therefore means **no entry by the cap**, not "no completed round
-trip": that happened on 2.6% of out-of-sample start days and on none in the holdout year. A test with an entry and no
-exit is judged on every criterion.
+likely run the full 26 weeks and end with a position open, which section 3.1 closes and charges. "Too few to tell"
+(section 7) therefore does not mean "no completed round trip". It means no completed round trip **and** no entry at
+least 14 days before P. A short held under about a week cannot pay for its round trip at the entry threshold (section
+4.2), so an entry in the last days before P would fail F4 by construction; 14 days is twice that payback. Worked case:
+no exit, and the only entry on day 175 of 182: too few to tell, not "Fails". The same, with the entry on day 100: judged
+on every criterion. The drawdown row uses a daily approximation of C built from the main market's daily opens and
+funding (evidence.py, `c_drawdowns`); on the holdout-year start days its 95th percentile in USD, 28.01%, equals the
+holdout run's own maximum drawdown.
 
 The end condition depends on the funding signal (when the rule exits), not on profit or loss. Nobody can steer it
 without changing the rule.
@@ -239,7 +253,9 @@ without changing the rule.
 
 The runner checks these after every decision and every 5 minutes. A limit that trips stops the test: the runner
 cancels any open order, closes the position with one reduce-only market order, writes one `ALERT` line and the
-`stopped` record, and exits. The verdict is "Stopped by a risk limit" (section 7).
+`stopped` record with its `cause` (section 3.4), and exits. If the close is refused it is tried once more after 60
+seconds; if that is refused too, the runner writes an `ALERT` naming the open position, creates the kill-switch file and
+exits, and the flatten step of section 3.4 applies. The verdict is "Stopped by a risk limit" (section 7).
 
 | # | Limit | Trips when | Why |
 |---|---|---|---|
@@ -289,6 +305,11 @@ retried.
    The owner, or the operator under the condition above, may run it. RL4 and the "Never" row of section 1.5 exempt it.
 4. Leave the kill-switch file in place. The attempt is over. A later attempt never reuses it (section 3.3).
 
+Every stop writes a `stopped` record with a `cause`: the limit (`RL1` to `RL6`) or failure (`OF1` to `OF6`) that
+tripped, `end` at point P, `owner`, or `operator:<RL or OF id>` when an operator used the kill switch because that
+condition held and the runner had not stopped. The runner writes it; the flatten command writes it when the runner
+could not. Section 7 reads the verdict row from it.
+
 ## 4. The pass bar
 
 Fixed now. Every threshold below is computed by the evaluation command of section 4.3, never by hand.
@@ -300,28 +321,32 @@ Fixed now. Every threshold below is computed by the evaluation command of sectio
 | F1 | **Decision parity.** (a) For every live decision, the frozen `signal` and `direction` on the funding rows the runner recorded give the state it recorded. (b) The live state equals C's state at every daily point | (a) no exception. (b) at most one point differs, and only a missed decision (OF1) or a point where the live rows and C's rows differ (each such point named, with both row sets) | A's decision records, C |
 | F2 | **Return agreement.** The whole-account return over the window, in USD and in BTC | B within ±tau of C, where tau = 0.25 percentage points + 0.65 percentage points x (number of state-change fills in B) | B, C |
 | F3 | **Drawdown agreement.** The whole-account maximum drawdown of the daily equity, in USD and in BTC | B's at most C's + tau | B, C |
-| F4 | **Income net of every cost.** Funding received minus fees minus slippage, over every fill and every hour held, in USD (each item at its own price) | at least 0 | B |
+| F4 | **Income net of every cost** (judged unless the result is "Too few to tell", section 7). Funding received minus fees minus slippage, over every fill and every hour held, in USD (each item at its own price) | at least 0 | B |
 | F5 | **Whole-account drawdown.** Maximum drawdown of the daily equity | at most 30%, in USD and in BTC | B |
 | E1 | Every daily decision recorded between 08:00:00 and 08:03:00 UTC | at most one missed | A |
 | E2 | Every order's amount equals the frozen rule's \|target - position\| from A's recorded equity and price, to 10 USD; the position after each fill equals the target, to 10 USD; no order outside the rule | no exception | A |
 | E3 | The ledger holds every trade and every funding and fee entry of the exchange's transaction log for the window; A's daily equity rebuilt from the ledger equals the exchange's snapshot within 0.01% | no exception | A |
 | E4 | After every restart, the reconciliation found the ledger's position before any order | no exception | A |
 
-The test passes only if every criterion holds and the runner made at least one entry fill (section 7).
+The test passes only if every criterion holds and the result is not "Too few to tell" (section 7).
 
 ### 4.2 Why each threshold
 
 - **F1.** The backtest and the runner call the same frozen functions on the same rows, so with the same inputs any
   difference is a bug. One missed day is allowed because a host can restart. A row-set difference is allowed because
   the endpoint, not the code, decides which rows exist at 08:00. Each one is named, so a reader can judge it.
-- **tau in F2 and F3.** B and C differ by design only in when a state change fills. C fills at the 08:00 1-minute open.
-  B fills at the main market's price at the live fill, which section 1.5 confirms by 08:05. On 365 days to 2026-12-04,
-  the absolute move of BTC-PERPETUAL on the main market from the 08:00 open to the 08:09 close had a 99th percentile of
-  0.614% (median 0.082%; evidence.json, `open_moves`); the window to 08:09 is wider than needed, so this errs loose. A
-  state change moves one equity's worth, so each costs or gains at most about that much: 0.65 points per state-change
-  fill. The fixed 0.25 points cover contract rounding (10 USD on an account of tens of thousands of USD, below 0.03% a
-  fill), the resizes that B and C make from their own equity, and funding on the minutes between the two fill times.
-  Both B and C charge 2 ticks of slippage. A test with one round trip has tau = 1.55 points.
+- **tau in F2 and F3.** B and C differ by design only in when a state change fills. C fills at the 08:00 1-minute
+  open. B fills at the main market's price at the live fill, which section 1.5 confirms by 08:05. On 365 days to
+  2026-12-04, the absolute move of BTC-PERPETUAL on the main market from the 08:00 open to the 08:09 close had a 99th
+  percentile of 0.614% (median 0.082%; evidence.json, `open_moves`); the window to 08:09 is wider than needed, so this
+  errs loose. A state change moves one equity's worth, so each costs or gains at most about that much: 0.65 points per
+  state-change fill. The fixed 0.25 points cover contract rounding (10 USD on an account of at least 2 BTC, section
+  1.5: at most 0.017% a fill at 30,000 USD, below 0.03%), the resizes that B and C make from their own equity, and
+  funding on the minutes between the two fill times. Both B and C charge 2 ticks of slippage. A test with one round
+  trip has tau = 1.55 points. **Power:** C is the same rule replayed on the same main-market data, not a forecast made
+  in advance, and tau is several times carry's whole income over the window (about 2.0% a year in the holdout year, so
+  about 0.3% over 56 days). A pass on F2 and F3 therefore says the live runner's account matches the rule's; it says
+  nothing about carry's economics.
 - **Why the return criterion is income, not total return (F4).** The whole-account return is mostly the price of BTC:
   the account is long BTC in USD while flat, and short BTC in BTC terms while short. Out of sample, the whole account's
   USD return had an annualised volatility of 37.78%
@@ -340,7 +365,10 @@ The test passes only if every criterion holds and the runner made at least one e
   months ([results](../reports/2026-12-05-go-no-go-results.md), section 2). A window of at most 26 weeks that loses more
   than the whole holdout year did, rounded up to 30%, contradicts the risk the go/no-go showed. This limit is set by
   BTC's price. A crash on flat days or a rally on short days fails it even when the rule worked. That is the risk an
-  owner would carry live, so it decides.
+  owner would carry live, so it decides. **False-fail rate:** replaying the rule from every start day (section 3.1),
+  C's own whole-account drawdown passed 30% in USD or in BTC on 34.4% of out-of-sample windows (95th percentile 42.0% in
+  USD, 68.0% in BTC) and on none of the holdout-year windows (evidence.json, `window_length`). When F5 is the only
+  failed criterion and C's drawdown also passed 30%, section 7 reports a market-path fail, not a strategy fail.
 
 ### 4.3 Recomputing the expectation, after the test, by a fixed command
 
@@ -363,7 +391,8 @@ threshold and the approval id are fixed before that data exists; the guard recor
 
 - It calls the holdout guard **once**, with a new purpose `forward` (section 9, item 5) and the owner's approval id,
   for the range from 8 days before point 0 to P. That covers the signal's warm-up and the window. The guard allows only
-  ranges that start after 2026-12-01 08:00 UTC, the end of the spent holdout.
+  ranges that start at or after 2026-12-01 08:00 UTC, the end of the spent holdout; point 0 is never before 2026-12-09
+  08:00 UTC (section 3.1), so the range always qualifies.
 - It runs C through `scripts/backtest/run.js` with the config of section 2, as a trial in the ledger (family
   `fwd-carry-testnet`).
 - It builds B from the attempt's ledger and the same main-market data, and A from the ledger and snapshots. It closes
@@ -379,12 +408,16 @@ the result states.
 
 A pass would mean:
 
-- the live runner made the frozen rule's decisions every day;
-- on data that did not exist when this was written, the account restated on main-market prices, funding and fees
-  behaved as the backtest says, in return and drawdown, net of every fill and cost;
-- the income covered every cost;
-- the account's drawdown stayed inside what the holdout year showed;
-- orders, fills, restarts and the ledger worked on a real exchange connection.
+- F1: the live runner made the frozen rule's decisions every day;
+- F2 and F3: the account built from the live decisions and fill times, on main-market prices, funding and fees,
+  matched the same rule replayed on the same data, within tau. This checks the runner, not carry (section 4.2,
+  "Power");
+- F4: on data that did not exist when this was written, carry's income covered every cost of every fill;
+- F5: the account's drawdown stayed inside what the holdout year showed;
+- E1 to E4: orders, fills, restarts and the ledger worked on a real exchange connection.
+
+F1 and F4 are the evidence a pass adds: F1 that the live runner is the rule, F4 that the rule's income covered its
+costs on unseen data. Nothing else in a pass speaks to carry's economics.
 
 A pass would not mean:
 
@@ -486,8 +519,10 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
   forward frozen commit from a dedicated clean checkout, with lingering enabled so it survives logout (as in
   preregistration.md, section 9). The host name and paths are in the private runbook, not here.
 - **Restart behaviour.** `Restart=on-failure`, `RestartSec=60`, at most 5 starts an hour, then the unit stays failed.
-  At every start the runner checks, in this order: the commit and config hashes (OF4), the API host is
-  `test.deribit.com` (otherwise it refuses to start), the exchange clock, the ledger's hash chain, and the exchange's
+  At every start the runner checks, in this order: the commit and config hashes (OF4), `CARRY_FWD_POINT0`, the API
+  host (`normalizeHost` of `src/engine/livegate.js` must equal the string `test.deribit.com` exactly, otherwise it
+  refuses to start, before any key is read; the main-market host must equal `www.deribit.com` exactly and never
+  receives the key), the exchange clock, the ledger's hash chain, and the exchange's
   position and open orders against the ledger (E4, OF3). Then it waits for the next 08:00 point. A start between 08:00
   and 08:03 with no decision for that day in the ledger makes it. A later start records the day as missed. After a
   host reboot the unit starts with no login session (lingering); the key reaches it then too (below). The runner exits
@@ -503,7 +538,8 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
   `ALERT` line to its own journal and posts it to the operator's existing alert channel, named in the private runbook,
   once per distinct failure per day. The operator receives it; nobody is paged. A unit that hit its restart limit, or
   died with a position open, is found within about an hour this way, not after two missed days. The watcher stands
-  down once the ledger holds a `stopped` record and the subaccount is flat. It shares the runner's host, so a lost
+  down once the ledger holds a `stopped` record and the ledger's last position is 0. It reads only the ledger and the
+  unit's state, and holds no key. It shares the runner's host, so a lost
   host silences both; that limit is accepted for a test network, and the operator's daily read of the journal is the
   backstop.
 - **The key.** A test-network API key issued on `test.deribit.com` for the dedicated subaccount, with account read and
@@ -513,9 +549,12 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
     folder named in the private runbook, holding only `DERIBIT_API_KEY` and `DERIBIT_API_SECRET`. The owner fills it
     from the 1Password item. This is how the host's unattended units read secrets, and it works after a reboot with no
     login session.
-  - **Commands run by hand** (the flatten command of section 3.4, the smoke order of the pre-start checks) get the key
-    from the same item through the operator's secret helper, `agent-secret run "Deribit Testnet" <field> <variable> --
-    <command>`, once for each of the two variables, so the key never appears in the shell, its history or a log.
+  - **Commands run by hand** (the flatten command of section 3.4) get the key from the same item through the
+    operator's secret helper, `agent-secret run "Deribit Testnet" <field> <variable> -- <command>`, nested once for
+    each of the two variables, so the key never appears in the shell, its history or a log.
+  - **The smoke subaccount.** The pre-start smoke order and flatten check run on a second, separate test subaccount,
+    with its own key (trade scope on that subaccount only), kept in two other fields of the same 1Password item. That
+    key never touches the account under test, and the runner never holds it.
   - The key is never written to the repository, the unit file, the ledger or a log. Rotating or revoking it is the
     owner's: the owner updates the item and the file together. A rejected key (OF5) or an unexpected account reset
     triggers a rotation review.
@@ -523,7 +562,8 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
 - **Pre-start checks**, run on the forward frozen commit before the freeze PR opens, each recorded with its evidence
   in the freeze block:
   - the reproduction check of section 5.1;
-  - the subaccount is flat, has no open order and holds BTC only;
+  - the subaccount is flat, has no open order, holds BTC only, and holds at least 2 BTC;
+  - a start with `CARRY_FWD_POINT0` unset, or set in the future, places no order and records no decision;
   - the unit refuses a non-test host (a dry start with a wrong host);
   - after a reboot with no login session, the unit starts and reads the key from its `EnvironmentFile=`;
   - the runner refuses to start when `CARRY_FWD_EXPECTED_COMMIT` or `CARRY_FWD_CONFIG_SHA256` does not match;
@@ -531,8 +571,8 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
     exist;
   - the kill switch halts it (one start with the file present);
   - stopping the unit makes the watcher post its `ALERT` within about an hour;
-  - one manual smoke order and its reversal, and one run of the flatten command, on a **different** test subaccount,
-    so that the account under test starts untouched.
+  - one manual smoke order and its reversal, and one run of the flatten command, on the smoke subaccount, so that the
+    account under test starts untouched.
 
 ## 7. The verdict table
 
@@ -540,21 +580,25 @@ Taken in this order; the first row that applies is the result.
 
 | Result | When |
 |---|---|
-| **Incomplete** | Stopped for an operational failure (OF1 to OF6) or by the owner, or the evaluation command could not compute the criteria |
-| **Stopped by a risk limit** | RL1 to RL6 tripped |
+| **Stopped by a risk limit** | The `stopped` cause is `RL1` to `RL5`, `RL6` from a halt in the risk state file, or `operator:RL<n>` |
+| **Incomplete** | The cause is `OF1` to `OF6`, `operator:OF<n>` or `owner` (the owner's kill switch with no RL or OF condition holding), or the evaluation command could not compute the criteria |
 | **Fails execution** | Any of E1 to E4 fails |
-| **Too few to tell** | No entry fill by the 182-day cap |
+| **Too few to tell** | No completed round trip, and no entry fill at least 14 days before P (section 3.1) |
+| **Fails on market path** | F5 is the only failed criterion, and C's own drawdown also passed 30% in the same currency |
 | **Fails** | Any of F1 to F5 fails |
 | **Passes** | Every criterion holds |
+
+The first two rows read the `stopped` record's `cause` (section 3.4), so each way of stopping maps to one row.
 
 The sentences, with `<...>` filled from the result:
 
 | Result | Sentence |
 |---|---|
-| Passes | "The funding-carry strategy passed its forward test on Deribit's test network. Over `<n>` days from `<start>` to `<end>` the live runner made every decision of the frozen rule. The account restated on main-market prices, funding and fees returned `<b_usd>`% in USD and `<b_btc>`% in BTC, against `<c_usd>`% and `<c_btc>`% for the backtest over the same days. Its income net of every cost was `<f4>` USD. Its largest drawdown was `<dd_usd>`% in USD and `<dd_btc>`% in BTC. One window of `<k>` entries cannot show an edge: this shows the runner implemented the rule, the forward economics matched the backtest and the income covered its costs. It is a reason for the owner to decide on live trading, not a decision to trade live." |
+| Passes | "The funding-carry strategy passed its forward test on Deribit's test network. Over `<n>` days from `<start>` to `<end>` the live runner made every decision of the frozen rule. The account restated on main-market prices, funding and fees returned `<b_usd>`% in USD and `<b_btc>`% in BTC, against `<c_usd>`% and `<c_btc>`% for the backtest over the same days. Its income net of every cost was `<f4>` USD. Its largest drawdown was `<dd_usd>`% in USD and `<dd_btc>`% in BTC. This shows the live runner implemented the rule and, on unseen data, the rule's income covered its costs. One window of `<k>` entries cannot show an edge, and the agreement with the backtest checks the runner, not carry's economics. It is a reason for the owner to decide on live trading, not a decision to trade live." |
+| Fails on market path | "The funding-carry strategy's forward test on Deribit's test network failed its drawdown limit on BTC's price path: the account fell `<dd>`% in `<currency>`, and the frozen rule replayed on the same data fell `<c_dd>`%. The runner and the rule behaved as specified. Live trading is not proposed." |
 | Fails | "The funding-carry strategy failed its forward test on Deribit's test network (`<failed criteria with values>`). Live trading is not proposed." |
 | Fails execution | "The live carry runner failed its execution checks on Deribit's test network (`<failed checks>`). The strategy was not tested; live trading is not proposed." |
-| Too few to tell | "The funding-carry strategy's forward test on Deribit's test network had too few trades to tell: no entry in 182 days. Live trading is not proposed." |
+| Too few to tell | "The funding-carry strategy's forward test on Deribit's test network had too few trades to tell: no completed round trip and no entry at least 14 days before the end (`<k>` entries in `<n>` days). Live trading is not proposed." |
 | Stopped by a risk limit | "The funding-carry strategy's forward test on Deribit's test network was stopped by a risk limit (`<limit>`, `<value>`, `<time>`). Live trading is not proposed." |
 | Incomplete | "The funding-carry strategy's forward test on Deribit's test network did not finish (`<reason>`): no verdict." |
 
@@ -570,8 +614,8 @@ reported in the same words and with the same prominence. Testing carry again nee
 | # | Decision | Recommended | Why |
 |---|---|---|---|
 | O1 | Which version runs (section 1.4) | Option 1: main-market signal, test-network orders, judged on the restated account B | The test network's funding is not the main market's (hourly correlation 0.05); judging A would measure it |
-| O2 | One approval id for the single post-test read of main-market data over the window (section 4.3), and the guard purpose `forward` that reads only after 2026-12-01 08:00 UTC | Issue it now, recorded in the freeze block | Fixing it before the test means the read cannot be chosen after the results are seen |
-| O3 | A dedicated test-network subaccount, and its API key (account read and trade only, no wallet or withdrawal scope) stored in 1Password item "Deribit Testnet", readable by the secret helper without a login session | Create them before the pre-start checks | Keys are the owner's to create; the subaccount keeps this test apart from any zone-engine testnet run |
+| O2 | One approval id for the single post-test read of main-market data over the window (section 4.3), and the guard purpose `forward` that reads only at or after 2026-12-01 08:00 UTC | Issue it now, recorded in the freeze block | Fixing it before the test means the read cannot be chosen after the results are seen |
+| O3 | A dedicated test-network subaccount holding at least 2 BTC, and its API key (account read and trade only, no wallet or withdrawal scope); a second smoke subaccount with its own key; both keys in the 1Password item "Deribit Testnet", one field per value; and the unit's `EnvironmentFile=` filled from the first | Create them before the pre-start checks | Keys are the owner's to create; the subaccount keeps this test apart from any zone-engine testnet run |
 
 ## 9. What must be built before the start
 
@@ -580,12 +624,12 @@ Each item is its own reviewed PR. Sizes: S under a day, M one to two days, L thr
 | # | Item | Size | Depends on |
 |---|---|---|---|
 | 1 | Main-market public funding reader: `public/get_funding_rate_history` only, no credentials, a test that it cannot send any `private/` method | S | |
-| 2 | Live carry runner (`scripts/forward/carry-testnet.js`): the clock, timing and decision of section 1.5, calling the frozen functions; one market order through `src/deribit.js`; fill confirmation; refuses any host but `test.deribit.com`. With a parity test: on recorded inputs its decisions equal `CarryStrategy`'s | L | 1, #313 |
-| 3 | Ledger and snapshots (section 5.3): hash-chained JSON Lines, transaction-log reconciliation, identity fields never stored | M | 2 |
+| 2 | Live carry runner (`scripts/forward/carry-testnet.js`): the clock, timing and decision of section 1.5, calling the frozen functions; `CARRY_FWD_POINT0`, `CARRY_FWD_EXPECTED_COMMIT` and `CARRY_FWD_CONFIG_SHA256`; one market order through `src/deribit.js`; fill confirmation; refuses any host but exactly `test.deribit.com` before reading the key, with tests on lookalike hosts. With a parity test: on recorded inputs its decisions equal `CarryStrategy`'s | L | 1, #313 |
+| 3 | Ledger and snapshots (section 5.3): hash-chained JSON Lines, transaction-log reconciliation, an allowlist of stored fields per ledger file with a test that fails on any other key (so no account identity reaches the public result) | M | 2 |
 | 4 | Risk limits RL1 to RL6, the stop procedure, operational checks OF1 to OF6, `ALERT` and `STATUS` lines | M | 2, 3 |
-| 5 | Holdout guard purpose `forward`: one call per approval id, ranges only after 2026-12-01 08:00 UTC, logged in `eval/holdout-access.jsonl` | S | |
+| 5 | Holdout guard purpose `forward`: one call per approval id, ranges only at or after 2026-12-01 08:00 UTC, logged in `eval/holdout-access.jsonl` | S | |
 | 6 | Evaluation command `scripts/forward/carry-evaluate.js` (section 4.3): C through `run.js`, B from the ledger, A, F1 to F5, E1 to E4, the verdict row | L | 3, 5 |
-| 7 | The unit and runbook: a public template of `carry-fwd-testnet.service`, with the private runbook naming the host, paths, the alert channel and the secret helper call | S | 2 |
+| 7 | The unit and runbook: a public template of `carry-fwd-testnet.service` with systemd sandboxing (`NoNewPrivileges`, `ProtectSystem`, `PrivateTmp`, writes only to the state folder) and a lockfile install (`npm ci`); the private runbook names the host, paths, the alert channel, the secret helper call, and the install, start, stop and removal commands | S | 2 |
 | 8 | Liveness watcher `carry-fwd-watch.timer` and its script (section 6) | S | 3, 7 |
 | 9 | Flatten command `scripts/forward/carry-flatten.js` (section 3.4): one reduce-only market order on `test.deribit.com` only, appended to the ledger | S | 2, 3 |
 | 10 | #313 (open) | M | |
@@ -603,21 +647,25 @@ Filled by the forward freeze PR, before the first order. That PR changes nothing
 - Forward frozen commit:
 - Merge commits of section 9 items 1 to 10:
 - sha256 of `g2-carry.run.json`, `src/strategies/carry.js`, `src/strategies/tsmom.js` (must equal section 1.1):
-- sha256 of the runner config:
+- sha256 of the runner config, and of `package-lock.json` at the forward frozen commit:
+- Starting BTC equity of the subaccount (at least 2 BTC):
 - Main-market 7-day signal and the rule's state when this block is written; the fee fields on both hosts:
 - Reproduction check of section 5.1 (fills and hedged-day series equal the committed G2 outputs; ledger sha256
   reported):
 - Forward-read approval id (O2):
 - Pre-start checks of section 6, with their evidence:
-- Attempt id. Point 0 is not filled here: it is the first 08:00 UTC at least 24 hours after this PR merges, and the
-  runner writes it as the first line of the attempt's ledger; the result reports it:
+- Attempt id. Point 0 is not filled here: it is the first 08:00 UTC at least 24 hours after this PR merges and not
+  before 2026-12-09 08:00 UTC; the operator sets it as `CARRY_FWD_POINT0`, and the runner writes it as the first line
+  of the attempt's ledger. A later attempt's freeze PR replaces these lines; the earlier block stays in git history and
+  its result:
 <!-- forward-freeze:end -->
 
 ## Sources
 
 - [evidence.py](forward-test-carry-testnet/evidence.py) and its output
-  [evidence.json](forward-test-carry-testnet/evidence.json) (read 2026-12-05 06:31 UTC). They hold the instrument and
-  fee table, a price snapshot, the funding comparison, the 08:00 price moves and the window-length study. Run from the
+  [evidence.json](forward-test-carry-testnet/evidence.json) (read 2026-12-05 06:49 UTC). They hold the instrument and
+  fee table, a price snapshot, the funding comparison, the 08:00 price moves, and the window-length study with its
+  "too few to tell" and drawdown rates. Run from the
   repository root:
 
   ```bash
