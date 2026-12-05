@@ -252,8 +252,11 @@ function readLedger(ledgerPath, fsApi, nowMs = Infinity) {
     try {
         const stat = fsApi.statSync(ledgerPath);
         const file = stat.isDirectory() ? path.join(ledgerPath, LEDGER_FILE) : ledgerPath;
-        const size = stat.isDirectory() ? fsApi.statSync(file).size : stat.size;
-        if (size > MAX_LEDGER_BYTES) {
+        const fileStat = stat.isDirectory() ? fsApi.statSync(file) : stat;
+        if (typeof fileStat.isFile === 'function' && !fileStat.isFile()) {
+            // a FIFO or a device would block the read until the unit's timeout
+            unreadable = 'notfile';
+        } else if (fileStat.size > MAX_LEDGER_BYTES) {
             unreadable = 'toolarge';
         } else {
             text = fsApi.readFileSync(file, 'utf8');
@@ -352,6 +355,12 @@ function deriveInactiveReason(systemd, hasStopped) {
     return 'unknown';
 }
 
+/** The 08:00 UTC point at or before a time. */
+function pointAtOrBefore(ms) {
+    const p = Math.floor(ms / DAY_MS) * DAY_MS + POINT_OFFSET_MS;
+    return p <= ms ? p : p - DAY_MS;
+}
+
 /**
  * Builds the status object from the unit's state, the ledger and the clock. Pure.
  * @returns {{status: Object, reasonLabel: (string|null)}}
@@ -376,8 +385,13 @@ function buildStatus({unit, systemd, ledger, nowMs}) {
     }
 
     // A missed point: a failed read of a point that has no decision (the runner never catches a missed day up)
-    const missed = [...ledger.missedCandidates].filter((pointMs) => !ledger.decisionPoints.has(pointMs))
-        .sort((a, b) => a - b);
+    // The end point P has no decision by design: a failed read at P is followed by the `stopped` record with cause
+    // `end`, and the runner never counts P as a missed day. So after an end stop, the point of the stop's day and
+    // any later one are not missed points.
+    const endPoint = ledger.stopped && ledger.stopped.cause === 'end' ?
+        pointAtOrBefore(ledger.stopped.atMs) : Infinity;
+    const missed = [...ledger.missedCandidates]
+        .filter((pointMs) => !ledger.decisionPoints.has(pointMs) && pointMs < endPoint).sort((a, b) => a - b);
 
     const failing = [];
     if (!unitActive) {

@@ -18,7 +18,8 @@
 # The checkout must be a plain clone: its .git is a folder. A git worktree has a .git file that points outside the
 # checkout, and the runner's read of the commit cannot follow it inside this sandbox.
 # The two ExecStartPre= lines run in order, inside the sandbox below, and a failed one writes no ledger record:
-#   1. refuses a checkout that is not a plain clone, or whose git configuration sets core.fsmonitor (in any scope).
+#   1. refuses a checkout that is not a plain clone, or whose git configuration sets core.fsmonitor (as the sandbox
+#      sees it: the checkout's and the system's, not the home folder's). A git failure refuses too.
 #      core.fsmonitor names a program that git runs on every `git status`, so it is checked before line 2 runs it.
 #   2. the clean-checkout part of OF4 (coordinator ruling 4 on #338): `git status --porcelain` of the checkout must
 #      print nothing, or the start fails with one ALERT line. A git error fails it too. --no-optional-locks keeps git
@@ -53,7 +54,7 @@ Environment=CARRY_FWD_EXPECTED_COMMIT=<FORWARD_FROZEN_COMMIT>
 Environment=CARRY_FWD_CONFIG_SHA256=<RUNNER_CONFIG_SHA256>
 Environment=CARRY_FWD_POINT0=<POINT0_ISO_UTC>
 Environment=TRADING_KILL_SWITCH_FILE=<KILL_SWITCH_FILE>
-ExecStartPre=/usr/bin/env sh -c 'test -d <CHECKOUT>/.git || { echo "ALERT | carry-fwd | start condition: the checkout is not a plain clone (.git is not a folder) | use the dedicated plain clone, not a git worktree" >&2; exit 1; }; if git -C <CHECKOUT> config --get core.fsmonitor >/dev/null; then echo "ALERT | carry-fwd | start condition: the checkout sets core.fsmonitor | remove it from the git configuration" >&2; exit 1; fi'
+ExecStartPre=/usr/bin/env sh -c 'test -d <CHECKOUT>/.git || { echo "ALERT | carry-fwd | start condition: the checkout is not a plain clone (.git is not a folder) | use the dedicated plain clone, not a git worktree" >&2; exit 1; }; git -C <CHECKOUT> config --get core.fsmonitor >/dev/null; rc=$$?; if [ $$rc -eq 0 ]; then echo "ALERT | carry-fwd | start condition: the checkout sets core.fsmonitor | remove it from the git configuration" >&2; exit 1; elif [ $$rc -ne 1 ]; then echo "ALERT | carry-fwd | start condition: git config failed | restore the forward frozen checkout" >&2; exit 1; fi'
 ExecStartPre=/usr/bin/env sh -c 'out=$$(git --no-optional-locks -C <CHECKOUT> status --porcelain) || { echo "ALERT | carry-fwd | OF4 clean checkout: git status failed | restore the forward frozen checkout" >&2; exit 1; }; test -z "$$out" || { echo "ALERT | carry-fwd | OF4 clean checkout: the checkout has a modified or untracked file | restore the forward frozen checkout" >&2; exit 1; }'
 ExecStart=<NODE_PATH> scripts/forward/carry-paper.js
 Restart=on-failure

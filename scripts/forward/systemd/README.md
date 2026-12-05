@@ -46,8 +46,9 @@ runner writes the POINT0 line of its ledger.
   unit's user. If `node` lives under the home folder, bind its folder read-only too.
 - The dedicated checkout must be a **plain clone**, never a git worktree. A worktree's `.git` is a file that points
   outside the checkout, and the runner's read of the commit cannot follow it inside the sandbox, so the runner stops
-  at its first start. The checkout's git configuration must also set no `core.fsmonitor` (in any scope): it names a
-  program that git runs on every `git status`. Both are the first `ExecStartPre=` line, which fails the start with
+  at its first start. The checkout's git configuration must also set no `core.fsmonitor` (the check sees the checkout's
+  and the system's configuration; the sandbox hides the home folder's): it names a program that git runs on every
+  `git status`. Both are the first `ExecStartPre=` line, which fails the start with
   one `ALERT` line and no ledger record before the status check can run anything.
 - Lingering lets the units run and survive a reboot with no login session: `loginctl enable-linger <user>`. Check it
   with `loginctl show-user <user> -p Linger`, which must print `Linger=yes`.
@@ -60,7 +61,9 @@ runner writes the POINT0 line of its ledger.
 - The runner unit's second `ExecStartPre=` runs `git status --porcelain` in the checkout and fails the start on any
   output (the clean-checkout part of OF4). `git` must be on the user manager's `PATH`, and the checkout must hold no
   modified or untracked file that `.gitignore` does not cover: `npm ci` writes only `node_modules/`, which it covers.
-  A failed `ExecStartPre=` writes no ledger record. The watcher reports it as `start-condition-failed`.
+  A failed `ExecStartPre=` writes no ledger record. The watcher reports it as `start-condition-failed` while the unit
+  waits to restart (systemd restarts it by itself every 60 s once the checkout is restored), and as `start-limit-hit`
+  once five starts have failed.
 - **The user journal must be persistent.** The `ALERT` and `STATUS` lines are read from `journalctl --user`, and a
   volatile journal loses them at a reboot. Set `Storage=persistent` in the journal configuration (or keep `auto` with
   the journal folder present), then check after the reboot of step 3 that `journalctl --user -u
@@ -179,7 +182,11 @@ Without one:
    `inactive_reason: null`. A day the runner missed while it was down stays in the ledger, and the status file counts
    it in `missed_points`.
 
-If the unit fails again at once, do not repeat the loop: read the journal, and follow section 3.3.
+A unit that was down for two or more daily points stops itself at its next start with cause `OF1` (the runner records
+the late misses, and the second one stops it, section 3.3). That is expected, not a failed recovery: read the stopped
+record, and the next step is a new attempt. If the unit fails again at once without a stop, do not repeat the loop:
+read the journal, and follow section 3.3. A record of `stopped` shows in the status file as `stopped`, and in
+`ledger.jsonl` as the line with `"kind":"stopped"`.
 
 ## Rollback
 
@@ -190,6 +197,11 @@ from loading it. The one-line rollback of the unit is
 daemon-reload && systemctl --user restart carry-fwd-paper.service`. Run the restart only when the unit was running,
 and only when the ledger holds no `stopped` record. A restart counts toward the start limit.
 
+The watcher's files have the same rollback. Keep `.prev` copies of `carry-fwd-watch.service` and of
+`carry-fwd-watch.service.d/10-paths.conf` (a drop-in folder loads only names ending in `.conf`, so `10-paths.conf.prev`
+is inert), and roll back with `mv` and `systemctl --user daemon-reload`. The watcher needs no restart:
+the timer starts a fresh run at the next quarter past.
+
 ## A second attempt
 
 A new attempt (section 3.3) needs a new freeze PR, a new empty state folder, a new ledger and a new kill-switch path,
@@ -197,14 +209,19 @@ and the old folder and kill-switch file stay untouched as the record of the stop
 
 1. Disable the timer first, so that no run looks at a folder that is about to change:
    `systemctl --user disable --now carry-fwd-watch.timer`.
-2. In a private copy of `carry-fwd-paper.service`: the new `CARRY_FWD_EXPECTED_COMMIT`, `CARRY_FWD_CONFIG_SHA256`,
+2. Move the dedicated plain clone to the new forward frozen commit and install from the lockfile
+   (`npm ci --ignore-scripts`). Check that `git -C <CHECKOUT> rev-parse HEAD` prints the new `<FORWARD_FROZEN_COMMIT>`
+   and that `git -C <CHECKOUT> status --porcelain` prints nothing. The runner checks the commit at every start, so the
+   unit must not start on the old checkout.
+3. In a private copy of `carry-fwd-paper.service`: the new `CARRY_FWD_EXPECTED_COMMIT`, `CARRY_FWD_CONFIG_SHA256`,
    `CARRY_FWD_POINT0` and `TRADING_KILL_SWITCH_FILE`, and the new state folder in `BindPaths=` and `ReadWritePaths=`.
    The new kill-switch path lies inside the new state folder.
-3. In the watcher's `carry-fwd-watch.service.d/10-paths.conf`: `CARRY_FWD_WATCH_LEDGER` set to the new ledger, and in
+4. In the watcher's `carry-fwd-watch.service.d/10-paths.conf`: `CARRY_FWD_WATCH_LEDGER` set to the new ledger, and in
    `carry-fwd-watch.service` the new state folder in both `BindReadOnlyPaths=` and `ReadOnlyPaths=`. Give the new
    attempt its own `CARRY_FWD_WATCH_STATUS` file, so that the old status file stays as the record.
-4. Run `systemctl --user daemon-reload`, repeat the state-folder check of step 8 on the new config, start the runner
-   unit, check that it waits for point 0, and only then run `systemctl --user enable --now carry-fwd-watch.timer`.
+5. Run `systemctl --user daemon-reload` and `systemctl --user reset-failed carry-fwd-paper.service` (the old attempt's
+   unit may sit failed), repeat the state-folder check of step 8 on the new config, start the runner unit, check that
+   it waits for point 0, and only then run `systemctl --user enable --now carry-fwd-watch.timer`.
    Every check of section 6 is repeated for a new attempt.
 
 ## What the watcher reads and writes
@@ -250,7 +267,9 @@ One JSON object, schema `carry-fwd-watch-status/1`, with exactly these fields:
 - `status_line_today`: `true` when today's 08:00 point has a `decision` record in the ledger, else `false`. It is
   `false` until that record is written, and before point 0: only `failing_checks` says whether that is a failure.
 - `missed_points` and `last_missed_point`: how many points the runner recorded as missed (a `read-failed` alert for a
-  point that has no `decision` record), and the newest of them, or `null`. A first miss is survived (a second is OF1),
+  point that has no `decision` record), and the newest of them, or `null`. The end point is not a missed point: after a
+  `stopped` record with cause `end`, the point of that day and any later one are left out. A first miss is survived
+  (a second is OF1),
   raises no `failing_checks` id and leaves only this mark, so the daily reader reads it here. A failed fill read
   (OF6) is not a missed point: its point has a decision.
 - `snapshot_age_hours`: the age of the newest `snapshot` record, to 0.1 hour, or `null`.
@@ -273,9 +292,11 @@ One JSON object, schema `carry-fwd-watch-status/1`, with exactly these fields:
   the runner cannot write a record then: the text names both and says to read the journal before any start.
 - `not-loaded`: the unit is not installed.
 - `start-condition-failed`: an `ExecStartPre=` failed, so the runner never ran and no ledger record was written
-  (`Result` is `exit-code` and `ExecMainStatus` is 0, as systemd reports it when the main process never started). The
-  clean-checkout check is the usual cause: restore the forward frozen checkout and start the unit, and see "Recovery
-  after start-limit-hit" if the limit was reached meanwhile.
+  (`Result` is `exit-code` and `ExecMainStatus` is 0, as systemd 255 reports it when the main process never started;
+  another version may
+  report `failed` or `unknown`, so read the `systemd` fields too). The clean-checkout check is the usual cause: restore
+  the forward frozen checkout, and the unit restarts itself within 60 s (start it by hand only if it shows `failed`),
+  and see "Recovery after start-limit-hit" if the limit was reached meanwhile.
 - `unknown`: anything else, for example a unit that is restarting. Read the raw `systemd` fields.
 
 `failing_checks` holds these ids:

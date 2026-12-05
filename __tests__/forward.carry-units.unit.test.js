@@ -196,7 +196,13 @@ describe('carry-fwd-paper.service', () => {
             expect(r.stderr).toMatch(/ALERT \| carry-fwd \| start condition: the checkout sets core.fsmonitor/);
             git(repo, 'config', 'core.fsmonitor', 'false');
             expect(runIn(repo).status).toBe(1);
+            // a broken git configuration (neither "set" nor "not set") also refuses
             git(repo, 'config', '--unset', 'core.fsmonitor');
+            fs.writeFileSync(path.join(repo, '.git', 'config'), '[core\n');
+            r = runIn(repo);
+            expect(r.status).toBe(1);
+            expect(r.stderr).toMatch(/start condition: git config failed/);
+            fs.writeFileSync(path.join(repo, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n');
             expect(runIn(repo).status).toBe(0);
             expect(runIn(path.join(tmp, 'not-a-repo')).status).toBe(1);
         } finally {
@@ -376,6 +382,22 @@ describe('#352 README and unit comments', () => {
         expect(part).toMatch(/reset-failed carry-fwd-paper\.service[\s\S]*systemctl --user start carry-fwd-paper\.service/);
         expect(part).toMatch(/inactive_reason[^.]*start-limit-hit/);
         expect(part).toMatch(/never[^.]*stopped record|stopped record[^.]*never/i);
+    });
+
+    test('a second attempt moves the checkout to the new frozen commit before the unit starts, and resets the unit', () => {
+        const at = text.indexOf('A second attempt');
+        const part = text.slice(at, at + 3500);
+        expect(part).toMatch(/npm ci --ignore-scripts[\s\S]*rev-parse HEAD[\s\S]*status --porcelain/);
+        expect(part).toMatch(/reset-failed carry-fwd-paper\.service[\s\S]*enable --now carry-fwd-watch\.timer/);
+    });
+
+    test('the rollback covers the watcher unit and its drop-in too', () => {
+        expect(text).toMatch(/Rollback[\s\S]*carry-fwd-watch\.service\.d\/10-paths\.conf[\s\S]*\.prev/);
+    });
+
+    test('a recovery that ends in an OF1 stop is called expected, and the stopped record is named', () => {
+        expect(text).toMatch(/stops itself at its next start with cause `OF1`/);
+        expect(text).toMatch(/"kind":"stopped"/);
     });
 
     test('one-line rollback of a unit', () => {

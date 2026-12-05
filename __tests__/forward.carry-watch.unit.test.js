@@ -974,6 +974,46 @@ describe('#352 item 1: a missed point leaves a mark in the status file', () => {
     });
 });
 
+describe('#352 gauntlet L: the end point is not a missed day', () => {
+    const P = TODAY_POINT;
+
+    test('a failed end read at P with no decision, then a stopped record with cause end, is no missed point', async () => {
+        const ledger = [point0, snap(P - 5 * HOUR), decision(P - DAY + 60000, P - DAY), alertRec(P + 4 * 60000, P),
+            stopped(P + 10 * 60000, 'end', 0)];
+        const r = await run({show: DOWN, ledger});
+        expect(r.status.missed_points).toBe(0);
+        expect(r.status.last_missed_point).toBeNull();
+    });
+
+    test('an earlier mid-test miss still counts after an end stop, and so does a miss when the cause is not end', async () => {
+        const mid = P - 3 * DAY;
+        const ledger = [point0, alertRec(mid + 1000, mid), alertRec(P + 4 * 60000, P), stopped(P + 10 * 60000, 'end', 0)];
+        const a = await run({show: DOWN, ledger});
+        expect(a.status.missed_points).toBe(1);
+        expect(a.status.last_missed_point).toBe('2026-12-07T08:00:00Z');
+        const of6 = [point0, alertRec(P + 4 * 60000, P), stopped(P + 10 * 60000, 'OF1', 0)];
+        const b = await run({show: DOWN, ledger: of6});
+        expect(b.status.missed_points).toBe(1);
+    });
+});
+
+describe('#352 gauntlet H: a ledger that is not a regular file is not read', () => {
+    test('a FIFO or device in place of ledger.jsonl is reported as unreadable, never read', async () => {
+        const reads = [];
+        const odd = Object.assign({}, fs, {
+            statSync: (p, ...rest) => (String(p).endsWith('ledger.jsonl') ? {isDirectory: () => false,
+                isFile: () => false, size: 0} : fs.statSync(p, ...rest)),
+            readFileSync: (p, enc) => {
+                reads.push(String(p));
+                return fs.readFileSync(p, enc);
+            }
+        });
+        const r = await run({fsApi: odd});
+        expect(reads.filter((p) => p.endsWith('ledger.jsonl'))).toEqual([]);
+        expect(r.alerts.join('\n')).toContain('ledger-unreadable: cannot read the ledger (notfile)');
+    });
+});
+
 describe('#352 item 2: a ledger path that is neither a file nor a ledger folder is refused', () => {
     const refuse = async (target) => {
         const r = await run({ledger: null, env: {CARRY_FWD_WATCH_LEDGER: target}});
