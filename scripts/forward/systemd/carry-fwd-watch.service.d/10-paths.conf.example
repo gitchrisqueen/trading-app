@@ -1,0 +1,12 @@
+# Example drop-in for carry-fwd-watch.service: install it as 10-paths.conf in carry-fwd-watch.service.d/ of the user
+# unit folder. The same three names are the whole configuration of the watcher; it refuses to run without them.
+#
+#   <STATE_DIR>         the attempt's state folder, the same as ReadWritePaths= of carry-fwd-paper.service
+#   <WATCH_STATE_DIR>   a folder for the status file; the watcher also writes a small dedup record next to it. It
+#                       must be its own folder, outside the checkout (OF4 fails an untracked file there) and outside
+#                       <STATE_DIR> (which must stay empty until point 0)
+
+[Service]
+Environment=CARRY_FWD_WATCH_UNIT=carry-fwd-paper.service
+Environment=CARRY_FWD_WATCH_LEDGER=<STATE_DIR>/ledger.jsonl
+Environment=CARRY_FWD_WATCH_STATUS=<WATCH_STATE_DIR>/carry-fwd-watch-status.json

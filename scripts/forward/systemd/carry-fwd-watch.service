@@ -1,0 +1,37 @@
+# Template of the liveness watcher's systemd user unit (issue #340; section 6 of
+# docs/go-no-go/forward-test-carry-testnet.md). It holds no key and makes no network call. The unit, the ledger and the
+# status file are set in a drop-in, see carry-fwd-watch.service.d/10-paths.conf.example.
+#
+#   <CHECKOUT>          the dedicated clean checkout, the same one the runner uses; the unit sees it read-only
+#   <STATE_DIR>         the attempt's state folder, the runner's; the unit sees it read-only
+#   <WATCH_STATE_DIR>   the folder of the status file; the only path this unit may write. It must be its own folder,
+#                       outside the checkout (OF4 fails an untracked file there) and outside <STATE_DIR>
+#
+# The sandbox is the runner's (section 9 item 7), with the state folder read-only (section 6) and one change: the
+# watcher runs `systemctl --user show`, which talks to the user manager over a unix socket, so it allows AF_UNIX and
+# no network family. It reads the ledger and posts nothing, so it needs no credential and no network.
+# ProtectHome=tmpfs also hides the runtime folder under /run/user, where the user manager's private socket lives, so
+# that socket's folder is bound back read-only (connecting to a socket needs no write access). This is not tested off
+# the host: README step 4 shows a null `systemd` block in the status file if it is wrong. If the rehearsal shows that,
+# bind %t/bus read-only as well in the private copy.
+
+[Unit]
+Description=Carry paper test liveness watcher (reads the unit state and the ledger, no key, no network)
+
+[Service]
+Type=oneshot
+TimeoutStartSec=120
+WorkingDirectory=<CHECKOUT>
+ExecStart=/usr/bin/env node scripts/forward/carry-watch.js
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=<CHECKOUT>
+BindReadOnlyPaths=<STATE_DIR>
+BindReadOnlyPaths=%t/systemd
+BindPaths=<WATCH_STATE_DIR>
+PrivateTmp=yes
+ReadOnlyPaths=<STATE_DIR>
+ReadWritePaths=<WATCH_STATE_DIR>
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
