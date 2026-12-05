@@ -15,8 +15,10 @@
  *
  * It opens the ledger, makes the one read of the post-test main-market data through the holdout guard (purpose
  * `forward`, range from 8 days before point 0 to the bar after the end E), runs C through the backtest on that data,
- * rebuilds B with the paper-account module, and writes `result.json` and `report.md` into `--out`. It takes no
- * threshold, seed or tolerance option. It places no order, holds no key and calls no network: the data are the files
+ * rebuilds B with the paper-account module, and writes `result.json` and `report.md` into `--out`. The read is
+ * `withForwardRead`: one logged call, then a grant for exactly that range, inside which the loaders' own `research`
+ * reads are allowed (nothing outside it). It takes no threshold, seed or tolerance option. It places no order,
+ * holds no key and calls no network: the data are the files
  * that `scripts/data/fetch-deribit-history.js` wrote. It writes no trial: C is run with the backtest's replay
  * function, which needs none, and nothing is written into eval/trials/.
  *
@@ -188,30 +190,22 @@ function checkDataReaches(config, toMs, endMs) {
     }
 }
 
-/** The loaders' own research check, over a scratch folder, for use only after the one logged forward read. */
-function scratchEvalDir() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'carry-eval-'));
-    fs.writeFileSync(path.join(dir, holdout.CONFIG_FILE), JSON.stringify({holdoutStart: '2100-01-01T00:00:00.000Z',
-        holdoutEnd: null, frozenAt: '2026-12-02'}));
-    return dir;
-}
-
-function loadData(config, fromMs, toMs, scratch) {
+function loadData(config, fromMs, toMs, evalDir) {
     const store = loadBars({manifestPath: config.data.manifest, from: fromMs, to: toMs});
     const bars = Array.from({length: store.length}, (_, i) => ({time_ms: store.time[i], open: store.open[i],
         close: store.close[i]}));
-    const fundingRows = loadFundingRows({file: config.fundingHistory, from: fromMs, to: toMs, evalDir: scratch});
+    const fundingRows = loadFundingRows({file: config.fundingHistory, from: fromMs, to: toMs, evalDir});
     return {bars, fundingRows};
 }
 
 /** C: the frozen config run through the backtest's replay on the window, with no trial and no output kept. */
-async function runC(raw, point0Ms, endMs, scratch) {
+async function runC(raw, point0Ms, endMs, evalDir) {
     const config = run.normaliseConfig(Object.assign({}, raw, {family: FAMILY, purpose: 'forward paper test',
         from: new Date(point0Ms).toISOString(), to: new Date(endMs).toISOString()}));
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'carry-eval-run-'));
     try {
         const out = await run.replay(config, 'forward-evaluation', 'forward-evaluation', dir, {connector: null,
-            replayed: 0}, {log: () => {}, evalDir: scratch, trialInfo: null, git: {commit: null, dirty: null}});
+            replayed: 0}, {log: () => {}, evalDir, trialInfo: null, git: {commit: null, dirty: null}});
         return {decisions: out.result.decisions, fills: out.result.ledger.filter((e) => e.type === 'fill')};
     } finally {
         fs.rmSync(dir, {recursive: true, force: true});
@@ -257,41 +251,41 @@ async function runEvaluation(args, deps = {}) {
     if (!deps.loadData) {
         checkDataReaches(raw, toMs, end.endMs);
     }
-    const guard = holdout.assertRangeAllowed({from: fromMs, to: toMs, purpose: GUARD_PURPOSE,
-        approvalId: args.approvalId}, {now: (deps.now || (() => new Date()))(), evalDir: deps.evalDir,
-        commitSha: deps.commitSha, forwardFreezeDoc: deps.forwardFreezeDoc});
-    const scratch = scratchEvalDir();
-    const inputs = {ledgerLines: read.chain.lines, ledgerHeadSha256: read.chain.headSha256,
-        guard: {approvalId: args.approvalId, purpose: GUARD_PURPOSE, from: guard.record.from, to: guard.record.to,
-            readCount: guard.readCount}};
-    // The read is spent from here on: a crash must leave a record of it, so a provisional result goes down first
-    const save = (result) => {
-        try {
-            writeResult(outDir, Object.assign(result, {inputs}));
-        } catch (error) {
-            console.error(`[carry-evaluate] the result could not be written; ${JSON.stringify({
-                verdict: result.verdict, inputs})}`);
-            throw error;
-        }
-    };
-    try {
-        save(ev.incompleteResult(point0, 'the read is spent and the evaluation did not finish'));
-        let result;
-        try {
-            const data = (deps.loadData || loadData)(raw, fromMs, toMs, scratch);
-            const c = await (deps.runC || runC)(raw, point0.point0Ms, end.endMs, scratch);
-            result = ev.evaluate({point0, records, data, c, killLine});
-        } catch (error) {
-            // The stack holds local paths, so it goes to stderr only; the result keeps the name and the message
-            console.error(`[carry-evaluate] ${error.stack || error}`);
-            inputs.error = {name: error.name || 'Error', message: String(error.message)};
-            result = ev.incompleteResult(point0, `the criteria could not be computed: ${error.message}`);
-        }
-        save(result);
-        return {code: 0, result};
-    } finally {
-        fs.rmSync(scratch, {recursive: true, force: true});
-    }
+    const guardOptions = {now: (deps.now || (() => new Date()))(), evalDir: deps.evalDir,
+        commitSha: deps.commitSha, forwardFreezeDoc: deps.forwardFreezeDoc};
+    // One logged forward call, then a grant for exactly its range: the loaders keep purpose `research` and are let
+    // through inside the range. A refusal throws here, before any data is read and before the result is written.
+    return holdout.withForwardRead({from: fromMs, to: toMs, approvalId: args.approvalId}, guardOptions,
+        async (guard) => {
+            const inputs = {ledgerLines: read.chain.lines, ledgerHeadSha256: read.chain.headSha256,
+                guard: {approvalId: args.approvalId, purpose: GUARD_PURPOSE, from: guard.record.from,
+                    to: guard.record.to, readCount: guard.readCount}};
+            // The read is spent from here on: a crash must leave a record of it, so a provisional result goes
+            // down first
+            const save = (result) => {
+                try {
+                    writeResult(outDir, Object.assign(result, {inputs}));
+                } catch (error) {
+                    console.error(`[carry-evaluate] the result could not be written; ${JSON.stringify({
+                        verdict: result.verdict, inputs})}`);
+                    throw error;
+                }
+            };
+            save(ev.incompleteResult(point0, 'the read is spent and the evaluation did not finish'));
+            let result;
+            try {
+                const data = (deps.loadData || loadData)(raw, fromMs, toMs, deps.evalDir);
+                const c = await (deps.runC || runC)(raw, point0.point0Ms, end.endMs, deps.evalDir);
+                result = ev.evaluate({point0, records, data, c, killLine});
+            } catch (error) {
+                // The stack holds local paths, so it goes to stderr only; the result keeps the name and the message
+                console.error(`[carry-evaluate] ${error.stack || error}`);
+                inputs.error = {name: error.name || 'Error', message: String(error.message)};
+                result = ev.incompleteResult(point0, `the criteria could not be computed: ${error.message}`);
+            }
+            save(result);
+            return {code: 0, result};
+        });
 }
 
 async function main(argv, deps) {

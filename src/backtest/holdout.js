@@ -602,7 +602,8 @@ function decideRead(request, config, priorText, context = {}) {
 /*
  * The one go/no-go read covers several loads (the bars and funding of each finalist, the baselines). Each loader
  * calls the guard with purpose `research`, which refuses the holdout. So that the read is logged once and every
- * loader inside it still goes through the guard, withGonogoRead() opens a grant for the exact range of its one
+ * loader inside it still goes through the guard, withGonogoRead() (and withForwardRead(), for the forward read)
+ * opens a grant for the exact range of its one
  * logged call: a `research` request on the same eval folder that lies wholly inside that range is allowed while
  * the work runs, and nothing else is. The grant is in memory, ends when the work ends (or throws), and cannot be
  * opened while another is open.
@@ -621,26 +622,44 @@ function grantCovers(request, evalDir) {
 }
 
 /**
- * Make the one go/no-go guard call for `request` (purpose is forced to `gonogo`), then run `work(result)` with a
- * grant for the logged range. The guard call is made first: a refusal (`APPROVAL_REUSED`, `NO_APPROVAL`,
- * `LOG_BROKEN`, ...) throws before `work` starts, so no data is read. Returns what `work` returns.
+ * The one grant machinery, shared by withGonogoRead() and withForwardRead(). `purpose` is forced onto the request,
+ * the one logged call is made first (through module.exports, so a spy sees it), and the grant opens only after it
+ * was allowed.
  */
-async function withGonogoRead(request, options, work) {
+async function withReadGrant(purpose, label, request, options, work) {
   if (activeGrant !== null) {
-    throw new HoldoutError('A go/no-go read is already open; there is one read per approval id', 'READ_OPEN');
+    throw new HoldoutError(`A read grant is already open; there is one read per approval id (${label})`, 'READ_OPEN');
   }
   const evalDir = (options && options.evalDir) || DEFAULT_EVAL_DIR;
   const range = parseRange(request);
   if (!Number.isFinite(range.fromMs) || !Number.isFinite(range.toMs)) {
-    throw new HoldoutError('A go/no-go read must name its whole range: from and to are both required', 'BAD_RANGE');
+    throw new HoldoutError(`A ${label} read must name its whole range: from and to are both required`, 'BAD_RANGE');
   }
-  const result = module.exports.assertRangeAllowed(Object.assign({}, request, { purpose: 'gonogo' }), options);
+  const result = module.exports.assertRangeAllowed(Object.assign({}, request, { purpose }), options);
   activeGrant = { evalDir: path.resolve(evalDir), fromMs: range.fromMs, toMs: range.toMs };
   try {
     return await work(result);
   } finally {
     activeGrant = null;
   }
+}
+
+/**
+ * Make the one go/no-go guard call for `request` (purpose is forced to `gonogo`), then run `work(result)` with a
+ * grant for the logged range. The guard call is made first: a refusal (`APPROVAL_REUSED`, `NO_APPROVAL`,
+ * `LOG_BROKEN`, ...) throws before `work` starts, so no data is read. Returns what `work` returns.
+ */
+function withGonogoRead(request, options, work) {
+  return withReadGrant('gonogo', 'go/no-go', request, options, work);
+}
+
+/**
+ * The same for the forward read (purpose is forced to `forward`). The one logged call keeps every forward check
+ * (the id pinned in the freeze block, the 64-character cap, the lock, FORWARD_START, no reuse); the grant opens
+ * only after it was allowed, for exactly its range, and a refusal throws before `work` starts.
+ */
+function withForwardRead(request, options, work) {
+  return withReadGrant('forward', 'forward', request, options, work);
 }
 
 // ------------------------------------------------------------------ public guard
@@ -700,6 +719,7 @@ module.exports = {
   HoldoutError,
   assertRangeAllowed,
   withGonogoRead,
+  withForwardRead,
   clampToResearch,
   verifyLog,
   checkLog,
