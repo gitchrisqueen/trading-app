@@ -34,9 +34,9 @@ no order, used no API key and read only Deribit's public API (`public/` methods,
   fixed here. F4: the income net of every cost is at least 0. F5: the whole-account drawdown is at most 30%, in USD and
   in BTC. Execution checks E1 to E4 also apply.
 - **Before the test can start**, a live carry runner, its ledger, its risk limits, a liveness watcher, a flatten
-  command, a holdout-guard purpose for the post-test read and an evaluation command must be built (section 9). From #72's checklist, #313 must land first,
-  and #331 only if the runner subscribes to a channel. The rest belong to the zone engine and are not exercised by
-  this test (section 5.4).
+  command, a holdout-guard purpose for the post-test read and an evaluation command must be built (section 9). From
+  #72's checklist, #313 must land first, and #331 only if the runner subscribes to a channel. The rest belong to the
+  zone engine and are not exercised by this test (section 5.4).
 
 ## 1. What runs
 
@@ -592,10 +592,15 @@ Filled by the forward freeze PR, before the first order. That PR changes nothing
 ## Sources
 
 - [evidence.py](forward-test-carry-testnet/evidence.py) and its output
-  [evidence.json](forward-test-carry-testnet/evidence.json) (read 2026-12-05 06:31 UTC). They hold the instrument and fee
-  table, a price snapshot, the funding comparison, the 08:00 price moves and the window-length study. Run from the
+  [evidence.json](forward-test-carry-testnet/evidence.json) (read 2026-12-05 06:31 UTC). They hold the instrument and
+  fee table, a price snapshot, the funding comparison, the 08:00 price moves and the window-length study. Run from the
   repository root:
-  `python3 -I docs/go-no-go/forward-test-carry-testnet/evidence.py > docs/go-no-go/forward-test-carry-testnet/evidence.json`.
+
+  ```bash
+  python3 -I docs/go-no-go/forward-test-carry-testnet/evidence.py \
+    > docs/go-no-go/forward-test-carry-testnet/evidence.json
+  ```
+
   It reads only Deribit's public API and the committed out-of-sample fills. A rerun changes `read_at_utc`,
   `instruments` and `ticker`, which are read at run time; the funding, price and window-length sections read fixed
   windows.
