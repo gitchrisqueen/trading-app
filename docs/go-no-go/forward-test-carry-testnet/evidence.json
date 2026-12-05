@@ -1,5 +1,5 @@
 {
- "read_at_utc": "2026-12-05T06:19:10+00:00",
+ "read_at_utc": "2026-12-05T06:31:24+00:00",
  "instruments": {
   "test.deribit.com": {
    "btc_futures_listed": [
@@ -62,19 +62,19 @@
  },
  "ticker": {
   "test.deribit.com": {
-   "timestamp": 1796451550720,
-   "index_price": 44732.93,
-   "mark_price": 44711.61,
-   "last_price": 44715.5
+   "timestamp": 1796452285304,
+   "index_price": 44776.25,
+   "mark_price": 44755.13,
+   "last_price": 44763.0
   },
   "www.deribit.com": {
-   "timestamp": 1796451550833,
-   "index_price": 44733.72,
-   "mark_price": 44711.69,
-   "last_price": 44712.5
+   "timestamp": 1796452285439,
+   "index_price": 44775.06,
+   "mark_price": 44751.41,
+   "last_price": 44753.0
   },
-  "index_difference_usd": -0.7900000000008731,
-  "mark_difference_usd": -0.08000000000174623
+  "index_difference_usd": 1.1900000000023283,
+  "mark_difference_usd": 3.719999999993888
  },
  "funding": {
   "window_utc": [
@@ -123,18 +123,40 @@
   }
  },
  "window_length": {
-  "fills_file": "docs/reports/2026-12-05-go-no-go-results/outputs/runs/gng-g2-carry-a1/fills.json",
-  "fill_kinds": {
-   "entry": 20,
-   "exit": 19,
-   "resize": 3
-  },
-  "start_days": 1829,
+  "funding_hours_read": 58076,
   "min_days": 56,
   "cap_days": 182,
-  "median_days": 62.0,
-  "p75_days": 124.0,
-  "mean_days": 91.69436850738109,
-  "share_reaching_cap_without_round_trip": 0.10661563696008748
+  "out_of_sample_starts": {
+   "start_days": 1829,
+   "first_start_utc": "2020-05-01T08:00:00+00:00",
+   "last_start_utc": "2025-05-03T08:00:00+00:00",
+   "median_days": 68,
+   "p75_days": 129,
+   "mean_days": 94.15527610716238,
+   "share_reaching_cap_without_round_trip": 0.11864406779661017,
+   "share_with_no_entry_by_cap": 0.026243849097867686
+  },
+  "holdout_year_starts": {
+   "start_days": 187,
+   "first_start_utc": "2025-12-01T08:00:00+00:00",
+   "last_start_utc": "2026-06-05T08:00:00+00:00",
+   "median_days": 182,
+   "p75_days": 182,
+   "mean_days": 140.0909090909091,
+   "share_reaching_cap_without_round_trip": 0.5935828877005348,
+   "share_with_no_entry_by_cap": 0.0
+  },
+  "cross_check_out_of_sample": {
+   "rule_on_public_funding": {
+    "entries": 20,
+    "exits": 19
+   },
+   "backtest_fills_file": "docs/reports/2026-12-05-go-no-go-results/outputs/runs/gng-g2-carry-a1/fills.json",
+   "backtest_fill_kinds": {
+    "entry": 20,
+    "exit": 19,
+    "resize": 3
+   }
+  }
  }
 }

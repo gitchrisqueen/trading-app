@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Evidence for the carry forward-test pre-registration (docs/go-no-go/forward-test-carry-testnet.md).
 
-Reads only Deribit's PUBLIC API (no key, no order) and two fill files already committed in this repository, and
+Reads only Deribit's PUBLIC API (no key, no order) and one fill file already committed in this repository, and
 prints one JSON document to standard output. Run it from the repository root:
 
-    python3 -I docs/go-no-go/forward-test-carry-testnet/evidence.py > evidence.json
+    python3 -I docs/go-no-go/forward-test-carry-testnet/evidence.py \
+        > docs/go-no-go/forward-test-carry-testnet/evidence.json
+
+A rerun changes `read_at_utc`, `instruments` and `ticker` (read at run time); the other sections read fixed windows.
 
 Sections of the output:
 
@@ -16,9 +19,12 @@ Sections of the output:
                    run time: a single reading, not a study.
   open_moves       the main market's 1-minute bars from 08:00 to 08:10 UTC on 365 fixed days: how far the price moves
                    in the first 5 and 10 minutes after the daily decision time.
-  window_length    from the committed out-of-sample fills of the G2 carry run: for every possible start day, how long
-                   a test that ends at the later of 8 weeks and the first completed round trip, capped at 26 weeks,
-                   would last.
+  window_length    the carry rule run on the main market's public hourly funding (2020-04-20 to the end of the
+                   funding window), starting FLAT on every possible start day: how long a test that ends at the later
+                   of 8 weeks and the first completed round trip, capped at 26 weeks, would last. Two sets of start
+                   days: the go/no-go out-of-sample span and the holdout year. As a cross-check, the entries and exits
+                   the rule makes over the out-of-sample span are counted beside those in the committed fills of the
+                   G2 carry run (the backtest).
 
 The carry signal here re-implements src/strategies/carry.js (signal, direction) in a few lines, for this comparison
 only. Python standard library only.
@@ -46,6 +52,8 @@ LOOKBACK_DAYS, ANN_DAYS, ENTRY, EXIT, MIN_COVERAGE = 7, 365, 0.05, 0.0, 0.9
 
 FILLS = 'docs/reports/2026-12-05-go-no-go-results/outputs/runs/gng-g2-carry-a1/fills.json'
 OOS_FROM, OOS_TO = '2020-05-01', '2025-11-01'
+HOLDOUT_FROM = '2025-12-01'
+HISTORY_FROM = int(dt.datetime(2020, 4, 20, 8, tzinfo=dt.timezone.utc).timestamp() * 1000)
 MIN_DAYS, CAP_DAYS = 56, 182
 
 
@@ -85,13 +93,13 @@ def ticker():
     return out
 
 
-def funding_rows(host):
-    rows, end = {}, FUNDING_TO
-    while end > FUNDING_FROM:
-        start = max(FUNDING_FROM, end - 30 * DAY)
+def funding_rows(host, lo=FUNDING_FROM, hi=FUNDING_TO):
+    rows, end = {}, hi
+    while end > lo:
+        start = max(lo, end - 30 * DAY)
         for r in get(host, 'get_funding_rate_history', instrument_name='BTC-PERPETUAL',
                      start_timestamp=start, end_timestamp=end):
-            if FUNDING_FROM <= r['timestamp'] <= FUNDING_TO:
+            if lo <= r['timestamp'] <= hi:
                 rows[r['timestamp']] = r['interest_1h']
         end = start
         time.sleep(0.2)
@@ -184,42 +192,79 @@ def open_moves():
             'abs_move_08_00_open_to_08_09_close': {p: q(m10, float(p)) for p in ('0.5', '0.95', '0.99')}}
 
 
-def window_length():
-    events = []
-    for f in json.load(open(FILLS)):
-        after = f['position']
-        before = after + f['amount'] if f['direction'] == 'sell' else after - f['amount']
-        kind = 'entry' if before == 0 and after < 0 else 'exit' if before < 0 and after == 0 else 'resize'
-        events.append((f['time'], kind))
+def daily_states(rows_by_time, days):
+    """The rule's signal on each day (None when under minCoverage), by prefix sums, for long spans."""
+    import bisect
+    times = sorted(rows_by_time)
+    prefix = [0.0]
+    for t in times:
+        prefix.append(prefix[-1] + rows_by_time[t])
+    out = []
+    for d in days:
+        end = bisect.bisect_right(times, d)
+        start = bisect.bisect_right(times, d - LOOKBACK_DAYS * DAY)
+        n = end - start
+        out.append(None if n < MIN_COVERAGE * LOOKBACK_DAYS * 24
+                   else (prefix[end] - prefix[start]) / n * 24 * ANN_DAYS)
+    return out
 
+
+def window_length():
     def ms(s):
         return int(dt.datetime.fromisoformat(s + 'T08:00:00+00:00').timestamp() * 1000)
 
-    def short_at(t):
-        short = False
-        for tt, k in events:
-            if tt > t:
-                break
-            short = True if k == 'entry' else False if k == 'exit' else short
-        return short
+    rows = funding_rows('www.deribit.com', HISTORY_FROM, FUNDING_TO)
+    first = (HISTORY_FROM // DAY) * DAY + 8 * HOUR + LOOKBACK_DAYS * DAY
+    days = list(range(first, FUNDING_TO + 1, DAY))
+    sig = daily_states(rows, days)
 
-    lengths, capped, d, hi = [], 0, ms(OOS_FROM), ms(OOS_TO)
-    while d + CAP_DAYS * DAY <= hi:
-        # The forward test starts flat: if the run was short on day d, the first decision enters
-        entry = d if short_at(d) else next((t for t, k in events if t >= d and k == 'entry'), None)
-        exit_ = next((t for t, k in events if entry is not None and t > entry and k == 'exit'), None)
-        if exit_ is None or exit_ > d + CAP_DAYS * DAY:
-            capped += 1
-            lengths.append(CAP_DAYS)
-        else:
-            lengths.append(max(MIN_DAYS, (exit_ - d) / DAY))
-        d += DAY
-    s = sorted(lengths)
-    return {'fills_file': FILLS, 'fill_kinds': {k: sum(1 for _, x in events if x == k)
-                                                for k in ('entry', 'exit', 'resize')},
-            'start_days': len(s), 'min_days': MIN_DAYS, 'cap_days': CAP_DAYS,
-            'median_days': s[len(s) // 2], 'p75_days': s[int(0.75 * (len(s) - 1))],
-            'mean_days': statistics.fmean(s), 'share_reaching_cap_without_round_trip': capped / len(s)}
+    def run(i0):
+        """Start flat at day index i0. Returns the test length in days (capped), whether a round trip completed, and
+        whether the rule entered at all before the cap."""
+        short = False
+        for k in range(i0, min(len(days), i0 + CAP_DAYS + 1)):
+            x = sig[k]
+            if x is None:
+                continue  # a skipped day keeps the position
+            if not short and x > ENTRY:
+                short = True
+            elif short and not x > EXIT:
+                return max(MIN_DAYS, k - i0), True, True
+        return CAP_DAYS, False, short
+
+    def study(lo, hi):
+        idx = [i for i, d in enumerate(days) if ms(lo) <= d and d + CAP_DAYS * DAY <= min(ms(hi), days[-1])]
+        res = [run(i) for i in idx]
+        lengths = sorted(r[0] for r in res)
+        return {'start_days': len(idx),
+                'first_start_utc': dt.datetime.fromtimestamp(days[idx[0]] / 1000, dt.timezone.utc).isoformat(),
+                'last_start_utc': dt.datetime.fromtimestamp(days[idx[-1]] / 1000, dt.timezone.utc).isoformat(),
+                'median_days': lengths[len(lengths) // 2], 'p75_days': lengths[int(0.75 * (len(lengths) - 1))],
+                'mean_days': statistics.fmean(lengths),
+                'share_reaching_cap_without_round_trip': sum(1 for r in res if not r[1]) / len(res),
+                'share_with_no_entry_by_cap': sum(1 for r in res if not r[1] and not r[2]) / len(res)}
+
+    # Cross-check against the backtest: the rule's entries and exits over the out-of-sample decision days
+    oos = [i for i, d in enumerate(days) if ms(OOS_FROM) <= d < ms(OOS_TO)]
+    short, entries, exits = False, 0, 0
+    for i in oos:
+        x = sig[i]
+        if x is None:
+            continue
+        new = x > (EXIT if short else ENTRY)
+        entries += new and not short
+        exits += short and not new
+        short = new
+    kinds = {'entry': 0, 'exit': 0, 'resize': 0}
+    for f in json.load(open(FILLS)):
+        after = f['position']
+        before = after + f['amount'] if f['direction'] == 'sell' else after - f['amount']
+        kinds['entry' if before == 0 and after < 0 else 'exit' if before < 0 and after == 0 else 'resize'] += 1
+    return {'funding_hours_read': len(rows), 'min_days': MIN_DAYS, 'cap_days': CAP_DAYS,
+            'out_of_sample_starts': study(OOS_FROM, OOS_TO),
+            'holdout_year_starts': study(HOLDOUT_FROM, '2026-12-05'),
+            'cross_check_out_of_sample': {'rule_on_public_funding': {'entries': entries, 'exits': exits},
+                                          'backtest_fills_file': FILLS, 'backtest_fill_kinds': kinds}}
 
 
 if __name__ == '__main__':
