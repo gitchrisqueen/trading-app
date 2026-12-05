@@ -144,13 +144,31 @@ function missedPoints(decisions, point0Ms, endMs) {
         !decisions.some((d) => d.pointMs === p && d.atMs >= p && d.atMs <= p + DECISION_WINDOW_MS));
 }
 
+/**
+ * The daily and end snapshots of the ledger, one per point: the LAST one written for each point, in ledger order. A
+ * restart between a point's daily snapshot and its decision leaves two `daily` snapshots for that point (#396); the
+ * later one is the point's. A restart or stop snapshot is not a point.
+ */
+function snapshotsByPoint(snapshots) {
+    const lastOf = new Map();
+    for (const s of snapshots) {
+        if (s.reason === 'daily' || s.reason === 'end') {
+            lastOf.set(`${s.reason}:${s.pointMs}`, s);
+        }
+    }
+    return [...lastOf.values()];
+}
+
 /** The first RL or OF condition that the ledger shows at its last snapshot, or null (section 3.4, last table row). */
 function conditionAtLastSnapshot(records, point0Ms, endMs) {
     const snaps = records.snapshot;
     const last = snaps[snaps.length - 1];
     if (last) {
         const over = (s) => -s.positionUsd > 1.1 * s.equityBtc * s.markPrice;
-        if (snaps.length > 1 && over(last) && over(snaps[snaps.length - 2])) {
+        // RL1 is two daily points in a row (counted once per point): two snapshots of one point, or a restart
+        // snapshot, are not two points
+        const points = snapshotsByPoint(snaps);
+        if (points.length > 1 && over(points[points.length - 1]) && over(points[points.length - 2])) {
             return 'RL1';
         }
         if (last.positionUsd > 0) {
@@ -466,8 +484,18 @@ function checkE3(records, built, bFillsInLedgerOrder, missed, byTime) {
         }
         return pa.snapshotOf(built.account, {markPrice: bar.close, markBarMs: bar.time_ms});
     };
-    for (const s of records.snapshot.filter((x) => x.reason === 'daily' || x.reason === 'end' ||
-        x.reason === 'stop')) {
+    // A restart between a point's daily snapshot and its decision leaves two daily snapshots for that point (#396). The
+    // last one is the point's, compared with the rebuild; an earlier one must agree with it: the same position, and
+    // the equity within the E3 tolerance.
+    const byPointLast = new Map(snapshotsByPoint(records.snapshot).map((x) => [`${x.reason}:${x.pointMs}`, x]));
+    for (const s of records.snapshot.filter((x) => x.reason === 'daily' || x.reason === 'end')) {
+        const last = byPointLast.get(`${s.reason}:${s.pointMs}`);
+        if (s !== last && !(s.positionUsd === last.positionUsd && near(s.equityBtc, last.equityBtc, EQUITY_REL_TOL))) {
+            exceptions.push({pointMs: s.pointMs, what: 'two snapshots of one point disagree'});
+        }
+    }
+    const counted = new Set(byPointLast.values());
+    for (const s of records.snapshot.filter((x) => counted.has(x) || x.reason === 'stop')) {
         const p = s.reason === 'stop' ? stopPoint(s) : byPoint.get(s.pointMs);
         const rel = p ? Math.abs(s.equityBtc - p.equityBtc) / Math.abs(p.equityBtc) : null;
         points.push({pointMs: s.pointMs, runnerEquityBtc: s.equityBtc, rebuildEquityBtc: p ? p.equityBtc : null,

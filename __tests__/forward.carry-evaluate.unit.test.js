@@ -816,9 +816,12 @@ describe('how an attempt ended', () => {
             .toBe('operator:RL2');
         expect(dead({snapshot: [snap({drawdownUsd: 0.35})], decision: decisions(1)}).cause).toBe('owner');
         expect(dead({snapshot: [snap({positionUsd: 100})], decision: decisions(1)}).cause).toBe('RL2');
-        const over = (s) => snap({seq: s, positionUsd: -34000, equityBtc: 1, markPrice: 30000});
+        // RL1 is two daily points in a row: two snapshots of one point are one point (#396)
+        const over = (s, day = s - 1) => snap({seq: s, pointMs: P0 + day * DAY, positionUsd: -34000, equityBtc: 1,
+            markPrice: 30000});
         expect(dead({snapshot: [over(1), over(2)], decision: decisions(1)}).cause).toBe('RL1');
         expect(dead({snapshot: [over(1)], decision: decisions(1)}).cause).toBe('owner');
+        expect(dead({snapshot: [over(1, 0), over(2, 0)], decision: decisions(1)}).cause).toBe('owner');
         const twice = [{cause: 'rebalance', pointMs: P0, positionAfter: -100}, {cause: 'rebalance', pointMs: P0,
             positionAfter: -200}];
         expect(dead({paperFill: twice, decision: decisions(1)}).cause).toBe('RL4');
@@ -1343,5 +1346,93 @@ describe('a stop in E2 and E3 (J11, J13)', () => {
         // By the frozen rule P is the 182-day cap, far past this ledger's 20 days of data
         expect(() => ev.evaluate({point0: POINT0, records: a.records, data: a.data, c: a.c}))
             .toThrow(ev.EvaluationError);
+    });
+});
+
+describe('two daily snapshots for one point: a restart between a daily snapshot and its decision (#396)', () => {
+    /**
+     * The ledger the runner writes when it restarts between point T's daily snapshot and its decision: the daily
+     * snapshot, the `restart` alert, the `restart` snapshot, a second daily snapshot of T, then the decision. The
+     * second snapshot is the first one's copy with the changes `tamper` makes.
+     */
+    function withRestartAt(a, pointMs, tamper = {}) {
+        const first = a.records.snapshot.find((x) => x.reason === 'daily' && x.pointMs === pointMs);
+        const position = a.records.paperFill.filter((f) => f.seq < first.seq).pop();
+        const alert = {seq: first.seq + 0.1, kind: 'alert', atMs: first.atMs + 60000, code: 'restart', pointMs: null,
+            positionUsd: position ? position.positionAfter : 0, values: []};
+        const restart = Object.assign({}, first, {seq: first.seq + 0.2, reason: 'restart', pointMs: null});
+        const second = Object.assign({}, first, {seq: first.seq + 0.3}, tamper);
+        const at = a.records.snapshot.indexOf(first) + 1;
+        const snapshot = a.records.snapshot.slice(0, at).concat([restart, second], a.records.snapshot.slice(at));
+        const alerts = a.records.alert.concat([alert]).sort((x, y) => x.seq - y.seq);
+        return renumbered(Object.assign({}, a, {records: Object.assign({}, a.records, {snapshot, alert: alerts})}));
+    }
+    // Everything the restart is not: the verdict, the criteria but E4, the series and the fills
+    const sameButE4 = (r) => Object.assign({}, r, {criteria: Object.assign({}, r.criteria, {E4: null})});
+    const dailyOf = (a, n) => a.records.snapshot.filter((x) => x.reason === 'daily')[n].pointMs;
+
+    describe.each([['point 0, flat', () => P0], ['a later point, short', (a) => dailyOf(a, 6)],
+        ['the last daily point', (a) => dailyOf(a, 17)]])('a restart at %s', (name, pointOf) => {
+        const control = inMemory({days: 20});
+        const pointMs = pointOf(control);
+        const restarted = withRestartAt(control, pointMs);
+        const firstOf = (a) => a.records.snapshot.find((x) => x.pointMs === pointMs);
+
+        test('the ledger holds the shape the runner writes', () => {
+            const kinds = restarted.records.snapshot.filter((x) => x.pointMs === pointMs || x.reason === 'restart');
+            expect(kinds.map((x) => x.reason)).toEqual(['daily', 'restart', 'daily']);
+            expect(kinds[0].positionUsd).toBe(kinds[2].positionUsd);
+            if (name.endsWith('short')) {
+                expect(kinds[0].positionUsd).toBeLessThan(0);
+            }
+        });
+
+        test('the verdict and every criterion are those of the same attempt without the restart', () => {
+            const want = evaluate(control);
+            const got = evaluate(restarted);
+            expect(want.verdict.result).toBe('Passes');
+            expect(got.verdict).toEqual(want.verdict);
+            expect(sameButE4(got)).toEqual(sameButE4(want));
+            expect(got.criteria.E3.points).toHaveLength(want.criteria.E3.points.length);
+            expect(got.criteria.E3.exceptions).toEqual([]);
+            expect(got.criteria.E4).toMatchObject({pass: true, exceptions: [], restarts: 1});
+            Object.values(got.criteria).forEach((c) => expect(c.pass).toBe(true));
+        });
+
+        test('a second snapshot that agrees within rounding passes, one that does not is an E3 exception', () => {
+            const {equityBtc, positionUsd} = firstOf(control);
+            const run = (tamper) => evaluate(withRestartAt(control, pointMs, tamper)).criteria.E3;
+            expect(run({equityBtc: equityBtc * (1 + 5e-5)}).pass).toBe(true);
+            const bad = run({equityBtc: equityBtc * (1 + 3e-4)});
+            expect(bad.pass).toBe(false);
+            expect(bad.exceptions).toContainEqual({pointMs, what: 'two snapshots of one point disagree'});
+            const moved = run({positionUsd: positionUsd - 1});
+            expect(moved.pass).toBe(false);
+            expect(moved.exceptions).toContainEqual({pointMs, what: 'two snapshots of one point disagree'});
+        });
+    });
+
+    test('a pair that agrees with each other but not with the rebuild is an E3 exception', () => {
+        const control = inMemory({days: 20});
+        const pointMs = P0 + 3 * DAY;
+        const first = control.records.snapshot.find((x) => x.reason === 'daily' && x.pointMs === pointMs);
+        const off = {equityBtc: first.equityBtc * 1.01, equityUsd: first.equityUsd * 1.01};
+        const a = withRestartAt(control, pointMs, off);
+        Object.assign(a.records.snapshot.find((x) => x.pointMs === pointMs), off);
+        const e3 = evaluate(a).criteria.E3;
+        expect(e3.pass).toBe(false);
+        expect(e3.exceptions.every((x) => x.what === 'snapshot equity')).toBe(true);
+    });
+
+    test('RL1 of a dead runner counts points, not snapshots: one over-hedged point and a restart is not RL1', () => {
+        const point0 = {point0Ms: P0};
+        const snap = (seq, day, reason = 'daily') => ({seq, pointMs: reason === 'restart' ? null : P0 + day * DAY,
+            reason, positionUsd: -34000, equityBtc: 1, markPrice: 30000, drawdownUsd: 0, drawdownBtc: 0});
+        const dead = (snapshot) => ev.resolveEnd(point0, {decision: [{pointMs: P0, atMs: P0 + 1000}], paperFill: [],
+            snapshot, alert: [], stopped: []}, null).cause;
+        expect(dead([snap(1, 0), snap(2, 0, 'restart'), snap(3, 0)])).toBe('owner');
+        expect(dead([snap(1, 0), snap(2, 0, 'restart')])).toBe('owner');
+        expect(dead([snap(1, 0), snap(2, 0, 'restart'), snap(3, 0), snap(4, 1)])).toBe('RL1');
+        expect(dead([snap(1, 0), snap(2, 1), snap(3, 1, 'restart'), snap(4, 1)])).toBe('RL1');
     });
 });
