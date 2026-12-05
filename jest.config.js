@@ -31,6 +31,7 @@ module.exports = {
         "**/src/backtest/holdout.js",
         "**/src/backtest/simbroker.js",
         "**/src/engine/*.js",
+        "**/src/forward/*.js",
         "**/src/strategies/*.js",
         "!**/node_modules/**",
         "!**/lib/**",
@@ -89,6 +90,13 @@ module.exports = {
             "branches": 91,
             "functions": 95,
             "lines": 95
+        },
+        // forward/publicreader: the carry paper test's public data reader (#343)
+        "**/src/forward/publicreader.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
         },
         // Engine modules split out of src/tradinglogic.js (T17, issue #62). Floors just under measured
         // (statements / branches / functions / lines).
@@ -201,7 +209,7 @@ module.exports = {
         // V08b (issue #148): 100 / 96.99 / 100 / 100
         "**/src/engine/exits.js": {
             "statements": 99,
-            "branches": 96,
+            "branches": 97,
             "functions": 99,
             "lines": 99
         },
@@ -319,7 +327,7 @@ module.exports = {
         },
         "**/src/backtest/runner.js": {
             "statements": 99,
-            "branches": 96,
+            "branches": 97,
             "functions": 99,
             "lines": 99
         },
@@ -404,7 +412,7 @@ module.exports = {
         // Variant comparison report (issue #106). Measured 99.4 / 96.89 / 100 / 100 with its test file.
         "**/src/backtest/variantcompare.js": {
             "statements": 99,
-            "branches": 96,
+            "branches": 97,
             "functions": 99,
             "lines": 99
         },
@@ -419,7 +427,7 @@ module.exports = {
         // 100 / 97.5 / 100 / 100.
         "**/src/backtest/baselines.js": {
             "statements": 99,
-            "branches": 96,
+            "branches": 97,
             "functions": 99,
             "lines": 99
         },
