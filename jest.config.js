@@ -388,7 +388,8 @@ module.exports = {
         },
         // Carry paper test reproduction check (issue #346, part 2 of 2). Floors just under measured 2026-12-05
         // (statements / branches / functions / lines). reproduce: 100 / 100 / 100 / 100. carry-reproduce:
-        // 100 / 68.42 / 100 / 100; the unmeasured branches are the default values of the `options` argument.
+        // 100 / 68.42 / 100 / 100; the unmeasured branches are the default values of the `options` argument and
+        // the else-arms of three ternaries (no bars, a ledger sha that differs, a data sha that differs).
         "**/src/forward/reproduce.js": {
             "statements": 99,
             "branches": 99,
