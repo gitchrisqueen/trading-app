@@ -124,8 +124,10 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    archive too: the status file has a `journal_cursor` that is not `null` (the rehearsal unit has written to its
    journal), the journal shows no `ALERT` that names `journal-archive`, and `<WATCH_STATE_DIR>/journal-archive.log`
    exists with mode 0600 as soon as the rehearsal unit has logged a `STATUS` or `ALERT` line. A `journalctl failed`
-   `ALERT`, or a `null` cursor after the unit has run for an hour, means the sandbox cannot read the user journal: add
-   the read-only bind or group the `ALERT` names to the private copy of the unit, and repeat this step.
+   `ALERT`, or a `null` cursor after the unit has run for an hour, means the watcher cannot read the user journal.
+   Run `journalctl --user -u <runner unit> -n 5` as the unit's user, outside the sandbox. If that works, the sandbox
+   hides the journal: bind the system journal folder read-only in the private copy of `carry-fwd-watch.service`. If it
+   says no journal files were opened, add the user to the `systemd-journal` group. Then repeat this step.
 
    The rehearsal runner may log nothing that the archive keeps before its point 0, so put a line into its journal on
    purpose: add `ExecStartPre=/usr/bin/env sh -c 'echo "ALERT | carry-fwd | rehearsal probe | ignore" >&2'` to the
