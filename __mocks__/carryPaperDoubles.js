@@ -74,7 +74,8 @@ function PublicReadError(message, retriable, code = retriable ? 'network' : 'bad
  *                                        by default 2 s after its stamp
  * @param {Array<Object>} [options.bars]  `{time_ms, open, close, at?}`; by default readable 61 s after its start
  * @param {number|function(number): number} [options.skewMs]  the exchange clock minus the host clock
- * @param {number} [options.latencyMs]    virtual time each call takes
+ * @param {number|function(string, number, Object): number} [options.latencyMs]  virtual time each call takes, or a
+ *                                        function of the method, the call's start time and its arguments
  * @param {function(string, Object, number): void} [options.onCall]  may throw, to fail a call
  */
 function fakeReader({clock, rows, bars, rowRate, barPrice, rowAt: rowAtFn, barAt: barAtFn, skewMs = 0,
@@ -119,7 +120,7 @@ function fakeReader({clock, rows, bars, rowRate, barPrice, rowAt: rowAtFn, barAt
         if (onCall) {
             onCall(method, args, now);
         }
-        clock.advance(latencyMs);
+        clock.advance(typeof latencyMs === 'function' ? latencyMs(method, now, args) : latencyMs);
         return now;
     }
     return {

@@ -89,6 +89,7 @@ async function run({argv = ['--preflight'], env = {}, config, readerOptions = {}
                 hooks,
                 stdout: (line) => out.push(line),
                 stderr: (line) => err.push(line),
+                rethrow: (e) => e.name === 'HorizonReached',
             },
         });
     } catch (e) {
@@ -870,7 +871,9 @@ describe('a start that finds the attempt over', () => {
     });
 
     test('an unknown hook is refused', async () => {
-        await expect(run({argv: [], hooks: {onWhatever: () => null}})).rejects.toThrow(/unknown hook onWhatever/);
+        const r = await run({argv: [], hooks: {onWhatever: () => null}});
+        expect(r.code).toBe(1);
+        expect(alerts(r.err)).toEqual([expect.stringMatching(/unexpected error: Error: unknown hook onWhatever/)]);
         expect(() => interfaces.assertHooks({poll: 1})).toThrow(/must be a function/);
         expect(interfaces.assertHooks(undefined)).toEqual({});
     });
@@ -1067,5 +1070,293 @@ describe('the injected interfaces', () => {
         expect(interfaces.isRetriable(new D.PublicReadError('x', false))).toBe(false);
         expect(interfaces.isRetriable(Object.assign(new Error('x'), {retriable: true}))).toBe(false);
         expect(interfaces.isRetriable(null)).toBe(false);
+    });
+});
+
+/** A ledger made by a first real start at `now`, run until `horizon`; returns its store. */
+async function ledgerAt(now, horizon) {
+    const store = D.fakeLedgerStore();
+    await run({argv: [], store, now, horizon});
+    return store;
+}
+
+const kindsAt = (store) => store.folders.get(STATE(tmp)).map(l => l.kind);
+
+describe('#371 item 2: one top-level handler for an unexpected error', () => {
+    test('an unexpected rejection becomes one ALERT line and a non-zero exit; nothing is written', async () => {
+        const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+        const before = kindsAt(store);
+        const r = await run({argv: [], store, now: P0 + DAY - MINUTE, horizon: P0 + 2 * DAY, hooks: {
+            checkLimits: () => {
+                throw new TypeError('a bug in a hook');
+            }}});
+        expect(r.code).toBe(1);
+        expect(alerts(r.err).filter(l => /unexpected error/.test(l))).toEqual([
+            'ALERT | carry-fwd | unexpected error: TypeError: a bug in a hook | the unit restarts the runner; ' +
+            'report the error to the owner']);
+        // the restart's snapshot and alert were written before the hook threw on that snapshot; nothing after them
+        expect(kindsAt(store)).toEqual([...before, 'snapshot', 'alert']);
+    });
+
+    test('a ledger refusal stops as OF2: the ALERT lines, the alert record and stopped, no close; exit 0',
+        async () => {
+            const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+            const real = store.openLedger;
+            // the ledger refuses the next decision record, as the real ledger refuses a record off its allowlist
+            store.openLedger = (args) => {
+                const l = real(args);
+                const append = l.append;
+                l.append = (kind, record) => {
+                    if (kind === 'decision') {
+                        throw Object.assign(new Error('decision: a field is outside the allowlist'),
+                            {name: 'LedgerError', code: 'BAD_RECORD'});
+                    }
+                    return append(kind, record);
+                };
+                return l;
+            };
+            const r = await run({argv: [], store, now: P0 + DAY - MINUTE, horizon: P0 + 2 * DAY});
+            expect(r.code).toBe(0);
+            expect(alerts(r.err)[alerts(r.err).length - 2]).toBe('ALERT | carry-fwd | unexpected error: ' +
+                'LedgerError BAD_RECORD: decision: a field is outside the allowlist | the attempt stops as OF2 ' +
+                '(section 3.3)');
+            expect(alerts(r.err).pop()).toMatch(/^ALERT \| carry-fwd \| OF2: /);
+            const lines = store.folders.get(STATE(tmp));
+            // the restart's snapshot and alert, the day's snapshot, then the stop
+            expect(lines.map(l => l.kind).slice(4)).toEqual(['snapshot', 'alert', 'snapshot', 'alert', 'stopped']);
+            expect(lines[6]).toMatchObject({reason: 'daily', pointMs: P0 + DAY});
+            expect(lines[7]).toMatchObject({code: 'OF2'});
+            // the account in memory is not trusted after a refusal: no close; stopped keeps the ledger's position
+            expect(lines[8]).toMatchObject({cause: 'OF2', positionUsd: -10000, closeFillSeq: null,
+                lastSnapshotSeq: lines[6].seq});
+        });
+
+    test('a full disk (a filesystem failure, not a refusal) exits 1, writes no stopped, and says the unit restarts '
+        + 'the runner', async () => {
+        const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+        const real = store.openLedger;
+        store.openLedger = (args) => {
+            const l = real(args);
+            const append = l.append;
+            l.append = (kind, record) => {
+                if (kind === 'decision') {
+                    throw Object.assign(new Error('filesystem error ENOSPC'), {name: 'LedgerError', code: 'IO'});
+                }
+                return append(kind, record);
+            };
+            return l;
+        };
+        const r = await run({argv: [], store, now: P0 + DAY - MINUTE, horizon: P0 + 2 * DAY});
+        expect(r.code).toBe(1);
+        expect(kindsAt(store).filter(k => k === 'stopped')).toEqual([]);
+        expect(alerts(r.err).pop()).toBe('ALERT | carry-fwd | unexpected error: LedgerError IO: filesystem error ' +
+            'ENOSPC | the unit restarts the runner; report the error to the owner');
+    });
+
+    test('a refusal after the stopped line writes nothing more; exit 0', async () => {
+        const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+        const r = await run({argv: [], store, now: P0 + DAY - MINUTE, horizon: P0 + 2 * DAY, hooks: {
+            checkLimits: ({run: x}) => {
+                x.append('stopped', {cause: 'owner', positionUsd: -10000, closeFillSeq: null,
+                    lastSnapshotSeq: x.lastSnapshotSeq()});
+                throw Object.assign(new Error('the ledger holds its stopped line; nothing can follow it'),
+                    {name: 'LedgerError', code: 'STOPPED'});
+            }}});
+        expect(r.code).toBe(0);
+        // the restart's snapshot and alert, then the hook's stopped; nothing after it
+        expect(kindsAt(store).slice(4)).toEqual(['snapshot', 'alert', 'stopped']);
+        expect(alerts(r.err).filter(l => /unexpected error/.test(l))).toHaveLength(1);
+    });
+
+    test('a ledger error at start, outside the attempt, is OF2 at start: exit 0, nothing written', async () => {
+        const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+        const real = store.openLedger;
+        store.openLedger = (args) => Object.assign(real(args), {last: () => {
+            throw Object.assign(new Error('the last line has no newline'), {name: 'LedgerError', code: 'BAD_CHAIN'});
+        }});
+        const r = await run({argv: [], store, now: P0 + DAY - MINUTE, horizon: P0 + 2 * DAY});
+        expect(r.code).toBe(0);
+        expect(alerts(r.err)).toEqual([
+            'ALERT | carry-fwd | unexpected error: LedgerError BAD_CHAIN: the last line has no newline | the ' +
+            'attempt stops as OF2 (section 3.3)']);
+        expect(kindsAt(store)).toEqual(['point0', 'snapshot', 'decision', 'paperFill']);
+    });
+
+    test('a ledger that cannot say whether it holds stopped: the unexpected error exits 1', async () => {
+        const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+        const real = store.openLedger;
+        let thrown = false;
+        store.openLedger = (args) => {
+            const l = real(args);
+            const last = l.last;
+            l.last = (kind) => {
+                if (thrown) {
+                    throw new Error('EIO');
+                }
+                return last(kind);
+            };
+            return l;
+        };
+        const r = await run({argv: [], store, now: P0 + DAY - MINUTE, horizon: P0 + 2 * DAY, hooks: {
+            checkLimits: () => {
+                thrown = true;
+                throw new TypeError('a bug in a hook');
+            }}});
+        expect(r.code).toBe(1);
+        expect(runner.DEFAULT_DEPS.rethrow(new Error('x'))).toBe(false);
+    });
+
+    test('the command-line entry goes through the handler: main() never rejects', () => {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'forward', 'carry-paper.js'), 'utf8');
+        const entry = src.slice(src.indexOf('if (require.main === module)'));
+        expect(entry).toMatch(/\.catch\(/);
+    });
+});
+
+describe('#371 item 6: every start refusal and its exit code (Restart=on-failure never restarts a stop)', () => {
+    const ks = () => KILL_SWITCH(tmp);
+    /** name, the run's options (made in the test, as tmp is per test), the exit code, the first ALERT line. */
+    const TABLE = [
+        // refusals that are not stops: exit 1, so the unit starts the runner again once the cause is fixed
+        ['an unknown argument', () => ({argv: ['--now']}), 1, /^ALERT \| carry-fwd \| arguments: /],
+        ['a config that is not valid', () => {
+            const p = path.join(tmp, 'config.json');
+            fs.writeFileSync(p, '[]');
+            return {argv: [], config: {path: p, sha: sha256('[]')}};
+        }, 1, /^ALERT \| carry-fwd \| config: /],
+        ['CARRY_FWD_EXPECTED_COMMIT unset', () => ({argv: [], env: {CARRY_FWD_EXPECTED_COMMIT: undefined}}), 1,
+            /^ALERT \| carry-fwd \| OF4 commit: CARRY_FWD_EXPECTED_COMMIT is unset/],
+        ['CARRY_FWD_CONFIG_SHA256 unset', () => ({argv: [], env: {CARRY_FWD_CONFIG_SHA256: undefined}}), 1,
+            /^ALERT \| carry-fwd \| OF4 config sha256: CARRY_FWD_CONFIG_SHA256 is unset/],
+        ['TRADING_KILL_SWITCH_FILE unset', () => ({argv: [], env: {TRADING_KILL_SWITCH_FILE: undefined}}), 1,
+            /^ALERT \| carry-fwd \| kill-switch path: /],
+        ['CARRY_FWD_POINT0 missing', () => ({argv: [], env: {CARRY_FWD_POINT0: undefined}}), 1,
+            /^ALERT \| carry-fwd \| point 0: /],
+        ['a host that is not www.deribit.com', () => {
+            const c = configCopy(x => Object.assign(x, {marketHost: 'test.deribit.com'}));
+            return {argv: [], config: c};
+        }, 1, /^ALERT \| carry-fwd \| host: /],
+        ['a reader without a call of section 5.3', () => ({argv: [], reader: {serverTime: () => ({ms: NOW})}}), 1,
+            /^ALERT \| carry-fwd \| modules: /],
+        ['the exchange clock 6 s away', () => ({argv: [], readerOptions: {skewMs: 6000}}), 1,
+            /^ALERT \| carry-fwd \| clock: /],
+        ['a ledger of another point 0', async () => {
+            const store = await ledgerAt(P0 - 2 * DAY, P0 - DAY);
+            return {argv: [], store, env: {CARRY_FWD_POINT0: '2026-12-10T08:00:00Z'}};
+        }, 1, /^ALERT \| carry-fwd \| ledger: /],
+        ['a preflight with a changed commit (OF4 found by hand, no stop)', () => ({head: 'c'.repeat(40)}), 1,
+            /^ALERT \| carry-fwd \| OF4 commit: /],
+        ['the restart reads not complete by 300 s (ruling 5)', async () => {
+            const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+            return {argv: [], store, now: P0 + 5 * HOUR, horizon: P0 + DAY, readerOptions: {onCall: (m) => {
+                if (m !== 'serverTime') {
+                    throw new D.PublicReadError('HTTP 503', true);
+                }
+            }}};
+        }, 1, /^ALERT \| carry-fwd \| restart: the restart reads did not complete/],
+        // stops: exit 0
+        ['OF4: the checkout at another commit', () => ({argv: [], head: 'c'.repeat(40)}), 0,
+            /^ALERT \| carry-fwd \| OF4 commit: the checkout is at c{40}/],
+        ['OF4: the config\'s sha256 changed', () => ({argv: [], env: {CARRY_FWD_CONFIG_SHA256: '0'.repeat(64)}}), 0,
+            /^ALERT \| carry-fwd \| OF4 config sha256: the runner config's sha256 is /],
+        ['OF4: package-lock.json changed', () => ({argv: [], lock: Buffer.from('another lockfile')}), 0,
+            /^ALERT \| carry-fwd \| OF4 package-lock: /],
+        ['OF2: a ledger whose chain does not verify (ruling 9)', async () => {
+            const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+            store.folders.get(STATE(tmp))[2].prev = 'f'.repeat(64);
+            return {argv: [], store, now: P0 + DAY};
+        }, 0, /^ALERT \| carry-fwd \| OF2: /],
+        ['a stopped record', async () => {
+            const store = await ledgerAt(P0 - 2 * DAY, P0 - DAY);
+            store.ledger(STATE(tmp)).append('stopped', {cause: 'owner', positionUsd: 0, closeFillSeq: null,
+                lastSnapshotSeq: null, atMs: P0 - DAY});
+            return {argv: [], store};
+        }, 0, /^ALERT \| carry-fwd \| stopped: /],
+        ['the kill-switch file with no ledger (errata 2)', () => ({argv: [], existing: [ks()]}), 0,
+            /^ALERT \| carry-fwd \| kill switch: the kill-switch file exists at start, and there is no ledger/],
+        ['the kill-switch file with a ledger, before point 0', async () => {
+            const store = await ledgerAt(P0 - 2 * DAY, P0 - DAY);
+            fs.mkdirSync(path.dirname(ks()), {recursive: true});
+            fs.writeFileSync(ks(), 'owner\n');
+            return {argv: [], store, existing: [ks()], now: P0 - HOUR, horizon: P0 + DAY};
+        }, 0, /^ALERT \| carry-fwd \| owner: /],
+        ['OF3 at the restart check', async () => {
+            const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+            store.folders.get(STATE(tmp))[1].positionUsd = -500;
+            // the chain no longer verifies with the edited line: rebuild the prev of the next lines
+            const lines = store.folders.get(STATE(tmp));
+            for (let i = 2; i < lines.length; i++) {
+                lines[i].prev = sha256(JSON.stringify(lines[i - 1]));
+            }
+            return {argv: [], store, now: P0 + 5 * HOUR, horizon: P0 + DAY};
+        }, 0, /^ALERT \| carry-fwd \| OF3: /],
+    ];
+
+    test.each(TABLE.map(([name, setup, code, first]) => ({name, setup, code, first})))('$name: exit $code',
+        async ({setup, code, first}) => {
+            const r = await run(await setup());
+            expect(r.code).toBe(code);
+            expect(alerts(r.err)[0]).toMatch(first);
+        });
+
+});
+
+describe('#371 item 7: an OF4 mismatch at start is a stop (sections 3.1 and 3.3, errata 1 item 18)', () => {
+    test('before point 0, with a ledger: only `stopped` after the POINT0 line, cause OF4, a null lastSnapshotSeq; '
+        + 'exit 0', async () => {
+        for (const change of [{head: 'c'.repeat(40)}, {lock: Buffer.from('another lockfile')}]) {
+            const store = await ledgerAt(P0 - 2 * DAY, P0 - DAY);
+            const r = await run(Object.assign({argv: [], store, now: P0 - HOUR, horizon: P0 + DAY}, change));
+            expect(r.code).toBe(0);
+            const lines = store.folders.get(STATE(tmp));
+            expect(lines.map(l => l.kind)).toEqual(['point0', 'stopped']);
+            expect(lines[1]).toMatchObject({cause: 'OF4', positionUsd: 0, closeFillSeq: null, lastSnapshotSeq: null,
+                atMs: P0 - HOUR});
+            expect(alerts(r.err)[0]).toMatch(/^ALERT \| carry-fwd \| OF4 (commit|package-lock): /);
+            expect(alerts(r.err)[1]).toMatch(/^ALERT \| carry-fwd \| OF4: frozen state changed .* \((1|3)\) \| /);
+            // no read but the clock check; nothing decided
+            expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
+        }
+    });
+
+    test('with no ledger: an ALERT line, nothing written, no ledger created; exit 0', async () => {
+        const r = await run({argv: [], head: 'c'.repeat(40), now: P0 - HOUR, horizon: P0 + DAY});
+        expect(r.code).toBe(0);
+        expect(r.store.folders.has(STATE(tmp))).toBe(false);
+        expect(r.store.calls.filter(c => /Ledger$/.test(c.method))).toEqual([]);
+        expect(alerts(r.err)).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| OF4 commit: /)]);
+    });
+
+    test('the config changed: the ledger is the one whose POINT0 line holds the expected commit and sha256',
+        async () => {
+            const store = await ledgerAt(P0 - 2 * DAY, P0 - DAY);
+            const r = await run({argv: [], store, now: P0 - HOUR, horizon: P0 + DAY,
+                env: {CARRY_FWD_CONFIG_SHA256: '0'.repeat(64)}});
+            expect(r.code).toBe(0);
+            // the POINT0 line names the config the attempt started with; a ledger of another config is not opened
+            expect(store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0']);
+            expect(alerts(r.err)[1]).toMatch(/^ALERT \| carry-fwd \| ledger: /);
+        });
+
+    test('at or after point 0, with a ledger: a stop before the restart check (ruling 8): the alert, no close, '
+        + 'stopped with the last fill\'s position', async () => {
+        const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+        const r = await run({argv: [], store, head: 'c'.repeat(40), now: P0 + 5 * HOUR, horizon: P0 + DAY});
+        expect(r.code).toBe(0);
+        const lines = store.folders.get(STATE(tmp));
+        expect(lines.map(l => l.kind).slice(4)).toEqual(['alert', 'stopped']);
+        expect(lines[4]).toMatchObject({code: 'OF4', pointMs: null, values: [1]});
+        expect(lines[5]).toMatchObject({cause: 'OF4', positionUsd: -10000, closeFillSeq: null,
+            lastSnapshotSeq: lines[1].seq, atMs: P0 + 5 * HOUR});
+        expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
+    });
+
+    test('a ledger that already holds stopped gets no write', async () => {
+        const store = await ledgerAt(P0 - 2 * DAY, P0 - DAY);
+        store.ledger(STATE(tmp)).append('stopped', {cause: 'owner', positionUsd: 0, closeFillSeq: null,
+            lastSnapshotSeq: null, atMs: P0 - DAY});
+        const r = await run({argv: [], store, head: 'c'.repeat(40), now: P0 - HOUR});
+        expect(r.code).toBe(0);
+        expect(store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0', 'stopped']);
     });
 });

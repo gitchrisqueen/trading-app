@@ -27,6 +27,9 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const POINT0_FORMAT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.000)?Z$/;
 
+/** OF4's value for each frozen item the start check and the daily check name (section 3.3, the OF4 ALERT text). */
+const FROZEN_VALUE = Object.freeze({'commit': 1, 'config sha256': 2, 'package-lock': 3});
+
 const ok = (extra) => Object.assign({ok: true}, extra);
 const no = (reason) => ({ok: false, reason});
 
@@ -118,5 +121,5 @@ function checkLedger({chain, firstLine, expected}) {
     return ok();
 }
 
-module.exports = {START_CHECKS, MARKET_HOST, EARLIEST_POINT0, checkFrozen, checkPoint0, checkHost, checkClock,
-    checkLedger};
+module.exports = {START_CHECKS, MARKET_HOST, EARLIEST_POINT0, FROZEN_VALUE, checkFrozen, checkPoint0, checkHost,
+    checkClock, checkLedger};

@@ -271,7 +271,8 @@ describe('a risk-limit trip: ALERT, alert, close fill, stop snapshot, stopped, e
             expect(stopped).toMatchObject({cause: 'RL5', positionUsd: 0, closeFillSeq: close.seq,
                 lastSnapshotSeq: stopSnap.seq});
             expect(r.err.filter(l => l.startsWith('ALERT'))).toEqual([
-                expect.stringMatching(/^ALERT \| carry-fwd \| RL5: .+ \(0\.4, 0\.4\) \| .+$/)]);
+                expect.stringMatching(/^ALERT \| carry-fwd \| RL5: .+ \(0\.4, 0\.4\) \| .+$/),
+                'ALERT | carry-fwd | stop pending | waiting for the stop bar (cause RL5) | do not stop the unit']);
             expect(r.paper.calls.map(c => c.method)).toContain('applyFill');
             // no decision at the point that tripped
             expect(ofKind(r.lines, 'decision').map(d => d.pointMs)).toEqual([P0]);
@@ -288,7 +289,8 @@ describe('a risk-limit trip: ALERT, alert, close fill, stop snapshot, stopped, e
         expect(failed).toMatchObject({code: 'read-failed', values: [T + MINUTE]});
         expect(alert).toMatchObject({code: 'RL5'});
         expect(stopped).toMatchObject({cause: 'RL5', positionUsd: -10000, closeFillSeq: null, lastSnapshotSeq: 4});
-        const tries = r.reader.calls.filter(c => c.method === 'minuteBars' && c.fromMs === T + MINUTE);
+        // the stop read reads from the first bar not yet charged (T), so funding can be charged to the stop bar
+        const tries = r.reader.calls.filter(c => c.method === 'minuteBars' && c.fromMs === T);
         expect(tries[0].now).toBe(T + 2 * MINUTE + 10 * S);
         expect(tries[tries.length - 1].now).toBeLessThanOrEqual(T + 5 * S + 29 * MINUTE + 50 * S);
         expect(stopped.atMs).toBeLessThanOrEqual(T + 5 * S + 30 * MINUTE);
@@ -298,7 +300,7 @@ describe('a risk-limit trip: ALERT, alert, close fill, stop snapshot, stopped, e
         const T = P0 + DAY;
         const r = await attempt({start: P0 - MINUTE, horizon: T + 2 * HOUR, paper: crashingPaper(),
             reader: {onCall: (m, a) => {
-                if (m === 'minuteBars' && a.fromMs === T + MINUTE) {
+                if (m === 'minuteBars' && a.fromMs === T) {
                     throw new D.PublicReadError('a redirect', false);
                 }
             }}});
@@ -378,10 +380,17 @@ describe('ruling 6: the stop bar is the first bar that starts at or after the tr
             sleepUntil: async (ms) => {
                 now = Math.max(now, ms);
             },
-            reader: {minuteBars: async ({fromMs, toMs}) => {
-                reads.push({now, fromMs, toMs});
-                return [{time_ms: fromMs, open: 10000, close: 10001}];
-            }},
+            reader: {
+                minuteBars: async ({fromMs, toMs}) => {
+                    reads.push({now, fromMs, toMs});
+                    return [{time_ms: fromMs, open: 10000, close: 10001}];
+                },
+                fundingRows: async () => [],
+            },
+            readBars: (fromMs, toMs) => run.reader.minuteBars({fromMs, toMs}),
+            // funding charged to the stop bar's hour already: the bars are read from the stop bar
+            account: () => ({fundingThroughMs: null}),
+            advance: (a) => writes.push(['advance', a.toMs]),
             accountKnown: () => true,
             positionUsd: () => (writes.some(w => w[0] === 'paperFill') ? 0 : -10000),
             bookFill: (f) => {
@@ -409,14 +418,16 @@ describe('ruling 6: the stop bar is the first bar that starts at or after the tr
             const bar = at805 + barOffset;
             // the first read waits for the bar to be published, as the 08:00 fill does (bar start + 1:10)
             expect(reads[0]).toEqual({now: bar + 70 * S, fromMs: bar, toMs: at805 + late + 30 * MINUTE});
-            expect(writes.map(w => w[0])).toEqual(['alert', 'paperFill', 'snapshot', 'stopped']);
-            expect(writes[1][1]).toMatchObject({cause: 'stop', pointMs: null, decisionSeq: null, side: 'buy',
+            expect(writes.map(w => w[0])).toEqual(['alert', 'stderr', 'advance', 'paperFill', 'snapshot', 'stopped']);
+            // funding is charged up to the stop bar before the close (#371)
+            expect(writes[2][1]).toBe(bar);
+            expect(writes[3][1]).toMatchObject({cause: 'stop', pointMs: null, decisionSeq: null, side: 'buy',
                 amountUsd: 10000});
-            expect(writes[1][1].read).toMatchObject({ok: true, laterBar: false, bar: {time_ms: bar}});
+            expect(writes[3][1].read).toMatchObject({ok: true, laterBar: false, bar: {time_ms: bar}});
             // errata 2: the stop snapshot's pointMs is the open time of the stop bar
-            expect(writes[2][1]).toMatchObject({reason: 'stop', pointMs: bar});
+            expect(writes[4][1]).toMatchObject({reason: 'stop', pointMs: bar});
             // the stopped record names the newest snapshot: the stop snapshot just written
-            expect(writes[3][1]).toEqual({cause: 'RL1', positionUsd: 0, closeFillSeq: 8, lastSnapshotSeq: 9});
+            expect(writes[5][1]).toEqual({cause: 'RL1', positionUsd: 0, closeFillSeq: 8, lastSnapshotSeq: 9});
         });
 
     test('`operator:RL<n>` writes the alert code RL<n>; `owner` an ALERT line only (rulings 4, errata 2)',
@@ -455,16 +466,51 @@ describe('the ledger changes under the runner (CHANGED): OF2, one ALERT line, no
         expect(err).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| OF2: /)]);
     });
 
-    test('any other error still throws', async () => {
+    test('an error that is not the ledger\'s still throws (the runner\'s handler takes it, #371)', async () => {
         const store = D.fakeLedgerStore();
         const ledger = store.createLedger({dir: DIR, point0: POINT0_LINE});
         ledger.append = () => {
-            throw Object.assign(new Error('short write'), {name: 'LedgerError', code: 'SHORT_WRITE'});
+            throw new TypeError('a bug');
         };
         const clock = D.fakeClock(P0 - MINUTE, {horizonMs: P0 + DAY});
         await expect(loop.runAttempt({config: CONFIG, reader: D.fakeReader({clock, rowRate: () => HIGH,
             barPrice: () => 10000}), ledger, paper: D.fakePaperAccount(), clock, restart: false, hooks: {},
-        stdout: () => {}, stderr: () => {}})).rejects.toThrow(/short write/);
+        stdout: () => {}, stderr: () => {}})).rejects.toThrow(/a bug/);
+    });
+
+    test('another ledger refusal stops as OF2 (#371): one unexpected-error line; a ledger that refuses every '
+        + 'record gets none; exit 0', async () => {
+        const store = D.fakeLedgerStore();
+        const ledger = store.createLedger({dir: DIR, point0: POINT0_LINE});
+        ledger.append = () => {
+            throw Object.assign(new Error('snapshot: a field is outside the allowlist'), {name: 'LedgerError',
+                code: 'BAD_RECORD'});
+        };
+        const clock = D.fakeClock(P0 - MINUTE, {horizonMs: P0 + DAY});
+        const err = [];
+        const code = await loop.runAttempt({config: CONFIG, reader: D.fakeReader({clock, rowRate: () => HIGH,
+            barPrice: () => 10000}), ledger, paper: D.fakePaperAccount(), clock, restart: false,
+        hooks: limits.createHooks({ledger, killSwitchFile: KS, files: {exists: () => false}, frozenCheck: () => null}),
+        stdout: () => {}, stderr: (l) => err.push(l)});
+        expect(code).toBe(0);
+        expect(kinds(store.folders.get(DIR))).toEqual(['point0']);
+        expect(err[0]).toBe('ALERT | carry-fwd | unexpected error: LedgerError BAD_RECORD: snapshot: a field is ' +
+            'outside the allowlist | the attempt stops as OF2 (section 3.3)');
+    });
+
+    test.each(['IO', 'BAD_FILE', 'SHORT_WRITE'])('a filesystem failure of the ledger (%s) is not a refusal: it '
+        + 'throws, so the runner exits 1 and the unit restarts it (#371)', async (code) => {
+        const store = D.fakeLedgerStore();
+        const ledger = store.createLedger({dir: DIR, point0: POINT0_LINE});
+        ledger.append = () => {
+            throw Object.assign(new Error('filesystem error ENOSPC'), {name: 'LedgerError', code});
+        };
+        const clock = D.fakeClock(P0 - MINUTE, {horizonMs: P0 + DAY});
+        await expect(loop.runAttempt({config: CONFIG, reader: D.fakeReader({clock, rowRate: () => HIGH,
+            barPrice: () => 10000}), ledger, paper: D.fakePaperAccount(), clock, restart: false,
+        hooks: limits.createHooks({ledger, killSwitchFile: KS, files: {exists: () => false}, frozenCheck: () => null}),
+        stdout: () => {}, stderr: () => {}})).rejects.toThrow(/ENOSPC/);
+        expect(kinds(store.folders.get(DIR))).toEqual(['point0']);
     });
 });
 
@@ -534,7 +580,8 @@ describe('the kill-switch file: seen within 5 minutes, its first line gives the 
             expect(ofKind(r.lines, 'alert')).toEqual([expect.objectContaining({code: 'RL1'})]);
             expect(last(r.lines)).toMatchObject({cause: 'operator:RL1', positionUsd: 0, closeFillSeq: close.seq});
             expect(r.err.filter(l => l.startsWith('ALERT'))).toEqual([expect.stringMatching(
-                /^ALERT \| carry-fwd \| RL1: /)]);
+                /^ALERT \| carry-fwd \| RL1: /), 'ALERT | carry-fwd | stop pending | waiting for the stop bar (cause ' +
+                'operator:RL1) | do not stop the unit']);
         });
 
     test('`owner` with no condition holding: cause owner; an ALERT line but no alert record (no code fits)',
@@ -544,7 +591,8 @@ describe('the kill-switch file: seen within 5 minutes, its first line gives the 
             expect(last(r.lines)).toMatchObject({cause: 'owner', positionUsd: 0});
             expect(ofKind(r.lines, 'alert')).toEqual([]);
             expect(r.err.filter(l => l.startsWith('ALERT'))).toEqual([
-                expect.stringMatching(/^ALERT \| carry-fwd \| owner: .+ \| .+$/)]);
+                expect.stringMatching(/^ALERT \| carry-fwd \| owner: .+ \| .+$/),
+                'ALERT | carry-fwd | stop pending | waiting for the stop bar (cause owner) | do not stop the unit']);
         });
 
     test.each([['owner'], [''], [null], ['nonsense'], ['operator:RL3'], ['operator:RL6']])(
@@ -877,5 +925,55 @@ describe('every way of stopping maps to exactly one row of section 7', () => {
         expect(limits.STOP_CAUSES).toEqual(all);
         expect(() => limits.verdictRow('RL3')).toThrow(/not a stop cause/);
         expect(() => limits.verdictRow('operator:RL6')).toThrow(/not a stop cause/);
+    });
+});
+
+describe('#371 item 9: the stop close charges funding up to the stop bar, as the rebuild does (E3)', () => {
+    test('a mid-day trip while short, with funding rows between 08:00 and the trip: the stop snapshot equals '
+        + 'paperaccount\'s rebuild at the stop bar', async () => {
+        const paper = require('../src/forward/paperaccount');
+        // short from point 0; the kill switch with operator:RL1 is found in the afternoon
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + DAY - HOUR,
+            kill: (now) => (now >= P0 + 5 * HOUR + 30 * S ? 'operator:RL1' : undefined)});
+        expect(r.code).toBe(0);
+        const close = ofKind(r.lines, 'paperFill').find(f => f.cause === 'stop');
+        const stopSnap = ofKind(r.lines, 'snapshot').find(s => s.reason === 'stop');
+        expect(close.barMs).toBeGreaterThan(P0 + 5 * HOUR);
+        expect(stopSnap.pointMs).toBe(close.barMs);
+        // the final public data, as the evaluation reads it
+        const rows = D.hourlyRows(P0 - 8 * DAY, P0 + DAY, HIGH);
+        const bars = D.minuteBarsAt(P0 - DAY, P0 + DAY, 10000);
+        const rebuilt = paper.rebuild({point0: POINT0_LINE, paperFills: ofKind(r.lines, 'paperFill'),
+            fundingRows: rows, bars, endMs: close.barMs});
+        const want = paper.snapshotOf(rebuilt.account, {markPrice: stopSnap.markPrice, markBarMs: stopSnap.markBarMs,
+            peaks: null});
+        expect(stopSnap.fundingBtcCum).toBeGreaterThan(0);
+        for (const k of ['balanceBtc', 'equityBtc', 'fundingBtcCum', 'feesBtcCum', 'realizedBtcCum']) {
+            expect([k, stopSnap[k]]).toEqual([k, expect.closeTo(want[k], 15)]);
+        }
+        expect(stopSnap).toMatchObject({positionUsd: want.positionUsd, fundingThroughMs: want.fundingThroughMs,
+            pendingFundingHours: want.pendingFundingHours});
+        // the funding rows were read from the first hour not yet charged
+        const rowReads = r.reader.calls.filter(c => c.method === 'fundingRows' && c.now > P0 + HOUR);
+        expect(rowReads[0].fromMs).toBe(P0);
+    });
+});
+
+describe('#371 item 11: one progress line while a stop waits for its bar', () => {
+    test('the stop pending ALERT line is written when the wait starts, after the cause\'s ALERT line', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + DAY - HOUR,
+            kill: (now) => (now >= P0 + 5 * HOUR ? 'operator:RL1' : undefined)});
+        const pending = 'ALERT | carry-fwd | stop pending | waiting for the stop bar (cause operator:RL1) | ' +
+            'do not stop the unit';
+        expect(r.err.filter(l => l === pending)).toHaveLength(1);
+        expect(r.err.indexOf(pending)).toBeGreaterThan(r.err.findIndex(l => /^ALERT \| carry-fwd \| RL1: /.test(l)));
+        expect(last(r.lines)).toMatchObject({cause: 'operator:RL1', positionUsd: 0});
+    });
+
+    test('flat at the trip, there is no wait and no stop pending line', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + DAY - HOUR, reader: {rowRate: () => -HIGH},
+            kill: (now) => (now >= P0 + 5 * HOUR ? 'owner' : undefined)});
+        expect(ofKind(r.lines, 'paperFill')).toEqual([]);
+        expect(r.err.filter(l => /stop pending/.test(l))).toEqual([]);
     });
 });

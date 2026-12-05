@@ -133,6 +133,8 @@ async function start({clock, mkt}) {
                 maxBarsPerCall: config.reader.maxBarsPerCall, fetchImpl: mkt.fetchImpl, env: {}}),
             stdout: (l) => out.push(l),
             stderr: (l) => err.push(l),
+            // the virtual clock's end is not an error of the runner's: pass it on
+            rethrow: (e) => e.name === 'HorizonReached',
         }});
     } catch (e) {
         if (e.name !== 'HorizonReached') {

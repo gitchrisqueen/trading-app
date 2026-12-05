@@ -11,7 +11,7 @@
  *   node scripts/forward/carry-paper.js [--preflight] [--scratch-state <dir>]
  *
  * Start checks (section 6, "Restart behaviour"), in this order; each refusal is one
- * `ALERT | carry-fwd | <what> | <next action>` line on standard error and a non-zero exit:
+ * `ALERT | carry-fwd | <what> | <next action>` line on standard error and the exit code below:
  *   a. the checkout's commit and the runner config's sha256 against CARRY_FWD_EXPECTED_COMMIT and
  *      CARRY_FWD_CONFIG_SHA256, and package-lock.json's sha256 against the config (OF4); then, except with
  *      `--scratch-state`, TRADING_KILL_SWITCH_FILE against the config's kill-switch path (section 3.4);
@@ -21,6 +21,15 @@
  *   e. the ledger: created with its POINT0 line at the first start (`createLedger`), otherwise opened
  *      (`openLedger({dir, expectedPoint0})`) with its hash chain verified and its POINT0 line equal to this start's;
  *   then, after point 0 on a restart, the paper account rebuilt from the ledger against its last snapshot (OF3).
+ * Exit codes (#371): a refusal that is not a stop (arguments, config, unset environment, kill-switch path, point 0,
+ * host, modules, clock, ledger) exits 1, so the unit starts the runner again once the cause is fixed; every stop exits
+ * 0, so `Restart=on-failure` never restarts a stopped attempt. An OF4 mismatch at a real start (not `--preflight`;
+ * the commit, the config's sha256 or package-lock.json's against well-formed expected values) is a stop: with no
+ * ledger it writes nothing; with the attempt's ledger (its POINT0 line names the expected commit and config) it writes
+ * `stopped`, cause OF4, after the POINT0 line before point 0, and at or after point 0 the alert and `stopped` with no
+ * close, as a stop before the restart check (ruling 8). Any error nobody expected is one
+ * `ALERT | carry-fwd | unexpected error | ...` line: a ledger refusal is OF2 (exit 0); anything else, a full disk
+ * included, exits 1.
  * A `stopped` record at start: exit 0, so the unit never restarts a stopped test. A ledger whose chain does not
  * verify at a (non-preflight) restart is OF2: one ALERT line and exit 0, since no record can be appended to it
  * (ruling 9). The kill-switch file at start: with no ledger, an ALERT line and nothing written; with a ledger, the
@@ -380,6 +389,8 @@ const DEFAULT_DEPS = Object.freeze({
     stdout: (line) => process.stdout.write(`${line}\n`),
     stderr: (line) => process.stderr.write(`${line}\n`),
     onLedger: () => {},
+    // Errors the top-level handler passes on instead of handling: none in a real run (tests: the fake clock's end)
+    rethrow: () => false,
 });
 
 const NEXT = Object.freeze({
@@ -387,6 +398,8 @@ const NEXT = Object.freeze({
     config: 'restore the runner config of the forward frozen commit',
     killSwitchPath: 'set TRADING_KILL_SWITCH_FILE in the unit to the config\'s kill-switch path under the home folder',
     frozen: 'run the forward frozen commit with the values of the freeze block',
+    frozenStop: 'the attempt stops as OF4: do not start the unit again until scripts/forward/systemd/README.md, ' +
+        '"Runner exits 0 without a stopped record", says so',
     point0: 'set CARRY_FWD_POINT0 to the attempt\'s point 0, e.g. 2026-12-09T08:00:00Z',
     host: 'restore the runner config: the market host is www.deribit.com',
     clock: 'fix the host clock (NTP) or the network, then start again',
@@ -398,7 +411,20 @@ const NEXT = Object.freeze({
     read: 'check the main market\'s public API, then run the preflight again',
 });
 
+/** The freeze block's commit and config sha256 from the unit's environment, in lower case; null when malformed. */
+function expectedFrozen(env) {
+    const commit = typeof env.CARRY_FWD_EXPECTED_COMMIT === 'string' ? env.CARRY_FWD_EXPECTED_COMMIT.toLowerCase() : '';
+    const sha = typeof env.CARRY_FWD_CONFIG_SHA256 === 'string' ? env.CARRY_FWD_CONFIG_SHA256.toLowerCase() : '';
+    return /^[0-9a-f]{40}$/.test(commit) && /^[0-9a-f]{64}$/.test(sha) ? {commit, sha} : null;
+}
+
 /**
+ * The runner's start and run (#338). Never rejects: one top-level handler (#371) turns any unexpected error into one
+ * `ALERT | carry-fwd | unexpected error | ...` line. A ledger refusal (`loop.LEDGER_REFUSALS`) is OF2 and exits 0
+ * (the loop stops the attempt as OF2 itself; one found at start writes nothing, as ruling 9's OF2 at start); any
+ * other error, a filesystem failure of the ledger included, exits 1, so
+ * `Restart=on-failure` starts the runner again, unless the ledger already holds `stopped`.
+ *
  * @param {Object} options
  * @param {Array<string>} options.argv   the arguments after the script name
  * @param {Object} [options.env]         defaults to process.env; only CARRY_FWD_* names and TRADING_KILL_SWITCH_FILE
@@ -408,10 +434,35 @@ const NEXT = Object.freeze({
  */
 async function main({argv, env = process.env, deps = {}}) {
     const d = Object.assign({}, DEFAULT_DEPS, deps);
+    const held = {ledger: null};
+    try {
+        return await start({argv, env, deps, d, held});
+    } catch (err) {
+        if (d.rethrow(err)) {
+            throw err;
+        }
+        const refusal = loop.isLedgerRefusal(err);
+        d.stderr(loop.unexpectedErrorLine(err, refusal ? loop.UNEXPECTED_NEXT.ledger : loop.UNEXPECTED_NEXT.other));
+        if (refusal) {
+            return 0;
+        }
+        try {
+            // A stopped attempt is never restarted (section 6)
+            return held.ledger && held.ledger.last('stopped') ? 0 : 1;
+        } catch (e) {
+            return 1;
+        }
+    }
+}
+
+/** The body of `main`: the start checks of section 6, then the attempt. */
+async function start({argv, env, deps, d, held}) {
     const files = Object.assign({}, DEFAULT_DEPS.files, deps.files);
+    // An OF4 mismatch found at a real start (#371): the start is a stop, so every later refusal exits 0 too
+    let of4 = null;
     const alert = (what, reason, next) => {
         d.stderr(`ALERT | carry-fwd | ${what}: ${reason} | ${next}`);
-        return 1;
+        return of4 ? 0 : 1;
     };
     const report = [];
     const pass = (name, detail) => report.push(`PREFLIGHT | carry-fwd | ${name} | ok${detail ? ` | ${detail}` : ''}`);
@@ -440,8 +491,22 @@ async function main({argv, env = process.env, deps = {}}) {
     }
     const frozen = checks.checkFrozen({expectedCommit: env.CARRY_FWD_EXPECTED_COMMIT, head,
         expectedSha: env.CARRY_FWD_CONFIG_SHA256, configSha});
+    // OF4 at a real start is a stop (sections 3.1 and 3.3, #371): exit 0, and `stopped` once the attempt's ledger is
+    // found. A preflight, or expected values that are unset or malformed (a unit not set up), is a refusal: exit 1
+    const expected = expectedFrozen(env);
+    const startStop = (which, reason) => {
+        if (args.preflight || !expected) {
+            return alert(`OF4 ${which}`, reason, NEXT.frozen);
+        }
+        of4 = {which};
+        d.stderr(`ALERT | carry-fwd | OF4 ${which}: ${reason} | ${NEXT.frozenStop}`);
+        return null;
+    };
     if (!frozen.ok) {
-        return alert(`OF4 ${frozen.which}`, frozen.reason, NEXT.frozen);
+        const code = startStop(frozen.which, frozen.reason);
+        if (code !== null) {
+            return code;
+        }
     }
     let config;
     try {
@@ -455,13 +520,19 @@ async function main({argv, env = process.env, deps = {}}) {
     } catch (err) {
         lockSha = `unreadable (${err.message})`;
     }
-    if (lockSha !== config.packageLockSha256) {
-        return alert('OF4 package-lock', `package-lock.json's sha256 is ${lockSha}, not ${config.packageLockSha256}`,
-            NEXT.frozen);
+    if (lockSha !== config.packageLockSha256 && !of4) {
+        const code = startStop('package-lock', `package-lock.json's sha256 is ${lockSha}, not ` +
+            config.packageLockSha256);
+        if (code !== null) {
+            return code;
+        }
     }
-    const commit = head.trim().toLowerCase();
+    // The POINT0 line names the frozen commit and config: under OF4, the expected ones, which a ledger of this
+    // attempt holds; else the checkout's, which equal them
+    const commit = of4 ? expected.commit : head.trim().toLowerCase();
+    const point0ConfigSha = of4 ? expected.sha : configSha;
     const state = resolveState(config, {homeDir: d.homeDir, scratchState: args.scratchState});
-    if (!state.scratch) {
+    if (!state.scratch && !of4) {
         // Section 3.4: the unit's kill-switch path is the config's, so the config hash covers it
         const ks = env.TRADING_KILL_SWITCH_FILE;
         if (typeof ks !== 'string' || !path.isAbsolute(ks) || path.normalize(ks) !== state.killSwitchFile) {
@@ -469,7 +540,9 @@ async function main({argv, env = process.env, deps = {}}) {
                 'differs from the config\'s kill-switch path'}`, NEXT.killSwitchPath);
         }
     }
-    pass('frozen', `commit ${commit}, config sha256 ${configSha}, package-lock sha256 ${lockSha}`);
+    if (!of4) {
+        pass('frozen', `commit ${commit}, config sha256 ${configSha}, package-lock sha256 ${lockSha}`);
+    }
 
     // b. point 0
     const p0 = checks.checkPoint0(env.CARRY_FWD_POINT0);
@@ -536,7 +609,12 @@ async function main({argv, env = process.env, deps = {}}) {
         return alert('modules', err.message, NEXT.modules);
     }
     const point0Line = {point0Ms: p0.ms, point0: env.CARRY_FWD_POINT0, attemptId: config.attemptId, commit,
-        configSha256: configSha, startingEquityBtc: 1, approvalId: APPROVAL_ID, schema: 1};
+        configSha256: point0ConfigSha, startingEquityBtc: 1, approvalId: APPROVAL_ID, schema: 1};
+    if (of4 && !files.ledgerExists(state.stateDir)) {
+        // OF4 at a start with no ledger: nothing is written and no ledger is created (#371, item 7)
+        flush();
+        return 0;
+    }
     // Errata 2 (#363): a kill-switch file at a start with no ledger yet writes nothing and creates no ledger
     if (!files.ledgerExists(state.stateDir) && files.exists(state.killSwitchFile)) {
         if (args.preflight) {
@@ -577,6 +655,7 @@ async function main({argv, env = process.env, deps = {}}) {
         return alert('ledger', chain.reason, NEXT.ledger);
     }
     d.onLedger(ledger);
+    held.ledger = ledger;
     pass('ledger', `${restart ? 'opened' : 'created'}${state.scratch ? ', scratch state' : ''}`);
 
     const stopped = ledger.last('stopped');
@@ -626,6 +705,13 @@ async function main({argv, env = process.env, deps = {}}) {
     };
     const hooks = assertHooks(d.hooks || limits.createHooks({ledger, killSwitchFile: state.killSwitchFile, files,
         frozenCheck}));
+    if (of4) {
+        // OF4 at start, with the attempt's ledger: the stop, before the restart check (#371, item 7). Before point 0
+        // only `stopped` (section 3.3); at or after it the alert and `stopped`, with no close (ruling 8)
+        return loop.runAttempt({config, reader, ledger, paper, clock: d.clock, offsetMs: clock.offsetMs, restart,
+            scratch: state.scratch, hooks, frozenCheck, stdout: d.stdout, stderr: d.stderr,
+            stopAtStart: {cause: 'OF4', values: [checks.FROZEN_VALUE[of4.which]]}});
+    }
     if (killSwitch) {
         // A ledger without a `stopped` record (errata 2): #339's hook returns null, and the attempt's first poll,
         // after a restart's rebuild, stops it with the file's mapped cause
@@ -668,14 +754,16 @@ async function preflightReads({d, config, reader, exNow, report, flush, alert}) 
     return fundingOk && last ? 0 : 1;
 }
 
-module.exports = {main, parseArgs, parseConfig, loadConfig, resolveState, readGitHead, pathExists, readFirstLine,
-    checkReaderLimits,
-    buildReader, DEFAULT_DEPS, CONFIG_PATH, PACKAGE_LOCK_PATH, LEDGER_FILE, TIMING_KEYS, READER_KEYS,
-    READER_CONSTANTS, RULES, CONFIG_VERSION};
+module.exports = {main, expectedFrozen, parseArgs, parseConfig, loadConfig, resolveState, readGitHead, pathExists,
+    readFirstLine, checkReaderLimits, buildReader, DEFAULT_DEPS, CONFIG_PATH, PACKAGE_LOCK_PATH, LEDGER_FILE,
+    TIMING_KEYS, READER_KEYS, READER_CONSTANTS, RULES, CONFIG_VERSION};
 
 /* istanbul ignore next: the command-line entry */
 if (require.main === module) {
+    // main() never rejects; the catch is for a failure of its own handler (standard error closed)
     main({argv: process.argv.slice(2)}).then((code) => {
         process.exitCode = code;
+    }).catch(() => {
+        process.exitCode = 1;
     });
 }

@@ -7,8 +7,10 @@
  * docs/go-no-go/forward-test-carry-testnet.md fix it (merged b74351b). Every time below is by the exchange's clock
  * and is an offset from the daily point T, 08:00:00 UTC; the values come from the runner config's `timings`.
  *
- *   T + 5 s        the first try of the decision read; then one try every 10 s, and one final try at exactly
- *                  T + 1:50 (coordinator ruling 3 on #338). The funding rows are read as
+ *   T + 5 s        the first try of the decision read; then one try every 10 s, and one final try at T + 1:50, or
+ *                  when the request still open then returns (ruling 3 on #338, errata 4). A grid try starts no request
+ *                  after T + 1:45, so the final try starts by T + 1:55; one request at a time. A response that
+ *                  completes after T + 2:00 is not used (#371). The funding rows are read as
  *                  `fundingRows({fromMs: T - 7 d, toMs: T})` (the reader's window is `fromMs < time_ms <= toMs`, the
  *                  frozen rule's), reaching further back only for hours the account has not yet charged.
  *                  Every try reads `serverTime()` first: a host clock more than 5 s from it fails that try.
@@ -55,6 +57,7 @@
 
 const core = require('./carry-paper-core');
 const checks = require('./carry-paper-checks');
+const {FROZEN_VALUE} = checks;
 const {ALERT_CODES, APPROVAL_ID, isRetriable} = require('./carry-paper-interfaces');
 
 const MINUTE_MS = 60000;
@@ -71,6 +74,9 @@ const CAP_DAYS = 182;
 const MAX_MISSED = 2;
 /** OF3: the rebuilt position may differ from the last snapshot's by at most this many USD (section 3.3). */
 const RECONCILE_USD = 10;
+
+/** Section 1.5: amounts and positions are whole 10 USD contracts. */
+const CONTRACT_USD = 10;
 
 const RL_NEXT = 'none: the attempt is over and a risk-limit stop is never retried (sections 3.3 and 7)';
 const OF_NEXT = 'the attempt is over: a new attempt needs a reviewed fix and a new freeze PR (section 3.3)';
@@ -111,6 +117,39 @@ function alertLine(code, values = []) {
     return `ALERT | carry-fwd | ${code}: ${what}${v} | ${next}`;
 }
 
+/**
+ * The one ALERT line for an error nobody expected (#371): its name (an identifier, else `Error`), its code when it
+ * has one, and the first line of its message in printable ASCII (anything else, `|` included, becomes `?`), cut to
+ * 200 characters, then the next action.
+ */
+function unexpectedErrorLine(err, next) {
+    const e = err || {};
+    const name = typeof e.name === 'string' && /^[A-Za-z_$][\w$]{0,40}$/.test(e.name) ? e.name : 'Error';
+    const code = typeof e.code === 'string' && /^[A-Z_]{1,32}$/.test(e.code) ? ` ${e.code}` : '';
+    const message = String(e.message === undefined ? err : e.message).split(/[\r\n]/)[0].slice(0, 200)
+        .replace(/[^\x20-\x7e]|\|/g, '?');
+    return `ALERT | carry-fwd | unexpected error: ${name}${code}: ${message} | ${next}`;
+}
+
+/** The next action of an unexpected error: a ledger refusal stops as OF2; anything else exits 1. */
+const UNEXPECTED_NEXT = Object.freeze({
+    ledger: 'the attempt stops as OF2 (section 3.3)',
+    other: 'the unit restarts the runner; report the error to the owner',
+});
+
+/**
+ * The ledger's refusals (src/forward/ledger.js): a record or kind it will not take, a chain or POINT0 line that does
+ * not verify, a write after `stopped`, a file another writer changed. Each is OF2. A filesystem failure (`IO`,
+ * `BAD_FILE`, `BAD_DIR`, `SHORT_WRITE`, `EXISTS`, `EMPTY`) is not: it may pass (a full disk), and a restart reopens the
+ * ledger and verifies its chain, which finds a torn line as OF2 at start (ruling 9).
+ */
+const LEDGER_REFUSALS = Object.freeze(['BAD_RECORD', 'BAD_KIND', 'BAD_CHAIN', 'STOPPED', 'CHANGED', 'POINT0_MISMATCH']);
+
+/** A ledger refusal: OF2 (section 3.3). */
+function isLedgerRefusal(err) {
+    return Boolean(err) && err.name === 'LedgerError' && LEDGER_REFUSALS.includes(err.code);
+}
+
 /** A hook's stop: a cause string, or `{cause, values}`; anything falsy is no stop. */
 function asTrip(r) {
     if (!r) {
@@ -124,8 +163,17 @@ function pointAtOrBefore(ms) {
     return Math.floor((ms - POINT_OFFSET_MS) / DAY_MS) * DAY_MS + POINT_OFFSET_MS;
 }
 
-/** True when a `paperFill` line opened a short from flat; `exit` when it closed a short to flat. */
+/**
+ * `entry` when a `paperFill` line opened a short from flat; `exit` when it closed a short to flat. The amount and the
+ * position after are whole 10 USD contracts (section 1.5), so the comparisons with zero are exact; anything else
+ * throws, so a fill that is not whole fails loudly instead of being misread.
+ */
 function fillKind(line) {
+    for (const v of [line.amount, line.positionAfter]) {
+        if (!Number.isSafeInteger(v) || v % CONTRACT_USD !== 0) {
+            throw new Error(`a paperFill amount or position is not whole 10 USD contracts (${v})`);
+        }
+    }
     const signed = line.side === 'buy' ? line.amount : -line.amount;
     const before = line.positionAfter - signed;
     if (before === 0 && line.positionAfter < 0) {
@@ -149,6 +197,8 @@ function fillKind(line) {
  * @param {boolean} [ctx.scratch]    `--scratch-state`: start, read nothing more, record no decision, wait
  * @param {Object} [ctx.hooks]       #339's seams (carry-paper-interfaces.js, HOOK_NAMES)
  * @param {function(): (null|{which: string, reason: string})} [ctx.frozenCheck]  OF4 at every daily point
+ * @param {{cause: string, values: Array<number>}} [ctx.stopAtStart]  a stop the start checks found (OF4 at start):
+ *                                   the attempt stops at once, with no close
  * @param {function(string): void} ctx.stdout
  * @param {function(string): void} ctx.stderr
  * @returns {Promise<number>}
@@ -207,6 +257,12 @@ async function runAttempt(ctx) {
         sleepUntil: (exMs) => clock.sleepUntil(exMs - S.offsetMs),
         bookFill: (fill) => bookFill(fill),
         snapshot: (reason, pointMs, bar) => snapshot(reason, pointMs, bar),
+        /** The bars that start in [fromMs, toMs), read in chunks the reader can return in one read. */
+        readBars: (fromMs, toMs) => readBars(fromMs, toMs),
+        /** Charge funding up to `toMs` through the paper-account module, as a daily point does (#371). */
+        advance: ({fundingRows, bars, toMs}) => {
+            S.account = paper.advance(S.account, {fundingRows, bars, toMs});
+        },
     };
 
     function alert(code, {pointMs = null, positionUsd = null, values = []} = {}) {
@@ -279,6 +335,7 @@ async function runAttempt(ctx) {
      */
     async function decisionRead(T) {
         const lastTry = T + t.decisionLastTryMs;
+        const deadline = T + t.decisionDeadlineMs;
         const ftm = S.account.fundingThroughMs;
         // The frozen rule's 7 days, and any hour not yet charged before them
         const rowsFrom = Math.min(T - LOOKBACK_MS, ftm === null ? Infinity : ftm);
@@ -287,6 +344,10 @@ async function runAttempt(ctx) {
         const firstAt = T + t.firstTryMs;
         const nextSlot = (afterMs) => firstAt + Math.max(0, Math.floor((afterMs - firstAt) / t.retryEveryMs) + 1) *
             t.retryEveryMs;
+        // The last grid slot before the final try (08:01:45). A grid try starts no request after it, so a request
+        // still open at T + 1:50 ends by that slot plus the reader's timeout, and the final try starts between
+        // T + 1:50 and T + 1:55 (errata 4; ruling (B) on #371: one request at a time)
+        const lastGridSlot = firstAt + Math.floor((lastTry - 1 - firstAt) / t.retryEveryMs) * t.retryEveryMs;
         let next = firstAt;
         let tries = 0;
         let held = null;
@@ -304,10 +365,15 @@ async function runAttempt(ctx) {
             // Ruling 3: one final try at T + 1:50. It is late only when the try before it was still in a request
             // then; the runner makes one request at a time, so it starts when that request returns
             const isFinal = next >= lastTry || exNow() >= lastTry;
+            if (!isFinal && exNow() > lastGridSlot) {
+                // A grid slot woken after the last grid slot makes no request: the final try is next
+                next = lastTry;
+                continue;
+            }
             finalDone = isFinal;
             tries++;
-            // A grid try stops making requests at T + 1:50, so the final try is not held up by more than one
-            const pastLast = () => !isFinal && exNow() >= lastTry;
+            // A grid try starts no request after the last grid slot, and the final try none after the deadline
+            const mayRequest = () => exNow() <= (isFinal ? deadline : lastGridSlot);
             try {
                 const before = clock.now();
                 const server = await reader.serverTime();
@@ -318,11 +384,13 @@ async function runAttempt(ctx) {
                         alert('clock-skew', {pointMs: T, values: [c.offsetMs]});
                         skewAlerted = true;
                     }
-                } else if (!pastLast()) {
+                } else if (mayRequest()) {
                     S.offsetMs = c.offsetMs;
                     const rows = await reader.fundingRows({fromMs: rowsFrom, toMs: T});
-                    const bars = pastLast() ? null : await readBars(barsFrom, T);
-                    if (bars) {
+                    const bars = mayRequest() ? await readBars(barsFrom, T) : null;
+                    // The deadline binds what is held (section 1.5, errata 4): a response that completes after
+                    // T + 2:00, by the exchange clock of the checks, is not held at T + 2:00 and is not used
+                    if (bars && exNow() <= deadline) {
                         held = {rows, bars, retries: tries - 1, clockSkewMs: c.offsetMs, readAtMs: exNow(),
                             close: bars.find(b => b.time_ms === T - MINUTE_MS) || null,
                             rowT: rows.some(r => r.time_ms === T)};
@@ -342,7 +410,7 @@ async function runAttempt(ctx) {
             return {ok: false, tries};
         }
         // The 07:59 close is held and the row stamped T is not: decide at the deadline on the rows held
-        const cause = await waitUntil(T + t.decisionDeadlineMs);
+        const cause = await waitUntil(deadline);
         if (cause) {
             return {stop: cause};
         }
@@ -436,25 +504,32 @@ async function runAttempt(ctx) {
 
     // ---------------------------------------------------------------- one daily point
 
+    /** OF4 now: re-check the frozen state; a change stops the attempt as OF4. Returns an exit code, or null. */
+    async function frozenNow(T) {
+        const f = ctx.frozenCheck ? ctx.frozenCheck() : null;
+        if (!f) {
+            return null;
+        }
+        ctx.stderr(`ALERT | carry-fwd | OF4 ${f.which}: ${f.reason} | ${STOP_TEXT[1]}`);
+        return stop('OF4', {pointMs: T, values: FROZEN_VALUE[f.which] ? [FROZEN_VALUE[f.which]] : []});
+    }
+
     /** OF4 at a daily point: wait for it, then re-check the frozen state. Returns an exit code, or null. */
     async function frozenAt(T) {
         const cause = await waitUntil(T);
         if (cause) {
             return stop(cause, {pointMs: T});
         }
-        const f = ctx.frozenCheck ? ctx.frozenCheck() : null;
-        if (f) {
-            ctx.stderr(`ALERT | carry-fwd | OF4 ${f.which}: ${f.reason} | ${STOP_TEXT[1]}`);
-            return stop('OF4', {pointMs: T});
-        }
-        return null;
+        return frozenNow(T);
     }
 
     async function dailyPoint(T) {
         if (T === point0Ms) {
-            // OF5, ledger part: before any record of point 0, the ledger holds only its POINT0 line
+            // OF5, ledger part (ruling 2): before any record of point 0, the ledger holds only its POINT0 line. A
+            // restart inside point 0's window counts the clock-skew alerts of point 0's own tries as its own (#371)
             const chain = ledger.verifyChain();
-            if (!chain.ok || chain.lines !== 1) {
+            const own = ledger.records('alert').filter(a => a.code === 'clock-skew' && a.pointMs === point0Ms).length;
+            if (!chain.ok || chain.lines - own !== 1) {
                 return stop('OF5', {pointMs: T, values: [chain.lines]});
             }
         }
@@ -694,10 +769,12 @@ async function runAttempt(ctx) {
             }
         }
         S.fills = ledger.records('paperFill');
-        // A restart after P's end snapshot: finish the end procedure, nothing else
+        // A restart after P's end snapshot: finish the end procedure, nothing else. OF4 is checked first, as at P
+        // itself (#371): the end close is a write like any other
         const endSnap = ledger.records('snapshot').find(s => s.reason === 'end');
         if (endSnap) {
-            return endPoint(endSnap.pointMs, {resume: true});
+            const frozen = await frozenNow(endSnap.pointMs);
+            return frozen !== null ? frozen : endPoint(endSnap.pointMs, {resume: true});
         }
         for (const d of ledger.records('decision')) {
             S.decided.add(d.pointMs);
@@ -705,14 +782,21 @@ async function runAttempt(ctx) {
         const recordedMiss = new Set(ledger.records('alert').filter(a => a.code === 'read-failed')
             .map(a => a.pointMs));
         for (let T = point0Ms; T <= pointAtOrBefore(now) && !isEnd(T); T += DAY_MS) {
-            if (S.decided.has(T) || now <= T + t.decisionLastTryMs) {
+            if (S.decided.has(T)) {
+                continue;
+            }
+            if (recordedMiss.has(T)) {
+                // A day already recorded as missed stays missed: it is never caught up later in the day, even by a
+                // restart inside its window (section 3.3, OF1)
+                S.missed.add(T);
+                continue;
+            }
+            if (now <= T + t.decisionLastTryMs) {
                 continue;
             }
             S.missed.add(T);
-            if (!recordedMiss.has(T)) {
-                // Ruling 5: a day missed because the runner started late is a read-failed alert
-                alert(rules.lateStartMissAlert, {pointMs: T, values: [T]});
-            }
+            // Ruling 5: a day missed because the runner started late is a read-failed alert
+            alert(rules.lateStartMissAlert, {pointMs: T, values: [T]});
         }
         if (S.missed.size >= MAX_MISSED) {
             return stop('OF1', {values: [S.missed.size]});
@@ -762,17 +846,52 @@ async function runAttempt(ctx) {
         }
     }
 
+    /**
+     * A ledger refusal (#371): the attempt stops as OF2. The account in memory may be ahead of the ledger (the refused
+     * record was not written), so the stop makes no close and `stopped` keeps the ledger's position, as a stop before
+     * the restart check does (ruling 8). Nothing is written after `stopped`, and nothing when the ledger cannot say.
+     */
+    async function stopAfterRefusal() {
+        let noWrite = S.stopped;
+        try {
+            noWrite = noWrite || Boolean(ledger.last('stopped'));
+        } catch (e) {
+            noWrite = true;
+        }
+        if (noWrite) {
+            return 0;
+        }
+        S.accountKnown = false;
+        try {
+            return await stop('OF2');
+        } catch (e) {
+            // The ledger refused the stop's records too: the unexpected-error line already names OF2
+            return 0;
+        }
+    }
+
     try {
+        if (ctx.stopAtStart) {
+            // A stop the start checks found (OF4 at start, #371): before the restart check, so no close (ruling 8);
+            // before point 0 only `stopped` (section 3.3, errata 1)
+            S.accountKnown = false;
+            return await stop(ctx.stopAtStart.cause, {values: ctx.stopAtStart.values || []});
+        }
         return await attempt();
     } catch (err) {
-        if (err && err.name === 'LedgerError' && err.code === 'CHANGED') {
+        if (isLedgerRefusal(err) && err.code === 'CHANGED') {
             // OF2: the ledger changed under this handle, which can take no record (section 3.3)
             ctx.stderr(alertLine('OF2', []));
             return 0;
+        }
+        if (isLedgerRefusal(err)) {
+            ctx.stderr(unexpectedErrorLine(err, UNEXPECTED_NEXT.ledger));
+            return stopAfterRefusal();
         }
         throw err;
     }
 }
 
-module.exports = {runAttempt, pointAtOrBefore, fillKind, alertLine, BAR_CHUNK_MS, MIN_DAYS, CAP_DAYS, MAX_MISSED,
-    RECONCILE_USD, ALERT_TEXT};
+module.exports = {runAttempt, pointAtOrBefore, fillKind, alertLine, unexpectedErrorLine, isLedgerRefusal,
+    LEDGER_REFUSALS,
+    UNEXPECTED_NEXT, BAR_CHUNK_MS, MIN_DAYS, CAP_DAYS, MAX_MISSED, RECONCILE_USD, ALERT_TEXT, CONTRACT_USD};

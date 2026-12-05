@@ -54,10 +54,17 @@ runner writes the POINT0 line of its ledger.
   with `loginctl show-user <user> -p Linger`, which must print `Linger=yes`.
 - Keep the scratch folder of the rehearsal out of the system temporary folders (the units have `PrivateTmp=yes`) and
   outside the checkout. Under the home folder it is only visible if it is bound, as step 2 and step 4 do.
-- **Do not enable `carry-fwd-paper.service` for a real attempt until #339 has merged** and the forward frozen
-  commit holds it. Until then the runner has no risk limits, no kill-switch check while it runs (only at start), no
-  stop procedure, and it does not compare `TRADING_KILL_SWITCH_FILE` with the config's kill-switch path. The forward
-  frozen commit is taken only once every section 9 item has merged, #339 included.
+- **The forward frozen commit must hold #339** (merged in PR #374): the risk limits, the kill-switch check every
+  5 minutes while the runner runs, the stop procedure, and the start check of `TRADING_KILL_SWITCH_FILE`. The runner
+  reads `TRADING_KILL_SWITCH_FILE` at every start and refuses to start, with one `ALERT` line and exit 1, when it is
+  unset or is not the config's kill-switch path (an absolute path under the home folder). Only `--scratch-state`
+  skips that check, because it moves the kill-switch path into the scratch folder. So `--preflight` without
+  `--scratch-state` also needs `TRADING_KILL_SWITCH_FILE` set to the config's kill-switch path.
+- **A stop can wait up to about 30 minutes for its stop bar.** When it has a paper position to close, the runner
+  prints one `ALERT | carry-fwd | stop pending | waiting for the stop bar (cause <c>) | do not stop the unit` line as
+  the wait starts, then writes the close, the stop snapshot and `stopped`, and exits 0. Leave the unit running until
+  then. A `systemctl --user stop` during the wait ends the runner with no `stopped` record; the evaluation then closes
+  the position notionally, as section 3.4 says for a ledger with an open position and no `stopped` record.
 - The runner unit's second `ExecStartPre=` runs `git status --porcelain` in the checkout and fails the start on any
   output (the clean-checkout part of OF4). `git` must be on the user manager's `PATH` and not under the home folder,
   which the sandbox hides, and the checkout must hold no modified or untracked file that `.gitignore` does not cover:
@@ -150,8 +157,8 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    `CARRY_FWD_EXPECTED_COMMIT=<commit> CARRY_FWD_CONFIG_SHA256=<sha> TRADING_KILL_SWITCH_FILE=<kill-switch path>
    CARRY_FWD_POINT0=<throwaway> node scripts/forward/carry-paper.js --preflight`, in the checkout. It must refuse if
    the state folder is not empty, and it writes nothing. At this point the folder is empty, so a pass is exit code 0
-   with every start check printed; the state folder must still be empty afterwards. (`TRADING_KILL_SWITCH_FILE` is
-   not read by the runner until #339 adds its comparison with the config's kill-switch path.)
+   with every start check printed; the state folder must still be empty afterwards. (`TRADING_KILL_SWITCH_FILE` must
+   be the config's kill-switch path, or the preflight is refused before point 0 is checked.)
 9. Run the freeze: open the freeze PR and merge it. Repeat the state-folder check of step 8 with the real
    `CARRY_FWD_POINT0` and record its output as a comment on the freeze PR.
 10. Once the forward frozen commit holds #339 (see Install), set `CARRY_FWD_POINT0` in the real unit, enable it and
@@ -189,8 +196,9 @@ Without one:
 
 1. Read `journalctl --user -u carry-fwd-paper.service --since "2 hours ago"` and make sure the cause is gone (the
    public host answers, the checkout is clean) **and that the journal shows no stop of the runner**. An OF2 or OF3
-   stop writes no ledger record, so the ledger alone cannot tell you: any `ALERT` line that names OF2 or OF3 means the
-   next step is a new attempt (section 3.3), not `reset-failed` and a start.
+   stop writes no ledger record, nor may an OF4 found at start, so the ledger alone cannot tell you: any `ALERT` line
+   that names OF2 or OF3, or OF4, means the next step is a new attempt (section 3.3), not `reset-failed` and a start
+   (one exception: "Runner exits 0 without a stopped record").
 2. Run `systemctl --user reset-failed carry-fwd-paper.service`. This clears the failed state and the start counter.
 3. Run `systemctl --user start carry-fwd-paper.service`.
 4. Check `systemctl --user is-active carry-fwd-paper.service` prints `active`, and that the journal shows the restart
@@ -204,6 +212,33 @@ record, and the next step is a new attempt. If the unit fails again at once with
 read the journal, and follow section 3.3. A record of `stopped` shows in the status file as `stopped`, and in
 `ledger.jsonl` as the line with `"kind":"stopped"`.
 
+## Runner exits 0 without a stopped record
+
+The runner exits 0 after every stop, so `Restart=on-failure` never starts a stopped attempt again (#371). Three
+`ALERT` lines mean the unit is inactive and will not restart by itself, with or without a `stopped` record:
+
+- `ALERT | carry-fwd | OF4 <commit, config sha256 or package-lock>: <reason> | the attempt stops as OF4: ...`: the
+  checkout, the runner config or `package-lock.json` is not the forward frozen one, or the unit's
+  `CARRY_FWD_EXPECTED_COMMIT` or `CARRY_FWD_CONFIG_SHA256` does not match it. Before this change the runner exited 1
+  and the unit retried every 60 s.
+  - **No ledger in the state folder:** nothing was written and no attempt has started (no POINT0 line exists). Restore
+    the forward frozen checkout and the unit's values, then run `systemctl --user reset-failed
+    carry-fwd-paper.service` (harmless after an exit 0) and `systemctl --user start carry-fwd-paper.service`. It is
+    the same attempt, with the same attempt id, not a new one.
+  - **A ledger exists:** the runner wrote `stopped` with cause `OF4`: only that record after the POINT0 line before
+    point 0, and the OF4 `alert` and `stopped`, with no close, at or after it. The attempt is over: the next step is a
+    new attempt (section 3.3). If another refusal followed the OF4 line (`clock`, `modules`, `ledger`) and the ledger
+    has no `stopped` record, the attempt is over all the same.
+- `ALERT | carry-fwd | unexpected error: <name> <code>: <message> | the attempt stops as OF2 (section 3.3)`: the ledger
+  refused a record (one off its allowlist, a chain that does not verify, a write after `stopped`, or a file another
+  writer changed). The runner wrote the OF2 `alert` and `stopped` with no close when the ledger still took records,
+  and exited 0. The attempt is over: the next step is a new attempt.
+
+An `ALERT | carry-fwd | unexpected error: ... | the unit restarts the runner; report the error to the owner` line is
+not a stop: the runner exited 1 and the unit starts it again after 60 s. A full disk or another filesystem failure of
+the ledger ends this way, and the restart reopens the ledger and verifies its chain. Fix the cause and report the
+error; if it repeats until the start limit, see "Recovery after start-limit-hit".
+
 ## Rollback
 
 Before any edit of the real unit, a drop-in or the timer, keep a copy of the working file:
@@ -211,8 +246,8 @@ Before any edit of the real unit, a drop-in or the timer, keep a copy of the wor
 from loading it. The one-line rollback of the unit is
 `mv <USER_UNIT_DIR>/carry-fwd-paper.service.prev <USER_UNIT_DIR>/carry-fwd-paper.service && systemctl --user
 daemon-reload && systemctl --user restart carry-fwd-paper.service`. Run the restart only when the unit was running,
-and only when the ledger holds no `stopped` record and the journal shows no OF2 or OF3 stop. A restart counts toward
-the start limit.
+and only when the ledger holds no `stopped` record and the journal shows no OF2 or OF3 stop (nor an OF4 one). A
+restart counts toward the start limit.
 
 The watcher's files have the same rollback. Keep `.prev` copies of `carry-fwd-watch.service` and of
 `carry-fwd-watch.service.d/10-paths.conf` (a drop-in folder loads only names ending in `.conf`, so `10-paths.conf.prev`
@@ -361,7 +396,9 @@ One JSON object, schema `carry-fwd-watch-status/1`, with exactly these fields:
 - `start-limit-hit`: `Result` is `start-limit-hit`, the unit hit its limit of 5 starts an hour.
 - `stopped-by-operator`: the unit is inactive, exited 0 or was stopped (`systemctl stop` ends it with signal 15, which
   systemd counts as success), and the ledger has no `stopped` record. An OF2 or OF3 stop can look like this, because
-  the runner cannot write a record then: the text names both and says to read the journal before any start.
+  the runner cannot write a record then: the text names both and says to read the journal before any start. An OF4
+  found at start can too (see "Runner exits 0 without a stopped record"): an OF4 `ALERT` line in the journal blocks a
+  start in the same way.
 - `not-loaded`: the unit is not installed.
 - `start-condition-failed`: an `ExecStartPre=` failed, so the runner never ran and no ledger record was written
   (`Result` is `exit-code` and `ExecMainStatus` is 0, as systemd 255 reports it when the main process never started;

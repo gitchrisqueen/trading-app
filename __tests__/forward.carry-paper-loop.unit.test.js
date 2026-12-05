@@ -169,12 +169,13 @@ describe('a daily point: the reads, the snapshot, the decision and the fill (sec
         const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, reader: {latencyMs: 4 * S,
             rowAt: (t) => (t === P0 ? Infinity : t + 2 * S)}});
         const tries = callsOf(r.reader, 'serverTime').filter(c => c.now < P0 + HOUR).map(c => c.now - P0);
-        // host times; in exchange time the grid tries are 08:00:05, :25, :45, 08:01:05, :25, :45
-        expect(tries).toEqual([5, 27, 47, 67, 87, 107, 115].map(x => x * S));
-        // the 08:01:45 try stopped making requests at 08:01:50 (no bar read), so the final try waited for one
-        // request only
-        const bars107 = callsOf(r.reader, 'minuteBars').filter(c => c.now > P0 + 107 * S && c.now < P0 + 115 * S);
-        expect(bars107).toEqual([]);
+        // host times; in exchange time the grid tries are 08:00:05, :25, :45, 08:01:05, :25, :45, and the final try
+        // is at 08:01:50
+        expect(tries).toEqual([5, 27, 47, 67, 87, 107, 112].map(x => x * S));
+        // the 08:01:45 try made no request after 08:01:45 (#371): its server time returned at 08:01:49, and it read
+        // no rows and no bars, so the final try was not held up past 08:01:50
+        const after107 = r.reader.calls.filter(c => c.now > P0 + 107 * S && c.now < P0 + 112 * S);
+        expect(after107).toEqual([]);
         const dec = ofKind(r.lines, 'decision')[0];
         expect(dec).toMatchObject({rowsUsed: 167, retries: 6});
         expect(dec.atMs).toBeLessThanOrEqual(P0 + 3 * MINUTE);
@@ -868,5 +869,265 @@ describe('the loop never computes the account itself', () => {
         expect(src).not.toMatch(/equityBtc\s*\*|Math\.max\([^)]*[Ee]quity|1\s*-\s*\w*[Ee]quity|peakUsd|peakBtc/);
         // OF3's position comes from rebuild(), not from a sum of the fills
         expect(src).not.toMatch(/pos\s*\+=|position\w*\s*\+=/);
+    });
+});
+
+describe('#371 item 1: a restart inside point 0\'s window counts point 0\'s own records as its own', () => {
+    const skewFirstTry = {skewMs: (now) => (now < P0 + 10 * S ? 9 * S : 0)};
+
+    test('a clock-skew alert written by point 0\'s first try does not trip OF5 at a restart; point 0 decides',
+        async () => {
+            const store = D.fakeLedgerStore();
+            // the first try at 08:00:05 finds the host clock 9 s off; the runner dies before the next try
+            await attempt({start: P0 - HOUR, horizon: P0 + 6 * S, store, reader: skewFirstTry});
+            expect(kinds(store.folders.get(DIR))).toEqual(['point0', 'alert']);
+            const r = await attempt({start: P0 + 30 * S, horizon: P0 + HOUR, store});
+            expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['clock-skew']);
+            expect(kinds(r.lines)).toEqual(['point0', 'alert', 'snapshot', 'decision', 'paperFill']);
+            expect(ofKind(r.lines, 'decision')[0]).toMatchObject({pointMs: P0});
+        });
+
+    test('an alert of another point, or a clock-skew alert with no point, still trips OF5', async () => {
+        for (const pointMs of [null, P0 - DAY]) {
+            const store = D.fakeLedgerStore();
+            store.createLedger({dir: DIR, point0: POINT0_LINE}).append('alert', {code: 'clock-skew', pointMs,
+                positionUsd: null, values: [9 * S], atMs: P0 - DAY});
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store, restart: true});
+            expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'OF5'})]);
+        }
+    });
+
+    test('a restart inside the window after point 0\'s read already failed does not catch the day up', async () => {
+        const store = D.fakeLedgerStore();
+        // a non-retriable error at 08:00:05: point 0 is missed (read-failed) and the runner dies
+        await attempt({start: P0 - HOUR, horizon: P0 + 6 * S, store, reader: {onCall: (m, a, now) => {
+            if (m === 'fundingRows' && now < P0 + 10 * S) {
+                throw new D.PublicReadError('a redirect', false);
+            }
+        }}});
+        expect(ofKind(store.folders.get(DIR), 'alert')).toEqual([expect.objectContaining({code: 'read-failed',
+            pointMs: P0})]);
+        const r = await attempt({start: P0 + 30 * S, horizon: P0 + DAY + HOUR, store});
+        // a missed day is never caught up later in the day (section 3.3, OF1)
+        expect(ofKind(r.lines, 'decision').map(d => d.pointMs)).toEqual([P0 + DAY]);
+        expect(ofKind(r.lines, 'alert').map(a => [a.code, a.pointMs])).toEqual([['read-failed', P0]]);
+        expect(ofKind(r.lines, 'stopped')).toEqual([]);
+    });
+});
+
+describe('#371 item 3: a restart that resumes the end procedure re-checks the frozen state first (OF4)', () => {
+    const end = P0 + 182 * DAY;
+
+    test('a changed checkout found when resuming the end stops as OF4: no end fill, stopped OF4', async () => {
+        const store = await storeAtCap();
+        // the end bar is late, and the runner dies while it waits for it, after the end snapshot
+        await attempt({start: end - HOUR, horizon: end + 10 * MINUTE, store, reader: {
+            barAt: (t) => (t >= end ? end + 15 * MINUTE : t + MINUTE + S), barPrice: sparseBars(end)}});
+        expect(ofKind(store.folders.get(DIR), 'snapshot').filter(s => s.reason === 'end')).toHaveLength(1);
+        const seen = [];
+        const r = await attempt({start: end + 20 * MINUTE, horizon: end + DAY, store,
+            reader: {barPrice: sparseBars(end)}, frozenCheck: () => {
+                seen.push(true);
+                return {which: 'commit', reason: 'the checkout is at x, not y'};
+            }});
+        expect(r.code).toBe(0);
+        expect(seen).toHaveLength(1);
+        expect(ofKind(r.lines, 'paperFill').filter(f => f.cause === 'end')).toEqual([]);
+        expect(ofKind(r.lines, 'alert').filter(a => a.code === 'OF4')).toEqual([expect.objectContaining({
+            pointMs: end, values: [1]})]);
+        expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'OF4'});
+        expect(r.err).toContain('ALERT | carry-fwd | OF4 commit: the checkout is at x, not y | ' +
+            'read the ledger; see sections 3.2 to 3.4');
+    });
+
+    test('an unchanged checkout resumes the end as before', async () => {
+        const store = await storeAtCap();
+        await attempt({start: end - HOUR, horizon: end + 10 * MINUTE, store, reader: {
+            barAt: (t) => (t >= end ? end + 15 * MINUTE : t + MINUTE + S), barPrice: sparseBars(end)}});
+        const seen = [];
+        const r = await attempt({start: end + 20 * MINUTE, horizon: end + DAY, store,
+            reader: {barPrice: sparseBars(end)}, frozenCheck: () => {
+                seen.push(true);
+                return null;
+            }});
+        expect(seen).toHaveLength(1);
+        expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: 0});
+    });
+});
+
+describe('#371 item 4: a late restart after P whose end fill succeeds', () => {
+    test('a restart at P + 10 min, after the decision window and before the end snapshot: the end close is '
+        + 'booked at P\'s bar, and stopped names it', async () => {
+        const end = P0 + 182 * DAY;
+        const store = await storeAtCap();
+        const r = await attempt({start: end + 10 * MINUTE, horizon: end + DAY, store,
+            reader: {barPrice: sparseBars(end)}});
+        expect(r.code).toBe(0);
+        // P's decision read is past its 08:02:00 deadline: a read-failed alert at P, and no end snapshot
+        expect(ofKind(r.lines, 'alert').filter(a => a.code !== 'restart').map(a => [a.code, a.pointMs]))
+            .toEqual([['read-failed', end]]);
+        const endFills = ofKind(r.lines, 'paperFill').filter(f => f.cause === 'end');
+        expect(endFills).toEqual([expect.objectContaining({pointMs: end, barMs: end, decisionSeq: null, side: 'buy',
+            amount: 10000, positionAfter: 0, laterBar: false})]);
+        expect(endFills[0].atMs).toBe(end + 10 * MINUTE);
+        expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: 0,
+            closeFillSeq: endFills[0].seq});
+        expect(r.lines.filter(l => typeof l.pointMs === 'number' && l.pointMs > end)).toEqual([]);
+        expect(ofKind(r.lines, 'decision').filter(d => d.pointMs >= end)).toEqual([]);
+    });
+});
+
+describe('#371 item 5: fillKind refuses an amount or position that is not whole 10 USD contracts', () => {
+    test('a non-multiple of 10 USD throws; whole contracts are classified as before', () => {
+        expect(() => loop.fillKind({side: 'sell', amount: 15, positionAfter: -15})).toThrow(/whole 10 USD/);
+        expect(() => loop.fillKind({side: 'buy', amount: 10, positionAfter: -0.5})).toThrow(/whole 10 USD/);
+        expect(() => loop.fillKind({side: 'buy', amount: 10.000001, positionAfter: 0})).toThrow(/whole 10 USD/);
+        expect(loop.fillKind({side: 'sell', amount: 10000, positionAfter: -10000})).toBe('entry');
+        expect(loop.fillKind({side: 'buy', amount: 10000, positionAfter: 0})).toBe('exit');
+    });
+});
+
+describe('#371 item 8: the 08:02:00 cut-off of the decision read (section 1.5, errata 4, ruling (B))', () => {
+    // the 07:59 bar is first readable at 08:01:50, so only the final try can hold the 07:59 close
+    const closeAtFinal = (t) => (t === P0 - MINUTE ? P0 + 110 * S : t + MINUTE + S);
+    const slowFinalBars = (ms) => (m, now) => (m === 'minuteBars' && now >= P0 + 110 * S && now < P0 + 3 * MINUTE
+        ? ms : 0);
+
+    test('a final response that completes at 08:01:59.999 is used', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, reader: {barAt: closeAtFinal,
+            latencyMs: slowFinalBars(9999)}});
+        const finalBars = callsOf(r.reader, 'minuteBars').filter(c => c.now === P0 + 110 * S);
+        expect(finalBars).toHaveLength(1);
+        const [dec] = ofKind(r.lines, 'decision');
+        expect(dec).toMatchObject({pointMs: P0, barMs: P0 - MINUTE, atMs: P0 + 120 * S - 1});
+        expect(ofKind(r.lines, 'alert')).toEqual([]);
+    });
+
+    test('a final response that completes at 08:02:00.001 is not used: no decision, read-failed, a missed day',
+        async () => {
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, reader: {barAt: closeAtFinal,
+                latencyMs: slowFinalBars(10001)}});
+            expect(ofKind(r.lines, 'decision')).toEqual([]);
+            expect(ofKind(r.lines, 'snapshot')).toEqual([]);
+            expect(ofKind(r.lines, 'alert')).toEqual([expect.objectContaining({code: 'read-failed', pointMs: P0,
+                values: [P0]})]);
+            // the next day still decides: one miss does not stop the attempt (OF1 needs two)
+            expect(ofKind(r.lines, 'stopped')).toEqual([]);
+        });
+
+    test('a response that completes after 08:02:00 with the 08:00 row is not held: the decision is on the rows '
+        + 'held at 08:02:00, and the row is late-row the next day', async () => {
+        // the 08:00 row is first readable at 08:01:50; the final try's bars complete at 08:02:00.001
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + DAY + HOUR, reader: {
+            rowAt: (t) => (t === P0 ? P0 + 110 * S : t + 2 * S), latencyMs: slowFinalBars(10001)}});
+        const [dec] = ofKind(r.lines, 'decision');
+        expect(dec).toMatchObject({pointMs: P0, rowsUsed: 167, lastRowMs: P0 - HOUR});
+        expect(ofKind(r.lines, 'alert').filter(a => a.code === 'late-row')).toEqual([expect.objectContaining({
+            pointMs: P0})]);
+    });
+
+    /** The exchange time at which each decision-read try of point 0 started (its server-time call). */
+    const tries = (r) => callsOf(r.reader, 'serverTime').filter(c => c.now >= P0 && c.now < P0 + 3 * MINUTE)
+        .map(c => c.now - P0);
+
+    test.each([
+        // the 08:01:45 try's server time returns at 08:01:49; a rows request then, open for 10 s, would end at
+        // 08:01:59: the grid makes no request after 08:01:45, so the final try starts at 08:01:50
+        ['a fast server time at 08:01:45', (m, now) => (now === P0 + 105 * S ? 4 * S : 0), 110 * S],
+        // the 08:01:45 try's server time is open for its whole 10 s timeout: the final try waits for it
+        ['a server time open until 08:01:55', (m, now) => (now === P0 + 105 * S && m === 'serverTime' ? 10 * S : 0),
+            115 * S],
+        ['no request open at 08:01:50', () => 0, 110 * S],
+    ])('the final try starts no earlier than 08:01:50 and no later than 08:01:55: %s', async (name, latency, at) => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, reader: {latencyMs: latency,
+            rowAt: (t) => (t === P0 ? Infinity : t + 2 * S)}});
+        const final = tries(r).pop();
+        expect(final).toBe(at);
+        expect(final).toBeGreaterThanOrEqual(110 * S);
+        expect(final).toBeLessThanOrEqual(115 * S);
+        // ruling (B): one request at a time; no call starts before the previous one has returned
+        const calls = r.reader.calls.filter(c => c.now >= P0 && c.now < P0 + 3 * MINUTE);
+        for (let i = 1; i < calls.length; i++) {
+            expect(calls[i].now).toBeGreaterThanOrEqual(calls[i - 1].now + latency(calls[i - 1].method,
+                calls[i - 1].now));
+        }
+        // no grid try's request starts after 08:01:45
+        expect(calls.filter(c => c.now > P0 + 105 * S && c.now < final)).toEqual([]);
+    });
+});
+
+describe('#371 items 2 and 8: edges of the grid and of a refusal', () => {
+    test('a grid slot woken after 08:01:45 makes no request; the final try comes next, at 08:01:50', async () => {
+        const clock = D.fakeClock(P0 - MINUTE, {horizonMs: P0 + HOUR});
+        const store = D.fakeLedgerStore();
+        const ledger = store.createLedger({dir: DIR, point0: POINT0_LINE});
+        const reader = D.fakeReader({clock, rowRate: () => HIGH, barPrice: () => 10000,
+            rowAt: (t) => (t === P0 ? Infinity : t + 2 * S)});
+        let late = false;
+        // the wake at the 08:01:45 slot comes 2 s late (a slow host)
+        const poll = () => {
+            if (!late && clock.now() === P0 + 105 * S) {
+                late = true;
+                clock.advance(2 * S);
+            }
+            return null;
+        };
+        try {
+            await loop.runAttempt({config: CONFIG, reader, ledger, paper: D.fakePaperAccount(), clock, restart: false,
+                hooks: {poll}, stdout: () => {}, stderr: () => {}});
+        } catch (e) {
+            if (e.name !== 'HorizonReached') {
+                throw e;
+            }
+        }
+        expect(late).toBe(true);
+        const tries = callsOf(reader, 'serverTime').filter(c => c.now >= P0 && c.now < P0 + 3 * MINUTE)
+            .map(c => c.now - P0);
+        expect(tries.slice(-2)).toEqual([95 * S, 110 * S]);
+        expect(ofKind(store.folders.get(DIR), 'decision')[0]).toMatchObject({retries: 10});
+    });
+
+    test('a refusal on a ledger that then cannot be read writes nothing more; exit 0', async () => {
+        const clock = D.fakeClock(P0 - MINUTE, {horizonMs: P0 + HOUR});
+        const store = D.fakeLedgerStore();
+        const ledger = store.createLedger({dir: DIR, point0: POINT0_LINE});
+        const realAppend = ledger.append;
+        const realLast = ledger.last;
+        let refused = false;
+        ledger.append = (kind, record) => {
+            if (kind === 'decision') {
+                refused = true;
+                throw Object.assign(new Error('decision: a field is outside the allowlist'),
+                    {name: 'LedgerError', code: 'BAD_RECORD'});
+            }
+            return realAppend(kind, record);
+        };
+        ledger.last = (kind) => {
+            if (refused) {
+                throw Object.assign(new Error('the last line has no newline'), {name: 'LedgerError',
+                    code: 'BAD_CHAIN'});
+            }
+            return realLast(kind);
+        };
+        const err = [];
+        const code = await loop.runAttempt({config: CONFIG, reader: D.fakeReader({clock, rowRate: () => HIGH,
+            barPrice: () => 10000}), ledger, paper: D.fakePaperAccount(), clock, restart: false, hooks: {},
+        stdout: () => {}, stderr: (l) => err.push(l)});
+        expect(code).toBe(0);
+        expect(kinds(store.folders.get(DIR))).toEqual(['point0', 'snapshot']);
+        expect(err).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| unexpected error: LedgerError BAD_RECORD/)]);
+    });
+
+    test('unexpectedErrorLine: name, code and the first line of the message; anything thrown is named', () => {
+        expect(loop.unexpectedErrorLine(Object.assign(new Error('a\nb'), {code: 'EIO'}), 'next')).toBe(
+            'ALERT | carry-fwd | unexpected error: Error EIO: a | next');
+        expect(loop.unexpectedErrorLine('text', 'n')).toBe('ALERT | carry-fwd | unexpected error: Error: text | n');
+        expect(loop.unexpectedErrorLine(undefined, 'n')).toBe(
+            'ALERT | carry-fwd | unexpected error: Error: undefined | n');
+        expect(loop.unexpectedErrorLine({name: 'X', code: 'not a code', message: 'm'}, 'n')).toBe(
+            'ALERT | carry-fwd | unexpected error: X: m | n');
+        // no control character, no pipe and no free-text name reach the line
+        expect(loop.unexpectedErrorLine({name: 'Bad name\x1b', message: 'a\x1b[31m|b\rc'}, 'n')).toBe(
+            'ALERT | carry-fwd | unexpected error: Error: a?[31m?b | n');
     });
 });
