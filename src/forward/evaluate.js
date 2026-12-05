@@ -40,6 +40,8 @@ const NUMBER_REL_TOL = 1e-9;
 const SIZE_TOL_USD = 10;
 const REMOVED = 'removed (paper mode)';
 const STOP_LINE = /^(owner|operator:RL[0-9]{1,2}|operator:OF[1-6])$/;
+/** Section 3.1: the end point P is the first daily point at least `minDays` after point 0 that follows a round trip. */
+const END_RULE = Object.freeze({minDays: 56, capDays: 182});
 
 class EvaluationError extends Error {
     constructor(message) {
@@ -59,6 +61,72 @@ const fmt = (x) => (Math.round(x * 100) / 100).toFixed(2);
 const isFlat = (position) => Math.abs(position) < 1e-9;
 
 // ---------------------------------------------------------------- how the attempt ended (sections 3.1 to 3.4)
+
+/**
+ * The end point P of section 3.1: the first daily point at least `minDays` after point 0 at which a round trip is
+ * complete strictly before it (an entry fill, flat to short, then an exit fill, short to flat, both cause `rebalance`),
+ * or point 0 plus `capDays`, whichever comes first. The same rule as the runner's `isEnd`
+ * (scripts/forward/carry-paper-loop.js); a test pins the two to the same cases. `rule` is a seam for the unit tests:
+ * the command never passes it, so the frozen 56 and 182 days always apply.
+ * @param {number} point0Ms
+ * @param {Array<{cause: string, side: string, amount: number, positionAfter: number, barMs: number}>} fills the
+ *        `paperFill` records, in ledger order
+ * @param {{minDays: number, capDays: number}} [rule]
+ */
+function endPointOf(point0Ms, fills, rule = END_RULE) {
+    let entered = false;
+    let doneMs = null;
+    for (const f of fills) {
+        if (f.cause !== 'rebalance') {
+            continue;
+        }
+        const before = f.positionAfter - (f.side === 'buy' ? f.amount : -f.amount);
+        if (isFlat(before) && f.positionAfter < 0) {
+            entered = true;
+        } else if (before < 0 && isFlat(f.positionAfter) && entered) {
+            doneMs = f.barMs;
+            break;
+        }
+    }
+    const cap = point0Ms + rule.capDays * DAY;
+    if (doneMs === null) {
+        return cap;
+    }
+    const firstAfter = point0Ms + (Math.floor((doneMs - point0Ms) / DAY) + 1) * DAY;
+    return Math.min(cap, Math.max(point0Ms + rule.minDays * DAY, firstAfter));
+}
+
+/** The stop bar of sections 3.2 and 3.4: the trip time rounded up to the next whole minute. */
+const stopBarStart = (tripMs) => Math.ceil(tripMs / MIN) * MIN;
+
+/**
+ * The trip time of the runner's own stop, from the ledger: the `atMs` of the alert whose code is the stop's cause
+ * (`RL1`, `operator:OF3`...). Null for an owner stop, which writes no alert, or a ledger without one.
+ */
+function tripMsOf(records) {
+    const stopped = records.stopped[0];
+    const code = stopped ? String(stopped.cause).replace(/^operator:/, '') : '';
+    if (!/^(RL|OF)[0-9]+$/.test(code)) {
+        return null;
+    }
+    const alerts = (records.alert || []).filter((a) => a.code === code);
+    return alerts.length ? alerts[alerts.length - 1].atMs : null;
+}
+
+/** The start of the first bar at or after `ms`, or null (bars are sorted). */
+function barAtOrAfter(bars, ms) {
+    let lo = 0;
+    let hi = bars.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (bars[mid].time_ms < ms) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo < bars.length ? bars[lo].time_ms : null;
+}
 
 /** The 08:00 points from point 0 that are strictly before `endMs`: the days that needed a decision. */
 function expectedPoints(point0Ms, endMs) {
@@ -104,13 +172,27 @@ function conditionAtLastSnapshot(records, point0Ms, endMs) {
  * The cause, the end E and the open position that the evaluation must close, from the ledger alone.
  * @returns {{cause: string, endMs: number, closing: ?{side: string, amount: number}, how: string}}
  */
-function resolveEnd(point0, records, killLine) {
+function resolveEnd(point0, records, killLine, endRule = END_RULE) {
     const {paperFill: fills, snapshot: snaps} = records;
     const stopped = records.stopped[0] || null;
-    const lastSnap = snaps[snaps.length - 1] || null;
+    // A restart snapshot has no point (`pointMs` null): it is not "the last snapshot" of sections 3.4 and 7
+    const dated = snaps.filter((s) => s.reason !== 'restart' && Number.isFinite(s.pointMs));
+    const lastSnap = dated[dated.length - 1] || null;
     const open = fills.length ? fills[fills.length - 1].positionAfter : 0;
     const closeOf = (position) => (isFlat(position) ? null : {side: position < 0 ? 'buy' : 'sell',
         amount: Math.abs(position)});
+    if (stopped && stopped.cause === 'end') {
+        // Ruling (B): an end stop closes at P, whatever time the record carries (section 3.1)
+        const P = endPointOf(point0.point0Ms, fills, endRule);
+        if (stopped.closeFillSeq !== null) {
+            need(fills.find((x) => x.seq === stopped.closeFillSeq),
+                'the stopped record names a closing fill that is not in the ledger');
+            return {cause: 'end', endMs: P, closing: null, how: 'closing fill in the ledger'};
+        }
+        return isFlat(stopped.positionUsd) ? {cause: 'end', endMs: P, closing: null, how: 'flat when stopped'} :
+            {cause: 'end', endMs: P, closing: closeOf(stopped.positionUsd),
+                how: 'closed by the evaluation at the end point'};
+    }
     if (stopped) {
         if (stopped.closeFillSeq !== null) {
             const f = fills.find((x) => x.seq === stopped.closeFillSeq);
@@ -118,7 +200,9 @@ function resolveEnd(point0, records, killLine) {
             return {cause: stopped.cause, endMs: f.barMs, closing: null, how: 'closing fill in the ledger'};
         }
         if (!isFlat(stopped.positionUsd)) {
-            return {cause: stopped.cause, endMs: Math.ceil(stopped.atMs / MIN) * MIN,
+            // The stop bar of the trip (J3); an owner stop has no trip alert, so the record's own time stands
+            const trip = tripMsOf(records);
+            return {cause: stopped.cause, endMs: stopBarStart(trip === null ? stopped.atMs : trip),
                 closing: closeOf(stopped.positionUsd), how: 'closed by the evaluation at the stopped record'};
         }
         const endSnap = snaps.filter((s) => s.reason === 'end').pop() || lastSnap;
@@ -211,7 +295,9 @@ function stateChanges(fills) {
 function incomeOf(built, data, point0Ms, endMs) {
     let account = Object.assign(pa.newAccount(1), {segments: built.account.segments, fundingThroughMs: point0Ms});
     let fundingUsd = 0;
+    let fundingBarsBtc = 0;
     let b = 0;
+    let lo = 0;
     for (let h = point0Ms; h + HOUR <= endMs; h += HOUR) {
         while (b < data.bars.length && data.bars[b].time_ms < h) {
             b++;
@@ -220,13 +306,28 @@ function incomeOf(built, data, point0Ms, endMs) {
         for (let j = b; j < data.bars.length && data.bars[j].time_ms < h + HOUR; j++) {
             slice.push(data.bars[j]);
         }
-        const before = account.fundingBtcCum;
+        const prior = account;
         account = pa.advance(account, {fundingRows: data.fundingRows, bars: slice, toMs: h + HOUR});
-        if (slice.length) {
-            fundingUsd += (account.fundingBtcCum - before) * slice.reduce((s, x) => s + x.open, 0) / slice.length;
+        if (account.fundingBtcCum !== prior.fundingBtcCum) {
+            // Each bar's funding is valued at that bar's own open (F4, J10). The rows this hour needs: those from
+            // the hour's start to its end stamp, and the first one after, which lets a missing stamp carry its rate.
+            while (lo < data.fundingRows.length && data.fundingRows[lo].time_ms < h) {
+                lo++;
+            }
+            let hi = lo;
+            while (hi < data.fundingRows.length && data.fundingRows[hi].time_ms <= h + HOUR) {
+                hi++;
+            }
+            const rows = data.fundingRows.slice(lo, hi + 1);
+            for (const bar of slice) {
+                const one = pa.advance(prior, {fundingRows: rows, bars: [bar], toMs: h + HOUR});
+                fundingBarsBtc += one.fundingBtcCum - prior.fundingBtcCum;
+                fundingUsd += (one.fundingBtcCum - prior.fundingBtcCum) * bar.open;
+            }
         }
     }
     need(near(account.fundingBtcCum, built.account.fundingBtcCum, NUMBER_REL_TOL), 'the funding sums disagree');
+    need(near(fundingBarsBtc, account.fundingBtcCum, NUMBER_REL_TOL), 'the per-bar funding does not add up');
     const feesUsd = built.fills.reduce((s, f) => s + f.feeBtc * f.fillPrice, 0);
     const slippageUsd = built.fills.reduce((s, f) => s + f.amount * Math.abs(f.open - f.fillPrice) / f.open, 0);
     return {fundingBtc: account.fundingBtcCum, fundingUsd, feesBtc: built.account.feesBtcCum, feesUsd, slippageUsd,
@@ -306,10 +407,18 @@ function checkE1(records, point0Ms, endMs) {
     return {pass: missed.length <= 1, missed};
 }
 
-function checkE2(records, built) {
+function checkE2(records, built, {point0Ms, bars, endRule = END_RULE}) {
     const exceptions = [];
     const decisions = new Map(records.decision.map((d) => [d.seq, d]));
     const endSnap = records.snapshot.filter((s) => s.reason === 'end').pop();
+    // J13: an end fill is at the open of the bar starting at P (section 3.1), a stop fill at the first bar at or
+    // after the trip time rounded up (sections 3.2 and 3.4). An owner stop has no trip alert: no trip time to compare.
+    // A stop with a code (RL or OF) wrote a trip alert; one with a closing fill but no such alert cannot be placed at
+    // its stop bar, so its fill is an exception. An owner stop has none: its fill's bar must exist, which the rebuild
+    // already requires of every fill.
+    const P = endPointOf(point0Ms, records.paperFill, endRule);
+    const trip = tripMsOf(records);
+    const codedStop = !!records.stopped[0] && /^(operator:)?(RL|OF)[0-9]+$/.test(String(records.stopped[0].cause));
     let position = 0;
     for (const f of records.paperFill) {
         const d = f.decisionSeq === null ? null : decisions.get(f.decisionSeq);
@@ -321,8 +430,10 @@ function checkE2(records, built) {
                 Math.abs(f.amount - Math.abs(target - d.positionBefore)) <= SIZE_TOL_USD &&
                 Math.abs(f.positionAfter - target) <= SIZE_TOL_USD && Math.abs(d.positionBefore - position) <= 10;
         } else {
+            const barOk = f.cause === 'end' ? f.barMs === barAtOrAfter(bars, P) && !!endSnap && endSnap.pointMs === P :
+                trip === null ? !codedStop : f.barMs === barAtOrAfter(bars, stopBarStart(trip));
             ok = f.side === 'buy' && position < 0 && Math.abs(f.amount + position) < 1e-9 &&
-                isFlat(f.positionAfter) && (f.cause !== 'end' || (!!endSnap && endSnap.pointMs === f.barMs));
+                isFlat(f.positionAfter) && barOk;
         }
         if (!ok) {
             exceptions.push({seq: f.seq, cause: f.cause});
@@ -339,12 +450,23 @@ function checkE2(records, built) {
     return {pass: exceptions.length === 0, exceptions, fills: records.paperFill.length};
 }
 
-function checkE3(records, built, bFillsInLedgerOrder, missed) {
+function checkE3(records, built, bFillsInLedgerOrder, missed, byTime) {
     const exceptions = [];
     const points = [];
     const byPoint = new Map(built.daily.map((p) => [p.pointMs, p]));
-    for (const s of records.snapshot.filter((x) => x.reason === 'daily' || x.reason === 'end')) {
-        const p = byPoint.get(s.pointMs);
+    // J11: a stop snapshot is taken at the stop bar, after the closing fill: the rebuilt account after that fill,
+    // marked at the bar the snapshot names. A restart snapshot has no point and stays out.
+    const stopPoint = (s) => {
+        const bar = byTime.get(s.markBarMs);
+        const lastFill = built.fills[built.fills.length - 1];
+        if (!bar || !lastFill || lastFill.barMs !== s.pointMs || lastFill.cause !== 'stop') {
+            return null;
+        }
+        return pa.snapshotOf(built.account, {markPrice: bar.close, markBarMs: bar.time_ms});
+    };
+    for (const s of records.snapshot.filter((x) => x.reason === 'daily' || x.reason === 'end' ||
+        x.reason === 'stop')) {
+        const p = s.reason === 'stop' ? stopPoint(s) : byPoint.get(s.pointMs);
         const rel = p ? Math.abs(s.equityBtc - p.equityBtc) / Math.abs(p.equityBtc) : null;
         points.push({pointMs: s.pointMs, runnerEquityBtc: s.equityBtc, rebuildEquityBtc: p ? p.equityBtc : null,
             relativeDifference: rel});
@@ -495,8 +617,8 @@ const medianOf = (xs) => {
 };
 
 /** The result of the evaluation as plain, deterministic data. Throws EvaluationError when it cannot compute. */
-function evaluate({point0, records, data, c, killLine = null}) {
-    const end = resolveEnd(point0, records, killLine);
+function evaluate({point0, records, data, c, killLine = null, endRule = END_RULE}) {
+    const end = resolveEnd(point0, records, killLine, endRule);
     const endMs = end.endMs;
     const point0Ms = point0.point0Ms;
     const byTime = new Map(data.bars.map((b) => [b.time_ms, b]));
@@ -543,8 +665,8 @@ function evaluate({point0, records, data, c, killLine = null}) {
         earlyEntry: entries.some((x) => x.barMs <= endMs - TOO_FEW_DAYS * DAY),
         limitValue: limitValue(end.cause, records)};
     const crit = {F1: f1, F2: ret.F2, F3: ret.F3, F4: checkF4(income.netUsd), F5: checkF5(bs, cs),
-        E1: checkE1(records, point0Ms, endMs), E2: checkE2(records, b),
-        E3: checkE3(records, b, bInLedgerOrder, missed), E4: checkE4(records)};
+        E1: checkE1(records, point0Ms, endMs), E2: checkE2(records, b, {point0Ms, bars: data.bars, endRule}),
+        E3: checkE3(records, b, bInLedgerOrder, missed, byTime), E4: checkE4(records)};
     const lags = records.paperFill.map((f) => {
         const d = records.decision.find((x) => x.seq === f.decisionSeq);
         return d ? d.atMs - f.barMs : null;
@@ -610,6 +732,6 @@ function incompleteResult(point0, reason) {
         attempt: point0 ? {attemptId: point0.attemptId, point0: point0.point0} : null, criteria: null};
 }
 
-module.exports = {evaluate, renderReport, resolveEnd, incompleteResult, EvaluationError, expectedPoints, missedPoints,
-    maxDrawdownPct, stateChanges, limitValue, checkF1, checkReturns, checkF4, checkF5, checkE1, verdictOf, REMOVED, DAY,
-    HOUR, MIN};
+module.exports = {evaluate, renderReport, resolveEnd, endPointOf, tripMsOf, stopBarStart, END_RULE, incompleteResult,
+    EvaluationError, expectedPoints, missedPoints, maxDrawdownPct, stateChanges, limitValue, checkF1, checkReturns,
+    checkF4, checkF5, checkE1, verdictOf, REMOVED, DAY, HOUR, MIN};

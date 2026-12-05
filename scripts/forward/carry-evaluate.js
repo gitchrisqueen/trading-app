@@ -264,7 +264,8 @@ function writeResult(outDir, result) {
  * `deps` (tests only): `now` (the guard's clock), `evalDir` (the guard's folder), `commitSha`, `forwardFreezeDoc` (the
  * path of a forward-test document with a filled freeze block), `rawConfig` (a run
  * config that names test data files), and `loadData(config, from, to)` and `runC(raw, point0Ms, endMs)`, which
- * replace the data loaders and the backtest.
+ * replace the data loaders and the backtest, and `endRule` (`{minDays, capDays}`, in place of the frozen 56 and 182
+ * days of section 3.1, so that a short synthetic attempt can end at its own P). The command line never sets it.
  * @returns {Promise<{code: number, result: Object}>}
  */
 async function runEvaluation(args, deps = {}) {
@@ -286,7 +287,7 @@ async function runEvaluation(args, deps = {}) {
         throw new UsageError('the approval id is not the one in the ledger\'s POINT0 line');
     }
     const killLine = readKillLine(args.killSwitch);
-    const end = ev.resolveEnd(point0, records, killLine);
+    const end = ev.resolveEnd(point0, records, killLine, deps.endRule);
     const raw = deps.rawConfig || JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
     const fromMs = point0.point0Ms - WARMUP_MS;
     const toMs = end.endMs + ev.MIN;
@@ -318,7 +319,7 @@ async function runEvaluation(args, deps = {}) {
             try {
                 const data = (deps.loadData || loadData)(raw, fromMs, toMs, deps.evalDir);
                 const c = await (deps.runC || runC)(raw, point0.point0Ms, end.endMs, deps.evalDir);
-                result = ev.evaluate({point0, records, data, c, killLine});
+                result = ev.evaluate({point0, records, data, c, killLine, endRule: deps.endRule});
             } catch (error) {
                 // The stack holds local paths, so it goes to stderr only; the result keeps the name and the message
                 console.error(`[carry-evaluate] ${error.stack || error}`);

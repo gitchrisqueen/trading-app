@@ -13,6 +13,8 @@ const ledgerLib = require('../src/forward/ledger');
 const ev = require('../src/forward/evaluate');
 const cli = require('../scripts/forward/carry-evaluate');
 const holdout = require('../src/backtest/holdout');
+const pa = require('../src/forward/paperaccount');
+const loop = require('../scripts/forward/carry-paper-loop');
 
 const ROOT = path.resolve(__dirname, '..');
 const APPROVAL = 'ruling-279-2026-12-05';
@@ -36,13 +38,19 @@ const trip = (h) => {
 const always = (h) => (h > 0 ? 0.00002 : 0);
 const never = () => 0;
 
+/**
+ * The synthetic attempts are short: their end is the day they stop, not the frozen 56 to 182 days of section 3.1. This
+ * rule (the seam `endRule`) makes that day the end point P; the tests of the real rule call the functions directly.
+ */
+const ruleOf = (endMs) => ({minDays: (endMs - P0) / DAY, capDays: (endMs - P0) / DAY});
+
 /** A runner's whole attempt: public data, a real ledger folder, and what C would be (the same rule, same data). */
 function attempt({days = 20, rate = trip, price = sim.wave, simOptions = {}} = {}) {
     const data = sim.makeData({startMs: P0 - 8 * DAY, endMs: P0 + days * DAY, price, rate});
     const dir = path.join(tmp(), 'state');
     const led = ledgerLib.createLedger({dir, point0: POINT0});
     const out = sim.simulate(Object.assign({append: (k, r) => led.append(k, r), data, days}, simOptions));
-    return {dir, data, c: out.c, endMs: out.endMs};
+    return {dir, data, c: out.c, endMs: out.endMs, endRule: ruleOf(out.endMs)};
 }
 
 /** The same attempt as records in memory (for the checks that take records), without a ledger file. */
@@ -50,11 +58,11 @@ function inMemory({days = 20, rate = trip, price = sim.wave, simOptions = {}} = 
     const data = sim.makeData({startMs: P0 - 8 * DAY, endMs: P0 + days * DAY, price, rate});
     const led = sim.memoryLedger();
     const out = sim.simulate(Object.assign({append: led.append, data, days}, simOptions));
-    return {records: led.records, data, c: out.c, endMs: out.endMs};
+    return {records: led.records, data, c: out.c, endMs: out.endMs, endRule: ruleOf(out.endMs)};
 }
 
 const evaluate = (a, extra = {}) => ev.evaluate(Object.assign({point0: POINT0, records: a.records, data: a.data,
-    c: a.c}, extra));
+    c: a.c, endRule: a.endRule}, extra));
 
 /**
  * The E4 tests insert records between two seqs with a fractional seq. A real ledger's seqs are integers (E4 refuses
@@ -111,7 +119,7 @@ async function runCommand(a, {killSwitch, approvalId = APPROVAL, deps = {}, out 
     const evalDir = guardDir();
     const args = {ledger: a.dir, approvalId, out, killSwitch};
     const done = await runCli(args, Object.assign({now: () => new Date('2027-02-01T00:00:00Z'), evalDir,
-        commitSha: 'c'.repeat(40), loadData: () => a.data, runC: async () => a.c}, deps));
+        commitSha: 'c'.repeat(40), loadData: () => a.data, runC: async () => a.c, endRule: a.endRule}, deps));
     return Object.assign(done, {out, evalDir});
 }
 
@@ -278,7 +286,8 @@ describe('the verdict, through the command', () => {
         fs.writeFileSync(path.join(evalDir, 'forward-test.md'), UNFILLED);
         const out = path.join(tmp(), 'out');
         await expect(runCli({ledger: a.dir, approvalId: APPROVAL, out}, {evalDir, commitSha: 'c'.repeat(40),
-            loadData: () => a.data, runC: async () => a.c})).rejects.toMatchObject({code: 'FORWARD_NOT_FROZEN'});
+            loadData: () => a.data, runC: async () => a.c, endRule: a.endRule})).rejects
+            .toMatchObject({code: 'FORWARD_NOT_FROZEN'});
         expect(guardLines(evalDir)).toMatchObject([{outcome: 'refused', refusal: 'FORWARD_NOT_FROZEN'}]);
         expect(fs.existsSync(path.join(out, 'result.json'))).toBe(false);
     });
@@ -299,7 +308,7 @@ describe('the verdict, through the command', () => {
         };
         await runCli({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
             {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40), loadData,
-                runC: async () => a.c});
+                runC: async () => a.c, endRule: a.endRule});
         expect(inside).toMatchObject([{allowed: true, granted: true}]);
         expect(outside).toEqual(['HOLDOUT_LOCKED']);
         expect(() => holdout.assertRangeAllowed({from: P0, to: P0 + DAY}, {evalDir})).toThrow(
@@ -349,7 +358,7 @@ describe('the verdict, through the command', () => {
         const evalDir = guardDir();
         const run = () => runCli({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
             {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40),
-                loadData: () => a.data, runC: async () => a.c});
+                loadData: () => a.data, runC: async () => a.c, endRule: a.endRule});
         await run();
         await expect(run()).rejects.toMatchObject({code: 'APPROVAL_REUSED'});
         // The spent id is terminal: another id is refused before the guard, and the log keeps its one line
@@ -386,7 +395,7 @@ describe('refusals that spend nothing', () => {
         const dir = tmp();
         const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'backtests/go-no-go/g2-carry.run.json'), 'utf8'));
         const args = {ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'o')};
-        const deps = {evalDir, commitSha: 'c'.repeat(40), rawConfig: Object.assign(raw, {
+        const deps = {evalDir, commitSha: 'c'.repeat(40), endRule: a.endRule, rawConfig: Object.assign(raw, {
             data: {manifest: path.join(dir, 'missing.json')}, fundingHistory: path.join(dir, 'funding.csv')})};
         await expect(runCli(args, deps)).rejects.toThrow(/manifest cannot be read/);
         fs.writeFileSync(path.join(dir, 'missing.json'), JSON.stringify({files: {'x.csv': {to_ms: P0}}}));
@@ -434,7 +443,7 @@ describe('the command line and its edges', () => {
             const out = path.join(tmp(), 'out');
             await expect(cli.main(['--ledger', a.dir, '--approval-id', APPROVAL, '--out', out],
                 {evalDir, forwardFreezeDoc: path.join(evalDir, 'forward-test.md'), commitSha: 'c'.repeat(40),
-                    loadData: () => a.data, runC: async () => a.c})).resolves.toBe(0);
+                    loadData: () => a.data, runC: async () => a.c, endRule: a.endRule})).resolves.toBe(0);
             expect(log.mock.calls.pop()[0]).toMatch(/^\[carry-evaluate\] Too few to tell: /);
             expect(guardLines(evalDir)).toHaveLength(1);
         } finally {
@@ -823,7 +832,7 @@ describe('how an attempt ended', () => {
             positionUsd: 500, atMs: P0}]}), null);
         expect(longPosition.closing).toEqual({side: 'sell', amount: 500});
         const flat = ev.resolveEnd(point0, records({snapshot: [snap({}), snap({reason: 'end', pointMs: P0 + DAY})],
-            stopped: [{cause: 'end', closeFillSeq: null, positionUsd: 0, atMs: 1}]}), null);
+            stopped: [{cause: 'end', closeFillSeq: null, positionUsd: 0, atMs: 1}]}), null, {minDays: 1, capDays: 1});
         expect(flat).toMatchObject({endMs: P0 + DAY, closing: null});
         expect(ev.resolveEnd(point0, records({snapshot: [], stopped: [{cause: 'OF4', closeFillSeq: null,
             positionUsd: 0, atMs: 1}]}), null).endMs).toBe(P0);
@@ -924,7 +933,8 @@ describe('the whole command on real data files', () => {
         const evalDir = guardDir();
         const mkdtemp = jest.spyOn(fs, 'mkdtempSync');
         const done = await runCli({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
-            {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40), rawConfig: config});
+            {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40), rawConfig: config,
+                endRule: a.endRule});
         expect(done.result.verdict.result).toBe('Passes');
         expect(done.result.criteria.F1.differences).toEqual([]);
         expect(done.result.series.B.returnBtcPct).toBeCloseTo(done.result.series.C.returnBtcPct, 9);
@@ -976,5 +986,354 @@ describe('the evaluation never places an order', () => {
             const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
             expect(source).not.toMatch(/process\.env|private\/|API_KEY|SECRET|TOKEN|fetch\(|https?\.request/i);
         }
+    });
+});
+
+// ---------------------------------------------------------------------------------------------------- #384
+
+describe('the end point P of section 3.1 (ruling B)', () => {
+    const fill = (day, side, amount, positionAfter, extra = {}) => Object.assign({cause: 'rebalance', side, amount,
+        positionAfter, barMs: P0 + day * DAY}, extra);
+    const entry = (day) => fill(day, 'sell', 500, -500);
+    const exit = (day, extra) => fill(day, 'buy', 500, 0, extra);
+
+    /** The runner's `isEnd` (scripts/forward/carry-paper-loop.js), with its own fillKind, scanned from point 0. */
+    function runnerP(fills) {
+        const isEnd = (T) => {
+            if (T >= P0 + loop.CAP_DAYS * DAY) {
+                return true;
+            }
+            if (T < P0 + loop.MIN_DAYS * DAY) {
+                return false;
+            }
+            let entered = false;
+            for (const f of fills) {
+                if (f.cause !== 'rebalance' || f.barMs >= T) {
+                    continue;
+                }
+                const k = loop.fillKind(f);
+                if (k === 'entry') {
+                    entered = true;
+                } else if (k === 'exit' && entered) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        let T = P0;
+        while (!isEnd(T)) {
+            T += DAY;
+        }
+        return T;
+    }
+
+    const cases = {
+        'no fill': [],
+        'an entry and no exit': [entry(3)],
+        'a round trip well before day 56': [entry(3), exit(10)],
+        'a round trip complete on day 55': [entry(3), exit(55)],
+        'an exit on the bar of day 56 is not strictly before it': [entry(3), exit(56)],
+        'an exit one minute before day 56': [entry(3), exit(56, {barMs: P0 + 56 * DAY - MIN})],
+        'an exit on day 70': [entry(3), exit(70)],
+        'an exit one minute after day 70': [entry(60), exit(70, {barMs: P0 + 70 * DAY + MIN})],
+        'a round trip completing at the cap': [entry(3), exit(182)],
+        'an exit after the cap': [entry(3), exit(190)],
+        'a stop or end fill is no exit': [entry(3), exit(10, {cause: 'stop'}), exit(12, {cause: 'end'})],
+        'two round trips: the first one counts': [entry(3), exit(60), entry(61), exit(70)],
+    };
+
+    test('the constants are the runner\'s, and the evaluator\'s P is the runner\'s on the same fills', () => {
+        expect(ev.END_RULE).toEqual({minDays: loop.MIN_DAYS, capDays: loop.CAP_DAYS});
+        expect([loop.MIN_DAYS, loop.CAP_DAYS]).toEqual([56, 182]);
+        for (const [name, fills] of Object.entries(cases)) {
+            expect([name, ev.endPointOf(P0, fills)]).toEqual([name, runnerP(fills)]);
+        }
+    });
+
+    test('P is the first daily point at least 56 days after point 0 with a round trip complete strictly before it',
+        () => {
+            expect(ev.endPointOf(P0, [])).toBe(P0 + 182 * DAY);
+            expect(ev.endPointOf(P0, [entry(3)])).toBe(P0 + 182 * DAY);
+            expect(ev.endPointOf(P0, [entry(3), exit(10)])).toBe(P0 + 56 * DAY);
+            expect(ev.endPointOf(P0, [entry(3), exit(56)])).toBe(P0 + 57 * DAY);
+            expect(ev.endPointOf(P0, [entry(3), exit(56, {barMs: P0 + 56 * DAY - MIN})])).toBe(P0 + 56 * DAY);
+            expect(ev.endPointOf(P0, [entry(3), exit(190)])).toBe(P0 + 182 * DAY);
+            expect(ev.endPointOf(P0, [entry(3), exit(10)], {minDays: 20, capDays: 20})).toBe(P0 + 20 * DAY);
+        });
+
+    const point0 = {point0Ms: P0};
+    const longRun = [Object.assign({seq: 2}, entry(3)), Object.assign({seq: 3}, exit(10))];
+    const base = {decision: [], paperFill: longRun, snapshot: [], alert: [], stopped: []};
+
+    test('an end stop closes at P whatever time the record carries, with or without a restart late after P', () => {
+        const P = P0 + 56 * DAY;
+        const stop = (extra) => Object.assign({cause: 'end', closeFillSeq: null, positionUsd: -500, atMs: P + 45 * MIN},
+            extra);
+        for (const atMs of [P + 2 * MIN, P + 29 * MIN, P + 45 * MIN, P + 3 * DAY]) {
+            expect(ev.resolveEnd(point0, Object.assign({}, base, {stopped: [stop({atMs})]}), null))
+                .toMatchObject({cause: 'end', endMs: P, closing: {side: 'buy', amount: 500}});
+        }
+        const flat = ev.resolveEnd(point0, Object.assign({}, base, {stopped: [stop({positionUsd: 0})]}), null);
+        expect(flat).toMatchObject({endMs: P, closing: null, how: 'flat when stopped'});
+        const withFill = Object.assign({}, base, {paperFill: longRun.concat([{seq: 4, cause: 'end', barMs: P,
+            positionAfter: 0}]), stopped: [stop({closeFillSeq: 4})]});
+        expect(ev.resolveEnd(point0, withFill, null)).toMatchObject({endMs: P, closing: null,
+            how: 'closing fill in the ledger'});
+        expect(() => ev.resolveEnd(point0, Object.assign({}, base, {stopped: [stop({closeFillSeq: 9})]}), null))
+            .toThrow(/closing fill that is not in the ledger/);
+    });
+
+    test('an end stop with no round trip closes at point 0 plus 182 days', () => {
+        const r = ev.resolveEnd(point0, Object.assign({}, base, {paperFill: [Object.assign({seq: 2}, entry(3))],
+            stopped: [{cause: 'end', closeFillSeq: null, positionUsd: -500, atMs: P0 + 183 * DAY}]}), null);
+        expect(r.endMs).toBe(P0 + 182 * DAY);
+    });
+
+    test('through the evaluation: B and C close at P although the record is a restart late', () => {
+        const a = inMemory({days: 20, rate: always, simOptions: {stop: {cause: 'end', afterDays: 20}}});
+        expect(a.records.stopped[0].atMs).toBe(P0 + 19 * DAY + 10 * MIN);
+        const r = evaluate(a);
+        expect(r.attempt).toMatchObject({cause: 'end', end: new Date(P0 + 20 * DAY).toISOString(),
+            endedBy: 'closed by the evaluation at the end point'});
+        expect(r.fills.pop()).toMatchObject({cause: 'stop', side: 'buy', barMs: P0 + 20 * DAY});
+        expect(r.series.C.points.pop().pointMs).toBe(P0 + 20 * DAY);
+    });
+});
+
+describe('the stop bar of the trip (J3)', () => {
+    const point0 = {point0Ms: P0};
+    const alert = (code, atMs) => ({seq: 1, code, atMs, pointMs: null, positionUsd: -500, values: []});
+    const rec = (alerts, cause, atMs) => ({decision: [], paperFill: [], snapshot: [], alert: alerts,
+        stopped: [{cause, closeFillSeq: null, positionUsd: -500, atMs}]});
+    const trip = P0 + 3 * DAY + 5 * MIN + 1;
+
+    test('a stop whose bar read failed closes at the trip alert\'s bar, not at the record 30 minutes later', () => {
+        const r = ev.resolveEnd(point0, rec([alert('RL2', trip), alert('read-failed', trip + 29 * MIN)], 'RL2',
+            trip + 30 * MIN), null);
+        expect(r).toMatchObject({endMs: P0 + 3 * DAY + 6 * MIN, closing: {side: 'buy', amount: 500}});
+        expect(ev.stopBarStart(P0 + 5 * MIN)).toBe(P0 + 5 * MIN);
+        expect(ev.stopBarStart(P0 + 5 * MIN + 1)).toBe(P0 + 6 * MIN);
+    });
+
+    test('a kill-switch stop names its code in the alert; an alert of another code is not the trip', () => {
+        const alerts = [alert('OF3', trip - DAY), alert('RL5', trip), alert('read-failed', trip + 20 * MIN)];
+        expect(ev.resolveEnd(point0, rec(alerts, 'operator:RL5', trip + 30 * MIN), null).endMs)
+            .toBe(P0 + 3 * DAY + 6 * MIN);
+        expect(ev.tripMsOf(rec(alerts, 'operator:RL5', trip + 30 * MIN))).toBe(trip);
+        expect(ev.tripMsOf(rec(alerts, 'RL1', 1))).toBeNull();
+    });
+
+    test('an owner stop has no trip alert: the record\'s own time, rounded up, stands', () => {
+        const r = ev.resolveEnd(point0, rec([alert('read-failed', trip + 20 * MIN)], 'owner', trip + 30 * MIN + 1),
+            null);
+        expect(r.endMs).toBe(P0 + 3 * DAY + 36 * MIN);
+        expect(ev.tripMsOf({stopped: [], alert: []})).toBeNull();
+    });
+});
+
+describe('a restart snapshot is not the last snapshot (J6)', () => {
+    const point0 = {point0Ms: P0};
+    const snap = (extra) => Object.assign({seq: 1, pointMs: P0 + 4 * DAY, reason: 'daily', positionUsd: 0,
+        equityBtc: 1, markPrice: 30000, drawdownUsd: 0, drawdownBtc: 0}, extra);
+    const restart = snap({seq: 2, reason: 'restart', pointMs: null});
+    const rec = (extra) => Object.assign({decision: Array.from({length: 5}, (_, i) => ({pointMs: P0 + i * DAY,
+        atMs: P0 + i * DAY + 1000})), paperFill: [], snapshot: [snap({}), restart], alert: [], stopped: []}, extra);
+
+    test('a dead runner closes at the 08:00 point after the last daily snapshot', () => {
+        expect(ev.resolveEnd(point0, rec(), null).endMs).toBe(P0 + 5 * DAY);
+        expect(ev.resolveEnd(point0, rec({snapshot: [restart]}), null).endMs).toBe(P0 + DAY);
+    });
+
+    test('a flat stop takes E from the last daily or end snapshot, never from a restart one', () => {
+        const stopped = [{cause: 'OF4', closeFillSeq: null, positionUsd: 0, atMs: P0 + 5 * DAY}];
+        expect(ev.resolveEnd(point0, rec({stopped}), null).endMs).toBe(P0 + 4 * DAY);
+        expect(ev.resolveEnd(point0, rec({stopped, snapshot: [restart]}), null).endMs).toBe(P0);
+    });
+
+    test('through the evaluation: a ledger that ends on a restart snapshot gets a real date and a verdict', () => {
+        const a = inMemory({days: 12, rate: always, simOptions: {stop: {cause: null, afterDays: 9}}});
+        const last = a.records.snapshot[a.records.snapshot.length - 1];
+        a.records.snapshot.push(Object.assign({}, last, {seq: last.seq + 1, reason: 'restart', pointMs: null}));
+        const r = evaluate(a);
+        expect(r.attempt.end).toBe(new Date(P0 + 9 * DAY).toISOString());
+        expect(r.verdict.result).toBe('Incomplete');
+        expect(r.verdict.sentence).not.toMatch(/could not/);
+        expect(r.fills.pop()).toMatchObject({cause: 'stop', barMs: P0 + 9 * DAY});
+    });
+});
+
+describe('F4 values each bar\'s funding at that bar\'s own open (J10)', () => {
+    // A price that moves a lot inside every hour, so that the hour's mean open and each bar's own open differ
+    const jagged = (t) => 30000 + 1500 * Math.sin(t / MIN * 0.9) + 20 * Math.sin(t / (3 * DAY));
+    const HR = 3600000;
+
+    /**
+     * Funding in USD without any price: a bar's funding in BTC is -sign x rate x |size| / open / 480 and its USD value
+     * at its own open is -sign x rate x |size| / 480. An hour with no row of its own takes the last earlier rate.
+     */
+    function closedForm(data, endMs, result) {
+        const fills = result.fills.map((f) => ({from: f.barMs + MIN, size: f.side === 'sell' ? -f.amount : f.amount}));
+        const bars = new Set(data.bars.map((b) => b.time_ms));
+        const rows = new Map(data.fundingRows.map((r) => [r.time_ms, r.interest_1h]));
+        let carried = 0;
+        let total = 0;
+        for (let h = P0; h + HR <= endMs; h += HR) {
+            carried = rows.has(h) ? rows.get(h) : carried;
+            const rate8h = 8 * (rows.has(h + HR) ? rows.get(h + HR) : carried);
+            for (let t = h; t < h + HR; t += MIN) {
+                const size = bars.has(t) ? fills.filter((f) => f.from <= t).reduce((x, f) => x + f.size, 0) : 0;
+                total += -Math.sign(size) * rate8h * Math.abs(size) / 480;
+            }
+        }
+        return total;
+    }
+
+    test('the funding USD is the sum over bars, whatever the opens inside the hour', () => {
+        const a = inMemory({days: 20, rate: always, price: jagged});
+        const r = evaluate(a);
+        const {income} = r.criteria.F4;
+        expect(income.fundingUsd).toBeGreaterThan(0);
+        expect(income.fundingUsd).toBeCloseTo(closedForm(a.data, a.endMs, r), 6);
+        // The old value, each hour's BTC funding at the hour's mean open, is measurably different on this price
+        const built = pa.rebuild({point0: {point0Ms: P0, startingEquityBtc: 1}, paperFills: r.fills.map((f) => ({
+            side: f.side, amount: f.amount, barMs: f.barMs, cause: f.cause})), fundingRows: a.data.fundingRows,
+        bars: a.data.bars, endMs: a.endMs});
+        let acc = Object.assign(pa.newAccount(1), {fundingThroughMs: P0, segments: built.account.segments});
+        let old = 0;
+        for (let h = P0; h + HR <= a.endMs; h += HR) {
+            const slice = a.data.bars.filter((b) => b.time_ms >= h && b.time_ms < h + HR);
+            const before = acc.fundingBtcCum;
+            acc = pa.advance(acc, {fundingRows: a.data.fundingRows, bars: slice, toMs: h + HR});
+            old += (acc.fundingBtcCum - before) * slice.reduce((x, b) => x + b.open, 0) / slice.length;
+        }
+        expect(Math.abs(old - income.fundingUsd)).toBeGreaterThan(1e-4);
+    });
+
+    test('hours with no funding row of their own are charged at the carried rate, bar by bar', () => {
+        const holes = inMemory({days: 20, rate: always, price: jagged});
+        holes.data.fundingRows = holes.data.fundingRows.filter((r) => (r.time_ms / HR) % 7 !== 0);
+        const r = evaluate(holes);
+        expect(r.criteria.F4.income.fundingUsd).toBeCloseTo(closedForm(holes.data, holes.endMs, r), 6);
+    });
+});
+
+describe('a stop in E2 and E3 (J11, J13)', () => {
+    const TRIP = P0 + 9 * DAY + 5 * MIN + 1;
+    const STOP_BAR = P0 + 9 * DAY + 6 * MIN;
+
+    /** A runner's stop with a trip alert, the closing fill and the stop snapshot, as the runner writes them. */
+    function stopped({tripAlert = true, barMs = STOP_BAR, tamper} = {}) {
+        const a = inMemory({days: 20, rate: always, simOptions: {stop: {cause: 'RL5', afterDays: 10}}});
+        const {records, data} = a;
+        let seq = Math.max(...records.snapshot.concat(records.paperFill, records.stopped).map((r) => r.seq));
+        const position = records.paperFill[records.paperFill.length - 1].positionAfter;
+        const fills = records.paperFill.map((f) => ({side: f.side, amount: f.amount, barMs: f.barMs,
+            cause: f.cause})).concat([{side: 'buy', amount: -position, barMs, cause: 'stop'}]);
+        const built = pa.rebuild({point0: POINT0, paperFills: fills, fundingRows: data.fundingRows, bars: data.bars,
+            endMs: barMs});
+        const bar = data.bars.find((b) => b.time_ms === barMs);
+        const f = built.fills[built.fills.length - 1];
+        const lastDaily = records.snapshot.filter((s) => s.reason === 'daily').pop();
+        const s = pa.snapshotOf(built.account, {markPrice: bar.close, markBarMs: barMs,
+            peaks: {peakEquityUsd: lastDaily.peakEquityUsd, peakEquityBtc: lastDaily.peakEquityBtc}});
+        const fillLine = {seq: ++seq, kind: 'paperFill', atMs: barMs + 70000, cause: 'stop', pointMs: null,
+            decisionSeq: null, barMs, laterBar: false, side: 'buy', amount: -position, open: f.open,
+            fillPrice: f.fillPrice, slippageTicks: 2, tickSize: 0.5, feeRate: 0.00035, feeBtc: f.feeBtc,
+            realizedBtc: f.realizedBtc, positionAfter: 0, averagePriceAfter: null, retries: 0};
+        const snapLine = Object.assign({seq: ++seq, kind: 'snapshot', atMs: barMs + 71000, reason: 'stop',
+            pointMs: barMs}, s);
+        records.paperFill.push(fillLine);
+        records.snapshot.push(snapLine);
+        if (tripAlert) {
+            records.alert.push({seq: ++seq, kind: 'alert', atMs: TRIP, code: 'RL5', pointMs: P0 + 9 * DAY,
+                positionUsd: position, values: []});
+        }
+        Object.assign(records.stopped[0], {atMs: barMs + 72000, positionUsd: 0, closeFillSeq: fillLine.seq,
+            lastSnapshotSeq: snapLine.seq});
+        if (tamper) {
+            tamper({fillLine, snapLine, records});
+        }
+        return a;
+    }
+
+    test('a stop at the trip\'s bar, with its snapshot, passes E2 and E3', () => {
+        const r = evaluate(stopped());
+        expect(r.criteria.E2).toMatchObject({pass: true, exceptions: []});
+        expect(r.criteria.E3).toMatchObject({pass: true, exceptions: []});
+        expect(r.criteria.E3.points.pop()).toMatchObject({pointMs: STOP_BAR});
+        expect(r.verdict.result).toBe('Stopped by a risk limit');
+    });
+
+    test('E3 compares a stop snapshot with the rebuild: equity, the mark bar and the point', () => {
+        const scale = (key, x) => ({snapLine}) => {
+            snapLine[key] *= x;
+        };
+        const bad = [{pointMs: STOP_BAR, what: 'snapshot equity'}];
+        expect(evaluate(stopped({tamper: scale('equityBtc', 1.0002)})).criteria.E3.exceptions).toEqual(bad);
+        expect(evaluate(stopped({tamper: scale('equityUsd', 1.001)})).criteria.E3.exceptions).toEqual(bad);
+        const markBar = ({snapLine}) => {
+            snapLine.markBarMs = P0 - 100 * DAY;
+        };
+        expect(evaluate(stopped({tamper: markBar})).criteria.E3.exceptions).toEqual(bad);
+        const point = ({snapLine}) => {
+            snapLine.pointMs += MIN;
+        };
+        expect(evaluate(stopped({tamper: point})).criteria.E3.pass).toBe(false);
+    });
+
+    test('a restart snapshot stays out of E3, as it has no point', () => {
+        const a = stopped({tamper: ({records}) => {
+            const last = records.snapshot[records.snapshot.length - 1];
+            records.snapshot.push(Object.assign({}, last, {seq: last.seq + 1, reason: 'restart', pointMs: null,
+                equityBtc: 5, equityUsd: 5}));
+        }});
+        expect(evaluate(a).criteria.E3.pass).toBe(true);
+    });
+
+    test('E2: a stop fill must be at the first bar at or after the trip time rounded up', () => {
+        const late = evaluate(stopped({barMs: STOP_BAR + MIN}));
+        expect(late.criteria.E2.exceptions).toEqual([{seq: expect.any(Number), cause: 'stop'}]);
+        expect(evaluate(stopped({barMs: STOP_BAR - MIN})).criteria.E2.exceptions).toHaveLength(1);
+    });
+
+    test('E2: an owner stop has no trip time; a coded stop whose trip alert is missing is an exception', () => {
+        const owner = (barMs) => stopped({tripAlert: false, barMs, tamper: ({records}) => {
+            records.stopped[0].cause = 'owner';
+        }});
+        expect(evaluate(owner(STOP_BAR + MIN)).criteria.E2.pass).toBe(true);
+        // A fill on a bar that does not exist cannot be rebuilt: the evaluation cannot compute
+        const gone = owner(STOP_BAR + MIN);
+        gone.data.bars = gone.data.bars.filter((b) => b.time_ms !== STOP_BAR + MIN);
+        expect(() => evaluate(gone)).toThrow(ev.EvaluationError);
+        const noAlert = evaluate(stopped({tripAlert: false}));
+        expect(noAlert.criteria.E2.exceptions).toEqual([{seq: expect.any(Number), cause: 'stop'}]);
+        const kill = evaluate(stopped({tripAlert: false, tamper: ({records}) => {
+            records.stopped[0].cause = 'operator:RL5';
+        }}));
+        expect(kill.criteria.E2.pass).toBe(false);
+    });
+
+    test('E2: a stop fill at a later bar passes only when no bar starts at the stop bar', () => {
+        const a = stopped({barMs: STOP_BAR + MIN});
+        a.data.bars = a.data.bars.filter((b) => b.time_ms !== STOP_BAR);
+        expect(evaluate(a).criteria.E2.exceptions).toEqual([]);
+    });
+
+    test('E2: an end fill must be at the bar starting at P, and the end snapshot at P', () => {
+        const a = inMemory({days: 20, rate: always});
+        const endFill = a.records.paperFill.find((f) => f.cause === 'end');
+        expect(evaluate(a).criteria.E2).toMatchObject({pass: true});
+        endFill.barMs -= MIN;
+        expect(evaluate(a).criteria.E2.exceptions).toEqual([{seq: endFill.seq, cause: 'end'}]);
+        endFill.barMs += MIN;
+        a.records.snapshot.find((s) => s.reason === 'end').pointMs -= DAY;
+        expect(evaluate(a).criteria.E2.exceptions).toEqual([{seq: endFill.seq, cause: 'end'}]);
+    });
+
+    test('E2: P comes from the fills and the frozen days, not from where the ledger ends', () => {
+        const a = inMemory({days: 20, rate: always});
+        // By the frozen rule P is the 182-day cap, far past this ledger's 20 days of data
+        expect(() => ev.evaluate({point0: POINT0, records: a.records, data: a.data, c: a.c}))
+            .toThrow(ev.EvaluationError);
     });
 });
