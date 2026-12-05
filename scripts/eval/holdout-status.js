@@ -41,7 +41,11 @@ function run(argv, out = console.log, options = {}) {
   out(`holdout end (UTC):   ${config.holdoutEnd === null ? 'open-ended' : config.holdoutEnd}`);
   out(`boundary frozen at:  ${config.frozenAt}`);
   out(`access log verifies: ${check.ok ? 'yes' : `NO (${check.error})`}`);
-  out(`go/no-go reads:      ${check.count}${check.count > 1 ? ' (repeat reads: the holdout is burned)' : ''}`);
+  const reads = check.gonogoReads;
+  out(`go/no-go reads:      ${reads}${reads > 1 ? ' (repeat reads: the holdout is burned)' : ''}`);
+  if (check.count > reads) {
+    out(`forward reads:       ${check.forwardReads} allowed, ${check.count - reads - check.forwardReads} refused`);
+  }
   out(`log head:            ${check.head}`);
   if (against) out(`compared against:    ${against}`);
   return check.ok ? 0 : 1;

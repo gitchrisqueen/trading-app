@@ -5,6 +5,11 @@
  * ("research" reads) may not touch it. Only the single go/no-go run may, with an approval id,
  * and that read is appended to a hash-chained access log so a second look is visible.
  *
+ * A third purpose, `forward`, serves the carry paper forward test (docs/go-no-go/forward-test-carry-testnet.md):
+ * one call per approval id, only for ranges that start at or after FORWARD_START, and every call, allowed or
+ * refused, is logged (outcome and refusal code in the line). It never opens a grant and never reads pre-FORWARD_START
+ * data. Refusals that precede the decision (no time, no commit, a log that does not verify) cannot be logged.
+ *
  * This is a guard for honest automation inside this repo. It is not a security boundary:
  * anyone can read the CSV files directly.
  *
@@ -23,7 +28,10 @@ const DEFAULT_EVAL_DIR = path.resolve(__dirname, '..', '..', 'eval');
 const CONFIG_FILE = 'holdout.json';
 const LOG_FILE = 'holdout-access.jsonl';
 const GENESIS_PREV = '0'.repeat(64);
-const PURPOSES = ['research', 'gonogo'];
+const PURPOSES = ['research', 'gonogo', 'forward'];
+// The end of the spent holdout: the go/no-go read ended here. A forward read may start here or later.
+const FORWARD_START = '2026-12-01T08:00:00.000Z';
+const FORWARD_START_MS = Date.parse(FORWARD_START);
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_DATE_TIME =
@@ -178,25 +186,42 @@ function isIsoOrNull(value) {
   return value === null || (typeof value === 'string' && Number.isFinite(Date.parse(value)));
 }
 
-function validateEntry(entry, index) {
-  const ok =
+function validForwardEntry(entry, counts) {
+  if (entry.repeat !== false) return false;
+  if (entry.outcome === 'refused') {
+    return typeof entry.refusal === 'string' && entry.refusal !== '' && entry.readCount === counts.forward;
+  }
+  if (entry.outcome !== 'allowed') return false;
+  if (entry.refusal !== null || entry.approvalId.trim() === '' || entry.readCount !== counts.forward + 1) return false;
+  if (typeof entry.from !== 'string' || typeof entry.to !== 'string') return false;
+  return Date.parse(entry.from) >= FORWARD_START_MS && Date.parse(entry.to) > Date.parse(entry.from);
+}
+
+/** `counts` holds the go/no-go lines and the allowed forward lines before this one. */
+function validateEntry(entry, index, counts) {
+  const common =
     entry &&
     typeof entry === 'object' &&
     entry.seq === index + 1 &&
     typeof entry.time === 'string' &&
     Number.isFinite(Date.parse(entry.time)) &&
     typeof entry.approvalId === 'string' &&
-    entry.approvalId.trim() !== '' &&
-    entry.purpose === 'gonogo' &&
     isIsoOrNull(entry.from) &&
     isIsoOrNull(entry.to) &&
     typeof entry.holdoutStart === 'string' &&
     /^[0-9a-f]{40}$/.test(entry.commit) &&
-    entry.readCount === index + 1 &&
-    entry.repeat === index > 0 &&
     typeof entry.prev === 'string';
-  return Boolean(ok);
+  if (!common) return false;
+  if (entry.purpose === 'gonogo') {
+    return (
+      entry.approvalId.trim() !== '' && entry.readCount === counts.gonogo + 1 && entry.repeat === counts.gonogo > 0
+    );
+  }
+  return entry.purpose === 'forward' && validForwardEntry(entry, counts);
 }
+
+/** A line spends its approval id when it is a go/no-go line or an allowed forward line. */
+const spendsApproval = (entry) => entry.purpose === 'gonogo' || entry.outcome === 'allowed';
 
 /**
  * Check the log text. Each line must be well formed, `prev` must equal the sha256 of the
@@ -207,7 +232,15 @@ function validateEntry(entry, index) {
  * Returns { ok, count, head, error }. Pure.
  */
 function checkLogText(text, options = {}) {
-  const result = (ok, count, head, error) => ({ ok, count, head, error: error || null });
+  const counts = { gonogo: 0, forward: 0 };
+  const result = (ok, count, head, error) => ({
+    ok,
+    count,
+    head,
+    error: error || null,
+    gonogoReads: counts.gonogo,
+    forwardReads: counts.forward,
+  });
   if (text !== null && text !== '' && !text.endsWith('\n')) {
     return result(false, 0, GENESIS_PREV, 'last line is not newline-terminated');
   }
@@ -221,10 +254,16 @@ function checkLogText(text, options = {}) {
     } catch (err) {
       return result(false, i, prev, `line ${i + 1} is not valid JSON`);
     }
-    if (!validateEntry(entry, i)) return result(false, i, prev, `line ${i + 1} is malformed or out of sequence`);
+    if (!validateEntry(entry, i, counts)) {
+      return result(false, i, prev, `line ${i + 1} is malformed or out of sequence`);
+    }
     if (entry.prev !== prev) return result(false, i, prev, `line ${i + 1} does not chain to the line before it`);
-    if (seen.has(entry.approvalId)) return result(false, i, prev, `line ${i + 1} reuses an approval id`);
-    seen.add(entry.approvalId);
+    if (spendsApproval(entry)) {
+      if (seen.has(entry.approvalId)) return result(false, i, prev, `line ${i + 1} reuses an approval id`);
+      seen.add(entry.approvalId);
+      if (entry.purpose === 'gonogo') counts.gonogo += 1;
+      else counts.forward += 1;
+    }
     prev = sha256(lines[i]);
   }
   if (options.expectedPrefix !== undefined && options.expectedPrefix !== null) {
@@ -256,18 +295,91 @@ function verifyLog(options = {}) {
 function normalizePurpose(purpose) {
   const value = purpose === undefined || purpose === null ? 'research' : purpose;
   if (!PURPOSES.includes(value)) {
-    throw new HoldoutError(`Unknown purpose "${value}": use "research" or "gonogo"`, 'BAD_PURPOSE');
+    throw new HoldoutError(`Unknown purpose "${value}": use "research", "gonogo" or "forward"`, 'BAD_PURPOSE');
   }
   return value;
 }
 
+/** The first rule a forward read breaks, as { code, message }, or null. Pure. */
+function forwardRefusal(request, approvalId, spent) {
+  if (approvalId === '') return { code: 'NO_APPROVAL', message: 'A forward read needs a non-empty approvalId' };
+  let range;
+  try {
+    range = parseRange(request);
+  } catch (err) {
+    return { code: err.code || 'BAD_RANGE', message: err.message };
+  }
+  if (!Number.isFinite(range.fromMs) || !Number.isFinite(range.toMs)) {
+    return { code: 'BAD_RANGE', message: 'A forward read must name its whole range: from and to are both required' };
+  }
+  if (range.fromMs < FORWARD_START_MS) {
+    return {
+      code: 'FORWARD_TOO_EARLY',
+      message: `A forward read may not start before ${FORWARD_START}; this range starts ${toIso(range.fromMs)}`,
+    };
+  }
+  if (spent.has(approvalId)) {
+    return {
+      code: 'APPROVAL_REUSED',
+      message: `Approval id ${approvalId} already authorised a read; a repeat read needs a new approval id`,
+    };
+  }
+  return null;
+}
+
+function decideForward(request, config, priorText, context) {
+  if (context.now === undefined || context.now === null) {
+    throw new HoldoutError('A forward read needs the time passed in (options.now)', 'NO_TIME');
+  }
+  if (!/^[0-9a-f]{40}$/.test(context.commitSha || '')) {
+    throw new HoldoutError('A forward read needs the 40-character git commit SHA of the code', 'NO_COMMIT');
+  }
+  const check = checkLogText(priorText);
+  if (!check.ok) throw new HoldoutError(`Holdout access log does not verify: ${check.error}`, 'LOG_BROKEN');
+  const entries = splitLogLines(priorText).map((line) => JSON.parse(line));
+  const spent = new Set(entries.filter(spendsApproval).map((entry) => entry.approvalId));
+  const approvalId = typeof request.approvalId === 'string' ? request.approvalId.trim() : '';
+  const refusal = forwardRefusal(request, approvalId, spent);
+  let range = null;
+  try {
+    range = parseRange(request);
+  } catch (err) {
+    range = null;
+  }
+  const seq = entries.length + 1;
+  const readCount = check.forwardReads + (refusal === null ? 1 : 0);
+  const record = {
+    seq,
+    time: toIso(toMs(context.now, 'now')),
+    approvalId,
+    purpose: 'forward',
+    from: range === null || range.fromMs === -Infinity ? null : toIso(range.fromMs),
+    to: range === null || range.toMs === Infinity ? null : toIso(range.toMs),
+    holdoutStart: config.holdoutStart,
+    commit: context.commitSha,
+    readCount,
+    repeat: false,
+    prev: check.head,
+    outcome: refusal === null ? 'allowed' : 'refused',
+    refusal: refusal === null ? null : refusal.code,
+  };
+  if (refusal !== null) {
+    const error = new HoldoutError(refusal.message, refusal.code);
+    error.record = record;
+    throw error;
+  }
+  return { purpose: 'forward', overlaps: true, repeat: false, readCount, record };
+}
+
 /**
  * Decide one read. Returns { purpose, overlaps, repeat, readCount, record }, where `record` is
- * the log entry to append (go/no-go only) or null. Throws HoldoutError when the read is refused.
+ * the log entry to append (go/no-go and forward) or null. Throws HoldoutError when the read is refused; a refused
+ * forward read carries the line to log in `error.record`.
  * `priorText` is the current log text; `now` and `commitSha` are passed in.
  */
 function decideRead(request, config, priorText, context = {}) {
   const purpose = normalizePurpose(request.purpose);
+  if (purpose === 'forward') return decideForward(request, config, priorText, context);
   const range = parseRange(request);
   const overlaps = overlapsHoldout(range, config);
 
@@ -281,6 +393,7 @@ function decideRead(request, config, priorText, context = {}) {
     }
     return { purpose, overlaps, repeat: false, readCount: 0, record: null };
   }
+
 
   const approvalId = typeof request.approvalId === 'string' ? request.approvalId.trim() : '';
   if (approvalId === '') {
@@ -298,16 +411,17 @@ function decideRead(request, config, priorText, context = {}) {
   }
   const lines = splitLogLines(priorText);
   for (const line of lines) {
-    if (JSON.parse(line).approvalId === approvalId) {
+    const prior = JSON.parse(line);
+    if (spendsApproval(prior) && prior.approvalId === approvalId) {
       throw new HoldoutError(
         `Approval id ${approvalId} already authorised a go/no-go read; a repeat read needs a new approval id`,
         'APPROVAL_REUSED'
       );
     }
   }
-  const readCount = lines.length + 1;
+  const readCount = check.gonogoReads + 1;
   const record = {
-    seq: readCount,
+    seq: lines.length + 1,
     time: toIso(toMs(context.now, 'now')),
     approvalId,
     purpose,
@@ -375,6 +489,7 @@ async function withGonogoRead(request, options, work) {
  *
  *   assertRangeAllowed({ from, to })                                  // research
  *   assertRangeAllowed({ from, to, purpose: 'gonogo', approvalId }, { now, commitSha? })
+ *   assertRangeAllowed({ from, to, purpose: 'forward', approvalId }, { now, commitSha? })
  *
  * Research refuses any overlap with the holdout (HoldoutError). Go/no-go needs an approval id,
  * verifies the log, appends a record and allows the read. Call it once per go/no-go run with
@@ -398,7 +513,13 @@ function assertRangeAllowed(request = {}, options = {}) {
   const logPath = path.join(evalDir, LOG_FILE);
   const priorText = readTextOrNull(logPath);
   const commitSha = options.commitSha || resolveCommitSha();
-  const decision = decideRead(request, config, priorText, { now: options.now, commitSha });
+  let decision;
+  try {
+    decision = decideRead(request, config, priorText, { now: options.now, commitSha });
+  } catch (err) {
+    if (err.record) appendText(logPath, `${JSON.stringify(err.record)}\n`);
+    throw err;
+  }
   appendText(logPath, `${JSON.stringify(decision.record)}\n`);
   return {
     allowed: true,
@@ -425,4 +546,5 @@ module.exports = {
   CONFIG_FILE,
   LOG_FILE,
   GENESIS_PREV,
+  FORWARD_START,
 };
