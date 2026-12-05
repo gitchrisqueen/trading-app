@@ -65,7 +65,8 @@ assertRangeAllowed({ from, to, purpose: 'forward', approvalId }, { now: new Date
 - `from` must be at or after 2026-12-01 08:00 UTC (the end of the spent holdout, `FORWARD_START`), and both `from` and `to` are required. An earlier start is refused (`FORWARD_TOO_EARLY`) before any data is read. A missing id is refused (`NO_APPROVAL`).
 - Every call is logged in `eval/holdout-access.jsonl` with purpose `forward`, in the same hash chain, allowed or refused. The line adds `outcome` (`allowed` or `refused`) and `refusal` (the error code, or `null`). A refused call does not spend its id. The guard still throws before logging when the time or commit SHA is missing, or when the log does not verify.
 - A forward read opens no grant: `research` reads still refuse the holdout. Forward lines never count as go/no-go reads, so they cannot make a go/no-go read look like a repeat. `npm run eval:holdout` prints the forward counts on a separate line.
-- `verifyLog()` also fails a forward line that starts before `FORWARD_START`, or that spends an id twice.
+- After each forward call, allowed or refused, the caller commits the line it appended to `eval/holdout-access.jsonl` in the PR that reports the result, and `npm run eval:holdout -- --against origin/master` must pass. A refused line is evidence: it is never deleted or edited.
+- `verifyLog()` also fails an allowed forward line that starts before `FORWARD_START`, lacks `from` or `to`, or spends an id twice; a refused line may start early.
 
 ## What burns the holdout
 
