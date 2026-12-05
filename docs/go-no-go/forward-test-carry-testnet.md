@@ -956,11 +956,17 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
   three files, all in its own status folder, which is the only path its unit may write: the **status file**
   (`CARRY_FWD_WATCH_STATUS`, rewritten on every run), the small dedup record `<status file>.alerts.json` (as merged),
   and the **journal archive file** `<status file>.journal`. Once an hour the watcher appends to the archive file the
-  `ALERT` lines of the runner's journal and of its own, and the runner's `STATUS` lines. The window starts at an append
+  `ALERT` lines of the runner's journal and of its own, and the runner's `STATUS` lines, read with `journalctl --user` as the user that runs the units (a persistent per-user
+  journal needs no group; the unit README says what to do where it does). The change that writes the archive file must
+  add this read to `carry-watch.js` and, if the unit's sandbox blocks it, to the unit; a missing archive file with a
+  `journalctl` permission error in the watcher's journal is that failure. The window starts at an append
   cursor: the time of the previous successful append, kept as the field `journal_cursor` of the dedup record
   `<status file>.alerts.json`. A missing cursor, or one older than 24 hours, means the last 24 hours; a reboot or a
-  missed run resumes from the cursor, so no line is dropped; the cursor moves only after an append has succeeded, so
-  no line is written twice. A failed append makes the run exit 1, after the status file has been written. **The archive file is a
+  missed run resumes from the cursor, so no line is dropped. The cursor is carried over when the dedup record is
+  rewritten and when its `day` changes (a new UTC day does not reset it), and it moves only after the append has
+  succeeded: the lines are appended first and the cursor second, so a crash between the two can repeat the lines of
+  one window and never loses one, and each archived line therefore carries its journal timestamp, so that a reader can
+  drop a repeat. A failed append makes the run exit 1, after the status file has been written. **The archive file is a
   ruling that the merged watcher does not implement yet** (the merged `scripts/forward/carry-watch.js` writes the first
   two files only): it is added under #340 (still open), by a change to `carry-watch.js` and to the unit README, and no
   check of the archive file can pass before that change is merged and is in the forward frozen commit. The coordinator's daily pass reads
@@ -977,7 +983,7 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
   of the status file is the backstop.
 - **Package upgrades are an accepted risk** (errata 5). The host's packages (node, git, systemd, libraries, the kernel)
   may be upgraded while the test runs. No root hold, pin or freeze is placed on any package. An upgrade that stops or
-  breaks the runner shows in the status file as `unit_active: false` with an `inactive_reason` (any value: `failed`,
+  breaks the runner shows in the status file as `unit_active: false` with an `inactive_reason` (any value other than `stopped-by-runner`, which is a stop recorded in the ledger: `failed`,
   `start-limit-hit`, `start-condition-failed`, `stopped-by-operator`, `not-loaded` or `unknown`). For every value the
   reader first reads the runner's journal, and then follows the unit README's recovery steps only while the ledger
   holds no `stopped` record and the journal shows no OF2 or OF3 stop. A missed day is handled by OF1, as for any other
@@ -1034,7 +1040,8 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
     a failed one at a boot shows as `start-condition-failed`, and `git -C <CHECKOUT> status --porcelain` printing
     nothing is the check of the second);
     every folder named in `BindPaths=`, `BindReadOnlyPaths=`, `ReadWritePaths=` and `ReadOnlyPaths=` exists
-    (`test -d <folder>` for each); `systemd-analyze --user verify <unit files>` prints nothing except the notice that
+    (`test -d <folder>` for each; for the watcher's `%t/systemd`, which is the user manager's runtime folder and not a
+    placeholder, `test -d "${XDG_RUNTIME_DIR}/systemd"`); `systemd-analyze --user verify <unit files>` prints nothing except the notice that
     `network-online.target` does not exist in a user manager (the units name it and it has no effect there); and the
     user journal is persistent (`test -d /var/log/journal`). This static check does **not** rule out the boot
     network race of the unit README (a start at boot can use up the 5 starts an hour before the network is up): that
@@ -1044,16 +1051,21 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
     printing `enabled` twice and `loginctl show-user <user> -p Linger` printing `Linger=yes` again. A real reboot
     during the test is covered by the watcher's first run after the boot (the timer has `Persistent=true`, so it runs a
     missed check at once, or at the next quarter past): it writes `unit_active: false` and the `inactive_reason` if the
-    runner did not come back. The watcher writes one `ALERT` line per distinct failure per UTC day, so the first
-    run's `unit-inactive` line is the only one that day, and it may be the runner still starting. The second run after
+    runner did not come back. The watcher writes one `ALERT` line per distinct failure per UTC day, and a failure is the check plus its
+    `inactive_reason`. So the first run's `unit-inactive` line is the only one with that reason that day, and it may be
+    the runner still starting; if the reason changes at a later run (for example `unknown`, then `start-limit-hit`),
+    that is a new failure and writes one more line. The second run after
     the boot is judged from the status file: `unit_active: false` with `failing_checks` holding `unit-inactive` (and
     the `inactive_reason`) means the runner did not come back, and `unit_active: true` clears it. The coordinator's
     daily pass reads the status file within 24 hours of the boot and, only when the ledger holds no `stopped` record
     and the journal shows no OF2 or OF3 stop, follows the README's "Recovery after start-limit-hit";
   - watcher (rehearsal unit): the watcher reads the unit name, the ledger path and the status file path from its own
     environment, `CARRY_FWD_WATCH_UNIT`, `CARRY_FWD_WATCH_LEDGER` and `CARRY_FWD_WATCH_STATUS` (an absolute path in the
-    watcher's status folder), set in a drop-in of `carry-fwd-watch.service`. With them set to the rehearsal unit, its
-    scratch ledger and a status file of its own, `systemctl --user stop` of the rehearsal unit makes the watcher's
+    watcher's status folder), set in a drop-in of `carry-fwd-watch.service`. After `systemctl --user daemon-reload`, the operator runs
+    `systemctl --user enable --now carry-fwd-watch.timer` (the unit README's step 4 does the same; its step 1 says not
+    to enable the timer before that step, and the order here is the same), and `systemctl --user is-enabled
+    carry-fwd-watch.timer` prints `enabled`: this is the timer expectation of the reboot check above, run at this
+    point. With the variables set to the rehearsal unit, its scratch ledger and a status file of its own, `systemctl --user stop` of the rehearsal unit makes the watcher's
     next run write one `ALERT` line to its journal and set its status file to `unit_active: false`,
     `inactive_reason: "stopped-by-operator"` and `failing_checks: ["unit-inactive"]`, within about an hour, and the
     journal archive file holds that line after the next hourly append. While the rehearsal unit runs, the watcher's
