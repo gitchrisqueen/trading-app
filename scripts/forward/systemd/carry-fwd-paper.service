@@ -10,18 +10,38 @@
 #   <FORWARD_FROZEN_COMMIT>     the forward frozen commit (40 hex), from the freeze block
 #   <RUNNER_CONFIG_SHA256>      the sha256 of scripts/forward/carry-paper.config.json (64 hex), from the freeze block
 #   <POINT0_ISO_UTC>            point 0, e.g. 2026-12-09T08:00:00Z, set by the operator after the freeze PR merges
+#   <NODE_PATH>                 the absolute path of node (`command -v node` as the unit's user). systemd starts the
+#                               program by this path, so a changed PATH can never swap the binary. If node lives
+#                               under the home folder, bind its folder read-only too (BindReadOnlyPaths=)
 #
 # Section 5.1 allows these four Environment= lines and no other; the host is in the hashed config.
-# ExecStartPre= is the clean-checkout part of OF4 (coordinator ruling 4 on #338): `git status --porcelain` of the
-# checkout must print nothing, or the start fails with one ALERT line. A git error fails it too. It runs inside the
-# sandbox below: --no-optional-locks keeps git from writing the index of the read-only checkout. The runner itself
-# starts no process; it checks the commit and the config hash at every start and every daily check.
+# The checkout must be a plain clone: its .git is a folder. A git worktree has a .git file that points outside the
+# checkout, and the runner's read of the commit cannot follow it inside this sandbox.
+# The two ExecStartPre= lines run in order, inside the sandbox below, and a failed one writes no ledger record:
+#   1. refuses a checkout that is not a plain clone, or whose git configuration sets core.fsmonitor (as the sandbox
+#      sees it: the checkout's and the system's, not the home folder's). A git failure refuses too.
+#      core.fsmonitor names a program that git runs on every `git status`, so it is checked before line 2 runs it.
+#   2. the clean-checkout part of OF4 (coordinator ruling 4 on #338): `git status --porcelain` of the checkout must
+#      print nothing, or the start fails with one ALERT line. A git error fails it too. --no-optional-locks keeps git
+#      from writing the index of the read-only checkout.
+# The runner itself starts no process; it checks the commit and the config hash at every start and every daily check.
 # Section 9 item 7 sets the sandbox below. ProtectHome=tmpfs hides the whole home folder, so the checkout and the state
 # folder are bound back in, the first read-only and the second read-write. If node itself lives under the home folder,
 # add its folder to BindReadOnlyPaths= in the private copy. The unit needs outbound access to the public host only.
+#
+# Not in this sandbox, on purpose: CapabilityBoundingSet=. A user manager is not privileged, and with that line (even
+# empty) the start fails with exit status 218/CAPABILITIES (seen with a transient user unit on systemd 255). It adds
+# nothing here: NoNewPrivileges=yes and an unprivileged user leave the process no capability to drop.
+# SystemCallFilter=@system-service was run with node, git and a public read in a scratch unit with the rest of this
+# sandbox, and nothing was refused. DNS works with AF_INET AF_INET6 where the resolver is reached over UDP (a stub at
+# a loopback address); a host that resolves through a unix socket needs AF_UNIX added in the private copy.
+# After=network-online.target and Wants= below have no effect in a user manager, which has no such target to wait
+# for. A start at boot can therefore race the network and use up the start limit: README, "Recovery after
+# start-limit-hit".
 
 [Unit]
 Description=Carry paper test runner (public market data only, no orders, no key)
+# These two lines do nothing in a user manager (see above); they are kept so that a copy used as a system unit orders.
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=3600
@@ -34,8 +54,9 @@ Environment=CARRY_FWD_EXPECTED_COMMIT=<FORWARD_FROZEN_COMMIT>
 Environment=CARRY_FWD_CONFIG_SHA256=<RUNNER_CONFIG_SHA256>
 Environment=CARRY_FWD_POINT0=<POINT0_ISO_UTC>
 Environment=TRADING_KILL_SWITCH_FILE=<KILL_SWITCH_FILE>
+ExecStartPre=/usr/bin/env sh -c 'test -d <CHECKOUT>/.git || { echo "ALERT | carry-fwd | start condition: the checkout is not a plain clone (.git is not a folder) | use the dedicated plain clone, not a git worktree" >&2; exit 1; }; git -C <CHECKOUT> config --get core.fsmonitor >/dev/null; rc=$$?; if [ $$rc -eq 0 ]; then echo "ALERT | carry-fwd | start condition: the checkout sets core.fsmonitor | remove it from the git configuration" >&2; exit 1; elif [ $$rc -ne 1 ]; then echo "ALERT | carry-fwd | start condition: git config failed | restore the forward frozen checkout" >&2; exit 1; fi'
 ExecStartPre=/usr/bin/env sh -c 'out=$$(git --no-optional-locks -C <CHECKOUT> status --porcelain) || { echo "ALERT | carry-fwd | OF4 clean checkout: git status failed | restore the forward frozen checkout" >&2; exit 1; }; test -z "$$out" || { echo "ALERT | carry-fwd | OF4 clean checkout: the checkout has a modified or untracked file | restore the forward frozen checkout" >&2; exit 1; }'
-ExecStart=/usr/bin/env node scripts/forward/carry-paper.js
+ExecStart=<NODE_PATH> scripts/forward/carry-paper.js
 Restart=on-failure
 RestartSec=60
 NoNewPrivileges=yes
@@ -46,7 +67,9 @@ BindPaths=<STATE_DIR>
 PrivateTmp=yes
 ReadWritePaths=<STATE_DIR>
 RestrictAddressFamilies=AF_INET AF_INET6
-CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+UnsetEnvironment=HTTPS_PROXY HTTP_PROXY ALL_PROXY NO_PROXY https_proxy http_proxy all_proxy no_proxy NODE_OPTIONS NODE_USE_ENV_PROXY NODE_TLS_REJECT_UNAUTHORIZED NODE_EXTRA_CA_CERTS SSL_CERT_FILE SSL_CERT_DIR
 
 [Install]
 WantedBy=default.target

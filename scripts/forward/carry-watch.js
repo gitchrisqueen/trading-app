@@ -25,13 +25,19 @@
  *                      the decision record is the ledger's proof of today's STATUS. A missed day has none: that
  *                      alerts, which is intended (a missed day is OF1).
  *   snapshot-stale     the newest `decision` or `snapshot` record is 25 hours old or more.
+ *   stopped-position-open   the ledger holds a `stopped` record and the position after it is not 0. It replaces the
+ *                      ALERT of the two data checks above, which would read as a missed decision after a stop: the
+ *                      runner has stopped, no decision is due, and the evaluation must close the position (3.4).
  * The two data checks apply only at or after the POINT0 time read from the ledger's first line. Before it, the
  * ledger holds nothing but that line (section 3.1), so only the unit is checked. With no readable POINT0 line (no
  * ledger yet, or a first line that is not one) the same holds, because no point 0 is known. A point 0 with no record
  * after it is given 20 minutes of grace before it counts as stale.
  *
- * A ledger that cannot be read (a wrong path, a folder not bound into the unit, any error but "no file yet") writes one
- * `ledger-unreadable` ALERT per day: it is an alert only, not a failing-check id. A record whose time is out of range
+ * A ledger that cannot be read (a folder not bound into the unit, a file over the size cap, any error but "no file
+ * yet") writes one `ledger-unreadable:<code>` ALERT per code per day: it is an alert only, not a failing-check id. A
+ * CARRY_FWD_WATCH_LEDGER that is neither an existing file nor an existing folder is refused with exit 2 (a mistyped
+ * name must not read as "no ledger yet"); a path named ledger.jsonl that does not exist yet, and an empty folder, are
+ * the two ways a ledger that does not exist yet is allowed before point 0. A record whose time is out of range
  * or more than 5 minutes ahead of the clock is skipped. Nothing escapes `main`: a failed run writes one ALERT and
  * exits 1.
  *
@@ -42,6 +48,10 @@
  * remembers which were written. Once the ledger holds a `stopped` record and the last position is 0, the watcher stands
  * down: it keeps writing the status file and raises no ALERT.
  *
+ * A missed decision point is a `read-failed` alert for a point that has no `decision` record. The status file counts
+ * them (`missed_points`) and names the newest (`last_missed_point`), so that a first miss, which the runner survives
+ * (a second one is OF1), is still visible to the daily reader.
+ *
  * Exit code: 0 after a run (whatever it found), 1 when a state file could not be written, 2 on a bad configuration.
  */
 
@@ -51,6 +61,8 @@ const path = require('path');
 const SCHEMA = 'carry-fwd-watch-status/1';
 const DEDUP_SCHEMA = 'carry-fwd-watch-dedup/1';
 const LABEL = 'carry-fwd-watch';
+/** `clean` cuts every ALERT field here: a next action longer than this loses its end in the journal. */
+const MAX_FIELD_CHARS = 300;
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
 const POINT_OFFSET_MS = 8 * HOUR_MS;
@@ -59,6 +71,8 @@ const SNAPSHOT_MAX_AGE_MS = 25 * HOUR_MS;
 const SYSTEMCTL_TIMEOUT_MS = 15000;
 const FUTURE_SKEW_MS = 5 * 60000;
 const MAX_TIME_MS = 8.64e15;
+/** A ledger holds a few tens of kilobytes a day; one past this size is not read, and is reported as unreadable. */
+const MAX_LEDGER_BYTES = 64 * 1024 * 1024;
 
 const ENV_UNIT = 'CARRY_FWD_WATCH_UNIT';
 const ENV_LEDGER = 'CARRY_FWD_WATCH_LEDGER';
@@ -70,32 +84,40 @@ const LEDGER_FILE = 'ledger.jsonl';
 const SHOW_PROPERTIES = Object.freeze(['LoadState', 'ActiveState', 'SubState', 'Result', 'ExecMainStatus',
     'NRestarts']);
 const STATUS_KEYS = Object.freeze(['schema', 'checked_at', 'unit', 'unit_active', 'inactive_reason', 'systemd',
-    'last_heartbeat', 'status_line_today', 'snapshot_age_hours', 'stopped', 'last_position_usd', 'failing_checks',
-    'stood_down']);
+    'last_heartbeat', 'status_line_today', 'missed_points', 'last_missed_point', 'snapshot_age_hours', 'stopped',
+    'last_position_usd', 'failing_checks', 'stood_down']);
 const SYSTEMD_KEYS = Object.freeze(['ActiveState', 'SubState', 'Result', 'ExecMainStatus', 'NRestarts']);
 const STOPPED_KEYS = Object.freeze(['cause', 'at']);
 const INACTIVE_REASONS = Object.freeze(['stopped-by-runner', 'failed', 'start-limit-hit', 'stopped-by-operator',
-    'not-loaded', 'unknown']);
-const CHECKS = Object.freeze(['unit-inactive', 'no-status-today', 'snapshot-stale']);
+    'not-loaded', 'start-condition-failed', 'unknown']);
+const CHECKS = Object.freeze(['unit-inactive', 'no-status-today', 'snapshot-stale', 'stopped-position-open']);
 // Section 3.4: RL1, RL2, RL4, RL5 (RL3 and RL6 do not exist in paper mode), OF1 to OF6, end, owner, operator:<RL|OF>.
 const CAUSE_PATTERN = /^(RL[1245]|OF[1-6]|end|owner|operator:(RL[1245]|OF[1-6]))$/;
 const ISO_PATTERN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
+const NEW_ATTEMPT = 'the next step is a new attempt under a new freeze PR (section 3.3), not a restart of this one';
 const NEXT_ACTION = Object.freeze({
-    'stopped-by-runner': 'the runner stopped itself and the position is not flat: read the stopped record and the ' +
-        'journal, then close the position as the pre-registration says',
-    'failed': 'read the unit journal for the exit reason, then follow the stop and restart rules of the ' +
-        'pre-registration',
-    'start-limit-hit': 'the unit hit its restart limit: read the unit journal, report it, and follow section 3.3 of ' +
-        'the pre-registration',
-    'stopped-by-operator': 'the unit was stopped by hand with no stopped record: read the ledger, then stop the ' +
-        'attempt properly or start the unit again',
+    'stopped-by-runner': 'the runner stopped (see the stopped record) and the position is not flat: read the stopped ' +
+        'record and the journal, then close the position as the pre-registration says; ' + NEW_ATTEMPT,
+    'failed': 'read the unit journal for the exit reason, then follow section 3.3 of the pre-registration; ' +
+        'reset-failed and start only if no stop of the runner shows in the journal',
+    'start-limit-hit': 'the unit hit its restart limit: read the unit journal, report it, and follow section 6 of ' +
+        'the pre-registration (reset-failed, then start, see the README) unless a stop of the runner shows in the ' +
+        'journal',
+    'stopped-by-operator': 'the unit is inactive and the ledger has no stopped record: read the unit journal first; ' +
+        'an OF2 or OF3 stop writes no record, and then ' + NEW_ATTEMPT + '; do not start the unit before the cause ' +
+        'is known',
     'not-loaded': 'the unit is not installed or its name is wrong: check CARRY_FWD_WATCH_UNIT and the installed units',
+    'start-condition-failed': 'a start check failed before the runner ran, so no ledger record was written: restore ' +
+        'the forward frozen checkout (clean, plain clone, no core.fsmonitor); the unit restarts itself within 60 s, ' +
+        'start it by hand only if it shows failed; each day without a decision counts toward OF1',
     'unknown': 'read the raw fields in the status file and the unit journal',
     'no-status-today': 'read the unit journal and the ledger for the missed decision, then follow section 3.3 of ' +
         'the pre-registration',
     'snapshot-stale': 'read the unit journal and the ledger: the runner has written no decision or snapshot for ' +
-        '25 hours'
+        '25 hours',
+    'stopped-position-open': 'the runner stopped and left a position open: read the stopped record and the journal, ' +
+        'report it, and let the evaluation close the position as section 3.4 says; ' + NEW_ATTEMPT
 });
 
 // ------------------------------------------------------------------ small helpers
@@ -111,7 +133,7 @@ function isoSecond(ms) {
 /** One printable-ASCII line fragment with no `|`, no `://` and no `@`, at most 300 characters. */
 function clean(text) {
     return String(text).replace(/[^\x20-\x7e]/g, '?').replace(/\|/g, '/').replace(/:\/\//g, ':/').replace(/@/g, '(at)')
-        .slice(0, 300);
+        .slice(0, MAX_FIELD_CHARS);
 }
 
 function alertLine(what, next) {
@@ -177,26 +199,78 @@ function folderExists(ledgerPath, fsApi) {
 }
 
 /**
+ * The refusal of a ledger path that is neither an existing file, nor an existing folder that holds ledger.jsonl or is
+ * empty (the pre-point-0 state), nor the not-yet-existing ledger.jsonl itself. A name that exists nowhere and is not
+ * ledger.jsonl is a mistyped path: left alone it would read as "no ledger yet" for the whole attempt. Any other failure
+ * is left to readLedger, which reports it as an unreadable ledger.
+ * @returns {(string|null)} the ALERT line, or null when the path may be read
+ */
+function checkLedgerPath(ledgerPath, fsApi) {
+    const refuse = (why) => alertLine(`${ENV_LEDGER} ${why}`, 'fix the drop-in: it must name ledger.jsonl or the ' +
+        'folder that holds it');
+    let stat;
+    try {
+        stat = fsApi.statSync(ledgerPath);
+    } catch (err) {
+        if (err && err.code === 'ENOENT' && path.basename(ledgerPath) !== LEDGER_FILE) {
+            return refuse('names nothing that exists and is not ledger.jsonl');
+        }
+        return null;
+    }
+    if (!stat.isDirectory()) {
+        return null;
+    }
+    try {
+        fsApi.statSync(path.join(ledgerPath, LEDGER_FILE));
+        return null;
+    } catch (err) {
+        if (!(err && err.code === 'ENOENT')) {
+            return null;
+        }
+    }
+    try {
+        return fsApi.readdirSync(ledgerPath).length === 0 ? null : refuse('is a folder with no ledger.jsonl in it');
+    } catch (err) {
+        return null;
+    }
+}
+
+function errorCode(err) {
+    return String((err && err.code) || 'error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 20) || 'error';
+}
+
+/**
  * Reads ledger.jsonl read only and keeps the records the watcher needs. A missing file is an empty ledger. The POINT0
- * time counts only from the first line (kind `point0`, section 5.3); every other record needs a finite `atMs`.
+ * time counts only from the first line (kind `point0`, section 5.3); every other record needs a finite `atMs`. A file
+ * over MAX_LEDGER_BYTES is not read: it is reported as unreadable with the code `toolarge`.
  * @returns {{point0Ms: (number|null), snapshot: (Object|null), decisionPoints: Set<number>,
- *            decisionAtMs: (number|null), stopped: (Object|null)}}
+ *            decisionAtMs: (number|null), stopped: (Object|null), missedCandidates: Set<number>,
+ *            unreadable: (string|null)}}
  */
 function readLedger(ledgerPath, fsApi, nowMs = Infinity) {
     let text = '';
     let unreadable = null;
     try {
         const stat = fsApi.statSync(ledgerPath);
-        text = fsApi.readFileSync(stat.isDirectory() ? path.join(ledgerPath, LEDGER_FILE) : ledgerPath, 'utf8');
+        const file = stat.isDirectory() ? path.join(ledgerPath, LEDGER_FILE) : ledgerPath;
+        const fileStat = stat.isDirectory() ? fsApi.statSync(file) : stat;
+        if (typeof fileStat.isFile === 'function' && !fileStat.isFile()) {
+            // a FIFO or a device would block the read until the unit's timeout
+            unreadable = 'notfile';
+        } else if (fileStat.size > MAX_LEDGER_BYTES) {
+            unreadable = 'toolarge';
+        } else {
+            text = fsApi.readFileSync(file, 'utf8');
+        }
     } catch (err) {
         text = '';
         // No file yet is a ledger that does not exist. A missing folder, or any other failure, is a fault.
         if (!(err && err.code === 'ENOENT' && folderExists(ledgerPath, fsApi))) {
-            unreadable = String((err && err.code) || 'error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 20) || 'error';
+            unreadable = errorCode(err);
         }
     }
     const out = {point0Ms: null, snapshot: null, decisionPoints: new Set(), decisionAtMs: null, stopped: null,
-        unreadable};
+        missedCandidates: new Set(), unreadable};
     let first = true;
     for (const line of text.split('\n')) {
         if (line === '') {
@@ -230,6 +304,11 @@ function readLedger(ledgerPath, fsApi, nowMs = Infinity) {
         } else if (rec.kind === 'stopped') {
             out.stopped = {atMs: rec.atMs, cause: typeof rec.cause === 'string' ? rec.cause : '',
                 positionUsd: isFiniteNumber(rec.positionUsd) ? rec.positionUsd : null};
+        } else if (rec.kind === 'alert' && rec.code === 'read-failed' && isFiniteNumber(rec.pointMs) &&
+            rec.pointMs >= 0 && rec.pointMs <= MAX_TIME_MS) {
+            // A failed read of a point. It is a missed day only when the point has no decision (a failed fill read,
+            // OF6, has one); that is settled in buildStatus, once every record has been read.
+            out.missedCandidates.add(rec.pointMs);
         }
     }
     return out;
@@ -239,6 +318,10 @@ function readLedger(ledgerPath, fsApi, nowMs = Infinity) {
 
 /**
  * Why the unit is not active, or null while it is. See the field rules of the comment on #340.
+ *
+ * The ledger's `stopped` record decides first: a runner that stopped itself (a risk limit, OF1 to OF6, the end, the
+ * kill-switch file) is `stopped-by-runner` whatever the unit's fields say afterwards (exit 0, a later `systemctl stop`
+ * with signal 15, a failure of a late start), because the next step after it is never a restart.
  * @param {Object} systemd   parseShow output (all null when systemctl could not run)
  * @param {boolean} hasStopped   the ledger holds a `stopped` record
  */
@@ -246,25 +329,37 @@ function deriveInactiveReason(systemd, hasStopped) {
     if (systemd.ActiveState === 'active') {
         return null;
     }
+    if (hasStopped) {
+        return 'stopped-by-runner';
+    }
     if (systemd.LoadState === 'not-found') {
         return 'not-loaded';
     }
     if (systemd.Result === 'start-limit-hit') {
         return 'start-limit-hit';
     }
+    // A failed ExecStartPre= leaves Result=exit-code with an ExecMainStatus of 0, because the main process never ran
+    // (observed with a transient unit on systemd 255, also after an earlier main process had exited 1). It writes no
+    // ledger record. A runner that ran and failed has a non-zero ExecMainStatus.
+    if (systemd.Result === 'exit-code' && systemd.ExecMainStatus === 0 &&
+        (systemd.ActiveState === 'failed' || systemd.ActiveState === 'activating')) {
+        return 'start-condition-failed';
+    }
     if (systemd.ActiveState === 'failed') {
         return 'failed';
     }
     // `systemctl stop` ends a simple service with SIGTERM, which systemd counts as success: Result=success with an
     // ExecMainStatus of 15, not 0. So "exited 0 or was stopped" is Result=success on an inactive unit.
-    const endedCleanly = systemd.ActiveState === 'inactive' && systemd.Result === 'success';
-    if (endedCleanly && hasStopped && systemd.ExecMainStatus === 0) {
-        return 'stopped-by-runner';
-    }
-    if (endedCleanly && !hasStopped) {
+    if (systemd.ActiveState === 'inactive' && systemd.Result === 'success') {
         return 'stopped-by-operator';
     }
     return 'unknown';
+}
+
+/** The 08:00 UTC point at or before a time. */
+function pointAtOrBefore(ms) {
+    const p = Math.floor(ms / DAY_MS) * DAY_MS + POINT_OFFSET_MS;
+    return p <= ms ? p : p - DAY_MS;
 }
 
 /**
@@ -290,6 +385,15 @@ function buildStatus({unit, systemd, ledger, nowMs}) {
             nowMs > ledger.point0Ms + DECISION_DUE_MS;
     }
 
+    // A missed point: a failed read of a point that has no decision (the runner never catches a missed day up)
+    // The end point P has no decision by design: a failed read at P is followed by the `stopped` record with cause
+    // `end`, and the runner never counts P as a missed day. So after an end stop, the point of the stop's day and
+    // any later one are not missed points.
+    const endPoint = ledger.stopped && ledger.stopped.cause === 'end' ?
+        pointAtOrBefore(ledger.stopped.atMs) : Infinity;
+    const missed = [...ledger.missedCandidates]
+        .filter((pointMs) => !ledger.decisionPoints.has(pointMs) && pointMs < endPoint).sort((a, b) => a - b);
+
     const failing = [];
     if (!unitActive) {
         failing.push('unit-inactive');
@@ -306,6 +410,9 @@ function buildStatus({unit, systemd, ledger, nowMs}) {
     if (ledger.stopped && ledger.stopped.positionUsd !== null) {
         lastPosition = ledger.stopped.positionUsd;
     }
+    if (ledger.stopped && lastPosition !== 0) {
+        failing.push('stopped-position-open');
+    }
     const stopped = ledger.stopped ? {cause: CAUSE_PATTERN.test(ledger.stopped.cause) ? ledger.stopped.cause :
         'unrecognised', at: isoSecond(ledger.stopped.atMs)} : null;
 
@@ -319,6 +426,8 @@ function buildStatus({unit, systemd, ledger, nowMs}) {
             ExecMainStatus: systemd.ExecMainStatus, NRestarts: systemd.NRestarts},
         last_heartbeat: beats.length ? isoSecond(Math.max(...beats)) : null,
         status_line_today: statusToday,
+        missed_points: missed.length,
+        last_missed_point: missed.length ? isoSecond(missed[missed.length - 1]) : null,
         snapshot_age_hours: snapshotAgeMs === null ? null : Math.round(snapshotAgeMs / HOUR_MS * 10) / 10,
         stopped,
         last_position_usd: lastPosition,
@@ -368,6 +477,8 @@ function assertStatusSchema(s) {
     }
     must(orNull(s.last_heartbeat, iso), 'last_heartbeat');
     must(typeof s.status_line_today === 'boolean', 'status_line_today');
+    must(Number.isInteger(s.missed_points) && s.missed_points >= 0, 'missed_points');
+    must(orNull(s.last_missed_point, iso), 'last_missed_point');
     must(orNull(s.snapshot_age_hours, (v) => isFiniteNumber(v) && v >= 0), 'snapshot_age_hours');
     if (s.stopped !== null) {
         must(isObject(s.stopped), 'stopped');
@@ -384,7 +495,54 @@ function assertStatusSchema(s) {
 
 let tempCounter = 0;
 
-/** Atomic write: a temp file in the same folder (mode 0600, created exclusively), fsync, then one rename. */
+/**
+ * fsync of a folder, so that a rename in it survives a crash. A file system that cannot sync a folder (EINVAL, ENOTSUP)
+ * is no fault; any other error is.
+ */
+function syncFolder(folder, fsApi) {
+    let fd = null;
+    try {
+        fd = fsApi.openSync(folder, 'r');
+        fsApi.fsyncSync(fd);
+    } catch (err) {
+        if (!(err && (err.code === 'EINVAL' || err.code === 'ENOTSUP'))) {
+            throw err;
+        }
+    } finally {
+        if (fd !== null) {
+            fsApi.closeSync(fd);
+        }
+    }
+}
+
+/**
+ * Removes the temporary files a killed run left in the status folder: `.<name>.<pid>.<n>.tmp` for the status file and
+ * for its dedup record, regular files only. Never fatal.
+ */
+function removeStaleTemps(statusPath, fsApi) {
+    const base = path.basename(statusPath).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`^\\.${base}(\\.alerts\\.json)?\\.\\d+\\.\\d+\\.tmp$`);
+    try {
+        const folder = path.dirname(statusPath);
+        for (const name of fsApi.readdirSync(folder)) {
+            if (!pattern.test(name)) {
+                continue;
+            }
+            try {
+                if (fsApi.lstatSync(path.join(folder, name)).isFile()) {
+                    fsApi.unlinkSync(path.join(folder, name));
+                }
+            } catch (err) {
+                // gone already, or not ours to remove: leave it
+            }
+        }
+    } catch (err) {
+        // the folder cannot be listed: writing the status file reports that
+    }
+}
+
+/** Atomic write: a temp file in the same folder (mode 0600, created exclusively), fsync, one rename, then fsync of the
+ * folder. */
 function writeAtomic(filePath, text, fsApi) {
     const tmp = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.${tempCounter++}.tmp`);
     let fd = null;
@@ -395,6 +553,7 @@ function writeAtomic(filePath, text, fsApi) {
         fsApi.closeSync(fd);
         fd = null;
         fsApi.renameSync(tmp, filePath);
+        syncFolder(path.dirname(filePath), fsApi);
     } catch (err) {
         if (fd !== null) {
             try {
@@ -484,6 +643,12 @@ async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi =
         return 2;
     }
     const nowMs = now();
+    const pathError = checkLedgerPath(config.ledgerPath, fsApi);
+    if (pathError) {
+        out(pathError);
+        return 2;
+    }
+    removeStaleTemps(config.statusPath, fsApi);
 
     let systemd = EMPTY_SYSTEMD;
     try {
@@ -499,12 +664,18 @@ async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi =
     const dedupPath = `${config.statusPath}.alerts.json`;
     const seen = readDedup(dedupPath, day, fsApi);
     if (!status.stood_down) {
-        if (ledger.unreadable && !seen.includes('ledger-unreadable')) {
-            seen.push('ledger-unreadable');
+        const unreadableKey = `ledger-unreadable:${ledger.unreadable}`;
+        if (ledger.unreadable && !seen.includes(unreadableKey)) {
+            seen.push(unreadableKey);
             out(alertLine(`ledger-unreadable: cannot read the ledger (${ledger.unreadable})`,
                 'check CARRY_FWD_WATCH_LEDGER and that the ledger folder is bound into the watcher unit'));
         }
-        for (const check of status.failing_checks) {
+        // A stop with a position open has its own check: the unit state and the two data checks that follow from the
+        // stop would only repeat it, and no-status-today would read as a missed decision
+        const stoppedOpen = status.failing_checks.includes('stopped-position-open');
+        const alerting = status.failing_checks.filter((check) => !(stoppedOpen && (check === 'no-status-today' ||
+            check === 'snapshot-stale' || (check === 'unit-inactive' && inactiveReason === 'stopped-by-runner'))));
+        for (const check of alerting) {
             const key = check === 'unit-inactive' ? `${check}:${inactiveReason || 'unknown'}` : check;
             if (seen.includes(key)) {
                 continue;
@@ -513,6 +684,9 @@ async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi =
             if (check === 'unit-inactive') {
                 const reason = inactiveReason || 'unknown';
                 out(alertLine(`${check}: unit ${config.unit} is not active (${reason})`, NEXT_ACTION[reason]));
+            } else if (check === 'stopped-position-open') {
+                out(alertLine(`${check}: the runner stopped (${status.stopped.cause}) and the position is not flat ` +
+                    `(${status.last_position_usd} USD)`, NEXT_ACTION[check]));
             } else if (check === 'no-status-today') {
                 out(alertLine(`${check}: no decision recorded for today after 08:20 UTC`, NEXT_ACTION[check]));
             } else {
@@ -540,7 +714,8 @@ async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi =
 }
 
 module.exports = {main, buildStatus, deriveInactiveReason, assertStatusSchema, parseShow, readLedger, readConfig,
-    createExec, writeAtomic, SCHEMA, SHOW_PROPERTIES, INACTIVE_REASONS, CHECKS};
+    createExec, writeAtomic, MAX_LEDGER_BYTES, NEXT_ACTION, MAX_FIELD_CHARS, SCHEMA, SHOW_PROPERTIES,
+    INACTIVE_REASONS, CHECKS};
 
 /* istanbul ignore next: the command line entry */
 if (require.main === module) {
