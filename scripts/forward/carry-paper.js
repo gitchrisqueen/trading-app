@@ -18,7 +18,7 @@
  *   c. the public host, exactly www.deribit.com;
  *   d. the exchange's clock (`serverTime()` of the reader), within 5 s;
  *   e. the ledger: created with its POINT0 line at the first start (`createLedger`), otherwise opened
- *      (`openLedger`) with its hash chain verified and its POINT0 line equal to this start's;
+ *      (`openLedger({dir, expectedPoint0})`) with its hash chain verified and its POINT0 line equal to this start's;
  *   then, after point 0 on a restart, the paper account rebuilt from the ledger against its last snapshot (OF3).
  * A `stopped` record or the kill-switch file at start: exit 0, so the unit never restarts a stopped test.
  *
@@ -30,7 +30,13 @@
  * decision, in any mode (section 6).
  *
  * The reader, the ledger and the paper-account module are the data build's (#343, #345), loaded through
- * scripts/forward/carry-paper-modules.js. The daily loop is scripts/forward/carry-paper-loop.js.
+ * scripts/forward/carry-paper-modules.js. The daily loop is scripts/forward/carry-paper-loop.js. The reader is built
+ * with the host, the timeout and the three limits of the hashed config only, and the runner refuses to start when a
+ * limit differs from the reader's exported constant. It never passes `env` or `fetchImpl`: either would skip the
+ * reader's refusal of proxy and TLS overrides (a test reads the call).
+ *
+ * The clean-checkout part of OF4 (`git status --porcelain` empty) is the unit's `ExecStartPre=` (coordinator ruling 4
+ * on #338): the runner starts no process.
  *
  * The runner config is scripts/forward/carry-paper.config.json; its sha256 is CARRY_FWD_CONFIG_SHA256. Its state
  * folder and kill-switch path are relative to the home folder of the user that runs it, so no host path is
@@ -58,13 +64,30 @@ const MINUTE_MS = 60000;
 const DAY_MS = 24 * 3600000;
 
 const CONFIG_KEYS = Object.freeze(['version', 'attemptId', 'label', 'instrument', 'strategyConfig', 'marketHost',
-    'stateDir', 'killSwitchFile', 'timings', 'reader', 'packageLockSha256']);
+    'stateDir', 'killSwitchFile', 'timings', 'reader', 'rules', 'packageLockSha256']);
+/** The config schema version. 3: `reader.maxRows` (was `maxRowsPerRead`) and the `rules` block. */
+const CONFIG_VERSION = 3;
 /** Offsets in ms after the daily point, and periods in ms (sections 1.4, 1.5, 3.4). */
 const TIMING_KEYS = Object.freeze(['firstTryMs', 'retryEveryMs', 'decisionLastTryMs', 'decisionDeadlineMs',
     'recordWithinMs', 'fillFirstTryMs', 'fillLastTryMs', 'fillDeadlineMs', 'clockToleranceMs', 'killSwitchCheckMs',
     'restartReadMs']);
 /** The reader's transport limits (section 5.3), held in the hashed config (section 5.1). */
-const READER_KEYS = Object.freeze(['timeoutMs', 'maxResponseBytes', 'maxBarsPerCall', 'maxRowsPerRead']);
+const READER_KEYS = Object.freeze(['timeoutMs', 'maxResponseBytes', 'maxBarsPerCall', 'maxRows']);
+/** Each reader limit and the reader module's exported constant it must equal. */
+const READER_CONSTANTS = Object.freeze({timeoutMs: 'DEFAULT_TIMEOUT_MS', maxResponseBytes: 'MAX_RESPONSE_BYTES',
+    maxBarsPerCall: 'MAX_BARS_PER_CALL', maxRows: 'MAX_ROWS'});
+/**
+ * The runner constants of coordinator ruling 5 on #338 (2026-12-05), held in the hashed config. The runner
+ * implements exactly these values, so any other value is refused (the restart-read deadline is
+ * `timings.restartReadMs`):
+ * - `restartReadFailExitCode`: when the restart reads do not complete by the deadline, the runner writes nothing and
+ *   exits with this code, so the unit restarts it;
+ * - `restartSnapshotPointMs`: the `pointMs` of a restart snapshot;
+ * - `peakSnapshotReasons`: the snapshot reasons that move the running peaks (RL5's drawdown is measured from them);
+ * - `lateStartMissAlert`: the alert code that records a day missed because the runner started after its last try.
+ */
+const RULES = Object.freeze({restartReadFailExitCode: 1, restartSnapshotPointMs: null,
+    peakSnapshotReasons: Object.freeze(['daily', 'end']), lateStartMissAlert: 'read-failed'});
 /** The decision is recorded by 08:03:00, the end of the E1 window (section 1.5). */
 const RECORD_BY_MS = 3 * MINUTE_MS;
 
@@ -132,13 +155,55 @@ function checkTimingOrder(t, r) {
         [t.fillFirstTryMs < t.fillLastTryMs, 'fillFirstTryMs < fillLastTryMs'],
         [t.fillLastTryMs + r.timeoutMs <= t.fillDeadlineMs, 'fillLastTryMs + reader.timeoutMs <= fillDeadlineMs'],
         [t.retryEveryMs >= r.timeoutMs, 'retryEveryMs >= reader.timeoutMs'],
-        [loop.BAR_CHUNK_MS / MINUTE_MS <= r.maxRowsPerRead, 'one bar read stays under reader.maxRowsPerRead'],
+        [loop.BAR_CHUNK_MS / MINUTE_MS <= r.maxRows, 'one bar read stays under reader.maxRows'],
     ];
     for (const [ok, rule] of rules) {
         if (!ok) {
             throw new Error(`config timings break the rule ${rule}`);
         }
     }
+}
+
+/** The `rules` block must hold exactly RULES. */
+function checkRules(rules) {
+    if (!rules || typeof rules !== 'object' || Array.isArray(rules)) {
+        throw new Error('config rules must be an object');
+    }
+    for (const key of Object.keys(rules)) {
+        if (!Object.prototype.hasOwnProperty.call(RULES, key)) {
+            throw new Error(`config rules has an unknown key ${key}`);
+        }
+    }
+    for (const key of Object.keys(RULES)) {
+        if (JSON.stringify(rules[key]) !== JSON.stringify(RULES[key])) {
+            throw new Error(`config rules.${key} must be ${JSON.stringify(RULES[key])} (coordinator ruling 5 on ` +
+                `#338), got ${JSON.stringify(rules[key])}`);
+        }
+    }
+}
+
+/**
+ * The reader limits of the config against the reader module's exported constants: the runner refuses to start when
+ * one differs, so the hashed config and the reader cannot drift apart.
+ */
+function checkReaderLimits(readerConfig, readerModule) {
+    for (const [key, name] of Object.entries(READER_CONSTANTS)) {
+        if (readerConfig[key] !== readerModule[name]) {
+            throw new Error(`config reader.${key} is ${readerConfig[key]}, the reader's ${name} is ` +
+                `${readerModule[name]}`);
+        }
+    }
+}
+
+/**
+ * Build the public data reader from the hashed config. Only the host, the timeout and the three limits are passed:
+ * never `env` or `fetchImpl` (see the header).
+ */
+function buildReader(config, readerModule) {
+    checkReaderLimits(config.reader, readerModule);
+    return readerModule.createPublicReader({host: config.marketHost, timeoutMs: config.reader.timeoutMs,
+        maxResponseBytes: config.reader.maxResponseBytes, maxRows: config.reader.maxRows,
+        maxBarsPerCall: config.reader.maxBarsPerCall});
 }
 
 /** Validate the runner config's parsed JSON; returns a frozen copy. */
@@ -162,8 +227,8 @@ function parseConfig(bytes, source = 'the runner config') {
             throw new Error(`${source} is missing key ${key}`);
         }
     }
-    if (raw.version !== 2) {
-        throw new Error(`${source} version must be 2`);
+    if (raw.version !== CONFIG_VERSION) {
+        throw new Error(`${source} version must be ${CONFIG_VERSION}`);
     }
     for (const key of ['attemptId', 'label', 'instrument', 'strategyConfig', 'marketHost']) {
         if (typeof raw[key] !== 'string' || raw[key].length === 0) {
@@ -181,8 +246,9 @@ function parseConfig(bytes, source = 'the runner config') {
     wholeMsObject(raw.timings, TIMING_KEYS, 'timings');
     wholeMsObject(raw.reader, READER_KEYS, 'reader');
     checkTimingOrder(raw.timings, raw.reader);
+    checkRules(raw.rules);
     return Object.freeze(Object.assign({}, raw, {timings: Object.freeze(Object.assign({}, raw.timings)),
-        reader: Object.freeze(Object.assign({}, raw.reader))}));
+        reader: Object.freeze(Object.assign({}, raw.reader)), rules: RULES}));
 }
 
 function loadConfig(file) {
@@ -263,8 +329,7 @@ const DEFAULT_DEPS = Object.freeze({
     homeDir: os.homedir(),
     gitHead: () => readGitHead(ROOT),
     clock: REAL_CLOCK,
-    reader: (config) => modules.readerModule().createPublicReader({host: config.marketHost,
-        timeoutMs: config.reader.timeoutMs}),
+    reader: (config) => buildReader(config, modules.readerModule()),
     ledgerModule: () => modules.ledgerModule(),
     paperAccount: () => modules.paperAccountModule(),
     files: Object.freeze({
@@ -428,7 +493,7 @@ async function main({argv, env = process.env, deps = {}}) {
     let chain;
     try {
         restart = files.ledgerExists(state.stateDir);
-        ledger = assertLedger(restart ? ledgerModule.openLedger({dir: state.stateDir})
+        ledger = assertLedger(restart ? ledgerModule.openLedger({dir: state.stateDir, expectedPoint0: point0Line})
             : ledgerModule.createLedger({dir: state.stateDir, point0: point0Line}));
         if (state.scratch) {
             ledger = guardScratchLedger(ledger);
@@ -500,8 +565,9 @@ async function preflightReads({d, config, reader, exNow, report, flush, alert}) 
     return fundingOk && last ? 0 : 1;
 }
 
-module.exports = {main, parseArgs, parseConfig, loadConfig, resolveState, readGitHead, pathExists, DEFAULT_DEPS,
-    CONFIG_PATH, PACKAGE_LOCK_PATH, LEDGER_FILE, TIMING_KEYS, READER_KEYS};
+module.exports = {main, parseArgs, parseConfig, loadConfig, resolveState, readGitHead, pathExists, checkReaderLimits,
+    buildReader, DEFAULT_DEPS, CONFIG_PATH, PACKAGE_LOCK_PATH, LEDGER_FILE, TIMING_KEYS, READER_KEYS,
+    READER_CONSTANTS, RULES, CONFIG_VERSION};
 
 /* istanbul ignore next: the command-line entry */
 if (require.main === module) {

@@ -60,7 +60,7 @@ function configCopy(edit = (c) => c, name = 'config.json') {
  */
 async function run({argv = ['--preflight'], env = {}, config, readerOptions = {}, reader, store, paper,
     head = COMMIT, now = NOW, horizon, lock = LOCK, dirEntries = {}, existing = [], hooks, ledgerModule,
-    paperAccount} = {}) {
+    paperAccount, readerDep} = {}) {
     const out = [];
     const err = [];
     const cfg = config || configCopy();
@@ -81,7 +81,7 @@ async function run({argv = ['--preflight'], env = {}, config, readerOptions = {}
                 homeDir: tmp,
                 gitHead: typeof head === 'function' ? head : () => head,
                 clock,
-                reader: () => r,
+                reader: readerDep || (() => r),
                 ledgerModule: ledgerModule || (() => s),
                 paperAccount: paperAccount || (() => p),
                 files: {ledgerExists: (dir) => s.exists(dir), dirEntries: (dir) => dirEntries[dir] || [],
@@ -108,7 +108,9 @@ describe('the runner config', () => {
         const config = runner.loadConfig(CONFIG_PATH);
         expect(config.marketHost).toBe('www.deribit.com');
         expect(Object.keys(config).sort()).toEqual(['attemptId', 'instrument', 'killSwitchFile', 'label',
-            'marketHost', 'packageLockSha256', 'reader', 'stateDir', 'strategyConfig', 'timings', 'version'].sort());
+            'marketHost', 'packageLockSha256', 'reader', 'rules', 'stateDir', 'strategyConfig', 'timings',
+            'version'].sort());
+        expect(config.version).toBe(3);
         expect(config.instrument).toBe('BTC-PERPETUAL');
         expect(config.strategyConfig).toBe('backtests/go-no-go/g2-carry.run.json');
     });
@@ -119,7 +121,7 @@ describe('the runner config', () => {
             decisionDeadlineMs: 120000, recordWithinMs: 60000, fillFirstTryMs: 70000, fillLastTryMs: 1790000,
             fillDeadlineMs: 1800000, clockToleranceMs: 5000, killSwitchCheckMs: 300000, restartReadMs: 300000});
         expect(config.reader).toEqual({timeoutMs: 10000, maxResponseBytes: 5000000, maxBarsPerCall: 5000,
-            maxRowsPerRead: 20000});
+            maxRows: 20000});
         expect(config.packageLockSha256).toMatch(/^[0-9a-f]{64}$/);
     });
 
@@ -142,7 +144,7 @@ describe('the runner config', () => {
             delete c.version;
             return c;
         })).toThrow(/missing key version/);
-        expect(bad(c => Object.assign(c, {version: 1}))).toThrow(/version must be 2/);
+        expect(bad(c => Object.assign(c, {version: 2}))).toThrow(/version must be 3/);
         expect(bad(c => Object.assign(c, {label: ''}))).toThrow(/label/);
         expect(bad(c => Object.assign(c, {attemptId: 'A1/x'}))).toThrow(/attemptId/);
         expect(bad(c => Object.assign(c, {packageLockSha256: 'x'}))).toThrow(/packageLockSha256/);
@@ -169,9 +171,70 @@ describe('the runner config', () => {
     });
 
     test('a reader row limit below one bar read is refused', () => {
-        expect(() => runner.loadConfig(configCopy(c => Object.assign(c.reader, {maxRowsPerRead: 10000}) && c).path))
-            .toThrow(/maxRowsPerRead/);
+        expect(() => runner.loadConfig(configCopy(c => Object.assign(c.reader, {maxRows: 10000}) && c).path))
+            .toThrow(/one bar read stays under reader\.maxRows/);
+        expect(() => runner.loadConfig(configCopy(c => {
+            c.reader.maxRowsPerRead = c.reader.maxRows;
+            delete c.reader.maxRows;
+            return c;
+        }).path)).toThrow(/reader has an unknown key maxRowsPerRead/);
     });
+
+    test('holds the runner constants of ruling 5, and refuses any other value', () => {
+        const config = runner.loadConfig(CONFIG_PATH);
+        expect(config.rules).toEqual({restartReadFailExitCode: 1, restartSnapshotPointMs: null,
+            peakSnapshotReasons: ['daily', 'end'], lateStartMissAlert: 'read-failed'});
+        expect(config.rules).toBe(runner.RULES);
+        expect(config.timings.restartReadMs).toBe(300000);
+        const bad = (edit) => () => runner.loadConfig(configCopy(edit).path);
+        expect(bad(c => Object.assign(c, {rules: []}))).toThrow(/rules must be an object/);
+        expect(bad(c => Object.assign(c.rules, {extra: 1}) && c)).toThrow(/rules has an unknown key extra/);
+        expect(bad(c => Object.assign(c.rules, {restartSnapshotPointMs: 0}) && c))
+            .toThrow(/rules\.restartSnapshotPointMs must be null/);
+        expect(bad(c => Object.assign(c.rules, {peakSnapshotReasons: ['daily', 'end', 'restart']}) && c))
+            .toThrow(/peakSnapshotReasons/);
+        expect(bad(c => {
+            delete c.rules.lateStartMissAlert;
+            return c;
+        })).toThrow(/lateStartMissAlert must be "read-failed"/);
+        expect(bad(c => Object.assign(c.rules, {restartReadFailExitCode: 0}) && c)).toThrow(/restartReadFailExitCode/);
+    });
+
+    test('the reader limits must equal the reader module\'s exported constants, or the runner will not start', () => {
+        const reader = require('../src/forward/publicreader');
+        const config = runner.loadConfig(CONFIG_PATH);
+        expect(runner.READER_CONSTANTS).toEqual({timeoutMs: 'DEFAULT_TIMEOUT_MS',
+            maxResponseBytes: 'MAX_RESPONSE_BYTES', maxBarsPerCall: 'MAX_BARS_PER_CALL', maxRows: 'MAX_ROWS'});
+        expect(() => runner.checkReaderLimits(config.reader, reader)).not.toThrow();
+        for (const key of Object.keys(runner.READER_CONSTANTS)) {
+            const changed = Object.assign({}, config.reader, {[key]: config.reader[key] - 1});
+            expect(() => runner.checkReaderLimits(changed, reader)).toThrow(new RegExp(`reader\\.${key} is`));
+        }
+    });
+
+    test('the reader is built with the host, the timeout and the three limits only', () => {
+        const config = runner.loadConfig(CONFIG_PATH);
+        const seen = [];
+        const fake = Object.assign({}, require('../src/forward/publicreader'), {
+            createPublicReader: (options) => seen.push(options) && {}});
+        runner.buildReader(config, fake);
+        expect(seen).toEqual([{host: 'www.deribit.com', timeoutMs: 10000, maxResponseBytes: 5000000, maxRows: 20000,
+            maxBarsPerCall: 5000}]);
+        expect(() => runner.buildReader(Object.assign({}, config, {reader: Object.assign({}, config.reader,
+            {maxRows: 1})}), fake)).toThrow(/reader\.maxRows is 1/);
+        // the default dependency builds the real reader from the committed config
+        expect(Object.keys(runner.DEFAULT_DEPS.reader(config)).sort()).toEqual(['fundingRows', 'minuteBar',
+            'minuteBars', 'rpc', 'serverTime']);
+    });
+
+    test('a config whose reader limit differs from the reader\'s refuses the start with one modules ALERT line',
+        async () => {
+            const r = await run({argv: ['--preflight'], readerDep: runner.DEFAULT_DEPS.reader,
+                config: configCopy(c => Object.assign(c.reader, {maxRows: 15000}) && c)});
+            expect(r.code).toBe(1);
+            expect(alerts(r.err)).toEqual([expect.stringMatching(
+                /^ALERT \| carry-fwd \| modules: config reader\.maxRows is 15000, the reader's MAX_ROWS is 20000 \|/)]);
+        });
 });
 
 describe('argument parsing', () => {
@@ -391,7 +454,12 @@ describe('check e: the ledger, created at the first start and opened after', () 
             env: {CARRY_FWD_POINT0: '2026-12-10T08:00:00Z'}});
         expect(r.code).not.toBe(0);
         expect(alerts(r.err)).toHaveLength(1);
-        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| ledger: point 0 2026-12-10T08:00:00Z differs from the /);
+        // openLedger itself refuses: the runner passes this start's POINT0 line as expectedPoint0
+        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| ledger: the POINT0 line differs from the expected value/);
+        const opened = store.calls.filter(c => c.method === 'openLedger');
+        expect(opened[opened.length - 1].expectedPoint0).toMatchObject({point0: '2026-12-10T08:00:00Z',
+            point0Ms: Date.parse('2026-12-10T08:00:00Z'), attemptId: 'carry-paper-a1', commit: COMMIT,
+            startingEquityBtc: 1, approvalId: interfaces.APPROVAL_ID, schema: 1});
         expect(store.folders.get(scratch)).toHaveLength(1);
     });
 
@@ -401,7 +469,11 @@ describe('check e: the ledger, created at the first start and opened after', () 
         await run({argv: ['--preflight', '--scratch-state', scratch], store});
         store.folders.get(scratch)[0].commit = 'c'.repeat(40);
         const r = await run({argv: ['--preflight', '--scratch-state', scratch], store});
-        expect(r.err[0]).toMatch(/ledger: the ledger's POINT0 line has commit/);
+        expect(r.err[0]).toMatch(/ledger: the POINT0 line differs from the expected value/);
+        // the runner's own check e still refuses it when a ledger module opens it anyway
+        const lax = Object.assign({}, store, {openLedger: ({dir}) => store.ledger(dir)});
+        const again = await run({argv: ['--preflight', '--scratch-state', scratch], store, ledgerModule: () => lax});
+        expect(again.err[0]).toMatch(/ledger: the ledger's POINT0 line has commit/);
     });
 
     test('a broken chain, a first line that is not POINT0, or a ledger that cannot open is refused', async () => {
@@ -720,6 +792,47 @@ describe('the default dependencies', () => {
         expect(Date.now()).toBeGreaterThanOrEqual(t0 + 15);
         await c.sleepUntil(t0 - 1000);
     });
+});
+
+describe('check e on its own: the runner refuses what a ledger module let through', () => {
+    const expected = {point0Ms: P0, point0: POINT0, attemptId: 'carry-paper-a1', commit: COMMIT,
+        configSha256: 'b'.repeat(64)};
+    const chain = {ok: true, lines: 1, headSha256: 'c'.repeat(64), firstBadSeq: null};
+
+    test('a first line that is not POINT0, or of another point 0, is refused', () => {
+        expect(checks.checkLedger({chain, firstLine: {kind: 'alert'}, expected}))
+            .toEqual({ok: false, reason: 'the ledger\'s first line is not a POINT0 line'});
+        expect(checks.checkLedger({chain, firstLine: null, expected}).ok).toBe(false);
+        const other = Object.assign({kind: 'point0'}, expected, {point0Ms: P0 + DAY, point0: '2026-12-10T08:00:00Z'});
+        expect(checks.checkLedger({chain, firstLine: other, expected}).reason)
+            .toMatch(/^point 0 2026-12-09T08:00:00Z differs from the ledger's POINT0 line/);
+        expect(checks.checkLedger({chain, firstLine: Object.assign({kind: 'point0'}, expected), expected}))
+            .toEqual({ok: true});
+    });
+});
+
+describe('a data-build module missing from the checkout', () => {
+    test.each([['reader', 'readerModule', '../src/forward/publicreader'],
+        ['ledger', 'ledgerModule', '../src/forward/ledger'],
+        ['paperAccount', 'paperAccountModule', '../src/forward/paperaccount']])(
+        'the %s module: loading it throws MODULE_NOT_LANDED with its path and issue', (name, fn, request) => {
+            jest.isolateModules(() => {
+                jest.doMock(request, () => {
+                    throw new Error('Cannot find module\nsecond line');
+                });
+                const m = require('../scripts/forward/carry-paper-modules');
+                let err;
+                try {
+                    m[fn]();
+                } catch (e) {
+                    err = e;
+                }
+                expect(err.code).toBe('MODULE_NOT_LANDED');
+                expect(err.message).toBe(`the ${name} module ${m.MODULE_PATHS[name]} has not landed ` +
+                    `(${m.MODULE_ISSUES[name]}): Cannot find module`);
+                jest.dontMock(request);
+            });
+        });
 });
 
 describe('the injected interfaces', () => {

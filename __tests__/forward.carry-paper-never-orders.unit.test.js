@@ -16,7 +16,12 @@
  *      other, so every check below then covers it with no change to this test.
  *   3. No module of that graph holds a `private/` method string, reads DERIBIT_API_KEY or DERIBIT_API_SECRET, or reads
  *      an environment key matching /KEY|SECRET|TOKEN/i.
- *   4. No runner module calls fetch: the only network call may be in the reader module.
+ *   4. No runner module calls fetch: the only network call may be in the reader module. The runner builds the reader
+ *      with the host, the timeout and the three limits only, never with `env` or `fetchImpl`: either would skip the
+ *      reader's refusal of proxy and TLS overrides. Only test files may inject them.
+ *
+ * Since #347, #348 and #350 merged, the graph walks the real reader, ledger and paper-account module: nothing is
+ * pending.
  *
  * A node child process also loads the runner and lists what it actually loaded, as a cross-check of (1). No network.
  */
@@ -225,6 +230,41 @@ describe('4. the network', () => {
     test('no runner module calls fetch; only the reader module may', () => {
         const callers = G.files.filter(f => /\bfetch\s*\(|globalThis\.fetch/.test(code(fs.readFileSync(f, 'utf8'))));
         expect(callers.filter(f => f !== READER_FILE).map(rel)).toEqual([]);
+    });
+
+    test('the data build\'s modules have landed: nothing is pending, and each is in the graph', () => {
+        expect(G.pending).toEqual([]);
+        for (const p of Object.values(MODULE_PATHS)) {
+            expect(G.files).toContain(path.join(ROOT, p));
+        }
+        // the reader is the only module of the graph that names fetch at all
+        expect(G.files.filter(f => /\bfetch\b/.test(code(fs.readFileSync(f, 'utf8')))).map(rel))
+            .toEqual([MODULE_PATHS.reader]);
+    });
+
+    test('the runner builds the reader with host, timeoutMs and the three limits only: never env or fetchImpl', () => {
+        const ALLOWED = ['host', 'timeoutMs', 'maxResponseBytes', 'maxRows', 'maxBarsPerCall'];
+        const calls = [];
+        for (const f of G.files.filter(x => x !== READER_FILE)) {
+            const src = code(fs.readFileSync(f, 'utf8'));
+            expect(src).not.toMatch(/\bfetchImpl\b/);
+            expect(src).not.toMatch(/(^|[{,\s])env\s*:/m);
+            const re = /(?<!function\s)\bcreatePublicReader\s*\(/g;
+            let m;
+            while ((m = re.exec(src)) !== null) {
+                // the argument must be one object literal, with no spread and no computed key
+                const rest = src.slice(m.index + m[0].length);
+                const lit = /^\s*\{([^{}]*)\}\s*\)/.exec(rest);
+                expect(lit).not.toBeNull();
+                expect(lit[1]).not.toMatch(/\.\.\.|\[/);
+                const keys = lit[1].split(',').map(p => p.split(':')[0].trim()).filter(Boolean);
+                calls.push({file: rel(f), keys});
+            }
+        }
+        expect(calls).toEqual([{file: 'scripts/forward/carry-paper.js', keys: ALLOWED}]);
+        // the check itself catches a forbidden key
+        const probe = (text) => /^\s*\{([^{}]*)\}\s*\)/.exec(text)[1].split(',').map(p => p.split(':')[0].trim());
+        expect(probe('{host: h, fetchImpl: f})')).toContain('fetchImpl');
     });
 
     test('the runner\'s own market client is gone: the reader of section 5.3 replaces it', () => {

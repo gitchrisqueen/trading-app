@@ -377,6 +377,26 @@ describe('verifyChain', () => {
     });
 });
 
+describe('the nullable fields the runner rulings need (#338)', () => {
+    test('a restart snapshot has pointMs null, and a stop before any snapshot has lastSnapshotSeq null', () => {
+        const ledger = fresh();
+        ledger.append('snapshot', Object.assign(clone(SAMPLES.snapshot), {reason: 'restart', pointMs: null}));
+        ledger.append('stopped', Object.assign(clone(SAMPLES.stopped), {cause: 'OF1', lastSnapshotSeq: null}));
+        expect(ledger.records('snapshot')[0].pointMs).toBeNull();
+        expect(ledger.last('stopped').lastSnapshotSeq).toBeNull();
+        expect(openLedger({dir, expectedPoint0: POINT0}).verifyChain().ok).toBe(true);
+    });
+
+    test('a non-integer pointMs or lastSnapshotSeq is still refused', () => {
+        const ledger = fresh();
+        expect(() => ledger.append('snapshot', Object.assign(clone(SAMPLES.snapshot), {pointMs: 'x'})))
+            .toThrow(/invalid value for "pointMs"/);
+        const again = openLedger({dir, expectedPoint0: POINT0});
+        expect(() => again.append('stopped', Object.assign(clone(SAMPLES.stopped), {lastSnapshotSeq: -1})))
+            .toThrow(/invalid value for "lastSnapshotSeq"/);
+    });
+});
+
 describe('last, records and firstLine', () => {
     test('records returns every record of a kind oldest first, last the newest, null when none', () => {
         const ledger = fresh();

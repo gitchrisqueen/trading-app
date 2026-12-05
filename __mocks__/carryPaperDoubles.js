@@ -3,24 +3,28 @@
  */
 
 /*
- * Test doubles for the carry paper runner's injected dependencies (scripts/forward/carry-paper-interfaces.js),
- * built to section 5.3 of docs/go-no-go/forward-test-carry-testnet.md as merged (b74351b):
+ * Test doubles for the carry paper runner's injected dependencies (scripts/forward/carry-paper-interfaces.js). The
+ * runner loads the real modules (src/forward/publicreader.js, ledger.js, paperaccount.js); these doubles only make
+ * the unit tests fast and steerable in virtual time:
  *
  * - fakeClock: a virtual host clock and scheduler. Nothing waits in real time.
  * - fakeReader: the public data reader, `serverTime()`, `fundingRows({fromMs, toMs})`, `minuteBars({fromMs, toMs})`
- *   and `minuteBar(ms)`, with the bounds of section 5.3 (`fromMs < time_ms <= toMs` for rows, `[fromMs, toMs)` for
- *   bars), and a thrown PublicReadError with a boolean `retriable` on a failed call. Each row and bar becomes
- *   readable at a virtual time, so a test can make the 08:00 row or the 08:00 bar arrive late.
- * - fakeLedgerStore: `createLedger({dir, point0})` and `openLedger({dir})`, and the ledger calls `append`, `firstLine`,
- *   `last`, `verifyChain` and `records`, with every kind's field allowlist of section 5.3 checked exactly.
- * - fakePaperAccount: the paper-account module's five exports (`newAccount`, `applyFill`, `advance`, `snapshotOf`,
- *   `rebuild`), a small implementation of the section 1.5 rules, so the runner's wiring can be tested. The real
- *   module is lane B's (#345); the runner never computes the account itself.
+ *   and `minuteBar(ms)`, with the reader's bounds (`fromMs < time_ms <= toMs` for rows, `[fromMs, toMs)` for bars),
+ *   and the reader's own PublicReadError on a failed call. Each row and bar becomes readable at a virtual time, so a
+ *   test can make the 08:00 row or the 08:00 bar arrive late.
+ * - fakeLedgerStore: `createLedger({dir, point0})` and `openLedger({dir, expectedPoint0})` over in-memory folders,
+ *   checking every record against the real ledger's allowlist (`KINDS` of src/forward/ledger.js) and refusing any
+ *   line after `stopped`, so a test can prepare a ledger or change a line.
+ * - fakePaperAccount: the real paper-account module, with every call recorded. It is not a stand-in.
  *
- * No network, no files.
+ * No network, no files. The integration test (__tests__/forward.carry-paper-integration.unit.test.js) uses the real
+ * reader (with a fake fetch), the real ledger and the real paper-account module.
  */
 
 const crypto = require('crypto');
+const ledgerModule = require('../src/forward/ledger');
+const paperAccount = require('../src/forward/paperaccount');
+const publicReader = require('../src/forward/publicreader');
 
 const MINUTE = 60000;
 const HOUR = 3600000;
@@ -57,12 +61,9 @@ function fakeClock(startMs, {horizonMs} = {}) {
     };
 }
 
-class PublicReadError extends Error {
-    constructor(message, retriable) {
-        super(message);
-        this.name = 'PublicReadError';
-        this.retriable = retriable;
-    }
+/** The reader's own error class: `new PublicReadError(message, retriable, code)`. */
+function PublicReadError(message, retriable, code = retriable ? 'network' : 'bad-shape') {
+    return new publicReader.PublicReadError(message, {retriable, code});
 }
 
 /**
@@ -149,52 +150,16 @@ function fakeReader({clock, rows, bars, rowRate, barPrice, rowAt: rowAtFn, barAt
     };
 }
 
-// ------------------------------------------------------------------ the ledger, with the allowlists of section 5.3
+// ------------------------------------------------------------------ the ledger, with the real allowlists
 
-const APPROVAL_ID = 'ruling-279-2026-12-05';
-const REASONS = ['at target', 'direction change', 'outside band', 'inside band', 'coverage'];
+const {APPROVAL_ID, KINDS} = ledgerModule;
+const APPEND_KINDS = ledgerModule.APPENDABLE;
 const ALERT_CODES = ['read-failed', 'skipped-day', 'late-row', 'missing-bar', 'clock-skew', 'restart', 'RL1', 'RL2',
     'RL4', 'RL5', 'OF1', 'OF2', 'OF3', 'OF4', 'OF5', 'OF6'];
-const STOP_CAUSE = /^(RL[1245]|OF[1-6]|end|owner|operator:(RL[1245]|OF[1-6]))$/;
 
-const num = (v) => typeof v === 'number' && Number.isFinite(v);
-const numOrNull = (v) => v === null || num(v);
-const int = (v) => Number.isInteger(v);
-const intOrNull = (v) => v === null || int(v);
-const oneOf = (list) => (v) => list.includes(v);
-const bool = (v) => typeof v === 'boolean';
-
-const FIELDS = {
-    point0: {point0Ms: int, point0: (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT08:00:00(\.000)?Z$/.test(v),
-        attemptId: (v) => typeof v === 'string' && /^[a-z0-9-]{1,32}$/.test(v),
-        commit: (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v),
-        configSha256: (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v), startingEquityBtc: (v) => v === 1,
-        approvalId: (v) => v === APPROVAL_ID, schema: (v) => v === 1},
-    decision: {pointMs: int, barMs: int, price: num, rowsUsed: int, coverage: num, annualisedFunding: numOrNull,
-        equityBtc: num, positionBefore: num, direction: oneOf([-1, 0, null]), target: num,
-        action: oneOf(['trade', 'hold', 'skip']), reason: oneOf(REASONS), orderAmount: num,
-        side: oneOf(['buy', 'sell', null]),
-        fundingRows: (v) => Array.isArray(v) && v.every(r => r && Object.keys(r).sort().join() ===
-            'interest_1h,time_ms' && int(r.time_ms) && num(r.interest_1h)),
-        lastRowMs: intOrNull, balanceBtc: num, retries: int, clockSkewMs: num, atMs: int},
-    paperFill: {cause: oneOf(['rebalance', 'end', 'stop']), pointMs: intOrNull, decisionSeq: intOrNull, barMs: int,
-        laterBar: bool, side: oneOf(['buy', 'sell']), amount: num, open: num, fillPrice: num,
-        slippageTicks: (v) => v === 2, tickSize: (v) => v === 0.5, feeRate: (v) => v === 0.00035, feeBtc: num,
-        realizedBtc: num, positionAfter: num, averagePriceAfter: numOrNull, retries: int, atMs: int},
-    snapshot: {reason: oneOf(['daily', 'end', 'stop', 'restart']), pointMs: intOrNull, markBarMs: int,
-        markPrice: num, balanceBtc: num, equityBtc: num, equityUsd: num, unrealizedBtc: num, positionUsd: num,
-        averagePrice: numOrNull, realizedBtcCum: num, feesBtcCum: num, fundingBtcCum: num,
-        fundingThroughMs: intOrNull, pendingFundingHours: (v) => Array.isArray(v) && v.length <= 72 && v.every(int),
-        peakEquityUsd: num, peakEquityBtc: num, drawdownUsd: num, drawdownBtc: num, atMs: int},
-    alert: {code: oneOf(ALERT_CODES), pointMs: intOrNull, positionUsd: numOrNull,
-        values: (v) => Array.isArray(v) && v.length <= 4 && v.every(num), atMs: int},
-    stopped: {cause: (v) => typeof v === 'string' && STOP_CAUSE.test(v), positionUsd: num, closeFillSeq: intOrNull,
-        lastSnapshotSeq: intOrNull, atMs: int},
-};
-const APPEND_KINDS = ['decision', 'paperFill', 'snapshot', 'alert', 'stopped'];
-
+/** The real ledger's allowlist: exactly the kind's keys, each passing its check. */
 function checkFields(kind, record) {
-    const spec = FIELDS[kind];
+    const spec = KINDS[kind];
     const want = Object.keys(spec).sort();
     const got = Object.keys(record || {}).sort();
     if (want.join() !== got.join()) {
@@ -218,6 +183,9 @@ function makeLedger(lines, calls) {
             calls.push({method: 'append', kind});
             if (!APPEND_KINDS.includes(kind)) {
                 throw new Error(`append refuses the kind ${kind}`);
+            }
+            if (lines.length && lines[lines.length - 1].kind === 'stopped') {
+                throw new Error('the ledger holds its stopped line; nothing can follow it');
             }
             checkFields(kind, record);
             const line = Object.assign({seq: lines.length, kind, prev: sha(lines[lines.length - 1])}, record);
@@ -276,10 +244,14 @@ function fakeLedgerStore() {
             folders.set(dir, lines);
             return makeLedger(lines, calls);
         },
-        openLedger({dir}) {
-            calls.push({method: 'openLedger', dir});
+        openLedger({dir, expectedPoint0}) {
+            calls.push({method: 'openLedger', dir, expectedPoint0});
             if (!folders.has(dir)) {
                 throw new Error('no ledger.jsonl in that folder');
+            }
+            const first = folders.get(dir)[0];
+            if (expectedPoint0 && Object.keys(KINDS.point0).some(k => first[k] !== expectedPoint0[k])) {
+                throw new Error('the POINT0 line differs from the expected value');
             }
             return makeLedger(folders.get(dir), calls);
         },
@@ -290,129 +262,17 @@ function fakeLedgerStore() {
     };
 }
 
-// ------------------------------------------------------------------ the paper-account module (section 1.5)
+// ------------------------------------------------------------------ the paper-account module
 
-const TICK = 0.5;
-const SLIPPAGE_TICKS = 2;
-const TAKER = 0.00035;
-
-function newAccount(startingEquityBtc) {
-    return Object.freeze({balanceBtc: startingEquityBtc, positionUsd: 0, averagePrice: null, realizedBtcCum: 0,
-        feesBtcCum: 0, fundingBtcCum: 0, fundingThroughMs: null, pendingFundingHours: []});
-}
-
-function applyFill(account, {side, amountUsd, bar, cause}) {
-    if (!['buy', 'sell'].includes(side) || !(amountUsd > 0) || !bar || !['rebalance', 'end', 'stop'].includes(cause)) {
-        throw new Error('applyFill: bad fill');
-    }
-    const fillPrice = bar.open + (side === 'buy' ? 1 : -1) * SLIPPAGE_TICKS * TICK;
-    const feeBtc = TAKER * amountUsd / fillPrice;
-    const signed = side === 'buy' ? amountUsd : -amountUsd;
-    const pos = account.positionUsd;
-    let realizedBtc = 0;
-    let avg = account.averagePrice;
-    if (pos === 0 || Math.sign(pos) === Math.sign(signed)) {
-        const total = Math.abs(pos) + amountUsd;
-        avg = total / ((pos === 0 ? 0 : Math.abs(pos) / avg) + amountUsd / fillPrice);
-    } else {
-        const closed = Math.min(Math.abs(pos), amountUsd);
-        realizedBtc = (pos > 0 ? 1 : -1) * closed * (1 / avg - 1 / fillPrice);
-        if (amountUsd > Math.abs(pos)) {
-            avg = fillPrice;
-        }
-    }
-    const positionAfter = pos + signed;
-    const averagePriceAfter = positionAfter === 0 ? null : avg;
-    const next = Object.freeze(Object.assign({}, account, {positionUsd: positionAfter,
-        averagePrice: averagePriceAfter, balanceBtc: account.balanceBtc + realizedBtc - feeBtc,
-        realizedBtcCum: account.realizedBtcCum + realizedBtc, feesBtcCum: account.feesBtcCum + feeBtc,
-        fundingThroughMs: account.fundingThroughMs === null ? bar.time_ms + MINUTE : account.fundingThroughMs}));
-    return {account: next, fill: {side, amount: amountUsd, open: bar.open, fillPrice, slippageTicks: SLIPPAGE_TICKS,
-        tickSize: TICK, feeRate: TAKER, feeBtc, realizedBtc, positionAfter, averagePriceAfter}};
-}
-
-function advance(account, {fundingRows, bars, toMs}) {
-    let a = Object.assign({}, account);
-    if (a.fundingThroughMs === null) {
-        a.fundingThroughMs = Math.floor(toMs / HOUR) * HOUR;
-        a.pendingFundingHours = [];
-        return Object.freeze(a);
-    }
-    const lastRow = fundingRows.length ? fundingRows[fundingRows.length - 1].time_ms : -Infinity;
-    const rate = new Map(fundingRows.map(r => [r.time_ms, r.interest_1h]));
-    const byHour = new Map();
-    for (const b of bars) {
-        const k = Math.floor(b.time_ms / HOUR) * HOUR;
-        if (!byHour.has(k)) {
-            byHour.set(k, []);
-        }
-        byHour.get(k).push(b);
-    }
-    let h = a.fundingThroughMs;
-    let lastRate = 0;
-    for (const r of fundingRows) {
-        if (r.time_ms <= h) {
-            lastRate = r.interest_1h;
-        }
-    }
-    while (h + HOUR <= toMs) {
-        let r;
-        if (rate.has(h + HOUR)) {
-            r = rate.get(h + HOUR);
-            lastRate = r;
-        } else if (lastRow > h + HOUR) {
-            r = lastRate;
-        } else {
-            break;
-        }
-        for (const b of byHour.get(h) || []) {
-            const received = -Math.sign(a.positionUsd) * r * Math.abs(a.positionUsd) / (60 * b.open);
-            a.balanceBtc += received;
-            a.fundingBtcCum += received;
-        }
-        h += HOUR;
-    }
-    a.fundingThroughMs = h;
-    a.pendingFundingHours = [];
-    for (let p = h; p + HOUR <= toMs; p += HOUR) {
-        a.pendingFundingHours.push(p);
-    }
-    return Object.freeze(a);
-}
-
-function snapshotOf(account, {markPrice, markBarMs}) {
-    const p = account.positionUsd;
-    const unrealizedBtc = p === 0 ? 0 : p * (1 / account.averagePrice - 1 / markPrice);
-    return {markBarMs, markPrice, balanceBtc: account.balanceBtc, equityBtc: account.balanceBtc + unrealizedBtc,
-        unrealizedBtc, positionUsd: p, averagePrice: account.averagePrice, realizedBtcCum: account.realizedBtcCum,
-        feesBtcCum: account.feesBtcCum, fundingBtcCum: account.fundingBtcCum,
-        fundingThroughMs: account.fundingThroughMs, pendingFundingHours: account.pendingFundingHours.slice()};
-}
-
-function rebuild({point0, paperFills, fundingRows, bars, endMs}) {
-    let a = newAccount(point0.startingEquityBtc);
-    for (const f of paperFills.slice().sort((x, y) => x.barMs - y.barMs)) {
-        a = advance(a, {fundingRows, bars, toMs: f.barMs});
-        const bar = bars.find(b => b.time_ms === f.barMs);
-        if (!bar) {
-            throw new Error(`rebuild: no bar at ${f.barMs}`);
-        }
-        a = applyFill(a, {side: f.side, amountUsd: f.amount, bar, cause: f.cause}).account;
-    }
-    a = advance(a, {fundingRows, bars, toMs: endMs});
-    return {account: a, series: []};
-}
-
-/** The paper-account module of section 5.3, with every call recorded. */
+/** The real paper-account module (section 5.3), with every call recorded. */
 function fakePaperAccount() {
     const calls = [];
-    const wrap = (name, fn) => (...args) => {
+    const wrap = (name) => (...args) => {
         calls.push({method: name});
-        return fn(...args);
+        return paperAccount[name](...args);
     };
-    return {calls, newAccount: wrap('newAccount', newAccount), applyFill: wrap('applyFill', applyFill),
-        advance: wrap('advance', advance), snapshotOf: wrap('snapshotOf', snapshotOf),
-        rebuild: wrap('rebuild', rebuild)};
+    return {calls, newAccount: wrap('newAccount'), applyFill: wrap('applyFill'), advance: wrap('advance'),
+        snapshotOf: wrap('snapshotOf'), rebuild: wrap('rebuild')};
 }
 
 /** Hourly rows `(from, to]` at one rate. */
@@ -435,4 +295,4 @@ function minuteBarsAt(fromMs, toMs, price) {
 }
 
 module.exports = {fakeClock, HorizonReached, fakeReader, PublicReadError, fakeLedgerStore, fakePaperAccount,
-    hourlyRows, minuteBarsAt, FIELDS, APPEND_KINDS, ALERT_CODES, APPROVAL_ID};
+    hourlyRows, minuteBarsAt, APPEND_KINDS, ALERT_CODES, APPROVAL_ID};

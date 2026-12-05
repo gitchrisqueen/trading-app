@@ -45,6 +45,9 @@ writes the first line of its ledger.
   with `loginctl show-user <user> -p Linger`, which must print `Linger=yes`.
 - Keep the scratch folder of the rehearsal out of the system temporary folders (the units have `PrivateTmp=yes`) and
   outside the checkout. Under the home folder it is only visible if it is bound, as step 2 and step 4 do.
+- The runner unit's `ExecStartPre=` runs `git status --porcelain` in the checkout and fails the start on any output
+  (the clean-checkout part of OF4). `git` must be on the user manager's `PATH`, and the checkout must hold no
+  modified or untracked file that `.gitignore` does not cover: `npm ci` writes only `node_modules/`, which it covers.
 - After every edit of a unit, a drop-in or the timer, run `systemctl --user daemon-reload`. Without it the running
   manager keeps the old values.
 

@@ -71,6 +71,55 @@ describe('carry-fwd-paper.service', () => {
         expect(one(unit, 'Service', 'ExecStart')).toBe('/usr/bin/env node scripts/forward/carry-paper.js');
     });
 
+    test('ruling 4: ExecStartPre fails the start unless git status --porcelain of the checkout is empty', () => {
+        const pre = one(unit, 'Service', 'ExecStartPre');
+        expect(pre.startsWith("/usr/bin/env sh -c '")).toBe(true);
+        expect(pre.endsWith("'")).toBe(true);
+        expect(pre).toContain('out=$$(git --no-optional-locks -C <CHECKOUT> status --porcelain) || {');
+        expect(pre).toContain('test -z "$$out" || {');
+        // systemd turns $$ into $; a lone $ would be expanded by systemd itself
+        expect(pre.replace(/\$\$/g, '')).not.toContain('$');
+        expect(pre.match(/ALERT \| carry-fwd \| OF4 clean checkout: /g)).toHaveLength(2);
+    });
+
+    test('ruling 4: the ExecStartPre shell passes a clean checkout, fails a dirty one or a non-repository', () => {
+        const {execFileSync, spawnSync} = require('child_process');
+        const os = require('os');
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'carry-units-'));
+        try {
+            const repo = path.join(tmp, 'checkout');
+            fs.mkdirSync(repo);
+            const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t',
+                ...args], {stdio: 'pipe'});
+            git('init', '-q');
+            fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+            fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n');
+            git('add', '.');
+            git('commit', '-q', '-m', 'x');
+            const pre = one(unit, 'Service', 'ExecStartPre');
+            const script = (dir) => pre.slice("/usr/bin/env sh -c '".length, -1).replace(/\$\$/g, '$')
+                .replace(/<CHECKOUT>/g, dir);
+            const runIn = (dir) => spawnSync('/bin/sh', ['-c', script(dir)], {encoding: 'utf8',
+                env: {PATH: process.env.PATH, HOME: tmp}});
+            expect(runIn(repo).status).toBe(0);
+            fs.mkdirSync(path.join(repo, 'node_modules'));
+            fs.writeFileSync(path.join(repo, 'node_modules', 'x.js'), '');
+            expect(runIn(repo).status).toBe(0);
+            fs.writeFileSync(path.join(repo, 'untracked.txt'), '');
+            let r = runIn(repo);
+            expect(r.status).toBe(1);
+            expect(r.stderr).toMatch(/OF4 clean checkout: the checkout has a modified or untracked file/);
+            fs.rmSync(path.join(repo, 'untracked.txt'));
+            fs.writeFileSync(path.join(repo, 'a.txt'), 'changed\n');
+            expect(runIn(repo).status).toBe(1);
+            r = runIn(path.join(tmp, 'not-a-repo'));
+            expect(r.status).toBe(1);
+            expect(r.stderr).toMatch(/OF4 clean checkout: git status failed/);
+        } finally {
+            fs.rmSync(tmp, {recursive: true, force: true});
+        }
+    });
+
     test('sets only the four variables section 5.1 allows', () => {
         const names = values(unit, 'Service', 'Environment').map((v) => v.split('=')[0]).sort();
         expect(names).toEqual(['CARRY_FWD_CONFIG_SHA256', 'CARRY_FWD_EXPECTED_COMMIT', 'CARRY_FWD_POINT0',

@@ -170,6 +170,27 @@ describe('decisionRecord: the ledger\'s decision fields (section 5.3)', () => {
             'coverage']);
     });
 
+    // Each reason of decide() maps onto one of the five strings the ledger allows, and the record passes the real
+    // ledger's allowlist (src/forward/ledger.js, KINDS.decision): every field present, none extra
+    const {KINDS} = require('../src/forward/ledger');
+    const allowed = (record) => Object.keys(KINDS.decision).every(k => KINDS.decision[k](record[k])) &&
+        Object.keys(record).length === Object.keys(KINDS.decision).length;
+    const sparse = rows.filter((r, i) => i % 5 !== 0);
+    test.each([
+        ['direction change', rows, 0, 'trade', 'sell'],
+        ['at target', rows, -10120, 'hold', null],
+        ['outside band', rows, -5000, 'trade', 'sell'],
+        ['inside band', rows, -10000, 'hold', null],
+        ['coverage', sparse, -10120, 'skip', null],
+    ])('reason %p: action and side as the ledger requires', (reason, fundingRows, position, action, side) => {
+        const d = core.decide({now, fundingRows, equity: 1, price: 10125.5, position});
+        const r = core.decisionRecord(d, live);
+        expect(r).toMatchObject({reason, action, side, orderAmount: action === 'trade' ? Math.abs(r.target -
+            position) : 0});
+        expect(core.DECISION_REASONS).toContain(r.reason);
+        expect(allowed(r)).toBe(true);
+    });
+
     test('the core has no paper fill of its own: that is the paper-account module\'s', () => {
         expect(core.paperFill).toBeUndefined();
     });

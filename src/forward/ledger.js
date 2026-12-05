@@ -113,7 +113,9 @@ const KINDS = Object.freeze({
         positionAfter: num, averagePriceAfter: nonNeg, retries: nat,
     },
     snapshot: {
-        atMs: nat, reason: oneOf('daily', 'end', 'stop', 'restart'), pointMs: nat, markBarMs: nat, markPrice: pos,
+        // `pointMs` is null on a restart snapshot (coordinator ruling 5 on #338, 2026-12-05): it marks no daily point
+        atMs: nat, reason: oneOf('daily', 'end', 'stop', 'restart'), pointMs: orNull(nat), markBarMs: nat,
+        markPrice: pos,
         balanceBtc: num, equityBtc: num, equityUsd: num, unrealizedBtc: num, positionUsd: num, averagePrice: nonNeg,
         realizedBtcCum: num, feesBtcCum: nonNeg, fundingBtcCum: num, fundingThroughMs: orNull(nat),
         pendingFundingHours: listOf(72, nat), peakEquityUsd: num, peakEquityBtc: num, drawdownUsd: num,
@@ -124,8 +126,11 @@ const KINDS = Object.freeze({
             ...RL_CODES, ...OF_CODES),
         pointMs: orNull(nat), positionUsd: orNull(num), values: listOf(4, num),
     },
+    // `lastSnapshotSeq` is null when the attempt stops before its first snapshot (an OF5 stop at point 0, or OF1 when
+    // the first two days are missed): section 3.3 has such stops write `stopped` after the POINT0 line
     stopped: {
-        atMs: nat, cause: matches(STOP_CAUSE), positionUsd: num, closeFillSeq: orNull(nat), lastSnapshotSeq: nat,
+        atMs: nat, cause: matches(STOP_CAUSE), positionUsd: num, closeFillSeq: orNull(nat),
+        lastSnapshotSeq: orNull(nat),
     },
 });
 

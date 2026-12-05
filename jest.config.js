@@ -369,18 +369,18 @@ module.exports = {
             "functions": 93,
             "lines": 99
         },
-        // Funding-carry benchmark (issue #101). Measured 100 / 100 / 100 / 100 (statements / branches / functions /
-        // lines).
-        // Carry paper runner (issue #338): the skeleton and the daily loop. Floors just under measured 2026-12-05.
+        // Carry paper runner (issue #338): the skeleton and the daily loop on the real reader, ledger and paper-account
+        // module. Floors just under measured 2026-12-05 (carry-paper.js 99.24 / 95.3 / 94.11 / 99.23, checks
+        // 100 / 96.61 / 100 / 100, loop 99.37 / 95.92 / 97.14 / 99.35, modules 100).
         "**/scripts/forward/carry-paper.js": {
-            "statements": 98,
-            "branches": 93,
-            "functions": 90,
-            "lines": 98
+            "statements": 99,
+            "branches": 95,
+            "functions": 94,
+            "lines": 99
         },
         "**/scripts/forward/carry-paper-checks.js": {
             "statements": 99,
-            "branches": 93,
+            "branches": 96,
             "functions": 99,
             "lines": 99
         },
@@ -399,7 +399,7 @@ module.exports = {
         "**/scripts/forward/carry-paper-loop.js": {
             "statements": 99,
             "branches": 95,
-            "functions": 96,
+            "functions": 97,
             "lines": 99
         },
         "**/scripts/forward/carry-paper-modules.js": {
@@ -408,6 +408,8 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Funding-carry benchmark (issue #101). Measured 100 / 100 / 100 / 100 (statements / branches / functions /
+        // lines).
         "**/src/strategies/carry.js": {
             "statements": 99,
             "branches": 99,

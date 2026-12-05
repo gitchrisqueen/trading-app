@@ -146,6 +146,30 @@ describe('a daily point: the reads, the snapshot, the decision and the fill (sec
         const read1 = callsOf(r.reader, 'minuteBars').filter(c => c.toMs === P0 + DAY)[0];
         expect(read1.fromMs).toBe(P0);
         expect(snap1.fundingThroughMs).toBe(P0 + DAY);
+        // the funding read is the frozen rule's window, exclusive below: (T - 7 d, T], 168 rows
+        expect(callsOf(r.reader, 'fundingRows').filter(c => c.toMs === P0 + DAY)[0]).toMatchObject({
+            fromMs: P0 + DAY - 7 * DAY, toMs: P0 + DAY});
+        expect(d1.fundingRows).toHaveLength(168);
+        expect(d1.fundingRows[0].time_ms).toBe(P0 + DAY - 7 * DAY + HOUR);
+        expect(d1.lastRowMs).toBe(P0 + DAY);
+    });
+
+    test('ruling 3: the 08:00 row first readable at 08:01:48 is decided at the final try, exactly 08:01:50',
+        async () => {
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR,
+                reader: {rowAt: (t) => (t === P0 ? P0 + 108 * S : t + 2 * S)}});
+            const [dec] = ofKind(r.lines, 'decision');
+            expect(dec).toMatchObject({rowsUsed: 168, lastRowMs: P0, retries: 11, atMs: P0 + 110 * S});
+        });
+
+    test('ruling 3: no try starts after 08:01:50, even when slow reads push the grid past it', async () => {
+        // each call takes 4 s, so a try (server time, rows, bars) takes 12 s and the grid drifts
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, reader: {latencyMs: 4 * S,
+            rowAt: (t) => (t === P0 ? Infinity : t + 2 * S)}});
+        const tries = callsOf(r.reader, 'serverTime').filter(c => c.now < P0 + HOUR).map(c => c.now - P0);
+        expect(tries).toEqual([5, 17, 29, 41, 53, 65, 77, 89, 101].map(x => x * S));
+        // the 07:59 close is held, so it decides at 08:02:00 on the rows held
+        expect(ofKind(r.lines, 'decision')[0]).toMatchObject({rowsUsed: 167, atMs: P0 + 120 * S});
     });
 
     test('the 08:00 row arrives late: the runner decides at the first try that holds it', async () => {
@@ -162,9 +186,10 @@ describe('a daily point: the reads, the snapshot, the decision and the fill (sec
             const r = await attempt({start: P0 - MINUTE, horizon: P0 + DAY + HOUR,
                 reader: {rowAt: (t) => (t === P0 ? P0 + DAY : t + 2 * S)}});
             const tries = callsOf(r.reader, 'serverTime').filter(c => c.now < P0 + HOUR).map(c => c.now - P0);
-            expect(tries).toEqual([5, 15, 25, 35, 45, 55, 65, 75, 85, 95, 105].map(x => x * S));
+            // ruling 3: the 10 s grid from 08:00:05, then one final try at exactly 08:01:50
+            expect(tries).toEqual([5, 15, 25, 35, 45, 55, 65, 75, 85, 95, 105, 110].map(x => x * S));
             const [dec] = ofKind(r.lines, 'decision');
-            expect(dec).toMatchObject({rowsUsed: 167, lastRowMs: P0 - HOUR, retries: 10, atMs: P0 + 120 * S});
+            expect(dec).toMatchObject({rowsUsed: 167, lastRowMs: P0 - HOUR, retries: 11, atMs: P0 + 120 * S});
             const late = ofKind(r.lines, 'alert').filter(a => a.code === 'late-row');
             expect(late).toEqual([expect.objectContaining({pointMs: P0, values: [P0]})]);
             expect(late[0].atMs).toBeGreaterThan(P0 + DAY);
@@ -319,7 +344,7 @@ describe('OF5: the fixed start at point 0, through the ledger and the paper-acco
     test('equity other than exactly 1 BTC at point 0 refuses to decide', async () => {
         const paper = D.fakePaperAccount();
         const real = paper.newAccount;
-        paper.newAccount = (eq) => Object.assign({}, real(eq), {balanceBtc: 0.99});
+        paper.newAccount = (eq) => Object.assign({}, real(eq), {realizedBtcCum: -0.01});
         const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, paper});
         expect(kinds(r.lines)).toEqual(['point0', 'alert', 'stopped']);
         expect(r.lines[1]).toMatchObject({code: 'OF5', values: [0, 0.99]});
@@ -354,7 +379,8 @@ describe('restarts (sections 6 and 3.3: E4, OF3, OF6)', () => {
             expect(r.lines[7]).toMatchObject({pointMs: P0 + DAY, action: 'hold', positionBefore: -10000});
             expect(r.paper.calls.map(c => c.method)).toContain('rebuild');
             const restartReads = callsOf(r.reader, 'minuteBars').filter(c => c.now === P0 + 5 * HOUR);
-            expect(restartReads).toEqual([expect.objectContaining({fromMs: P0, toMs: P0 + 5 * HOUR})]);
+            // from a day before point 0, so the rebuild can mark point 0 at its 07:59 close
+            expect(restartReads).toEqual([expect.objectContaining({fromMs: P0 - DAY, toMs: P0 + 5 * HOUR})]);
         });
 
     test('a restart reads the bars since point 0 in chunks the reader can return', async () => {
@@ -363,9 +389,9 @@ describe('restarts (sections 6 and 3.3: E4, OF3, OF6)', () => {
         // the runner was dead for 25 days: OF1 will trip, but the rebuild reads come first
         const r = await attempt({start: P0 + 25 * DAY, horizon: P0 + 26 * DAY, store});
         const reads = callsOf(r.reader, 'minuteBars').filter(c => c.now === P0 + 25 * DAY);
-        expect(reads.map(c => [c.fromMs - P0, c.toMs - P0])).toEqual([[0, 10 * DAY], [10 * DAY, 20 * DAY],
-            [20 * DAY, 25 * DAY]]);
-        expect(reads.every(c => (c.toMs - c.fromMs) / MINUTE <= CONFIG.reader.maxRowsPerRead)).toBe(true);
+        expect(reads.map(c => [c.fromMs - P0, c.toMs - P0])).toEqual([[-DAY, 9 * DAY], [9 * DAY, 19 * DAY],
+            [19 * DAY, 25 * DAY]]);
+        expect(reads.every(c => (c.toMs - c.fromMs) / MINUTE <= CONFIG.reader.maxRows)).toBe(true);
     });
 
     test('OF3: the rebuilt position differs from the last snapshot\'s by more than 10 USD', async () => {
@@ -418,6 +444,20 @@ describe('restarts (sections 6 and 3.3: E4, OF3, OF6)', () => {
         expect(nonRetriable.code).toBe(1);
         expect(callsOf(nonRetriable.reader, 'fundingRows').length).toBe(1);
     });
+
+    test('public data that cannot rebuild the account (a day with no bar): one ALERT line, exit 1, no write',
+        async () => {
+            const store = D.fakeLedgerStore();
+            await attempt({start: P0 - MINUTE, horizon: P0 + DAY + HOUR, store});
+            const before = store.folders.get(DIR).length;
+            // every bar of the day before point 1 is gone: the rebuild has nothing to mark point 1 at
+            const r = await attempt({start: P0 + DAY + 5 * HOUR, horizon: P0 + 2 * DAY, store, reader: {
+                barPrice: (t) => (t >= P0 && t < P0 + DAY ? null : 10000)}});
+            expect(r.code).toBe(1);
+            expect(store.folders.get(DIR)).toHaveLength(before);
+            expect(r.err).toEqual([expect.stringMatching(
+                /^ALERT \| carry-fwd \| restart: the account cannot be rebuilt from the public data \(paperaccount/)]);
+        });
 
     test('a ledger whose first line is not POINT0 is refused', async () => {
         const fake = {firstLine: () => ({kind: 'alert'})};
@@ -542,6 +582,13 @@ describe('a restart after a day already recorded as missed', () => {
     });
 });
 
+/**
+ * Bars around point 0, around the end point and at every 07:59 in between: the restart's rebuild marks every daily
+ * point at its 07:59 close, and the gaps keep the 182-day read small.
+ */
+const sparseBars = (end) => (t) => (t <= P0 + HOUR || t >= end - 2 * HOUR || (t - (P0 - MINUTE)) % DAY === 0 ? 10000
+    : null);
+
 /** A ledger short since point 0 with a hold decided every day to the cap; the restart lands one hour before P. */
 async function storeAtCap() {
     const store = D.fakeLedgerStore();
@@ -595,7 +642,7 @@ describe('the end of the test (section 3.1)', () => {
         const store = await storeAtCap();
         const r = await attempt({start: end - HOUR, horizon: end + DAY, store, reader: {
             barAt: (t) => (t >= end - MINUTE ? Infinity : t + MINUTE + S),
-            barPrice: (t) => (t <= P0 + HOUR || t >= end - 2 * HOUR ? 10000 : null)}});
+            barPrice: sparseBars(end)}});
         expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['restart', 'read-failed', 'read-failed']);
         expect(r.lines[r.lines.length - 1]).toMatchObject({cause: 'end', positionUsd: -10000, closeFillSeq: null});
     });
@@ -611,7 +658,7 @@ describe('the end of the test (section 3.1)', () => {
         const r = await attempt({start: end - HOUR, horizon: end + DAY, store, hooks: {
             poll: ({run}) => (run.exNow() >= P0 + when ? 'owner' : null)},
         reader: {barAt: (t) => barAt(t, end),
-            barPrice: (t) => (t <= P0 + HOUR || t >= end - 2 * HOUR ? 10000 : null)}});
+            barPrice: sparseBars(end)}});
         expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'owner'})]);
         expect(ofKind(r.lines, 'snapshot').filter(x => x.reason === 'end'))
             .toHaveLength(name === 'the end fill read' ? 1 : 0);
@@ -630,9 +677,61 @@ describe('the end of the test (section 3.1)', () => {
     });
 });
 
+describe('ruling 5: only daily and end snapshots move the running peaks', () => {
+    test('a restart at a higher equity does not raise the peak the next daily snapshot is measured from',
+        async () => {
+            const store = D.fakeLedgerStore();
+            // short from point 0 at 10,000; the price falls to 9,000 by the restart, then is back at 10,000
+            const price = (t) => (t >= P0 + 4 * HOUR && t < P0 + 6 * HOUR ? 9000 : 10000);
+            await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store, reader: {barPrice: price}});
+            const r = await attempt({start: P0 + 5 * HOUR, horizon: P0 + DAY + HOUR, store,
+                reader: {barPrice: price}});
+            const [daily0, restart, daily1] = ofKind(r.lines, 'snapshot');
+            expect(restart).toMatchObject({reason: 'restart', pointMs: null, markPrice: 9000});
+            expect(restart.peakEquityBtc).toBeGreaterThan(daily0.peakEquityBtc);
+            expect(daily1.reason).toBe('daily');
+            expect(daily1.peakEquityBtc).toBe(Math.max(daily0.peakEquityBtc, daily1.equityBtc));
+            expect(daily1.peakEquityBtc).toBeLessThan(restart.peakEquityBtc);
+            // a second restart restores the peaks from the last daily snapshot, not from the restart one
+            const again = await attempt({start: P0 + DAY + 5 * HOUR, horizon: P0 + 2 * DAY + HOUR, store,
+                reader: {barPrice: price}});
+            const daily2 = ofKind(again.lines, 'snapshot').filter(x => x.reason === 'daily').pop();
+            expect(daily2.pointMs).toBe(P0 + 2 * DAY);
+            expect(daily2.peakEquityBtc).toBe(Math.max(daily1.peakEquityBtc, daily2.equityBtc));
+        });
+});
+
+describe('nothing is appended after the stopped line', () => {
+    test('a hook that writes stopped and lets the loop go on makes the next append throw', async () => {
+        await expect(attempt({start: P0 - MINUTE, horizon: P0 + HOUR, hooks: {checkLimits: ({after, run}) => {
+            if (after === 'snapshot') {
+                run.append('stopped', {cause: 'owner', positionUsd: 0, closeFillSeq: null,
+                    lastSnapshotSeq: run.lastSnapshotSeq()});
+            }
+            return null;
+        }}})).rejects.toThrow(/refused a decision line after the stopped line/);
+    });
+
+    test('every stop path leaves stopped as the last line', async () => {
+        const missing = new Set([P0 - MINUTE, P0 + DAY - MINUTE]);
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + 5 * DAY,
+            reader: {barPrice: (t) => (missing.has(t) ? null : 10000)}});
+        expect(kinds(r.lines).pop()).toBe('stopped');
+        expect(ofKind(r.lines, 'snapshot')).toEqual([]);
+    });
+});
+
 describe('the loop never computes the account itself', () => {
     test('its source names no fee rate, tick or funding formula: those are the paper-account module\'s', () => {
         const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'forward', 'carry-paper-loop.js'), 'utf8');
         expect(src).not.toMatch(/0\.00035|slippage\s*\*|interest_1h\s*\*|\/\s*\(60\s*\*/);
+    });
+
+    test('nor equity in USD, a peak or a drawdown: snapshotOf gives them', () => {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'forward', 'carry-paper-loop.js'), 'utf8')
+            .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+        expect(src).not.toMatch(/equityBtc\s*\*|Math\.max\([^)]*[Ee]quity|1\s*-\s*\w*[Ee]quity|peakUsd|peakBtc/);
+        // OF3's position comes from rebuild(), not from a sum of the fills
+        expect(src).not.toMatch(/pos\s*\+=|position\w*\s*\+=/);
     });
 });

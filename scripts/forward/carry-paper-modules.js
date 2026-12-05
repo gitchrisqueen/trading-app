@@ -8,7 +8,8 @@
  * module (#345). Each is loaded only when the runner starts, by a literal `require`, so the never-orders proof
  * (__tests__/forward.carry-paper-never-orders.unit.test.js) walks each module as soon as its file exists.
  *
- * Until a module has merged, loading it throws, and the runner refuses to start with one ALERT line.
+ * All three have merged (PRs #347, #348 and #350). If a checkout lacks one, loading it throws, and the runner refuses
+ * to start with one ALERT line.
  */
 
 /** The paths, from the repository root, of the modules below. The never-orders proof reads this list. */
@@ -28,7 +29,7 @@ function notLanded(name, err) {
     return e;
 }
 
-/** The public data reader module (#343): exports `createPublicReader({host, timeoutMs})`. */
+/** The public data reader module (#343): exports `createPublicReader` and its limits as constants. */
 function readerModule() {
     try {
         return require('../../src/forward/publicreader');
@@ -37,7 +38,7 @@ function readerModule() {
     }
 }
 
-/** The ledger module (#345): exports `createLedger({dir, point0})` and `openLedger({dir})`. */
+/** The ledger module (#345): exports `createLedger({dir, point0})` and `openLedger({dir, expectedPoint0})`. */
 function ledgerModule() {
     try {
         return require('../../src/forward/ledger');

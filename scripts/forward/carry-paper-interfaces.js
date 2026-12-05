@@ -4,10 +4,10 @@
 
 /**
  * What the carry paper runner (scripts/forward/carry-paper.js, issue #338) is given, in one place. The shapes are
- * section 5.3 of docs/go-no-go/forward-test-carry-testnet.md as merged (b74351b). The reader, the ledger and the
- * paper-account module belong to the data build (lane B: #343 and #345). The runner only calls them; it never
- * reimplements them. Until they merge, the tests use doubles built to section 5.3 (__mocks__/carryPaperDoubles.js),
- * and scripts/forward/carry-paper-modules.js names the module paths the runner will load.
+ * section 5.3 of docs/go-no-go/forward-test-carry-testnet.md as merged (b74351b), with the details the data build
+ * settled when it merged: the reader `src/forward/publicreader.js` (#343, PR #347), the ledger `src/forward/ledger.js`
+ * and the paper-account module `src/forward/paperaccount.js` (#345, PRs #348 and #350). The runner only calls them;
+ * it never reimplements them. scripts/forward/carry-paper-modules.js loads them.
  *
  * The runner's own seams for #339 (risk limits, the kill switch and the stop procedure) are HOOK_NAMES below.
  */
@@ -18,9 +18,9 @@
  * @typedef {Object} Reader
  * @property {function(): Promise<{ms: number}>} serverTime                         `public/get_time`
  * @property {function({fromMs: number, toMs: number}): Promise<Array<FundingRow>>} fundingRows
- *           hourly rows, oldest first (`public/get_funding_rate_history`). The runner filters the window it needs
- *           itself, so the reader's bound at `fromMs` (section 5.3 says `fromMs < time_ms`, the coordinator's ruling
- *           on #343 says `fromMs <= time_ms`) does not change a decision
+ *           hourly rows with `fromMs < time_ms <= toMs`, oldest first (`public/get_funding_rate_history`). The
+ *           runner calls it with `fromMs = T - 7 d`, `toMs = T`: the frozen rule's window, 168 rows. A row in the
+ *           window off the hour or with a non-finite rate throws a non-retriable PublicReadError (`bad-shape`)
  * @property {function({fromMs: number, toMs: number}): Promise<Array<MinuteBar>>} minuteBars
  *           the bars that start in `[fromMs, toMs)`, oldest first (`public/get_tradingview_chart_data`, resolution 1)
  * @property {function(number): Promise<(MinuteBar|null)>} minuteBar  the bar that starts at `ms`, or null
@@ -30,6 +30,7 @@
  * @typedef {Object} FundingRow
  * @property {number} time_ms      the END of the hour the row covers
  * @property {number} interest_1h
+ * @property {number} interest_8h
  */
 
 /**
@@ -52,7 +53,8 @@
 
 /**
  * The ledger module: `createLedger({dir, point0})` writes the POINT0 line and fails if `ledger.jsonl` exists;
- * `openLedger({dir})` opens an existing one and verifies its chain.
+ * `openLedger({dir, expectedPoint0})` opens an existing one, verifies its chain and requires its POINT0 line to equal
+ * `expectedPoint0` (the runner always passes it). Nothing can be appended after the `stopped` line.
  * @typedef {Object} LedgerModule
  */
 
@@ -63,9 +65,11 @@
  * @property {function(Object, {side: string, amountUsd: number, bar: MinuteBar, cause: string}):
  *           {account: Object, fill: Object}} applyFill
  * @property {function(Object, {fundingRows: Array, bars: Array, toMs: number}): Object} advance
- * @property {function(Object, {markPrice: number, markBarMs: number}): Object} snapshotOf
+ * @property {function(Object, {markPrice: number, markBarMs: number, peaks: (Object|null)}): Object} snapshotOf
+ *           every `snapshot` value, `equityUsd`, the peaks and the drawdowns included; `peaks` are the running
+ *           peaks (`{peakEquityUsd, peakEquityBtc}`, null before the first)
  * @property {function({point0: Object, paperFills: Array, fundingRows: Array, bars: Array, endMs: number}):
- *           {account: Object}} rebuild
+ *           {account: Object, series: Array, fills: Array}} rebuild
  */
 
 /** The kinds the runner appends (section 5.3). `point0` is line 0 and only `createLedger` writes it. */
@@ -135,7 +139,10 @@ function assertHooks(hooks) {
 
 /**
  * Whether a failed read may be tried again. Section 5.3: a failed call throws a PublicReadError with a boolean
- * `retriable`. Anything else (a bug, a malformed reply the reader did not classify) is not retried.
+ * `retriable`. Anything else (a bug, a malformed reply the reader did not classify) is not retried. This is the one
+ * place that decides: an error it does not accept ends the read at once (a missed day for a decision read, OF6 for a
+ * fill read, exit 1 for the restart reads). The reader's non-retriable `bad-shape` is one such error (coordinator
+ * ruling, 2026-12-05).
  */
 function isRetriable(err) {
     return Boolean(err) && err.name === 'PublicReadError' && err.retriable === true;
