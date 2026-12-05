@@ -26,6 +26,7 @@ const HOUR_MS = 3600000;
 const DAY_MS = 86400000;
 const EIGHT_HOURS_MS = 8 * HOUR_MS;     // simbroker.js:29
 const EPS = 1e-9;                       // simbroker.js:30
+const MAX_DAYS = 400;                   // a bound on rebuild's daily loop; the test runs far fewer days
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
@@ -220,6 +221,9 @@ function snapshotOf(account, {markPrice, markBarMs, peaks}) {
  */
 function rebuild({point0, paperFills, fundingRows, bars, endMs}) {
     need(point0 && Number.isSafeInteger(point0.point0Ms), 'point0 needs point0Ms');
+    need(Number.isSafeInteger(endMs) && endMs >= point0.point0Ms && endMs - point0.point0Ms <= MAX_DAYS * DAY_MS,
+        `endMs must be an integer from point0Ms to ${MAX_DAYS} days after it`);
+    need(Array.isArray(paperFills) && Array.isArray(fundingRows), 'paperFills and fundingRows must be arrays');
     checkSorted(bars, 'bars');
     const byTime = new Map(bars.map((bar) => [bar.time_ms, bar]));
     const fills = paperFills.map((f, i) => ({f, i})).sort((x, y) => x.f.barMs - y.f.barMs || x.i - y.i);

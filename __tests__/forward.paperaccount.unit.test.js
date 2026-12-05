@@ -421,6 +421,24 @@ describe('rebuild', () => {
     });
 });
 
+describe('rebuild input bounds', () => {
+    const P0 = Date.UTC(2026, 11, 7, 8);
+    const call = (patch) => () => pa.rebuild(Object.assign({point0: {point0Ms: P0, startingEquityBtc: 1},
+        paperFills: [], fundingRows: [], bars: [{time_ms: P0 - 60000, open: 1, close: 1}], endMs: P0}, patch));
+
+    test('endMs must be an integer from point0Ms to 400 days after it', () => {
+        expect(call({})().series).toHaveLength(1);
+        for (const endMs of [Infinity, NaN, undefined, null, '5', P0 - 1, P0 + 401 * 86400000, P0 + 0.5]) {
+            expect(call({endMs})).toThrow(/paperaccount: endMs/);
+        }
+    });
+
+    test('paperFills and fundingRows must be arrays', () => {
+        expect(call({paperFills: null})).toThrow(/paperaccount/);
+        expect(call({fundingRows: {}})).toThrow(/paperaccount/);
+    });
+});
+
 describe('purity', () => {
     test('no argument is changed, and the same inputs give equal outputs', () => {
         const deepFreeze = (v) => {
