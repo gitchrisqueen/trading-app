@@ -473,6 +473,15 @@ async function runAttempt(ctx) {
         return false;
     }
 
+    /** The end point P as the fills known now fix it: the first daily point at which `isEnd` holds. */
+    function firstEnd() {
+        let T = point0Ms;
+        while (!isEnd(T)) {
+            T += DAY_MS;
+        }
+        return T;
+    }
+
     /** Point P: the `end` snapshot, no decision, the end close of a short, then `stopped`. */
     async function endPoint(P, {resume = false} = {}) {
         if (!resume) {
@@ -646,7 +655,8 @@ async function runAttempt(ctx) {
     if (started !== null) {
         return started;
     }
-    let T = Math.max(point0Ms, pointAtOrBefore(exNow()));
+    // A restart after P (no `end` snapshot yet) still ends the test at P, never at a later point
+    let T = Math.min(Math.max(point0Ms, pointAtOrBefore(exNow())), firstEnd());
     // Never past the end point P: a late start on P's day still ends the test there
     while (!isEnd(T) && (S.decided.has(T) || S.missed.has(T) || exNow() > T + t.decisionLastTryMs)) {
         T += DAY_MS;

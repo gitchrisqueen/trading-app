@@ -745,6 +745,35 @@ describe('the end point P on a restart (section 3.1)', () => {
             expect(last.closeFillSeq).toBe(endFills[0].seq);
         });
 
+    const nothingAfter = (lines, P) => lines.filter(l => typeof l.pointMs === 'number' && l.pointMs > P);
+
+    test('a restart a day after the cap P, with no end record yet, ends the test at P', async () => {
+        const store = await storeAtCap();
+        const r = await attempt({start: end + DAY + 5 * MINUTE, horizon: end + 3 * DAY, store,
+            reader: {barPrice: sparseBars(end)}});
+        expect(r.code).toBe(0);
+        expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: -10000});
+        expect(nothingAfter(r.lines, end)).toEqual([]);
+        // P's reads are past their deadlines: two read-failed alerts at P, and no OF1
+        expect(ofKind(r.lines, 'alert').filter(a => a.code !== 'restart').map(a => [a.code, a.pointMs]))
+            .toEqual([['read-failed', end], ['read-failed', end]]);
+    });
+
+    test('a restart two days after a round-trip P, with no end record yet, ends the test at P', async () => {
+        const P = P0 + 56 * DAY;
+        const reader = {rowRate: (t) => (t <= P0 ? HIGH : LOW)};
+        const store = D.fakeLedgerStore();
+        await attempt({start: P0 - MINUTE, horizon: P - HOUR, store, reader});
+        const fills = ofKind(store.folders.get(DIR), 'paperFill');
+        expect(fills.map(f => loop.fillKind(f))).toEqual(['entry', 'exit']);
+        const r = await attempt({start: P + 2 * DAY + 5 * MINUTE, horizon: P + 4 * DAY, store, reader});
+        expect(r.code).toBe(0);
+        expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: 0});
+        expect(nothingAfter(r.lines, P)).toEqual([]);
+        expect(ofKind(r.lines, 'decision').filter(d => d.pointMs >= P)).toEqual([]);
+        expect(ofKind(r.lines, 'alert').filter(a => a.code === 'OF1')).toEqual([]);
+    }, 60000);
+
     test('a restart between the end snapshot and the close fill books one end fill and writes stopped', async () => {
         const store = await storeAtCap();
         // the end bar is late, and the runner dies while it waits for it

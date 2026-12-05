@@ -107,7 +107,8 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    `CARRY_FWD_EXPECTED_COMMIT=<commit> CARRY_FWD_CONFIG_SHA256=<sha> TRADING_KILL_SWITCH_FILE=<kill-switch path>
    CARRY_FWD_POINT0=<throwaway> node scripts/forward/carry-paper.js --preflight`, in the checkout. It must refuse if
    the state folder is not empty, and it writes nothing. At this point the folder is empty, so a pass is exit code 0
-   with every start check printed; the state folder must still be empty afterwards.
+   with every start check printed; the state folder must still be empty afterwards. (`TRADING_KILL_SWITCH_FILE` is
+   not read by the runner until #339 adds its comparison with the config's kill-switch path.)
 9. Run the freeze: open the freeze PR and merge it. Repeat the state-folder check of step 8 with the real
    `CARRY_FWD_POINT0` and record its output as a comment on the freeze PR.
 10. Once the forward frozen commit holds #339 (see Install), set `CARRY_FWD_POINT0` in the real unit, enable it and
