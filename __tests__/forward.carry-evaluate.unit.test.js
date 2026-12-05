@@ -1,0 +1,615 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const sim = require('./fixtures/forward/carry-sim');
+const ledgerLib = require('../src/forward/ledger');
+const ev = require('../src/forward/evaluate');
+const cli = require('../scripts/forward/carry-evaluate');
+
+const ROOT = path.resolve(__dirname, '..');
+const APPROVAL = 'ruling-279-2026-12-05';
+const {DAY, MIN, POINT0_MS: P0} = sim;
+const POINT0 = {point0Ms: P0, point0: new Date(P0).toISOString(), attemptId: 'a1', commit: 'a'.repeat(40),
+    configSha256: 'b'.repeat(64), startingEquityBtc: 1, approvalId: APPROVAL, schema: 1};
+const scratch = [];
+
+afterAll(() => scratch.forEach((dir) => fs.rmSync(dir, {recursive: true, force: true})));
+
+const tmp = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'carry-eval-test-'));
+    scratch.push(dir);
+    return dir;
+};
+
+const trip = (h) => {
+    const d = (h - P0) / DAY;
+    return d > 1 && d < 12 ? 0.00002 : d >= 12 ? -0.00002 : 0;
+};
+const always = (h) => (h > 0 ? 0.00002 : 0);
+const never = () => 0;
+
+/** A runner's whole attempt: public data, a real ledger folder, and what C would be (the same rule, same data). */
+function attempt({days = 20, rate = trip, price = sim.wave, simOptions = {}} = {}) {
+    const data = sim.makeData({startMs: P0 - 8 * DAY, endMs: P0 + days * DAY, price, rate});
+    const dir = path.join(tmp(), 'state');
+    const led = ledgerLib.createLedger({dir, point0: POINT0});
+    const out = sim.simulate(Object.assign({append: (k, r) => led.append(k, r), data, days}, simOptions));
+    return {dir, data, c: out.c, endMs: out.endMs};
+}
+
+/** The same attempt as records in memory (for the checks that take records), without a ledger file. */
+function inMemory({days = 20, rate = trip, price = sim.wave, simOptions = {}} = {}) {
+    const data = sim.makeData({startMs: P0 - 8 * DAY, endMs: P0 + days * DAY, price, rate});
+    const led = sim.memoryLedger();
+    const out = sim.simulate(Object.assign({append: led.append, data, days}, simOptions));
+    return {records: led.records, data, c: out.c, endMs: out.endMs};
+}
+
+const evaluate = (a, extra = {}) => ev.evaluate(Object.assign({point0: POINT0, records: a.records, data: a.data,
+    c: a.c}, extra));
+
+function guardDir() {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'holdout.json'), JSON.stringify({holdoutStart: '2025-12-01T00:00:00.000Z',
+        holdoutEnd: null, frozenAt: '2026-12-02'}));
+    return dir;
+}
+
+const guardLines = (dir) => {
+    const file = path.join(dir, 'holdout-access.jsonl');
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(JSON.parse) : [];
+};
+
+/** Run the command on an attempt with stub data and a stub C. */
+async function runCommand(a, {killSwitch, approvalId = APPROVAL, deps = {}} = {}) {
+    const evalDir = guardDir();
+    const out = path.join(tmp(), 'out');
+    const args = {ledger: a.dir, approvalId, out, killSwitch};
+    const done = await cli.runEvaluation(args, Object.assign({now: () => new Date('2027-02-01T00:00:00Z'), evalDir,
+        commitSha: 'c'.repeat(40), loadData: () => a.data, runC: async () => a.c}, deps));
+    return Object.assign(done, {out, evalDir});
+}
+
+describe('the verdict, through the command', () => {
+    test('a faithful runner passes, with one guarded read and the files written', async () => {
+        const trialsBefore = fs.existsSync(path.join(ROOT, 'eval', 'trials')) ?
+            fs.readdirSync(path.join(ROOT, 'eval', 'trials')).sort() : null;
+        const a = attempt();
+        const done = await runCommand(a);
+        const r = done.result;
+        expect(r.verdict.result).toBe('Passes');
+        expect(Object.keys(r.criteria)).toEqual(['F1', 'F2', 'F3', 'F4', 'F5', 'E1', 'E2', 'E3', 'E4']);
+        Object.values(r.criteria).forEach((c) => expect(c.pass).toBe(true));
+        expect(r.series.A).toBe('removed (paper mode)');
+        expect(r.attempt).toMatchObject({cause: 'end', days: 20, roundTripComplete: true, stateChangeFills: 2});
+        const lines = guardLines(done.evalDir);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatchObject({purpose: 'forward', approvalId: APPROVAL, outcome: 'allowed',
+            from: new Date(P0 - 8 * DAY).toISOString(), to: new Date(a.endMs + MIN).toISOString()});
+        expect(r.inputs.guard).toMatchObject({approvalId: APPROVAL, purpose: 'forward', readCount: 1});
+        expect(JSON.parse(fs.readFileSync(path.join(done.out, 'result.json'), 'utf8'))).toEqual(r);
+        expect(fs.readFileSync(path.join(done.out, 'report.md'), 'utf8')).toMatch(/\| F1 \| holds \|/);
+        const trialsAfter = fs.existsSync(path.join(ROOT, 'eval', 'trials')) ?
+            fs.readdirSync(path.join(ROOT, 'eval', 'trials')).sort() : null;
+        expect(trialsAfter).toEqual(trialsBefore);
+    });
+
+    test('the same inputs give the same result.json byte for byte', async () => {
+        const a = attempt({days: 16});
+        const first = await runCommand(a);
+        const second = await runCommand(a);
+        expect(fs.readFileSync(path.join(second.out, 'result.json'), 'utf8'))
+            .toBe(fs.readFileSync(path.join(first.out, 'result.json'), 'utf8'));
+        expect(fs.readFileSync(path.join(second.out, 'report.md'), 'utf8'))
+            .toBe(fs.readFileSync(path.join(first.out, 'report.md'), 'utf8'));
+    });
+
+    test('an income below the costs fails F4 alone, and the verdict is Fails', () => {
+        const brief = (h) => {
+            const d = (h - P0) / DAY;
+            return d > 2 && d < 5 ? 0.00002 : d >= 5 ? -0.00002 : 0;
+        };
+        const r = evaluate(inMemory({rate: brief}));
+        expect(r.criteria.F4.pass).toBe(false);
+        expect(r.criteria.F4.netUsd).toBeLessThan(0);
+        ['F1', 'F2', 'F3', 'F5', 'E1', 'E2', 'E3', 'E4'].forEach((k) => expect(r.criteria[k].pass).toBe(true));
+        expect(r.verdict.result).toBe('Fails');
+        expect(r.verdict.sentence).toMatch(/failed its forward paper test \(F4 -\d+\.\d\d USD\)/);
+    });
+
+    test('no entry in the window is "Too few to tell", and an entry 14 days before P is judged', () => {
+        const few = evaluate(inMemory({days: 20, rate: never}));
+        expect(few.verdict.result).toBe('Too few to tell');
+        expect(few.verdict.sentence).toMatch(/\(0 entries in 20 days\)/);
+        const early = evaluate(inMemory({days: 20, rate: always}));
+        expect(early.attempt.roundTripComplete).toBe(false);
+        expect(early.verdict.result).toBe('Passes');
+        const late = evaluate(inMemory({days: 20, rate: (h) => ((h - P0) / DAY > 9 ? 0.00002 : 0)}));
+        expect(late.attempt.entries).toBe(1);
+        expect(late.verdict.result).toBe('Too few to tell');
+    });
+
+    test('F5 failing alone on a rally that the rule replayed also suffers is a market-path fail', () => {
+        const rally = (t) => 30000 + Math.min(Math.max((t - P0 - 4 * DAY) / (14 * DAY), 0), 1) * 40000;
+        const r = evaluate(inMemory({days: 24, rate: always, price: rally}));
+        expect(r.criteria.F5).toMatchObject({pass: false, marketPath: true});
+        expect(r.criteria.F5.btc).toBeGreaterThan(30);
+        ['F1', 'F2', 'F3', 'F4', 'E1', 'E2', 'E3', 'E4'].forEach((k) => expect(r.criteria[k].pass).toBe(true));
+        expect(r.verdict.result).toBe('Fails on market path');
+        expect(r.verdict.sentence).toMatch(/fell \d+\.\d\d% in BTC/);
+    });
+
+    test('a stop by a risk limit is that verdict, and the open position is closed by the evaluation', async () => {
+        const a = attempt({days: 12, rate: always, simOptions: {stop: {cause: 'RL5', afterDays: 10}}});
+        const done = await runCommand(a);
+        expect(done.result.verdict.result).toBe('Stopped by a risk limit');
+        expect(done.result.verdict.sentence).toMatch(/\(RL5, /);
+        expect(done.result.attempt.endedBy).toBe('closed by the evaluation at the stopped record');
+        expect(done.result.fills.map((f) => f.cause)).toEqual(['rebalance', 'stop']);
+    });
+
+    test('an operational stop and a dead runner are Incomplete; the dead one takes the kill-switch cause', async () => {
+        const stop = {cause: 'OF3', afterDays: 8};
+        const op = await runCommand(attempt({days: 12, rate: always, simOptions: {stop}}));
+        expect(op.result.verdict.result).toBe('Incomplete');
+        expect(op.result.verdict.sentence).toMatch(/\(OF3\)/);
+        const dead = attempt({days: 12, rate: always, simOptions: {stop: {cause: null, afterDays: 9}}});
+        const file = path.join(tmp(), 'kill');
+        fs.writeFileSync(file, 'operator:OF2\nwritten by the operator\n');
+        const done = await runCommand(dead, {killSwitch: file});
+        expect(done.result.verdict.result).toBe('Incomplete');
+        expect(done.result.attempt).toMatchObject({cause: 'operator:OF2',
+            endedBy: 'runner dead: closed by the evaluation', end: new Date(P0 + 9 * DAY).toISOString()});
+        expect(done.result.fills.pop()).toMatchObject({cause: 'stop', side: 'buy', barMs: P0 + 9 * DAY});
+        const owner = await runCommand(dead);
+        expect(owner.result.attempt.cause).toBe('owner');
+    });
+
+    test('a broken chain is Incomplete and makes no guarded read', async () => {
+        const a = attempt({days: 6});
+        const file = path.join(a.dir, 'ledger.jsonl');
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"retries":0', '"retries":1'));
+        const done = await runCommand(a);
+        expect(done.result.verdict.result).toBe('Incomplete');
+        expect(done.result.verdict.sentence).toMatch(/ledger chain does not verify/);
+        expect(done.result.criteria).toBeNull();
+        expect(guardLines(done.evalDir)).toEqual([]);
+    });
+
+    test('a computation that fails after the read is Incomplete and states the spent read', async () => {
+        const a = attempt({days: 6});
+        const done = await runCommand(a, {deps: {runC: async () => {
+            throw new Error('the backtest failed');
+        }}});
+        expect(done.result.verdict.result).toBe('Incomplete');
+        expect(done.result.verdict.sentence).toMatch(/could not be computed: the backtest failed/);
+        expect(done.result.inputs.guard.readCount).toBe(1);
+        expect(guardLines(done.evalDir)).toHaveLength(1);
+    });
+
+    test('a second read with the same approval id is refused by the guard', async () => {
+        const a = attempt({days: 6});
+        const evalDir = guardDir();
+        const run = () => cli.runEvaluation({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
+            {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40),
+                loadData: () => a.data, runC: async () => a.c});
+        await run();
+        await expect(run()).rejects.toMatchObject({code: 'APPROVAL_REUSED'});
+    });
+});
+
+describe('refusals that spend nothing', () => {
+    test('an approval id that is not the ledger\'s, an --out inside eval/trials, or a result that exists', async () => {
+        const a = attempt({days: 6});
+        const evalDir = guardDir();
+        const base = {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, loadData: () => a.data,
+            runC: async () => a.c};
+        await expect(cli.runEvaluation({ledger: a.dir, approvalId: 'ruling-1', out: path.join(tmp(), 'o')}, base))
+            .rejects.toThrow(/not the one in the ledger/);
+        const inTrials = path.join(ROOT, 'eval', 'trials', 'evaluation-test-never-written');
+        await expect(cli.runEvaluation({ledger: a.dir, approvalId: APPROVAL, out: inTrials}, base))
+            .rejects.toThrow(/inside eval\/trials/);
+        expect(fs.existsSync(inTrials)).toBe(false);
+        const out = path.join(tmp(), 'o');
+        fs.mkdirSync(out);
+        fs.writeFileSync(path.join(out, 'result.json'), '{}');
+        await expect(cli.runEvaluation({ledger: a.dir, approvalId: APPROVAL, out}, base))
+            .rejects.toThrow(/already holds a result.json/);
+        expect(guardLines(evalDir)).toEqual([]);
+    });
+
+    test('data that do not reach the end of the window are refused before the guard', async () => {
+        const a = attempt({days: 6});
+        const evalDir = guardDir();
+        const dir = tmp();
+        const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'backtests/go-no-go/g2-carry.run.json'), 'utf8'));
+        const args = {ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'o')};
+        const deps = {evalDir, commitSha: 'c'.repeat(40), rawConfig: Object.assign(raw, {
+            data: {manifest: path.join(dir, 'missing.json')}, fundingHistory: path.join(dir, 'funding.csv')})};
+        await expect(cli.runEvaluation(args, deps)).rejects.toThrow(/manifest cannot be read/);
+        fs.writeFileSync(path.join(dir, 'missing.json'), JSON.stringify({files: {'x.csv': {to_ms: P0}}}));
+        await expect(cli.runEvaluation(args, deps)).rejects.toThrow(/do not reach the bar/);
+        fs.writeFileSync(path.join(dir, 'missing.json'), JSON.stringify({files: {'x.csv': {to_ms: P0 + 9 * DAY}}}));
+        await expect(cli.runEvaluation(args, deps)).rejects.toThrow(/funding file cannot be read/);
+        expect(guardLines(evalDir)).toEqual([]);
+    });
+
+    test('the arguments are checked, and there is no threshold, seed or tolerance option', () => {
+        expect(cli.parseArgs(['--ledger', 'l', '--approval-id', 'x', '--out', 'o', '--kill-switch', 'k']))
+            .toEqual({ledger: 'l', approvalId: 'x', out: 'o', killSwitch: 'k'});
+        expect(cli.parseArgs(['--help'])).toEqual({help: true});
+        expect(() => cli.parseArgs(['--ledger', 'l', '--out', 'o'])).toThrow(/--approval-id is required/);
+        expect(() => cli.parseArgs(['--ledger'])).toThrow(/--ledger needs a value/);
+        for (const flag of ['--tau', '--seed', '--tolerance', '--threshold', '--reproduce']) {
+            expect(() => cli.parseArgs(['--ledger', 'l', '--approval-id', 'x', '--out', 'o', flag, '1']))
+                .toThrow(/Unknown argument/);
+        }
+    });
+});
+
+describe('the command line and its edges', () => {
+    test('--help prints the usage, and a run prints its verdict', async () => {
+        const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            await expect(cli.main(['--help'])).resolves.toBe(0);
+            expect(log).toHaveBeenLastCalledWith(cli.usage());
+            const a = attempt({days: 6});
+            const evalDir = guardDir();
+            const out = path.join(tmp(), 'out');
+            await expect(cli.main(['--ledger', a.dir, '--approval-id', APPROVAL, '--out', out],
+                {evalDir, commitSha: 'c'.repeat(40), loadData: () => a.data, runC: async () => a.c})).resolves.toBe(0);
+            expect(log.mock.calls.pop()[0]).toMatch(/^\[carry-evaluate\] Too few to tell: /);
+            expect(guardLines(evalDir)).toHaveLength(1);
+        } finally {
+            log.mockRestore();
+        }
+    });
+
+    test('a kill-switch file that is missing or unreadable gives the owner cause', async () => {
+        const dead = attempt({days: 12, rate: never, simOptions: {stop: {cause: null, afterDays: 9}}});
+        const missing = await runCommand(dead, {killSwitch: path.join(tmp(), 'no-such-file')});
+        expect(missing.result.attempt.cause).toBe('owner');
+        const unreadable = await runCommand(dead, {killSwitch: tmp()});
+        expect(unreadable.result.attempt.cause).toBe('owner');
+    });
+
+    test('a ledger folder that cannot be opened is a refusal, not an Incomplete result', async () => {
+        const args = {ledger: path.join(tmp(), 'no-ledger'), approvalId: APPROVAL, out: path.join(tmp(), 'o')};
+        await expect(cli.runEvaluation(args, {evalDir: guardDir()})).rejects.toMatchObject({code: 'BAD_DIR'});
+    });
+});
+
+describe('F1 to F5 at their boundaries', () => {
+    const series = (r, d) => ({returnUsdPct: r, returnBtcPct: r, maxDrawdownUsdPct: d, maxDrawdownBtcPct: d});
+
+    test('F2: B within tau of C, tau = 0.25 + 0.65 points a state-change fill', () => {
+        const tau0 = 0.25;
+        const tau2 = 0.25 + 0.65 * 2;
+        expect(ev.checkReturns(series(tau0, 1), series(0, 1), 0).F2).toMatchObject({pass: true, tau: tau0});
+        expect(ev.checkReturns(series(tau0 + 1e-9, 1), series(0, 1), 0).F2.pass).toBe(false);
+        expect(ev.checkReturns(series(-tau2, 1), series(0, 1), 2).F2).toMatchObject({pass: true, tau: tau2});
+        expect(ev.checkReturns(series(-tau2 - 1e-9, 1), series(0, 1), 2).F2.pass).toBe(false);
+        const split = {returnUsdPct: 0, returnBtcPct: tau0 + 1e-9, maxDrawdownUsdPct: 1, maxDrawdownBtcPct: 1};
+        expect(ev.checkReturns(split, series(0, 1), 0).F2.pass).toBe(false);
+    });
+
+    test('F3: B\'s drawdown at most C\'s plus tau, in each currency', () => {
+        expect(ev.checkReturns(series(0, 10.25), series(0, 10), 0).F3.pass).toBe(true);
+        expect(ev.checkReturns(series(0, 10.25 + 1e-9), series(0, 10), 0).F3.pass).toBe(false);
+        const btcOnly = {returnUsdPct: 0, returnBtcPct: 0, maxDrawdownUsdPct: 10, maxDrawdownBtcPct: 10.25 + 1e-9};
+        expect(ev.checkReturns(btcOnly, series(0, 10), 0).F3.pass).toBe(false);
+    });
+
+    test('F4: a net income of exactly 0 passes, below 0 fails', () => {
+        expect(ev.checkF4(0).pass).toBe(true);
+        expect(ev.checkF4(-1e-9).pass).toBe(false);
+    });
+
+    test('F5: 30% passes in each currency, above it fails, and the market-path flag follows C', () => {
+        expect(ev.checkF5(series(0, 30), series(0, 0)).pass).toBe(true);
+        expect(ev.checkF5(series(0, 30.0001), series(0, 0)).pass).toBe(false);
+        const usdOnly = {returnUsdPct: 0, returnBtcPct: 0, maxDrawdownUsdPct: 30.0001, maxDrawdownBtcPct: 5};
+        expect(ev.checkF5(usdOnly, series(0, 0)).pass).toBe(false);
+        expect(ev.checkF5(usdOnly, {maxDrawdownUsdPct: 30.0001, maxDrawdownBtcPct: 0}).marketPath).toBe(true);
+        expect(ev.checkF5(usdOnly, {maxDrawdownUsdPct: 30, maxDrawdownBtcPct: 99}).marketPath).toBe(false);
+    });
+
+    test('F1 (a): a direction, rowsUsed or annualised funding that the rows do not give is an exception', () => {
+        const a = inMemory();
+        const base = a.records.decision.find((d) => d.action === 'trade');
+        const run = (patch) => ev.checkF1({decision: [Object.assign({}, base, patch)]}, {decisions: []}, a.data, P0,
+            a.endMs);
+        expect(run({}).pass).toBe(true);
+        expect(run({direction: base.direction === -1 ? 0 : -1}).exceptions).toHaveLength(1);
+        expect(run({rowsUsed: base.rowsUsed - 1}).pass).toBe(false);
+        expect(run({annualisedFunding: base.annualisedFunding + 1e-6}).pass).toBe(false);
+        expect(run({action: 'skip'}).pass).toBe(false);
+        const rows = base.fundingRows.slice(0, 100);
+        const skipped = run({fundingRows: rows, rowsUsed: 100, coverage: 100 / 168, annualisedFunding: null,
+            direction: null, action: 'skip', reason: 'coverage'});
+        expect(skipped.pass).toBe(true);
+        expect(run({fundingRows: rows, rowsUsed: 100, coverage: 100 / 168}).pass).toBe(false);
+    });
+
+    test('F1 (b): one differing point passes when it is a missed decision or differing rows, two fail', () => {
+        const a = inMemory();
+        const flatDay = a.c.decisions.findIndex((d) => d.time === P0);
+        const flipped = (index) => a.c.decisions.map((d, i) => (i === index ? Object.assign({}, d, {action: 'trade',
+            current_position: 0, target_position: -5000}) : d));
+        const check = (records, decisions, data = a.data) => ev.checkF1(records, {decisions}, data, P0, a.endMs);
+        const unexplained = check(a.records, flipped(flatDay));
+        expect(unexplained.differences).toMatchObject([{pointMs: P0, cause: 'unexplained'}]);
+        expect(unexplained.pass).toBe(false);
+        const missing = Object.assign({}, a.records, {decision: a.records.decision.filter((d) =>
+            d.pointMs !== P0)});
+        const missed = check(missing, flipped(flatDay));
+        expect(missed.differences).toMatchObject([{cause: 'missed'}]);
+        expect(missed.pass).toBe(true);
+        const thin = {bars: a.data.bars, fundingRows: a.data.fundingRows.filter((r) => r.time_ms !== P0)};
+        const rowsDiffer = check(a.records, flipped(flatDay), thin);
+        expect(rowsDiffer.differences[0].cause).toBe('rows-differ');
+        expect(rowsDiffer.differences[0].loggedRows).toHaveLength(168);
+        expect(rowsDiffer.differences[0].finalRows).toHaveLength(167);
+        expect(rowsDiffer.pass).toBe(true);
+        const two = flipped(flatDay);
+        two[flatDay + 1] = Object.assign({}, two[flatDay + 1], {action: 'trade', current_position: 0,
+            target_position: -5000});
+        const both = Object.assign({}, a.records, {decision: a.records.decision.filter((d) =>
+            d.pointMs !== P0 && d.pointMs !== P0 + DAY)});
+        expect(check(both, two).differences).toHaveLength(2);
+        expect(check(both, two).pass).toBe(false);
+    });
+});
+
+describe('E1 to E4', () => {
+    test('E1: one missed decision is allowed, two fail, and a late record counts as missed', () => {
+        const one = evaluate(inMemory({simOptions: {skipDecisions: new Set([3])}}));
+        expect(one.criteria.E1).toEqual({pass: true, missed: [P0 + 3 * DAY]});
+        expect(one.verdict.result).toBe('Passes');
+        const two = evaluate(inMemory({simOptions: {skipDecisions: new Set([3, 4])}}));
+        expect(two.criteria.E1.pass).toBe(false);
+        expect(two.verdict.result).toBe('Fails execution');
+        expect(two.verdict.sentence).toMatch(/failed its checks \(E1 2 exceptions\)/);
+        const a = inMemory();
+        a.records.decision[2].atMs = a.records.decision[2].pointMs + 180000;
+        expect(evaluate(a).criteria.E1.pass).toBe(true);
+        a.records.decision[2].atMs += 1;
+        a.records.decision[5].atMs = a.records.decision[5].pointMs - 1;
+        expect(evaluate(a).criteria.E1.missed).toEqual([a.records.decision[2].pointMs, a.records.decision[5].pointMs]);
+    });
+
+    test('E2: a fill whose amount, decision or closing shape is off is an exception', () => {
+        const amount = inMemory();
+        amount.records.paperFill[0].amount += 20;
+        expect(evaluate(amount).criteria.E2.pass).toBe(false);
+        const near = inMemory();
+        near.records.paperFill[0].amount += 10;
+        expect(evaluate(near).criteria.E2.exceptions).toEqual([]);
+        const orphan = inMemory();
+        orphan.records.paperFill[0].decisionSeq = null;
+        expect(evaluate(orphan).criteria.E2.exceptions.map((x) => x.cause))
+            .toEqual(['rebalance', 'trade decision without a fill']);
+        const unfilled = inMemory();
+        unfilled.records.paperFill.shift();
+        expect(evaluate(unfilled).criteria.E2.exceptions.map((x) => x.cause))
+            .toEqual(['rebalance', 'trade decision without a fill']);
+        const closing = inMemory({days: 20, rate: always});
+        closing.records.paperFill[1].side = 'sell';
+        expect(evaluate(closing).criteria.E2.pass).toBe(false);
+        const wrongBar = inMemory({days: 20, rate: always});
+        wrongBar.records.snapshot.filter((s) => s.reason === 'end')[0].pointMs += DAY;
+        expect(evaluate(wrongBar).criteria.E2.pass).toBe(false);
+    });
+
+    test('E3: the runner\'s equity within 0.01% of the rebuild, and every fill\'s price, fee and profit equal', () => {
+        const scaled = (x) => {
+            const a = inMemory();
+            const s = a.records.snapshot.filter((p) => p.reason === 'daily')[10];
+            s.equityBtc *= 1 + x;
+            s.equityUsd *= 1 + x;
+            return evaluate(a).criteria.E3;
+        };
+        expect(scaled(0.00009).pass).toBe(true);
+        expect(scaled(0.00011).pass).toBe(false);
+        const priced = inMemory();
+        priced.records.paperFill[0].fillPrice += 0.01;
+        expect(evaluate(priced).criteria.E3.exceptions).toMatchObject([{what: 'fill price, fee or realised profit'}]);
+        const missing = inMemory();
+        missing.records.snapshot.splice(8, 1);
+        expect(evaluate(missing).criteria.E3.exceptions).toMatchObject([{what: 'no snapshot'}]);
+    });
+
+    test('E4: a restart needs its alert, with the rebuilt position equal to the last snapshot', () => {
+        const a = inMemory({days: 20, rate: always});
+        const daily = a.records.snapshot.filter((s) => s.reason === 'daily')[8];
+        const restart = (positionUsd, withSnapshot = true) => {
+            const b = inMemory({days: 20, rate: always});
+            const prior = b.records.snapshot.filter((s) => s.reason === 'daily')[8];
+            b.records.alert.push({seq: prior.seq + 0.5, kind: 'alert', atMs: 1, code: 'restart', pointMs: prior.pointMs,
+                positionUsd, values: []});
+            if (withSnapshot) {
+                b.records.snapshot.push(Object.assign({}, prior, {seq: prior.seq + 0.6, reason: 'restart'}));
+            }
+            return evaluate(b).criteria.E4;
+        };
+        expect(daily.positionUsd).toBeLessThan(0);
+        expect(restart(daily.positionUsd)).toMatchObject({pass: true, restarts: 1});
+        expect(restart(daily.positionUsd + 10).pass).toBe(true);
+        expect(restart(daily.positionUsd + 20).pass).toBe(false);
+        expect(restart(null).pass).toBe(false);
+        expect(restart(daily.positionUsd, false).pass).toBe(false);
+    });
+});
+
+describe('how an attempt ended', () => {
+    const point0 = {point0Ms: P0};
+    const snap = (extra) => Object.assign({seq: 1, pointMs: P0, reason: 'daily', positionUsd: 0, equityBtc: 1,
+        markPrice: 30000, drawdownUsd: 0, drawdownBtc: 0}, extra);
+    const records = (extra) => Object.assign({decision: [], paperFill: [], snapshot: [snap({})], alert: [],
+        stopped: []}, extra);
+    const decisions = (n) => Array.from({length: n}, (_, i) => ({pointMs: P0 + i * DAY, atMs: P0 + i * DAY + 1000}));
+
+    test('a dead runner takes the first RL or OF condition at its last snapshot, else the kill-switch line', () => {
+        const dead = (extra, line) => ev.resolveEnd(point0, records(extra), line);
+        expect(dead({decision: decisions(1)}).cause).toBe('owner');
+        expect(dead({decision: decisions(1)}, 'operator:RL3').cause).toBe('operator:RL3');
+        expect(dead({decision: decisions(1)}, 'operator:OF9').cause).toBe('owner');
+        expect(dead({decision: decisions(1)}, 'free text').cause).toBe('owner');
+        expect(dead({snapshot: [snap({drawdownBtc: 0.36})], decision: decisions(1)}, 'operator:OF2').cause)
+            .toBe('RL5');
+        expect(dead({snapshot: [snap({drawdownUsd: 0.35})], decision: decisions(1)}).cause).toBe('owner');
+        expect(dead({snapshot: [snap({positionUsd: 100})], decision: decisions(1)}).cause).toBe('RL2');
+        const over = (s) => snap({seq: s, positionUsd: -34000, equityBtc: 1, markPrice: 30000});
+        expect(dead({snapshot: [over(1), over(2)], decision: decisions(1)}).cause).toBe('RL1');
+        expect(dead({snapshot: [over(1)], decision: decisions(1)}).cause).toBe('owner');
+        const twice = [{cause: 'rebalance', pointMs: P0, positionAfter: -100}, {cause: 'rebalance', pointMs: P0,
+            positionAfter: -200}];
+        expect(dead({paperFill: twice, decision: decisions(1)}).cause).toBe('RL4');
+        expect(dead({snapshot: [snap({pointMs: P0 + 2 * DAY})], decision: []}).cause).toBe('OF1');
+        expect(dead({decision: decisions(1)}).endMs).toBe(P0 + DAY);
+    });
+
+    test('a stopped record names the end: a closing fill, the record\'s time, or the last snapshot', () => {
+        const fill = {seq: 5, cause: 'stop', barMs: P0 + 3 * DAY + 123 * MIN, positionAfter: 0};
+        const closed = ev.resolveEnd(point0, records({paperFill: [fill], stopped: [{cause: 'RL2', closeFillSeq: 5,
+            positionUsd: 0, atMs: 1}]}), null);
+        expect(closed).toMatchObject({cause: 'RL2', endMs: fill.barMs, closing: null});
+        expect(() => ev.resolveEnd(point0, records({stopped: [{cause: 'RL2', closeFillSeq: 9, positionUsd: 0,
+            atMs: 1}]}), null)).toThrow(/closing fill that is not in the ledger/);
+        const open = ev.resolveEnd(point0, records({stopped: [{cause: 'OF5', closeFillSeq: null, positionUsd: -500,
+            atMs: P0 + 61000}]}), null);
+        expect(open).toMatchObject({endMs: P0 + 2 * MIN, closing: {side: 'buy', amount: 500}});
+        const longPosition = ev.resolveEnd(point0, records({stopped: [{cause: 'RL2', closeFillSeq: null,
+            positionUsd: 500, atMs: P0}]}), null);
+        expect(longPosition.closing).toEqual({side: 'sell', amount: 500});
+        const flat = ev.resolveEnd(point0, records({snapshot: [snap({}), snap({reason: 'end', pointMs: P0 + DAY})],
+            stopped: [{cause: 'end', closeFillSeq: null, positionUsd: 0, atMs: 1}]}), null);
+        expect(flat).toMatchObject({endMs: P0 + DAY, closing: null});
+        expect(ev.resolveEnd(point0, records({snapshot: [], stopped: [{cause: 'OF4', closeFillSeq: null,
+            positionUsd: 0, atMs: 1}]}), null).endMs).toBe(P0);
+    });
+
+    test('a computation that cannot be done is an EvaluationError, and a missing bar says so', () => {
+        const a = inMemory({days: 6});
+        a.data = {bars: a.data.bars.filter((b) => b.time_ms < P0 + 5 * DAY), fundingRows: a.data.fundingRows};
+        expect(() => evaluate(a)).toThrow(ev.EvaluationError);
+        expect(() => evaluate(a)).toThrow(/accounts could not be rebuilt/);
+    });
+});
+
+describe('the report and the series', () => {
+    test('the report holds the sentence, the criteria and the series, with A marked removed', () => {
+        const r = evaluate(inMemory({days: 16}));
+        const md = ev.renderReport(r);
+        expect(md).toContain(r.verdict.sentence);
+        expect(md).toMatch(/\| A \| removed \(paper mode\) \|/);
+        expect(md).toMatch(/\| F4 \| holds \| net /);
+        expect(r.series.hedged.B.points).toHaveLength(16);
+        expect(r.series.hedged.B.shortDays).toBeGreaterThan(0);
+        expect(r.series.B.points[0]).toMatchObject({equityBtc: 1, positionUsd: 0});
+        expect(r.series.B.daysShort + r.series.B.daysFlat).toBe(17);
+        expect(r.fillLag.maxMs).toBe(30000);
+        const incomplete = ev.renderReport(ev.incompleteResult(null, 'x'));
+        expect(incomplete).toMatch(/^# Carry paper forward test: Incomplete/);
+        expect(incomplete).not.toMatch(/\| F1 \|/);
+    });
+
+    test('the income counts funding, fees and slippage in USD', () => {
+        const income = evaluate(inMemory()).criteria.F4.income;
+        expect(income.fundingUsd).toBeGreaterThan(0);
+        expect(income.feesUsd).toBeGreaterThan(0);
+        expect(income.slippageUsd).toBeGreaterThan(0);
+        expect(income.netUsd).toBeCloseTo(income.fundingUsd - income.feesUsd - income.slippageUsd, 9);
+    });
+
+    test('the drawdown and state-change helpers', () => {
+        expect(ev.maxDrawdownPct([1, 2, 1.5, 3, 1.5])).toBe(50);
+        expect(ev.maxDrawdownPct([1, 1.1])).toBe(0);
+        expect(ev.stateChanges([{positionAfter: -10}, {positionAfter: -20}, {positionAfter: 0}])).toBe(2);
+    });
+
+    test('sentences for the other rows name their values', () => {
+        const facts = {days: 10, point0Ms: P0, endMs: P0 + 10 * DAY, entries: 1, ddUsd: 41.5,
+            b: {returnUsdPct: 1, returnBtcPct: 2, maxDrawdownUsdPct: 3, maxDrawdownBtcPct: 4},
+            c: {returnUsdPct: 1, returnBtcPct: 2, maxDrawdownUsdPct: 3, maxDrawdownBtcPct: 4}};
+        expect(ev.verdictOf({cause: 'operator:RL4', crit: null, facts}).sentence)
+            .toMatch(/\(RL4, 41.50% drawdown in USD, 2026-12-19T08:00:00.000Z\)/);
+        expect(ev.verdictOf({cause: 'incomplete', crit: null, facts: {reason: 'why'}}).result).toBe('Incomplete');
+    });
+});
+
+describe('the whole command on real data files', () => {
+    test('C from the backtest, B from the ledger, and the same verdict as the stand-in runner', async () => {
+        const a = attempt({days: 20});
+        const dir = tmp();
+        const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'backtests/go-no-go/g2-carry.run.json'), 'utf8'));
+        const csv = ['time_ms,open,high,low,close,volume'].concat(a.data.bars.map((b) => [b.time_ms, b.open,
+            Math.max(b.open, b.close) + 1, Math.min(b.open, b.close) - 1, b.close, 1].join(','))).join('\n') + '\n';
+        fs.writeFileSync(path.join(dir, '2026-12.csv'), csv);
+        fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({version: 1, instrument: 'BTC-PERPETUAL',
+            resolution: '1', files: {'2026-12.csv': {rows: a.data.bars.length, expected: a.data.bars.length, gaps: 0,
+                sha256: crypto.createHash('sha256').update(csv).digest('hex'), from_ms: a.data.bars[0].time_ms,
+                to_ms: a.data.bars[a.data.bars.length - 1].time_ms}}, first_bar_ms: a.data.bars[0].time_ms}));
+        fs.writeFileSync(path.join(dir, 'funding.csv'), ['time_ms,interest_8h,interest_1h,index_price,' +
+            'prev_index_price'].concat(a.data.fundingRows.map((r) => [r.time_ms, 8 * r.interest_1h, r.interest_1h,
+            30000, 30000].join(','))).join('\n') + '\n');
+        const config = Object.assign(raw, {data: {manifest: path.join(dir, 'manifest.json')},
+            fundingHistory: path.join(dir, 'funding.csv')});
+        const evalDir = guardDir();
+        const done = await cli.runEvaluation({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
+            {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40), rawConfig: config});
+        expect(done.result.verdict.result).toBe('Passes');
+        expect(done.result.criteria.F1.differences).toEqual([]);
+        expect(done.result.series.B.returnBtcPct).toBeCloseTo(done.result.series.C.returnBtcPct, 9);
+        expect(guardLines(evalDir)).toHaveLength(1);
+        const stub = await runCommand(a);
+        expect(done.result.series.C.returnUsdPct).toBeCloseTo(stub.result.series.C.returnUsdPct, 9);
+    }, 120000);
+});
+
+describe('the evaluation never places an order', () => {
+    function graph(file, seen = new Set()) {
+        if (seen.has(file)) {
+            return seen;
+        }
+        seen.add(file);
+        const text = fs.readFileSync(file, 'utf8');
+        const REQUIRE = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
+        for (let m = REQUIRE.exec(text); m; m = REQUIRE.exec(text)) {
+            const resolved = require.resolve(m[1], {paths: [path.dirname(file)]});
+            if (path.isAbsolute(resolved) && !resolved.includes('node_modules')) {
+                graph(resolved, seen);
+            } else {
+                seen.add(m[1]);
+            }
+        }
+        return seen;
+    }
+
+    test('the transitive require graph holds no exchange client, no socket client and no live gate', () => {
+        const seen = [...graph(path.join(ROOT, 'scripts/forward/carry-evaluate.js'))].map((f) =>
+            f.replace(ROOT + path.sep, ''));
+        expect(seen).toEqual(expect.arrayContaining(['scripts/backtest/run.js', 'src/forward/evaluate.js',
+            'src/forward/paperaccount.js', 'src/forward/ledger.js', 'src/backtest/holdout.js']));
+        for (const banned of ['src/deribit.js', 'src/app.js', 'src/engine/livegate.js',
+            'deribit-v2-ws-gitchrisqueen', 'ws']) {
+            expect(seen).not.toContain(banned);
+        }
+        expect(seen.filter((f) => /deribit\.js$|livegate|connector\.js$/.test(f))).toEqual(
+            ['src/backtest/historicalconnector.js']);
+    });
+
+    test('neither file reads a key, a secret or a token from the environment', () => {
+        for (const file of ['scripts/forward/carry-evaluate.js', 'src/forward/evaluate.js']) {
+            const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+            expect(source).not.toMatch(/process\.env|private\/|API_KEY|SECRET|TOKEN|fetch\(|https?\.request/i);
+        }
+    });
+});
