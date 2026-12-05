@@ -17,6 +17,7 @@ const NOW = Date.UTC(2026, 11, 10, 9, 15, 2);
 const TODAY_POINT = Date.UTC(2026, 11, 10, 8, 0, 0);
 const BEAT = Date.UTC(2026, 11, 10, 8, 1, 12);
 const UNIT = 'carry-fwd-paper.service';
+const SELF = 'carry-fwd-watch.service';
 const SHA = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
 const tmpDirs = [];
@@ -76,7 +77,7 @@ async function run({ledger = healthy(), show = showText(), now = NOW, dir = tmpD
     const stderr = [];
     const options = {
         env: Object.assign({CARRY_FWD_WATCH_UNIT: UNIT, CARRY_FWD_WATCH_LEDGER: ledgerPath,
-            CARRY_FWD_WATCH_STATUS: statusPath}, env),
+            CARRY_FWD_WATCH_STATUS: statusPath, CARRY_FWD_WATCH_SELF_UNIT: SELF}, env),
         now: () => now,
         // systemctl answers `show`; journalctl answers the fake journal (an empty one when none is given)
         exec: exec || (async (file, args, opts) => {
@@ -148,7 +149,7 @@ describe('healthy run', () => {
         fs.mkdirSync(path.join(dir, 'st'));
         const code = await watch.main({
             env: {CARRY_FWD_WATCH_UNIT: UNIT, CARRY_FWD_WATCH_LEDGER: dir,
-                CARRY_FWD_WATCH_STATUS: path.join(dir, 'st', 's.json')},
+                CARRY_FWD_WATCH_STATUS: path.join(dir, 'st', 's.json'), CARRY_FWD_WATCH_SELF_UNIT: SELF},
             now: () => NOW, exec: async () => showText(), stderr: () => {}
         });
         expect(code).toBe(0);
@@ -523,7 +524,7 @@ describe('a ledger that cannot be trusted or read', () => {
         const lines = [];
         const code = await watch.main({
             env: {CARRY_FWD_WATCH_UNIT: UNIT, CARRY_FWD_WATCH_LEDGER: '/x/ledger.jsonl',
-                CARRY_FWD_WATCH_STATUS: '/x/s.json'},
+                CARRY_FWD_WATCH_STATUS: '/x/s.json', CARRY_FWD_WATCH_SELF_UNIT: SELF},
             now: () => {
                 throw new Error('boom');
             },
@@ -806,12 +807,12 @@ describe('what is written', () => {
 });
 
 describe('configuration', () => {
-    test.each(['CARRY_FWD_WATCH_UNIT', 'CARRY_FWD_WATCH_LEDGER', 'CARRY_FWD_WATCH_STATUS'])(
+    test.each(['CARRY_FWD_WATCH_UNIT', 'CARRY_FWD_WATCH_LEDGER', 'CARRY_FWD_WATCH_STATUS', 'CARRY_FWD_WATCH_SELF_UNIT'])(
         'refuses to run without %s', async (name) => {
             const dir = tmpDir();
             const stderr = [];
             const env = {CARRY_FWD_WATCH_UNIT: UNIT, CARRY_FWD_WATCH_LEDGER: path.join(dir, 'ledger.jsonl'),
-                CARRY_FWD_WATCH_STATUS: path.join(dir, 's.json')};
+                CARRY_FWD_WATCH_STATUS: path.join(dir, 's.json'), CARRY_FWD_WATCH_SELF_UNIT: SELF};
             delete env[name];
             const exec = jest.fn();
             const code = await watch.main({env, now: () => NOW, exec, stderr: (l) => stderr.push(l)});
@@ -831,6 +832,9 @@ describe('configuration', () => {
         const exec = jest.fn();
         const r = await run({env: {CARRY_FWD_WATCH_UNIT: unit}, exec});
         expect(r.code).toBe(2);
+        expect(exec).not.toHaveBeenCalled();
+        const self = await run({env: {CARRY_FWD_WATCH_SELF_UNIT: unit}, exec});
+        expect(self.code).toBe(2);
         expect(exec).not.toHaveBeenCalled();
     });
 
@@ -857,7 +861,7 @@ describe('configuration', () => {
         expect(fs.existsSync(path.join(dir, 'nope'))).toBe(false);
     });
 
-    test('only the three watcher variables are read from the environment', async () => {
+    test('only the four watcher variables are read from the environment', async () => {
         const seen = [];
         const env = new Proxy({CARRY_FWD_WATCH_UNIT: UNIT, DERIBIT_API_KEY: 'k', DERIBIT_API_SECRET: 's'}, {
             get(target, key) {
@@ -868,9 +872,10 @@ describe('configuration', () => {
         const dir = tmpDir();
         env.CARRY_FWD_WATCH_LEDGER = path.join(dir, 'ledger.jsonl');
         env.CARRY_FWD_WATCH_STATUS = path.join(dir, 's.json');
+        env.CARRY_FWD_WATCH_SELF_UNIT = SELF;
         await watch.main({env, now: () => NOW, exec: async () => showText(), stderr: () => {}});
         expect(new Set(seen.filter((k) => !/^(Symbol|then|toJSON)/.test(k)))).toEqual(new Set([
-            'CARRY_FWD_WATCH_UNIT', 'CARRY_FWD_WATCH_LEDGER', 'CARRY_FWD_WATCH_STATUS']));
+            'CARRY_FWD_WATCH_UNIT', 'CARRY_FWD_WATCH_LEDGER', 'CARRY_FWD_WATCH_STATUS', 'CARRY_FWD_WATCH_SELF_UNIT']));
     });
 });
 
@@ -1304,9 +1309,9 @@ const STATUS_LINE = 'STATUS | carry-fwd | flat | equity 1 BTC | position 0 USD |
 const ALERT_LINE = 'ALERT | carry-fwd | read-failed: public API 503 | the unit restarts it; check the public API';
 
 /**
- * A fake journal of one unit. An entry has a real-looking cursor, whose `t=` is its time in hex microseconds. `answer`
- * does what `journalctl --cursor=C` does (the named entry and all after it, nothing when the entry is gone) and what
- * `--since` does (entries at or after the time).
+ * A fake user journal. An entry has a unit (the runner's by default) and a real-looking cursor, whose `t=` is its time
+ * in hex microseconds. `answer` keeps the entries of the `-u` units, then does what `journalctl --cursor=C` does (the
+ * named entry and all after it, nothing when the entry is gone) and what `--since` does (entries at or after the time).
  */
 function fakeJournal(texts = []) {
     const entries = [];
@@ -1315,10 +1320,10 @@ function fakeJournal(texts = []) {
         entries,
         calls: [],
         failWith: null,
-        add(message, ms) {
+        add(message, ms, unit = UNIT) {
             seq += 1;
             const at = ms === undefined ? J0 + seq * 1000 : ms;
-            entries.push({at, message, cursor: `s=aa11;i=${seq.toString(16)};b=bb22;m=${(seq * 7).toString(16)};` +
+            entries.push({at, message, unit, cursor: `s=aa11;i=${seq.toString(16)};b=bb22;m=${(seq * 7).toString(16)};` +
                 `t=${(at * 1000).toString(16)};x=cc33`});
             return self;
         },
@@ -1333,13 +1338,15 @@ function fakeJournal(texts = []) {
             }
             const cursorArg = args.find((a) => a.startsWith('--cursor='));
             const sinceArg = args.find((a) => a.startsWith('--since='));
+            const units = args.filter((a, i) => args[i - 1] === '-u');
+            const mine = entries.filter((e) => units.includes(e.unit));
             let list = [];
             if (cursorArg) {
-                const i = entries.findIndex((e) => e.cursor === cursorArg.slice(9));
-                list = i < 0 ? [] : entries.slice(i);
+                const i = mine.findIndex((e) => e.cursor === cursorArg.slice(9));
+                list = i < 0 ? [] : mine.slice(i);
             } else if (sinceArg) {
                 const t = Date.parse(sinceArg.slice(8).replace(' UTC', 'Z').replace(' ', 'T'));
-                list = entries.filter((e) => e.at >= t);
+                list = mine.filter((e) => e.at >= t);
             }
             return list.map((e) => JSON.stringify({__CURSOR: e.cursor, __REALTIME_TIMESTAMP: String(e.at * 1000),
                 MESSAGE: e.message})).join('\n') + (list.length ? '\n' : '');
@@ -1358,7 +1365,7 @@ describe('#376 the first run and a run that resumes from a cursor', () => {
         expect(r.jcalls).toHaveLength(1);
         const [file, args, opts] = r.jcalls[0];
         expect(file).toBe('journalctl');
-        expect(args).toEqual(['--user', '-u', UNIT, '--output=json', '--output-fields=MESSAGE', '--all', '--no-pager',
+        expect(args).toEqual(['--user', '-u', UNIT, '-u', SELF, '--output=json', '--output-fields=MESSAGE', '--all', '--no-pager',
             '--since=2026-12-02 09:15:02 UTC']);
         expect(opts.maxBuffer).toBeGreaterThan(1 << 20);
         expect(opts.timeout).toBeGreaterThan(0);
@@ -1392,7 +1399,7 @@ describe('#376 the first run and a run that resumes from a cursor', () => {
         const before = a.archive;
         journal.add('noise').add(ALERT_LINE);
         const b = await run({dir, journal, now: NOW + HOUR});
-        expect(b.jcalls[0][1]).toEqual(['--user', '-u', UNIT, '--output=json', '--output-fields=MESSAGE',
+        expect(b.jcalls[0][1]).toEqual(['--user', '-u', UNIT, '-u', SELF, '--output=json', '--output-fields=MESSAGE',
             '--all', '--no-pager', `--cursor=${journal.entries[0].cursor}`]);
         expect(b.archive.startsWith(before)).toBe(true);
         expect(archiveLines(b)).toHaveLength(2);
@@ -1851,7 +1858,47 @@ describe('#376 the default executor takes limits for journalctl', () => {
 
     test('the watcher source asks journalctl for the user journal of one unit and nothing wider', () => {
         const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'forward', 'carry-watch.js'), 'utf8');
-        expect(source).toContain("'--user', '-u', unit");
+        expect(source).toContain("'--user', '-u', units[0], '-u', units[1]");
         expect(source).not.toMatch(/--follow|--vacuum|--rotate|--flush|--setup-keys|--system|--merge/);
+    });
+});
+
+describe('#383 item 7 (O11 in #379): the watcher archives its own ALERT lines too, with one cursor', () => {
+    const OWN_ALERT = 'ALERT | carry-fwd-watch | unit-inactive: unit carry-fwd-paper.service is not active ' +
+        '(stopped-by-operator) | read the unit journal first';
+
+    test('the watcher\'s own ALERT lines are archived; other units and other labels are not', async () => {
+        const journal = fakeJournal();
+        journal.add(STATUS_LINE).add(OWN_ALERT, undefined, SELF)
+            .add('ALERT | carry-fwd | x | y', undefined, 'other.service')
+            .add('ALERT | carry-fwdx | x | y').add('ALERT | carry-fwd-watchx | x | y', undefined, SELF)
+            .add('Finished carry-fwd-watch.service', undefined, SELF);
+        const r = await run({journal});
+        expect(archiveLines(r).map((l) => l.split(' | ').slice(1).join(' | '))).toEqual([STATUS_LINE, OWN_ALERT]);
+    });
+
+    test('one journalctl call with both units: one cursor, the newest entry of either unit', async () => {
+        const journal = fakeJournal();
+        journal.add(STATUS_LINE).add(OWN_ALERT, undefined, SELF);
+        const r = await run({journal});
+        expect(r.jcalls).toHaveLength(1);
+        expect(r.jcalls[0][1].filter((a, i, all) => all[i - 1] === '-u')).toEqual([UNIT, SELF]);
+        expect(r.status.journal_cursor).toBe(journal.entries[1].cursor);
+    });
+
+    test('a resume from that cursor keeps working: only what is new, from both units, is appended', async () => {
+        const journal = fakeJournal();
+        journal.add(STATUS_LINE).add(OWN_ALERT, undefined, SELF);
+        const dir = tmpDir();
+        const a = await run({dir, journal});
+        journal.add(ALERT_LINE).add(OWN_ALERT, undefined, SELF);
+        const b = await run({dir, journal, now: NOW + HOUR});
+        expect(b.jcalls[0][1]).toEqual(['--user', '-u', UNIT, '-u', SELF, '--output=json', '--output-fields=MESSAGE',
+            '--all', '--no-pager', `--cursor=${journal.entries[1].cursor}`]);
+        expect(b.archive.startsWith(a.archive)).toBe(true);
+        expect(archiveLines(b).slice(2).map((l) => l.split(' | ').slice(1).join(' | '))).toEqual([ALERT_LINE,
+            OWN_ALERT]);
+        expect(b.status.journal_cursor).toBe(journal.entries[3].cursor);
+        expect(b.alerts).toEqual([]);
     });
 });

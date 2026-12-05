@@ -91,7 +91,7 @@ const dec = (over) => Object.assign({kind: 'decision', seq: 2, pointMs: P0, posi
 const fill = (over) => Object.assign({kind: 'paperFill', seq: 3, cause: 'rebalance', pointMs: P0, barMs: P0,
     side: 'sell', amount: 10000, positionAfter: -10000}, over);
 
-describe('RL1 over-hedge: the short above 1.10 x equity x mark price, on two checks in a row', () => {
+describe('RL1 over-hedge: the short above 1.10 x equity x mark price, at two daily points in a row', () => {
     test('the bound is 1.10 x equityBtc x the mark price: 11,000 USD at 1 BTC and 10,000 USD', () => {
         expect(limits.overHedged(snap({positionUsd: -11000}))).toBe(false);
         expect(limits.overHedged(snap({positionUsd: -11010}))).toBe(true);
@@ -108,26 +108,63 @@ describe('RL1 over-hedge: the short above 1.10 x equity x mark price, on two che
             .toBe(true);
     });
 
-    test('one check over does not trip; the next check over trips; a check under resets the count', () => {
+    // #383 item 5 (J4 in #379): RL1 counts once per daily point, on the position the point's decision leaves
+    const day = (n) => P0 + n * DAY;
+    const over = (n, seq) => [snap({seq, pointMs: day(n), positionUsd: -11010}),
+        dec({seq: seq + 1, pointMs: day(n), positionBefore: -11010, action: 'hold', target: -11010})];
+    const inside = (n, seq) => [snap({seq, pointMs: day(n), positionUsd: -11010}),
+        dec({seq: seq + 1, pointMs: day(n), positionBefore: -11010, action: 'trade', target: -10000})];
+    const checkAll = (L, lines) => lines.map(line => L.check({after: line.kind, line}));
+
+    test('one day over the limit does not trip: its snapshot and its decision are one point', () => {
         const L = limits.createLimits({ledger: null});
-        expect(L.check({after: 'snapshot', line: snap({positionUsd: -11010})})).toBeNull();
-        expect(L.check({after: 'decision', line: dec({positionBefore: -11010, action: 'trade', target: -10000})}))
-            .toBeNull();
-        expect(L.check({after: 'snapshot', line: snap({positionUsd: -11010})})).toBeNull();
-        expect(L.check({after: 'decision', line: dec({positionBefore: -11010, action: 'hold', target: -10000})}))
-            .toEqual({cause: 'RL1', values: [-11010, 1, 10000]});
+        expect(checkAll(L, over(0, 1))).toEqual([null, null]);
     });
 
-    test('the count survives a restart: it is replayed from the ledger\'s snapshots and decisions', () => {
-        const store = D.fakeLedgerStore();
-        const l = store.createLedger({dir: DIR, point0: POINT0_LINE});
-        l.lines.push(snap({seq: 1, positionUsd: -11010}));
-        expect(limits.createLimits({ledger: l}).check({after: 'snapshot',
-            line: snap({seq: 2, reason: 'restart', positionUsd: -11010})})).toMatchObject({cause: 'RL1'});
-        l.lines.push(dec({seq: 2, positionBefore: -11010, action: 'trade', target: -10000}));
-        expect(limits.createLimits({ledger: l}).check({after: 'snapshot',
-            line: snap({seq: 3, reason: 'restart', positionUsd: -11010})})).toBeNull();
+    test('two consecutive days over the limit trip, at the second day\'s decision', () => {
+        const L = limits.createLimits({ledger: null});
+        expect(checkAll(L, [...over(0, 1), ...over(1, 3)])).toEqual([null, null, null,
+            {cause: 'RL1', values: [-11010, 1, 10000]}]);
     });
+
+    test('a day over, a day back inside the band, a day over does not trip', () => {
+        const L = limits.createLimits({ledger: null});
+        expect(checkAll(L, [...over(0, 1), ...inside(1, 3), ...over(2, 5)])).toEqual([null, null, null, null, null,
+            null]);
+    });
+
+    test('a snapshot over that its decision trades back inside the band leaves the point inside', () => {
+        const L = limits.createLimits({ledger: null});
+        expect(checkAll(L, [...inside(0, 1), ...over(1, 3)])).toEqual([null, null, null, null]);
+    });
+
+    test('a restart between two over-limit days still trips on the second day; restart snapshots are not points',
+        () => {
+            const store = D.fakeLedgerStore();
+            const l = store.createLedger({dir: DIR, point0: POINT0_LINE});
+            l.lines.push(...over(0, 1), snap({seq: 3, reason: 'restart', pointMs: null, positionUsd: -11010}));
+            const L = limits.createLimits({ledger: l});
+            // the restart snapshot itself neither trips nor advances the count
+            expect(L.check({after: 'snapshot', line: snap({seq: 4, reason: 'restart', pointMs: null,
+                positionUsd: -11010})})).toBeNull();
+            expect(checkAll(L, over(1, 5))).toEqual([null, {cause: 'RL1', values: [-11010, 1, 10000]}]);
+            // rebuilt per point: the same ledger with day 1 inside does not trip on day 2
+            l.lines.push(...inside(1, 5));
+            expect(checkAll(limits.createLimits({ledger: l}), over(2, 7))).toEqual([null, null]);
+        });
+
+    test('a point with no decision uses its daily snapshot: the end point P, and a restart before the decision',
+        () => {
+            const L = limits.createLimits({ledger: null});
+            expect(checkAll(L, [...over(0, 1), snap({seq: 3, reason: 'end', pointMs: day(1), positionUsd: -11010})]))
+                .toEqual([null, null, {cause: 'RL1', values: [-11010, 1, 10000]}]);
+            const store = D.fakeLedgerStore();
+            const l = store.createLedger({dir: DIR, point0: POINT0_LINE});
+            // day 0 has its daily snapshot only (the runner restarted before the decision, and missed the day)
+            l.lines.push(snap({seq: 1, pointMs: day(0), positionUsd: -11010}));
+            expect(checkAll(limits.createLimits({ledger: l}), over(1, 2))).toEqual([null,
+                {cause: 'RL1', values: [-11010, 1, 10000]}]);
+        });
 });
 
 describe('RL2 wrong side: any long paper position', () => {
@@ -340,15 +377,28 @@ describe('a risk-limit trip: ALERT, alert, close fill, stop snapshot, stopped, e
         expect(ofKind(r.lines, 'decision')[1]).toMatchObject({action: 'trade', reason: 'outside band'});
     });
 
-    test('an over-hedged snapshot then a skipped day (position kept) is two checks in a row: RL1', async () => {
+    test('#383 item 5: an over-hedged snapshot then a skipped day (position kept) is one point: no RL1', async () => {
         const T = P0 + DAY;
         const r = await attempt({start: P0 - MINUTE, horizon: T + 2 * HOUR, paper: overHedgedPaper(),
             // 19 hourly rows before T missing: coverage 149 of 168, under 90%
             reader: {rowRate: (t) => (t > T - 20 * HOUR && t < T ? null : HIGH)}});
-        const decisions = ofKind(r.lines, 'decision');
-        expect(decisions[1]).toMatchObject({pointMs: T, action: 'skip'});
-        expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['skipped-day', 'RL1']);
-        expect(ofKind(r.lines, 'alert')[1]).toMatchObject({pointMs: T, values: [-10000, 0.88, 10000]});
+        expect(ofKind(r.lines, 'decision')[1]).toMatchObject({pointMs: T, action: 'skip'});
+        expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['skipped-day']);
+        expect(ofKind(r.lines, 'stopped')).toEqual([]);
+    });
+
+    test('#383 item 5: two skipped days over the limit in a row trip RL1 at the second day\'s decision', async () => {
+        const T = P0 + DAY;
+        const p = D.fakePaperAccount();
+        const real = p.snapshotOf;
+        p.snapshotOf = (a, m) => (m.markBarMs === T - MINUTE || m.markBarMs === T + DAY - MINUTE ?
+            Object.assign(real(a, m), {equityBtc: 0.88}) : real(a, m));
+        const r = await attempt({start: P0 - MINUTE, horizon: T + DAY + 2 * HOUR, paper: p,
+            reader: {rowRate: (t) => ((t > T - 20 * HOUR && t < T) || (t > T + DAY - 20 * HOUR && t < T + DAY) ? null
+                : HIGH)}});
+        expect(ofKind(r.lines, 'decision').slice(1).map(d => d.action)).toEqual(['skip', 'skip']);
+        expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['skipped-day', 'skipped-day', 'RL1']);
+        expect(ofKind(r.lines, 'alert')[2]).toMatchObject({pointMs: T + DAY, values: [-10000, 0.88, 10000]});
         expect(last(r.lines)).toMatchObject({cause: 'RL1', positionUsd: 0});
         expect(ofKind(r.lines, 'paperFill').map(f => f.cause)).toEqual(['rebalance', 'stop']);
     });
@@ -636,6 +686,11 @@ describe('the kill-switch file: seen within 5 minutes, its first line gives the 
             limits: limits.createLimits({ledger: null})});
             expect(await hooks.poll({run: {}})).toEqual({cause: 'OF4', values: n === null ? [] : [n]});
         }
+        // #383 ruling (A): a HEAD or lockfile that cannot be read is not OF4; the owner stop stands
+        const hooks = limits.createHooks({ledger: null, killSwitchFile: KS, files: {exists: () => true,
+            readFirstLine: () => 'owner'}, frozenCheck: () => ({unreadable: 'ALERT | carry-fwd | x | y'}),
+        limits: limits.createLimits({ledger: null})});
+        expect(await hooks.poll({run: {}})).toEqual({cause: 'owner', values: []});
     });
 
     test('a hook may return `{cause}` with no values: the alert record carries none', async () => {
