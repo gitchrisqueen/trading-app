@@ -38,6 +38,12 @@ const one = (unit, section, key) => {
     return v[0];
 };
 
+/** The ExecStartPre= lines, in order. */
+const pres = (unit) => values(unit, 'Service', 'ExecStartPre');
+const SH = "/usr/bin/env sh -c '";
+/** The body of an `/usr/bin/env sh -c '...'` line as the shell gets it: systemd turns $$ into $. */
+const shellBody = (line, checkout) => line.slice(SH.length, -1).replace(/\$\$/g, '$').replace(/<CHECKOUT>/g, checkout);
+
 const FILES = ['carry-fwd-paper.service', 'carry-fwd-watch.service', 'carry-fwd-watch.timer',
     'carry-fwd-watch.service.d/10-paths.conf.example', 'README.md'];
 
@@ -58,21 +64,60 @@ describe('carry-fwd-paper.service', () => {
         expect(one(unit, 'Service', 'ReadWritePaths')).toBe('<STATE_DIR>');
     });
 
-    test('has the section 9 item 7 sandbox: home hidden, checkout read-only, state folder bound, no capability', () => {
+    test('has the section 9 item 7 sandbox: home hidden, checkout read-only, state folder bound', () => {
         expect(one(unit, 'Service', 'ProtectHome')).toBe('tmpfs');
         expect(one(unit, 'Service', 'BindReadOnlyPaths')).toBe('<CHECKOUT>');
         expect(one(unit, 'Service', 'BindPaths')).toBe('<STATE_DIR>');
         expect(one(unit, 'Service', 'RestrictAddressFamilies')).toBe('AF_INET AF_INET6');
-        expect(one(unit, 'Service', 'CapabilityBoundingSet')).toBe('');
+    });
+
+    test('#352: no CapabilityBoundingSet= (a user manager fails the start with 218/CAPABILITIES), and why', () => {
+        for (const name of ['carry-fwd-paper.service', 'carry-fwd-watch.service']) {
+            const parsed = parseUnit(read(name));
+            expect(values(parsed, 'Service', 'CapabilityBoundingSet')).toEqual([]);
+            expect(read(name)).toMatch(/CapabilityBoundingSet[\s\S]*218/);
+            expect(one(parsed, 'Service', 'NoNewPrivileges')).toBe('yes');
+        }
+    });
+
+    test('#352: the system-call filter and the architecture are set', () => {
+        for (const name of ['carry-fwd-paper.service', 'carry-fwd-watch.service']) {
+            const parsed = parseUnit(read(name));
+            expect(one(parsed, 'Service', 'SystemCallFilter')).toBe('@system-service');
+            expect(one(parsed, 'Service', 'SystemCallArchitectures')).toBe('native');
+        }
+    });
+
+    test('#352: node is started by an absolute path that the private copy fills in', () => {
+        expect(one(unit, 'Service', 'ExecStart')).toBe('<NODE_PATH> scripts/forward/carry-paper.js');
+        expect(read('carry-fwd-paper.service')).toMatch(/<NODE_PATH>\s+the absolute path of node/);
+        expect(read('carry-fwd-watch.service')).toMatch(/<NODE_PATH>/);
+    });
+
+    test('#352: the variables the reader refuses are unset in the unit, the same list as the reader', () => {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'forward', 'publicreader.js'), 'utf8');
+        const list = /const FORBIDDEN_ENV = Object\.freeze\(\[([^\]]+)\]\)/.exec(src)[1];
+        const forbidden = [...list.matchAll(/'([A-Za-z_]+)'/g)].map((m) => m[1]);
+        expect(forbidden.length).toBeGreaterThan(10);
+        const unset = values(unit, 'Service', 'UnsetEnvironment').join(' ').split(/\s+/).sort();
+        expect(unset).toEqual([...forbidden].sort());
+        // none of the four variables of section 5.1 is unset
+        for (const name of values(unit, 'Service', 'Environment').map((v) => v.split('=')[0])) {
+            expect(unset).not.toContain(name);
+        }
     });
 
     test('runs the runner from the checkout', () => {
         expect(one(unit, 'Service', 'WorkingDirectory')).toBe('<CHECKOUT>');
-        expect(one(unit, 'Service', 'ExecStart')).toBe('/usr/bin/env node scripts/forward/carry-paper.js');
+    });
+
+    test('#352: the template says After=network-online.target does nothing in a user manager', () => {
+        expect(read('carry-fwd-paper.service')).toMatch(/network-online\.target[^\n]*\n?[^\n]*user manager/);
     });
 
     test('ruling 4: ExecStartPre fails the start unless git status --porcelain of the checkout is empty', () => {
-        const pre = one(unit, 'Service', 'ExecStartPre');
+        expect(pres(unit)).toHaveLength(2);
+        const pre = pres(unit)[1];
         expect(pre.startsWith("/usr/bin/env sh -c '")).toBe(true);
         expect(pre.endsWith("'")).toBe(true);
         expect(pre).toContain('out=$$(git --no-optional-locks -C <CHECKOUT> status --porcelain) || {');
@@ -96,9 +141,8 @@ describe('carry-fwd-paper.service', () => {
             fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n');
             git('add', '.');
             git('commit', '-q', '-m', 'x');
-            const pre = one(unit, 'Service', 'ExecStartPre');
-            const script = (dir) => pre.slice("/usr/bin/env sh -c '".length, -1).replace(/\$\$/g, '$')
-                .replace(/<CHECKOUT>/g, dir);
+            const pre = pres(unit)[1];
+            const script = (dir) => shellBody(pre, dir);
             const runIn = (dir) => spawnSync('/bin/sh', ['-c', script(dir)], {encoding: 'utf8',
                 env: {PATH: process.env.PATH, HOME: tmp}});
             expect(runIn(repo).status).toBe(0);
@@ -115,6 +159,52 @@ describe('carry-fwd-paper.service', () => {
             r = runIn(path.join(tmp, 'not-a-repo'));
             expect(r.status).toBe(1);
             expect(r.stderr).toMatch(/OF4 clean checkout: git status failed/);
+        } finally {
+            fs.rmSync(tmp, {recursive: true, force: true});
+        }
+    });
+
+    test('#352: the first ExecStartPre refuses a worktree and a core.fsmonitor, before git status can run it', () => {
+        const {execFileSync, spawnSync} = require('child_process');
+        const os = require('os');
+        const first = pres(unit)[0];
+        expect(first.startsWith(SH)).toBe(true);
+        expect(first).not.toMatch(/%/);
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'carry-units-pre-'));
+        try {
+            const repo = path.join(tmp, 'checkout');
+            fs.mkdirSync(repo);
+            const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t',
+                ...args], {stdio: 'pipe'});
+            git(repo, 'init', '-q');
+            fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+            git(repo, 'add', '.');
+            git(repo, 'commit', '-q', '-m', 'x');
+            const env = {PATH: process.env.PATH, HOME: tmp, GIT_CONFIG_NOSYSTEM: '1'};
+            const runIn = (dir) => spawnSync('/bin/sh', ['-c', shellBody(first, dir)], {encoding: 'utf8', env});
+            expect(runIn(repo).status).toBe(0);
+            // a worktree has a .git file, which the runner's read of the commit cannot follow in the sandbox
+            const wt = path.join(tmp, 'worktree');
+            git(repo, 'worktree', 'add', '-q', '-b', 'w', wt);
+            let r = runIn(wt);
+            expect(r.status).toBe(1);
+            expect(r.stderr).toMatch(/ALERT \| carry-fwd \| start condition: the checkout is not a plain clone/);
+            // core.fsmonitor runs a program on every git status
+            git(repo, 'config', 'core.fsmonitor', 'true');
+            r = runIn(repo);
+            expect(r.status).toBe(1);
+            expect(r.stderr).toMatch(/ALERT \| carry-fwd \| start condition: the checkout sets core.fsmonitor/);
+            git(repo, 'config', 'core.fsmonitor', 'false');
+            expect(runIn(repo).status).toBe(1);
+            // a broken git configuration (neither "set" nor "not set") also refuses
+            git(repo, 'config', '--unset', 'core.fsmonitor');
+            fs.writeFileSync(path.join(repo, '.git', 'config'), '[core\n');
+            r = runIn(repo);
+            expect(r.status).toBe(1);
+            expect(r.stderr).toMatch(/start condition: git config failed/);
+            fs.writeFileSync(path.join(repo, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n');
+            expect(runIn(repo).status).toBe(0);
+            expect(runIn(path.join(tmp, 'not-a-repo')).status).toBe(1);
         } finally {
             fs.rmSync(tmp, {recursive: true, force: true});
         }
@@ -148,7 +238,7 @@ describe('carry-fwd-watch.service and its timer', () => {
     test('the service is a one-shot run of the watcher, sandboxed, writing only to its status folder', () => {
         expect(one(service, 'Service', 'Type')).toBe('oneshot');
         expect(one(service, 'Service', 'WorkingDirectory')).toBe('<CHECKOUT>');
-        expect(one(service, 'Service', 'ExecStart')).toBe('/usr/bin/env node scripts/forward/carry-watch.js');
+        expect(one(service, 'Service', 'ExecStart')).toBe('<NODE_PATH> scripts/forward/carry-watch.js');
         expect(one(service, 'Service', 'NoNewPrivileges')).toBe('yes');
         expect(one(service, 'Service', 'ProtectSystem')).toBe('strict');
         expect(one(service, 'Service', 'PrivateTmp')).toBe('yes');
@@ -162,7 +252,6 @@ describe('carry-fwd-watch.service and its timer', () => {
             '<STATE_DIR>']);
         expect(one(service, 'Service', 'BindPaths')).toBe('<WATCH_STATE_DIR>');
         expect(one(service, 'Service', 'RestrictAddressFamilies')).toBe('AF_UNIX');
-        expect(one(service, 'Service', 'CapabilityBoundingSet')).toBe('');
         expect(values(service, 'Service', 'LoadCredential')).toEqual([]);
     });
 
@@ -250,6 +339,7 @@ describe('README', () => {
     test('explains each inactive_reason and each failing check of the status file', () => {
         for (const word of ['stopped-by-runner', 'failed', 'start-limit-hit', 'stopped-by-operator', 'not-loaded',
             'unknown', 'unit-inactive', 'no-status-today', 'snapshot-stale', 'stood_down',
+            'start-condition-failed', 'stopped-position-open', 'missed_points', 'last_missed_point',
             'carry-fwd-watch-status/1']) {
             expect(text).toContain(word);
         }
@@ -278,5 +368,93 @@ describe('README', () => {
     test('names the source of the STATUS check', () => {
         expect(text).toMatch(/decision/);
         expect(text).toMatch(/ledger/);
+    });
+});
+
+describe('#352 README and unit comments', () => {
+    const text = read('README.md').replace(/\s+/g, ' ');
+
+    test('recovery after start-limit-hit: reset-failed, then start, and what the watcher reports', () => {
+        expect(text).toMatch(/systemctl --user reset-failed carry-fwd-paper\.service/);
+        const at = text.indexOf('Recovery after start-limit-hit');
+        expect(at).toBeGreaterThan(-1);
+        const part = text.slice(at, at + 2500);
+        expect(part).toMatch(/reset-failed carry-fwd-paper\.service[\s\S]*systemctl --user start carry-fwd-paper\.service/);
+        expect(part).toMatch(/inactive_reason[^.]*start-limit-hit/);
+        expect(part).toMatch(/never[^.]*stopped record|stopped record[^.]*never/i);
+    });
+
+    test('a second attempt moves the checkout to the new frozen commit before the unit starts, and resets the unit', () => {
+        const at = text.indexOf('A second attempt');
+        const part = text.slice(at, at + 3500);
+        expect(part).toMatch(/npm ci --ignore-scripts[\s\S]*rev-parse HEAD[\s\S]*status --porcelain/);
+        expect(part).toMatch(/reset-failed carry-fwd-paper\.service[\s\S]*enable --now carry-fwd-watch\.timer/);
+    });
+
+    test('a recovery or rollback also needs a journal with no OF2 or OF3 stop, which write no ledger record', () => {
+        const rec = text.slice(text.indexOf('Recovery after start-limit-hit'), text.indexOf('## Rollback'));
+        expect(rec).toMatch(/no stop of the runner[\s\S]*OF2 or OF3[\s\S]*new attempt/);
+        expect(text).toMatch(/no `stopped` record and the journal shows no OF2 or OF3 stop/);
+    });
+
+    test('the rollback covers the watcher unit and its drop-in too', () => {
+        expect(text).toMatch(/Rollback[\s\S]*carry-fwd-watch\.service\.d\/10-paths\.conf[\s\S]*\.prev/);
+    });
+
+    test('a recovery that ends in an OF1 stop is called expected, and the stopped record is named', () => {
+        expect(text).toMatch(/stops itself at its next start with cause `OF1`/);
+        expect(text).toMatch(/"kind":"stopped"/);
+    });
+
+    test('one-line rollback of a unit', () => {
+        expect(text).toMatch(/Rollback[\s\S]*carry-fwd-paper\.service\.prev[\s\S]*daemon-reload[\s\S]*restart/);
+    });
+
+    test('the dedicated checkout is a plain clone, never a worktree, and sets no core.fsmonitor', () => {
+        expect(text).toMatch(/plain clone/);
+        expect(text).toMatch(/not a git worktree|never a (git )?worktree/);
+        expect(text).toMatch(/core\.fsmonitor/);
+        expect(read('carry-fwd-paper.service')).toMatch(/plain clone/);
+    });
+
+    test('the user journal must be persistent, and journalctl --user may need a group', () => {
+        expect(text).toMatch(/persistent/);
+        expect(text).toMatch(/Storage=persistent/);
+        expect(text).toMatch(/systemd-journal/);
+    });
+
+    test('a second attempt re-points the drop-in, the ledger folder, the kill-switch path and the timer', () => {
+        const at = text.indexOf('A second attempt');
+        expect(at).toBeGreaterThan(-1);
+        const part = text.slice(at, at + 2500);
+        for (const word of ['10-paths.conf', 'CARRY_FWD_WATCH_LEDGER', 'BindPaths=', 'TRADING_KILL_SWITCH_FILE',
+            'carry-fwd-watch.timer', 'new freeze PR', 'untouched']) {
+            expect(part).toContain(word);
+        }
+    });
+
+    test('After=network-online.target is documented as inert in a user manager, with the consequence', () => {
+        expect(text).toMatch(/network-online\.target[^.]*user manager/);
+        expect(text).toMatch(/start limit/);
+    });
+
+    test('DNS under RestrictAddressFamilies is documented, with what to add if it fails', () => {
+        expect(text).toMatch(/AF_INET AF_INET6[^.]*DNS|DNS[^.]*AF_INET AF_INET6/);
+        expect(text).toMatch(/AF_UNIX/);
+    });
+
+    test('the drop-in comment and the README say the same about the state folder before point 0', () => {
+        const phrase = 'holds nothing until the runner writes the POINT0 line of its ledger';
+        expect(text).toContain(phrase);
+        expect(read('carry-fwd-watch.service.d/10-paths.conf.example').replace(/\s*\n#\s*/g, ' ')).toContain(phrase);
+    });
+
+    test('says the watcher never advises a restart after a stop', () => {
+        expect(text).toMatch(/never advises (starting|a restart)/);
+    });
+
+    test('names the capability line and the missed-point fields', () => {
+        expect(text).toMatch(/CapabilityBoundingSet/);
+        expect(text).toMatch(/missed_points[^.]*last_missed_point/);
     });
 });

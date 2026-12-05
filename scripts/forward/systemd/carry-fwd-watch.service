@@ -7,13 +7,16 @@
 #   <WATCH_STATE_DIR>   the folder of the status file; the only path this unit may write. It must be its own folder,
 #                       outside the checkout (OF4 fails an untracked file there) and outside <STATE_DIR>
 #
+#   <NODE_PATH>         the absolute path of node, as in carry-fwd-paper.service
+#
 # The sandbox is the runner's (section 9 item 7), with the state folder read-only (section 6) and one change: the
 # watcher runs `systemctl --user show`, which talks to the user manager over a unix socket, so it allows AF_UNIX and
 # no network family. It reads the ledger and posts nothing, so it needs no credential and no network.
 # ProtectHome=tmpfs also hides the runtime folder under /run/user, where the user manager's private socket lives, so
 # that socket's folder is bound back read-only (connecting to a socket needs no write access). This is not tested off
 # the host: README step 4 shows a null `systemd` block in the status file if it is wrong. If the rehearsal shows that,
-# bind %t/bus read-only as well in the private copy.
+# bind %t/bus read-only as well in the private copy. Like the runner's unit, it has no CapabilityBoundingSet= (a user
+# manager fails the start with 218/CAPABILITIES; see carry-fwd-paper.service), and it has the same system-call filter.
 
 [Unit]
 Description=Carry paper test liveness watcher (reads the unit state and the ledger, no key, no network)
@@ -22,7 +25,7 @@ Description=Carry paper test liveness watcher (reads the unit state and the ledg
 Type=oneshot
 TimeoutStartSec=120
 WorkingDirectory=<CHECKOUT>
-ExecStart=/usr/bin/env node scripts/forward/carry-watch.js
+ExecStart=<NODE_PATH> scripts/forward/carry-watch.js
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=tmpfs
@@ -34,4 +37,6 @@ PrivateTmp=yes
 ReadOnlyPaths=<STATE_DIR>
 ReadWritePaths=<WATCH_STATE_DIR>
 RestrictAddressFamilies=AF_UNIX
-CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+UnsetEnvironment=NODE_OPTIONS
