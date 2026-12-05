@@ -320,7 +320,7 @@ Every stop writes a `stopped` record with a `cause`, so that each way of stoppin
 | Point P | `end` | judged on the criteria |
 | Kill-switch file, first line `operator:RL<n>` or `operator:OF<n>` | that string | Stopped by a risk limit, or Incomplete |
 | Kill-switch file, first line `owner`, empty or unreadable | the RL or OF condition the runner finds on its next check, if one holds (whoever made the file); otherwise `owner` | as that condition, or Incomplete |
-| Flatten command with the runner dead | its `--cause` argument, checked against the same list | as above |
+| Flatten command with the runner dead | its `--cause` argument, checked against the same list; the evaluation command then re-reads the ledger and, if an RL or OF condition held at the last snapshot, records that condition instead of `owner` | as above |
 
 The condition decides, not who acted: an owner stop while RL3 holds is recorded as `RL3`.
 
@@ -565,35 +565,56 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
     folder named in the private runbook, holding only `DERIBIT_API_KEY` and `DERIBIT_API_SECRET`. The owner fills it
     from the 1Password item. This is how the host's unattended units read secrets, and it works after a reboot with no
     login session.
-  - **Commands run by hand** (the flatten command of section 3.4) get the key from the same item through the
-    operator's secret helper, `agent-secret run "Deribit Testnet" <field> <variable> -- <command>`, nested once for
-    each of the two variables, so the key never appears in the shell, its history or a log.
-  - **The smoke subaccount.** The pre-start smoke order and flatten check run on a second, separate test subaccount,
-    with its own key (trade scope on that subaccount only). The 1Password item "Deribit Testnet" holds four fields:
-    `API_KEY` and `API_SECRET` for the account under test, `SMOKE_API_KEY` and `SMOKE_API_SECRET` for the smoke
-    subaccount. That
-    key never touches the account under test, and the runner never holds it.
+  - **Commands run by hand** read the key from the same two environment variables, `DERIBIT_API_KEY` and
+    `DERIBIT_API_SECRET`, filled by the operator's secret helper so the key never appears in the shell, its history
+    or a log. For the account under test (the flatten command of section 3.4, the runner's `--preflight` below):
+
+    ```bash
+    agent-secret run "Deribit Testnet" API_KEY DERIBIT_API_KEY -- \
+      agent-secret run "Deribit Testnet" API_SECRET DERIBIT_API_SECRET -- <command>
+    ```
+
+  - **The smoke subaccount.** The pre-start smoke check runs on a second, separate test subaccount, funded with at
+    least 0.01 BTC of test funds, with its own key (trade scope on that subaccount only). The 1Password item
+    "Deribit Testnet" holds four fields: `API_KEY` and `API_SECRET` for the account under test, `SMOKE_API_KEY` and
+    `SMOKE_API_SECRET` for the smoke subaccount. The smoke check uses the same two variables, filled from the smoke
+    fields (`agent-secret run "Deribit Testnet" SMOKE_API_KEY DERIBIT_API_KEY -- agent-secret run "Deribit Testnet"
+    SMOKE_API_SECRET DERIBIT_API_SECRET -- <command>`). That key never touches the account under test, and the
+    runner never holds it.
   - The key is never written to the repository, the unit file, the ledger or a log. Rotating or revoking it is the
     owner's: the owner updates the item and the file together. A rejected key (OF5) or an unexpected account reset
     triggers a rotation review.
 - **Who may stop it:** section 3.4.
 - **Pre-start checks**, run on the forward frozen commit before the freeze PR opens, each recorded with its evidence
   in the freeze block:
-  - the reproduction check of section 5.1, `scripts/forward/carry-evaluate.js --reproduce`;
-  - the subaccount is flat, has no open order, holds BTC only, and holds at least 2 BTC;
-  - a start with `CARRY_FWD_POINT0` unset, in the future, at 08:30, or on 2026-12-08, places no order and records no
-    decision, and a restart after the value is changed from the ledger's first line refuses to run;
-  - the unit refuses a non-test host (a dry start with a wrong host);
-  - after a reboot with no login session, the unit starts and reads the key from its `EnvironmentFile=`;
-  - the runner refuses to start when `CARRY_FWD_EXPECTED_COMMIT` or `CARRY_FWD_CONFIG_SHA256` does not match;
-  - for an attempt after the first: the state folder is new and empty, and the kill-switch path in the config does not
-    exist;
-  - the kill switch halts it (one start with the file present);
-  - stopping the unit makes the watcher post its `ALERT` within about an hour;
-  - the smoke check, `scripts/forward/carry-flatten.js --smoke` (section 9, item 9), on the smoke subaccount: one
-    10 USD market order, its reversal, and one flatten. It reads the smoke key only, writes only to its own smoke log
-    (never to the attempt's ledger), and the order ids and fills from that log go into the freeze block. The account
-    under test starts untouched;
+  Most checks use the runner's read-only mode, `node scripts/forward/carry-testnet.js --preflight` (section 9, item
+  2). It runs every start check of "Restart behaviour" above, then reads the account through `private/` read methods
+  only, prints each result, and exits. It never sends an order, never records a decision, and writes nothing to the
+  attempt's state folder. With `--scratch-state <empty folder>` it uses that folder, and a kill-switch path inside it,
+  in place of the config's, for that run only. The checks:
+  - reproduction (section 5.1): `node scripts/forward/carry-evaluate.js --reproduce` (no key);
+  - account: `--preflight` with the account-under-test key (`API_KEY`, `API_SECRET`, through the helper above)
+    reports flat, no open order, BTC only, at least 2 BTC;
+  - point 0: `--preflight --scratch-state <dir>` is refused with `CARRY_FWD_POINT0` unset, not exactly 08:00:00 UTC
+    (08:30), before 2026-12-09T08:00:00Z (2026-12-08) or not an ISO time; with a valid value on or after 2026-12-09
+    08:00 UTC it is accepted and writes that value as the first line of the scratch ledger; a second run with another
+    valid value on the same scratch folder is refused;
+  - host: `--preflight` with `DERIBIT_API_URL=www.deribit.com` is refused before any key is read;
+  - frozen state: `--preflight` with a wrong `CARRY_FWD_EXPECTED_COMMIT`, then a wrong `CARRY_FWD_CONFIG_SHA256`, is
+    refused each time;
+  - kill switch: `--preflight --scratch-state <dir>` with the scratch kill-switch file present reports it and exits 0;
+  - state folder: `--preflight` is refused if the attempt's state folder is not empty or its kill-switch path exists
+    (this is what makes a new attempt start clean, section 3.3);
+  - reboot: after the operator reboots the host with no login session, `systemctl --user status
+    carry-fwd-testnet.service` and its journal show the runner started, read the key from its `EnvironmentFile=`, and
+    is waiting for point 0;
+  - watcher: `systemctl --user stop carry-fwd-testnet.service` before point 0 makes `carry-fwd-watch.timer` post its
+    `ALERT` to the alert channel within about an hour (the ledger holds no `stopped` record, so the watcher does not
+    stand down); the operator then starts the unit again;
+  - smoke: `node scripts/forward/carry-flatten.js --smoke --log <smoke log>` with the smoke key (above) places one 10
+    USD market order, its reversal, and one flatten on the smoke subaccount. `--smoke` takes no `--cause` and refuses
+    `--ledger`, so it cannot touch the attempt's ledger; the order ids and fills from the smoke log go into the freeze
+    block. The account under test starts untouched;
   - for an attempt after the first, every check above is repeated.
 
 ## 7. The verdict table
@@ -637,7 +658,7 @@ reported in the same words and with the same prominence. Testing carry again nee
 |---|---|---|---|
 | O1 | Which version runs (section 1.4) | Option 1: main-market signal, test-network orders, judged on the restated account B | The test network's funding is not the main market's (hourly correlation 0.05); judging A would measure it |
 | O2 | One approval id for the single post-test read of main-market data over the window (section 4.3), and the guard purpose `forward` that reads only at or after 2026-12-01 08:00 UTC | Issue it now, recorded in the freeze block | Fixing it before the test means the read cannot be chosen after the results are seen |
-| O3 | A dedicated test-network subaccount holding at least 2 BTC, and its API key (account read and trade only, no wallet or withdrawal scope); a second smoke subaccount with its own key; both keys in the 1Password item "Deribit Testnet" as fields `API_KEY`, `API_SECRET`, `SMOKE_API_KEY` and `SMOKE_API_SECRET`; and the unit's `EnvironmentFile=` filled from the first two | Create them before the pre-start checks | Keys are the owner's to create; the subaccount keeps this test apart from any zone-engine testnet run |
+| O3 | A dedicated test-network subaccount holding at least 2 BTC, and its API key (account read and trade only, no wallet or withdrawal scope); a second smoke subaccount with its own key; the smoke subaccount funded with at least 0.01 BTC of test funds; both keys in the 1Password item "Deribit Testnet" as fields `API_KEY`, `API_SECRET`, `SMOKE_API_KEY` and `SMOKE_API_SECRET`; and the unit's `EnvironmentFile=` filled from the first two | Create them before the pre-start checks | Keys are the owner's to create; the subaccount keeps this test apart from any zone-engine testnet run |
 
 ## 9. What must be built before the start
 
@@ -646,14 +667,14 @@ Each item is its own reviewed PR. Sizes: S under a day, M one to two days, L thr
 | # | Item | Size | Depends on |
 |---|---|---|---|
 | 1 | Main-market public funding reader: `public/get_funding_rate_history` only, no credentials, a test that it cannot send any `private/` method | S | |
-| 2 | Live carry runner (`scripts/forward/carry-testnet.js`): the clock, timing and decision of section 1.5, calling the frozen functions; `CARRY_FWD_POINT0`, `CARRY_FWD_EXPECTED_COMMIT` and `CARRY_FWD_CONFIG_SHA256`; one market order through `src/deribit.js`; fill confirmation; refuses any host but exactly `test.deribit.com` before reading the key, with tests on lookalike hosts. With a parity test: on recorded inputs its decisions equal `CarryStrategy`'s | L | 1, #313 |
+| 2 | Live carry runner (`scripts/forward/carry-testnet.js`): the clock, timing and decision of section 1.5, calling the frozen functions; `CARRY_FWD_POINT0`, `CARRY_FWD_EXPECTED_COMMIT` and `CARRY_FWD_CONFIG_SHA256`; the read-only `--preflight` mode with `--scratch-state` (section 6); one market order through `src/deribit.js`; fill confirmation; refuses any host but exactly `test.deribit.com` before reading the key, with tests on lookalike hosts. With a parity test: on recorded inputs its decisions equal `CarryStrategy`'s | L | 1, #313 |
 | 3 | Ledger and snapshots (section 5.3): hash-chained JSON Lines, transaction-log reconciliation, an allowlist of stored fields per ledger file with a test that fails on any other key (so no account identity reaches the public result) | M | 2 |
 | 4 | Risk limits RL1 to RL6, the stop procedure, operational checks OF1 to OF6, `ALERT` and `STATUS` lines | M | 2, 3 |
 | 5 | Holdout guard purpose `forward`: one call per approval id, ranges only at or after 2026-12-01 08:00 UTC, logged in `eval/holdout-access.jsonl` | S | |
 | 6 | Evaluation command `scripts/forward/carry-evaluate.js` (section 4.3): C through `run.js`, B from the ledger, A, F1 to F5, E1 to E4, the verdict row; and its `--reproduce` mode for the reproduction check of section 5.1 (runs `g2-carry.run.json` on the research period and compares fills and the hedged-day series with the committed G2 outputs) | L | 3, 5 |
 | 7 | The unit and runbook: a public template of `carry-fwd-testnet.service` with systemd sandboxing (`NoNewPrivileges`, `ProtectSystem`, `PrivateTmp`, writes only to the state folder) and a lockfile install (`npm ci`); the private runbook names the host, paths, the alert channel, the secret helper call, and the install, start, stop and removal commands | S | 2 |
 | 8 | Liveness watcher `carry-fwd-watch.timer` and its script (section 6) | S | 3, 7 |
-| 9 | Flatten command `scripts/forward/carry-flatten.js` (section 3.4): one reduce-only market order on `test.deribit.com` only, a required `--cause`, appended to the ledger; and its `--smoke` mode for the pre-start check (smoke key and smoke log only) | S | 2, 3 |
+| 9 | Flatten command `scripts/forward/carry-flatten.js` (section 3.4): one reduce-only market order on `test.deribit.com` only, a required `--cause`, appended to the ledger; and its `--smoke` mode for the pre-start check (one order, its reversal and a flatten on the smoke subaccount; no `--cause`; refuses `--ledger`; writes only `--log`) | S | 2, 3 |
 | 10 | #313 (open) | M | |
 
 Then the pre-start checks of section 6 on the forward frozen commit, the freeze PR (section 10), and point 0.
