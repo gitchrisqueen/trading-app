@@ -72,10 +72,14 @@ const RUNBOOK = [
     'that do not reach E (the message names the fetch command); a stopped record that names a closing fill that is',
     'not in the ledger (the ledger is damaged: report it to the owner).',
     'Guard refusals (src/backtest/holdout.js). None spends the approval id; APPROVAL_REUSED says it was already',
-    'spent. FORWARD_TOO_EARLY, NO_APPROVAL, BAD_RANGE and APPROVAL_REUSED append a',
-    '"refused" line to eval/holdout-access.jsonl; the others cannot be logged:',
+    'spent. FORWARD_NOT_FROZEN, FORWARD_FREEZE_INVALID, APPROVAL_NOT_LISTED, ID_TOO_LONG, NO_APPROVAL, BAD_RANGE,',
+    'FORWARD_TOO_EARLY and APPROVAL_REUSED append a "refused" line to eval/holdout-access.jsonl; the others cannot be',
+    'logged:',
+    '  FORWARD_NOT_FROZEN the freeze block of the forward-test document is not filled: the test is not frozen yet.',
+    '  FORWARD_FREEZE_INVALID  the freeze block cannot be read: do not edit it here; report it to the owner.',
+    '  APPROVAL_NOT_LISTED, ID_TOO_LONG, NO_APPROVAL   the id is not the one the freeze block lists: report it.',
     '  FORWARD_TOO_EARLY  the range starts before 2026-12-01T08:00Z: the ledger\'s point 0 is wrong; report it.',
-    '  BAD_RANGE, NO_APPROVAL, NO_TIME   a fault in the command or its input (NO_TIME is not logged): report it.',
+    '  BAD_RANGE, NO_TIME a fault in the command or its input (NO_TIME is not logged): report it.',
     '  LOG_BROKEN         the access log does not verify: never edit it by hand; report it to the owner.',
     '  NO_CONFIG, BAD_CONFIG   eval/holdout.json is missing or invalid: run from the repository root; restore it.',
     '  NO_COMMIT          git cannot name HEAD: run inside a git checkout.',
@@ -206,7 +210,8 @@ function writeResult(outDir, result) {
 }
 
 /**
- * `deps` (tests only): `now` (the guard's clock), `evalDir` (the guard's folder), `commitSha`, `rawConfig` (a run
+ * `deps` (tests only): `now` (the guard's clock), `evalDir` (the guard's folder), `commitSha`, `forwardFreezeDoc` (the
+ * path of a forward-test document with a filled freeze block), `rawConfig` (a run
  * config that names test data files), and `loadData(config, from, to)` and `runC(raw, point0Ms, endMs)`, which
  * replace the data loaders and the backtest.
  * @returns {Promise<{code: number, result: Object}>}
@@ -239,7 +244,7 @@ async function runEvaluation(args, deps = {}) {
     }
     const guard = holdout.assertRangeAllowed({from: fromMs, to: toMs, purpose: GUARD_PURPOSE,
         approvalId: args.approvalId}, {now: (deps.now || (() => new Date()))(), evalDir: deps.evalDir,
-        commitSha: deps.commitSha});
+        commitSha: deps.commitSha, forwardFreezeDoc: deps.forwardFreezeDoc});
     const scratch = scratchEvalDir();
     const inputs = {ledgerLines: read.chain.lines, ledgerHeadSha256: read.chain.headSha256,
         guard: {approvalId: args.approvalId, purpose: GUARD_PURPOSE, from: guard.record.from, to: guard.record.to,

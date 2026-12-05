@@ -55,8 +55,19 @@ function inMemory({days = 20, rate = trip, price = sim.wave, simOptions = {}} = 
 const evaluate = (a, extra = {}) => ev.evaluate(Object.assign({point0: POINT0, records: a.records, data: a.data,
     c: a.c}, extra));
 
+const block = (lines) => ['# The forward test', '', '<!-- forward-freeze:start -->', ...lines,
+    '<!-- forward-freeze:end -->', ''].join('\n');
+const FREEZE = block([`- Forward frozen commit: \`${'a'.repeat(40)}\``,
+    `- Forward-read approval id (O2): \`${APPROVAL}\``]);
+const UNFILLED = block(['**FORWARD FREEZE BLOCK: not yet filled.**']);
+
+/** The command with the guard's freeze document (filled, unless the test names another) next to its eval folder. */
+const runCli = (args, deps = {}) => cli.runEvaluation(args, Object.assign({forwardFreezeDoc: path.join(deps.evalDir ||
+    '/nonexistent', 'forward-test.md')}, deps));
+
 function guardDir() {
     const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'forward-test.md'), FREEZE);
     fs.writeFileSync(path.join(dir, 'holdout.json'), JSON.stringify({holdoutStart: '2025-12-01T00:00:00.000Z',
         holdoutEnd: null, frozenAt: '2026-12-02'}));
     return dir;
@@ -71,7 +82,7 @@ const guardLines = (dir) => {
 async function runCommand(a, {killSwitch, approvalId = APPROVAL, deps = {}, out = path.join(tmp(), 'out')} = {}) {
     const evalDir = guardDir();
     const args = {ledger: a.dir, approvalId, out, killSwitch};
-    const done = await cli.runEvaluation(args, Object.assign({now: () => new Date('2027-02-01T00:00:00Z'), evalDir,
+    const done = await runCli(args, Object.assign({now: () => new Date('2027-02-01T00:00:00Z'), evalDir,
         commitSha: 'c'.repeat(40), loadData: () => a.data, runC: async () => a.c}, deps));
     return Object.assign(done, {out, evalDir});
 }
@@ -233,16 +244,27 @@ describe('the verdict, through the command', () => {
         }
     });
 
+    test('a forward read is refused, and logged as refused, until the freeze block is filled', async () => {
+        const a = attempt({days: 6});
+        const evalDir = guardDir();
+        fs.writeFileSync(path.join(evalDir, 'forward-test.md'), UNFILLED);
+        const out = path.join(tmp(), 'out');
+        await expect(runCli({ledger: a.dir, approvalId: APPROVAL, out}, {evalDir, commitSha: 'c'.repeat(40),
+            loadData: () => a.data, runC: async () => a.c})).rejects.toMatchObject({code: 'FORWARD_NOT_FROZEN'});
+        expect(guardLines(evalDir)).toMatchObject([{outcome: 'refused', refusal: 'FORWARD_NOT_FROZEN'}]);
+        expect(fs.existsSync(path.join(out, 'result.json'))).toBe(false);
+    });
+
     test('a second read with the same approval id is refused by the guard', async () => {
         const a = attempt({days: 6});
         const evalDir = guardDir();
-        const run = () => cli.runEvaluation({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
+        const run = () => runCli({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
             {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40),
                 loadData: () => a.data, runC: async () => a.c});
         await run();
         await expect(run()).rejects.toMatchObject({code: 'APPROVAL_REUSED'});
         // The spent id is terminal: another id is refused before the guard, and the log keeps its one line
-        await expect(cli.runEvaluation({ledger: a.dir, approvalId: 'ruling-280-2026-12-06',
+        await expect(runCli({ledger: a.dir, approvalId: 'ruling-280-2026-12-06',
             out: path.join(tmp(), 'out')}, {evalDir, loadData: () => a.data, runC: async () => a.c}))
             .rejects.toThrow(/not the one in the ledger/);
         expect(guardLines(evalDir)).toHaveLength(2);
@@ -255,16 +277,16 @@ describe('refusals that spend nothing', () => {
         const evalDir = guardDir();
         const base = {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, loadData: () => a.data,
             runC: async () => a.c};
-        await expect(cli.runEvaluation({ledger: a.dir, approvalId: 'ruling-1', out: path.join(tmp(), 'o')}, base))
+        await expect(runCli({ledger: a.dir, approvalId: 'ruling-1', out: path.join(tmp(), 'o')}, base))
             .rejects.toThrow(/not the one in the ledger/);
         const inTrials = path.join(ROOT, 'eval', 'trials', 'evaluation-test-never-written');
-        await expect(cli.runEvaluation({ledger: a.dir, approvalId: APPROVAL, out: inTrials}, base))
+        await expect(runCli({ledger: a.dir, approvalId: APPROVAL, out: inTrials}, base))
             .rejects.toThrow(/inside eval\/trials/);
         expect(fs.existsSync(inTrials)).toBe(false);
         const out = path.join(tmp(), 'o');
         fs.mkdirSync(out);
         fs.writeFileSync(path.join(out, 'result.json'), '{}');
-        await expect(cli.runEvaluation({ledger: a.dir, approvalId: APPROVAL, out}, base))
+        await expect(runCli({ledger: a.dir, approvalId: APPROVAL, out}, base))
             .rejects.toThrow(/already holds a result.json/);
         expect(guardLines(evalDir)).toEqual([]);
     });
@@ -277,13 +299,13 @@ describe('refusals that spend nothing', () => {
         const args = {ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'o')};
         const deps = {evalDir, commitSha: 'c'.repeat(40), rawConfig: Object.assign(raw, {
             data: {manifest: path.join(dir, 'missing.json')}, fundingHistory: path.join(dir, 'funding.csv')})};
-        await expect(cli.runEvaluation(args, deps)).rejects.toThrow(/manifest cannot be read/);
+        await expect(runCli(args, deps)).rejects.toThrow(/manifest cannot be read/);
         fs.writeFileSync(path.join(dir, 'missing.json'), JSON.stringify({files: {'x.csv': {to_ms: P0}}}));
         const fetchTo = new Date(P0 + 6 * DAY + 3600000).toISOString();
-        await expect(cli.runEvaluation(args, deps)).rejects.toThrow(new RegExp(
+        await expect(runCli(args, deps)).rejects.toThrow(new RegExp(
             `do not reach the bar.*fetch-deribit-history.js --instrument BTC-PERPETUAL --to ${fetchTo}`));
         fs.writeFileSync(path.join(dir, 'missing.json'), JSON.stringify({files: {'x.csv': {to_ms: P0 + 9 * DAY}}}));
-        await expect(cli.runEvaluation(args, deps)).rejects.toThrow(/funding file cannot be read/);
+        await expect(runCli(args, deps)).rejects.toThrow(/funding file cannot be read/);
         expect(guardLines(evalDir)).toEqual([]);
     });
 
@@ -316,7 +338,8 @@ describe('the command line and its edges', () => {
             const evalDir = guardDir();
             const out = path.join(tmp(), 'out');
             await expect(cli.main(['--ledger', a.dir, '--approval-id', APPROVAL, '--out', out],
-                {evalDir, commitSha: 'c'.repeat(40), loadData: () => a.data, runC: async () => a.c})).resolves.toBe(0);
+                {evalDir, forwardFreezeDoc: path.join(evalDir, 'forward-test.md'), commitSha: 'c'.repeat(40),
+                    loadData: () => a.data, runC: async () => a.c})).resolves.toBe(0);
             expect(log.mock.calls.pop()[0]).toMatch(/^\[carry-evaluate\] Too few to tell: /);
             expect(guardLines(evalDir)).toHaveLength(1);
         } finally {
@@ -334,7 +357,7 @@ describe('the command line and its edges', () => {
 
     test('a ledger folder that cannot be opened is a refusal, not an Incomplete result', async () => {
         const args = {ledger: path.join(tmp(), 'no-ledger'), approvalId: APPROVAL, out: path.join(tmp(), 'o')};
-        await expect(cli.runEvaluation(args, {evalDir: guardDir()})).rejects.toMatchObject({code: 'BAD_DIR'});
+        await expect(runCli(args, {evalDir: guardDir()})).rejects.toMatchObject({code: 'BAD_DIR'});
     });
 });
 
@@ -644,7 +667,7 @@ describe('the whole command on real data files', () => {
         const config = Object.assign(raw, {data: {manifest: path.join(dir, 'manifest.json')},
             fundingHistory: path.join(dir, 'funding.csv')});
         const evalDir = guardDir();
-        const done = await cli.runEvaluation({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
+        const done = await runCli({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
             {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40), rawConfig: config});
         expect(done.result.verdict.result).toBe('Passes');
         expect(done.result.criteria.F1.differences).toEqual([]);
