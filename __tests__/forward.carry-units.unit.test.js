@@ -391,6 +391,12 @@ describe('#352 README and unit comments', () => {
         expect(part).toMatch(/reset-failed carry-fwd-paper\.service[\s\S]*enable --now carry-fwd-watch\.timer/);
     });
 
+    test('a recovery or rollback also needs a journal with no OF2 or OF3 stop, which write no ledger record', () => {
+        const rec = text.slice(text.indexOf('Recovery after start-limit-hit'), text.indexOf('## Rollback'));
+        expect(rec).toMatch(/no stop of the runner[\s\S]*OF2 or OF3[\s\S]*new attempt/);
+        expect(text).toMatch(/no `stopped` record and the journal shows no OF2 or OF3 stop/);
+    });
+
     test('the rollback covers the watcher unit and its drop-in too', () => {
         expect(text).toMatch(/Rollback[\s\S]*carry-fwd-watch\.service\.d\/10-paths\.conf[\s\S]*\.prev/);
     });

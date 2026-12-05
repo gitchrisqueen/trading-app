@@ -243,6 +243,13 @@ describe('inactive_reason', () => {
         expect(none.status.inactive_reason).toBe('failed');
     });
 
+    test('the start-condition-failed ALERT matches the README: the unit restarts itself, start by hand only if failed', async () => {
+        const r = await run({show: showText({ActiveState: 'activating', SubState: 'auto-restart',
+            Result: 'exit-code', ExecMainStatus: '0', NRestarts: '2'})});
+        expect(r.alerts[0]).toMatch(/restarts itself within 60 s/);
+        expect(r.alerts[0]).not.toMatch(/start the unit again/);
+    });
+
     test('the start-condition-failed ALERT says no record was written and what to restore', async () => {
         const r = await run({show: showText({ActiveState: 'activating', SubState: 'auto-restart',
             Result: 'exit-code', ExecMainStatus: '0', NRestarts: '2'})});

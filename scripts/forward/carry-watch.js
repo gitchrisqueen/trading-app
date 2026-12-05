@@ -108,8 +108,9 @@ const NEXT_ACTION = Object.freeze({
         'is known',
     'not-loaded': 'the unit is not installed or its name is wrong: check CARRY_FWD_WATCH_UNIT and the installed units',
     'start-condition-failed': 'a start condition of the unit failed before the runner ran, so no ledger record was ' +
-        'written: restore the forward frozen checkout (clean, a plain clone, no core.fsmonitor), then start the unit ' +
-        'again; each day without a decision counts toward OF1',
+        'written: restore the forward frozen checkout (clean, a plain clone, no core.fsmonitor); the unit restarts ' +
+        'itself within 60 s, so start it by hand only if it shows failed, and read the README on start-limit-hit if ' +
+        'the limit was reached; each day without a decision counts toward OF1',
     'unknown': 'read the raw fields in the status file and the unit journal',
     'no-status-today': 'read the unit journal and the ledger for the missed decision, then follow section 3.3 of ' +
         'the pre-registration',

@@ -174,7 +174,9 @@ over, the status file says `stopped-by-runner`, and the next step is a new attem
 Without one:
 
 1. Read `journalctl --user -u carry-fwd-paper.service --since "2 hours ago"` and make sure the cause is gone (the
-   public host answers, the checkout is clean).
+   public host answers, the checkout is clean) **and that the journal shows no stop of the runner**. An OF2 or OF3
+   stop writes no ledger record, so the ledger alone cannot tell you: any `ALERT` line that names OF2 or OF3 means the
+   next step is a new attempt (section 3.3), not `reset-failed` and a start.
 2. Run `systemctl --user reset-failed carry-fwd-paper.service`. This clears the failed state and the start counter.
 3. Run `systemctl --user start carry-fwd-paper.service`.
 4. Check `systemctl --user is-active carry-fwd-paper.service` prints `active`, and that the journal shows the restart
@@ -195,7 +197,8 @@ Before any edit of the real unit, a drop-in or the timer, keep a copy of the wor
 from loading it. The one-line rollback of the unit is
 `mv <USER_UNIT_DIR>/carry-fwd-paper.service.prev <USER_UNIT_DIR>/carry-fwd-paper.service && systemctl --user
 daemon-reload && systemctl --user restart carry-fwd-paper.service`. Run the restart only when the unit was running,
-and only when the ledger holds no `stopped` record. A restart counts toward the start limit.
+and only when the ledger holds no `stopped` record and the journal shows no OF2 or OF3 stop. A restart counts toward
+the start limit.
 
 The watcher's files have the same rollback. Keep `.prev` copies of `carry-fwd-watch.service` and of
 `carry-fwd-watch.service.d/10-paths.conf` (a drop-in folder loads only names ending in `.conf`, so `10-paths.conf.prev`
@@ -207,12 +210,14 @@ the timer starts a fresh run at the next quarter past.
 A new attempt (section 3.3) needs a new freeze PR, a new empty state folder, a new ledger and a new kill-switch path,
 and the old folder and kill-switch file stay untouched as the record of the stopped attempt. The units follow it:
 
-1. Disable the timer first, so that no run looks at a folder that is about to change:
+1. Stop the old runner unit and disable the timer first, so that nothing runs against a folder or a checkout that is
+   about to change: `systemctl --user stop carry-fwd-paper.service` (and `disable` it if it is enabled), then
    `systemctl --user disable --now carry-fwd-watch.timer`.
-2. Move the dedicated plain clone to the new forward frozen commit and install from the lockfile
-   (`npm ci --ignore-scripts`). Check that `git -C <CHECKOUT> rev-parse HEAD` prints the new `<FORWARD_FROZEN_COMMIT>`
-   and that `git -C <CHECKOUT> status --porcelain` prints nothing. The runner checks the commit at every start, so the
-   unit must not start on the old checkout.
+2. Move the dedicated plain clone to the new forward frozen commit (`git -C <CHECKOUT> fetch origin`, then
+   `git -C <CHECKOUT> checkout --detach <FORWARD_FROZEN_COMMIT>`) and install from the lockfile
+   (`npm ci --ignore-scripts`, run in the checkout). Check that `git -C <CHECKOUT> rev-parse HEAD` prints the new
+   `<FORWARD_FROZEN_COMMIT>` and that `git -C <CHECKOUT> status --porcelain` prints nothing. The runner checks
+   the commit at every start, so the unit must not start on the old checkout.
 3. In a private copy of `carry-fwd-paper.service`: the new `CARRY_FWD_EXPECTED_COMMIT`, `CARRY_FWD_CONFIG_SHA256`,
    `CARRY_FWD_POINT0` and `TRADING_KILL_SWITCH_FILE`, and the new state folder in `BindPaths=` and `ReadWritePaths=`.
    The new kill-switch path lies inside the new state folder.
@@ -268,7 +273,8 @@ One JSON object, schema `carry-fwd-watch-status/1`, with exactly these fields:
   `false` until that record is written, and before point 0: only `failing_checks` says whether that is a failure.
 - `missed_points` and `last_missed_point`: how many points the runner recorded as missed (a `read-failed` alert for a
   point that has no `decision` record), and the newest of them, or `null`. The end point is not a missed point: after a
-  `stopped` record with cause `end`, the point of that day and any later one are left out. A first miss is survived
+  `stopped` record with cause `end`, the point of that day and any later one are left out (the runner writes that stop
+  on the end point's own day). A first miss is survived
   (a second is OF1),
   raises no `failing_checks` id and leaves only this mark, so the daily reader reads it here. A failed fill read
   (OF6) is not a missed point: its point has a decision.
