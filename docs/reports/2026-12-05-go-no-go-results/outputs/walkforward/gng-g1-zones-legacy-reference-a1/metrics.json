@@ -1,0 +1,217 @@
+{
+  "id": "gng-g1-zones-legacy-reference-a1",
+  "config_sha256": "0967737a25e5f3c08d8022f6eabeeba3e6374e476f35c0947fafab74b110add2",
+  "counts": {
+    "folds": 22,
+    "candidates": 1,
+    "train_runs": 22,
+    "test_runs": 2,
+    "runs": 24
+  },
+  "window": {
+    "from": "2020-05-01T08:00:00.000Z",
+    "to": "2025-11-01T08:00:00.000Z"
+  },
+  "decay": {
+    "folds_traded": 2,
+    "folds_with_test_trades": 2,
+    "train_mean_r": 0.20965619462031207,
+    "test_mean_r": -0.018465498537628768,
+    "decay_r": 0.22812169315794084
+  },
+  "warnings": [
+    "20 of 22 folds had no selectable candidate and are scored flat (no trades, no test run).",
+    "1 test trade(s) were still open at the end of their window and are marked to market there (open_at_end); a real forward test would have let them run."
+  ],
+  "trial_count_note": "24 trials in the ledger for this walk-forward: 22 training and 2 test runs, from 22 folds x 1 candidates",
+  "out_of_sample": {
+    "sample": {
+      "trades": 176,
+      "seed": 1,
+      "bootstrap_reps": 10000,
+      "funding_modelled": true
+    },
+    "exclusions": {
+      "trades_in_log": 176,
+      "trades_in_metrics": 176,
+      "trades_excluded": 0,
+      "excluded_by_reason": {},
+      "never_filled_brackets": 35,
+      "open_at_end_of_run": 1
+    },
+    "warnings": [
+      "1 trade(s) were still open at the end of the run.",
+      "The bootstrap interval rests on 28 weekly blocks (fewer than 30); it is probably too narrow.",
+      "The measured expectancy (-0.018 R) is no larger than the smallest edge this sample can tell from zero (0.372 R)."
+    ],
+    "win_rate": {
+      "value": 0.45454545454545453,
+      "wins": 80,
+      "losses": 96,
+      "breakeven": 0,
+      "n": 176,
+      "ci95_wilson": [
+        0.3827367566911308,
+        0.5282959934604772
+      ],
+      "definition": "wins (R > 0) / trades; a breakeven trade is not a win"
+    },
+    "expectancy_r": {
+      "value": -0.018465498537628747,
+      "n": 176,
+      "total_r": -3.24992774262266,
+      "standard_error": 0.13224706089431532,
+      "standard_error_reason": null,
+      "stdev_r": 1.7544555224549052,
+      "bootstrap_ci95": [
+        -0.2621597802303176,
+        0.23916601777992788
+      ],
+      "bootstrap_reason": null,
+      "bootstrap_blocks": 28,
+      "bootstrap_reps": 10000,
+      "bootstrap_seed": 1,
+      "ci_excludes_zero": null,
+      "ci_reliable": false,
+      "ci_reliable_reason": "fewer than 30 trades or 30 weekly blocks (176 trades, 28 blocks): the interval is too rough to say whether it excludes zero"
+    },
+    "median_r": {
+      "value": -1.0669778338510958,
+      "n": 176
+    },
+    "profit_factor": {
+      "value": 0.9741985783341393,
+      "gross_profit_r": 122.70932305799415,
+      "gross_loss_r": 125.95925080061677,
+      "n": 176
+    },
+    "average_win_r": {
+      "value": 1.533866538224927,
+      "n": 80
+    },
+    "average_loss_r": {
+      "value": -1.3120755291730914,
+      "n": 96
+    },
+    "max_drawdown_r": {
+      "value": 27.405955658577067,
+      "n": 176
+    },
+    "max_drawdown_pct": [
+      {
+        "risk_fraction": 0.005,
+        "max_drawdown_pct": 13.064485252615698,
+        "final_equity_multiple": 0.9773257631601816,
+        "n": 176,
+        "ruined": false
+      },
+      {
+        "risk_fraction": 0.01,
+        "max_drawdown_pct": 25.15639857571178,
+        "final_equity_multiple": 0.9426530897273636,
+        "n": 176,
+        "ruined": false
+      }
+    ],
+    "longest_losing_streak": {
+      "value": 5,
+      "n": 176,
+      "definition": "consecutive trades with R <= 0, in exit order"
+    },
+    "exposure": {
+      "value": 0.004644485903814262,
+      "n": 176,
+      "in_position_minutes": 13443,
+      "window_minutes": 2894400
+    },
+    "trades_per_month": {
+      "value": 2.665174129353234,
+      "n": 176,
+      "months": 66.03696098562628
+    },
+    "by_year": [
+      {
+        "year": 2020,
+        "n": 118,
+        "total_r": 2.5933915551629134,
+        "mean_r": 0.021977894535278927,
+        "win_rate": 0.4745762711864407,
+        "small_sample": false
+      },
+      {
+        "year": 2021,
+        "n": 0,
+        "total_r": null,
+        "mean_r": null,
+        "win_rate": null,
+        "small_sample": true
+      },
+      {
+        "year": 2022,
+        "n": 58,
+        "total_r": -5.843319297785577,
+        "mean_r": -0.10074688444457891,
+        "win_rate": 0.41379310344827586,
+        "small_sample": false
+      },
+      {
+        "year": 2023,
+        "n": 0,
+        "total_r": null,
+        "mean_r": null,
+        "win_rate": null,
+        "small_sample": true
+      },
+      {
+        "year": 2024,
+        "n": 0,
+        "total_r": null,
+        "mean_r": null,
+        "win_rate": null,
+        "small_sample": true
+      },
+      {
+        "year": 2025,
+        "n": 0,
+        "total_r": null,
+        "mean_r": null,
+        "win_rate": null,
+        "small_sample": true
+      }
+    ],
+    "best_year_share_of_total_r": {
+      "value": null,
+      "reason": "total R is not above 0: a share of it is not meaningful",
+      "total_r": -3.24992774262266,
+      "n": 176
+    },
+    "best_5pct_trades_share_of_total_r": {
+      "value": null,
+      "reason": "total R is not above 0: a share of it is not meaningful",
+      "total_r": -3.24992774262266,
+      "n": 176
+    },
+    "fees_r": {
+      "value": 61.1768442292907,
+      "n": 176,
+      "definition": "total fees paid, in R (a cost)"
+    },
+    "funding_r": {
+      "value": 0.15706692877776512,
+      "n": 176,
+      "funding_modelled": true,
+      "definition": "total funding received, in R (negative is paid); 0 when the run did not model funding"
+    },
+    "min_detectable_edge_r": {
+      "value": 0.37230631867167313,
+      "n": 176,
+      "power": 0.8,
+      "critical_value": 1.973611983361866,
+      "standard_error_used": 0.13224706089431532,
+      "ci_half_width_95": 0.2610043841454071,
+      "standard_error_plain": 0.13224706089431532,
+      "bootstrap_half_width": 0.25066289900512273,
+      "definition": "the smallest true average edge this sample would reliably (80% power) tell from zero at 95%: (t + 0.8416) x se, with se the larger of the plain and the bootstrap standard error. ci_half_width_95 (t x se) is the smaller 50%-power figure: an edge that size is missed half the time"
+    }
+  }
+}

@@ -1,0 +1,399 @@
+{
+  "version": 1,
+  "status": "ineligible",
+  "eligible": false,
+  "score": -0.2680647912587552,
+  "score_definition": "lower bound of the 95% weekly block-bootstrap interval of expectancy in R, net of costs, over out-of-sample trades, capped at the point estimate",
+  "summary": "INELIGIBLE: score -0.268 R (lower 95% bound of expectancy, 175 out-of-sample trades, smallest detectable edge 0.374 R); failed floors: min_weekly_blocks, max_drawdown, year_concentration, costs_doubled, random_entry_baseline.",
+  "sample": {
+    "trades_in_log": 176,
+    "out_of_sample": 175,
+    "in_sample": 0,
+    "straddling": 1,
+    "no_time": 0,
+    "periods": [
+      {
+        "from": "2020-05-01T08:00:00.000Z",
+        "to": "2020-08-01T08:00:00.000Z"
+      },
+      {
+        "from": "2020-08-01T08:00:00.000Z",
+        "to": "2020-11-01T08:00:00.000Z"
+      },
+      {
+        "from": "2020-11-01T08:00:00.000Z",
+        "to": "2021-02-01T08:00:00.000Z"
+      },
+      {
+        "from": "2021-02-01T08:00:00.000Z",
+        "to": "2021-05-01T08:00:00.000Z"
+      },
+      {
+        "from": "2021-05-01T08:00:00.000Z",
+        "to": "2021-08-01T08:00:00.000Z"
+      },
+      {
+        "from": "2021-08-01T08:00:00.000Z",
+        "to": "2021-11-01T08:00:00.000Z"
+      },
+      {
+        "from": "2021-11-01T08:00:00.000Z",
+        "to": "2022-02-01T08:00:00.000Z"
+      },
+      {
+        "from": "2022-02-01T08:00:00.000Z",
+        "to": "2022-05-01T08:00:00.000Z"
+      },
+      {
+        "from": "2022-05-01T08:00:00.000Z",
+        "to": "2022-08-01T08:00:00.000Z"
+      },
+      {
+        "from": "2022-08-01T08:00:00.000Z",
+        "to": "2022-11-01T08:00:00.000Z"
+      },
+      {
+        "from": "2022-11-01T08:00:00.000Z",
+        "to": "2023-02-01T08:00:00.000Z"
+      },
+      {
+        "from": "2023-02-01T08:00:00.000Z",
+        "to": "2023-05-01T08:00:00.000Z"
+      },
+      {
+        "from": "2023-05-01T08:00:00.000Z",
+        "to": "2023-08-01T08:00:00.000Z"
+      },
+      {
+        "from": "2023-08-01T08:00:00.000Z",
+        "to": "2023-11-01T08:00:00.000Z"
+      },
+      {
+        "from": "2023-11-01T08:00:00.000Z",
+        "to": "2024-02-01T08:00:00.000Z"
+      },
+      {
+        "from": "2024-02-01T08:00:00.000Z",
+        "to": "2024-05-01T08:00:00.000Z"
+      },
+      {
+        "from": "2024-05-01T08:00:00.000Z",
+        "to": "2024-08-01T08:00:00.000Z"
+      },
+      {
+        "from": "2024-08-01T08:00:00.000Z",
+        "to": "2024-11-01T08:00:00.000Z"
+      },
+      {
+        "from": "2024-11-01T08:00:00.000Z",
+        "to": "2025-02-01T08:00:00.000Z"
+      },
+      {
+        "from": "2025-02-01T08:00:00.000Z",
+        "to": "2025-05-01T08:00:00.000Z"
+      },
+      {
+        "from": "2025-05-01T08:00:00.000Z",
+        "to": "2025-08-01T08:00:00.000Z"
+      },
+      {
+        "from": "2025-08-01T08:00:00.000Z",
+        "to": "2025-11-01T08:00:00.000Z"
+      }
+    ]
+  },
+  "expectancy_r": -0.025496531157593698,
+  "total_r": -4.461892952578897,
+  "bootstrap": {
+    "low": -0.2680647912587552,
+    "high": 0.23949675902976064,
+    "blocks": 27,
+    "reps": 10000,
+    "seed": 1,
+    "reason": null
+  },
+  "min_detectable_edge_r": 0.37392081257672716,
+  "floors": [
+    {
+      "name": "min_trades",
+      "pass": true,
+      "value": 175,
+      "threshold": 100,
+      "comparison": ">=",
+      "min_detectable_edge_r": 0.37392081257672716,
+      "detail": "175 out-of-sample trades (0.374 R is the smallest edge 175 trades can reliably detect)",
+      "guards_against": "an edge that is luck: too few trades to tell it from zero"
+    },
+    {
+      "name": "min_weekly_blocks",
+      "pass": false,
+      "value": 27,
+      "threshold": 30,
+      "comparison": ">=",
+      "detail": "27 weekly blocks hold the trades",
+      "guards_against": "many trades bunched into a few weeks, which makes the bootstrap interval far too narrow"
+    },
+    {
+      "name": "max_drawdown",
+      "pass": false,
+      "value": 25.15639857571178,
+      "threshold": 20,
+      "comparison": "<= (percent)",
+      "risk_fraction": 0.01,
+      "detail": "max drawdown at 1% risk per trade",
+      "guards_against": "a profit that needs a drawdown no one would sit through"
+    },
+    {
+      "name": "year_concentration",
+      "pass": false,
+      "value": null,
+      "threshold": 0.5,
+      "comparison": "<= (share of total R)",
+      "detail": "total R is not above 0: no year share is meaningful",
+      "guards_against": "one lucky year carrying the result"
+    },
+    {
+      "name": "costs_doubled",
+      "pass": false,
+      "value": -0.7098466377867515,
+      "threshold": 0,
+      "comparison": ">=",
+      "detail": "score at 2x costs, on 170 trades",
+      "guards_against": "an edge smaller than the cost and slippage the broker model can be wrong by"
+    },
+    {
+      "name": "random_entry_baseline",
+      "pass": false,
+      "value": -0.025496531157593698,
+      "threshold": -0.14683588781645207,
+      "comparison": "> random-entry 95th percentile",
+      "guards_against": "an entry rule that does no better than random entries with the same stops, targets and costs",
+      "threshold_ci95": [
+        -0.1623256884362155,
+        -0.11629421646373313
+      ],
+      "threshold_entry_cost_bound": 0.026389819629401467,
+      "threshold_entry_cost_bound_ci95": [
+        0.003984043416509532,
+        0.05438201505599139
+      ],
+      "detail": "beats the primary market-entry model (-0.147 R): true; beats the entry-cost bound (0.026 R): false"
+    }
+  ],
+  "checks": [
+    {
+      "name": "default_thresholds",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "out_of_sample_declared",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "test_run_hashes",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "test_trial_ledger_intact",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "test_trial_finished",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "test_holdout_untouched",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "test_out_of_sample_inside_run",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "test_bars_loaded",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "costs2x_run_hashes",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "costs2x_trial_ledger_intact",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "costs2x_trial_finished",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "costs2x_holdout_untouched",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "costs2x_out_of_sample_inside_run",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "costs2x_bars_loaded",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "costs2x_walkforward_config",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "stitched_baselines_computed",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "halt_log_read",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "all_trades_have_r",
+      "ok": true,
+      "detail": null
+    }
+  ],
+  "costs_doubled": {
+    "multiplier": 2,
+    "score": -0.7098466377867515,
+    "n": 170,
+    "expectancy_r": -0.4262300333121398,
+    "score_reason": null,
+    "sample": {
+      "trades_in_log": 171,
+      "out_of_sample": 170,
+      "in_sample": 0,
+      "straddling": 1,
+      "no_time": 0
+    }
+  },
+  "reasons": [
+    "min_weekly_blocks: 27 weekly blocks hold the trades (value 27.000, needs >= 30.000)",
+    "max_drawdown: max drawdown at 1% risk per trade (value 25.156, needs <= (percent) 20.000)",
+    "year_concentration: total R is not above 0: no year share is meaningful (value n/a, needs <= (share of total R) 0.500)",
+    "costs_doubled: score at 2x costs, on 170 trades (value -0.710, needs >= 0.000)",
+    "random_entry_baseline: beats the primary market-entry model (-0.147 R): true; beats the entry-cost bound (0.026 R): false (value -0.025, needs > random-entry 95th percentile -0.147)"
+  ],
+  "warnings": [
+    "0 in-sample, 1 straddling and 0 untimed trade(s) were left out of the score.",
+    "The expectancy (-0.025 R) is no larger than the smallest edge this sample can reliably detect (0.374 R)."
+  ],
+  "config": {
+    "minTrades": 100,
+    "minWeeklyBlocks": 30,
+    "maxDrawdownPct": 20,
+    "riskFraction": 0.01,
+    "maxYearShare": 0.5,
+    "costMultiplier": 2,
+    "minCostedScore": 0,
+    "baselineMinSeeds": 1000,
+    "baselineMasterSeed": 1,
+    "seed": 1,
+    "bootstrapReps": 10000
+  },
+  "kind": "walk_forward_stitched",
+  "criteria": [
+    {
+      "id": "A1",
+      "name": "profit_score",
+      "pass": false,
+      "value": -0.2680647912587552,
+      "threshold": 0,
+      "comparison": ">"
+    },
+    {
+      "id": "A2",
+      "name": "min_trades",
+      "pass": true,
+      "value": 175,
+      "threshold": 100,
+      "comparison": ">=",
+      "detail": "175 out-of-sample trades (0.374 R is the smallest edge 175 trades can reliably detect)"
+    },
+    {
+      "id": "A3",
+      "name": "min_weekly_blocks",
+      "pass": false,
+      "value": 27,
+      "threshold": 30,
+      "comparison": ">=",
+      "detail": "27 weekly blocks hold the trades"
+    },
+    {
+      "id": "A4",
+      "name": "max_drawdown",
+      "pass": false,
+      "value": 25.15639857571178,
+      "threshold": 20,
+      "comparison": "<= (percent)",
+      "detail": "max drawdown at 1% risk per trade"
+    },
+    {
+      "id": "A5",
+      "name": "year_concentration",
+      "pass": false,
+      "value": null,
+      "threshold": 0.5,
+      "comparison": "<= (share of total R)",
+      "detail": "total R is not above 0: no year share is meaningful"
+    },
+    {
+      "id": "A6",
+      "name": "costs_doubled",
+      "pass": false,
+      "value": -0.7098466377867515,
+      "threshold": 0,
+      "comparison": ">=",
+      "detail": "score at 2x costs, on 170 trades"
+    },
+    {
+      "id": "A7",
+      "name": "random_entry_baseline",
+      "pass": false,
+      "value": -0.025496531157593698,
+      "threshold": -0.14683588781645207,
+      "comparison": "> random-entry 95th percentile",
+      "detail": "beats the primary market-entry model (-0.147 R): true; beats the entry-cost bound (0.026 R): false"
+    }
+  ],
+  "inputs": {
+    "id": "gng-g1-zones-legacy-reference-score-a1",
+    "writer": "gng-g1-zones-legacy-reference-score",
+    "walk_forward_id": "gng-g1-zones-legacy-reference-a1",
+    "walk_forward_family": "gng-g1-zones-legacy-ref",
+    "walk_forward_config12": "0967737a25e5",
+    "costs2x_id": "gng-g1-zones-legacy-reference-costs2x-a1",
+    "costs2x_writer": "gng-g1-zones-legacy-reference-costs2x",
+    "costs2x_sha256": "9de122c52cf35e8890107133cbeeafa041674c46a8aa97bb66ec74e0a74c75a3",
+    "baselines_sha256": "c7bf189ddd6408785e503c80a87945fad423721e5175632b7757811b7ecbd8b0",
+    "log_sha256": "a06538a528841e76b294596676e92505041ab3f24b8cf5eb4cfa2d0f0d29e49e",
+    "test_halts": [],
+    "test_trials": [
+      "tr_0f5b19396ba9af6f",
+      "tr_2cbe64df0613484a"
+    ],
+    "costs2x_trials": [
+      "tr_36dddaffb8293601",
+      "tr_0e9359c73577d1fa"
+    ]
+  }
+}

@@ -1,0 +1,464 @@
+{
+  "portfolio_id": "gng-g2-v01c-portfolio-a1",
+  "legs": [
+    {
+      "label": "leg 1 (BTC-PERPETUAL daily)",
+      "run_id": "gng-g2-v01c-portfolio-a1-01-BTC-PERPETUAL-daily",
+      "trial_id": "tr_d0fbc6cce221fb17",
+      "instrument": "BTC-PERPETUAL",
+      "settlement_currency": "BTC",
+      "timeframes": {
+        "HTF": "1D",
+        "ITF": 60,
+        "LTF": 15
+      },
+      "timeframe_preset": "daily",
+      "from": "2020-05-01T08:00:00.000Z",
+      "to": "2025-11-01T08:00:00.000Z",
+      "status": "finished",
+      "error": null,
+      "ledger_sha256": "b2f32e7d7295e077838fd76574a996169477b183fd7fbd9446d91e56d0591ac8",
+      "trades_in_log": 59,
+      "trades_with_r": 59,
+      "expectancy_r": -0.3718464332897519,
+      "standard_error": 0.22233160615284647,
+      "bootstrap_ci95": [
+        -0.7757842929329966,
+        0.05692252746865577
+      ],
+      "ci_reliable": false,
+      "min_detectable_edge_r": 0.6321611200557213,
+      "win_rate": 0.2033898305084746
+    },
+    {
+      "label": "leg 2 (ETH-PERPETUAL daily)",
+      "run_id": "gng-g2-v01c-portfolio-a1-02-ETH-PERPETUAL-daily",
+      "trial_id": "tr_48ef7d3039a55142",
+      "instrument": "ETH-PERPETUAL",
+      "settlement_currency": "ETH",
+      "timeframes": {
+        "HTF": "1D",
+        "ITF": 60,
+        "LTF": 15
+      },
+      "timeframe_preset": "daily",
+      "from": "2020-05-01T08:00:00.000Z",
+      "to": "2025-11-01T08:00:00.000Z",
+      "status": "finished",
+      "error": null,
+      "ledger_sha256": "dbe896a70ff309d602ab381efacc3d2db268736445ea7db4b7e4835fa1e32f87",
+      "trades_in_log": 90,
+      "trades_with_r": 90,
+      "expectancy_r": -0.38364060952901613,
+      "standard_error": 0.19466993662717463,
+      "bootstrap_ci95": [
+        -0.7833733162552629,
+        0.013432973696433585
+      ],
+      "ci_reliable": false,
+      "min_detectable_edge_r": 0.5749705931120561,
+      "win_rate": 0.23333333333333334
+    }
+  ],
+  "pooled": {
+    "complete": true,
+    "from": "2020-05-01T08:00:00.000Z",
+    "to": "2025-11-01T08:00:00.000Z",
+    "trades_with_r": 149,
+    "expectancy_r": -0.37897043236044853,
+    "standard_error": 0.14641075056677458,
+    "bootstrap_ci95": [
+      -0.6505128753475558,
+      -0.12943515405454895
+    ],
+    "ci_reliable": false,
+    "min_detectable_edge_r": 0.41254785808446104,
+    "win_rate": 0.2214765100671141
+  },
+  "overlap": {
+    "weeks": [
+      {
+        "week_start": "2020-04-27",
+        "legs": [
+          {
+            "trades": 5,
+            "r": -6.071319146918983
+          },
+          {
+            "trades": 5,
+            "r": -5.092365390518091
+          }
+        ],
+        "trades": 10,
+        "legs_with_trades": 2
+      },
+      {
+        "week_start": "2020-05-04",
+        "legs": [
+          {
+            "trades": 8,
+            "r": -0.8537272101125581
+          },
+          {
+            "trades": 9,
+            "r": 6.130629380214498
+          }
+        ],
+        "trades": 17,
+        "legs_with_trades": 2
+      },
+      {
+        "week_start": "2020-05-11",
+        "legs": [
+          {
+            "trades": 0,
+            "r": 0
+          },
+          {
+            "trades": 1,
+            "r": -1.569699036103887
+          }
+        ],
+        "trades": 1,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-05-18",
+        "legs": [
+          {
+            "trades": 2,
+            "r": -2.5443661297240494
+          },
+          {
+            "trades": 10,
+            "r": -10.31694014648812
+          }
+        ],
+        "trades": 12,
+        "legs_with_trades": 2
+      },
+      {
+        "week_start": "2020-05-25",
+        "legs": [
+          {
+            "trades": 4,
+            "r": 0.053193095999733764
+          },
+          {
+            "trades": 10,
+            "r": -0.7702493106094903
+          }
+        ],
+        "trades": 14,
+        "legs_with_trades": 2
+      },
+      {
+        "week_start": "2020-06-01",
+        "legs": [
+          {
+            "trades": 1,
+            "r": -2.937728273283994
+          },
+          {
+            "trades": 10,
+            "r": 3.281591122248371
+          }
+        ],
+        "trades": 11,
+        "legs_with_trades": 2
+      },
+      {
+        "week_start": "2020-06-08",
+        "legs": [
+          {
+            "trades": 0,
+            "r": 0
+          },
+          {
+            "trades": 3,
+            "r": -4.043462342403087
+          }
+        ],
+        "trades": 3,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-06-15",
+        "legs": [
+          {
+            "trades": 0,
+            "r": 0
+          },
+          {
+            "trades": 6,
+            "r": 0.4808246823231148
+          }
+        ],
+        "trades": 6,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-06-22",
+        "legs": [
+          {
+            "trades": 0,
+            "r": 0
+          },
+          {
+            "trades": 5,
+            "r": -2.390392100456916
+          }
+        ],
+        "trades": 5,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-06-29",
+        "legs": [
+          {
+            "trades": 0,
+            "r": 0
+          },
+          {
+            "trades": 4,
+            "r": -1.372492903691641
+          }
+        ],
+        "trades": 4,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-07-06",
+        "legs": [
+          {
+            "trades": 0,
+            "r": 0
+          },
+          {
+            "trades": 4,
+            "r": 2.5133959230618528
+          }
+        ],
+        "trades": 4,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-07-13",
+        "legs": [
+          {
+            "trades": 4,
+            "r": 6.503311553087409
+          },
+          {
+            "trades": 11,
+            "r": -13.799790826892146
+          }
+        ],
+        "trades": 15,
+        "legs_with_trades": 2
+      },
+      {
+        "week_start": "2020-07-20",
+        "legs": [
+          {
+            "trades": 0,
+            "r": 0
+          },
+          {
+            "trades": 6,
+            "r": -1.153814633607337
+          }
+        ],
+        "trades": 6,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-08-31",
+        "legs": [
+          {
+            "trades": 0,
+            "r": 0
+          },
+          {
+            "trades": 5,
+            "r": -5.378086174339978
+          }
+        ],
+        "trades": 5,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-09-07",
+        "legs": [
+          {
+            "trades": 0,
+            "r": 0
+          },
+          {
+            "trades": 1,
+            "r": -1.0468031003485976
+          }
+        ],
+        "trades": 1,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-09-21",
+        "legs": [
+          {
+            "trades": 9,
+            "r": -7.776160526630458
+          },
+          {
+            "trades": 0,
+            "r": 0
+          }
+        ],
+        "trades": 9,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-09-28",
+        "legs": [
+          {
+            "trades": 2,
+            "r": -3.2822392936587157
+          },
+          {
+            "trades": 0,
+            "r": 0
+          }
+        ],
+        "trades": 2,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-11-02",
+        "legs": [
+          {
+            "trades": 2,
+            "r": -1.274327409776439
+          },
+          {
+            "trades": 0,
+            "r": 0
+          }
+        ],
+        "trades": 2,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-12-07",
+        "legs": [
+          {
+            "trades": 6,
+            "r": 1.3196977221186676
+          },
+          {
+            "trades": 0,
+            "r": 0
+          }
+        ],
+        "trades": 6,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2020-12-21",
+        "legs": [
+          {
+            "trades": 6,
+            "r": -2.4918131927081095
+          },
+          {
+            "trades": 0,
+            "r": 0
+          }
+        ],
+        "trades": 6,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2021-01-11",
+        "legs": [
+          {
+            "trades": 3,
+            "r": 0.8694311674118302
+          },
+          {
+            "trades": 0,
+            "r": 0
+          }
+        ],
+        "trades": 3,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2021-01-18",
+        "legs": [
+          {
+            "trades": 3,
+            "r": 0.8127973396052282
+          },
+          {
+            "trades": 0,
+            "r": 0
+          }
+        ],
+        "trades": 3,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2021-01-25",
+        "legs": [
+          {
+            "trades": 3,
+            "r": -3.269592019560738
+          },
+          {
+            "trades": 0,
+            "r": 0
+          }
+        ],
+        "trades": 3,
+        "legs_with_trades": 1
+      },
+      {
+        "week_start": "2021-02-08",
+        "legs": [
+          {
+            "trades": 1,
+            "r": -0.9960972399441915
+          },
+          {
+            "trades": 0,
+            "r": 0
+          }
+        ],
+        "trades": 1,
+        "legs_with_trades": 1
+      }
+    ],
+    "summary": {
+      "weeks_with_trades": 24,
+      "weeks_with_trades_from_2_or_more_legs": 6,
+      "trades": 149,
+      "trades_in_shared_weeks": 79,
+      "share_in_shared_weeks": 0.5302013422818792
+    },
+    "pairs": [
+      {
+        "a": "leg 1 (BTC-PERPETUAL daily)",
+        "b": "leg 2 (ETH-PERPETUAL daily)",
+        "weeks_compared": 288,
+        "weeks_both_traded": 6,
+        "weekly_r_correlation": -0.176253
+      }
+    ]
+  },
+  "assumptions": [
+    "Independent accounts: each leg has its own simulated broker and its own deposit in its settlement currency. No balance, margin or position limit is shared, and no combined equity curve is claimed.",
+    "Pooling R assumes every leg risks the same share of its own equity per trade (the same sizing settings), so one R means the same bet on every leg.",
+    "Correlation is not removed: BTC and ETH move together, and one instrument on two timeframe sets trades the same moves. The pooled trade count overstates the independent evidence; the weekly overlap and the weekly R correlation show how much. The block bootstrap resamples whole weeks of the pooled series, which keeps trades of one week together but does not remove dependence across weeks.",
+    "The pooled figures exist only when every leg finished. A failed leg is a trial in the ledger, not a hole to pool around."
+  ]
+}

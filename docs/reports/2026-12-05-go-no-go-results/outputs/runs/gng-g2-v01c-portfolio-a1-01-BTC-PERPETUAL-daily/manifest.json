@@ -1,0 +1,182 @@
+{
+  "run_id": "gng-g2-v01c-portfolio-a1-01-BTC-PERPETUAL-daily",
+  "trial": {
+    "trial_id": "tr_d0fbc6cce221fb17",
+    "writer": "gng-g2-v01c-portfolio",
+    "family": "gng-g2-v01c-portfolio"
+  },
+  "created_at": "2026-12-04T05:19:43.630Z",
+  "config": {
+    "instrument": "BTC-PERPETUAL",
+    "venue": "deribit",
+    "data": {
+      "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"
+    },
+    "from": "2020-05-01T08:00:00.000Z",
+    "to": "2025-11-01T08:00:00.000Z",
+    "timeframes": {
+      "HTF": "1D",
+      "ITF": 60,
+      "LTF": 15
+    },
+    "broker": {
+      "fillRule": "trade_through",
+      "slippageTicks": 2,
+      "sameBarMode": "pessimistic",
+      "restingGapFill": "limit",
+      "makerFee": 0.00015,
+      "takerFee": 0.00035
+    },
+    "startingEquityBTC": 1,
+    "contextRules": "spec",
+    "zoneDetection": "spec",
+    "freshnessRules": "spec",
+    "scoringRules": "spec",
+    "scoreMode": "threshold",
+    "sizingMode": "spec",
+    "marketSetup": "spec",
+    "exitRules": "spec",
+    "exitPlan": "plan1",
+    "trailMode": "off",
+    "entryMode": "limit",
+    "stopBufferTicks": 2,
+    "stopBufferAtr": 0.1,
+    "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv"
+  },
+  "config_sha256": "f841ce509feaed162c7b8d5913c06104598b27441450fc483df4211bdd1f133d",
+  "data": {
+    "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json",
+    "manifest_sha256": "6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1",
+    "files": {
+      "2020-01.csv": "7dae8af6db287d2030c7442048a3e10759618602104a25743c126ba87074a6a0",
+      "2020-02.csv": "6256af7fbcab94fdc5981e5d0262ab67df93ef521f7a5d3cf7e0231a671c43ae",
+      "2020-03.csv": "2cf883b0e62dc22cb099e43c7b7ed1d8c9c445cbf78f9624f484e5020e80808c",
+      "2020-04.csv": "a8b9a748d77418b711e3cb022643b8589055c470246e18f6aebf33dd4e45fc67",
+      "2020-05.csv": "d27186a909d50ff6227bd08a773d609e792268bc9d107b3aa51f1b740d26d8cd",
+      "2020-06.csv": "349ebcc2ec9240d756c235693562234e849bc9deedfae4e652b6c01436d0f441",
+      "2020-07.csv": "362c27c83f33ad33e547e32a25639b06176f77b78d5827952ffd024c65b62970",
+      "2020-08.csv": "0a967ec74c4f5538ecf9c9ad744968f5e9651b8e189b2e7c697281d4dc1f429c",
+      "2020-09.csv": "96ee0dc786f7f9b4b1c336b49f7ffbe65f97af576eb0b3b0e039d774e8d43a76",
+      "2020-10.csv": "c8d7e45bce0f00980978611472dbb32aa43e3601719db821a1eb34db092410ea",
+      "2020-11.csv": "aba2db281fb1a3b54e3a7ba6d049c7b4bc495e12bdacdf0ba1c1ef25c4ecf12a",
+      "2020-12.csv": "72679cc9f040e967bfd3ba2b7ff99c7ef5a42c9bb888776d005791ed44ee8d72",
+      "2021-01.csv": "820ade15253ef81efe0a3adef026999122c3739f775a2e60405ddff9779cd9a7",
+      "2021-02.csv": "4f027f3c8b4dc415fb291e4b4341618a4a82024b991963bc24bf2d595886fefb",
+      "2021-03.csv": "1bc51ae6aace099776e3ff152697f4a3bad6841320d004e326d91e293dc1bd4c",
+      "2021-04.csv": "1986109f56425457b073c3bf5b5b1114c8fed07a6421bfdf708cbdc17bd540bd",
+      "2021-05.csv": "b133175d55189aee8ac1d8c9e09f8cb54d630fcfe79dc0effeb3072431907df8",
+      "2021-06.csv": "75a4b8cbdf8f61405ecd50052608b4e5aaeb648bef788417ab03c06bba4ec0d5",
+      "2021-07.csv": "03c4cf784b74a175a3c07cd2663b63ffb19de863e0a1a14db138b80e49a23df8",
+      "2021-08.csv": "329710060ccbc4dabb85d1d4d3b0cd5ec62a59a1c4fd66a667a37107394220d6",
+      "2021-09.csv": "ce4914c9ace27d25db9719cc61eafa58b2cfcd7c191deeae1bba769e727ad61c",
+      "2021-10.csv": "8f877780f6774103e50e1f0fcef57a0eec62634cf5bdc204aabcafd568855142",
+      "2021-11.csv": "833a6fb084a3fe4f5955c0efc90826ab6a61466dbc1bcb28d7a76e6e86af28ab",
+      "2021-12.csv": "f7101308c403d627180af0839e2029f0d12c0b0b0d002166716572f2453d17aa",
+      "2022-01.csv": "e7edba83aa1a59acc215c085307bafdeb124d8f9628960637ff2e6783a6933e8",
+      "2022-02.csv": "1db4cefcf0094a6f3af3e7bba2d4bbaccda44bbb9943ac1edc418dae4646b02a",
+      "2022-03.csv": "6765c84da8345b6b3e014eb4080abd79833383e55f51f6d7e5d34df07768a953",
+      "2022-04.csv": "96261df465e66a8e8a6147903bca321316e5f55b4d4b8cc2b9856687c31dc3e1",
+      "2022-05.csv": "119f041367a40f1e9aef637db08c9b48378150b437b862bc78bf03a672266252",
+      "2022-06.csv": "e2c250191ccf3e28684f972b9f3603518a8992fd46cf96446089ec5b4a66114c",
+      "2022-07.csv": "4e6ec8743e55fd7b8b84ce9ded3e5f62c470323a5678caea6f4084271120a332",
+      "2022-08.csv": "866c3527372e7cfa970d0a96ac046312d3f44519e1fcbb0a26762669c8191cf1",
+      "2022-09.csv": "6ed34623a69aa251e23cdb9905f6fede17351174abfb0884cb7cd82ff66c9b83",
+      "2022-10.csv": "ef7d89a0d3703328a95021498ee74c9914c106ae06208248cbeadc63956a73ad",
+      "2022-11.csv": "f9e4148fd26552d7308e037a7c9e6fa33e6be0d9c18a2f3cd3ef0c25c68a77ff",
+      "2022-12.csv": "f593e09c61dcce2b897aff285fb35f88c954b6e6d6940a2efb9c39fe0f0d8497",
+      "2023-01.csv": "171fdb82bd285c4960354fb4c2ec28e61f3a88f6aa1d1a161e7c1a49a03f544d",
+      "2023-02.csv": "e8c788fffa3acf21d062e89a7c7c5b844439dae860b27c78a5df6e50ddade930",
+      "2023-03.csv": "0cd428e228c502c3a47f2da2797dd72692913991de1fb2055cc11fc0c06d18df",
+      "2023-04.csv": "11b21e379986142926c091c5e6cc309d06f7ec22a19ba178b48996a303ce235e",
+      "2023-05.csv": "3111df930d55655078242ed363236d3a2f6c1a292431e401216d2036bd117e60",
+      "2023-06.csv": "a7449c913b2030f6e73a60cf48ef39c830369470a5cafc326e296e132f5fa82f",
+      "2023-07.csv": "d2d160bf10488a9503e274f59824a10d6e7a71424550ba082496c38a7ef991ff",
+      "2023-08.csv": "140c6e6b6b51193b7c69936e1e832a91831640f87ceefd7d2f0fce18f6284eb1",
+      "2023-09.csv": "29bca88594ccfb6d896ad5ae1709745c31ef17b073c7342370275100c56f2d41",
+      "2023-10.csv": "e65914854576e3b11b02f92eccb51440bcb0303f661d69ff6e202666faba30bd",
+      "2023-11.csv": "edc934e47eb42bc6642e1dfaa7cbc33aa7c5669027ecf4512c38830a872de404",
+      "2023-12.csv": "cb0516e79aa12f12198eab82dc8c9f8de82a02ea535c19cc0f67f97177f030cd",
+      "2024-01.csv": "770f7cdf958c987b6f02ad24e228812d1bc274c56fd817107c9cb987fefd5683",
+      "2024-02.csv": "86f6fab06e3633503a088145b16fbcc47cd005c11616cf5433fcd3b716a0f587",
+      "2024-03.csv": "c70f81330bc07bc5e32c9cccf44e7ef8c88322bd9e6f8e53e81b459c83a50568",
+      "2024-04.csv": "26d96e1d6d95e06193fb7153f6f5050315f073cef808e775bdf71e0711b56f64",
+      "2024-05.csv": "d0e775ac86a3c599cf7dad56077f8c063fa05a3f6a895d327a04f83e10a59de3",
+      "2024-06.csv": "81156c83df5cb82e1739c9b19500b513ba86383d6111d7a5810ad2f4ea12a16e",
+      "2024-07.csv": "08ee403f6c4668dd7cba4df09abe2f7334c13149c6981b06bba6454e18853091",
+      "2024-08.csv": "c8f93f8c9075dffe74d11343b2db530000b2f9c2193837c730d9608c2d3c7b88",
+      "2024-09.csv": "49c67b1b0155a5a607162f9815b165d1316e5dc003afd47eb8b5c7eba373f71e",
+      "2024-10.csv": "b3822dc01b5588ea88266a3ac59fc7b00c9320f9d3533badb4ac40697058f0be",
+      "2024-11.csv": "fcdf27e922b381d331ed2a525807289490bf9318cec3a3893d47c0fb6faa7e24",
+      "2024-12.csv": "2261dc614bc137a98f784d78190eb440e3e0493713efcaa95e984265998c309c",
+      "2025-01.csv": "8fdf50128ca2e1d0c9caa316ef4d37eb90be415d5256257fe5fffe9f017e7947",
+      "2025-02.csv": "1d419d71dae8acf8c700157abd129a136539c1ef0e15433397fd77525929c2cd",
+      "2025-03.csv": "40f316920d7ddfd335b6888262ee7cbe095d62e154fc58d5a1e9069d0222d69c",
+      "2025-04.csv": "7daaba7677c0325902b423b0f3cfd7262bc4c029e3f5dae75b17e896f14894fd",
+      "2025-05.csv": "11c3558695d5d6bc78bf3dacb46c9be61248c6293abe748583a187a9f5bbad38",
+      "2025-06.csv": "9bc20cadf2cba9170e21f54d030be4e3a7431e9d65483cf74c1c79855bc85b56",
+      "2025-07.csv": "d4dd805ce4985cda0ad29555b1a420c20ce226844fe24a094ec20de75b3d72b2",
+      "2025-08.csv": "1e150b558a8d54f9547571e2bd7aa58d47fa2673eb42bca2ceec48ee4570aa05",
+      "2025-09.csv": "6e81518714c9b69d121c42eaa3fb4c629c2143ff6e042584a1896f35b2545be3",
+      "2025-10.csv": "628bbeac9588edc1b02367461dd2be583f57154c1c26fa7fd302d2582faf46e5",
+      "2025-11.csv": "e01db16ffb3e8e583c14f4053085229f22224fd500928b6957d1334987da01cc"
+    },
+    "loaded_from": "2020-01-29T08:00:00.000Z",
+    "bars_loaded": 3028320,
+    "manifest_gaps": 0,
+    "funding": {
+      "file": "data/deribit/BTC-PERPETUAL/funding.csv",
+      "sha256": "9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0",
+      "rows_used": 48238,
+      "first": "2020-05-01T08:00:00.000Z",
+      "end": "2025-11-01T08:00:00.000Z"
+    }
+  },
+  "git": {
+    "commit": "05736f0ccb9946e13ae0c839450672950d9c3ef6",
+    "dirty": false
+  },
+  "ledger_sha256": "b2f32e7d7295e077838fd76574a996169477b183fd7fbd9446d91e56d0591ac8",
+  "requests_sha256": "23d867f4a2e403781074407f01a31635a2afd2c68c81030b70bd2785587b8156",
+  "decisions_sha256": "664a49ff8a0e6a075cfc30125304190f4023904a60f37ad33095157b1c6e4984",
+  "summary": {
+    "bars_replayed": 2894400,
+    "order_requests": 227,
+    "decisions": 709,
+    "fills": 118,
+    "closes_already_pending": 0,
+    "zone_pair_queue": {
+      "staleQueuedDropped": 41,
+      "staleEntriesCancelled": 0,
+      "queuedReplaced": 484,
+      "pairBusySkipped": 166
+    },
+    "account": {
+      "deposits_btc": 1,
+      "realized_pnl_btc": -0.08338464765000476,
+      "fees_btc": 0.059005462141029405,
+      "funding_btc": 0.0012979203509324508,
+      "funding_modelled": true,
+      "funding_modelled_by_instrument": {
+        "BTC-PERPETUAL": true
+      },
+      "equity_btc": 0.8589078105598983,
+      "total_btc": 0.8589078105598983,
+      "accounts": {
+        "BTC": {
+          "deposits": 1,
+          "realized_pnl": -0.08338464765000476,
+          "fees": 0.059005462141029405,
+          "funding": 0.0012979203509324508,
+          "equity": 0.8589078105598983,
+          "total": 0.8589078105598983
+        }
+      }
+    }
+  },
+  "timing": {
+    "load_seconds": 4.045168149,
+    "replay_seconds": 248.865608825,
+    "bars_per_second": 11630.37357257071
+  },
+  "decisions": "decisions.json holds the facts of each bracket the engine queued (zone, timeframe, odds enhancers, curve, trend); requests.json holds every order call it made."
+}

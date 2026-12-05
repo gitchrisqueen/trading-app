@@ -1,0 +1,2 @@
+npm notice run @gitchrisqueen/trading-app@0.1.1 eval:stats
+npm notice run node scripts/eval/stats.js --runs runs --walkforward walkforward --json

@@ -1,0 +1,2 @@
+Doubled-cost re-run of walk-forward gng-g2-v02-slow-trend-a1 (config 6834e14e01f5): 0 of 22 folds traded, 22 flat
+[costs2x] Error: Walk-forward gng-g2-v02-slow-trend-a1 has no test run: every fold was flat, nothing to re-run

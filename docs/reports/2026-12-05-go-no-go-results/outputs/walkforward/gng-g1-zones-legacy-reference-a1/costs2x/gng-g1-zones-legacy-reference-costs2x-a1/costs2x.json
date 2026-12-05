@@ -1,0 +1,262 @@
+{
+  "kind": "walkforward-costs2x",
+  "version": 1,
+  "id": "gng-g1-zones-legacy-reference-costs2x-a1",
+  "writer": "gng-g1-zones-legacy-reference-costs2x",
+  "status": "done",
+  "walkforward": {
+    "id": "gng-g1-zones-legacy-reference-a1",
+    "config_sha256": "0967737a25e5f3c08d8022f6eabeeba3e6374e476f35c0947fafab74b110add2",
+    "folds_sha256": "a6113d4978fe9699764b73a6481f712745a50f6427d53e618346eb0f20a12c64"
+  },
+  "costs": {
+    "makerFee": 0.0003,
+    "takerFee": 0.0007,
+    "slippageTicks": 4,
+    "funding_doubled": false
+  },
+  "folds": [
+    {
+      "fold": 1,
+      "test_from": "2020-05-01T08:00:00.000Z",
+      "test_to": "2020-08-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 2,
+      "test_from": "2020-08-01T08:00:00.000Z",
+      "test_to": "2020-11-01T08:00:00.000Z",
+      "flat": false,
+      "selected": "c01",
+      "source_run_id": "f02-test-c01",
+      "run_id": "f02-test-c01-costs2x",
+      "trial_id": "tr_36dddaffb8293601",
+      "ledger_sha256": "94694c36a0b7fc03318b31fdc6db594e877c056be656adf51f689220c1b318f2"
+    },
+    {
+      "fold": 3,
+      "test_from": "2020-11-01T08:00:00.000Z",
+      "test_to": "2021-02-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 4,
+      "test_from": "2021-02-01T08:00:00.000Z",
+      "test_to": "2021-05-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 5,
+      "test_from": "2021-05-01T08:00:00.000Z",
+      "test_to": "2021-08-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 6,
+      "test_from": "2021-08-01T08:00:00.000Z",
+      "test_to": "2021-11-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 7,
+      "test_from": "2021-11-01T08:00:00.000Z",
+      "test_to": "2022-02-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 8,
+      "test_from": "2022-02-01T08:00:00.000Z",
+      "test_to": "2022-05-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 9,
+      "test_from": "2022-05-01T08:00:00.000Z",
+      "test_to": "2022-08-01T08:00:00.000Z",
+      "flat": false,
+      "selected": "c01",
+      "source_run_id": "f09-test-c01",
+      "run_id": "f09-test-c01-costs2x",
+      "trial_id": "tr_0e9359c73577d1fa",
+      "ledger_sha256": "783df575274cabdf2b7bd48b15dcc69c912009fbe0d8c42f6be3b552f194e1c3"
+    },
+    {
+      "fold": 10,
+      "test_from": "2022-08-01T08:00:00.000Z",
+      "test_to": "2022-11-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 11,
+      "test_from": "2022-11-01T08:00:00.000Z",
+      "test_to": "2023-02-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 12,
+      "test_from": "2023-02-01T08:00:00.000Z",
+      "test_to": "2023-05-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 13,
+      "test_from": "2023-05-01T08:00:00.000Z",
+      "test_to": "2023-08-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 14,
+      "test_from": "2023-08-01T08:00:00.000Z",
+      "test_to": "2023-11-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 15,
+      "test_from": "2023-11-01T08:00:00.000Z",
+      "test_to": "2024-02-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 16,
+      "test_from": "2024-02-01T08:00:00.000Z",
+      "test_to": "2024-05-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 17,
+      "test_from": "2024-05-01T08:00:00.000Z",
+      "test_to": "2024-08-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 18,
+      "test_from": "2024-08-01T08:00:00.000Z",
+      "test_to": "2024-11-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 19,
+      "test_from": "2024-11-01T08:00:00.000Z",
+      "test_to": "2025-02-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 20,
+      "test_from": "2025-02-01T08:00:00.000Z",
+      "test_to": "2025-05-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 21,
+      "test_from": "2025-05-01T08:00:00.000Z",
+      "test_to": "2025-08-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    },
+    {
+      "fold": 22,
+      "test_from": "2025-08-01T08:00:00.000Z",
+      "test_to": "2025-11-01T08:00:00.000Z",
+      "flat": true,
+      "selected": null,
+      "source_run_id": null,
+      "run_id": null,
+      "trial_id": null,
+      "ledger_sha256": null
+    }
+  ]
+}

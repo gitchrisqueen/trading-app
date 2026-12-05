@@ -1,0 +1,198 @@
+{
+  "id": "gng-g1-zones-legacy-reference-a1",
+  "status": "done",
+  "windows": [
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f01-train-c01",
+      "trial_id": "tr_99c80328fb47f64f"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f02-train-c01",
+      "trial_id": "tr_60176ec37c447511"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "test",
+      "candidate": "c01",
+      "run_id": "f02-test-c01",
+      "trial_id": "tr_0f5b19396ba9af6f"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f03-train-c01",
+      "trial_id": "tr_aab1f82e7a4ef691"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f04-train-c01",
+      "trial_id": "tr_ffb19618f7de556f"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f05-train-c01",
+      "trial_id": "tr_90fff2b7709b13ee"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f06-train-c01",
+      "trial_id": "tr_431210f196c084bf"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f07-train-c01",
+      "trial_id": "tr_c4c474f09a8888c2"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f08-train-c01",
+      "trial_id": "tr_af56b41f18b30a6f"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f09-train-c01",
+      "trial_id": "tr_5b88af45965c6cb6"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "test",
+      "candidate": "c01",
+      "run_id": "f09-test-c01",
+      "trial_id": "tr_2cbe64df0613484a"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f10-train-c01",
+      "trial_id": "tr_94abec61b54106ca"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f11-train-c01",
+      "trial_id": "tr_0e3f496da6c0f183"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f12-train-c01",
+      "trial_id": "tr_d61f07743b3a4018"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f13-train-c01",
+      "trial_id": "tr_0acc09d1fc314271"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f14-train-c01",
+      "trial_id": "tr_b76eeec25ca1a878"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f15-train-c01",
+      "trial_id": "tr_4307ebb6ffdb3719"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f16-train-c01",
+      "trial_id": "tr_1d63c89b31a3d0ff"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f17-train-c01",
+      "trial_id": "tr_7811b7d07bcc5030"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f18-train-c01",
+      "trial_id": "tr_855ca39b7e3f8487"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f19-train-c01",
+      "trial_id": "tr_8e38f27abcf02367"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f20-train-c01",
+      "trial_id": "tr_73b4ad391c614379"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f21-train-c01",
+      "trial_id": "tr_238f04489ddda5a2"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f22-train-c01",
+      "trial_id": "tr_c4c386f7ac696865"
+    }
+  ]
+}

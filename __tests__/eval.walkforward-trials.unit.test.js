@@ -479,7 +479,10 @@ describe('the committed demonstration records', () => {
         const out = [];
         expect(runStats([], (m) => out.push(m))).toBe(0);
         const text = out.join('\n');
-        expect(text).toMatch(/walk-forwards 2\b/);
+        // Every walk-forward in the committed ledger, not only the two demonstrations (the go/no-go results add more)
+        const committed = wft.groupWalkForwards(trials.summaryTable(trials.buildTrials(trials.loadLedgers()))).length;
+        expect(committed).toBeGreaterThanOrEqual(2);
+        expect(text).toMatch(new RegExp(`walk-forwards ${committed}\\b`));
         expect(text).toMatch(/dispersion V: /);
         expect(text).toMatch(
             /walk-forward demo-1 config 7b4b9bab26fc: incomplete; 3 folds x 2 candidates; training trials 4 of 6/);

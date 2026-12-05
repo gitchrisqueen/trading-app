@@ -1,0 +1,380 @@
+{
+  "sample": {
+    "trades": 0,
+    "seed": 1,
+    "bootstrap_reps": 10000,
+    "funding_modelled": true
+  },
+  "exclusions": {
+    "trades_in_log": 20,
+    "trades_in_metrics": 0,
+    "trades_excluded": 20,
+    "excluded_by_reason": {
+      "entry fill matches no recorded bracket": 20
+    },
+    "never_filled_brackets": 0,
+    "open_at_end_of_run": 1
+  },
+  "warnings": [
+    "20 of 20 trades have no R multiple and are in no R metric (see exclusions).",
+    "1 trade(s) were still open at the end of the run.",
+    "No trades with an R multiple: no metric is defined."
+  ],
+  "win_rate": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "expectancy_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "median_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "profit_factor": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "average_win_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "average_loss_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "max_drawdown_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "longest_losing_streak": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "exposure": {
+    "value": 0,
+    "n": 0,
+    "in_position_minutes": 0,
+    "window_minutes": 2894400
+  },
+  "trades_per_month": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "best_year_share_of_total_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "best_5pct_trades_share_of_total_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "fees_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "funding_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "min_detectable_edge_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "max_drawdown_pct": [],
+  "by_year": [
+    {
+      "year": 2020,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2021,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2022,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2023,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2024,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2025,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    }
+  ],
+  "run_id": "gng-g2-carry.costs2x-a1",
+  "config_sha256": "4d95bba33dbdfbd10b78d3ffecce98a28225807fb9e33fbb918c4f6185ee17b3",
+  "ledger_sha256": "417bf2542e0b643d2db61f0d9d983a2d59064d326831e2cd7e6bc1781e3c24c9",
+  "unfilled_brackets": [],
+  "anomalies": [],
+  "caveats": [
+    "This run is the funding-carry benchmark (docs/benchmark-carry.md). It places no stop, so it has no R multiple: every trade is excluded from the R metrics. Its short hedges the BTC collateral, so the BTC figures above hold a short-BTC exposure while it is short: read it in USD (the USD section).",
+    "A trade open at the end of the run is marked at the last replayed close, with a pretend taker exit fee, and counted with exit reason end_of_run.",
+    "Times are 1-minute bar open times: a fill is dated to the bar it happened in.",
+    "USD figures convert the settlement currency at the exit price (inverse contract) or at 1 (USD stable quote); the exchange index price is not used.",
+    "Stops trigger on trade price in the backtest and on mark price live; there is no margin, no liquidation, no partial fill and no queue model (docs/backtest-simbroker.md, Known biases).",
+    "A backtest of the current engine also measures its known defects (docs/testing.md)."
+  ],
+  "risk_based": {
+    "currency": "BTC",
+    "sample": {
+      "daily_returns": 2010,
+      "days": 2010,
+      "start_equity": 1,
+      "end_equity": 0.25456172365103213
+    },
+    "total_return": {
+      "value": -0.7454382763489679,
+      "n": 2010
+    },
+    "annualised_return": {
+      "value": -0.21999612991774464,
+      "n": 2010,
+      "days_per_year": 365
+    },
+    "annualised_volatility": {
+      "value": 0.44155370092798796,
+      "n": 2010
+    },
+    "sharpe": {
+      "value": -0.3438225262396644,
+      "standard_error": 0.4295990002041071,
+      "n": 2010,
+      "skew": 0.8460608769964862,
+      "kurtosis": 14.488015874526855,
+      "risk_free_rate": 0
+    },
+    "max_drawdown": {
+      "value": 0.8178971846270705,
+      "n": 2011
+    },
+    "return_over_max_drawdown": {
+      "value": -0.26897773222933197,
+      "n": 2010
+    },
+    "by_year": [
+      {
+        "year": 2020,
+        "n": 244,
+        "return": -0.5582148330028419,
+        "annualised_volatility": 0.45364030240460623,
+        "sharpe": -2.460241253117382
+      },
+      {
+        "year": 2021,
+        "n": 365,
+        "return": -0.08132756879810366,
+        "annualised_volatility": 0.6969685103155978,
+        "sharpe": 0.21948785032357826
+      },
+      {
+        "year": 2022,
+        "n": 365,
+        "return": 0.45815602011423984,
+        "annualised_volatility": 0.22229739379996322,
+        "sharpe": 1.8046507827894345
+      },
+      {
+        "year": 2023,
+        "n": 365,
+        "return": -0.22188211886902354,
+        "annualised_volatility": 0.3222548874195025,
+        "sharpe": -0.6159078729441051
+      },
+      {
+        "year": 2024,
+        "n": 366,
+        "return": -0.489454350756636,
+        "annualised_volatility": 0.4323848663311921,
+        "sharpe": -1.334315674709945
+      },
+      {
+        "year": 2025,
+        "n": 305,
+        "return": 0.08277275324977063,
+        "annualised_volatility": 0.36072348987603986,
+        "sharpe": 0.4409224096877945
+      }
+    ],
+    "turnover": {
+      "value": 7.698451280727478,
+      "total": 42.394211162362275,
+      "traded": 20.326083739938703,
+      "n": 42
+    },
+    "fees": {
+      "value": 0.014228258617957085,
+      "share_of_start_equity": 0.014228258617957085,
+      "n": 42
+    },
+    "funding": {
+      "value": 0.18556059108196427,
+      "share_of_start_equity": 0.18556059108196427,
+      "n": 1540740
+    },
+    "exposure": {
+      "value": 0.5955223880597015,
+      "n": 42
+    },
+    "average_gross_leverage": {
+      "value": 0.5837987276023101,
+      "n": 2010
+    },
+    "definitions": "docs/backtest-metrics.md, \"Risk-based metrics\"",
+    "usd_view": {
+      "currency": "USD",
+      "price": "last 1-minute trade close (not the index)",
+      "sample": {
+        "daily_returns": 2010,
+        "days": 2010,
+        "start_equity": 8778.5,
+        "end_equity": 28002.80784850814
+      },
+      "total_return": {
+        "value": 2.1899308365333643,
+        "n": 2010
+      },
+      "annualised_return": {
+        "value": 0.2344760478323653,
+        "n": 2010,
+        "days_per_year": 365
+      },
+      "annualised_volatility": {
+        "value": 0.3777491174103873,
+        "n": 2010
+      },
+      "sharpe": {
+        "value": 0.7469280416849724,
+        "standard_error": 0.42714543124080484,
+        "n": 2010,
+        "skew": 0.00908313274691379,
+        "kurtosis": 14.339901221555046,
+        "risk_free_rate": 0
+      },
+      "max_drawdown": {
+        "value": 0.5972837184466988,
+        "n": 2011
+      },
+      "return_over_max_drawdown": {
+        "value": 0.39257063367162554,
+        "n": 2010
+      },
+      "by_year": [
+        {
+          "year": 2020,
+          "n": 244,
+          "return": 0.4695137980653914,
+          "annualised_volatility": 0.270660906796925,
+          "sharpe": 2.26385943509016
+        },
+        {
+          "year": 2021,
+          "n": 365,
+          "return": 0.4844739723914502,
+          "annualised_volatility": 0.42932157330355564,
+          "sharpe": 1.137600551471547
+        },
+        {
+          "year": 2022,
+          "n": 365,
+          "return": -0.4882516400669351,
+          "annualised_volatility": 0.59472953026394,
+          "sharpe": -0.8284233111561726
+        },
+        {
+          "year": 2023,
+          "n": 365,
+          "return": 0.9996964647694859,
+          "annualised_volatility": 0.3007568705983401,
+          "sharpe": 2.4519286586794466
+        },
+        {
+          "year": 2024,
+          "n": 366,
+          "return": 0.11247160960927594,
+          "annualised_volatility": 0.2539323260774682,
+          "sharpe": 0.5461256648328895
+        },
+        {
+          "year": 2025,
+          "n": 305,
+          "return": 0.28447464626860297,
+          "annualised_volatility": 0.2267141165201877,
+          "sharpe": 1.4355117713782246
+        }
+      ],
+      "funding_usd": {
+        "value": 7896.754207424567,
+        "n": 1540740,
+        "note": "each payment at the bar open it was valued at; negative is paid"
+      },
+      "fees_usd": {
+        "value": 476.09100000000007,
+        "n": 42,
+        "note": "each fee at its fill price"
+      },
+      "by_state": [
+        {
+          "state": "short",
+          "n": 1197,
+          "return": 0.6993171008506354
+        },
+        {
+          "state": "flat",
+          "n": 813,
+          "return": 0.8771839787503946
+        },
+        {
+          "state": "long",
+          "n": 0,
+          "return": 0
+        }
+      ]
+    }
+  }
+}

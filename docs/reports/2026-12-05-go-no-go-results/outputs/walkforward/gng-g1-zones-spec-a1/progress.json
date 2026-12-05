@@ -1,0 +1,3174 @@
+{
+  "id": "gng-g1-zones-spec-a1",
+  "status": "done",
+  "windows": [
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f01-train-c01",
+      "trial_id": "tr_e982893134049674"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f01-train-c02",
+      "trial_id": "tr_c266288fb0c5ddc9"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f01-train-c03",
+      "trial_id": "tr_5da04006c0b78f38"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f01-train-c04",
+      "trial_id": "tr_4423b76788a503e1"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f01-train-c05",
+      "trial_id": "tr_00c742b3aaa73b25"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f01-train-c06",
+      "trial_id": "tr_e3364800cd95a4e2"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f01-train-c07",
+      "trial_id": "tr_51f2ab99028cfe66"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f01-train-c08",
+      "trial_id": "tr_3752ff232d3c8ff8"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f01-train-c09",
+      "trial_id": "tr_e42d1860ad25394f"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f01-train-c10",
+      "trial_id": "tr_06f4f423e19be4a2"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f01-train-c11",
+      "trial_id": "tr_e0faf6ec4e5f4cc2"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f01-train-c12",
+      "trial_id": "tr_5198e50befd6208e"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f01-train-c13",
+      "trial_id": "tr_f1ac7dcf07ed33ae"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f01-train-c14",
+      "trial_id": "tr_8f865ffc1de962c3"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f01-train-c15",
+      "trial_id": "tr_56f0c5ddd829d2ee"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f01-train-c16",
+      "trial_id": "tr_c3c13216256d44cd"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f01-train-c17",
+      "trial_id": "tr_17e33e2441297361"
+    },
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f01-train-c18",
+      "trial_id": "tr_10076a18344d19c3"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f02-train-c01",
+      "trial_id": "tr_e5777af44fbd445d"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f02-train-c02",
+      "trial_id": "tr_8c36ae8421f2debe"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f02-train-c03",
+      "trial_id": "tr_a0f69cee72c5f148"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f02-train-c04",
+      "trial_id": "tr_5ed9f4fdbaa64876"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f02-train-c05",
+      "trial_id": "tr_b9564e50bafa1b6c"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f02-train-c06",
+      "trial_id": "tr_43da13c107455952"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f02-train-c07",
+      "trial_id": "tr_040e67f9bd102587"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f02-train-c08",
+      "trial_id": "tr_00dfffa38842ba4e"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f02-train-c09",
+      "trial_id": "tr_908b2cc4d8f40782"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f02-train-c10",
+      "trial_id": "tr_9bc0ab6bc6be7647"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f02-train-c11",
+      "trial_id": "tr_a79f38e17f68718a"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f02-train-c12",
+      "trial_id": "tr_cc60ecdbabe82d9b"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f02-train-c13",
+      "trial_id": "tr_9451535ed7cf15c3"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f02-train-c14",
+      "trial_id": "tr_6b387c4ee427b097"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f02-train-c15",
+      "trial_id": "tr_33494b38daeef02e"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f02-train-c16",
+      "trial_id": "tr_91661fb9cc1e03f4"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f02-train-c17",
+      "trial_id": "tr_cd97a274e2d111f7"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f02-train-c18",
+      "trial_id": "tr_a05dcbb746084c13"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f03-train-c01",
+      "trial_id": "tr_e38fe74a89f609ec"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f03-train-c02",
+      "trial_id": "tr_8e252db41ee879be"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f03-train-c03",
+      "trial_id": "tr_3513c5bb27106d3d"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f03-train-c04",
+      "trial_id": "tr_9769ed98d3e9ae01"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f03-train-c05",
+      "trial_id": "tr_d60a794c2deca1c9"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f03-train-c06",
+      "trial_id": "tr_9a55ef8984a824ae"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f03-train-c07",
+      "trial_id": "tr_8886f36cc0dacdd9"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f03-train-c08",
+      "trial_id": "tr_b41911d8866877e5"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f03-train-c09",
+      "trial_id": "tr_dacafb0aee60d6ed"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f03-train-c10",
+      "trial_id": "tr_6469330a391eb3fb"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f03-train-c11",
+      "trial_id": "tr_ed9300848633991d"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f03-train-c12",
+      "trial_id": "tr_92adef21d8055fb3"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f03-train-c13",
+      "trial_id": "tr_34537772d52203ee"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f03-train-c14",
+      "trial_id": "tr_f7808ee5834733d3"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f03-train-c15",
+      "trial_id": "tr_767060a7d8f84c07"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f03-train-c16",
+      "trial_id": "tr_e68c6a51f41c9b14"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f03-train-c17",
+      "trial_id": "tr_a31f2ff1e550e0cd"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f03-train-c18",
+      "trial_id": "tr_455fe9e5ee6db9fe"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f04-train-c01",
+      "trial_id": "tr_97717a1735c72f63"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f04-train-c02",
+      "trial_id": "tr_eccc331241bf1ff5"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f04-train-c03",
+      "trial_id": "tr_d7a9f162a5f9e603"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f04-train-c04",
+      "trial_id": "tr_a800d75fc3e98142"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f04-train-c05",
+      "trial_id": "tr_5b867332f212e796"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f04-train-c06",
+      "trial_id": "tr_9bbb627f550d80a6"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f04-train-c07",
+      "trial_id": "tr_5e4b7b0a32381429"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f04-train-c08",
+      "trial_id": "tr_90ef19cd5bbc78d1"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f04-train-c09",
+      "trial_id": "tr_4a5e75f2bc67718a"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f04-train-c10",
+      "trial_id": "tr_792350d1850cd3d2"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f04-train-c11",
+      "trial_id": "tr_3ffc195355779273"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f04-train-c12",
+      "trial_id": "tr_f1cf731d12d9dbe9"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f04-train-c13",
+      "trial_id": "tr_9cad9d1b5858ce3c"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f04-train-c14",
+      "trial_id": "tr_9300545c29dc7815"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f04-train-c15",
+      "trial_id": "tr_59a9c3ea6cb81312"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f04-train-c16",
+      "trial_id": "tr_f55b4933d86c7f4f"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f04-train-c17",
+      "trial_id": "tr_6168f481709c7aa0"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f04-train-c18",
+      "trial_id": "tr_04fb19700138d6ec"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f05-train-c01",
+      "trial_id": "tr_c6478ef9776144bb"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f05-train-c02",
+      "trial_id": "tr_e8f76e5a7eca3c95"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f05-train-c03",
+      "trial_id": "tr_87016db5aa0feca1"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f05-train-c04",
+      "trial_id": "tr_c7afc878f9522d93"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f05-train-c05",
+      "trial_id": "tr_79862b64dd13e71a"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f05-train-c06",
+      "trial_id": "tr_e22599d2b1bcd9e4"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f05-train-c07",
+      "trial_id": "tr_50ae2d535ebdceca"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f05-train-c08",
+      "trial_id": "tr_1faf62469e5f8ba3"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f05-train-c09",
+      "trial_id": "tr_535b2a88c07fca52"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f05-train-c10",
+      "trial_id": "tr_50f1cb9769b5dadf"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f05-train-c11",
+      "trial_id": "tr_3bda79685aa528b3"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f05-train-c12",
+      "trial_id": "tr_9dfbcd068531ac17"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f05-train-c13",
+      "trial_id": "tr_5b4cbf1e6e6ec00a"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f05-train-c14",
+      "trial_id": "tr_1083fc26be76a69b"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f05-train-c15",
+      "trial_id": "tr_d0cc03078eaf4a33"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f05-train-c16",
+      "trial_id": "tr_26378de9b71a3479"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f05-train-c17",
+      "trial_id": "tr_4961702af73897d6"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f05-train-c18",
+      "trial_id": "tr_d4caff81ff100d90"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f06-train-c01",
+      "trial_id": "tr_472ffe37c7802156"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f06-train-c02",
+      "trial_id": "tr_c0c9135b5c377584"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f06-train-c03",
+      "trial_id": "tr_62f4aa4e10abb722"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f06-train-c04",
+      "trial_id": "tr_e62c5f6a8948dc32"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f06-train-c05",
+      "trial_id": "tr_f0d1613e2159d8fe"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f06-train-c06",
+      "trial_id": "tr_2c9ea5603fc85567"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f06-train-c07",
+      "trial_id": "tr_dca8ec8bd457200b"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f06-train-c08",
+      "trial_id": "tr_c96db32751524965"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f06-train-c09",
+      "trial_id": "tr_2f34b31f7ea6d854"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f06-train-c10",
+      "trial_id": "tr_5fad742119d6891a"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f06-train-c11",
+      "trial_id": "tr_53d43a0e3f51addb"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f06-train-c12",
+      "trial_id": "tr_ed62e1a7af9bc4fc"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f06-train-c13",
+      "trial_id": "tr_d4386cf6d21478cf"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f06-train-c14",
+      "trial_id": "tr_63da3a579b313024"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f06-train-c15",
+      "trial_id": "tr_03eee4d0d6b3126c"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f06-train-c16",
+      "trial_id": "tr_e1d2b8d1b1f88d2b"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f06-train-c17",
+      "trial_id": "tr_c8044ddf6fae4df9"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f06-train-c18",
+      "trial_id": "tr_63042a2ef3e2b1a2"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f07-train-c01",
+      "trial_id": "tr_8baa989192cdb705"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f07-train-c02",
+      "trial_id": "tr_fa98524ad3f7155e"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f07-train-c03",
+      "trial_id": "tr_61fa7e899772eb53"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f07-train-c04",
+      "trial_id": "tr_b7e58227188001a8"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f07-train-c05",
+      "trial_id": "tr_7b4bf5719abd4950"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f07-train-c06",
+      "trial_id": "tr_35abe703d484ca6a"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f07-train-c07",
+      "trial_id": "tr_19a1fa28280bbf89"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f07-train-c08",
+      "trial_id": "tr_d7f3df4026729fd7"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f07-train-c09",
+      "trial_id": "tr_ac0884271862bce2"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f07-train-c10",
+      "trial_id": "tr_011cd4dafb41040d"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f07-train-c11",
+      "trial_id": "tr_16b0015389e2f113"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f07-train-c12",
+      "trial_id": "tr_9f4afc756f328992"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f07-train-c13",
+      "trial_id": "tr_fecdf274ec2c9282"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f07-train-c14",
+      "trial_id": "tr_260dee81ce18b7d4"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f07-train-c15",
+      "trial_id": "tr_3ef6ef65700ff696"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f07-train-c16",
+      "trial_id": "tr_51b0ac3e72520dd2"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f07-train-c17",
+      "trial_id": "tr_72cecde304ddd1e5"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f07-train-c18",
+      "trial_id": "tr_8702e53cd8ed3ad1"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f08-train-c01",
+      "trial_id": "tr_04cff544ceb3c423"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f08-train-c02",
+      "trial_id": "tr_8b12f8ed2464005d"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f08-train-c03",
+      "trial_id": "tr_65ff1d9c9edbc5cd"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f08-train-c04",
+      "trial_id": "tr_ca2027b110d8ead6"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f08-train-c05",
+      "trial_id": "tr_0b754eb3ff5992fe"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f08-train-c06",
+      "trial_id": "tr_e5243155fa6e475e"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f08-train-c07",
+      "trial_id": "tr_238fe96944d4fb89"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f08-train-c08",
+      "trial_id": "tr_39b32fb925fd273f"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f08-train-c09",
+      "trial_id": "tr_eeb403fd04e6ab72"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f08-train-c10",
+      "trial_id": "tr_3fa1470c521f964e"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f08-train-c11",
+      "trial_id": "tr_b5bd577d59cd7bc0"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f08-train-c12",
+      "trial_id": "tr_6c3519dd2c170704"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f08-train-c13",
+      "trial_id": "tr_b9498c60e229e6ce"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f08-train-c14",
+      "trial_id": "tr_58ef899ae2bf4470"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f08-train-c15",
+      "trial_id": "tr_e6e3c37eec038d8c"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f08-train-c16",
+      "trial_id": "tr_3042c01a0cd5ded6"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f08-train-c17",
+      "trial_id": "tr_0a719aed3d0abbb2"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f08-train-c18",
+      "trial_id": "tr_c918746feb9d7556"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f09-train-c01",
+      "trial_id": "tr_d1e50ca6ac81274e"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f09-train-c02",
+      "trial_id": "tr_46fb77f7d8d39973"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f09-train-c03",
+      "trial_id": "tr_1dd3cdda58461365"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f09-train-c04",
+      "trial_id": "tr_1c3a0f6c778bbfe5"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f09-train-c05",
+      "trial_id": "tr_0faf4fbb6c436b09"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f09-train-c06",
+      "trial_id": "tr_4e7ea89b8dbef299"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f09-train-c07",
+      "trial_id": "tr_cffe633fb8ba1c39"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f09-train-c08",
+      "trial_id": "tr_a181a76f72f89eae"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f09-train-c09",
+      "trial_id": "tr_33e8e0723fb062db"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f09-train-c10",
+      "trial_id": "tr_fb5e859e83fd295b"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f09-train-c11",
+      "trial_id": "tr_7a2183cd776fcd7f"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f09-train-c12",
+      "trial_id": "tr_e6397491a39104fa"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f09-train-c13",
+      "trial_id": "tr_da9b2893bc842b28"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f09-train-c14",
+      "trial_id": "tr_62f2e6f154a08778"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f09-train-c15",
+      "trial_id": "tr_1a05090da76f3eef"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f09-train-c16",
+      "trial_id": "tr_9ebeff69670a6a34"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f09-train-c17",
+      "trial_id": "tr_925d3c1836e3e538"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f09-train-c18",
+      "trial_id": "tr_86b03c80541a8886"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f10-train-c01",
+      "trial_id": "tr_5bd963f71413628f"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f10-train-c02",
+      "trial_id": "tr_6dd5fb3441882685"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f10-train-c03",
+      "trial_id": "tr_f7265a0e559266ab"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f10-train-c04",
+      "trial_id": "tr_c8d001fcbde7e6e2"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f10-train-c05",
+      "trial_id": "tr_4b28ca6a3f5493bd"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f10-train-c06",
+      "trial_id": "tr_4dc6694c937122d8"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f10-train-c07",
+      "trial_id": "tr_b69a05901621f95b"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f10-train-c08",
+      "trial_id": "tr_b8b86055aff6334c"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f10-train-c09",
+      "trial_id": "tr_95368b5c148e9575"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f10-train-c10",
+      "trial_id": "tr_9ff4f42ab6e4074f"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f10-train-c11",
+      "trial_id": "tr_356844614e648b26"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f10-train-c12",
+      "trial_id": "tr_7d09f73e2a071064"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f10-train-c13",
+      "trial_id": "tr_6185bea879e81795"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f10-train-c14",
+      "trial_id": "tr_310aa8250769d23f"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f10-train-c15",
+      "trial_id": "tr_2a15fce9cad31399"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f10-train-c16",
+      "trial_id": "tr_adef754a708ea3be"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f10-train-c17",
+      "trial_id": "tr_c70834f8d7b1eccd"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f10-train-c18",
+      "trial_id": "tr_c6c77237e88b6933"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f11-train-c01",
+      "trial_id": "tr_75786a9d484f4c2e"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f11-train-c02",
+      "trial_id": "tr_5201ff588e6bae10"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f11-train-c03",
+      "trial_id": "tr_0b68bbb32d296a2d"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f11-train-c04",
+      "trial_id": "tr_7a0d343bf528c4dd"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f11-train-c05",
+      "trial_id": "tr_22a836fd7dd7d12d"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f11-train-c06",
+      "trial_id": "tr_d104f96f682e8052"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f11-train-c07",
+      "trial_id": "tr_1acb1196f362c5cd"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f11-train-c08",
+      "trial_id": "tr_d103853238f5d49f"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f11-train-c09",
+      "trial_id": "tr_7f291b3335b67b1c"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f11-train-c10",
+      "trial_id": "tr_71204b9c0f62908e"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f11-train-c11",
+      "trial_id": "tr_f5e7d2068b9d47bf"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f11-train-c12",
+      "trial_id": "tr_17c4dcbd0aa17d14"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f11-train-c13",
+      "trial_id": "tr_8d21ab1a3e6e79e6"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f11-train-c14",
+      "trial_id": "tr_63cdb253d2d68783"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f11-train-c15",
+      "trial_id": "tr_9480a87a3b369ac7"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f11-train-c16",
+      "trial_id": "tr_3742ff626030cfc0"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f11-train-c17",
+      "trial_id": "tr_551efe56314ddb06"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f11-train-c18",
+      "trial_id": "tr_dbcd68de8bfc3acf"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f12-train-c01",
+      "trial_id": "tr_b38ee6742d7adb8e"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f12-train-c02",
+      "trial_id": "tr_ef20e6c065c948ce"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f12-train-c03",
+      "trial_id": "tr_cc85acb457e8d433"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f12-train-c04",
+      "trial_id": "tr_e7c730e295e36451"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f12-train-c05",
+      "trial_id": "tr_cc9eef3f563ec005"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f12-train-c06",
+      "trial_id": "tr_8619092cb7625de9"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f12-train-c07",
+      "trial_id": "tr_c875523aea2cc269"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f12-train-c08",
+      "trial_id": "tr_a8e5780ca9fcd442"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f12-train-c09",
+      "trial_id": "tr_74199ed4315f933b"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f12-train-c10",
+      "trial_id": "tr_903cb15fb5da17ca"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f12-train-c11",
+      "trial_id": "tr_e7bc22faf1ac69a8"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f12-train-c12",
+      "trial_id": "tr_eb99d0d83f5ecc81"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f12-train-c13",
+      "trial_id": "tr_f9af38375a5b3174"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f12-train-c14",
+      "trial_id": "tr_e33645c02a621486"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f12-train-c15",
+      "trial_id": "tr_e7c1d693bb5b8be1"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f12-train-c16",
+      "trial_id": "tr_ed2cd71adf6896a5"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f12-train-c17",
+      "trial_id": "tr_faa58766a181bd5a"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f12-train-c18",
+      "trial_id": "tr_281af87614bb04d5"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f13-train-c01",
+      "trial_id": "tr_d9957fa80adc7148"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f13-train-c02",
+      "trial_id": "tr_83b0921c5dc61c69"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f13-train-c03",
+      "trial_id": "tr_0d36bd3ba20b0eeb"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f13-train-c04",
+      "trial_id": "tr_00af78744359d58c"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f13-train-c05",
+      "trial_id": "tr_11267d8019f52399"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f13-train-c06",
+      "trial_id": "tr_a4e882dac2512116"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f13-train-c07",
+      "trial_id": "tr_aa2f093acdfd1d27"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f13-train-c08",
+      "trial_id": "tr_8ebcd33957a1d48c"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f13-train-c09",
+      "trial_id": "tr_9bab1b362674caec"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f13-train-c10",
+      "trial_id": "tr_83f963ea8cd3735a"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f13-train-c11",
+      "trial_id": "tr_fff39ac46a13dfd9"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f13-train-c12",
+      "trial_id": "tr_98b79ee3e66f0249"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f13-train-c13",
+      "trial_id": "tr_b44d6bdf066a62bc"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f13-train-c14",
+      "trial_id": "tr_1b871b4f2bbac9b1"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f13-train-c15",
+      "trial_id": "tr_52e1c7f3296b5af8"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f13-train-c16",
+      "trial_id": "tr_6396a6484dfab107"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f13-train-c17",
+      "trial_id": "tr_18507a3ff488264f"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f13-train-c18",
+      "trial_id": "tr_7ecda9ff3ef8ab1d"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f14-train-c01",
+      "trial_id": "tr_f1fd64ebcd95d5ff"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f14-train-c02",
+      "trial_id": "tr_c8487d7e28e19b63"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f14-train-c03",
+      "trial_id": "tr_a344256666b1e071"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f14-train-c04",
+      "trial_id": "tr_4848c541f31f3fda"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f14-train-c05",
+      "trial_id": "tr_7e30eb0cb653e637"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f14-train-c06",
+      "trial_id": "tr_138595934d51b8f4"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f14-train-c07",
+      "trial_id": "tr_e9ba08b4fc6067b4"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f14-train-c08",
+      "trial_id": "tr_ab9d4b02fce90d91"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f14-train-c09",
+      "trial_id": "tr_ed13c7b5f0b488d8"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f14-train-c10",
+      "trial_id": "tr_32f7cc221eb3b6de"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f14-train-c11",
+      "trial_id": "tr_352856c21370e403"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f14-train-c12",
+      "trial_id": "tr_3399d2acdef93f0d"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f14-train-c13",
+      "trial_id": "tr_f96cdd5aad657ac3"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f14-train-c14",
+      "trial_id": "tr_303dfd73a8c034f8"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f14-train-c15",
+      "trial_id": "tr_f0b0def47061fe1e"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f14-train-c16",
+      "trial_id": "tr_0f91c6177a145956"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f14-train-c17",
+      "trial_id": "tr_a15942cd2ae2efd6"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f14-train-c18",
+      "trial_id": "tr_c2b4cfe735f64eb0"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f15-train-c01",
+      "trial_id": "tr_745ac047bea9983d"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f15-train-c02",
+      "trial_id": "tr_bb156503e02778f9"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f15-train-c03",
+      "trial_id": "tr_c69b34ca9c53d1a9"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f15-train-c04",
+      "trial_id": "tr_45722270e56508c9"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f15-train-c05",
+      "trial_id": "tr_2b3429d1eb56ae41"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f15-train-c06",
+      "trial_id": "tr_edbde73973ad4e31"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f15-train-c07",
+      "trial_id": "tr_65270fd87bc12081"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f15-train-c08",
+      "trial_id": "tr_2408498398ba862a"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f15-train-c09",
+      "trial_id": "tr_70daed2869256662"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f15-train-c10",
+      "trial_id": "tr_14b29c16590188e5"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f15-train-c11",
+      "trial_id": "tr_2c1a3060c7f426c3"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f15-train-c12",
+      "trial_id": "tr_fc5a5439f57675ba"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f15-train-c13",
+      "trial_id": "tr_37d525b2824b41af"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f15-train-c14",
+      "trial_id": "tr_9de5e45661bd7119"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f15-train-c15",
+      "trial_id": "tr_c9ec81cede78d760"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f15-train-c16",
+      "trial_id": "tr_16ca3fc4c86cd21b"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f15-train-c17",
+      "trial_id": "tr_c9eaed196b0480f2"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f15-train-c18",
+      "trial_id": "tr_1728cb55bfe335e8"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f16-train-c01",
+      "trial_id": "tr_c7c8f0bc043d57c5"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f16-train-c02",
+      "trial_id": "tr_a1d8e2f0d1dd107a"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f16-train-c03",
+      "trial_id": "tr_4477070fcc2bb1b1"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f16-train-c04",
+      "trial_id": "tr_6013d7733968210d"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f16-train-c05",
+      "trial_id": "tr_d8ce04d8246245fa"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f16-train-c06",
+      "trial_id": "tr_b44c916cb777dc99"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f16-train-c07",
+      "trial_id": "tr_03a17ea3e8be8cbb"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f16-train-c08",
+      "trial_id": "tr_01ed0ca45e8a8b32"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f16-train-c09",
+      "trial_id": "tr_43068bc152f54b50"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f16-train-c10",
+      "trial_id": "tr_356fedb8e577379a"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f16-train-c11",
+      "trial_id": "tr_0e49e4a4fb8a64dd"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f16-train-c12",
+      "trial_id": "tr_dda742c8eedf2afe"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f16-train-c13",
+      "trial_id": "tr_883b637210caaed2"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f16-train-c14",
+      "trial_id": "tr_9420bc2b0013dcf6"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f16-train-c15",
+      "trial_id": "tr_0caefb9987dec509"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f16-train-c16",
+      "trial_id": "tr_5cdd833b6f95f8e3"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f16-train-c17",
+      "trial_id": "tr_dd2e87f79a141466"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f16-train-c18",
+      "trial_id": "tr_244abeda898405ea"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f17-train-c01",
+      "trial_id": "tr_dc5b21c29b3606c4"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f17-train-c02",
+      "trial_id": "tr_056b43205966f8a9"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f17-train-c03",
+      "trial_id": "tr_4f5900445d10332f"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f17-train-c04",
+      "trial_id": "tr_5a3db2aa44bba17d"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f17-train-c05",
+      "trial_id": "tr_bf273b487c85b03a"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f17-train-c06",
+      "trial_id": "tr_e22b827b61ab3f86"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f17-train-c07",
+      "trial_id": "tr_087a9eb32eaac3bd"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f17-train-c08",
+      "trial_id": "tr_78c22dfd0a751011"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f17-train-c09",
+      "trial_id": "tr_a9ca20d080a29008"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f17-train-c10",
+      "trial_id": "tr_a87e364e7461b0cb"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f17-train-c11",
+      "trial_id": "tr_0f1cf9091fbc5cbc"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f17-train-c12",
+      "trial_id": "tr_143841374b4d596b"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f17-train-c13",
+      "trial_id": "tr_ee5146837d3ee4bc"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f17-train-c14",
+      "trial_id": "tr_1ec1d0dc481af989"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f17-train-c15",
+      "trial_id": "tr_af10dc03b6db510e"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f17-train-c16",
+      "trial_id": "tr_eaed69c3e25ac962"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f17-train-c17",
+      "trial_id": "tr_172e7ae36ac6c0fc"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f17-train-c18",
+      "trial_id": "tr_d50e8073912794a3"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f18-train-c01",
+      "trial_id": "tr_23077910de2ca954"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f18-train-c02",
+      "trial_id": "tr_a8594aaea9679123"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f18-train-c03",
+      "trial_id": "tr_aae9058ff85e3389"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f18-train-c04",
+      "trial_id": "tr_b398809380757421"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f18-train-c05",
+      "trial_id": "tr_ac59cb58c56e72a4"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f18-train-c06",
+      "trial_id": "tr_a43ef3ded6371f2a"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f18-train-c07",
+      "trial_id": "tr_a9022181861f4144"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f18-train-c08",
+      "trial_id": "tr_5d2f4b615b18940f"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f18-train-c09",
+      "trial_id": "tr_5d0b08f6ee3a8c9d"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f18-train-c10",
+      "trial_id": "tr_1d5dbf5f8e9beef7"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f18-train-c11",
+      "trial_id": "tr_00fd2a2e51320af8"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f18-train-c12",
+      "trial_id": "tr_bedb55bc377fc003"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f18-train-c13",
+      "trial_id": "tr_ca950f55abab7091"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f18-train-c14",
+      "trial_id": "tr_29798c95f5786ec7"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f18-train-c15",
+      "trial_id": "tr_8cb8cad554c1d942"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f18-train-c16",
+      "trial_id": "tr_ee68ecccce7c4582"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f18-train-c17",
+      "trial_id": "tr_7973f8f8d72f9346"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f18-train-c18",
+      "trial_id": "tr_d2feadb235925a96"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f19-train-c01",
+      "trial_id": "tr_07ca529684657d31"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f19-train-c02",
+      "trial_id": "tr_7a7efae0638b3caa"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f19-train-c03",
+      "trial_id": "tr_fa02aef8ff7b4200"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f19-train-c04",
+      "trial_id": "tr_4cf19965a7e8dda1"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f19-train-c05",
+      "trial_id": "tr_ccd51dc076db8d28"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f19-train-c06",
+      "trial_id": "tr_3605d20ada0fa3c0"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f19-train-c07",
+      "trial_id": "tr_f9622a1e77c32891"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f19-train-c08",
+      "trial_id": "tr_2128bdf1c071e7d6"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f19-train-c09",
+      "trial_id": "tr_12a7373ef3658293"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f19-train-c10",
+      "trial_id": "tr_699ffea1beaccbe9"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f19-train-c11",
+      "trial_id": "tr_01353fb11bfff136"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f19-train-c12",
+      "trial_id": "tr_9e5ee28c72ad2b90"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f19-train-c13",
+      "trial_id": "tr_4c4e9ecd47a98c23"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f19-train-c14",
+      "trial_id": "tr_49cb73a2bf18095f"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f19-train-c15",
+      "trial_id": "tr_baa2c477ff89a1b6"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f19-train-c16",
+      "trial_id": "tr_f451e2ef75947dbb"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f19-train-c17",
+      "trial_id": "tr_c95cde24857d1243"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f19-train-c18",
+      "trial_id": "tr_29915b5765f4ef84"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f20-train-c01",
+      "trial_id": "tr_838e28e7d2521511"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f20-train-c02",
+      "trial_id": "tr_95aab25f592ce824"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f20-train-c03",
+      "trial_id": "tr_4ed96805c4fc4ba5"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f20-train-c04",
+      "trial_id": "tr_19a50775a94431f9"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f20-train-c05",
+      "trial_id": "tr_ff8694537c0de7d9"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f20-train-c06",
+      "trial_id": "tr_3b4e7538a437550e"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f20-train-c07",
+      "trial_id": "tr_c2eafc1ffd5fa986"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f20-train-c08",
+      "trial_id": "tr_71e574150301b89f"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f20-train-c09",
+      "trial_id": "tr_8a4e88d59c3d4dd0"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f20-train-c10",
+      "trial_id": "tr_b2ddf7abd8181442"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f20-train-c11",
+      "trial_id": "tr_59880962b954a88f"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f20-train-c12",
+      "trial_id": "tr_ac1bfecebe09c5ea"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f20-train-c13",
+      "trial_id": "tr_78ccf037bb470e60"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f20-train-c14",
+      "trial_id": "tr_9c4e267b70da1caf"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f20-train-c15",
+      "trial_id": "tr_5ee7faed24e69ae5"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f20-train-c16",
+      "trial_id": "tr_5f6dd574d9c3a511"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f20-train-c17",
+      "trial_id": "tr_9d07d79f610dea55"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f20-train-c18",
+      "trial_id": "tr_cf41dd08a62a8d4d"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f21-train-c01",
+      "trial_id": "tr_562b1fac2dc6ae2c"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f21-train-c02",
+      "trial_id": "tr_e38acd0d5e34607d"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f21-train-c03",
+      "trial_id": "tr_ad0f44a8ad6dd0a4"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f21-train-c04",
+      "trial_id": "tr_f4f113c1316aa8d2"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f21-train-c05",
+      "trial_id": "tr_aa57bfa53eb6afce"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f21-train-c06",
+      "trial_id": "tr_a9d6d9e10f1f4f53"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f21-train-c07",
+      "trial_id": "tr_b3bf4011c781a7c0"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f21-train-c08",
+      "trial_id": "tr_5f32c032dcd41efa"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f21-train-c09",
+      "trial_id": "tr_c66503689b6821aa"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f21-train-c10",
+      "trial_id": "tr_82cf6e060ea73c9d"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f21-train-c11",
+      "trial_id": "tr_bd9fb082fcc7a28f"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f21-train-c12",
+      "trial_id": "tr_553752ec3b15422f"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f21-train-c13",
+      "trial_id": "tr_e2743ef977884a8e"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f21-train-c14",
+      "trial_id": "tr_b5bb4d69e4f079be"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f21-train-c15",
+      "trial_id": "tr_ce19b418bd859232"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f21-train-c16",
+      "trial_id": "tr_683d0ab1211f814a"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f21-train-c17",
+      "trial_id": "tr_da55bf81bc8aa2f6"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f21-train-c18",
+      "trial_id": "tr_116e9a1e239241c1"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f22-train-c01",
+      "trial_id": "tr_45a157001e44b500"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c02",
+      "run_id": "f22-train-c02",
+      "trial_id": "tr_5e9ef054b02945a5"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c03",
+      "run_id": "f22-train-c03",
+      "trial_id": "tr_054f8d3dceaac274"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c04",
+      "run_id": "f22-train-c04",
+      "trial_id": "tr_2b9a1f5b2417f9e2"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c05",
+      "run_id": "f22-train-c05",
+      "trial_id": "tr_2e939a3ecc2142ab"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c06",
+      "run_id": "f22-train-c06",
+      "trial_id": "tr_27215af0e27b6880"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c07",
+      "run_id": "f22-train-c07",
+      "trial_id": "tr_8bbc49009afd4a1c"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c08",
+      "run_id": "f22-train-c08",
+      "trial_id": "tr_df5fa6690effae73"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c09",
+      "run_id": "f22-train-c09",
+      "trial_id": "tr_f50824be44b0370f"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c10",
+      "run_id": "f22-train-c10",
+      "trial_id": "tr_9dd65b824f47151d"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c11",
+      "run_id": "f22-train-c11",
+      "trial_id": "tr_ae1f56c3b9e7a390"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c12",
+      "run_id": "f22-train-c12",
+      "trial_id": "tr_112061408b2cd559"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c13",
+      "run_id": "f22-train-c13",
+      "trial_id": "tr_f69d7b0895ddf0b9"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c14",
+      "run_id": "f22-train-c14",
+      "trial_id": "tr_0c79250e67d33b99"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c15",
+      "run_id": "f22-train-c15",
+      "trial_id": "tr_e8a955746fd900d7"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c16",
+      "run_id": "f22-train-c16",
+      "trial_id": "tr_3fa5806bdd04a991"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c17",
+      "run_id": "f22-train-c17",
+      "trial_id": "tr_923195db5a411461"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c18",
+      "run_id": "f22-train-c18",
+      "trial_id": "tr_6be3d0f6b4ee0620"
+    }
+  ]
+}

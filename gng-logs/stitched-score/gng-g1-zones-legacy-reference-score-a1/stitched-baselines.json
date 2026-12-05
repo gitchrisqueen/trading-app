@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "kind": "stitched_random_entry",
+  "id": "gng-g1-zones-legacy-reference-score-a1",
+  "writer": "gng-g1-zones-legacy-reference-score",
+  "walk_forward": {
+    "id": "gng-g1-zones-legacy-reference-a1",
+    "family": "gng-g1-zones-legacy-ref",
+    "config12": "0967737a25e5",
+    "folds": 22
+  },
+  "seeds_count": 1000,
+  "master_seed": 1,
+  "strategy": {
+    "trades": 175,
+    "expectancy_r": -0.025496531157593698
+  },
+  "folds": [
+    {
+      "fold": 2,
+      "trial_id": "tr_0f5b19396ba9af6f",
+      "run_id": "f02-test-c01",
+      "ledger_sha256": "954b788b5ecf58f741626d932ed1b905b4ea549465e4000f372941357c833734",
+      "trades": 118
+    },
+    {
+      "fold": 9,
+      "trial_id": "tr_2cbe64df0613484a",
+      "run_id": "f09-test-c01",
+      "ledger_sha256": "07744a2bb9f88778b29713941dfea57f7af6fb9158f3f87456f9156a7ebd2b0c",
+      "trades": 57
+    }
+  ],
+  "random_entry": {
+    "entry_fill": "market",
+    "master_seed": 1,
+    "seeds_count": 1000,
+    "seeds_with_value": 1000,
+    "seeds_without_value": 0,
+    "expectancy_r": {
+      "distribution": {
+        "n": 1000,
+        "mean": -0.5314115999719345,
+        "sd": 0.22403879835447435,
+        "p5": -0.8727866602398437,
+        "p50": -0.5450039256421695,
+        "p95": -0.14683588781645207,
+        "p99": 0.029749541944421455,
+        "p95_ci95": [
+          -0.1623256884362155,
+          -0.11629421646373313
+        ],
+        "p99_ci95": [
+          -0.010277477304999892,
+          0.20952052515562603
+        ]
+      }
+    }
+  },
+  "entry_cost_bound": {
+    "entry_fill": "maker_open",
+    "master_seed": 1,
+    "seeds_count": 1000,
+    "seeds_with_value": 1000,
+    "seeds_without_value": 0,
+    "expectancy_r": {
+      "distribution": {
+        "n": 1000,
+        "mean": -0.3590087245432296,
+        "sd": 0.22314716834836631,
+        "p5": -0.6950817740540863,
+        "p50": -0.3738129358495852,
+        "p95": 0.026389819629401467,
+        "p99": 0.20561443634013502,
+        "p95_ci95": [
+          0.003984043416509532,
+          0.05438201505599139
+        ],
+        "p99_ci95": [
+          0.1515780904440347,
+          0.37975486057851154
+        ]
+      }
+    }
+  }
+}

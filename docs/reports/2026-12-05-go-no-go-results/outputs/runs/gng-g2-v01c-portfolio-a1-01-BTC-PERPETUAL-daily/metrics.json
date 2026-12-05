@@ -1,0 +1,809 @@
+{
+  "sample": {
+    "trades": 59,
+    "seed": 1,
+    "bootstrap_reps": 10000,
+    "funding_modelled": true
+  },
+  "exclusions": {
+    "trades_in_log": 59,
+    "trades_in_metrics": 59,
+    "trades_excluded": 0,
+    "excluded_by_reason": {},
+    "never_filled_brackets": 50,
+    "open_at_end_of_run": 0
+  },
+  "warnings": [
+    "59 trades is below the 100-trade floor of the go/no-go criteria.",
+    "The bootstrap interval rests on 15 weekly blocks (fewer than 30); it is probably too narrow.",
+    "The measured expectancy (-0.372 R) is no larger than the smallest edge this sample can tell from zero (0.632 R)."
+  ],
+  "win_rate": {
+    "value": 0.2033898305084746,
+    "wins": 12,
+    "losses": 47,
+    "breakeven": 0,
+    "n": 59,
+    "ci95_wilson": [
+      0.120362724202172,
+      0.32268012272049906
+    ],
+    "definition": "wins (R > 0) / trades; a breakeven trade is not a win"
+  },
+  "expectancy_r": {
+    "value": -0.3718464332897519,
+    "n": 59,
+    "total_r": -21.938939564095364,
+    "standard_error": 0.22233160615284647,
+    "standard_error_reason": null,
+    "stdev_r": 1.7077614712177347,
+    "bootstrap_ci95": [
+      -0.7757842929329966,
+      0.05692252746865577
+    ],
+    "bootstrap_reason": null,
+    "bootstrap_blocks": 15,
+    "bootstrap_reps": 10000,
+    "bootstrap_seed": 1,
+    "ci_excludes_zero": null,
+    "ci_reliable": false,
+    "ci_reliable_reason": "fewer than 30 trades or 30 weekly blocks (59 trades, 15 blocks): the interval is too rough to say whether it excludes zero"
+  },
+  "median_r": {
+    "value": -1.129289845879203,
+    "n": 59
+  },
+  "profit_factor": {
+    "value": 0.6145226357704715,
+    "gross_profit_r": 34.97475135507375,
+    "gross_loss_r": 56.91369091916911,
+    "n": 59
+  },
+  "average_win_r": {
+    "value": 2.9145626129228126,
+    "n": 12
+  },
+  "average_loss_r": {
+    "value": -1.2109295940248748,
+    "n": 47
+  },
+  "max_drawdown_r": {
+    "value": 21.938939564095364,
+    "n": 59
+  },
+  "max_drawdown_pct": [
+    {
+      "risk_fraction": 0.005,
+      "max_drawdown_pct": 10.586930206119261,
+      "final_equity_multiple": 0.8941306979388074,
+      "n": 59,
+      "ruined": false
+    },
+    {
+      "risk_fraction": 0.01,
+      "max_drawdown_pct": 20.40302316545629,
+      "final_equity_multiple": 0.7959697683454371,
+      "n": 59,
+      "ruined": false
+    }
+  ],
+  "longest_losing_streak": {
+    "value": 7,
+    "n": 59,
+    "definition": "consecutive trades with R <= 0, in exit order"
+  },
+  "exposure": {
+    "value": 0.002410516860143726,
+    "n": 59,
+    "in_position_minutes": 6977,
+    "window_minutes": 2894400
+  },
+  "trades_per_month": {
+    "value": 0.8934390547263682,
+    "n": 59,
+    "months": 66.03696098562628
+  },
+  "by_year": [
+    {
+      "year": 2020,
+      "n": 49,
+      "total_r": -19.355478811607494,
+      "mean_r": -0.39500977166545903,
+      "win_rate": 0.20408163265306123,
+      "small_sample": false
+    },
+    {
+      "year": 2021,
+      "n": 10,
+      "total_r": -2.583460752487871,
+      "mean_r": -0.2583460752487871,
+      "win_rate": 0.2,
+      "small_sample": true
+    },
+    {
+      "year": 2022,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2023,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2024,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2025,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    }
+  ],
+  "best_year_share_of_total_r": {
+    "value": null,
+    "reason": "total R is not above 0: a share of it is not meaningful",
+    "total_r": -21.938939564095364,
+    "n": 59
+  },
+  "best_5pct_trades_share_of_total_r": {
+    "value": null,
+    "reason": "total R is not above 0: a share of it is not meaningful",
+    "total_r": -21.938939564095364,
+    "n": 59
+  },
+  "fees_r": {
+    "value": 11.79246730100355,
+    "n": 59,
+    "definition": "total fees paid, in R (a cost)"
+  },
+  "funding_r": {
+    "value": 0.1457156352454448,
+    "n": 59,
+    "funding_modelled": true,
+    "definition": "total funding received, in R (negative is paid); 0 when the run did not model funding"
+  },
+  "min_detectable_edge_r": {
+    "value": 0.6321611200557213,
+    "n": 59,
+    "power": 0.8,
+    "critical_value": 2.001704243152734,
+    "standard_error_used": 0.22233160615284647,
+    "ci_half_width_95": 0.44504211942311533,
+    "standard_error_plain": 0.22233160615284647,
+    "bootstrap_half_width": 0.41635341020082617,
+    "definition": "the smallest true average edge this sample would reliably (80% power) tell from zero at 95%: (t + 0.8416) x se, with se the larger of the plain and the bootstrap standard error. ci_half_width_95 (t x se) is the smaller 50%-power figure: an edge that size is missed half the time"
+  },
+  "run_id": "gng-g2-v01c-portfolio-a1-01-BTC-PERPETUAL-daily",
+  "config_sha256": "f841ce509feaed162c7b8d5913c06104598b27441450fc483df4211bdd1f133d",
+  "ledger_sha256": "b2f32e7d7295e077838fd76574a996169477b183fd7fbd9446d91e56d0591ac8",
+  "unfilled_brackets": [
+    {
+      "uid": "S:8936|E:8889.5|T:8750|1588304700|1588338000",
+      "placed_time": "2020-05-01T15:15:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 15530,
+      "price": 8889.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:8932.5|E:8889.5|T:8760.5|1588304700|1588338000",
+      "placed_time": "2020-05-01T23:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 16680,
+      "price": 8889.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:8849|E:8831.5|T:8779|1588354200|1588380300",
+      "placed_time": "2020-05-02T01:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 26180,
+      "price": 8831.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:8933|E:8889.5|T:8759|1588304700|1588338000",
+      "placed_time": "2020-05-02T03:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 16370,
+      "price": 8889.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:8776|E:8792|T:8840|1588390200|1588409100",
+      "placed_time": "2020-05-02T09:45:00.000Z",
+      "order_type": "buy_limit",
+      "amount": 25930,
+      "price": 8792,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "demand",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9049.5|E:8981|T:8775.5|1588304700|1588333500",
+      "placed_time": "2020-05-02T12:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 10980,
+      "price": 8981,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:8726|E:8699.5|T:8620|1588569300|1588580100",
+      "placed_time": "2020-05-04T09:00:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 23680,
+      "price": 8699.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:8872.5|E:8841.5|T:8748.5|1588590000|1588600800",
+      "placed_time": "2020-05-04T14:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 21080,
+      "price": 8841.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9085.5|E:9060|T:8983.5|1588613400|1588671000",
+      "placed_time": "2020-05-06T04:30:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 25780,
+      "price": 9060,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9086.5|E:9060|T:8980.5|1588613400|1588671000",
+      "placed_time": "2020-05-06T07:15:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 25310,
+      "price": 9060,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:10061|E:10039|T:9973|1588890600|1588898700",
+      "placed_time": "2020-05-08T15:30:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 28600,
+      "price": 10039,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:10061|E:10039|T:9973|1588884300|1588898700",
+      "placed_time": "2020-05-08T22:00:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 28610,
+      "price": 10039,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9777.5|E:9763|T:9719.5|1589918400|1589944500",
+      "placed_time": "2020-05-20T05:15:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 27550,
+      "price": 9763,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:8862|E:8834|T:8750|1590404400|1590502500",
+      "placed_time": "2020-05-26T18:00:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 23450,
+      "price": 8834,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:8877|E:8859|T:8805|1590520500|1590526800",
+      "placed_time": "2020-05-26T21:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 25520,
+      "price": 8859,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:8894.5|E:8880|T:8836.5|1590535800|1590540300",
+      "placed_time": "2020-05-27T02:15:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 25420,
+      "price": 8880,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9289.5|E:9247.5|T:9121.5|1590561900|1590627600",
+      "placed_time": "2020-05-28T01:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 17720,
+      "price": 9247.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9207.5|E:9202|T:9185.5|1590561900|1590633900",
+      "placed_time": "2020-05-28T04:30:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 26320,
+      "price": 9202,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9423.5|E:9406.5|T:9355.5|1592554500|1592568900",
+      "placed_time": "2020-06-20T22:30:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 26520,
+      "price": 9406.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9422.5|E:9406.5|T:9358.5|1592538300|1592568900",
+      "placed_time": "2020-06-21T02:15:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 26530,
+      "price": 9406.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9150.5|E:9140.5|T:9110.5|1593982800|1594924200|r2",
+      "placed_time": "2020-07-17T06:30:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 26020,
+      "price": 9140.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9186.5|E:9170.5|T:9122.5|1593982800|1594988100",
+      "placed_time": "2020-07-17T13:00:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 25970,
+      "price": 9170.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9186.5|E:9170.5|T:9122.5|1593982800|1594988100|r2",
+      "placed_time": "2020-07-17T14:00:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 25960,
+      "price": 9170.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9186.5|E:9170.5|T:9122.5|1593982800|1594988100|r3",
+      "placed_time": "2020-07-17T15:30:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 25960,
+      "price": 9170.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:9142.5|E:9141|T:9136.5|1593982800|1595040300",
+      "placed_time": "2020-07-18T05:15:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 26280,
+      "price": 9141,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:10637.5|E:10587|T:10435.5|1600074000|1600694100",
+      "placed_time": "2020-09-22T21:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 19450,
+      "price": 10587,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:10541|E:10511.5|T:10423|1600760700|1600867800",
+      "placed_time": "2020-09-23T16:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 30010,
+      "price": 10511.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:10321.5|E:10293.5|T:10209.5|1599654600|1600892100",
+      "placed_time": "2020-09-23T22:15:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 29390,
+      "price": 10293.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:10733|E:10706.5|T:10627|1600938000|1601000100",
+      "placed_time": "2020-09-25T04:15:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 29950,
+      "price": 10706.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:10963|E:10938.5|T:10865|1601248500|1601258400",
+      "placed_time": "2020-09-28T02:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 29950,
+      "price": 10938.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:10640|E:10665.5|T:10742|1601185500|1601219700",
+      "placed_time": "2020-09-29T02:00:00.000Z",
+      "order_type": "buy_limit",
+      "amount": 29180,
+      "price": 10665.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "demand",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:18166|E:18242.5|T:18472|1607454900|1607518800",
+      "placed_time": "2020-12-09T15:45:00.000Z",
+      "order_type": "buy_limit",
+      "amount": 35540,
+      "price": 18242.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "demand",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:18168|E:18242.5|T:18466|1607454900|1607518800",
+      "placed_time": "2020-12-09T18:00:00.000Z",
+      "order_type": "buy_limit",
+      "amount": 36410,
+      "price": 18242.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "demand",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:18207|E:18264|T:18435|1607522400|1607545800",
+      "placed_time": "2020-12-10T06:30:00.000Z",
+      "order_type": "buy_limit",
+      "amount": 45980,
+      "price": 18264,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "demand",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:18209|E:18264|T:18429|1607454900|1607545800",
+      "placed_time": "2020-12-10T07:00:00.000Z",
+      "order_type": "buy_limit",
+      "amount": 47460,
+      "price": 18264,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "demand",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:17632.5|E:17855.5|T:18524.5|1607454900|1607502600",
+      "placed_time": "2020-12-10T13:45:00.000Z",
+      "order_type": "buy_limit",
+      "amount": 12260,
+      "price": 17855.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "demand",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:18401.5|E:18346|T:18179.5|1607502600|1607642100",
+      "placed_time": "2020-12-12T00:30:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 48890,
+      "price": 18346,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:18497|E:18434.5|T:18247|1607502600|1607590800",
+      "placed_time": "2020-12-12T05:00:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 44420,
+      "price": 18434.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:18268.5|E:18291|T:18358.5|1607630400|1607745600",
+      "placed_time": "2020-12-12T06:45:00.000Z",
+      "order_type": "buy_limit",
+      "amount": 50060,
+      "price": 18291,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "demand",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:24125|E:23958|T:23457|1608175800|1608534000",
+      "placed_time": "2020-12-23T00:00:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 28950,
+      "price": 23958,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:23636|E:23550.5|T:23294|1608633000|1608752700",
+      "placed_time": "2020-12-23T20:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 52340,
+      "price": 23550.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:23251|E:23159|T:22883|1608633000|1608774300",
+      "placed_time": "2020-12-24T05:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 47440,
+      "price": 23159,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:32762|E:32569|T:31990|1609755300|1611257400",
+      "placed_time": "2021-01-22T14:15:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 45680,
+      "price": 32569,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:33003.5|E:32815|T:32249.5|1611457200|1611486900",
+      "placed_time": "2021-01-24T12:30:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 48190,
+      "price": 32815,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:32003|E:31872|T:31479|1611311400|1611513900",
+      "placed_time": "2021-01-24T21:30:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 63730,
+      "price": 31872,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:33852|E:33591.5|T:32810|1611529200|1611547200",
+      "placed_time": "2021-01-25T04:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 36840,
+      "price": 33591.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:33850|E:33591.5|T:32816|1611529200|1611547200",
+      "placed_time": "2021-01-25T05:45:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 37110,
+      "price": 33591.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:33612.5|E:33307.5|T:32392.5|1611529200|1611564300",
+      "placed_time": "2021-01-25T10:00:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 31200,
+      "price": 33307.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:35056|E:34867.5|T:34302|1609755300|1611214200",
+      "placed_time": "2021-01-25T14:15:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 53100,
+      "price": 34867.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    },
+    {
+      "uid": "S:32343|E:32098.5|T:31365|1611516600|1611639900",
+      "placed_time": "2021-01-26T09:00:00.000Z",
+      "order_type": "sell_limit",
+      "amount": 35430,
+      "price": 32098.5,
+      "reason": "cancelled by the engine before it filled",
+      "zone": "supply",
+      "timeframe": 15
+    }
+  ],
+  "anomalies": [],
+  "caveats": [
+    "Times are 1-minute bar open times: a fill is dated to the bar it happened in.",
+    "USD figures convert the settlement currency at the exit price (inverse contract) or at 1 (USD stable quote); the exchange index price is not used.",
+    "Stops trigger on trade price in the backtest and on mark price live; there is no margin, no liquidation, no partial fill and no queue model (docs/backtest-simbroker.md, Known biases).",
+    "A backtest of the current engine also measures its known defects (docs/testing.md)."
+  ],
+  "risk_based": {
+    "currency": "BTC",
+    "sample": {
+      "daily_returns": 2010,
+      "days": 2010,
+      "start_equity": 1,
+      "end_equity": 0.8589078105598983
+    },
+    "total_return": {
+      "value": -0.1410921894401017,
+      "n": 2010
+    },
+    "annualised_return": {
+      "value": -0.027241085002155496,
+      "n": 2010,
+      "days_per_year": 365
+    },
+    "annualised_volatility": {
+      "value": 0.03647554522139089,
+      "n": 2010
+    },
+    "sharpe": {
+      "value": -0.7389574561427393,
+      "standard_error": 0.4479991932182658,
+      "n": 2010,
+      "skew": 1.2449641431429186,
+      "kurtosis": 153.6392758582593,
+      "risk_free_rate": 0
+    },
+    "max_drawdown": {
+      "value": 0.1410921894401017,
+      "n": 2011
+    },
+    "return_over_max_drawdown": {
+      "value": -0.19307294833439548,
+      "n": 2010
+    },
+    "by_year": [
+      {
+        "year": 2020,
+        "n": 244,
+        "return": -0.11836979176098672,
+        "annualised_volatility": 0.09930339970076793,
+        "sharpe": -1.8479425433788288
+      },
+      {
+        "year": 2021,
+        "n": 365,
+        "return": -0.025773161430688418,
+        "annualised_volatility": 0.02659565934763937,
+        "sharpe": -0.9684955208197047
+      },
+      {
+        "year": 2022,
+        "n": 365,
+        "return": 0,
+        "annualised_volatility": 0,
+        "sharpe": null
+      },
+      {
+        "year": 2023,
+        "n": 365,
+        "return": 0,
+        "annualised_volatility": 0,
+        "sharpe": null
+      },
+      {
+        "year": 2024,
+        "n": 366,
+        "return": 0,
+        "annualised_volatility": 0,
+        "sharpe": null
+      },
+      {
+        "year": 2025,
+        "n": 305,
+        "return": 0,
+        "annualised_volatility": 0,
+        "sharpe": null
+      }
+    ],
+    "turnover": {
+      "value": 53.51016858096423,
+      "total": 294.6724351992825,
+      "traded": 255.88938861312144,
+      "n": 118
+    },
+    "fees": {
+      "value": 0.059005462141029405,
+      "share_of_start_equity": 0.059005462141029405,
+      "n": 118
+    },
+    "funding": {
+      "value": 0.0012979203509324508,
+      "share_of_start_equity": 0.0012979203509324508,
+      "n": 5955
+    },
+    "exposure": {
+      "value": 0.002390132669983416,
+      "n": 118
+    },
+    "average_gross_leverage": {
+      "value": 0.002685316353019112,
+      "n": 2010
+    },
+    "definitions": "docs/backtest-metrics.md, \"Risk-based metrics\""
+  }
+}

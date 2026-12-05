@@ -1,0 +1,9 @@
+[stitched-score] INELIGIBLE: score -0.268 R (lower 95% bound of expectancy, 175 out-of-sample trades, smallest detectable edge 0.374 R); failed floors: min_weekly_blocks, max_drawdown, year_concentration, costs_doubled, random_entry_baseline.
+[stitched-score]   FAIL A1 profit_score: value -0.268, needs > 0.000
+[stitched-score]   pass A2 min_trades: value 175.000, needs >= 100.000 (175 out-of-sample trades (0.374 R is the smallest edge 175 trades can reliably detect))
+[stitched-score]   FAIL A3 min_weekly_blocks: value 27.000, needs >= 30.000 (27 weekly blocks hold the trades)
+[stitched-score]   FAIL A4 max_drawdown: value 25.156, needs <= (percent) 20.000 (max drawdown at 1% risk per trade)
+[stitched-score]   FAIL A5 year_concentration: value n/a, needs <= (share of total R) 0.500 (total R is not above 0: no year share is meaningful)
+[stitched-score]   FAIL A6 costs_doubled: value -0.710, needs >= 0.000 (score at 2x costs, on 170 trades)
+[stitched-score]   FAIL A7 random_entry_baseline: value -0.025, needs > random-entry 95th percentile -0.147 (beats the primary market-entry model (-0.147 R): true; beats the entry-cost bound (0.026 R): false)
+[stitched-score] Wrote score.json and stitched-baselines.json in gng-logs/stitched-score/gng-g1-zones-legacy-reference-score-a1; next: npm run eval:card -- --walkforward <folder> --score <this folder> --costs2x <file or folder>

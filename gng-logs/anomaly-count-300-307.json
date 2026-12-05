@@ -1,0 +1,106 @@
+{
+  "gng-g1-zones-legacy-reference-a1": {
+    "runs": 24,
+    "test_runs": 2,
+    "trades": 8352,
+    "test_trades": 176,
+    "netted_entry": {
+      "reduced": 0,
+      "closed": 0,
+      "flipped": 0
+    },
+    "netted_entry_in_test": 0,
+    "examples": []
+  },
+  "gng-g1-zones-legacy-reference-a1/costs2x": {
+    "runs": 2,
+    "test_runs": 2,
+    "trades": 171,
+    "test_trades": 171,
+    "netted_entry": {
+      "reduced": 0,
+      "closed": 0,
+      "flipped": 0
+    },
+    "netted_entry_in_test": 0,
+    "examples": []
+  },
+  "gng-g1-zones-spec-a1": {
+    "runs": 396,
+    "test_runs": 0,
+    "trades": 22230,
+    "test_trades": 0,
+    "netted_entry": {
+      "reduced": 0,
+      "closed": 0,
+      "flipped": 0
+    },
+    "netted_entry_in_test": 0,
+    "examples": []
+  },
+  "gng-g2-v02-slow-trend-a1": {
+    "runs": 22,
+    "test_runs": 0,
+    "trades": 1343,
+    "test_trades": 0,
+    "netted_entry": {
+      "reduced": 0,
+      "closed": 0,
+      "flipped": 0
+    },
+    "netted_entry_in_test": 0,
+    "examples": []
+  },
+  "gng-g2-v03-zone-break-a1": {
+    "runs": 22,
+    "test_runs": 0,
+    "trades": 1608,
+    "test_trades": 0,
+    "netted_entry": {
+      "reduced": 0,
+      "closed": 0,
+      "flipped": 0
+    },
+    "netted_entry_in_test": 0,
+    "examples": []
+  },
+  "gng-g2-v04-funding-decile-a1": {
+    "runs": 22,
+    "test_runs": 0,
+    "trades": 1606,
+    "test_trades": 0,
+    "netted_entry": {
+      "reduced": 0,
+      "closed": 0,
+      "flipped": 0
+    },
+    "netted_entry_in_test": 0,
+    "examples": []
+  },
+  "gng-g2-v08a-exit-a1": {
+    "runs": 22,
+    "test_runs": 0,
+    "trades": 1463,
+    "test_trades": 0,
+    "netted_entry": {
+      "reduced": 0,
+      "closed": 0,
+      "flipped": 0
+    },
+    "netted_entry_in_test": 0,
+    "examples": []
+  },
+  "gng-g2-v01c-portfolio-a1": {
+    "runs": 2,
+    "test_runs": 2,
+    "trades": 149,
+    "test_trades": 149,
+    "netted_entry": {
+      "reduced": 0,
+      "closed": 0,
+      "flipped": 0
+    },
+    "netted_entry_in_test": 0,
+    "examples": []
+  }
+}

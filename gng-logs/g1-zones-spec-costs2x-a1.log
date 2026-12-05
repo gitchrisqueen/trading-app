@@ -1,0 +1,2 @@
+Doubled-cost re-run of walk-forward gng-g1-zones-spec-a1 (config 12956565a0d2): 0 of 22 folds traded, 22 flat
+[costs2x] Error: Walk-forward gng-g1-zones-spec-a1 has no test run: every fold was flat, nothing to re-run
