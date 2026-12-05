@@ -50,8 +50,8 @@ runner writes the POINT0 line of its ledger.
   sees the checkout's and the system's configuration; the sandbox hides the home folder's): it names a program that
   git runs on every `git status`. Both are the first `ExecStartPre=` line, which fails the start with one `ALERT` line
   and no ledger record before the status check can run anything.
-- Lingering lets the units run and survive a reboot with no login session: `loginctl enable-linger <user>`. Check it
-  with `loginctl show-user <user> -p Linger`, which must print `Linger=yes`.
+- Lingering lets the units run with no login session and start again at boot: `loginctl enable-linger <user>`. Check
+  it with `loginctl show-user <user> -p Linger`, which must print `Linger=yes`.
 - Keep the scratch folder of the rehearsal out of the system temporary folders (the units have `PrivateTmp=yes`) and
   outside the checkout. Under the home folder it is only visible if it is bound, as step 2 and step 4 do.
 - **The forward frozen commit must hold #339** (merged in PR #374): the risk limits, the kill-switch check every
@@ -65,6 +65,9 @@ runner writes the POINT0 line of its ledger.
   the wait starts, then writes the close, the stop snapshot and `stopped`, and exits 0. Leave the unit running until
   then. A `systemctl --user stop` during the wait ends the runner with no `stopped` record; the evaluation then closes
   the position notionally, as section 3.4 says for a ledger with an open position and no `stopped` record.
+  `systemctl --user stop` does not wait for a pending stop bar. It sends `SIGTERM` at once, and the runner has no
+  handler for it, so it ends there. The unit sets no `TimeoutStopSec=`, so the manager's default stop timeout of 90 s
+  applies: that is only the longest systemd waits before it sends `SIGKILL`, never a wait for the stop bar.
 - The runner unit's second `ExecStartPre=` runs `git status --porcelain` in the checkout and fails the start on any
   output (the clean-checkout part of OF4). `git` must be on the user manager's `PATH` and not under the home folder,
   which the sandbox hides, and the checkout must hold no modified or untracked file that `.gitignore` does not cover:
@@ -73,14 +76,15 @@ runner writes the POINT0 line of its ledger.
   once the checkout is restored), and as `start-limit-hit` once five starts have failed.
 - **The user journal must be persistent.** The `ALERT` and `STATUS` lines are read from `journalctl --user`, and a
   volatile journal loses them at a reboot. Set `Storage=persistent` in the journal configuration (or keep `auto` with
-  the journal folder present), then check after the reboot of step 3 that `journalctl --user -u
-  carry-fwd-rehearsal.service` still shows lines from before it. Reading a user unit's journal needs no group where
-  the journal is persistent and per-user. If `journalctl --user` says that no journal files were opened for lack of
-  permission, add the user to the `systemd-journal` group and log in again.
+  the journal folder present). The persistent journal lives in `/var/log/journal`; a volatile one lives only in
+  `/run/log/journal`. Step 3 checks it with `test -d /var/log/journal`, with no reboot. Reading a user unit's journal
+  needs no group where the journal is persistent and per-user. If `journalctl --user` says that no journal files were
+  opened for lack of permission, add the user to the `systemd-journal` group and log in again.
 - **`After=network-online.target` does nothing in a user manager**, which has no such target to wait for. A start at
   boot can race the network: the runner's first read fails, it exits 1, and `RestartSec=60` allows five tries in
-  about four minutes before the start limit of 5 starts an hour stops the unit. The reboot check of step 3 shows
-  whether this host does it. If the rehearsal unit is `failed` after the reboot, recover as below and report it.
+  about four minutes before the start limit of 5 starts an hour stops the unit. The static check of step 3 cannot
+  rule this out, and the host is never rebooted to test it: it is an accepted risk (section 6). After a real boot
+  the watcher reports it as `failed` or `start-limit-hit`; recover as the section on the start limit below says.
 - **DNS under `RestrictAddressFamilies=AF_INET AF_INET6`:** this is enough where the resolver is reached over UDP (a
   stub resolver at a loopback address; a scratch unit with this sandbox resolved and read the public host that way).
   A host whose resolver is a unix socket shows a name-resolution error in the runner's journal at the first start: add
@@ -97,18 +101,45 @@ The order is the one of section 6, so that the watcher is proved on a rehearsal 
 alerts on the real attempt's empty ledger. The checks of section 6 that need no unit (reproduction, public data, point
 0, host, frozen state, kill switch) come first and are not repeated here. The state-folder check comes last.
 
+**The host is never rebooted for this test**: it runs other live services. Section 6 replaces the reboot with the
+static boot-readiness check of step 3.
+
+**The watcher timer, stated once.** `carry-fwd-watch.timer` stays disabled from the install on. Step 4 enables it,
+only for the watcher check on the rehearsal unit. Step 6 disables it again. Step 10 enables it for the last time, and
+only after the real unit has started. No other step of this order enables it (the section on a new attempt, below,
+repeats the same rule).
+
 1. Install as above on the forward frozen commit. Leave `CARRY_FWD_POINT0` out of the real unit (delete that line or
    comment it out), because point 0 does not exist before the freeze PR merges. The real unit is not enabled until
-   step 10: an enabled unit would start at the reboot of step 3, refuse to run without point 0, and use up its start
-   limit. Do not enable the timer.
+   step 10: an enabled unit would start at any boot of the host (lingering), refuse to run without point 0, and use
+   up its start limit. The timer stays disabled until step 4, as stated above.
 2. Make the rehearsal unit, `carry-fwd-rehearsal.service`: a copy of `carry-fwd-paper.service` whose `ExecStart=` adds
    `--scratch-state <SCRATCH>`, with `BindPaths=` and `ReadWritePaths=` set to the scratch folder (not the state
    folder; `--scratch-state` also moves the kill-switch path into it) and a throwaway valid `CARRY_FWD_POINT0` at least
    7 days after the day of the check, not before 2026-12-09 08:00 UTC. Run `systemctl --user daemon-reload`.
-3. Enable and start the rehearsal unit, then reboot the host with no login session:
-   `systemctl --user enable --now carry-fwd-rehearsal.service`. After the reboot,
-   `systemctl --user is-active carry-fwd-rehearsal.service` prints `active`, its journal shows the runner waiting
-   for its point 0, and `systemctl --user is-enabled carry-fwd-paper.service` does not print `enabled`.
+3. Enable and start the rehearsal unit: `systemctl --user enable --now carry-fwd-rehearsal.service`. Check that
+   `systemctl --user is-active carry-fwd-rehearsal.service` prints `active`, that `systemctl --user is-enabled
+   carry-fwd-rehearsal.service` prints `enabled`, that its journal shows the runner waiting for its point 0, and that
+   `systemctl --user is-enabled carry-fwd-paper.service` does not print `enabled`. Then run the **static boot-readiness
+   check** of section 6, with no reboot. Each command has one pass output; run them on the private copies, with the
+   placeholders replaced:
+   - lingering: `loginctl show-user <user> -p Linger` prints `Linger=yes`;
+   - enablement: `systemctl --user cat carry-fwd-paper.service` and `systemctl --user cat carry-fwd-rehearsal.service`
+     show `WantedBy=default.target` under `[Install]`. The timer's half (`WantedBy=timers.target`, and `is-enabled`
+     printing `enabled`) is checked in step 4, because the timer is still disabled here. The watcher service has no
+     `[Install]` section: it runs only from the timer;
+   - no boot-failing condition: `grep -nE '^(Condition|Assert)' <the unit and timer files>` prints nothing. The real
+     start conditions are the runner unit's two `ExecStartPre=` lines: the checkout is a plain clone (see Install), and
+     `git -C <CHECKOUT> status --porcelain` prints nothing;
+   - every folder named in `BindPaths=`, `BindReadOnlyPaths=`, `ReadWritePaths=` and `ReadOnlyPaths=` exists:
+     `test -d <folder>` for each, and `test -d "${XDG_RUNTIME_DIR}/systemd"` for the watcher's `%t/systemd`;
+   - `systemd-analyze --user verify <the unit files>` prints nothing except the notice that `network-online.target`
+     does not exist in a user manager;
+   - the journal is persistent: `test -d /var/log/journal`.
+
+   This check does not rule out the boot network race (see Install), which is an accepted risk. A real reboot during
+   the test is covered by the watcher's first run after the boot: the timer has `Persistent=true`, and that run
+   writes `unit_active: false` and the `inactive_reason` if the runner did not come back.
 4. Point the watcher at the rehearsal unit with a second drop-in, `20-rehearsal-bind.conf`, in the watcher's drop-in
    folder. A later drop-in wins, so it repeats the three variables and adds the binds. The status file must lie in
    `<WATCH_STATE_DIR>`, the only writable folder:
@@ -122,8 +153,11 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    ReadOnlyPaths=<SCRATCH>
    ```
 
-   Then run `systemctl --user daemon-reload` and `systemctl --user enable --now carry-fwd-watch.timer`. The scratch
-   ledger must hold its POINT0 line first. Enabling the timer may run one catch-up check at once, which is expected.
+   Then run `systemctl --user daemon-reload` and `systemctl --user enable --now carry-fwd-watch.timer`: the first
+   enable of the timer. The scratch ledger must hold its POINT0 line first. Enabling the timer may run one catch-up
+   check at once, which is expected. Now run the timer's half of step 3's check: `systemctl --user cat
+   carry-fwd-watch.timer` shows `WantedBy=timers.target`, and `systemctl --user is-enabled carry-fwd-watch.timer`
+   prints `enabled`.
    Read the next run with `journalctl --user -u carry-fwd-watch.service --since <time>` and `cat` the status file: the
    journal shows no `ALERT`, the status file shows `unit_active: true`, and its `systemd.ActiveState` is `active`, not
    `null`. A `null` there means the watcher cannot reach the user manager (see the comment in the unit). A watcher that
@@ -133,26 +167,34 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    exists with mode 0600 as soon as the rehearsal unit has logged a `STATUS` or `ALERT` line. A `journalctl failed`
    `ALERT`, or a `null` cursor after the unit has run for an hour, means the watcher cannot read the user journal.
    Run `journalctl --user -u <runner unit> -n 5` as the unit's user, outside the sandbox. If that works, the sandbox
-   hides the journal: bind the system journal folder read-only in the private copy of `carry-fwd-watch.service`. If it
-   says no journal files were opened, add the user to the `systemd-journal` group. Then repeat this step.
+   hides the journal: bind the journal folder read-only in the private copy of `carry-fwd-watch.service`, as
+   `BindReadOnlyPaths=/var/log/journal`, or `BindReadOnlyPaths=/run/log/journal` when the journal is volatile (a
+   volatile journal also fails step 3's check; make it persistent first). If it says no journal files were opened,
+   add the user to the `systemd-journal` group. Then repeat this step.
 
    The rehearsal runner may log nothing that the archive keeps before its point 0, so put a line into its journal on
    purpose: add `ExecStartPre=/usr/bin/env sh -c 'echo "ALERT | carry-fwd | rehearsal probe | ignore" >&2'` to the
    private rehearsal copy of the runner unit, run `systemctl --user daemon-reload` and restart the rehearsal unit. After
    the next watcher run, `journal-archive.log` must exist with mode 0600 and hold the probe line exactly once.
+   **The probe line must never reach the real unit.** Add it to the rehearsal copy only, never to
+   `carry-fwd-paper.service`, and never make the real unit from the rehearsal copy. In the real unit it would put a
+   false `ALERT` into the real attempt's journal and archive at every start. Step 7 deletes it with the rehearsal unit,
+   and step 8 checks that the real unit does not hold it.
 5. Stop the rehearsal unit with `systemctl --user stop carry-fwd-rehearsal.service`. The timer fires at minute 15 of
    the hour, so wait up to an hour. The watcher's journal then shows one `ALERT` line, and the status file shows
    `unit_active: false`, `inactive_reason: "stopped-by-operator"` and `failing_checks: ["unit-inactive"]`. The next
    run also resumes the journal archive from its cursor: the archive keeps its earlier lines, and the probe line of
    step 4 still appears exactly once.
-6. Disable the timer and remove the rehearsal drop-in first, so that no run starts against a folder that is gone:
+6. Disable the timer (it stays disabled until step 10) and remove the rehearsal drop-in first, so that no run starts
+   against a folder that is gone:
    `systemctl --user disable --now carry-fwd-watch.timer`, delete `20-rehearsal-bind.conf`, then
    `systemctl --user daemon-reload`. `systemctl --user list-timers carry-fwd-watch.timer` must list nothing.
 7. Remove the rehearsal unit and its leftovers: `systemctl --user disable --now carry-fwd-rehearsal.service`, delete its
    unit file, `systemctl --user daemon-reload`, `systemctl --user reset-failed carry-fwd-rehearsal.service`, and trash
    the scratch folder, the rehearsal's status file, its `.alerts.json` dedup record and its `journal-archive.log`.
 8. Check the restored values: `systemctl --user cat carry-fwd-watch.service` shows the real unit and ledger and no
-   rehearsal drop-in. Then run the state-folder check of section 6, the last check, on the real attempt's config with a
+   rehearsal drop-in, and `systemctl --user cat carry-fwd-paper.service` holds no `rehearsal probe` line and no
+   `--scratch-state`. Then run the state-folder check of section 6, the last check, on the real attempt's config with a
    throwaway `CARRY_FWD_POINT0` set in the shell only, never in the unit:
    `CARRY_FWD_EXPECTED_COMMIT=<commit> CARRY_FWD_CONFIG_SHA256=<sha> TRADING_KILL_SWITCH_FILE=<kill-switch path>
    CARRY_FWD_POINT0=<throwaway> node scripts/forward/carry-paper.js --preflight`, in the checkout. It must refuse if
@@ -161,10 +203,12 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    be the config's kill-switch path, or the preflight is refused before point 0 is checked.)
 9. Run the freeze: open the freeze PR and merge it. Repeat the state-folder check of step 8 with the real
    `CARRY_FWD_POINT0` and record its output as a comment on the freeze PR.
-10. Once the forward frozen commit holds #339 (see Install), set `CARRY_FWD_POINT0` in the real unit, enable it and
-    the timer. Run `systemctl --user daemon-reload`, then
-    `systemctl --user enable --now carry-fwd-paper.service`, check that it waits for point 0, and then run
-    `systemctl --user enable --now carry-fwd-watch.timer`. After point 0's 08:20 UTC, the next hourly status file must
+10. Once the forward frozen commit holds #339 (see Install), set `CARRY_FWD_POINT0` in the real unit, then enable
+    and start it: run `systemctl --user daemon-reload`, then `systemctl --user enable --now carry-fwd-paper.service`,
+    and check that it waits for point 0. Only then enable the timer, for the last time: `systemctl --user enable --now
+    carry-fwd-watch.timer`. Record, with the start evidence, `systemctl --user is-enabled carry-fwd-paper.service
+    carry-fwd-watch.timer` printing `enabled` twice and `loginctl show-user <user> -p Linger` printing `Linger=yes`
+    (section 6). After point 0's 08:20 UTC, the next hourly status file must
     show `status_line_today: true` and a `last_heartbeat` that is not `null`. If it does not, the ledger path in the
     drop-in is wrong, or the runner missed its decision: read the unit's journal as well.
 
@@ -197,8 +241,8 @@ Without one:
 1. Read `journalctl --user -u carry-fwd-paper.service --since "2 hours ago"` and make sure the cause is gone (the
    public host answers, the checkout is clean) **and that the journal shows no stop of the runner**. An OF2 or OF3
    stop writes no ledger record, nor may an OF4 found at start, so the ledger alone cannot tell you: any `ALERT` line
-   that names OF2 or OF3, or OF4, means the next step is a new attempt (section 3.3), not `reset-failed` and a start
-   (one exception: "Runner exits 0 without a stopped record").
+   that names OF2 or OF3, or an OF4 line whose next action is `the attempt stops as OF4`, means a new attempt
+   (section 3.3), not `reset-failed` and a start (one exception: "Runner exits 0 without a stopped record").
 2. Run `systemctl --user reset-failed carry-fwd-paper.service`. This clears the failed state and the start counter.
 3. Run `systemctl --user start carry-fwd-paper.service`.
 4. Check `systemctl --user is-active carry-fwd-paper.service` prints `active`, and that the journal shows the restart
@@ -227,12 +271,19 @@ The runner exits 0 after every stop, so `Restart=on-failure` never starts a stop
     the same attempt, with the same attempt id, not a new one.
   - **A ledger exists:** the runner wrote `stopped` with cause `OF4`: only that record after the POINT0 line before
     point 0, and the OF4 `alert` and `stopped`, with no close, at or after it. The attempt is over: the next step is a
-    new attempt (section 3.3). If another refusal followed the OF4 line (`clock`, `modules`, `ledger`) and the ledger
-    has no `stopped` record, the attempt is over all the same.
+    new attempt (section 3.3). The stop is recorded before any network read, so an unreachable exchange does not
+    prevent it (#381). If another refusal followed the OF4 line (`point 0`, `host` or `ledger`) and the ledger has no
+    `stopped` record, the attempt is over all the same.
 - `ALERT | carry-fwd | unexpected error: <name> <code>: <message> | the attempt stops as OF2 (section 3.3)`: the ledger
   refused a record (one off its allowlist, a chain that does not verify, a write after `stopped`, or a file another
   writer changed). The runner wrote the OF2 `alert` and `stopped` with no close when the ledger still took records,
   and exited 0. The attempt is over: the next step is a new attempt.
+
+An `ALERT | carry-fwd | commit unreadable: the checkout's HEAD cannot be read (...)` or `ALERT | carry-fwd |
+package-lock unreadable: package-lock.json cannot be read (...)` line ends with `not a stop: ...` and is not OF4
+(ruling on #381): the file could not be read at all, which is not a value that differs. The runner wrote nothing and
+exited 1, and the unit starts it again after 60 s. Make the checkout readable; if it repeats until the start limit, see
+"Recovery after start-limit-hit".
 
 An `ALERT | carry-fwd | unexpected error: ... | the unit restarts the runner; report the error to the owner` line is
 not a stop: the runner exited 1 and the unit starts it again after 60 s. A full disk or another filesystem failure of

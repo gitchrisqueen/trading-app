@@ -299,10 +299,15 @@ describe('every template', () => {
     });
 
     test.each(FILES)('%s: every absolute path is a placeholder path or /usr/bin/env', (name) => {
-        const text = read(name).split('\n').filter((l) => !/^\s*[#;]/.test(l)).join('\n');
+        // The README names the two folders journald itself uses, the same on every host (#381): no host path
+        const journal = name === 'README.md' ? JOURNAL_FOLDERS : [];
+        let text = read(name).split('\n').filter((l) => !/^\s*[#;]/.test(l)).join('\n');
         const paths = [...text.matchAll(/(?:^|[\s=`("'])(\/[A-Za-z0-9_.<>\-/*~]+)/gm)].map((m) => m[1]);
         for (const p of paths) {
-            expect(p).toBe('/usr/bin/env');
+            expect(['/usr/bin/env', ...journal]).toContain(p);
+        }
+        for (const folder of journal) {
+            text = text.split(folder).join('');
         }
         expect(text).not.toMatch(/\/home\/|\/Users\/|\/opt\/|\/srv\/|\/var\/|\/etc\/|\/root\/|\/mnt\/|\/tmp\/|~\//);
     });
@@ -385,6 +390,49 @@ describe('README', () => {
     test('names the source of the STATUS check', () => {
         expect(text).toMatch(/decision/);
         expect(text).toMatch(/ledger/);
+    });
+});
+
+/** The journal folders of journald: persistent, and volatile. */
+const JOURNAL_FOLDERS = ['/var/log/journal', '/run/log/journal'];
+
+describe('#381 README: the static boot-readiness check, the timer order and the review clarifications', () => {
+    const text = read('README.md').replace(/\s+/g, ' ');
+    const order = text.slice(text.indexOf('## Run order'), text.indexOf('## Recovery after start-limit-hit'));
+    const steps = (read('README.md').match(/^\d+\. .+$/gm) || []).join('\n');
+
+    test('no step reboots the host; the static check of section 6 stands in its place', () => {
+        expect(order).toMatch(/never rebooted/);
+        expect(text).not.toMatch(/reboot the host|after the reboot|the reboot of step/i);
+        expect(steps).not.toMatch(/reboot/i);
+        for (const check of ['loginctl show-user <user> -p Linger', 'Linger=yes', 'WantedBy=default.target',
+            'WantedBy=timers.target', "grep -nE '^(Condition|Assert)'", 'systemd-analyze --user verify',
+            'test -d /var/log/journal', 'static boot-readiness check']) {
+            expect(order).toContain(check);
+        }
+    });
+
+    test('the timer order is stated once: enabled in step 4, disabled in step 6, enabled in step 10 after the real '
+        + 'unit starts', () => {
+        expect(order).toMatch(/The watcher timer, stated once/);
+        expect(order).toMatch(/Step 4 enables it, only for the watcher check on the rehearsal unit/);
+        expect(order).toMatch(/Step 6 disables it again/);
+        expect(order).toMatch(/Step 10 enables it for the last time, and only after the real unit has started/);
+        expect(order).not.toMatch(/Do not enable the timer\./);
+        const step10 = order.slice(order.indexOf('10. '));
+        expect(step10.indexOf('enable --now carry-fwd-paper.service'))
+            .toBeLessThan(step10.indexOf('enable --now carry-fwd-watch.timer'));
+    });
+
+    test('names the journal folder to bind, keeps the probe line out of the real unit, and notes the 90 s stop '
+        + 'timeout', () => {
+        expect(text).toContain('BindReadOnlyPaths=/var/log/journal');
+        expect(text).toContain('BindReadOnlyPaths=/run/log/journal');
+        expect(text).toMatch(/probe line must never reach the real unit/);
+        expect(text).toMatch(/default stop timeout of 90 s/);
+        expect(text).toMatch(/does not wait for a pending stop bar/);
+        // the unit sets no stop timeout of its own, so the default holds
+        expect(read('carry-fwd-paper.service')).not.toMatch(/TimeoutStopSec/);
     });
 });
 

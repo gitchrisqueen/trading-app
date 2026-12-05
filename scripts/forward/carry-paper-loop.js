@@ -53,6 +53,9 @@
  *
  * The end point P on a restart: P is never counted as a missed day, the loop never steps past P, and a restart after
  * P's `end` snapshot resumes the end procedure (no second snapshot, no second end fill) and writes `stopped`.
+ * The end close is booked only after P's `end` snapshot (#381): when the decision read at P holds no 07:59 close (a
+ * restart after P's decision window, or a failed read), the end snapshot is taken from a read of P's data until
+ * P + 29:50, marked as the evaluation's rebuild marks a point; with no end snapshot there is no end fill.
  */
 
 const core = require('./carry-paper-core');
@@ -329,6 +332,12 @@ async function runAttempt(ctx) {
 
     // ---------------------------------------------------------------- the reads of section 1.5
 
+    /** `fromMs`, or the first hour the account has not charged yet when that is earlier. */
+    function withUncharged(fromMs) {
+        const ftm = S.account.fundingThroughMs;
+        return ftm === null ? fromMs : Math.min(fromMs, ftm);
+    }
+
     /**
      * The decision read for point T. Returns {stop} when a hook stopped the wait, {ok: false} when the 07:59 close
      * was not held at the deadline, or the read the decision is made on.
@@ -336,10 +345,9 @@ async function runAttempt(ctx) {
     async function decisionRead(T) {
         const lastTry = T + t.decisionLastTryMs;
         const deadline = T + t.decisionDeadlineMs;
-        const ftm = S.account.fundingThroughMs;
         // The frozen rule's 7 days, and any hour not yet charged before them
-        const rowsFrom = Math.min(T - LOOKBACK_MS, ftm === null ? Infinity : ftm);
-        const barsFrom = Math.min(T - DAY_MS, ftm === null ? Infinity : ftm);
+        const rowsFrom = withUncharged(T - LOOKBACK_MS);
+        const barsFrom = withUncharged(T - DAY_MS);
         // The 10 s grid from T + 5 s (errata #351): a slot already passed while a try was open is skipped
         const firstAt = T + t.firstTryMs;
         const nextSlot = (afterMs) => firstAt + Math.max(0, Math.floor((afterMs - firstAt) / t.retryEveryMs) + 1) *
@@ -618,21 +626,72 @@ async function runAttempt(ctx) {
         return T;
     }
 
-    /** Point P: the `end` snapshot, no decision, the end close of a short, then `stopped`. */
+    /**
+     * The end snapshot's read at P when the decision read holds no 07:59 close (#381): a start after P's decision
+     * window, or a read that failed by 08:02:00. P makes no decision, so its snapshot is not bound to the decision
+     * window; it is bound to the end fill, which comes after it. One try at once, then one every 10 s, the last
+     * starting by the fill read's last try (P + 29:50). The mark is the 07:59 close, or the latest bar in the day
+     * before P when that bar is absent, as the evaluation's rebuild marks a point (src/forward/paperaccount.js,
+     * `rebuild`).
+     * Returns {stop} when a hook stopped the wait, {ok: false} when nothing could be marked, or the read.
+     */
+    async function endRead(P) {
+        const rowsFrom = withUncharged(P - LOOKBACK_MS);
+        const barsFrom = withUncharged(P - DAY_MS);
+        let next = exNow();
+        while (next <= P + t.fillLastTryMs) {
+            const cause = await waitUntil(next);
+            if (cause) {
+                return {stop: cause};
+            }
+            const started = exNow();
+            try {
+                const rows = await reader.fundingRows({fromMs: rowsFrom, toMs: P});
+                const bars = await readBars(barsFrom, P);
+                // The bars start in [barsFrom, P), in time order: the last one is the latest before P
+                const last = bars[bars.length - 1];
+                const close = last && last.time_ms >= P - DAY_MS ? last : null;
+                if (close) {
+                    return {ok: true, rows, bars, close};
+                }
+            } catch (err) {
+                if (!isRetriable(err)) {
+                    break;
+                }
+            }
+            next = Math.max(next, started) + t.retryEveryMs;
+        }
+        return {ok: false};
+    }
+
+    /**
+     * Point P: the `end` snapshot, no decision, the end close of a short, then `stopped`. The end close is booked only
+     * after P's end snapshot (#381; E2 flags an end fill with no end snapshot at its bar): with no end snapshot, the
+     * stopped record keeps the open position and the evaluation closes it (section 3.4).
+     */
     async function endPoint(P, {resume = false} = {}) {
+        // A restart after P's end snapshot resumes here: the snapshot is in the ledger
+        let snapped = resume;
         if (!resume) {
             const frozen = await frozenAt(P);
             if (frozen !== null) {
                 return frozen;
             }
-            const read = await decisionRead(P);
+            let read = await decisionRead(P);
             if (read.stop) {
                 return stop(read.stop, {pointMs: P});
+            }
+            if (!read.ok) {
+                read = await endRead(P);
+                if (read.stop) {
+                    return stop(read.stop, {pointMs: P});
+                }
             }
             if (read.ok) {
                 S.account = paper.advance(S.account, {fundingRows: read.rows, bars: read.bars, toMs: P});
                 // The end snapshot is a snapshot: the limits of section 3.2 run after it, as after any other
                 const trip = limits('snapshot', snapshot('end', P, read.close));
+                snapped = true;
                 if (trip) {
                     return stop(trip, {pointMs: P});
                 }
@@ -643,7 +702,7 @@ async function runAttempt(ctx) {
         // A restart after the end close was booked: the rebuilt account holds it, and it is not booked again
         const booked = S.fills.find(f => f.cause === 'end');
         let closeFillSeq = booked ? booked.seq : null;
-        if (!booked && S.account.positionUsd < 0) {
+        if (!booked && snapped && S.account.positionUsd < 0) {
             const fill = await fillRead(P, Math.max(P + t.fillFirstTryMs, exNow()));
             if (fill.stop) {
                 return stop(fill.stop, {pointMs: P});
