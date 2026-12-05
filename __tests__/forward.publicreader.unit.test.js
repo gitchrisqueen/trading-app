@@ -422,7 +422,7 @@ describe('the public-method allowlist', () => {
     test('an allowed method goes through rpc and uses the fixed host', async () => {
         const f = fakeFetch(() => rpcOk(1764894000123));
         expect(await reader(f).rpc('public/get_time', {})).toBe(1764894000123);
-        expect(f.calls[0].url.startsWith('https://www.deribit.com/api/v2/public/get_time')).toBe(true);
+        expect(f.calls[0].url).toBe('https://www.deribit.com/api/v2/public/get_time');
     });
 
     test('parameter names and values are encoded, so they cannot add to the path or the query', async () => {
@@ -564,10 +564,10 @@ describe('static require graph of the reader', () => {
     });
 
     test('every URL it can build is https on the one host', () => {
-        const urls = strip(source).match(/https?:\/\/[^\s'"`${}]+/g) || [];
-        expect(urls.filter(u => !u.startsWith('https://www.deribit.com') && !u.startsWith('https://'
-            + '${MARKET_HOST}'))).toEqual([]);
+        // The one place a URL is built: a fixed https scheme, the fixed host constant and the API path
+        expect(strip(source).match(/https?:\/\/[^\s'"`]*/g)).toEqual(['https://${MARKET_HOST}/api/v2/']);
         expect(strip(source)).not.toMatch(/\bhttp:\/\//);
+        expect(source).toMatch(/const MARKET_HOST = 'www\.deribit\.com';/);
     });
 
     test('the other files this change adds name no host but www.deribit.com', () => {
