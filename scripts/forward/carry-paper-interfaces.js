@@ -91,16 +91,19 @@ const LEDGER_MODULE_EXPORTS = Object.freeze(['createLedger', 'openLedger']);
 const PAPER_ACCOUNT_EXPORTS = Object.freeze(['newAccount', 'applyFill', 'advance', 'snapshotOf', 'rebuild']);
 
 /**
- * The runner's seams for #339. Each is optional; the defaults below change nothing.
- * - `checkLimits({after, line, account, run})`: called after every `decision`, `paperFill` and `snapshot` line
- *   (RL1, RL2, RL4 after a decision or fill; RL1, RL2, RL4, RL5 after a snapshot). Returns null, or the cause that
- *   stops the attempt (`RL1`, ...).
- * - `poll({run})`: called at least every `killSwitchCheckMs` while the runner waits (the kill-switch file, section
- *   3.4). Returns null or a cause.
- * - `killSwitchAtStart({run})`: the kill-switch file exists at start. Returns the exit code.
- * - `stop(run, {cause, pointMs, values})`: the stop procedure (section 3.2). Returns the exit code. The default,
- *   until #339, is the branch of section 3.2 where the closing bar is not read: an `alert` (when the cause is an
- *   alert code) and the `stopped` record with a null `closeFillSeq` and the open position.
+ * The runner's seams for #339, built by scripts/forward/carry-paper-limits.js (`createHooks`). Each is optional; with
+ * none, the loop's defaults change nothing.
+ * - `checkLimits({after, line, account, run})`: called after every `decision`, `paperFill` and `snapshot` line.
+ *   #339 checks RL1, RL2 and RL4 after a decision and a snapshot, RL5 after a snapshot (section 3.2), nothing after
+ *   a fill, and OF2 after a snapshot. Returns null, or the cause that stops the attempt (`RL1`, ...), or
+ *   `{cause, values}`.
+ * - `poll({run})`: called at least every `killSwitchCheckMs` while the runner waits, and once after the start (the
+ *   kill-switch file, section 3.4). Returns null, a cause or `{cause, values}`.
+ * - `killSwitchAtStart({ledger, state})`: the kill-switch file exists at a start that has a ledger. Returns the exit
+ *   code, or null to start the attempt so that its first poll stops it (#339 returns null).
+ * - `stop(run, {cause, pointMs, values})`: the stop procedure (section 3.2). Returns the exit code. The loop's
+ *   default is the branch of section 3.2 where the closing bar is not read: an `alert` (when the cause is an alert
+ *   code) and the `stopped` record with a null `closeFillSeq` and the open position.
  */
 const HOOK_NAMES = Object.freeze(['checkLimits', 'poll', 'killSwitchAtStart', 'stop']);
 

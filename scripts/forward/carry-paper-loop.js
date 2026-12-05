@@ -29,14 +29,22 @@
  *
  * The account is never computed here: every fill, fee, funding amount, equity, peak and drawdown comes from the
  * paper-account module (section 5.3). The runner chooses only which snapshots move the running peaks (ruling 5:
- * daily and end). The risk limits, the kill-switch file and the stop procedure are #339's, reached through the hooks
- * named in scripts/forward/carry-paper-interfaces.js.
+ * daily and end). The risk limits, the kill-switch file and the stop procedure are #339's
+ * (scripts/forward/carry-paper-limits.js), reached through the hooks named in
+ * scripts/forward/carry-paper-interfaces.js.
+ * A hook that stops the attempt returns a cause, or `{cause, values}`. The account is "known" from the start, or, on a
+ * restart, once the rebuild has passed the restart check (OF3): a stop before then makes no close (section 3.2).
+ *
+ * Every ALERT line goes to standard error, in the form of section 6:
+ *   ALERT | carry-fwd | <code>: <what> (<values>) | <next action>     from a fixed template chosen by code
  *
  * A read that throws an error `isRetriable` (carry-paper-interfaces.js) does not accept ends that read at once: a
  * decision read is then a missed day (OF1), a fill read OF6, the restart reads an exit 1. That covers the reader's
  * non-retriable `bad-shape` (a funding row off the hour or with a non-finite rate), as the coordinator ruled.
  *
- * Nothing is appended after the `stopped` line: `append` refuses it (the ledger refuses it too).
+ * Nothing is appended after the `stopped` line: `append` refuses it (the ledger refuses it too). An append that the
+ * ledger refuses as CHANGED (the file is not as this handle left it: a second writer or tampering) is OF2: its handle
+ * can take no record, so the runner writes one ALERT line and exits 0 with no `stopped` record (section 3.3).
  *
  * OF4 at every daily point: before each daily point's reads (and P's), `ctx.frozenCheck()` re-reads the checkout's
  * commit, the config's sha256 and package-lock.json's sha256; a change stops the attempt as OF4 (section 5.1).
@@ -64,16 +72,52 @@ const MAX_MISSED = 2;
 /** OF3: the rebuilt position may differ from the last snapshot's by at most this many USD (section 3.3). */
 const RECONCILE_USD = 10;
 
-/** The fixed text of each ALERT line: what happened, and the next action (section 6). Only `values` vary. */
+const RL_NEXT = 'none: the attempt is over and a risk-limit stop is never retried (sections 3.3 and 7)';
+const OF_NEXT = 'the attempt is over: a new attempt needs a reviewed fix and a new freeze PR (section 3.3)';
+
+/**
+ * The fixed text of each ALERT line: what happened, and the next action (sections 5.3 and 6). Only `values` vary.
+ * Keyed by the `alert` record's code, and `owner` for a kill-switch stop with no condition holding (no record).
+ */
 const ALERT_TEXT = Object.freeze({
     'read-failed': ['a public read failed by its deadline', 'check the main market public API'],
     'skipped-day': ['funding known for under 90% of the hours: day skipped, position kept', 'none'],
     'late-row': ['a funding row arrived after the decision; the decision stands', 'none'],
-    'missing-bar': ['the 08:00 bar was absent: the first later bar was used for the fill', 'none'],
+    'missing-bar': ['the bar was absent: the first later bar was used for the fill', 'none'],
     'clock-skew': ['the host clock is more than 5 s from the exchange clock', 'fix the host clock (NTP)'],
     'restart': ['the runner restarted; the paper account was rebuilt from the ledger', 'check why it restarted'],
+    'RL1': ['over-hedge: the paper short is above 1.10 x equity x price on two checks in a row (short USD, equity ' +
+        'BTC, price USD)', RL_NEXT],
+    'RL2': ['wrong side: the paper position is long (USD)', RL_NEXT],
+    'RL4': ['runaway fills: more than 1 paper fill in a day, or more traded than the decision plus 10 USD (day, ' +
+        'fills, traded USD, decision USD)', RL_NEXT],
+    'RL5': ['drawdown: the daily equity is more than 35% below its peak (USD, BTC)', RL_NEXT],
+    'OF1': ['2 daily decisions missed (missed days)', OF_NEXT],
+    'OF2': ['ledger break: the hash chain or a record does not verify (seq)', OF_NEXT],
+    'OF3': ['reconcile failure: the rebuilt position differs from the last snapshot by more than 10 USD (rebuilt, ' +
+        'recorded)', OF_NEXT],
+    'OF4': ['frozen state changed (1 commit, 2 config sha256, 3 package-lock sha256)', OF_NEXT],
+    'OF5': ['start state or venue: the paper account is not at its fixed start at point 0', OF_NEXT],
+    'OF6': ['fill not read: a trade decision has no paper fill by 08:30', OF_NEXT],
+    'owner': ['the kill-switch file stops the attempt; no limit holds', 'none: leave the kill-switch file in place ' +
+        '(section 3.4)'],
 });
 const STOP_TEXT = ['the attempt stops', 'read the ledger; see sections 3.2 to 3.4'];
+
+/** One ALERT line of section 6 for `code`. */
+function alertLine(code, values = []) {
+    const [what, next] = ALERT_TEXT[code] || STOP_TEXT;
+    const v = values.length ? ` (${values.join(', ')})` : '';
+    return `ALERT | carry-fwd | ${code}: ${what}${v} | ${next}`;
+}
+
+/** A hook's stop: a cause string, or `{cause, values}`; anything falsy is no stop. */
+function asTrip(r) {
+    if (!r) {
+        return null;
+    }
+    return typeof r === 'string' ? {cause: r, values: []} : {cause: r.cause, values: r.values || []};
+}
 
 /** The daily point (08:00:00 UTC) at or before `ms`. */
 function pointAtOrBefore(ms) {
@@ -128,6 +172,8 @@ async function runAttempt(ctx) {
         lateRowWatch: new Set(),
         peaks: null,
         stopped: false,
+        // False on a restart until the rebuilt account has passed the restart check (OF3)
+        accountKnown: !(ctx.restart && ledger.last('snapshot')),
     };
 
     // ---------------------------------------------------------------- small helpers
@@ -155,16 +201,26 @@ async function runAttempt(ctx) {
         paper,
         reader,
         config,
+        stderr: (line) => ctx.stderr(line),
+        accountKnown: () => S.accountKnown,
+        /** Sleep until exchange time `exMs`, with no poll: the stop procedure's own reads. */
+        sleepUntil: (exMs) => clock.sleepUntil(exMs - S.offsetMs),
+        bookFill: (fill) => bookFill(fill),
+        snapshot: (reason, pointMs, bar) => snapshot(reason, pointMs, bar),
     };
 
     function alert(code, {pointMs = null, positionUsd = null, values = []} = {}) {
-        const [what, next] = ALERT_TEXT[code] || STOP_TEXT;
-        const v = values.length ? ` (${values.join(', ')})` : '';
-        ctx.stderr(`ALERT | carry-fwd | ${code}: ${what}${v} | ${next}`);
+        ctx.stderr(alertLine(code, values));
         return append('alert', {code, pointMs, positionUsd, values});
     }
 
-    async function stop(cause, {pointMs = null, values = []} = {}) {
+    /** The stop: `trip` is a cause, or a hook's `{cause, values}`. */
+    async function stop(trip, {pointMs = null, values = []} = {}) {
+        let cause = trip;
+        if (trip && typeof trip === 'object') {
+            cause = trip.cause;
+            values = trip.values;
+        }
         if (hooks.stop) {
             return hooks.stop(run, {cause, pointMs, values});
         }
@@ -178,9 +234,14 @@ async function runAttempt(ctx) {
         return 0;
     }
 
-    /** #339's seam: limits after a decision, a paper fill or a snapshot. Returns the cause, or null. */
+    /** #339's seam: limits after a decision, a paper fill or a snapshot. Returns `{cause, values}`, or null. */
     function limits(after, line) {
-        return hooks.checkLimits ? hooks.checkLimits({after, line, account: S.account, run}) || null : null;
+        return hooks.checkLimits ? asTrip(hooks.checkLimits({after, line, account: S.account, run})) : null;
+    }
+
+    /** #339's poll (the kill-switch file). Returns `{cause, values}`, or null. */
+    async function pollNow() {
+        return hooks.poll ? asTrip(await hooks.poll({run})) : null;
     }
 
     /** Wait until exchange time `exMs`, waking at least every killSwitchCheckMs for #339's poll. */
@@ -188,7 +249,7 @@ async function runAttempt(ctx) {
         for (;;) {
             const target = Math.min(exMs - S.offsetMs, clock.now() + t.killSwitchCheckMs);
             await clock.sleepUntil(target);
-            const cause = hooks.poll ? await hooks.poll({run}) : null;
+            const cause = await pollNow();
             if (cause) {
                 return cause;
             }
@@ -495,7 +556,11 @@ async function runAttempt(ctx) {
             }
             if (read.ok) {
                 S.account = paper.advance(S.account, {fundingRows: read.rows, bars: read.bars, toMs: P});
-                snapshot('end', P, read.close);
+                // The end snapshot is a snapshot: the limits of section 3.2 run after it, as after any other
+                const trip = limits('snapshot', snapshot('end', P, read.close));
+                if (trip) {
+                    return stop(trip, {pointMs: P});
+                }
             } else {
                 alert('read-failed', {pointMs: P, values: [P]});
             }
@@ -529,8 +594,11 @@ async function runAttempt(ctx) {
         const deadline = exNow() + t.restartReadMs;
         let data = null;
         let next = exNow();
+        let firstTry = true;
         while (!data && next <= deadline) {
-            const cause = await waitUntil(next);
+            // The first try is at once, with no poll, so that a kill switch found at start stops a rebuilt account
+            const cause = firstTry ? null : await waitUntil(next);
+            firstTry = false;
             if (cause) {
                 return {stop: cause};
             }
@@ -570,23 +638,44 @@ async function runAttempt(ctx) {
                 return {cause: 'OF3', values: [pos, lastSnap.positionUsd]};
             }
         }
+        // The restart check has passed: a stop from here closes the rebuilt position (section 3.2)
+        S.accountKnown = true;
         const peakSnap = ledger.records('snapshot').filter(x => rules.peakSnapshotReasons.includes(x.reason)).pop();
         S.peaks = peakSnap ? {peakEquityUsd: peakSnap.peakEquityUsd, peakEquityBtc: peakSnap.peakEquityBtc} : null;
+        // The start's poll, on the rebuilt account: a stop at a start writes no `restart` alert and no restart
+        // snapshot (section 3.1); the stop closes the rebuilt position
+        const atStart = await pollNow();
+        if (atStart) {
+            return {stop: atStart};
+        }
         const mark = data.bars[data.bars.length - 1];
         const snap = snapshot('restart', rules.restartSnapshotPointMs, mark);
         alert('restart', {positionUsd: S.account.positionUsd, values: [S.account.positionUsd]});
         return {snap};
     }
 
+    /**
+     * The start: one poll at once (the kill-switch file found at a start), then, after point 0, the restart rebuild
+     * and the missed days. On a restart with a snapshot the poll runs inside the rebuild, after the restart check and
+     * before the restart records, so that a stop at a start writes neither (section 3.1). Returns an exit code, or
+     * null to go on to the daily points.
+     */
     async function start() {
         const now = exNow();
+        const rebuild = now >= point0Ms && ctx.restart && ledger.last('snapshot');
+        if (!rebuild) {
+            const atStart = await pollNow();
+            if (atStart) {
+                return stop(atStart);
+            }
+        }
         if (now < point0Ms) {
             return null;
         }
         // A restart rebuilds and reconciles once the account has a record. With only the POINT0 line (and perhaps
         // alerts) there is nothing to rebuild, and a restart inside point 0's window must leave the ledger as OF5
         // requires it
-        if (ctx.restart && ledger.last('snapshot')) {
+        if (rebuild) {
             const r = await rebuildAtRestart();
             if (r.stop) {
                 return stop(r.stop);
@@ -642,36 +731,48 @@ async function runAttempt(ctx) {
 
     // ---------------------------------------------------------------- the attempt
 
-    if (ctx.scratch) {
-        // `--scratch-state`: it starts, has run its start checks and read public data, and waits. No decision.
-        for (;;) {
-            const cause = await waitUntil(exNow() + t.killSwitchCheckMs);
-            if (cause) {
-                return stop(cause);
+    async function attempt() {
+        if (ctx.scratch) {
+            // `--scratch-state`: it starts, has run its start checks and read public data, and waits. No decision.
+            for (let cause = await pollNow(); ; cause = await waitUntil(exNow() + t.killSwitchCheckMs)) {
+                if (cause) {
+                    return stop(cause);
+                }
             }
         }
-    }
-    const started = await start();
-    if (started !== null) {
-        return started;
-    }
-    // A restart after P (no `end` snapshot yet) still ends the test at P, never at a later point
-    let T = Math.min(Math.max(point0Ms, pointAtOrBefore(exNow())), firstEnd());
-    // Never past the end point P: a late start on P's day still ends the test there
-    while (!isEnd(T) && (S.decided.has(T) || S.missed.has(T) || exNow() > T + t.decisionLastTryMs)) {
-        T += DAY_MS;
-    }
-    for (;;) {
-        if (isEnd(T)) {
-            return endPoint(T);
+        const started = await start();
+        if (started !== null) {
+            return started;
         }
-        const code = await dailyPoint(T);
-        if (code !== null) {
-            return code;
+        // A restart after P (no `end` snapshot yet) still ends the test at P, never at a later point
+        let T = Math.min(Math.max(point0Ms, pointAtOrBefore(exNow())), firstEnd());
+        // Never past the end point P: a late start on P's day still ends the test there
+        while (!isEnd(T) && (S.decided.has(T) || S.missed.has(T) || exNow() > T + t.decisionLastTryMs)) {
+            T += DAY_MS;
         }
-        T += DAY_MS;
+        for (;;) {
+            if (isEnd(T)) {
+                return endPoint(T);
+            }
+            const code = await dailyPoint(T);
+            if (code !== null) {
+                return code;
+            }
+            T += DAY_MS;
+        }
+    }
+
+    try {
+        return await attempt();
+    } catch (err) {
+        if (err && err.name === 'LedgerError' && err.code === 'CHANGED') {
+            // OF2: the ledger changed under this handle, which can take no record (section 3.3)
+            ctx.stderr(alertLine('OF2', []));
+            return 0;
+        }
+        throw err;
     }
 }
 
-module.exports = {runAttempt, pointAtOrBefore, fillKind, BAR_CHUNK_MS, MIN_DAYS, CAP_DAYS, MAX_MISSED, RECONCILE_USD,
-    ALERT_TEXT};
+module.exports = {runAttempt, pointAtOrBefore, fillKind, alertLine, BAR_CHUNK_MS, MIN_DAYS, CAP_DAYS, MAX_MISSED,
+    RECONCILE_USD, ALERT_TEXT};

@@ -118,7 +118,8 @@ describe('1. the require graph', () => {
         expect(names).toEqual(expect.arrayContaining(['scripts/forward/carry-paper.js',
             'scripts/forward/carry-paper-core.js', 'scripts/forward/carry-paper-checks.js',
             'scripts/forward/carry-paper-loop.js', 'scripts/forward/carry-paper-modules.js',
-            'scripts/forward/carry-paper-interfaces.js', 'src/strategies/carry.js', 'src/strategies/tsmom.js']));
+            'scripts/forward/carry-paper-interfaces.js', 'scripts/forward/carry-paper-limits.js',
+            'src/strategies/carry.js', 'src/strategies/tsmom.js']));
         expect(names).not.toContain('scripts/forward/carry-paper-market.js');
     });
 
@@ -218,11 +219,12 @@ describe('3. no private method and no key in the graph', () => {
         expect(src).not.toMatch(/process\.env\s*\[\s*[^'"`\s]/);
     });
 
-    test('the runner itself reads only CARRY_FWD_* names', () => {
+    test('the runner itself reads only CARRY_FWD_* names and TRADING_KILL_SWITCH_FILE (section 3.4)', () => {
         const src = code(fs.readFileSync(ENTRY, 'utf8'));
         const reads = [...src.matchAll(/\benv\.([A-Za-z_$][\w$]*)/g)].map(m => m[1]);
         expect(reads.length).toBeGreaterThan(0);
-        expect(reads.filter(k => !/^CARRY_FWD_/.test(k))).toEqual([]);
+        expect(reads.filter(k => !/^CARRY_FWD_/.test(k) && k !== 'TRADING_KILL_SWITCH_FILE')).toEqual([]);
+        expect(reads).toContain('TRADING_KILL_SWITCH_FILE');
     });
 });
 
