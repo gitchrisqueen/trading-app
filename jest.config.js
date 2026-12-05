@@ -33,9 +33,7 @@ module.exports = {
         "**/src/engine/*.js",
         "**/src/forward/*.js",
         "**/src/strategies/*.js",
-        "**/scripts/forward/carry-watch.js",
-        "**/scripts/forward/carry-evaluate.js",
-        "**/scripts/forward/carry-reproduce.js",
+        "**/scripts/forward/*.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/.stryker-tmp/**",
@@ -369,6 +367,45 @@ module.exports = {
             "statements": 99,
             "branches": 91,
             "functions": 93,
+            "lines": 99
+        },
+        // Carry paper runner (issue #338): the skeleton and the daily loop on the real reader, ledger and paper-account
+        // module. Floors just under measured 2026-12-05 (carry-paper.js 99.31 / 95.78 / 94.44 / 99.3, checks
+        // 100 / 96.61 / 100 / 100, loop 99.14 / 95.54 / 97.56 / 99.1, modules 100).
+        "**/scripts/forward/carry-paper.js": {
+            "statements": 99,
+            "branches": 95,
+            "functions": 94,
+            "lines": 99
+        },
+        "**/scripts/forward/carry-paper-checks.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/scripts/forward/carry-paper-core.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/scripts/forward/carry-paper-interfaces.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/scripts/forward/carry-paper-loop.js": {
+            "statements": 99,
+            "branches": 95,
+            "functions": 97,
+            "lines": 99
+        },
+        "**/scripts/forward/carry-paper-modules.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
             "lines": 99
         },
         // Carry paper test evaluation (issue #346, part 1 of 2). Floors just under measured 2026-12-05

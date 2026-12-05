@@ -12,6 +12,10 @@
 #   <POINT0_ISO_UTC>            point 0, e.g. 2026-12-09T08:00:00Z, set by the operator after the freeze PR merges
 #
 # Section 5.1 allows these four Environment= lines and no other; the host is in the hashed config.
+# ExecStartPre= is the clean-checkout part of OF4 (coordinator ruling 4 on #338): `git status --porcelain` of the
+# checkout must print nothing, or the start fails with one ALERT line. A git error fails it too. It runs inside the
+# sandbox below: --no-optional-locks keeps git from writing the index of the read-only checkout. The runner itself
+# starts no process; it checks the commit and the config hash at every start and every daily check.
 # Section 9 item 7 sets the sandbox below. ProtectHome=tmpfs hides the whole home folder, so the checkout and the state
 # folder are bound back in, the first read-only and the second read-write. If node itself lives under the home folder,
 # add its folder to BindReadOnlyPaths= in the private copy. The unit needs outbound access to the public host only.
@@ -30,6 +34,7 @@ Environment=CARRY_FWD_EXPECTED_COMMIT=<FORWARD_FROZEN_COMMIT>
 Environment=CARRY_FWD_CONFIG_SHA256=<RUNNER_CONFIG_SHA256>
 Environment=CARRY_FWD_POINT0=<POINT0_ISO_UTC>
 Environment=TRADING_KILL_SWITCH_FILE=<KILL_SWITCH_FILE>
+ExecStartPre=/usr/bin/env sh -c 'out=$$(git --no-optional-locks -C <CHECKOUT> status --porcelain) || { echo "ALERT | carry-fwd | OF4 clean checkout: git status failed | restore the forward frozen checkout" >&2; exit 1; }; test -z "$$out" || { echo "ALERT | carry-fwd | OF4 clean checkout: the checkout has a modified or untracked file | restore the forward frozen checkout" >&2; exit 1; }'
 ExecStart=/usr/bin/env node scripts/forward/carry-paper.js
 Restart=on-failure
 RestartSec=60

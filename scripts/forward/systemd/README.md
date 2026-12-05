@@ -45,6 +45,13 @@ writes the first line of its ledger.
   with `loginctl show-user <user> -p Linger`, which must print `Linger=yes`.
 - Keep the scratch folder of the rehearsal out of the system temporary folders (the units have `PrivateTmp=yes`) and
   outside the checkout. Under the home folder it is only visible if it is bound, as step 2 and step 4 do.
+- **Do not enable `carry-fwd-paper.service` for a real attempt until #339 has merged** and the forward frozen
+  commit holds it. Until then the runner has no risk limits, no kill-switch check while it runs (only at start), no
+  stop procedure, and it does not compare `TRADING_KILL_SWITCH_FILE` with the config's kill-switch path. The forward
+  frozen commit is taken only once every section 9 item has merged, #339 included.
+- The runner unit's `ExecStartPre=` runs `git status --porcelain` in the checkout and fails the start on any output
+  (the clean-checkout part of OF4). `git` must be on the user manager's `PATH`, and the checkout must hold no
+  modified or untracked file that `.gitignore` does not cover: `npm ci` writes only `node_modules/`, which it covers.
 - After every edit of a unit, a drop-in or the timer, run `systemctl --user daemon-reload`. Without it the running
   manager keeps the old values.
 
@@ -100,10 +107,12 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    `CARRY_FWD_EXPECTED_COMMIT=<commit> CARRY_FWD_CONFIG_SHA256=<sha> TRADING_KILL_SWITCH_FILE=<kill-switch path>
    CARRY_FWD_POINT0=<throwaway> node scripts/forward/carry-paper.js --preflight`, in the checkout. It must refuse if
    the state folder is not empty, and it writes nothing. At this point the folder is empty, so a pass is exit code 0
-   with every start check printed; the state folder must still be empty afterwards.
+   with every start check printed; the state folder must still be empty afterwards. (`TRADING_KILL_SWITCH_FILE` is
+   not read by the runner until #339 adds its comparison with the config's kill-switch path.)
 9. Run the freeze: open the freeze PR and merge it. Repeat the state-folder check of step 8 with the real
    `CARRY_FWD_POINT0` and record its output as a comment on the freeze PR.
-10. Set `CARRY_FWD_POINT0` in the real unit, start it, and enable the timer. Run `systemctl --user daemon-reload`, then
+10. Once the forward frozen commit holds #339 (see Install), set `CARRY_FWD_POINT0` in the real unit, enable it and
+    the timer. Run `systemctl --user daemon-reload`, then
     `systemctl --user enable --now carry-fwd-paper.service`, check that it waits for point 0, and then run
     `systemctl --user enable --now carry-fwd-watch.timer`. After point 0's 08:20 UTC, the next hourly status file must
     show `status_line_today: true` and a `last_heartbeat` that is not `null`. If it does not, the ledger path in the

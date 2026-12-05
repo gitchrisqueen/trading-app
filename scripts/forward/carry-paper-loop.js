@@ -1,0 +1,677 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/**
+ * The carry paper runner's daily loop (issue #338), as sections 1.4, 1.5 and 3.1 of
+ * docs/go-no-go/forward-test-carry-testnet.md fix it (merged b74351b). Every time below is by the exchange's clock
+ * and is an offset from the daily point T, 08:00:00 UTC; the values come from the runner config's `timings`.
+ *
+ *   T + 5 s        the first try of the decision read; then one try every 10 s, and one final try at exactly
+ *                  T + 1:50 (coordinator ruling 3 on #338). The funding rows are read as
+ *                  `fundingRows({fromMs: T - 7 d, toMs: T})` (the reader's window is `fromMs < time_ms <= toMs`, the
+ *                  frozen rule's), reaching further back only for hours the account has not yet charged.
+ *                  Every try reads `serverTime()` first: a host clock more than 5 s from it fails that try.
+ *                  The runner decides at the first read holding both the row stamped T and the bar starting
+ *                  T - 1 min (the 07:59 close). Holding the bar but not the row at the last try, it decides at
+ *                  T + 2:00 on the rows held. Without the bar: no decision, no snapshot, an `alert` read-failed,
+ *                  a missed day.
+ *   then           the paper account is advanced to T, the `snapshot` is written, then the `decision`, within
+ *                  60 s of the read that made it.
+ *   T + 1:10       for a trade, the first try of the fill read (or the decision, if later); one try every 10 s,
+ *                  the last starting by T + 29:50. The fill is booked at the open of the bar starting T (or of the
+ *                  first later bar, when a later bar is returned and T's is not) through the paper-account module.
+ *                  Not read by T + 30:00: `alert` read-failed, and the attempt stops as OF6.
+ *
+ * Before point 0 the runner writes nothing (the POINT0 line is the ledger module's, written once at the first
+ * start). At point 0 it checks the fixed start (OF5) through the ledger and the paper-account module. At P (section
+ * 3.1, "End") it takes the `end` snapshot, closes a short with one paper fill, cause `end`, and writes `stopped`.
+ *
+ * The account is never computed here: every fill, fee, funding amount, equity, peak and drawdown comes from the
+ * paper-account module (section 5.3). The runner chooses only which snapshots move the running peaks (ruling 5:
+ * daily and end). The risk limits, the kill-switch file and the stop procedure are #339's, reached through the hooks
+ * named in scripts/forward/carry-paper-interfaces.js.
+ *
+ * A read that throws an error `isRetriable` (carry-paper-interfaces.js) does not accept ends that read at once: a
+ * decision read is then a missed day (OF1), a fill read OF6, the restart reads an exit 1. That covers the reader's
+ * non-retriable `bad-shape` (a funding row off the hour or with a non-finite rate), as the coordinator ruled.
+ *
+ * Nothing is appended after the `stopped` line: `append` refuses it (the ledger refuses it too).
+ *
+ * OF4 at every daily point: before each daily point's reads (and P's), `ctx.frozenCheck()` re-reads the checkout's
+ * commit, the config's sha256 and package-lock.json's sha256; a change stops the attempt as OF4 (section 5.1).
+ *
+ * The end point P on a restart: P is never counted as a missed day, the loop never steps past P, and a restart after
+ * P's `end` snapshot resumes the end procedure (no second snapshot, no second end fill) and writes `stopped`.
+ */
+
+const core = require('./carry-paper-core');
+const checks = require('./carry-paper-checks');
+const {ALERT_CODES, APPROVAL_ID, isRetriable} = require('./carry-paper-interfaces');
+
+const MINUTE_MS = 60000;
+const HOUR_MS = 3600000;
+const DAY_MS = 24 * HOUR_MS;
+const POINT_OFFSET_MS = 8 * HOUR_MS;
+const LOOKBACK_MS = core.PARAMS.lookbackDays * DAY_MS;
+/** One bar read covers at most 10 days (14,400 bars), under the reader's 20,000-row limit for one read. */
+const BAR_CHUNK_MS = 10 * DAY_MS;
+/** Section 3.1: the test ends at the first point P at least 56 days after point 0 after a round trip; cap 182. */
+const MIN_DAYS = 56;
+const CAP_DAYS = 182;
+/** OF1: two missed decisions in total stop the attempt (section 3.3). */
+const MAX_MISSED = 2;
+/** OF3: the rebuilt position may differ from the last snapshot's by at most this many USD (section 3.3). */
+const RECONCILE_USD = 10;
+
+/** The fixed text of each ALERT line: what happened, and the next action (section 6). Only `values` vary. */
+const ALERT_TEXT = Object.freeze({
+    'read-failed': ['a public read failed by its deadline', 'check the main market public API'],
+    'skipped-day': ['funding known for under 90% of the hours: day skipped, position kept', 'none'],
+    'late-row': ['a funding row arrived after the decision; the decision stands', 'none'],
+    'missing-bar': ['the 08:00 bar was absent: the first later bar was used for the fill', 'none'],
+    'clock-skew': ['the host clock is more than 5 s from the exchange clock', 'fix the host clock (NTP)'],
+    'restart': ['the runner restarted; the paper account was rebuilt from the ledger', 'check why it restarted'],
+});
+const STOP_TEXT = ['the attempt stops', 'read the ledger; see sections 3.2 to 3.4'];
+
+/** The daily point (08:00:00 UTC) at or before `ms`. */
+function pointAtOrBefore(ms) {
+    return Math.floor((ms - POINT_OFFSET_MS) / DAY_MS) * DAY_MS + POINT_OFFSET_MS;
+}
+
+/** True when a `paperFill` line opened a short from flat; `exit` when it closed a short to flat. */
+function fillKind(line) {
+    const signed = line.side === 'buy' ? line.amount : -line.amount;
+    const before = line.positionAfter - signed;
+    if (before === 0 && line.positionAfter < 0) {
+        return 'entry';
+    }
+    return before < 0 && line.positionAfter === 0 ? 'exit' : 'other';
+}
+
+/**
+ * Run one attempt from its start until it stops. Returns the process exit code: 0 after any stop of its own (a
+ * risk limit, an operational failure, the end), so a unit with Restart=on-failure never restarts a stopped test.
+ *
+ * @param {Object} ctx
+ * @param {Object} ctx.config        the parsed runner config (timings)
+ * @param {Object} ctx.reader        the public data reader (section 5.3)
+ * @param {Object} ctx.ledger        the opened or created ledger (section 5.3)
+ * @param {Object} ctx.paper         the paper-account module (section 5.3)
+ * @param {{now: function(): number, sleepUntil: function(number): Promise}} ctx.clock  the host clock
+ * @param {number} [ctx.offsetMs]    the exchange clock minus the host clock, from the start check
+ * @param {boolean} ctx.restart      the ledger was opened (not created) at this start
+ * @param {boolean} [ctx.scratch]    `--scratch-state`: start, read nothing more, record no decision, wait
+ * @param {Object} [ctx.hooks]       #339's seams (carry-paper-interfaces.js, HOOK_NAMES)
+ * @param {function(): (null|{which: string, reason: string})} [ctx.frozenCheck]  OF4 at every daily point
+ * @param {function(string): void} ctx.stdout
+ * @param {function(string): void} ctx.stderr
+ * @returns {Promise<number>}
+ */
+async function runAttempt(ctx) {
+    const {config, reader, ledger, paper, clock} = ctx;
+    const t = config.timings;
+    const hooks = ctx.hooks || {};
+    const first = ledger.firstLine();
+    if (!first || first.kind !== 'point0' || first.approvalId !== APPROVAL_ID) {
+        throw new Error('the ledger\'s first line is not a POINT0 line');
+    }
+    const point0Ms = first.point0Ms;
+    const rules = config.rules;
+    const S = {
+        offsetMs: ctx.offsetMs || 0,
+        account: paper.newAccount(first.startingEquityBtc),
+        fills: [],
+        decided: new Set(),
+        missed: new Set(),
+        lateRowWatch: new Set(),
+        peaks: null,
+        stopped: false,
+    };
+
+    // ---------------------------------------------------------------- small helpers
+
+    const exNow = () => clock.now() + S.offsetMs;
+    const append = (kind, record) => {
+        if (S.stopped) {
+            throw new Error(`the attempt has stopped: refused a ${kind} line after the stopped line`);
+        }
+        const line = ledger.append(kind, Object.assign(record, {atMs: Math.round(exNow())}));
+        S.stopped = kind === 'stopped';
+        return line;
+    };
+    const run = {
+        append,
+        alert,
+        exNow,
+        account: () => S.account,
+        positionUsd: () => S.account.positionUsd,
+        lastSnapshotSeq: () => {
+            const s = ledger.last('snapshot');
+            return s ? s.seq : null;
+        },
+        ledger,
+        paper,
+        reader,
+        config,
+    };
+
+    function alert(code, {pointMs = null, positionUsd = null, values = []} = {}) {
+        const [what, next] = ALERT_TEXT[code] || STOP_TEXT;
+        const v = values.length ? ` (${values.join(', ')})` : '';
+        ctx.stderr(`ALERT | carry-fwd | ${code}: ${what}${v} | ${next}`);
+        return append('alert', {code, pointMs, positionUsd, values});
+    }
+
+    async function stop(cause, {pointMs = null, values = []} = {}) {
+        if (hooks.stop) {
+            return hooks.stop(run, {cause, pointMs, values});
+        }
+        // Until #339: the branch of section 3.2 where the closing bar is not read. The evaluation closes the
+        // position (section 3.4, step 3).
+        if (ALERT_CODES.includes(cause)) {
+            alert(cause, {pointMs, values});
+        }
+        append('stopped', {cause, positionUsd: S.account.positionUsd, closeFillSeq: null,
+            lastSnapshotSeq: run.lastSnapshotSeq()});
+        return 0;
+    }
+
+    /** #339's seam: limits after a decision, a paper fill or a snapshot. Returns the cause, or null. */
+    function limits(after, line) {
+        return hooks.checkLimits ? hooks.checkLimits({after, line, account: S.account, run}) || null : null;
+    }
+
+    /** Wait until exchange time `exMs`, waking at least every killSwitchCheckMs for #339's poll. */
+    async function waitUntil(exMs) {
+        for (;;) {
+            const target = Math.min(exMs - S.offsetMs, clock.now() + t.killSwitchCheckMs);
+            await clock.sleepUntil(target);
+            const cause = hooks.poll ? await hooks.poll({run}) : null;
+            if (cause) {
+                return cause;
+            }
+            if (clock.now() >= exMs - S.offsetMs) {
+                return null;
+            }
+        }
+    }
+
+    /** The bars that start in [fromMs, toMs), read in chunks the reader can return in one read. */
+    async function readBars(fromMs, toMs) {
+        const out = [];
+        for (let f = fromMs; f < toMs; f += BAR_CHUNK_MS) {
+            const part = await reader.minuteBars({fromMs: f, toMs: Math.min(f + BAR_CHUNK_MS, toMs)});
+            for (const b of part) {
+                out.push(b);
+            }
+        }
+        return out;
+    }
+
+    // ---------------------------------------------------------------- the reads of section 1.5
+
+    /**
+     * The decision read for point T. Returns {stop} when a hook stopped the wait, {ok: false} when the 07:59 close
+     * was not held at the deadline, or the read the decision is made on.
+     */
+    async function decisionRead(T) {
+        const lastTry = T + t.decisionLastTryMs;
+        const ftm = S.account.fundingThroughMs;
+        // The frozen rule's 7 days, and any hour not yet charged before them
+        const rowsFrom = Math.min(T - LOOKBACK_MS, ftm === null ? Infinity : ftm);
+        const barsFrom = Math.min(T - DAY_MS, ftm === null ? Infinity : ftm);
+        // The 10 s grid from T + 5 s (errata #351): a slot already passed while a try was open is skipped
+        const firstAt = T + t.firstTryMs;
+        const nextSlot = (afterMs) => firstAt + Math.max(0, Math.floor((afterMs - firstAt) / t.retryEveryMs) + 1) *
+            t.retryEveryMs;
+        let next = firstAt;
+        let tries = 0;
+        let held = null;
+        let skewAlerted = false;
+        let finalDone = false;
+        while (!finalDone) {
+            const cause = await waitUntil(next);
+            if (cause) {
+                return {stop: cause};
+            }
+            if (tries === 0 && exNow() > lastTry) {
+                // A start after T + 1:50: no try starts this late
+                break;
+            }
+            // Ruling 3: one final try at T + 1:50. It is late only when the try before it was still in a request
+            // then; the runner makes one request at a time, so it starts when that request returns
+            const isFinal = next >= lastTry || exNow() >= lastTry;
+            finalDone = isFinal;
+            tries++;
+            // A grid try stops making requests at T + 1:50, so the final try is not held up by more than one
+            const pastLast = () => !isFinal && exNow() >= lastTry;
+            try {
+                const before = clock.now();
+                const server = await reader.serverTime();
+                const c = checks.checkClock({serverMs: server && server.ms, before, after: clock.now(),
+                    toleranceMs: t.clockToleranceMs});
+                if (!c.ok) {
+                    if (!skewAlerted && Number.isFinite(c.offsetMs)) {
+                        alert('clock-skew', {pointMs: T, values: [c.offsetMs]});
+                        skewAlerted = true;
+                    }
+                } else if (!pastLast()) {
+                    S.offsetMs = c.offsetMs;
+                    const rows = await reader.fundingRows({fromMs: rowsFrom, toMs: T});
+                    const bars = pastLast() ? null : await readBars(barsFrom, T);
+                    if (bars) {
+                        held = {rows, bars, retries: tries - 1, clockSkewMs: c.offsetMs, readAtMs: exNow(),
+                            close: bars.find(b => b.time_ms === T - MINUTE_MS) || null,
+                            rowT: rows.some(r => r.time_ms === T)};
+                        if (held.close && held.rowT) {
+                            return Object.assign({ok: true}, held);
+                        }
+                    }
+                }
+            } catch (err) {
+                if (!isRetriable(err)) {
+                    break;
+                }
+            }
+            next = Math.min(nextSlot(exNow()), lastTry);
+        }
+        if (!held || !held.close) {
+            return {ok: false, tries};
+        }
+        // The 07:59 close is held and the row stamped T is not: decide at the deadline on the rows held
+        const cause = await waitUntil(T + t.decisionDeadlineMs);
+        if (cause) {
+            return {stop: cause};
+        }
+        return Object.assign({ok: true}, held, {retries: tries - 1, readAtMs: exNow()});
+    }
+
+    /** The fill read for the bar starting T, from exchange time `firstMs` until T + fillLastTryMs. */
+    async function fillRead(T, firstMs) {
+        let next = firstMs;
+        let tries = 0;
+        while (next <= T + t.fillLastTryMs) {
+            const cause = await waitUntil(next);
+            if (cause) {
+                return {stop: cause};
+            }
+            const started = exNow();
+            tries++;
+            try {
+                const bars = await reader.minuteBars({fromMs: T, toMs: T + t.fillDeadlineMs});
+                // An empty reply is never absence: T's bar is absent only when a later bar is returned and it is not
+                if (bars.length) {
+                    return {ok: true, bar: bars[0], laterBar: bars[0].time_ms !== T, retries: tries - 1};
+                }
+            } catch (err) {
+                if (!isRetriable(err)) {
+                    break;
+                }
+            }
+            next = Math.max(next, started) + t.retryEveryMs;
+        }
+        return {ok: false};
+    }
+
+    // ---------------------------------------------------------------- the records
+
+    /**
+     * A `snapshot` line: every value is `snapshotOf`'s, measured against the running peaks. Only a daily or an end
+     * snapshot moves the running peaks (ruling 5).
+     */
+    function snapshot(reason, pointMs, bar) {
+        const s = paper.snapshotOf(S.account, {markPrice: bar.close, markBarMs: bar.time_ms, peaks: S.peaks});
+        if (rules.peakSnapshotReasons.includes(reason)) {
+            S.peaks = {peakEquityUsd: s.peakEquityUsd, peakEquityBtc: s.peakEquityBtc};
+        }
+        return append('snapshot', {reason, pointMs, markBarMs: s.markBarMs, markPrice: s.markPrice,
+            balanceBtc: s.balanceBtc, equityBtc: s.equityBtc, equityUsd: s.equityUsd, unrealizedBtc: s.unrealizedBtc,
+            positionUsd: s.positionUsd, averagePrice: s.averagePrice, realizedBtcCum: s.realizedBtcCum,
+            feesBtcCum: s.feesBtcCum, fundingBtcCum: s.fundingBtcCum, fundingThroughMs: s.fundingThroughMs,
+            pendingFundingHours: s.pendingFundingHours, peakEquityUsd: s.peakEquityUsd,
+            peakEquityBtc: s.peakEquityBtc, drawdownUsd: s.drawdownUsd, drawdownBtc: s.drawdownBtc});
+    }
+
+    /** Book a paper fill read for point T; returns the `paperFill` line. */
+    function bookFill({cause, pointMs, decisionSeq, side, amountUsd, read}) {
+        const r = paper.applyFill(S.account, {side, amountUsd, bar: read.bar, cause});
+        S.account = r.account;
+        const f = r.fill;
+        if (read.laterBar) {
+            alert('missing-bar', {pointMs, values: [read.bar.time_ms]});
+        }
+        const line = append('paperFill', {cause, pointMs, decisionSeq, barMs: read.bar.time_ms,
+            laterBar: read.laterBar, side: f.side, amount: f.amount, open: f.open, fillPrice: f.fillPrice,
+            slippageTicks: f.slippageTicks, tickSize: f.tickSize, feeRate: f.feeRate, feeBtc: f.feeBtc,
+            realizedBtc: f.realizedBtc, positionAfter: f.positionAfter, averagePriceAfter: f.averagePriceAfter,
+            retries: read.retries});
+        S.fills.push(line);
+        return line;
+    }
+
+    /** The paper fill of a trade decision of point T. Returns an exit code when the attempt stops, else null. */
+    async function fillDecision(T, decision) {
+        const read = await fillRead(T, Math.max(T + t.fillFirstTryMs, exNow()));
+        if (read.stop) {
+            return stop(read.stop, {pointMs: T});
+        }
+        if (!read.ok) {
+            alert('read-failed', {pointMs: T, values: [T]});
+            return stop('OF6', {pointMs: T});
+        }
+        const line = bookFill({cause: 'rebalance', pointMs: T, decisionSeq: decision.seq, side: decision.side,
+            amountUsd: decision.orderAmount, read});
+        const cause = limits('paperFill', line);
+        return cause ? stop(cause, {pointMs: T}) : null;
+    }
+
+    async function missDay(T) {
+        S.missed.add(T);
+        alert('read-failed', {pointMs: T, values: [T]});
+        return S.missed.size >= MAX_MISSED ? stop('OF1', {pointMs: T, values: [S.missed.size]}) : null;
+    }
+
+    // ---------------------------------------------------------------- one daily point
+
+    /** OF4 at a daily point: wait for it, then re-check the frozen state. Returns an exit code, or null. */
+    async function frozenAt(T) {
+        const cause = await waitUntil(T);
+        if (cause) {
+            return stop(cause, {pointMs: T});
+        }
+        const f = ctx.frozenCheck ? ctx.frozenCheck() : null;
+        if (f) {
+            ctx.stderr(`ALERT | carry-fwd | OF4 ${f.which}: ${f.reason} | ${STOP_TEXT[1]}`);
+            return stop('OF4', {pointMs: T});
+        }
+        return null;
+    }
+
+    async function dailyPoint(T) {
+        if (T === point0Ms) {
+            // OF5, ledger part: before any record of point 0, the ledger holds only its POINT0 line
+            const chain = ledger.verifyChain();
+            if (!chain.ok || chain.lines !== 1) {
+                return stop('OF5', {pointMs: T, values: [chain.lines]});
+            }
+        }
+        const frozen = await frozenAt(T);
+        if (frozen !== null) {
+            return frozen;
+        }
+        const read = await decisionRead(T);
+        if (read.stop) {
+            return stop(read.stop, {pointMs: T});
+        }
+        if (!read.ok) {
+            return missDay(T);
+        }
+        for (const p of [...S.lateRowWatch]) {
+            if (read.rows.some(r => r.time_ms === p)) {
+                alert('late-row', {pointMs: p, values: [p]});
+                S.lateRowWatch.delete(p);
+            }
+        }
+        S.account = paper.advance(S.account, {fundingRows: read.rows, bars: read.bars, toMs: T});
+        if (T === point0Ms) {
+            // OF5, account part, through the paper-account module: no position, equity exactly 1 BTC
+            const s = paper.snapshotOf(S.account, {markPrice: read.close.close, markBarMs: read.close.time_ms});
+            if (s.positionUsd !== 0 || s.equityBtc !== first.startingEquityBtc) {
+                return stop('OF5', {pointMs: T, values: [s.positionUsd, s.equityBtc]});
+            }
+        }
+        const snap = snapshot('daily', T, read.close);
+        let cause = limits('snapshot', snap);
+        if (cause) {
+            return stop(cause, {pointMs: T});
+        }
+        const window = read.rows.filter(r => r.time_ms > T - LOOKBACK_MS && r.time_ms <= T)
+            .map(r => ({time_ms: r.time_ms, interest_1h: r.interest_1h}));
+        const d = core.decide({now: T, fundingRows: window, equity: snap.equityBtc, price: read.close.close,
+            position: snap.positionUsd});
+        const decision = append('decision', core.decisionRecord(d, {barMs: read.close.time_ms,
+            balanceBtc: snap.balanceBtc, retries: read.retries, clockSkewMs: read.clockSkewMs,
+            atMs: Math.round(exNow())}));
+        S.decided.add(T);
+        if (!read.rowT) {
+            S.lateRowWatch.add(T);
+        }
+        if (decision.action === 'skip') {
+            alert('skipped-day', {pointMs: T, values: [decision.rowsUsed, decision.coverage]});
+        }
+        ctx.stdout(`STATUS | carry-fwd | ${decision.target < 0 ? 'short' : 'flat'} | equity ${decision.equityBtc} ` +
+            `BTC | ${decision.action}`);
+        cause = limits('decision', decision);
+        if (cause) {
+            return stop(cause, {pointMs: T});
+        }
+        return decision.action === 'trade' ? fillDecision(T, decision) : null;
+    }
+
+    /** True when point T is the end point P of section 3.1. */
+    function isEnd(T) {
+        if (T >= point0Ms + CAP_DAYS * DAY_MS) {
+            return true;
+        }
+        if (T < point0Ms + MIN_DAYS * DAY_MS) {
+            return false;
+        }
+        let entered = false;
+        for (const f of S.fills) {
+            if (f.cause !== 'rebalance' || f.barMs >= T) {
+                continue;
+            }
+            const k = fillKind(f);
+            if (k === 'entry') {
+                entered = true;
+            } else if (k === 'exit' && entered) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The end point P as the fills known now fix it: the first daily point at which `isEnd` holds. */
+    function firstEnd() {
+        let T = point0Ms;
+        while (!isEnd(T)) {
+            T += DAY_MS;
+        }
+        return T;
+    }
+
+    /** Point P: the `end` snapshot, no decision, the end close of a short, then `stopped`. */
+    async function endPoint(P, {resume = false} = {}) {
+        if (!resume) {
+            const frozen = await frozenAt(P);
+            if (frozen !== null) {
+                return frozen;
+            }
+            const read = await decisionRead(P);
+            if (read.stop) {
+                return stop(read.stop, {pointMs: P});
+            }
+            if (read.ok) {
+                S.account = paper.advance(S.account, {fundingRows: read.rows, bars: read.bars, toMs: P});
+                snapshot('end', P, read.close);
+            } else {
+                alert('read-failed', {pointMs: P, values: [P]});
+            }
+        }
+        // A restart after the end close was booked: the rebuilt account holds it, and it is not booked again
+        const booked = S.fills.find(f => f.cause === 'end');
+        let closeFillSeq = booked ? booked.seq : null;
+        if (!booked && S.account.positionUsd < 0) {
+            const fill = await fillRead(P, Math.max(P + t.fillFirstTryMs, exNow()));
+            if (fill.stop) {
+                return stop(fill.stop, {pointMs: P});
+            }
+            if (fill.ok) {
+                closeFillSeq = bookFill({cause: 'end', pointMs: P, decisionSeq: null, side: 'buy',
+                    amountUsd: -S.account.positionUsd, read: fill}).seq;
+            } else {
+                alert('read-failed', {pointMs: P, values: [P]});
+            }
+        }
+        append('stopped', {cause: 'end', positionUsd: S.account.positionUsd, closeFillSeq,
+            lastSnapshotSeq: run.lastSnapshotSeq()});
+        return 0;
+    }
+
+    // ---------------------------------------------------------------- start: restart and missed days
+
+    /** After point 0, on a restart: rebuild the account from the ledger and check it against the last snapshot. */
+    async function rebuildAtRestart() {
+        const fills = ledger.records('paperFill');
+        const lastSnap = ledger.last('snapshot');
+        const deadline = exNow() + t.restartReadMs;
+        let data = null;
+        let next = exNow();
+        while (!data && next <= deadline) {
+            const cause = await waitUntil(next);
+            if (cause) {
+                return {stop: cause};
+            }
+            const started = exNow();
+            try {
+                const endMs = Math.floor(exNow() / MINUTE_MS) * MINUTE_MS;
+                const rows = await reader.fundingRows({fromMs: point0Ms - LOOKBACK_MS, toMs: endMs});
+                // From a day before point 0: the rebuild marks point 0 at its 07:59 close, or at the latest bar in
+                // the day before it when that bar is absent
+                const bars = await readBars(point0Ms - DAY_MS, endMs);
+                data = {rows, bars, endMs};
+            } catch (err) {
+                if (!isRetriable(err)) {
+                    break;
+                }
+            }
+            next = Math.max(next, started) + t.retryEveryMs;
+        }
+        if (!data || !data.bars.length) {
+            return {fail: 'the restart reads did not complete'};
+        }
+        const rebuildFrom = (paperFills) => paper.rebuild({point0: first, paperFills, fundingRows: data.rows,
+            bars: data.bars, endMs: data.endMs}).account;
+        let before;
+        try {
+            S.account = rebuildFrom(fills);
+            // OF3 compares like with like (ruling 1): the position rebuilt from the fills written before that snapshot
+            before = lastSnap ? rebuildFrom(fills.filter(f => f.seq < lastSnap.seq)) : null;
+        } catch (err) {
+            // The public data cannot rebuild the account (a whole day without a bar): nothing is written
+            return {fail: `the account cannot be rebuilt from the public data (${err.message})`};
+        }
+        S.fills = fills.slice();
+        if (lastSnap) {
+            const pos = before.positionUsd;
+            if (Math.abs(pos - lastSnap.positionUsd) > RECONCILE_USD) {
+                return {cause: 'OF3', values: [pos, lastSnap.positionUsd]};
+            }
+        }
+        const peakSnap = ledger.records('snapshot').filter(x => rules.peakSnapshotReasons.includes(x.reason)).pop();
+        S.peaks = peakSnap ? {peakEquityUsd: peakSnap.peakEquityUsd, peakEquityBtc: peakSnap.peakEquityBtc} : null;
+        const mark = data.bars[data.bars.length - 1];
+        const snap = snapshot('restart', rules.restartSnapshotPointMs, mark);
+        alert('restart', {positionUsd: S.account.positionUsd, values: [S.account.positionUsd]});
+        return {snap};
+    }
+
+    async function start() {
+        const now = exNow();
+        if (now < point0Ms) {
+            return null;
+        }
+        // A restart rebuilds and reconciles once the account has a record. With only the POINT0 line (and perhaps
+        // alerts) there is nothing to rebuild, and a restart inside point 0's window must leave the ledger as OF5
+        // requires it
+        if (ctx.restart && ledger.last('snapshot')) {
+            const r = await rebuildAtRestart();
+            if (r.stop) {
+                return stop(r.stop);
+            }
+            if (r.fail) {
+                // Ruling 5: nothing is written; the unit restarts the runner
+                ctx.stderr(`ALERT | carry-fwd | restart: ${r.fail} | the unit restarts it; check the public API`);
+                return rules.restartReadFailExitCode;
+            }
+            if (r.cause) {
+                return stop(r.cause, {values: r.values});
+            }
+            const cause = limits('snapshot', r.snap);
+            if (cause) {
+                return stop(cause);
+            }
+        }
+        S.fills = ledger.records('paperFill');
+        // A restart after P's end snapshot: finish the end procedure, nothing else
+        const endSnap = ledger.records('snapshot').find(s => s.reason === 'end');
+        if (endSnap) {
+            return endPoint(endSnap.pointMs, {resume: true});
+        }
+        for (const d of ledger.records('decision')) {
+            S.decided.add(d.pointMs);
+        }
+        const recordedMiss = new Set(ledger.records('alert').filter(a => a.code === 'read-failed')
+            .map(a => a.pointMs));
+        for (let T = point0Ms; T <= pointAtOrBefore(now) && !isEnd(T); T += DAY_MS) {
+            if (S.decided.has(T) || now <= T + t.decisionLastTryMs) {
+                continue;
+            }
+            S.missed.add(T);
+            if (!recordedMiss.has(T)) {
+                // Ruling 5: a day missed because the runner started late is a read-failed alert
+                alert(rules.lateStartMissAlert, {pointMs: T, values: [T]});
+            }
+        }
+        if (S.missed.size >= MAX_MISSED) {
+            return stop('OF1', {values: [S.missed.size]});
+        }
+        // A trade decision with no fill: complete it by the same read until T + 30:00, else OF6
+        const last = ledger.last('decision');
+        if (last && last.action === 'trade' && !S.fills.some(f => f.decisionSeq === last.seq)) {
+            if (now < last.pointMs + t.fillDeadlineMs) {
+                return fillDecision(last.pointMs, last);
+            }
+            alert('read-failed', {pointMs: last.pointMs, values: [last.pointMs]});
+            return stop('OF6', {pointMs: last.pointMs});
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- the attempt
+
+    if (ctx.scratch) {
+        // `--scratch-state`: it starts, has run its start checks and read public data, and waits. No decision.
+        for (;;) {
+            const cause = await waitUntil(exNow() + t.killSwitchCheckMs);
+            if (cause) {
+                return stop(cause);
+            }
+        }
+    }
+    const started = await start();
+    if (started !== null) {
+        return started;
+    }
+    // A restart after P (no `end` snapshot yet) still ends the test at P, never at a later point
+    let T = Math.min(Math.max(point0Ms, pointAtOrBefore(exNow())), firstEnd());
+    // Never past the end point P: a late start on P's day still ends the test there
+    while (!isEnd(T) && (S.decided.has(T) || S.missed.has(T) || exNow() > T + t.decisionLastTryMs)) {
+        T += DAY_MS;
+    }
+    for (;;) {
+        if (isEnd(T)) {
+            return endPoint(T);
+        }
+        const code = await dailyPoint(T);
+        if (code !== null) {
+            return code;
+        }
+        T += DAY_MS;
+    }
+}
+
+module.exports = {runAttempt, pointAtOrBefore, fillKind, BAR_CHUNK_MS, MIN_DAYS, CAP_DAYS, MAX_MISSED, RECONCILE_USD,
+    ALERT_TEXT};
