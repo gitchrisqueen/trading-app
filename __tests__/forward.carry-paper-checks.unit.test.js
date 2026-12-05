@@ -344,7 +344,8 @@ describe('check a: frozen commit, config hash and lockfile hash (OF4)', () => {
             .toBe(false);
         // A head that is not a string (the runner reads it as unreadable before this, #383) is never a match
         expect(checks.checkFrozen({expectedCommit: COMMIT, head: undefined, expectedSha: sha, configSha: sha}))
-            .toMatchObject({ok: false, which: 'commit', reason: `the checkout is at an unreadable head, not ${COMMIT}`});
+            .toMatchObject({ok: false, which: 'commit',
+                reason: `the checkout is at an unreadable head, not ${COMMIT}`});
     });
 });
 
@@ -1484,8 +1485,8 @@ describe('#383 item 1 (ruling A): an unreadable HEAD or lockfile at a daily chec
     };
 
     test.each([
-        ['the checkout\'s HEAD', 'head', COMMIT, new RegExp('^ALERT \\| carry-fwd \\| commit unreadable: the checkout\'s ' +
-            'HEAD cannot be read \\(EIO: i/o\\) \\| not a stop: ')],
+        ['the checkout\'s HEAD', 'head', COMMIT, new RegExp('^ALERT \\| carry-fwd \\| commit unreadable: ' +
+            'the checkout\'s HEAD cannot be read \\(EIO: i/o\\) \\| not a stop: ')],
         ['package-lock.json', 'lock', LOCK, new RegExp('^ALERT \\| carry-fwd \\| package-lock unreadable: ' +
             'package-lock\\.json cannot be read \\(EIO: i/o\\) \\| not a stop: ')],
     ])('%s unreadable at point 0 and at a later daily point: one ALERT line, exit 1, nothing written', async (name,

@@ -807,7 +807,8 @@ describe('what is written', () => {
 });
 
 describe('configuration', () => {
-    test.each(['CARRY_FWD_WATCH_UNIT', 'CARRY_FWD_WATCH_LEDGER', 'CARRY_FWD_WATCH_STATUS', 'CARRY_FWD_WATCH_SELF_UNIT'])(
+    test.each(['CARRY_FWD_WATCH_UNIT', 'CARRY_FWD_WATCH_LEDGER', 'CARRY_FWD_WATCH_STATUS',
+        'CARRY_FWD_WATCH_SELF_UNIT'])(
         'refuses to run without %s', async (name) => {
             const dir = tmpDir();
             const stderr = [];
@@ -1323,7 +1324,8 @@ function fakeJournal(texts = []) {
         add(message, ms, unit = UNIT) {
             seq += 1;
             const at = ms === undefined ? J0 + seq * 1000 : ms;
-            entries.push({at, message, unit, cursor: `s=aa11;i=${seq.toString(16)};b=bb22;m=${(seq * 7).toString(16)};` +
+            entries.push({at, message, unit,
+                cursor: `s=aa11;i=${seq.toString(16)};b=bb22;m=${(seq * 7).toString(16)};` +
                 `t=${(at * 1000).toString(16)};x=cc33`});
             return self;
         },
@@ -1365,8 +1367,8 @@ describe('#376 the first run and a run that resumes from a cursor', () => {
         expect(r.jcalls).toHaveLength(1);
         const [file, args, opts] = r.jcalls[0];
         expect(file).toBe('journalctl');
-        expect(args).toEqual(['--user', '-u', UNIT, '-u', SELF, '--output=json', '--output-fields=MESSAGE', '--all', '--no-pager',
-            '--since=2026-12-02 09:15:02 UTC']);
+        expect(args).toEqual(['--user', '-u', UNIT, '-u', SELF, '--output=json', '--output-fields=MESSAGE', '--all',
+            '--no-pager', '--since=2026-12-02 09:15:02 UTC']);
         expect(opts.maxBuffer).toBeGreaterThan(1 << 20);
         expect(opts.timeout).toBeGreaterThan(0);
         expect(r.code).toBe(0);
