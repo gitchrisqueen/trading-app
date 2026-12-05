@@ -335,8 +335,8 @@ describe('#339 on the real ledger: the kill switch at start, the stop, and a led
         expect(ledger.verifyChain().ok).toBe(true);
     });
 
-    test('a ledger, after point 0: the restart rebuild, the alert, the close at the stop bar, the stop snapshot, '
-        + 'stopped; nothing can follow it', async () => {
+    test('a ledger, after point 0: on the rebuilt account, the alert, the close at the stop bar, the stop snapshot, '
+        + 'stopped; no restart records (section 3.1); nothing can follow it', async () => {
         const c1 = D.fakeClock(P0 - 10 * MINUTE, {horizonMs: P0 + HOUR});
         expect((await start({clock: c1, mkt: market(c1, {rate, price})})).code).toBe('horizon');
         killFile('operator:RL1\n');
@@ -344,10 +344,9 @@ describe('#339 on the real ledger: the kill switch at start, the stop, and a led
         const r = await start({clock: c2, mkt: market(c2, {rate, price})});
         expect(r.code).toBe(0);
         const {ledger, lines} = ledgerLines();
-        expect(lines.map((l) => l.kind)).toEqual(['point0', 'snapshot', 'decision', 'paperFill', 'snapshot', 'alert',
-            'alert', 'paperFill', 'snapshot', 'stopped']);
-        const [restartSnap, , rl1, close, stopSnap, stopped] = lines.slice(4);
-        expect(restartSnap).toMatchObject({reason: 'restart', pointMs: null});
+        expect(lines.map((l) => l.kind)).toEqual(['point0', 'snapshot', 'decision', 'paperFill', 'alert',
+            'paperFill', 'snapshot', 'stopped']);
+        const [rl1, close, stopSnap, stopped] = lines.slice(4);
         expect(rl1).toMatchObject({code: 'RL1'});
         // tripped at 05:00:30: the stop bar is 05:01
         expect(close).toMatchObject({cause: 'stop', pointMs: null, decisionSeq: null, barMs: P0 + 5 * HOUR + MINUTE,

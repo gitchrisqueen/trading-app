@@ -396,7 +396,7 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Carry paper runner's risk limits, kill switch and stop (issue #339). Measured 2026-12-05: 99.42 / 96.5 /
+        // Carry paper runner's risk limits, kill switch and stop (issue #339). Measured 2026-12-05: 99.43 / 97.9 /
         // 96.66 / 100.
         "**/scripts/forward/carry-paper-limits.js": {
             "statements": 99,

@@ -642,21 +642,40 @@ async function runAttempt(ctx) {
         S.accountKnown = true;
         const peakSnap = ledger.records('snapshot').filter(x => rules.peakSnapshotReasons.includes(x.reason)).pop();
         S.peaks = peakSnap ? {peakEquityUsd: peakSnap.peakEquityUsd, peakEquityBtc: peakSnap.peakEquityBtc} : null;
+        // The start's poll, on the rebuilt account: a stop at a start writes no `restart` alert and no restart
+        // snapshot (section 3.1); the stop closes the rebuilt position
+        const atStart = await pollNow();
+        if (atStart) {
+            return {stop: atStart};
+        }
         const mark = data.bars[data.bars.length - 1];
         const snap = snapshot('restart', rules.restartSnapshotPointMs, mark);
         alert('restart', {positionUsd: S.account.positionUsd, values: [S.account.positionUsd]});
         return {snap};
     }
 
+    /**
+     * The start: one poll at once (the kill-switch file found at a start), then, after point 0, the restart rebuild
+     * and the missed days. On a restart with a snapshot the poll runs inside the rebuild, after the restart check and
+     * before the restart records, so that a stop at a start writes neither (section 3.1). Returns an exit code, or
+     * null to go on to the daily points.
+     */
     async function start() {
         const now = exNow();
+        const rebuild = now >= point0Ms && ctx.restart && ledger.last('snapshot');
+        if (!rebuild) {
+            const atStart = await pollNow();
+            if (atStart) {
+                return stop(atStart);
+            }
+        }
         if (now < point0Ms) {
             return null;
         }
         // A restart rebuilds and reconciles once the account has a record. With only the POINT0 line (and perhaps
         // alerts) there is nothing to rebuild, and a restart inside point 0's window must leave the ledger as OF5
         // requires it
-        if (ctx.restart && ledger.last('snapshot')) {
+        if (rebuild) {
             const r = await rebuildAtRestart();
             if (r.stop) {
                 return stop(r.stop);
@@ -724,11 +743,6 @@ async function runAttempt(ctx) {
         const started = await start();
         if (started !== null) {
             return started;
-        }
-        // One poll at once: a kill-switch file found at start stops the attempt here, after the restart rebuild
-        const atStart = await pollNow();
-        if (atStart) {
-            return stop(atStart);
         }
         // A restart after P (no `end` snapshot yet) still ends the test at P, never at a later point
         let T = Math.min(Math.max(point0Ms, pointAtOrBefore(exNow())), firstEnd());

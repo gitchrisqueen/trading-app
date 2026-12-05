@@ -838,8 +838,8 @@ describe('a start that finds the attempt over', () => {
         expect(alerts(r.err)).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| owner: /)]);
     });
 
-    test('at or after point 0, with a ledger: the whole stop of section 3.2 after the restart rebuild: the alert, '
-        + 'the close at the stop bar, the stop snapshot, then stopped', async () => {
+    test('at or after point 0, with a ledger: the whole stop of section 3.2 on the rebuilt account: the alert, '
+        + 'the close at the stop bar, the stop snapshot, then stopped; no restart records (section 3.1)', async () => {
         const ks = KILL_SWITCH(tmp);
         const store = await ledgerFrom(P0 - MINUTE, P0 + HOUR);
         expect(store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0', 'snapshot', 'decision',
@@ -849,11 +849,8 @@ describe('a start that finds the attempt over', () => {
         const r = await run({argv: [], store, existing: [ks], now: P0 + 5 * HOUR, horizon: P0 + DAY});
         expect(r.code).toBe(0);
         const lines = store.folders.get(STATE(tmp));
-        expect(lines.map(l => l.kind).slice(4)).toEqual(['snapshot', 'alert', 'alert', 'paperFill', 'snapshot',
-            'stopped']);
-        const [restartSnap, restartAlert, rl1, close, stopSnap, stopped] = lines.slice(4);
-        expect(restartSnap).toMatchObject({reason: 'restart', pointMs: null});
-        expect(restartAlert).toMatchObject({code: 'restart'});
+        expect(lines.map(l => l.kind).slice(4)).toEqual(['alert', 'paperFill', 'snapshot', 'stopped']);
+        const [rl1, close, stopSnap, stopped] = lines.slice(4);
         expect(rl1).toMatchObject({code: 'RL1'});
         expect(close).toMatchObject({cause: 'stop', side: 'buy', positionAfter: 0, barMs: P0 + 5 * HOUR});
         expect(stopSnap).toMatchObject({reason: 'stop', pointMs: P0 + 5 * HOUR, positionUsd: 0});

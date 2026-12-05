@@ -644,8 +644,9 @@ describe('the kill-switch file: seen within 5 minutes, its first line gives the 
         const r = await attempt({start: P0 + 5 * HOUR, horizon: P0 + DAY, store, kill: 'operator:OF1'});
         expect(r.code).toBe(0);
         expect(r.reads).toEqual([P0 + 5 * HOUR]);
-        expect(kinds(r.lines).slice(4)).toEqual(['snapshot', 'alert', 'alert', 'paperFill', 'snapshot', 'stopped']);
-        expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['restart', 'OF1']);
+        // section 3.1: a stop at a start writes no restart alert and no restart snapshot; the rebuilt short is closed
+        expect(kinds(r.lines).slice(4)).toEqual(['alert', 'paperFill', 'snapshot', 'stopped']);
+        expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['OF1']);
         expect(last(r.lines)).toMatchObject({cause: 'operator:OF1', positionUsd: 0});
     });
 });
@@ -710,6 +711,17 @@ describe('OF2: the ledger breaks while running', () => {
         expect(last(r.lines)).toMatchObject({kind: 'snapshot', reason: 'daily', pointMs: P0 + DAY});
         expect(r.err.filter(l => /OF2/.test(l))).toEqual([
             expect.stringMatching(/^ALERT \| carry-fwd \| OF2: .+ \(2\) \|/)]);
+    });
+
+    test('`operator:OF2` with a chain that does not verify: the same ALERT line and no record', async () => {
+        const err = [];
+        const hooks = limits.createHooks({ledger: null, killSwitchFile: KS, files: {exists: () => false},
+            frozenCheck: () => null});
+        const run = {exNow: () => P0 + DAY, stderr: (l) => err.push(l), append: () => {
+            throw new Error('no record may be written');
+        }, ledger: {verifyChain: () => ({ok: false, firstBadSeq: 3})}};
+        expect(await hooks.stop(run, {cause: 'operator:OF2'})).toBe(0);
+        expect(err).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| OF2: .+ \(3\) \|/)]);
     });
 
     test('checkIntegrity: the chain first, then the orphan fills', () => {

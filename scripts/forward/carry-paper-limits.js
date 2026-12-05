@@ -349,15 +349,18 @@ function createHooks({ledger, killSwitchFile, files, frozenCheck, limits}) {
         },
 
         async stop(run, {cause, pointMs = null, values = []}) {
-            if (cause === 'OF2') {
+            // The trip time, taken before anything is written: the stop bar is chosen from it (ruling 6)
+            const tripMs = run.exNow();
+            const code = alertCodeOf(cause);
+            if (code === 'OF2') {
+                // OF2 or `operator:OF2`: a chain that does not verify can take no record
                 const i = checkIntegrity(run.ledger);
                 if (i && !i.writable) {
                     run.stderr(alertLine('OF2', i.values));
                     return 0;
                 }
             }
-            const code = alertCodeOf(cause);
-            if (run.exNow() < run.ledger.firstLine().point0Ms) {
+            if (tripMs < run.ledger.firstLine().point0Ms) {
                 // Before point 0 (ruling 7, errata 2): the ALERT line, and only the `stopped` record
                 run.stderr(code ? alertLine(code, values) : alertLine('owner'));
                 run.append('stopped', {cause, positionUsd: run.positionUsd(), closeFillSeq: null,
@@ -373,7 +376,7 @@ function createHooks({ledger, killSwitchFile, files, frozenCheck, limits}) {
             let positionUsd;
             if (run.accountKnown()) {
                 if (run.positionUsd() !== 0) {
-                    const read = await readStopBar(run, run.exNow());
+                    const read = await readStopBar(run, tripMs);
                     if (read.ok) {
                         const pos = run.positionUsd();
                         closeFillSeq = run.bookFill({cause: 'stop', pointMs: null, decisionSeq: null,
