@@ -248,13 +248,15 @@ function createLimits({ledger}) {
             const closesPoint = line.kind === 'decision' || (line.kind === 'snapshot' && line.reason === 'end');
             return evaluate(line, which, closesPoint ? {line: S.point.line, count: inARow()} : null);
         },
-        /** The RL condition that the next check would find, the account unchanged (section 3.4). */
+        /**
+         * The RL condition that holds now, the account unchanged (section 3.4). RL1 holds only on its own rule: two
+         * consecutive daily points over the limit, counted per point (J4, #383); one point over is not RL1 (#390).
+         */
         conditionNow() {
             if (!S.lastLine) {
                 return null;
             }
-            const next = S.point && overHedged(S.point.line) ? {line: S.point.line, count: inARow() + 1} : null;
-            return evaluate(S.lastLine, CHECKS.snapshot, next);
+            return evaluate(S.lastLine, CHECKS.snapshot, S.point ? {line: S.point.line, count: inARow()} : null);
         },
     };
 }
@@ -384,8 +386,9 @@ function createHooks({ledger, killSwitchFile, files, frozenCheck, limits}) {
         },
 
         async stop(run, {cause, pointMs = null, values = []}) {
-            // The trip time, taken before anything is written: the stop bar is chosen from it (ruling 6)
-            const tripMs = run.exNow();
+            // The trip time, taken before anything is written: the stop bar is chosen from it (ruling 6). Whole
+            // milliseconds, and the trip alert's atMs is this same value, so the evaluation finds the same bar (#387)
+            const tripMs = Math.round(run.exNow());
             const code = alertCodeOf(cause);
             if (code === 'OF2') {
                 // OF2 or `operator:OF2`: a chain that does not verify can take no record
@@ -403,7 +406,7 @@ function createHooks({ledger, killSwitchFile, files, frozenCheck, limits}) {
                 return 0;
             }
             if (code) {
-                run.alert(code, {pointMs, values});
+                run.alert(code, {pointMs, values, atMs: tripMs});
             } else {
                 run.stderr(alertLine('owner'));
             }

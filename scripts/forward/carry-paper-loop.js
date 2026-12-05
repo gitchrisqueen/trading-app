@@ -233,11 +233,12 @@ async function runAttempt(ctx) {
     // ---------------------------------------------------------------- small helpers
 
     const exNow = () => clock.now() + S.offsetMs;
-    const append = (kind, record) => {
+    /** `atMs`: the record's exchange time, now unless given (a trip alert carries its trip time, #387). */
+    const append = (kind, record, atMs = exNow()) => {
         if (S.stopped) {
             throw new Error(`the attempt has stopped: refused a ${kind} line after the stopped line`);
         }
-        const line = ledger.append(kind, Object.assign(record, {atMs: Math.round(exNow())}));
+        const line = ledger.append(kind, Object.assign(record, {atMs: Math.round(atMs)}));
         S.stopped = kind === 'stopped';
         return line;
     };
@@ -269,9 +270,9 @@ async function runAttempt(ctx) {
         },
     };
 
-    function alert(code, {pointMs = null, positionUsd = null, values = []} = {}) {
+    function alert(code, {pointMs = null, positionUsd = null, values = [], atMs} = {}) {
         ctx.stderr(alertLine(code, values));
-        return append('alert', {code, pointMs, positionUsd, values});
+        return append('alert', {code, pointMs, positionUsd, values}, atMs);
     }
 
     /** The stop: `trip` is a cause, or a hook's `{cause, values}`. */
@@ -418,6 +419,11 @@ async function runAttempt(ctx) {
                     }
                 }
             } catch (err) {
+                if (err && err.name === 'LedgerError') {
+                    // The clock-skew alert's append, not a read (#390): a refusal stops as OF2 and a filesystem
+                    // failure exits 1, through the top-level handler (#371 item 2)
+                    throw err;
+                }
                 if (!isRetriable(err)) {
                     break;
                 }
@@ -550,7 +556,11 @@ async function runAttempt(ctx) {
     }
 
     async function dailyPoint(T) {
-        if (T === point0Ms) {
+        // A daily snapshot of point 0 is written only after its OF5 ledger check passed: a restart inside point 0's
+        // window after it resumes the decision and does not repeat the check (#390)
+        const point0Recorded = T === point0Ms && ledger.records('snapshot')
+            .some(s => s.reason === 'daily' && s.pointMs === point0Ms);
+        if (T === point0Ms && !point0Recorded) {
             // OF5, ledger part (ruling 2): before any record of point 0, the ledger holds only its POINT0 line. A
             // restart inside point 0's window counts the clock-skew alerts of point 0's own tries as its own (#371)
             const chain = ledger.verifyChain();

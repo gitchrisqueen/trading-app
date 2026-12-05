@@ -892,6 +892,26 @@ describe('#371 item 1: a restart inside point 0\'s window counts point 0\'s own 
             expect(ofKind(r.lines, 'decision')[0]).toMatchObject({pointMs: P0});
         });
 
+    test('#390 item 1: a restart between point 0\'s snapshot and its decision decides normally, with no OF5 stop',
+        async () => {
+            const store = D.fakeLedgerStore();
+            // the runner dies after point 0's daily snapshot is written and before its decision
+            await attempt({start: P0 - HOUR, horizon: P0 + HOUR, store, hooks: {checkLimits: ({after}) => {
+                if (after === 'snapshot') {
+                    throw new D.HorizonReached(P0);
+                }
+                return null;
+            }}});
+            expect(kinds(store.folders.get(DIR))).toEqual(['point0', 'snapshot']);
+            const r = await attempt({start: P0 + 30 * S, horizon: P0 + HOUR, store});
+            expect(ofKind(r.lines, 'stopped')).toEqual([]);
+            expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['restart']);
+            expect(kinds(r.lines)).toEqual(['point0', 'snapshot', 'snapshot', 'alert', 'snapshot', 'decision',
+                'paperFill']);
+            expect(ofKind(r.lines, 'decision')[0]).toMatchObject({pointMs: P0, action: 'trade'});
+            expect(r.err.filter(l => /OF5/.test(l))).toEqual([]);
+        });
+
     test('an alert of another point, or a clock-skew alert with no point, still trips OF5', async () => {
         for (const pointMs of [null, P0 - DAY]) {
             const store = D.fakeLedgerStore();
@@ -1296,6 +1316,45 @@ describe('#371 items 2 and 8: edges of the grid and of a refusal', () => {
         expect(code).toBe(0);
         expect(kinds(store.folders.get(DIR))).toEqual(['point0', 'snapshot']);
         expect(err).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| unexpected error: LedgerError BAD_RECORD/)]);
+    });
+
+    /** Point 0, the host clock 9 s off at the first try; the ledger's clock-skew alert append throws `code`. */
+    function skewAlertRefused(code) {
+        const clock = D.fakeClock(P0 - MINUTE, {horizonMs: P0 + HOUR});
+        const store = D.fakeLedgerStore();
+        const ledger = store.createLedger({dir: DIR, point0: POINT0_LINE});
+        const realAppend = ledger.append;
+        ledger.append = (kind, record) => {
+            if (kind === 'alert' && record.code === 'clock-skew') {
+                throw Object.assign(new Error('alert: the ledger refused the record'), {name: 'LedgerError', code});
+            }
+            return realAppend(kind, record);
+        };
+        const err = [];
+        const run = loop.runAttempt({config: CONFIG, reader: D.fakeReader({clock, rowRate: () => HIGH,
+            barPrice: () => 10000, skewMs: (now) => (now < P0 + 10 * S ? 9 * S : 0)}), ledger,
+        paper: D.fakePaperAccount(), clock, restart: false, hooks: {}, stdout: () => {}, stderr: (l) => err.push(l)});
+        return {run, lines: store.folders.get(DIR), err};
+    }
+
+    test('#390 item 3: the ledger refuses the clock-skew alert: OF2, not a missed day; stopped; exit 0',
+        async () => {
+            const r = skewAlertRefused('BAD_RECORD');
+            expect(await r.run).toBe(0);
+            expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['OF2']);
+            expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'OF2'})]);
+            expect(ofKind(r.lines, 'decision')).toEqual([]);
+            // the clock-skew line printed before its append, the handler's one unexpected-error line (#371 item 2),
+            // then the OF2 stop's own line; no missed-day (read-failed) line
+            expect(r.err).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| clock-skew: /),
+                'ALERT | carry-fwd | unexpected error: LedgerError BAD_RECORD: alert: the ledger refused the record ' +
+                '| the attempt stops as OF2 (section 3.3)', expect.stringMatching(/^ALERT \| carry-fwd \| OF2: /)]);
+        });
+
+    test('#390 item 3: a filesystem failure writing the clock-skew alert throws, so the runner exits 1', async () => {
+        const r = skewAlertRefused('IO');
+        await expect(r.run).rejects.toThrow(/refused the record/);
+        expect(kinds(r.lines)).toEqual(['point0']);
     });
 
     test('unexpectedErrorLine: name, code and the first line of the message; anything thrown is named', () => {
