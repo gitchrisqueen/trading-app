@@ -200,10 +200,10 @@ checked against A's own equity instead (E2).
 - **End:** the first daily point P at which both of these hold: P is at least 56 days after point 0, and a round trip
   is complete strictly before P (an entry fill, flat to short, and a later exit fill, short to flat, both by the live
   runner inside the window). If no such P comes first, the end is point 0 plus 182 days. At P the runner takes the
-  snapshot and makes no decision. If it is short, it closes the position with one reduce-only market order, records it, and
-  stops. That close is reported in A. In B and C the open position is closed notionally at P, at the main market's
-  08:00 open worsened by 2 ticks, at the taker fee, so F2 to F4 count its exit cost. Anything done to the account after
-  that close is outside the test.
+  snapshot and makes no decision. If it is short, it closes the position with one reduce-only market order, records
+  it, and stops. That close is reported in A. In B and C the open position is closed notionally at P, at the main
+  market's 08:00 open worsened by 2 ticks, at the taker fee, so F2 to F4 count its exit cost. Anything done to the
+  account after that close is outside the test.
 - **No early stop for success.** Nobody, the owner included, ends the test early because it looks good.
 
 **Why these numbers.** Carry trades rarely. Out of sample it made 20 entries in 66 months, and in the holdout year 2
