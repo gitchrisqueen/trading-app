@@ -224,5 +224,5 @@ def window_length():
 
 if __name__ == '__main__':
     print(json.dumps({'read_at_utc': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
-                      'instruments': instruments(), 'ticker': ticker(), 'funding': funding(), 'open_moves': open_moves(),
-                      'window_length': window_length()}, indent=1))
+                      'instruments': instruments(), 'ticker': ticker(), 'funding': funding(),
+                      'open_moves': open_moves(), 'window_length': window_length()}, indent=1))
