@@ -58,6 +58,14 @@ describe('carry-fwd-paper.service', () => {
         expect(one(unit, 'Service', 'ReadWritePaths')).toBe('<STATE_DIR>');
     });
 
+    test('has the section 9 item 7 sandbox: home hidden, checkout read-only, state folder bound, no capability', () => {
+        expect(one(unit, 'Service', 'ProtectHome')).toBe('tmpfs');
+        expect(one(unit, 'Service', 'BindReadOnlyPaths')).toBe('<CHECKOUT>');
+        expect(one(unit, 'Service', 'BindPaths')).toBe('<STATE_DIR>');
+        expect(one(unit, 'Service', 'RestrictAddressFamilies')).toBe('AF_INET AF_INET6');
+        expect(one(unit, 'Service', 'CapabilityBoundingSet')).toBe('');
+    });
+
     test('runs the runner from the checkout', () => {
         expect(one(unit, 'Service', 'WorkingDirectory')).toBe('<CHECKOUT>');
         expect(one(unit, 'Service', 'ExecStart')).toBe('/usr/bin/env node scripts/forward/carry-paper.js');
@@ -91,6 +99,16 @@ describe('carry-fwd-watch.service and its timer', () => {
         expect(one(service, 'Service', 'ProtectSystem')).toBe('strict');
         expect(one(service, 'Service', 'PrivateTmp')).toBe('yes');
         expect(one(service, 'Service', 'ReadWritePaths')).toBe('<WATCH_STATE_DIR>');
+    });
+
+    test('the watcher has the runner sandbox, with the ledger folder read-only and no network family', () => {
+        expect(one(service, 'Service', 'ProtectHome')).toBe('tmpfs');
+        expect(one(service, 'Service', 'ReadOnlyPaths')).toBe('<STATE_DIR>');
+        expect(values(service, 'Service', 'BindReadOnlyPaths').sort()).toEqual(['<CHECKOUT>', '<STATE_DIR>']);
+        expect(one(service, 'Service', 'BindPaths')).toBe('<WATCH_STATE_DIR>');
+        expect(one(service, 'Service', 'RestrictAddressFamilies')).toBe('AF_UNIX');
+        expect(one(service, 'Service', 'CapabilityBoundingSet')).toBe('');
+        expect(values(service, 'Service', 'LoadCredential')).toEqual([]);
     });
 
     test('the service itself sets no watcher variable: the drop-in does', () => {

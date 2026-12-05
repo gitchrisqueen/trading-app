@@ -140,8 +140,9 @@ describe('healthy run', () => {
     });
 
     test('ledger lines that are not records are skipped: no time, not an object', async () => {
-        const text = '[1,2]\n"x"\n{"kind":"snapshot"}\n{"kind":"decision","pointMs":1}\n' + ledgerText(healthy());
-        const r = await run({ledger: text});
+        const [first, ...rest] = ledgerText(healthy()).split('\n');
+        const junk = '[1,2]\n"x"\n{"kind":"snapshot"}\n{"kind":"decision","pointMs":1}\n';
+        const r = await run({ledger: first + '\n' + junk + rest.join('\n')});
         expect(r.status.failing_checks).toEqual([]);
     });
 
@@ -218,7 +219,7 @@ describe('inactive_reason', () => {
 });
 
 describe('the three checks', () => {
-    test('no decision for today after 08:15 UTC fails no-status-today', async () => {
+    test('no decision for today after 08:20 UTC fails no-status-today', async () => {
         const r = await run({ledger: MISSED});
         expect(r.status.status_line_today).toBe(false);
         expect(r.status.failing_checks).toEqual(['no-status-today']);
@@ -226,15 +227,15 @@ describe('the three checks', () => {
         expect(r.alerts[0]).toContain('no-status-today');
     });
 
-    test('before 08:15 UTC the missing decision is not yet a failure', async () => {
-        const now = Date.UTC(2026, 11, 10, 8, 14, 59);
+    test('through 08:20:00 UTC the missing decision is not yet a failure (the timer runs at :15)', async () => {
+        const now = Date.UTC(2026, 11, 10, 8, 20, 0);
         const r = await run({now, ledger: MISSED});
         expect(r.status.status_line_today).toBe(false);
         expect(r.status.failing_checks).toEqual([]);
     });
 
-    test('exactly 08:15:00 UTC is due', async () => {
-        const now = Date.UTC(2026, 11, 10, 8, 15, 0);
+    test('after 08:20:00 UTC it is due', async () => {
+        const now = Date.UTC(2026, 11, 10, 8, 20, 1);
         const r = await run({now, ledger: MISSED});
         expect(r.status.failing_checks).toEqual(['no-status-today']);
     });
@@ -248,10 +249,12 @@ describe('the three checks', () => {
         expect(stale.status.failing_checks).toContain('snapshot-stale');
     });
 
-    test('with no ledger file all three data checks fail but the run still writes the file', async () => {
+    test('with no ledger file no point 0 is known: only the unit is checked, and the file is written', async () => {
         const r = await run({ledger: null});
         expect(r.code).toBe(0);
-        expect(r.status.failing_checks).toEqual(['no-status-today', 'snapshot-stale']);
+        expect(r.alerts).toEqual([]);
+        expect(r.status.failing_checks).toEqual([]);
+        expect(r.status.status_line_today).toBe(false);
         expect(r.status.snapshot_age_hours).toBeNull();
         expect(r.status.last_heartbeat).toBeNull();
         expect(r.status.last_position_usd).toBeNull();
@@ -267,6 +270,80 @@ describe('the three checks', () => {
     test('after point 0, a ledger with no snapshot fails snapshot-stale', async () => {
         const r = await run({ledger: [point0]});
         expect(r.status.failing_checks).toEqual(['no-status-today', 'snapshot-stale']);
+    });
+
+    test('a ledger that holds only its POINT0 line raises nothing before point 0, with the unit active', async () => {
+        for (const now of [P0 - 6 * DAY, P0 - 1]) {
+            const r = await run({now, ledger: [point0]});
+            expect(r.status.failing_checks).toEqual([]);
+            expect(r.status.status_line_today).toBe(false);
+            expect(r.alerts).toEqual([]);
+        }
+    });
+
+    test('before point 0 a dead unit still alerts, and only for the unit', async () => {
+        const r = await run({now: P0 - 3 * HOUR, ledger: [point0],
+            show: showText({ActiveState: 'inactive', SubState: 'dead'})});
+        expect(r.status.failing_checks).toEqual(['unit-inactive']);
+        expect(r.alerts).toHaveLength(1);
+    });
+
+    test('a rehearsal point 0 a week ahead never makes the checks apply, whatever the clock says today', async () => {
+        const future = Object.assign({}, point0, {point0Ms: NOW + 7 * DAY});
+        const r = await run({ledger: [future]});
+        expect(r.status.failing_checks).toEqual([]);
+    });
+
+    test('at point 0 itself, 20 minutes of grace before an empty ledger counts as stale', async () => {
+        const at = (min) => run({now: P0 + min * 60000, ledger: [point0]});
+        expect((await at(1)).status.failing_checks).toEqual([]);
+        expect((await at(20)).status.failing_checks).toEqual([]);
+        expect((await at(21)).status.failing_checks).toEqual(['no-status-today', 'snapshot-stale']);
+    });
+
+    test('the first decision of point 0 itself is found', async () => {
+        const now = P0 + 15 * 60000;
+        const r = await run({now, ledger: [point0, snap(P0 + 61000), decision(P0 + 62000, P0)]});
+        expect(r.status.status_line_today).toBe(true);
+        expect(r.status.failing_checks).toEqual([]);
+    });
+
+    test('a POINT0 line that is not the first line, or has no usable time, is not point 0', async () => {
+        const text = ledgerText([snap(BEAT)]) + ledgerText([point0]);
+        expect((await run({ledger: text})).status.failing_checks).toEqual([]);
+        const noTime = Object.assign({}, point0, {point0Ms: 'soon'});
+        expect((await run({ledger: [noTime]})).status.failing_checks).toEqual([]);
+    });
+
+    test('the POINT0 line needs no atMs of its own', async () => {
+        const bare = Object.assign({}, point0);
+        delete bare.atMs;
+        const r = await run({ledger: [bare, snap(BEAT), decision(BEAT, TODAY_POINT)]});
+        expect(r.status.failing_checks).toEqual([]);
+    });
+
+    test('a decision alone keeps the ledger fresh: the 25 hours run from the newest decision or snapshot', async () => {
+        const later = BEAT + 10 * HOUR;
+        const r = await run({now: BEAT + 26 * HOUR, ledger: [point0, snap(BEAT), decision(later, TODAY_POINT)]});
+        expect(r.status.failing_checks).not.toContain('snapshot-stale');
+        expect(r.status.snapshot_age_hours).toBe(26);
+        const old = await run({now: later + 25 * HOUR, ledger: [point0, snap(BEAT), decision(later, TODAY_POINT)]});
+        expect(old.status.failing_checks).toContain('snapshot-stale');
+    });
+
+    test('a missed day alerts once: the runner records no decision for it', async () => {
+        const dir = tmpDir();
+        const first = await run({dir, ledger: MISSED});
+        const hourly = await run({dir, ledger: MISSED, now: NOW + HOUR});
+        expect(first.alerts).toHaveLength(1);
+        expect(hourly.alerts).toEqual([]);
+    });
+
+    test('a held day and a trade day both have a decision record, so neither alerts', async () => {
+        for (const action of ['hold', 'trade', 'skip']) {
+            const d = Object.assign(decision(BEAT, TODAY_POINT), {action});
+            expect((await run({ledger: [point0, snap(BEAT), d]})).status.failing_checks).toEqual([]);
+        }
     });
 
     test('last_heartbeat is the later of the newest decision and the newest snapshot', async () => {
@@ -306,10 +383,10 @@ describe('ALERT lines and their dedup', () => {
     test('a new failure on the same day alerts once, an old one stays quiet', async () => {
         const dir = tmpDir();
         await run({dir, show: down});
-        const r = await run({dir, show: down, now: NOW + HOUR, ledger: [point0, snap(BEAT - 30 * HOUR),
-            decision(BEAT, TODAY_POINT)]});
-        expect(r.alerts).toHaveLength(1);
-        expect(r.alerts[0]).toContain('snapshot-stale');
+        const r = await run({dir, show: down, now: NOW + HOUR, ledger: [point0, snap(BEAT - 30 * HOUR)]});
+        expect(r.alerts).toHaveLength(2);
+        expect(r.alerts.join('\n')).toContain('snapshot-stale');
+        expect(r.alerts.join('\n')).not.toContain('unit-inactive');
     });
 
     test('a change of inactive reason on the same day is a distinct failure', async () => {
@@ -355,7 +432,7 @@ describe('ALERT lines and their dedup', () => {
     });
 
     test('ALERT text is one printable-ASCII line with exactly four fields', async () => {
-        const r = await run({show: down, ledger: null});
+        const r = await run({show: down, ledger: [point0]});
         expect(r.alerts.length).toBeGreaterThan(1);
         for (const line of r.alerts) {
             expect(line).toMatch(/^ALERT \| carry-fwd-watch \| [^|\n]+ \| [^|\n]+$/);

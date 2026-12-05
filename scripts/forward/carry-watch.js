@@ -16,14 +16,19 @@
  *   - the ledger file, read only (JSON Lines, the record format of section 5.3). The hash chain is the ledger's own
  *     concern (verifyChain); the watcher only reads the records it needs and skips a line that does not parse.
  *
- * Checks, each a failing-check id in the status file:
- *   unit-inactive      the unit's ActiveState is not `active`.
- *   no-status-today    after 08:15 UTC, the ledger holds no `decision` record for today's 08:00 point. The `STATUS`
+ * Checks, each a failing-check id in the status file (section 6, "Liveness watcher"):
+ *   unit-inactive      the unit's ActiveState is not `active`. Checked at all times.
+ *   no-status-today    after 08:20 UTC, the ledger holds no `decision` record for today's 08:00 point. The `STATUS`
  *                      line of section 6 goes to the unit's journal, not to the ledger, and the watcher reads
- *                      the ledger only. The runner writes the `decision` record (also for a hold or a skip) by 08:03
- *                      and the STATUS line after it, so the decision record is the ledger's proof of today's STATUS.
- *   snapshot-stale     the newest `snapshot` record is 25 hours old or more (or there is none, after point 0).
- * Nothing is due before the ledger's point 0, so a unit started a day early raises nothing.
+ *                      the ledger only. Section 5.3 has the runner append one `decision` record at every point from
+ *                      point 0, for a trade, a hold and a skipped day alike, by 08:03 and before the STATUS line, so
+ *                      the decision record is the ledger's proof of today's STATUS. A missed day has none: that
+ *                      alerts, which is intended (a missed day is OF1).
+ *   snapshot-stale     the newest `decision` or `snapshot` record is 25 hours old or more.
+ * The two data checks apply only at or after the POINT0 time read from the ledger's first line. Before it, the
+ * ledger holds nothing but that line (section 3.1), so only the unit is checked. With no readable POINT0 line (no
+ * ledger yet, or a first line that is not one) the same holds, because no point 0 is known. A point 0 with no record
+ * after it is given 20 minutes of grace before it counts as stale.
  *
  * Every run rewrites the status file (schema carry-fwd-watch-status/1, see the comment on #340), atomically, mode
  * 0600, with only the fields of the schema. Each distinct failure also writes one
@@ -44,7 +49,7 @@ const LABEL = 'carry-fwd-watch';
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
 const POINT_OFFSET_MS = 8 * HOUR_MS;
-const CHECK_OFFSET_MS = POINT_OFFSET_MS + 15 * 60000;
+const DECISION_DUE_MS = 20 * 60000;
 const SNAPSHOT_MAX_AGE_MS = 25 * HOUR_MS;
 const SYSTEMCTL_TIMEOUT_MS = 15000;
 
@@ -65,7 +70,8 @@ const STOPPED_KEYS = Object.freeze(['cause', 'at']);
 const INACTIVE_REASONS = Object.freeze(['stopped-by-runner', 'failed', 'start-limit-hit', 'stopped-by-operator',
     'not-loaded', 'unknown']);
 const CHECKS = Object.freeze(['unit-inactive', 'no-status-today', 'snapshot-stale']);
-const CAUSE_PATTERN = /^(RL[1-9]|OF[1-9]|end|owner|operator:(RL|OF)[1-9])$/;
+// Section 3.4: RL1, RL2, RL4, RL5 (RL3 and RL6 do not exist in paper mode), OF1 to OF6, end, owner, operator:<RL|OF>.
+const CAUSE_PATTERN = /^(RL[1245]|OF[1-6]|end|owner|operator:(RL[1245]|OF[1-6]))$/;
 const ISO_PATTERN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
 const NEXT_ACTION = Object.freeze({
@@ -81,7 +87,8 @@ const NEXT_ACTION = Object.freeze({
     'unknown': 'read the raw fields in the status file and the unit journal',
     'no-status-today': 'read the unit journal and the ledger for the missed decision, then follow section 3.3 of ' +
         'the pre-registration',
-    'snapshot-stale': 'read the unit journal and the ledger: the runner has written no snapshot for 25 hours'
+    'snapshot-stale': 'read the unit journal and the ledger: the runner has written no decision or snapshot for ' +
+        '25 hours'
 });
 
 // ------------------------------------------------------------------ small helpers
@@ -147,9 +154,10 @@ const EMPTY_SYSTEMD = Object.freeze({LoadState: null, ActiveState: null, SubStat
 // ------------------------------------------------------------------ the ledger
 
 /**
- * Reads ledger.jsonl read only and keeps the records the watcher needs. A missing file is an empty ledger.
- * @returns {{point0Ms: (number|null), snapshot: (Object|null), decisions: Array<number>, decisionAtMs: (number|null),
- *            stopped: (Object|null)}}
+ * Reads ledger.jsonl read only and keeps the records the watcher needs. A missing file is an empty ledger. The POINT0
+ * time counts only from the first line (kind `point0`, section 5.3); every other record needs a finite `atMs`.
+ * @returns {{point0Ms: (number|null), snapshot: (Object|null), decisionPoints: Set<number>,
+ *            decisionAtMs: (number|null), stopped: (Object|null)}}
  */
 function readLedger(ledgerPath, fsApi) {
     let text = '';
@@ -160,22 +168,29 @@ function readLedger(ledgerPath, fsApi) {
         text = '';
     }
     const out = {point0Ms: null, snapshot: null, decisionPoints: new Set(), decisionAtMs: null, stopped: null};
+    let first = true;
     for (const line of text.split('\n')) {
         if (line === '') {
             continue;
         }
+        const isFirst = first;
+        first = false;
         let rec;
         try {
             rec = JSON.parse(line);
         } catch (err) {
             continue;
         }
+        if (isFirst) {
+            if (isObject(rec) && rec.kind === 'point0' && Number.isInteger(rec.point0Ms)) {
+                out.point0Ms = rec.point0Ms;
+            }
+            continue;
+        }
         if (!isObject(rec) || !isFiniteNumber(rec.atMs)) {
             continue;
         }
-        if (rec.kind === 'point0' && isFiniteNumber(rec.point0Ms) && out.point0Ms === null) {
-            out.point0Ms = rec.point0Ms;
-        } else if (rec.kind === 'snapshot') {
+        if (rec.kind === 'snapshot') {
             out.snapshot = {atMs: rec.atMs, positionUsd: isFiniteNumber(rec.positionUsd) ? rec.positionUsd : null};
         } else if (rec.kind === 'decision' && isFiniteNumber(rec.pointMs)) {
             out.decisionPoints.add(rec.pointMs);
@@ -208,12 +223,13 @@ function deriveInactiveReason(systemd, hasStopped) {
     if (systemd.ActiveState === 'failed') {
         return 'failed';
     }
-    const exitedClean = systemd.ActiveState === 'inactive' && systemd.Result === 'success' &&
-        (systemd.ExecMainStatus === 0 || systemd.ExecMainStatus === null);
-    if (exitedClean && hasStopped && systemd.ExecMainStatus === 0) {
+    // `systemctl stop` ends a simple service with SIGTERM, which systemd counts as success: Result=success with an
+    // ExecMainStatus of 15, not 0. So "exited 0 or was stopped" is Result=success on an inactive unit.
+    const endedCleanly = systemd.ActiveState === 'inactive' && systemd.Result === 'success';
+    if (endedCleanly && hasStopped && systemd.ExecMainStatus === 0) {
         return 'stopped-by-runner';
     }
-    if (exitedClean && !hasStopped) {
+    if (endedCleanly && !hasStopped) {
         return 'stopped-by-operator';
     }
     return 'unknown';
@@ -227,17 +243,19 @@ function buildStatus({unit, systemd, ledger, nowMs}) {
     const unitActive = systemd.ActiveState === 'active';
     const inactiveReason = deriveInactiveReason(systemd, ledger.stopped !== null);
     const todayPoint = Math.floor(nowMs / DAY_MS) * DAY_MS + POINT_OFFSET_MS;
-    const started = ledger.point0Ms === null || nowMs >= ledger.point0Ms;
+    // Before point 0, or with no POINT0 line to read, the data checks do not apply (section 6).
+    const started = ledger.point0Ms !== null && nowMs >= ledger.point0Ms;
     const statusToday = ledger.decisionPoints.has(todayPoint);
-    const statusDue = nowMs >= todayPoint + (CHECK_OFFSET_MS - POINT_OFFSET_MS) &&
-        (ledger.point0Ms === null || todayPoint >= ledger.point0Ms);
+    // Strictly after 08:20 on a day that is point 0 or later.
+    const statusDue = started && todayPoint >= ledger.point0Ms && nowMs > todayPoint + DECISION_DUE_MS;
 
     const snapshotAgeMs = ledger.snapshot ? nowMs - ledger.snapshot.atMs : null;
+    const heartbeatMs = Math.max(ledger.decisionAtMs === null ? -Infinity : ledger.decisionAtMs,
+        ledger.snapshot ? ledger.snapshot.atMs : -Infinity);
     let snapshotStale = false;
-    if (ledger.snapshot) {
-        snapshotStale = snapshotAgeMs >= SNAPSHOT_MAX_AGE_MS;
-    } else {
-        snapshotStale = started;
+    if (started) {
+        snapshotStale = Number.isFinite(heartbeatMs) ? nowMs - heartbeatMs >= SNAPSHOT_MAX_AGE_MS :
+            nowMs > ledger.point0Ms + DECISION_DUE_MS;
     }
 
     const failing = [];
@@ -251,7 +269,7 @@ function buildStatus({unit, systemd, ledger, nowMs}) {
         failing.push('snapshot-stale');
     }
 
-    const beats = [ledger.decisionAtMs, ledger.snapshot ? ledger.snapshot.atMs : null].filter((v) => v !== null);
+    const beats = Number.isFinite(heartbeatMs) ? [heartbeatMs] : [];
     let lastPosition = ledger.snapshot ? ledger.snapshot.positionUsd : null;
     if (ledger.stopped && ledger.stopped.positionUsd !== null) {
         lastPosition = ledger.stopped.positionUsd;
@@ -445,10 +463,11 @@ async function main({env = process.env, now = () => Date.now(), exec, stderr, fs
                 const reason = inactiveReason || 'unknown';
                 out(alertLine(`${check}: unit ${config.unit} is not active (${reason})`, NEXT_ACTION[reason]));
             } else if (check === 'no-status-today') {
-                out(alertLine(`${check}: no decision recorded for today after 08:15 UTC`, NEXT_ACTION[check]));
+                out(alertLine(`${check}: no decision recorded for today after 08:20 UTC`, NEXT_ACTION[check]));
             } else {
                 const age = status.snapshot_age_hours === null ? 'none yet' : `${status.snapshot_age_hours} hours old`;
-                out(alertLine(`${check}: newest snapshot is stale (${age})`, NEXT_ACTION[check]));
+                out(alertLine(`${check}: no decision or snapshot for 25 hours (snapshot: ${age})`,
+                    NEXT_ACTION[check]));
             }
         }
     }

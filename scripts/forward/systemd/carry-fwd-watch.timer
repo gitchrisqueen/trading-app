@@ -1,5 +1,5 @@
-# Template of the liveness watcher's timer (issue #340): 08:15 UTC and then every hour at :15. Persistent=true runs one
-# missed check after downtime. Enable it only when the README's run order says so.
+# Template of the liveness watcher's timer (issue #340; section 6): 08:15 UTC and then every hour, at minute 15.
+# Persistent=true runs one missed check after downtime. Enable it only when the README's run order says so.
 
 [Unit]
 Description=Run the carry paper test liveness watcher at 08:15 UTC and then hourly

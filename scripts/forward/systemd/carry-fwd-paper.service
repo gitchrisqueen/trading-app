@@ -2,7 +2,7 @@
 # docs/go-no-go/forward-test-carry-testnet.md). Copy it, replace every <PLACEHOLDER>, and install the copy as a user
 # unit. See README.md in this folder. The runner holds no key: there is no EnvironmentFile= here, and none may be added.
 #
-#   <CHECKOUT>                  the dedicated clean checkout, at the forward frozen commit
+#   <CHECKOUT>                  the dedicated clean checkout, at the forward frozen commit; the unit sees it read-only
 #   <STATE_DIR>                 the attempt's state folder (it holds ledger.jsonl); the only path the unit may write
 #   <KILL_SWITCH_FILE>          the kill-switch path of the runner config
 #   <FORWARD_FROZEN_COMMIT>     the forward frozen commit (40 hex), from the freeze block
@@ -10,6 +10,9 @@
 #   <POINT0_ISO_UTC>            point 0, e.g. 2026-12-09T08:00:00Z, set by the operator after the freeze PR merges
 #
 # Section 5.1 allows these four Environment= lines and no other; the host is in the hashed config.
+# Section 9 item 7 sets the sandbox below. ProtectHome=tmpfs hides the whole home folder, so the checkout and the state
+# folder are bound back in, the first read-only and the second read-write. If node itself lives under the home folder,
+# add its folder to BindReadOnlyPaths= in the private copy. The unit needs outbound access to the public host only.
 
 [Unit]
 Description=Carry paper test runner (public market data only, no orders, no key)
@@ -30,8 +33,13 @@ Restart=on-failure
 RestartSec=60
 NoNewPrivileges=yes
 ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=<CHECKOUT>
+BindPaths=<STATE_DIR>
 PrivateTmp=yes
 ReadWritePaths=<STATE_DIR>
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
 
 [Install]
 WantedBy=default.target
