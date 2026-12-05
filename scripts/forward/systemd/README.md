@@ -106,8 +106,8 @@ static boot-readiness check of step 3.
 
 **The watcher timer, stated once.** `carry-fwd-watch.timer` stays disabled from the install on. Step 4 enables it,
 only for the watcher check on the rehearsal unit. Step 6 disables it again. Step 10 enables it for the last time, and
-only after the real unit has started. No other step of this order enables it ("A second attempt" below repeats the
-same rule for a new attempt).
+only after the real unit has started. No other step of this order enables it (the section on a new attempt, below,
+repeats the same rule).
 
 1. Install as above on the forward frozen commit. Leave `CARRY_FWD_POINT0` out of the real unit (delete that line or
    comment it out), because point 0 does not exist before the freeze PR merges. The real unit is not enabled until
