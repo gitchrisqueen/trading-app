@@ -1,5 +1,8 @@
 # Go/no-go results: out of sample, finalists, and the G1 verdict (T26)
 
+**Final verdict for G1 and G2, after the one holdout read:** [2026-12-05-go-no-go-verdict.md](2026-12-05-go-no-go-verdict.md).
+This report is the record made before that read and is not changed by it.
+
 Issue #71. This is the results PR that section 5 of the pre-registration
 ([preregistration.md](../go-no-go/preregistration.md)) asks for **before** the holdout is read. It commits every
 out-of-sample (OOS) figure, the finalist of each goal, and the parameter set each takes to the holdout. Backtest only:

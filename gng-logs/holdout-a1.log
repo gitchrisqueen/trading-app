@@ -1,0 +1,81 @@
+[gonogo] Guard call made once: seq 1, 2025-11-24T08:00:00.000Z to 2026-12-01T08:00:00.000Z
+[gonogo] Running g2 (carry) once over 2025-12-01T08:00:00.000Z to 2026-12-01T08:00:00.000Z
+[gonogo] Loaded 527040 1-minute bars (warm-up from 2025-11-30T08:00:00.000Z)
+[gonogo] Replayed 10000 bars
+[gonogo] Replayed 20000 bars
+[gonogo] Replayed 30000 bars
+[gonogo] Replayed 40000 bars
+[gonogo] Replayed 50000 bars
+[gonogo] Replayed 60000 bars
+[gonogo] Replayed 70000 bars
+[gonogo] Replayed 80000 bars
+[gonogo] Replayed 90000 bars
+[gonogo] Replayed 100000 bars
+[gonogo] Replayed 110000 bars
+[gonogo] Replayed 120000 bars
+[gonogo] Replayed 130000 bars
+[gonogo] Replayed 140000 bars
+[gonogo] Replayed 150000 bars
+[gonogo] Replayed 160000 bars
+[gonogo] Replayed 170000 bars
+[gonogo] Replayed 180000 bars
+[gonogo] Replayed 190000 bars
+[gonogo] Replayed 200000 bars
+[gonogo] Replayed 210000 bars
+[gonogo] Replayed 220000 bars
+[gonogo] Replayed 230000 bars
+[gonogo] Replayed 240000 bars
+[gonogo] Replayed 250000 bars
+[gonogo] Replayed 260000 bars
+[gonogo] Replayed 270000 bars
+[gonogo] Replayed 280000 bars
+[gonogo] Replayed 290000 bars
+[gonogo] Replayed 300000 bars
+[gonogo] Replayed 310000 bars
+[gonogo] Replayed 320000 bars
+[gonogo] Replayed 330000 bars
+[gonogo] Replayed 340000 bars
+[gonogo] Replayed 350000 bars
+[gonogo] Replayed 360000 bars
+[gonogo] Replayed 370000 bars
+[gonogo] Replayed 380000 bars
+[gonogo] Replayed 390000 bars
+[gonogo] Replayed 400000 bars
+[gonogo] Replayed 410000 bars
+[gonogo] Replayed 420000 bars
+[gonogo] Replayed 430000 bars
+[gonogo] Replayed 440000 bars
+[gonogo] Replayed 450000 bars
+[gonogo] Replayed 460000 bars
+[gonogo] Replayed 470000 bars
+[gonogo] Replayed 480000 bars
+[gonogo] Replayed 490000 bars
+[gonogo] Replayed 500000 bars
+[gonogo] Replayed 510000 bars
+[gonogo] Replayed 520000 bars
+# Go/no-go holdout read gng-holdout-a1
+
+Writer `gng-holdout`, approval id `ruling-269-2026-12-03`, commit `05736f0ccb9946e13ae0c839450672950d9c3ef6`. One guard call (purpose gonogo) for 2025-11-24T08:00:00.000Z to 2026-12-01T08:00:00.000Z; each finalist ran once over 2025-12-01T08:00:00.000Z to 2026-12-01T08:00:00.000Z.
+
+## G1: not run
+
+No finalist was given for this goal: not run.
+
+## G2: consistent
+
+Config `backtests/go-no-go/g2-carry.run.json` sha256 `ffd3d0c8455586a8d29f78414c323fdf7a1edc9644676fc5ef86c5440d7a3f07`, strategy carry.
+
+| Check | Value | Threshold | Result | Reason |
+|---|---|---|---|---|
+| H1 | n/a | mean R above 0 | n/a | applies to R strategies only |
+| H2 | 4.5910 | Sharpe ratio (BTC; for carry, the judged series) above 0 | holds |  |
+| H3 | 0.0035 | maximum drawdown of the daily equity at most 20% | holds |  |
+| H4 | n/a | mean R above the random-entry median (primary model) | n/a | applies to R strategies only |
+| H5 | 0.0000 | no halt | holds |  |
+| H6 | n/a | Sharpe ratio at or above the perpetual_long Sharpe ratio | n/a | applies to strategies under D only |
+
+Holdout trades with an R multiple: 0. Random entry p50 n/a, p95 n/a. Judged series: carry_judged_usd.
+
+The holdout checks are point estimates. Twelve months cannot prove an edge; they can only contradict one. The holdout is now spent: it is not read again under this or any other approval id, and nothing here changes a finalist, a parameter set, a criterion or a sentence of section 6.
+
+[gonogo] Wrote runs/gng-holdout-a1-result.json

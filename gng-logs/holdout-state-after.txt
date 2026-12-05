@@ -1,0 +1,27 @@
+# Holdout data state after the fetch, read 2026-12-05T05:37:11Z
+$ sha256sum data/deribit/BTC-PERPETUAL/1/manifest.json data/deribit/BTC-PERPETUAL/funding.csv
+ce4909bf8ed1067a24b8965dd7bc20406ce5c72129cbc115b35f1207df0f4f29  data/deribit/BTC-PERPETUAL/1/manifest.json
+f63846797f6c7c62fd4fac5f30ee719e635f41dc7403c2f3e4510a8b9d840c10  data/deribit/BTC-PERPETUAL/funding.csv
+$ npm run -s eval:holdout
+holdout start (UTC): 2025-12-01T00:00:00.000Z
+holdout end (UTC):   open-ended
+boundary frozen at:  2026-12-02
+access log verifies: yes
+go/no-go reads:      1
+log head:            44e65ae0c6c4472dafb3bc628b980c61d59296d4fd4e060c1828caf5ac79866b
+$ git status --porcelain   (gng ledgers restored after the read)
+ M eval/holdout-access.jsonl
+?? eval/trials/gng-g1-zones-legacy-reference-costs2x.jsonl
+?? eval/trials/gng-g1-zones-legacy-reference.jsonl
+?? eval/trials/gng-g1-zones-spec.jsonl
+?? eval/trials/gng-g2-carry.costs2x.jsonl
+?? eval/trials/gng-g2-carry.jsonl
+?? eval/trials/gng-g2-tsmom-long-only.costs2x.jsonl
+?? eval/trials/gng-g2-tsmom-long-only.jsonl
+?? eval/trials/gng-g2-tsmom-long-short.costs2x.jsonl
+?? eval/trials/gng-g2-tsmom-long-short.jsonl
+?? eval/trials/gng-g2-v01c-portfolio.jsonl
+?? eval/trials/gng-g2-v02-slow-trend.jsonl
+?? eval/trials/gng-g2-v03-zone-break.jsonl
+?? eval/trials/gng-g2-v04-funding-decile.jsonl
+?? eval/trials/gng-g2-v08a-exit.jsonl
