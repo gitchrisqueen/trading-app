@@ -702,3 +702,46 @@ function openLedgerSafe() {
         return false;
     }
 }
+
+describe('a hand-written stopped line breaks verifyChain when its lastSnapshotSeq is wrong (issue #356)', () => {
+    /** Rewrite the ledger's last line through `edit`, as a forger with write access would; returns its seq. */
+    const forgeLast = (edit) => {
+        const lines = linesOf();
+        const last = JSON.parse(lines[lines.length - 1]);
+        edit(last);
+        lines[lines.length - 1] = JSON.stringify(last);
+        fs.writeFileSync(fileOf(), lines.join('\n') + '\n');
+        return lines.length - 1;
+    };
+    /** The handle was opened before the forgery; verifyChain reads the file again. openLedger must refuse it. */
+    const expectBad = (handle, seq) => {
+        const result = handle.verifyChain();
+        expect(result.ok).toBe(false);
+        expect(result.firstBadSeq).toBe(seq);
+        expect(() => openLedger({dir})).toThrow(LedgerError);
+    };
+
+    test('a non-null lastSnapshotSeq with no snapshot fails', () => {
+        const ledger = fresh();
+        ledger.append('stopped', SAMPLES.stopped);
+        expectBad(ledger, forgeLast((line) => {
+            line.lastSnapshotSeq = 5;
+        }));
+    });
+
+    test('a null lastSnapshotSeq after a snapshot, and a stale one, fail; the true one passes', () => {
+        const ledger = fresh();
+        ledger.append('snapshot', SAMPLES.snapshot);
+        const newest = ledger.append('snapshot', SAMPLES.snapshot).seq;
+        ledger.append('stopped', Object.assign(clone(SAMPLES.stopped), {lastSnapshotSeq: newest}));
+        expect(openLedger({dir}).verifyChain().ok).toBe(true);
+        const original = linesOf();
+        expectBad(ledger, forgeLast((line) => {
+            line.lastSnapshotSeq = null;
+        }));
+        fs.writeFileSync(fileOf(), original.join('\n') + '\n');
+        expectBad(ledger, forgeLast((line) => {
+            line.lastSnapshotSeq = newest - 1;
+        }));
+    });
+});

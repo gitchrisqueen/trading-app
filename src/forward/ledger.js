@@ -174,6 +174,16 @@ function crossProblem(kind, record) {
     return null;
 }
 
+/**
+ * The rule between a `stopped` line and the lines before it: `lastSnapshotSeq` is the newest snapshot's `seq`, or null
+ * when no snapshot came before. `newestSnapshotSeq` is that seq, or null. One helper, used by `append` and by
+ * `verifyChain`, so the write and the read cannot disagree.
+ */
+function stoppedProblem(record, newestSnapshotSeq) {
+    return record.lastSnapshotSeq === newestSnapshotSeq ? null :
+        'lastSnapshotSeq must be the newest snapshot\'s seq, or null when there is none';
+}
+
 /** The ordered line object for a validated record. */
 function lineObject(seq, kind, prev, record) {
     const out = {seq, kind, prev};
@@ -310,6 +320,7 @@ function parseLine(text) {
  */
 function checkLines({lines, torn}) {
     let prev = GENESIS_PREV;
+    let newestSnapshotSeq = null;
     for (let i = 0; i < lines.length; i++) {
         const bad = (reason) => ({ok: false, lines: lines.length, headSha256: null, firstBadSeq: i, reason});
         if (torn && i === lines.length - 1) {
@@ -330,9 +341,13 @@ function checkLines({lines, torn}) {
         if (entry.kind === 'stopped' && i !== lines.length - 1) {
             return bad('stopped is not the last line');
         }
-        const problem = fieldProblem(entry.kind, entry, ['seq', 'kind', 'prev']);
+        const problem = fieldProblem(entry.kind, entry, ['seq', 'kind', 'prev']) ||
+            (entry.kind === 'stopped' ? stoppedProblem(entry, newestSnapshotSeq) : null);
         if (problem) {
             return bad(problem);
+        }
+        if (entry.kind === 'snapshot') {
+            newestSnapshotSeq = i;
         }
         if (JSON.stringify(lineObject(i, entry.kind, prev, entry)) !== lines[i]) {
             return bad('the line is not in the form append writes');
@@ -385,10 +400,9 @@ class Ledger {
         if (kind === 'stopped') {
             // `lastSnapshotSeq` names the newest snapshot, or is null when the run stopped before its first one.
             const lastSnapshot = this.last('snapshot');
-            if ((lastSnapshot === null) !== (copy.lastSnapshotSeq === null) ||
-                (lastSnapshot !== null && lastSnapshot.seq !== copy.lastSnapshotSeq)) {
-                throw new LedgerError('stopped: lastSnapshotSeq must be the newest snapshot\'s seq, or null when ' +
-                    'there is none', 'BAD_RECORD');
+            const stopProblem = stoppedProblem(copy, lastSnapshot === null ? null : lastSnapshot.seq);
+            if (stopProblem) {
+                throw new LedgerError(`stopped: ${stopProblem}`, 'BAD_RECORD');
             }
         }
         const text = JSON.stringify(lineObject(this._seq, kind, this._prev, copy));
