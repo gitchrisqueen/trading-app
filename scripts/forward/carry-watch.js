@@ -441,6 +441,10 @@ function readConfig(env) {
         return {config: null,
             error: alertLine(`${ENV_UNIT} is not a unit name`, 'use the runner unit, ending in .service')};
     }
+    if (/\.jsonl$/.test(ledger) && path.basename(ledger) !== LEDGER_FILE) {
+        return {config: null,
+            error: alertLine(`${ENV_LEDGER} must name ${LEDGER_FILE} or its folder`, 'fix the drop-in')};
+    }
     for (const [name, value] of [[ENV_LEDGER, ledger], [ENV_STATUS, status]]) {
         if (!path.isAbsolute(value)) {
             return {config: null, error: alertLine(`${name} must be an absolute path`, 'fix the drop-in')};

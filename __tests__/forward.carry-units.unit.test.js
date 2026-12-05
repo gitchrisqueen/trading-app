@@ -109,7 +109,8 @@ describe('carry-fwd-watch.service and its timer', () => {
     test('the watcher has the runner sandbox, with the ledger folder read-only and no network family', () => {
         expect(one(service, 'Service', 'ProtectHome')).toBe('tmpfs');
         expect(one(service, 'Service', 'ReadOnlyPaths')).toBe('<STATE_DIR>');
-        expect(values(service, 'Service', 'BindReadOnlyPaths').sort()).toEqual(['<CHECKOUT>', '<STATE_DIR>']);
+        expect(values(service, 'Service', 'BindReadOnlyPaths').sort()).toEqual(['%t/systemd', '<CHECKOUT>',
+            '<STATE_DIR>']);
         expect(one(service, 'Service', 'BindPaths')).toBe('<WATCH_STATE_DIR>');
         expect(one(service, 'Service', 'RestrictAddressFamilies')).toBe('AF_UNIX');
         expect(one(service, 'Service', 'CapabilityBoundingSet')).toBe('');
@@ -200,12 +201,18 @@ describe('README', () => {
     });
 
     test('has the commands the operator needs: linger, enable, daemon-reload, timer start and stop', () => {
-        for (const cmd of ['loginctl enable-linger', 'systemctl --user enable carry-fwd-paper.service',
+        for (const cmd of ['loginctl enable-linger', 'systemctl --user enable --now carry-fwd-paper.service', 'systemctl --user cat carry-fwd-watch.service',
+            'node scripts/forward/carry-paper.js --preflight', 'loginctl show-user',
             'systemctl --user daemon-reload', 'systemctl --user enable --now carry-fwd-watch.timer',
             'systemctl --user disable --now carry-fwd-watch.timer', 'reset-failed', 'journalctl --user',
             '20-rehearsal-bind.conf']) {
             expect(text).toContain(cmd);
         }
+    });
+
+    test('tells the daily reader to treat a missing or old status file as a dead watcher', () => {
+        expect(text).toMatch(/checked_at[^.]*more than 2 hours/);
+        expect(text).toMatch(/not enabled until\s+step 10/);
     });
 
     test('names the source of the STATUS check', () => {

@@ -727,6 +727,14 @@ describe('configuration', () => {
         expect(exec).not.toHaveBeenCalled();
     });
 
+    test('refuses a ledger path that ends in .jsonl but is not ledger.jsonl', async () => {
+        const dir = tmpDir();
+        const r = await run({dir, ledger: null, env: {CARRY_FWD_WATCH_LEDGER: path.join(dir, 'ledgr.jsonl')}});
+        expect(r.code).toBe(2);
+        expect(r.stderr[0]).toContain('must name ledger.jsonl or its folder');
+        expect(r.status).toBeNull();
+    });
+
     test('refuses a relative status or ledger path', async () => {
         const a = await run({env: {CARRY_FWD_WATCH_STATUS: 'status.json'}});
         expect(a.code).toBe(2);

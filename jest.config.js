@@ -354,7 +354,7 @@ module.exports = {
             "lines": 99
         },
         // Carry paper test liveness watcher (issue #340). Floors just under measured 2026-12-05
-        // (99.22 / 91.74 / 94.11 / 99.58); the uncovered code is the default executor line of runOnce().
+        // (99.22 / 91.9 / 94.11 / 99.59); the uncovered code is the default parameters in the runOnce() signature.
         "**/scripts/forward/carry-watch.js": {
             "statements": 99,
             "branches": 91,

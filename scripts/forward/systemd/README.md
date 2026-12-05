@@ -38,7 +38,10 @@ writes the first line of its ledger.
   path under the home folder, so a kill-switch file elsewhere would read as "no such file" for the whole attempt.
 - The units run `/usr/bin/env node`, so `node` must be on the user manager's `PATH`. If it is not, put the absolute path
   of `node` in the private copy of `ExecStart=`. If `node` lives under the home folder, bind its folder read-only too.
-- Lingering lets the units run and survive a reboot with no login session: `loginctl enable-linger <user>`.
+- Lingering lets the units run and survive a reboot with no login session: `loginctl enable-linger <user>`. Check it
+  with `loginctl show-user <user> -p Linger`, which must print `Linger=yes`.
+- Keep the scratch folder of the rehearsal out of the system temporary folders (the units have `PrivateTmp=yes`) and
+  outside the checkout. Under the home folder it is only visible if it is bound, as step 2 and step 4 do.
 - After every edit of a unit, a drop-in or the timer, run `systemctl --user daemon-reload`. Without it the running
   manager keeps the old values.
 
@@ -48,41 +51,60 @@ The order is the one of section 6, so that the watcher is proved on a rehearsal 
 alerts on the real attempt's empty ledger. The checks of section 6 that need no unit (reproduction, public data, point
 0, host, frozen state, kill switch) come first and are not repeated here. The state-folder check comes last.
 
-1. Install as above on the forward frozen commit. Enable the real runner unit but do not start it:
-   `systemctl --user enable carry-fwd-paper.service`. Leave `CARRY_FWD_POINT0` out of the real unit (delete that line or
-   comment it out), because point 0 does not exist before the freeze PR merges. Do not enable the timer.
+1. Install as above on the forward frozen commit. Leave `CARRY_FWD_POINT0` out of the real unit (delete that line or
+   comment it out), because point 0 does not exist before the freeze PR merges. The real unit is not enabled until
+   step 10: an enabled unit would start at the reboot of step 3, refuse to run without point 0, and use up its start
+   limit. Do not enable the timer.
 2. Make the rehearsal unit, `carry-fwd-rehearsal.service`: a copy of `carry-fwd-paper.service` whose `ExecStart=` adds
    `--scratch-state <SCRATCH>`, with `BindPaths=` and `ReadWritePaths=` set to the scratch folder (not the state
    folder) and a throwaway valid `CARRY_FWD_POINT0` at least 7 days after the day of the check, not before
    2026-12-09 08:00 UTC. Run `systemctl --user daemon-reload`.
 3. Enable and start the rehearsal unit, then reboot the host with no login session:
    `systemctl --user enable --now carry-fwd-rehearsal.service`. After the reboot,
-   `systemctl --user is-active carry-fwd-rehearsal.service` prints `active`, and its journal shows the runner waiting
-   for its point 0.
-4. Point the watcher at the rehearsal unit: add a second drop-in, `20-rehearsal-bind.conf`, to the watcher's drop-in
-   folder. It sets `CARRY_FWD_WATCH_UNIT`, `CARRY_FWD_WATCH_LEDGER` and `CARRY_FWD_WATCH_STATUS` again for the
-   rehearsal (a later drop-in wins), and adds `BindReadOnlyPaths=<SCRATCH>` and `ReadOnlyPaths=<SCRATCH>`. Run
-   `systemctl --user daemon-reload` and `systemctl --user enable --now carry-fwd-watch.timer`. The scratch ledger must
-   hold its POINT0 line first. Read the next run with `journalctl --user -u carry-fwd-watch.service --since <time>`: it
-   shows no `ALERT`, and the status file shows `unit_active: true`. A watcher that cannot see the scratch folder writes
-   `ledger-unreadable` instead, which proves the bind is wrong; fix it before going on.
+   `systemctl --user is-active carry-fwd-rehearsal.service` prints `active`, its journal shows the runner waiting
+   for its point 0, and `systemctl --user is-enabled carry-fwd-paper.service` does not print `enabled`.
+4. Point the watcher at the rehearsal unit with a second drop-in, `20-rehearsal-bind.conf`, in the watcher's drop-in
+   folder. A later drop-in wins, so it repeats the three variables and adds the binds. The status file must lie in
+   `<WATCH_STATE_DIR>`, the only writable folder:
+
+   ```ini
+   [Service]
+   Environment=CARRY_FWD_WATCH_UNIT=carry-fwd-rehearsal.service
+   Environment=CARRY_FWD_WATCH_LEDGER=<SCRATCH>/ledger.jsonl
+   Environment=CARRY_FWD_WATCH_STATUS=<WATCH_STATE_DIR>/carry-fwd-watch-status.json
+   BindReadOnlyPaths=<SCRATCH>
+   ReadOnlyPaths=<SCRATCH>
+   ```
+
+   Then run `systemctl --user daemon-reload` and `systemctl --user enable --now carry-fwd-watch.timer`. The scratch
+   ledger must hold its POINT0 line first. Enabling the timer may run one catch-up check at once, which is expected.
+   Read the next run with `journalctl --user -u carry-fwd-watch.service --since <time>` and `cat` the status file: the
+   journal shows no `ALERT`, the status file shows `unit_active: true`, and its `systemd.ActiveState` is `active`, not
+   `null`. A `null` there means the watcher cannot reach the user manager (see the comment in the unit). A watcher that
+   cannot see the scratch folder writes `ledger-unreadable` instead: fix the bind before going on.
 5. Stop the rehearsal unit with `systemctl --user stop carry-fwd-rehearsal.service`. The timer fires at minute 15 of
    the hour, so wait up to an hour. The watcher's journal then shows one `ALERT` line, and the status file shows
    `unit_active: false`, `inactive_reason: "stopped-by-operator"` and `failing_checks: ["unit-inactive"]`.
-6. Remove the rehearsal unit and its leftovers: `systemctl --user disable --now carry-fwd-rehearsal.service`, delete its
+6. Remove the rehearsal drop-in and disable the timer first, so that no run starts against a folder that is gone:
+   delete `20-rehearsal-bind.conf`, run `systemctl --user daemon-reload`, then
+   `systemctl --user disable --now carry-fwd-watch.timer`. `systemctl --user list-timers carry-fwd-watch.timer` must
+   list nothing.
+7. Remove the rehearsal unit and its leftovers: `systemctl --user disable --now carry-fwd-rehearsal.service`, delete its
    unit file, `systemctl --user daemon-reload`, `systemctl --user reset-failed carry-fwd-rehearsal.service`, and trash
    the scratch folder, the rehearsal's status file and its `.alerts.json` dedup record.
-7. Remove the `20-rehearsal-bind.conf` drop-in and disable the timer, so that the watcher points at the real unit again.
-   Run `systemctl --user daemon-reload`, then `systemctl --user disable --now carry-fwd-watch.timer`. Check that
-   `systemctl --user list-timers carry-fwd-watch.timer` lists nothing.
-8. Check the restored values: `systemctl --user show -p Environment carry-fwd-watch.service` names the real unit and
-   ledger. Then run the state-folder check of section 6, the last check, with a throwaway `CARRY_FWD_POINT0` set in
-   the shell only, never in the unit.
-9. Run the freeze: open the freeze PR and merge it. Repeat the state-folder check with the real value and record it
-   as a comment on the freeze PR.
-10. Set `CARRY_FWD_POINT0` in the real unit, start it, and only then enable the timer. Run
-    `systemctl --user daemon-reload` and `systemctl --user start carry-fwd-paper.service`, check that it waits for
-    point 0, and then run `systemctl --user enable --now carry-fwd-watch.timer`.
+8. Check the restored values: `systemctl --user cat carry-fwd-watch.service` shows the real unit and ledger and no
+   rehearsal drop-in. Then run the state-folder check of section 6, the last check, on the real attempt's config with a
+   throwaway `CARRY_FWD_POINT0` set in the shell only, never in the unit:
+   `CARRY_FWD_EXPECTED_COMMIT=<commit> CARRY_FWD_CONFIG_SHA256=<sha> TRADING_KILL_SWITCH_FILE=<kill-switch path>
+   CARRY_FWD_POINT0=<throwaway> node scripts/forward/carry-paper.js --preflight`, in the checkout. It must refuse if
+   the state folder is not empty, and it writes nothing.
+9. Run the freeze: open the freeze PR and merge it. Repeat the state-folder check of step 8 with the real
+   `CARRY_FWD_POINT0` and record its output as a comment on the freeze PR.
+10. Set `CARRY_FWD_POINT0` in the real unit, start it, and enable the timer. Run `systemctl --user daemon-reload`, then
+    `systemctl --user enable --now carry-fwd-paper.service`, check that it waits for point 0, and then run
+    `systemctl --user enable --now carry-fwd-watch.timer`. After point 0's 08:20 UTC, the next hourly status file must
+    show `status_line_today: true` and a `last_heartbeat` that is not `null`. If it does not, the ledger path in the
+    drop-in is wrong: fix it.
 
 If a step fails halfway, stop the unit, run `systemctl --user reset-failed <unit>`, and make sure the state folder (or
 the scratch folder) is empty again before trying the step once more: the runner refuses to create a ledger where one
@@ -112,6 +134,10 @@ stop is 0: a stop that left a position open keeps alerting, because the evaluati
   or the run failed (it then writes one `ALERT` line); 2 for a bad configuration. The unit is killed after 120 s.
 
 ## The status file
+
+The status file is the only channel by which a stop is reported, and it is read once a day. **Check `checked_at`
+first.** A missing file, or a `checked_at` more than 2 hours old, means the watcher is dead (the timer is off, or a run
+died before it wrote), and the reader reports that before reading any other field.
 
 One JSON object, schema `carry-fwd-watch-status/1`, with exactly these fields:
 

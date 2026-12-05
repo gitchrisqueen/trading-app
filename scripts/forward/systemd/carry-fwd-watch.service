@@ -8,8 +8,11 @@
 #
 # The sandbox is the runner's (section 9 item 7), with the state folder read-only (section 6) and one change: the
 # watcher runs `systemctl --user show`, which talks to the user manager over a unix socket, so it allows AF_UNIX and
-# no network family. It reads the ledger and posts nothing, so it needs no credential and no network. Where it runs,
-# `systemctl --user` needs the user manager's XDG_RUNTIME_DIR, which a user unit has.
+# no network family. It reads the ledger and posts nothing, so it needs no credential and no network.
+# ProtectHome=tmpfs also hides the runtime folder under /run/user, where the user manager's private socket lives, so
+# that socket's folder is bound back read-only (connecting to a socket needs no write access). This is not tested off
+# the host: README step 4 shows a null `systemd` block in the status file if it is wrong. If the rehearsal shows that,
+# bind %t/bus read-only as well in the private copy.
 
 [Unit]
 Description=Carry paper test liveness watcher (reads the unit state and the ledger, no key, no network)
@@ -24,6 +27,7 @@ ProtectSystem=strict
 ProtectHome=tmpfs
 BindReadOnlyPaths=<CHECKOUT>
 BindReadOnlyPaths=<STATE_DIR>
+BindReadOnlyPaths=%t/systemd
 BindPaths=<WATCH_STATE_DIR>
 PrivateTmp=yes
 ReadOnlyPaths=<STATE_DIR>
