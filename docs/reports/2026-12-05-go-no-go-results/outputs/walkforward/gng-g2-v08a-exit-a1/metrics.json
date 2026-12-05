@@ -1,0 +1,173 @@
+{
+  "id": "gng-g2-v08a-exit-a1",
+  "config_sha256": "ea25e33f9defc01473d0c9a4ba80a6c9667778eed01bc9e0369070830a0d8a22",
+  "counts": {
+    "folds": 22,
+    "candidates": 1,
+    "train_runs": 22,
+    "test_runs": 0,
+    "runs": 22
+  },
+  "window": {
+    "from": "2020-05-01T08:00:00.000Z",
+    "to": "2025-11-01T08:00:00.000Z"
+  },
+  "decay": {
+    "folds_traded": 0,
+    "folds_with_test_trades": 0,
+    "train_mean_r": null,
+    "test_mean_r": null,
+    "decay_r": null
+  },
+  "warnings": [
+    "22 of 22 folds had no selectable candidate and are scored flat (no trades, no test run).",
+    "The stitched out-of-sample log has 0 trades with an R multiple, below the go/no-go floor of 100 (docs/plans/strategy-alignment-plan.md, section 6)."
+  ],
+  "trial_count_note": "22 trials in the ledger for this walk-forward: 22 training and 0 test runs, from 22 folds x 1 candidates",
+  "out_of_sample": {
+    "sample": {
+      "trades": 0,
+      "seed": 1,
+      "bootstrap_reps": 10000,
+      "funding_modelled": null
+    },
+    "exclusions": {
+      "trades_in_log": 0,
+      "trades_in_metrics": 0,
+      "trades_excluded": 0,
+      "excluded_by_reason": {},
+      "never_filled_brackets": 0,
+      "open_at_end_of_run": 0
+    },
+    "warnings": [
+      "No trades with an R multiple: no metric is defined."
+    ],
+    "win_rate": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "expectancy_r": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "median_r": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "profit_factor": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "average_win_r": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "average_loss_r": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "max_drawdown_r": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "longest_losing_streak": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "exposure": {
+      "value": 0,
+      "n": 0,
+      "in_position_minutes": 0,
+      "window_minutes": 2894400
+    },
+    "trades_per_month": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "best_year_share_of_total_r": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "best_5pct_trades_share_of_total_r": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "fees_r": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "funding_r": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "min_detectable_edge_r": {
+      "value": null,
+      "reason": "no trades",
+      "n": 0
+    },
+    "max_drawdown_pct": [],
+    "by_year": [
+      {
+        "year": 2020,
+        "n": 0,
+        "total_r": null,
+        "mean_r": null,
+        "win_rate": null,
+        "small_sample": true
+      },
+      {
+        "year": 2021,
+        "n": 0,
+        "total_r": null,
+        "mean_r": null,
+        "win_rate": null,
+        "small_sample": true
+      },
+      {
+        "year": 2022,
+        "n": 0,
+        "total_r": null,
+        "mean_r": null,
+        "win_rate": null,
+        "small_sample": true
+      },
+      {
+        "year": 2023,
+        "n": 0,
+        "total_r": null,
+        "mean_r": null,
+        "win_rate": null,
+        "small_sample": true
+      },
+      {
+        "year": 2024,
+        "n": 0,
+        "total_r": null,
+        "mean_r": null,
+        "win_rate": null,
+        "small_sample": true
+      },
+      {
+        "year": 2025,
+        "n": 0,
+        "total_r": null,
+        "mean_r": null,
+        "win_rate": null,
+        "small_sample": true
+      }
+    ]
+  }
+}

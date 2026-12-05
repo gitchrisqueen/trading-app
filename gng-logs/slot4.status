@@ -1,0 +1,34 @@
+2026-12-04T05:03:12Z slot4 queue start
+2026-12-04T05:03:12Z start gng-g2-v08a-exit-a1
+2026-12-04T05:15:29Z end gng-g2-v08a-exit-a1 exit=0
+2026-12-04T05:15:29Z start gng-g2-v01c-portfolio-a1
+2026-12-04T05:25:14Z end gng-g2-v01c-portfolio-a1 exit=0
+2026-12-04T05:25:14Z start report gng-g2-v01c-portfolio-a1-01-BTC-PERPETUAL-daily
+2026-12-04T05:25:19Z end report gng-g2-v01c-portfolio-a1-01-BTC-PERPETUAL-daily exit=0
+2026-12-04T05:25:19Z start report gng-g2-v01c-portfolio-a1-02-ETH-PERPETUAL-daily
+2026-12-04T05:25:24Z end report gng-g2-v01c-portfolio-a1-02-ETH-PERPETUAL-daily exit=0
+2026-12-04T05:25:24Z start gng-g2-tsmom-long-short-a1
+2026-12-04T05:26:26Z end gng-g2-tsmom-long-short-a1 exit=0
+2026-12-04T05:26:26Z start report gng-g2-tsmom-long-short-a1
+2026-12-04T05:26:48Z end report gng-g2-tsmom-long-short-a1 exit=0
+2026-12-04T05:26:48Z start gng-g2-tsmom-long-only-a1
+2026-12-04T05:27:27Z end gng-g2-tsmom-long-only-a1 exit=0
+2026-12-04T05:27:27Z start report gng-g2-tsmom-long-only-a1
+2026-12-04T05:27:43Z end report gng-g2-tsmom-long-only-a1 exit=0
+2026-12-04T05:27:43Z start gng-g2-carry-a1
+2026-12-04T05:28:30Z end gng-g2-carry-a1 exit=0
+2026-12-04T05:28:30Z start report gng-g2-carry-a1
+2026-12-04T05:28:47Z end report gng-g2-carry-a1 exit=0
+2026-12-04T05:28:47Z start gng-g2-tsmom-long-short.costs2x-a1
+2026-12-04T05:29:45Z end gng-g2-tsmom-long-short.costs2x-a1 exit=0
+2026-12-04T05:29:45Z start report gng-g2-tsmom-long-short.costs2x-a1
+2026-12-04T05:30:12Z end report gng-g2-tsmom-long-short.costs2x-a1 exit=0
+2026-12-04T05:30:12Z start gng-g2-tsmom-long-only.costs2x-a1
+2026-12-04T05:30:54Z end gng-g2-tsmom-long-only.costs2x-a1 exit=0
+2026-12-04T05:30:54Z start report gng-g2-tsmom-long-only.costs2x-a1
+2026-12-04T05:31:12Z end report gng-g2-tsmom-long-only.costs2x-a1 exit=0
+2026-12-04T05:31:12Z start gng-g2-carry.costs2x-a1
+2026-12-04T05:31:54Z end gng-g2-carry.costs2x-a1 exit=0
+2026-12-04T05:31:54Z start report gng-g2-carry.costs2x-a1
+2026-12-04T05:32:12Z end report gng-g2-carry.costs2x-a1 exit=0
+2026-12-04T05:32:12Z slot4 queue done

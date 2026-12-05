@@ -1,0 +1,3203 @@
+{
+  "trials": {
+    "n": 143,
+    "distinct_configurations": 143,
+    "new_trials": 664,
+    "duplicate_records": 521,
+    "started": 665,
+    "finished": 647,
+    "failed": 0,
+    "abandoned": 13,
+    "amended": 5,
+    "repeats": 1,
+    "with_sharpe": 637,
+    "walk_forwards": 8
+  },
+  "dispersion": {
+    "used": "all_windows",
+    "all_windows": {
+      "trials": 116,
+      "variance": 0.03592430575706555
+    },
+    "one_per_set": {
+      "trials": 116,
+      "variance": 0.03315403701318769
+    }
+  },
+  "dispersion_weekly_return": {
+    "used": "all_windows",
+    "all_windows": {
+      "trials": 52,
+      "variance": 0.01786873783467308
+    },
+    "one_per_set": {
+      "trials": 52,
+      "variance": 0.01460034520606007
+    }
+  },
+  "effective_trials": {
+    "value": null,
+    "mean_correlation": null,
+    "pairs": 0,
+    "reason": "the series do not cover the same weeks"
+  },
+  "thresholds": {
+    "dsr_min": 0.95,
+    "pbo_max": 0.25,
+    "spa_p_max": 0.05
+  },
+  "families": {
+    "diag-192-resting-entry": {
+      "counts": {
+        "started": 1,
+        "finished": 1,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 1,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_a93f877baeccbb5c",
+        "run_id": "v02-gate-on-after184",
+        "param_hash": "c146a352be834315bd09f610722a9faff3079854c038a654afb00df5b4699f02",
+        "weekly_sharpe": -0.30136133246668106,
+        "weeks": 53
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 2.771132153149112e-13,
+        "z": -7.211294004318784,
+        "sharpe_sd": 0.11154569839508355,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 53,
+        "moments": {
+          "weeks": 53,
+          "mean": -0.4356986981132075,
+          "sd": 1.4457684220698053,
+          "sharpe": -0.30136133246668106,
+          "sharpe_annualised": -2.1731474733015386,
+          "skew": -1.5983402950169905,
+          "kurtosis": 6.667777902021897
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "too_few_parameter_sets",
+        "detail": "1 parameter set(s): ranking needs at least 2",
+        "value": null,
+        "parameter_sets": 1,
+        "blocks": 16,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_a93f877baeccbb5c"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) v02-gate-on-after184 (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 1,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "v02-gate-on-after184"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "gng-g1-zones-legacy-ref": {
+      "counts": {
+        "started": 24,
+        "finished": 24,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 24,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 23
+      },
+      "candidate": null,
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "walk_forwards": [
+        {
+          "id": "gng-g1-zones-legacy-reference-a1",
+          "config12": "0967737a25e5",
+          "family": "gng-g1-zones-legacy-ref",
+          "folds": 22,
+          "candidates": 1,
+          "status": "complete",
+          "train": {
+            "expected": 22,
+            "seen": 22,
+            "finished": 22,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "test": {
+            "expected_at_most": 22,
+            "seen": 2,
+            "finished": 2,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "flat_folds": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22
+          ],
+          "not_finished": [],
+          "duplicates": [],
+          "trial_ids": [
+            "tr_99c80328fb47f64f",
+            "tr_60176ec37c447511",
+            "tr_0f5b19396ba9af6f",
+            "tr_aab1f82e7a4ef691",
+            "tr_ffb19618f7de556f",
+            "tr_90fff2b7709b13ee",
+            "tr_431210f196c084bf",
+            "tr_c4c474f09a8888c2",
+            "tr_af56b41f18b30a6f",
+            "tr_5b88af45965c6cb6",
+            "tr_2cbe64df0613484a",
+            "tr_94abec61b54106ca",
+            "tr_0e3f496da6c0f183",
+            "tr_d61f07743b3a4018",
+            "tr_0acc09d1fc314271",
+            "tr_b76eeec25ca1a878",
+            "tr_4307ebb6ffdb3719",
+            "tr_1d63c89b31a3d0ff",
+            "tr_7811b7d07bcc5030",
+            "tr_855ca39b7e3f8487",
+            "tr_8e38f27abcf02367",
+            "tr_73b4ad391c614379",
+            "tr_238f04489ddda5a2",
+            "tr_c4c386f7ac696865"
+          ],
+          "series": {
+            "week_start": "2020-04-27",
+            "weeks": 288,
+            "test_trials": [
+              "tr_0f5b19396ba9af6f",
+              "tr_2cbe64df0613484a"
+            ],
+            "flat_folds": [
+              1,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22
+            ]
+          },
+          "candidate": {
+            "weekly_sharpe": -0.00851055641934069,
+            "weeks": 288
+          },
+          "dsr": {
+            "status": "ok",
+            "reason": null,
+            "value": 1.821296807762428e-18,
+            "z": -8.689430963566396,
+            "sharpe_sd": 0.058868992934230875,
+            "expected_max_sharpe": 0.5030274935773364,
+            "trials": 143,
+            "variance": 0.03592430575706555,
+            "finished_trials": 116,
+            "weeks": 288,
+            "moments": {
+              "weeks": 288,
+              "mean": -0.01128446180555555,
+              "sd": 1.3259370186314743,
+              "sharpe": -0.00851055641934069,
+              "sharpe_annualised": -0.06137049510532413,
+              "skew": -0.6759559805790901,
+              "kurtosis": 21.323299216611122
+            },
+            "note": null,
+            "passes": false
+          },
+          "spa": {
+            "status": "cannot_compute",
+            "reason": "random_entry_series_missing",
+            "detail": "no random-entry weekly series for test run(s) f02-test-c01, f09-test-c01 (make baselines.json in each test run folder with npm run backtest:baselines and pass --walkforward)",
+            "value": null,
+            "models": 1
+          },
+          "pbo": {
+            "status": "not_applicable",
+            "value": null,
+            "parameter_sets": 1
+          }
+        }
+      ]
+    },
+    "gng-g1-zones-legacy-ref-costs2x": {
+      "counts": {
+        "started": 2,
+        "finished": 2,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 2,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 2,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_0e9359c73577d1fa",
+        "run_id": "f09-test-c01-costs2x",
+        "param_hash": "f824ccc358d9d556e6f1455bf8178df0db234489cf38c0bbcc2609f3ffedc202",
+        "weekly_sharpe": -0.2651200852901968,
+        "weeks": 15
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "too_few_weeks",
+        "detail": "15 weeks, fewer than 30",
+        "value": null,
+        "trials": 143,
+        "finished_trials": 116,
+        "weeks": 15,
+        "moments": {
+          "weeks": 15,
+          "mean": -0.9090714000000001,
+          "sd": 3.428904298235054,
+          "sharpe": -0.2651200852901968,
+          "sharpe_annualised": -1.9118081233383815,
+          "skew": -0.02991329692883866,
+          "kurtosis": 1.6763624965244657
+        }
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "misaligned_weeks",
+        "detail": "the parameter sets were run over different weeks",
+        "value": null,
+        "parameter_sets": 2,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_36dddaffb8293601",
+          "tr_0e9359c73577d1fa"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) f02-test-c01-costs2x, f09-test-c01-costs2x (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 2,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "f02-test-c01-costs2x",
+          "f09-test-c01-costs2x"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "gng-g1-zones-spec": {
+      "counts": {
+        "started": 396,
+        "finished": 396,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 396,
+        "param_sets": 18,
+        "variants": 18,
+        "distinct_configurations": 18,
+        "duplicate_records": 378
+      },
+      "candidate": null,
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "walk_forwards": [
+        {
+          "id": "gng-g1-zones-spec-a1",
+          "config12": "12956565a0d2",
+          "family": "gng-g1-zones-spec",
+          "folds": 22,
+          "candidates": 18,
+          "status": "complete",
+          "train": {
+            "expected": 396,
+            "seen": 396,
+            "finished": 396,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "test": {
+            "expected_at_most": 22,
+            "seen": 0,
+            "finished": 0,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "flat_folds": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22
+          ],
+          "not_finished": [],
+          "duplicates": [],
+          "trial_ids": [
+            "tr_e982893134049674",
+            "tr_c266288fb0c5ddc9",
+            "tr_5da04006c0b78f38",
+            "tr_4423b76788a503e1",
+            "tr_00c742b3aaa73b25",
+            "tr_e3364800cd95a4e2",
+            "tr_51f2ab99028cfe66",
+            "tr_3752ff232d3c8ff8",
+            "tr_e42d1860ad25394f",
+            "tr_06f4f423e19be4a2",
+            "tr_e0faf6ec4e5f4cc2",
+            "tr_5198e50befd6208e",
+            "tr_f1ac7dcf07ed33ae",
+            "tr_8f865ffc1de962c3",
+            "tr_56f0c5ddd829d2ee",
+            "tr_c3c13216256d44cd",
+            "tr_17e33e2441297361",
+            "tr_10076a18344d19c3",
+            "tr_e5777af44fbd445d",
+            "tr_8c36ae8421f2debe",
+            "tr_a0f69cee72c5f148",
+            "tr_5ed9f4fdbaa64876",
+            "tr_b9564e50bafa1b6c",
+            "tr_43da13c107455952",
+            "tr_040e67f9bd102587",
+            "tr_00dfffa38842ba4e",
+            "tr_908b2cc4d8f40782",
+            "tr_9bc0ab6bc6be7647",
+            "tr_a79f38e17f68718a",
+            "tr_cc60ecdbabe82d9b",
+            "tr_9451535ed7cf15c3",
+            "tr_6b387c4ee427b097",
+            "tr_33494b38daeef02e",
+            "tr_91661fb9cc1e03f4",
+            "tr_cd97a274e2d111f7",
+            "tr_a05dcbb746084c13",
+            "tr_e38fe74a89f609ec",
+            "tr_8e252db41ee879be",
+            "tr_3513c5bb27106d3d",
+            "tr_9769ed98d3e9ae01",
+            "tr_d60a794c2deca1c9",
+            "tr_9a55ef8984a824ae",
+            "tr_8886f36cc0dacdd9",
+            "tr_b41911d8866877e5",
+            "tr_dacafb0aee60d6ed",
+            "tr_6469330a391eb3fb",
+            "tr_ed9300848633991d",
+            "tr_92adef21d8055fb3",
+            "tr_34537772d52203ee",
+            "tr_f7808ee5834733d3",
+            "tr_767060a7d8f84c07",
+            "tr_e68c6a51f41c9b14",
+            "tr_a31f2ff1e550e0cd",
+            "tr_455fe9e5ee6db9fe",
+            "tr_97717a1735c72f63",
+            "tr_eccc331241bf1ff5",
+            "tr_d7a9f162a5f9e603",
+            "tr_a800d75fc3e98142",
+            "tr_5b867332f212e796",
+            "tr_9bbb627f550d80a6",
+            "tr_5e4b7b0a32381429",
+            "tr_90ef19cd5bbc78d1",
+            "tr_4a5e75f2bc67718a",
+            "tr_792350d1850cd3d2",
+            "tr_3ffc195355779273",
+            "tr_f1cf731d12d9dbe9",
+            "tr_9cad9d1b5858ce3c",
+            "tr_9300545c29dc7815",
+            "tr_59a9c3ea6cb81312",
+            "tr_f55b4933d86c7f4f",
+            "tr_6168f481709c7aa0",
+            "tr_04fb19700138d6ec",
+            "tr_c6478ef9776144bb",
+            "tr_e8f76e5a7eca3c95",
+            "tr_87016db5aa0feca1",
+            "tr_c7afc878f9522d93",
+            "tr_79862b64dd13e71a",
+            "tr_e22599d2b1bcd9e4",
+            "tr_50ae2d535ebdceca",
+            "tr_1faf62469e5f8ba3",
+            "tr_535b2a88c07fca52",
+            "tr_50f1cb9769b5dadf",
+            "tr_3bda79685aa528b3",
+            "tr_9dfbcd068531ac17",
+            "tr_5b4cbf1e6e6ec00a",
+            "tr_1083fc26be76a69b",
+            "tr_d0cc03078eaf4a33",
+            "tr_26378de9b71a3479",
+            "tr_4961702af73897d6",
+            "tr_d4caff81ff100d90",
+            "tr_472ffe37c7802156",
+            "tr_c0c9135b5c377584",
+            "tr_62f4aa4e10abb722",
+            "tr_e62c5f6a8948dc32",
+            "tr_f0d1613e2159d8fe",
+            "tr_2c9ea5603fc85567",
+            "tr_dca8ec8bd457200b",
+            "tr_c96db32751524965",
+            "tr_2f34b31f7ea6d854",
+            "tr_5fad742119d6891a",
+            "tr_53d43a0e3f51addb",
+            "tr_ed62e1a7af9bc4fc",
+            "tr_d4386cf6d21478cf",
+            "tr_63da3a579b313024",
+            "tr_03eee4d0d6b3126c",
+            "tr_e1d2b8d1b1f88d2b",
+            "tr_c8044ddf6fae4df9",
+            "tr_63042a2ef3e2b1a2",
+            "tr_8baa989192cdb705",
+            "tr_fa98524ad3f7155e",
+            "tr_61fa7e899772eb53",
+            "tr_b7e58227188001a8",
+            "tr_7b4bf5719abd4950",
+            "tr_35abe703d484ca6a",
+            "tr_19a1fa28280bbf89",
+            "tr_d7f3df4026729fd7",
+            "tr_ac0884271862bce2",
+            "tr_011cd4dafb41040d",
+            "tr_16b0015389e2f113",
+            "tr_9f4afc756f328992",
+            "tr_fecdf274ec2c9282",
+            "tr_260dee81ce18b7d4",
+            "tr_3ef6ef65700ff696",
+            "tr_51b0ac3e72520dd2",
+            "tr_72cecde304ddd1e5",
+            "tr_8702e53cd8ed3ad1",
+            "tr_04cff544ceb3c423",
+            "tr_8b12f8ed2464005d",
+            "tr_65ff1d9c9edbc5cd",
+            "tr_ca2027b110d8ead6",
+            "tr_0b754eb3ff5992fe",
+            "tr_e5243155fa6e475e",
+            "tr_238fe96944d4fb89",
+            "tr_39b32fb925fd273f",
+            "tr_eeb403fd04e6ab72",
+            "tr_3fa1470c521f964e",
+            "tr_b5bd577d59cd7bc0",
+            "tr_6c3519dd2c170704",
+            "tr_b9498c60e229e6ce",
+            "tr_58ef899ae2bf4470",
+            "tr_e6e3c37eec038d8c",
+            "tr_3042c01a0cd5ded6",
+            "tr_0a719aed3d0abbb2",
+            "tr_c918746feb9d7556",
+            "tr_d1e50ca6ac81274e",
+            "tr_46fb77f7d8d39973",
+            "tr_1dd3cdda58461365",
+            "tr_1c3a0f6c778bbfe5",
+            "tr_0faf4fbb6c436b09",
+            "tr_4e7ea89b8dbef299",
+            "tr_cffe633fb8ba1c39",
+            "tr_a181a76f72f89eae",
+            "tr_33e8e0723fb062db",
+            "tr_fb5e859e83fd295b",
+            "tr_7a2183cd776fcd7f",
+            "tr_e6397491a39104fa",
+            "tr_da9b2893bc842b28",
+            "tr_62f2e6f154a08778",
+            "tr_1a05090da76f3eef",
+            "tr_9ebeff69670a6a34",
+            "tr_925d3c1836e3e538",
+            "tr_86b03c80541a8886",
+            "tr_5bd963f71413628f",
+            "tr_6dd5fb3441882685",
+            "tr_f7265a0e559266ab",
+            "tr_c8d001fcbde7e6e2",
+            "tr_4b28ca6a3f5493bd",
+            "tr_4dc6694c937122d8",
+            "tr_b69a05901621f95b",
+            "tr_b8b86055aff6334c",
+            "tr_95368b5c148e9575",
+            "tr_9ff4f42ab6e4074f",
+            "tr_356844614e648b26",
+            "tr_7d09f73e2a071064",
+            "tr_6185bea879e81795",
+            "tr_310aa8250769d23f",
+            "tr_2a15fce9cad31399",
+            "tr_adef754a708ea3be",
+            "tr_c70834f8d7b1eccd",
+            "tr_c6c77237e88b6933",
+            "tr_75786a9d484f4c2e",
+            "tr_5201ff588e6bae10",
+            "tr_0b68bbb32d296a2d",
+            "tr_7a0d343bf528c4dd",
+            "tr_22a836fd7dd7d12d",
+            "tr_d104f96f682e8052",
+            "tr_1acb1196f362c5cd",
+            "tr_d103853238f5d49f",
+            "tr_7f291b3335b67b1c",
+            "tr_71204b9c0f62908e",
+            "tr_f5e7d2068b9d47bf",
+            "tr_17c4dcbd0aa17d14",
+            "tr_8d21ab1a3e6e79e6",
+            "tr_63cdb253d2d68783",
+            "tr_9480a87a3b369ac7",
+            "tr_3742ff626030cfc0",
+            "tr_551efe56314ddb06",
+            "tr_dbcd68de8bfc3acf",
+            "tr_b38ee6742d7adb8e",
+            "tr_ef20e6c065c948ce",
+            "tr_cc85acb457e8d433",
+            "tr_e7c730e295e36451",
+            "tr_cc9eef3f563ec005",
+            "tr_8619092cb7625de9",
+            "tr_c875523aea2cc269",
+            "tr_a8e5780ca9fcd442",
+            "tr_74199ed4315f933b",
+            "tr_903cb15fb5da17ca",
+            "tr_e7bc22faf1ac69a8",
+            "tr_eb99d0d83f5ecc81",
+            "tr_f9af38375a5b3174",
+            "tr_e33645c02a621486",
+            "tr_e7c1d693bb5b8be1",
+            "tr_ed2cd71adf6896a5",
+            "tr_faa58766a181bd5a",
+            "tr_281af87614bb04d5",
+            "tr_d9957fa80adc7148",
+            "tr_83b0921c5dc61c69",
+            "tr_0d36bd3ba20b0eeb",
+            "tr_00af78744359d58c",
+            "tr_11267d8019f52399",
+            "tr_a4e882dac2512116",
+            "tr_aa2f093acdfd1d27",
+            "tr_8ebcd33957a1d48c",
+            "tr_9bab1b362674caec",
+            "tr_83f963ea8cd3735a",
+            "tr_fff39ac46a13dfd9",
+            "tr_98b79ee3e66f0249",
+            "tr_b44d6bdf066a62bc",
+            "tr_1b871b4f2bbac9b1",
+            "tr_52e1c7f3296b5af8",
+            "tr_6396a6484dfab107",
+            "tr_18507a3ff488264f",
+            "tr_7ecda9ff3ef8ab1d",
+            "tr_f1fd64ebcd95d5ff",
+            "tr_c8487d7e28e19b63",
+            "tr_a344256666b1e071",
+            "tr_4848c541f31f3fda",
+            "tr_7e30eb0cb653e637",
+            "tr_138595934d51b8f4",
+            "tr_e9ba08b4fc6067b4",
+            "tr_ab9d4b02fce90d91",
+            "tr_ed13c7b5f0b488d8",
+            "tr_32f7cc221eb3b6de",
+            "tr_352856c21370e403",
+            "tr_3399d2acdef93f0d",
+            "tr_f96cdd5aad657ac3",
+            "tr_303dfd73a8c034f8",
+            "tr_f0b0def47061fe1e",
+            "tr_0f91c6177a145956",
+            "tr_a15942cd2ae2efd6",
+            "tr_c2b4cfe735f64eb0",
+            "tr_745ac047bea9983d",
+            "tr_bb156503e02778f9",
+            "tr_c69b34ca9c53d1a9",
+            "tr_45722270e56508c9",
+            "tr_2b3429d1eb56ae41",
+            "tr_edbde73973ad4e31",
+            "tr_65270fd87bc12081",
+            "tr_2408498398ba862a",
+            "tr_70daed2869256662",
+            "tr_14b29c16590188e5",
+            "tr_2c1a3060c7f426c3",
+            "tr_fc5a5439f57675ba",
+            "tr_37d525b2824b41af",
+            "tr_9de5e45661bd7119",
+            "tr_c9ec81cede78d760",
+            "tr_16ca3fc4c86cd21b",
+            "tr_c9eaed196b0480f2",
+            "tr_1728cb55bfe335e8",
+            "tr_c7c8f0bc043d57c5",
+            "tr_a1d8e2f0d1dd107a",
+            "tr_4477070fcc2bb1b1",
+            "tr_6013d7733968210d",
+            "tr_d8ce04d8246245fa",
+            "tr_b44c916cb777dc99",
+            "tr_03a17ea3e8be8cbb",
+            "tr_01ed0ca45e8a8b32",
+            "tr_43068bc152f54b50",
+            "tr_356fedb8e577379a",
+            "tr_0e49e4a4fb8a64dd",
+            "tr_dda742c8eedf2afe",
+            "tr_883b637210caaed2",
+            "tr_9420bc2b0013dcf6",
+            "tr_0caefb9987dec509",
+            "tr_5cdd833b6f95f8e3",
+            "tr_dd2e87f79a141466",
+            "tr_244abeda898405ea",
+            "tr_dc5b21c29b3606c4",
+            "tr_056b43205966f8a9",
+            "tr_4f5900445d10332f",
+            "tr_5a3db2aa44bba17d",
+            "tr_bf273b487c85b03a",
+            "tr_e22b827b61ab3f86",
+            "tr_087a9eb32eaac3bd",
+            "tr_78c22dfd0a751011",
+            "tr_a9ca20d080a29008",
+            "tr_a87e364e7461b0cb",
+            "tr_0f1cf9091fbc5cbc",
+            "tr_143841374b4d596b",
+            "tr_ee5146837d3ee4bc",
+            "tr_1ec1d0dc481af989",
+            "tr_af10dc03b6db510e",
+            "tr_eaed69c3e25ac962",
+            "tr_172e7ae36ac6c0fc",
+            "tr_d50e8073912794a3",
+            "tr_23077910de2ca954",
+            "tr_a8594aaea9679123",
+            "tr_aae9058ff85e3389",
+            "tr_b398809380757421",
+            "tr_ac59cb58c56e72a4",
+            "tr_a43ef3ded6371f2a",
+            "tr_a9022181861f4144",
+            "tr_5d2f4b615b18940f",
+            "tr_5d0b08f6ee3a8c9d",
+            "tr_1d5dbf5f8e9beef7",
+            "tr_00fd2a2e51320af8",
+            "tr_bedb55bc377fc003",
+            "tr_ca950f55abab7091",
+            "tr_29798c95f5786ec7",
+            "tr_8cb8cad554c1d942",
+            "tr_ee68ecccce7c4582",
+            "tr_7973f8f8d72f9346",
+            "tr_d2feadb235925a96",
+            "tr_07ca529684657d31",
+            "tr_7a7efae0638b3caa",
+            "tr_fa02aef8ff7b4200",
+            "tr_4cf19965a7e8dda1",
+            "tr_ccd51dc076db8d28",
+            "tr_3605d20ada0fa3c0",
+            "tr_f9622a1e77c32891",
+            "tr_2128bdf1c071e7d6",
+            "tr_12a7373ef3658293",
+            "tr_699ffea1beaccbe9",
+            "tr_01353fb11bfff136",
+            "tr_9e5ee28c72ad2b90",
+            "tr_4c4e9ecd47a98c23",
+            "tr_49cb73a2bf18095f",
+            "tr_baa2c477ff89a1b6",
+            "tr_f451e2ef75947dbb",
+            "tr_c95cde24857d1243",
+            "tr_29915b5765f4ef84",
+            "tr_838e28e7d2521511",
+            "tr_95aab25f592ce824",
+            "tr_4ed96805c4fc4ba5",
+            "tr_19a50775a94431f9",
+            "tr_ff8694537c0de7d9",
+            "tr_3b4e7538a437550e",
+            "tr_c2eafc1ffd5fa986",
+            "tr_71e574150301b89f",
+            "tr_8a4e88d59c3d4dd0",
+            "tr_b2ddf7abd8181442",
+            "tr_59880962b954a88f",
+            "tr_ac1bfecebe09c5ea",
+            "tr_78ccf037bb470e60",
+            "tr_9c4e267b70da1caf",
+            "tr_5ee7faed24e69ae5",
+            "tr_5f6dd574d9c3a511",
+            "tr_9d07d79f610dea55",
+            "tr_cf41dd08a62a8d4d",
+            "tr_562b1fac2dc6ae2c",
+            "tr_e38acd0d5e34607d",
+            "tr_ad0f44a8ad6dd0a4",
+            "tr_f4f113c1316aa8d2",
+            "tr_aa57bfa53eb6afce",
+            "tr_a9d6d9e10f1f4f53",
+            "tr_b3bf4011c781a7c0",
+            "tr_5f32c032dcd41efa",
+            "tr_c66503689b6821aa",
+            "tr_82cf6e060ea73c9d",
+            "tr_bd9fb082fcc7a28f",
+            "tr_553752ec3b15422f",
+            "tr_e2743ef977884a8e",
+            "tr_b5bb4d69e4f079be",
+            "tr_ce19b418bd859232",
+            "tr_683d0ab1211f814a",
+            "tr_da55bf81bc8aa2f6",
+            "tr_116e9a1e239241c1",
+            "tr_45a157001e44b500",
+            "tr_5e9ef054b02945a5",
+            "tr_054f8d3dceaac274",
+            "tr_2b9a1f5b2417f9e2",
+            "tr_2e939a3ecc2142ab",
+            "tr_27215af0e27b6880",
+            "tr_8bbc49009afd4a1c",
+            "tr_df5fa6690effae73",
+            "tr_f50824be44b0370f",
+            "tr_9dd65b824f47151d",
+            "tr_ae1f56c3b9e7a390",
+            "tr_112061408b2cd559",
+            "tr_f69d7b0895ddf0b9",
+            "tr_0c79250e67d33b99",
+            "tr_e8a955746fd900d7",
+            "tr_3fa5806bdd04a991",
+            "tr_923195db5a411461",
+            "tr_6be3d0f6b4ee0620"
+          ],
+          "dsr": {
+            "status": "cannot_compute",
+            "reason": "no_test_trials",
+            "detail": "every fold was flat: there is no out-of-sample series",
+            "value": null
+          },
+          "pbo": {
+            "parameter_sets": 18,
+            "blocks": 16,
+            "status": "ok",
+            "reason": null,
+            "value": 0.36588966588966587,
+            "combinations": 12870,
+            "combinations_possible": 12870,
+            "enumerated": true,
+            "block_weeks": 19,
+            "weeks": 319,
+            "weeks_used": 304,
+            "weeks_dropped": 15,
+            "passes": false,
+            "logit_summary": {
+              "count": 12870,
+              "min": -2.890371757896165,
+              "p25": -0.31845373111853476,
+              "median": 0.5389965007326868,
+              "p75": 1.3217558399823195,
+              "max": 2.8903717578961636,
+              "at_or_below_zero": 4709
+            },
+            "training_folds": [
+              1,
+              5,
+              9,
+              13,
+              17,
+              21
+            ],
+            "columns": [
+              [
+                "tr_e982893134049674",
+                "tr_c6478ef9776144bb",
+                "tr_d1e50ca6ac81274e",
+                "tr_d9957fa80adc7148",
+                "tr_dc5b21c29b3606c4",
+                "tr_562b1fac2dc6ae2c"
+              ],
+              [
+                "tr_c266288fb0c5ddc9",
+                "tr_e8f76e5a7eca3c95",
+                "tr_46fb77f7d8d39973",
+                "tr_83b0921c5dc61c69",
+                "tr_056b43205966f8a9",
+                "tr_e38acd0d5e34607d"
+              ],
+              [
+                "tr_5da04006c0b78f38",
+                "tr_87016db5aa0feca1",
+                "tr_1dd3cdda58461365",
+                "tr_0d36bd3ba20b0eeb",
+                "tr_4f5900445d10332f",
+                "tr_ad0f44a8ad6dd0a4"
+              ],
+              [
+                "tr_4423b76788a503e1",
+                "tr_c7afc878f9522d93",
+                "tr_1c3a0f6c778bbfe5",
+                "tr_00af78744359d58c",
+                "tr_5a3db2aa44bba17d",
+                "tr_f4f113c1316aa8d2"
+              ],
+              [
+                "tr_00c742b3aaa73b25",
+                "tr_79862b64dd13e71a",
+                "tr_0faf4fbb6c436b09",
+                "tr_11267d8019f52399",
+                "tr_bf273b487c85b03a",
+                "tr_aa57bfa53eb6afce"
+              ],
+              [
+                "tr_e3364800cd95a4e2",
+                "tr_e22599d2b1bcd9e4",
+                "tr_4e7ea89b8dbef299",
+                "tr_a4e882dac2512116",
+                "tr_e22b827b61ab3f86",
+                "tr_a9d6d9e10f1f4f53"
+              ],
+              [
+                "tr_51f2ab99028cfe66",
+                "tr_50ae2d535ebdceca",
+                "tr_cffe633fb8ba1c39",
+                "tr_aa2f093acdfd1d27",
+                "tr_087a9eb32eaac3bd",
+                "tr_b3bf4011c781a7c0"
+              ],
+              [
+                "tr_3752ff232d3c8ff8",
+                "tr_1faf62469e5f8ba3",
+                "tr_a181a76f72f89eae",
+                "tr_8ebcd33957a1d48c",
+                "tr_78c22dfd0a751011",
+                "tr_5f32c032dcd41efa"
+              ],
+              [
+                "tr_e42d1860ad25394f",
+                "tr_535b2a88c07fca52",
+                "tr_33e8e0723fb062db",
+                "tr_9bab1b362674caec",
+                "tr_a9ca20d080a29008",
+                "tr_c66503689b6821aa"
+              ],
+              [
+                "tr_06f4f423e19be4a2",
+                "tr_50f1cb9769b5dadf",
+                "tr_fb5e859e83fd295b",
+                "tr_83f963ea8cd3735a",
+                "tr_a87e364e7461b0cb",
+                "tr_82cf6e060ea73c9d"
+              ],
+              [
+                "tr_e0faf6ec4e5f4cc2",
+                "tr_3bda79685aa528b3",
+                "tr_7a2183cd776fcd7f",
+                "tr_fff39ac46a13dfd9",
+                "tr_0f1cf9091fbc5cbc",
+                "tr_bd9fb082fcc7a28f"
+              ],
+              [
+                "tr_5198e50befd6208e",
+                "tr_9dfbcd068531ac17",
+                "tr_e6397491a39104fa",
+                "tr_98b79ee3e66f0249",
+                "tr_143841374b4d596b",
+                "tr_553752ec3b15422f"
+              ],
+              [
+                "tr_f1ac7dcf07ed33ae",
+                "tr_5b4cbf1e6e6ec00a",
+                "tr_da9b2893bc842b28",
+                "tr_b44d6bdf066a62bc",
+                "tr_ee5146837d3ee4bc",
+                "tr_e2743ef977884a8e"
+              ],
+              [
+                "tr_8f865ffc1de962c3",
+                "tr_1083fc26be76a69b",
+                "tr_62f2e6f154a08778",
+                "tr_1b871b4f2bbac9b1",
+                "tr_1ec1d0dc481af989",
+                "tr_b5bb4d69e4f079be"
+              ],
+              [
+                "tr_56f0c5ddd829d2ee",
+                "tr_d0cc03078eaf4a33",
+                "tr_1a05090da76f3eef",
+                "tr_52e1c7f3296b5af8",
+                "tr_af10dc03b6db510e",
+                "tr_ce19b418bd859232"
+              ],
+              [
+                "tr_c3c13216256d44cd",
+                "tr_26378de9b71a3479",
+                "tr_9ebeff69670a6a34",
+                "tr_6396a6484dfab107",
+                "tr_eaed69c3e25ac962",
+                "tr_683d0ab1211f814a"
+              ],
+              [
+                "tr_17e33e2441297361",
+                "tr_4961702af73897d6",
+                "tr_925d3c1836e3e538",
+                "tr_18507a3ff488264f",
+                "tr_172e7ae36ac6c0fc",
+                "tr_da55bf81bc8aa2f6"
+              ],
+              [
+                "tr_10076a18344d19c3",
+                "tr_d4caff81ff100d90",
+                "tr_86b03c80541a8886",
+                "tr_7ecda9ff3ef8ab1d",
+                "tr_d50e8073912794a3",
+                "tr_116e9a1e239241c1"
+              ]
+            ]
+          },
+          "spa": {
+            "status": "cannot_compute",
+            "reason": "no_test_trials",
+            "detail": "every fold was flat: there is no out-of-sample series",
+            "value": null
+          }
+        }
+      ]
+    },
+    "gng-g2-carry": {
+      "counts": {
+        "started": 1,
+        "finished": 1,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 1,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_7a898601f603d7bd",
+        "run_id": "gng-g2-carry-a1",
+        "param_hash": "b4df63db7ba0008ea5111b57a45de5b5bd7cc839f32f317de71f331937f61364",
+        "weekly_sharpe": 0.4426159214969875,
+        "weeks": 288
+      },
+      "basis": "carry_judged_weekly_usd",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 0.9959103318125064,
+        "z": 2.64457588669512,
+        "sharpe_sd": 0.033218142050223574,
+        "expected_max_sharpe": 0.354768024030153,
+        "trials": 143,
+        "variance": 0.01786873783467308,
+        "finished_trials": 52,
+        "weeks": 288,
+        "moments": {
+          "weeks": 288,
+          "mean": 0.0018890367891805555,
+          "sd": 0.00426789163569077,
+          "sharpe": 0.4426159214969875,
+          "sharpe_annualised": 3.191748800588264,
+          "skew": 2.9775403686068316,
+          "kurtosis": 13.956953503502318
+        },
+        "note": null,
+        "passes": true,
+        "basis_note": "cross-basis: SR, skew, kurtosis and T are the judged USD series; V is the pool of weekly BTC return Sharpe ratios. A screen for selection bias, not a like-for-like deflation: never rank it against another family's DSR"
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "too_few_parameter_sets",
+        "detail": "1 parameter set(s): ranking needs at least 2",
+        "value": null,
+        "parameter_sets": 1,
+        "blocks": 16,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_7a898601f603d7bd"
+        ]
+      },
+      "spa": {
+        "models": 1,
+        "weeks": 288,
+        "block_length": 7,
+        "reps": 10000,
+        "dropped": [],
+        "status": "ok",
+        "reason": null,
+        "value": 0.0015998400159984002,
+        "p_consistent": 0.0015998400159984002,
+        "p_lower": 0.0015998400159984002,
+        "p_upper": 0.0015998400159984002,
+        "statistic": 3.5657053495053934,
+        "best_model": 0,
+        "models_used": 1,
+        "mean_differential": {
+          "0": 0.0018890367891805555
+        },
+        "passes": true,
+        "benchmark": "zero",
+        "duplicate_records": 0,
+        "model_runs": [
+          "gng-g2-carry-a1"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "gng-g2-carry-costs2x": {
+      "counts": {
+        "started": 1,
+        "finished": 1,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 1,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 0
+      },
+      "candidate": null,
+      "basis": "carry_judged_weekly_usd",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "judged_series_missing",
+        "detail": "no judged daily series for run(s) gng-g2-carry.costs2x-a1 (write judged-daily.json and pass --runs)",
+        "value": null
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "judged_series_missing",
+        "detail": "no judged daily series for run(s) gng-g2-carry.costs2x-a1 (write judged-daily.json and pass --runs)",
+        "value": null,
+        "duplicate_records": 0,
+        "columns": []
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "judged_series_missing",
+        "detail": "no judged daily series for run(s) gng-g2-carry.costs2x-a1 (write judged-daily.json and pass --runs)",
+        "value": null,
+        "benchmark": "zero",
+        "duplicate_records": 0,
+        "model_runs": []
+      },
+      "walk_forwards": []
+    },
+    "gng-g2-tsmom": {
+      "counts": {
+        "started": 2,
+        "finished": 2,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 2,
+        "param_sets": 2,
+        "variants": 2,
+        "distinct_configurations": 2,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_0bcb41b33a44e4e8",
+        "run_id": "gng-g2-tsmom-long-short-a1",
+        "param_hash": "91bdd734139015a9fbe071f7586355c1ee6eaed260af2cb11d977a837c2f9a80",
+        "weekly_sharpe": 0.13564900286157539,
+        "weeks": 288
+      },
+      "basis": "weekly_return_btc",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 0.00005155501049258505,
+        "z": -3.883154462290096,
+        "sharpe_sd": 0.05642809816000774,
+        "expected_max_sharpe": 0.354768024030153,
+        "trials": 143,
+        "variance": 0.01786873783467308,
+        "finished_trials": 52,
+        "weeks": 288,
+        "moments": {
+          "weeks": 288,
+          "mean": 0.0038132721833993044,
+          "sd": 0.028111317466082683,
+          "sharpe": 0.13564900286157539,
+          "sharpe_annualised": 0.9781788705659429,
+          "skew": 0.7915030714297433,
+          "kurtosis": 5.611138259374928
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "parameter_sets": 2,
+        "blocks": 16,
+        "status": "ok",
+        "reason": null,
+        "value": 0.8394716394716395,
+        "combinations": 12870,
+        "combinations_possible": 12870,
+        "enumerated": true,
+        "block_weeks": 18,
+        "weeks": 288,
+        "weeks_used": 288,
+        "weeks_dropped": 0,
+        "passes": false,
+        "logit_summary": {
+          "count": 12870,
+          "min": -0.6931471805599454,
+          "p25": -0.6931471805599454,
+          "median": -0.6931471805599454,
+          "p75": -0.6931471805599454,
+          "max": 0.6931471805599452,
+          "at_or_below_zero": 10804
+        },
+        "duplicate_records": 0,
+        "columns": [
+          "tr_0bcb41b33a44e4e8",
+          "tr_f7e1efe03723061a"
+        ]
+      },
+      "spa": {
+        "models": 2,
+        "weeks": 288,
+        "block_length": 7,
+        "reps": 10000,
+        "dropped": [],
+        "status": "ok",
+        "reason": null,
+        "value": 0.019098090190980903,
+        "p_consistent": 0.019098090190980903,
+        "p_lower": 0.019098090190980903,
+        "p_upper": 0.019098090190980903,
+        "statistic": 2.286319350469106,
+        "best_model": 0,
+        "models_used": 2,
+        "mean_differential": {
+          "0": 0.0038132721833993044,
+          "1": 0.0030013631542118047
+        },
+        "passes": true,
+        "benchmark": "zero",
+        "duplicate_records": 0,
+        "model_runs": [
+          "gng-g2-tsmom-long-short-a1",
+          "gng-g2-tsmom-long-only-a1"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "gng-g2-tsmom-costs2x": {
+      "counts": {
+        "started": 2,
+        "finished": 2,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 2,
+        "param_sets": 2,
+        "variants": 2,
+        "distinct_configurations": 2,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_70f56fca3fb4dd34",
+        "run_id": "gng-g2-tsmom-long-short.costs2x-a1",
+        "param_hash": "4bfdd0eaad296ff620ab835aeb26c6a3d01527d6434fe3c7949ac4bacaf33134",
+        "weekly_sharpe": 0.13176875459518053,
+        "weeks": 288
+      },
+      "basis": "weekly_return_btc",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 0.00003970170863170607,
+        "z": -3.9461936045243897,
+        "sharpe_sd": 0.05650996676374402,
+        "expected_max_sharpe": 0.354768024030153,
+        "trials": 143,
+        "variance": 0.01786873783467308,
+        "finished_trials": 52,
+        "weeks": 288,
+        "moments": {
+          "weeks": 288,
+          "mean": 0.003707352774451386,
+          "sd": 0.02813529494029978,
+          "sharpe": 0.13176875459518053,
+          "sharpe_annualised": 0.9501980023939091,
+          "skew": 0.7853852540167975,
+          "kurtosis": 5.604789961970441
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "parameter_sets": 2,
+        "blocks": 16,
+        "status": "ok",
+        "reason": null,
+        "value": 0.8815850815850815,
+        "combinations": 12870,
+        "combinations_possible": 12870,
+        "enumerated": true,
+        "block_weeks": 18,
+        "weeks": 288,
+        "weeks_used": 288,
+        "weeks_dropped": 0,
+        "passes": false,
+        "logit_summary": {
+          "count": 12870,
+          "min": -0.6931471805599454,
+          "p25": -0.6931471805599454,
+          "median": -0.6931471805599454,
+          "p75": -0.6931471805599454,
+          "max": 0.6931471805599452,
+          "at_or_below_zero": 11346
+        },
+        "duplicate_records": 0,
+        "columns": [
+          "tr_70f56fca3fb4dd34",
+          "tr_66e3d70068779b24"
+        ]
+      },
+      "spa": {
+        "models": 2,
+        "weeks": 288,
+        "block_length": 7,
+        "reps": 10000,
+        "dropped": [],
+        "status": "ok",
+        "reason": null,
+        "value": 0.022097790220977902,
+        "p_consistent": 0.022097790220977902,
+        "p_lower": 0.022097790220977902,
+        "p_upper": 0.022097790220977902,
+        "statistic": 2.2170694397626676,
+        "best_model": 0,
+        "models_used": 2,
+        "mean_differential": {
+          "0": 0.003707352774451386,
+          "1": 0.0029456136495590274
+        },
+        "passes": true,
+        "benchmark": "zero",
+        "duplicate_records": 0,
+        "model_runs": [
+          "gng-g2-tsmom-long-short.costs2x-a1",
+          "gng-g2-tsmom-long-only.costs2x-a1"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "gng-g2-v01c-portfolio": {
+      "counts": {
+        "started": 2,
+        "finished": 2,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 2,
+        "param_sets": 2,
+        "variants": 2,
+        "distinct_configurations": 2,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_d0fbc6cce221fb17",
+        "run_id": "gng-g2-v01c-portfolio-a1-01-BTC-PERPETUAL-daily",
+        "param_hash": "ea28eb733ccbe976b6be053c2b7387cb72473db7395b376de6441534e4f375f4",
+        "weekly_sharpe": -0.09431306343477468,
+        "weeks": 288
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 1.402476914644694e-29,
+        "z": -11.233089652289111,
+        "sharpe_sd": 0.053176870789986376,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 288,
+        "moments": {
+          "weeks": 288,
+          "mean": -0.07617686805555555,
+          "sd": 0.8077021918415171,
+          "sharpe": -0.09431306343477468,
+          "sharpe_annualised": -0.680101172320336,
+          "skew": -3.3374598887160856,
+          "kurtosis": 57.81369846309839
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "parameter_sets": 2,
+        "blocks": 16,
+        "status": "ok",
+        "reason": null,
+        "value": 0.7333333333333333,
+        "combinations": 12870,
+        "combinations_possible": 12870,
+        "enumerated": true,
+        "block_weeks": 18,
+        "weeks": 288,
+        "weeks_used": 288,
+        "weeks_dropped": 0,
+        "passes": false,
+        "logit_summary": {
+          "count": 12870,
+          "min": -0.6931471805599454,
+          "p25": -0.6931471805599454,
+          "median": -0.6931471805599454,
+          "p75": 0.6931471805599452,
+          "max": 0.6931471805599452,
+          "at_or_below_zero": 9438
+        },
+        "duplicate_records": 0,
+        "columns": [
+          "tr_d0fbc6cce221fb17",
+          "tr_48ef7d3039a55142"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) gng-g2-v01c-portfolio-a1-01-BTC-PERPETUAL-daily, gng-g2-v01c-portfolio-a1-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 2,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "gng-g2-v01c-portfolio-a1-01-BTC-PERPETUAL-daily",
+          "gng-g2-v01c-portfolio-a1-02-ETH-PERPETUAL-daily"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "gng-g2-v02-slow-trend": {
+      "counts": {
+        "started": 22,
+        "finished": 22,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 22,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 21
+      },
+      "candidate": null,
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "walk_forwards": [
+        {
+          "id": "gng-g2-v02-slow-trend-a1",
+          "config12": "6834e14e01f5",
+          "family": "gng-g2-v02-slow-trend",
+          "folds": 22,
+          "candidates": 1,
+          "status": "complete",
+          "train": {
+            "expected": 22,
+            "seen": 22,
+            "finished": 22,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "test": {
+            "expected_at_most": 22,
+            "seen": 0,
+            "finished": 0,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "flat_folds": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22
+          ],
+          "not_finished": [],
+          "duplicates": [],
+          "trial_ids": [
+            "tr_23766627413d3851",
+            "tr_655546106c6c4ef0",
+            "tr_695129de64246055",
+            "tr_0618635028c11904",
+            "tr_e9c990e42e79231f",
+            "tr_84b8a3d9bb11c762",
+            "tr_597fb5534c95fadb",
+            "tr_d1f0cb7f11e004a2",
+            "tr_5c2640856335b675",
+            "tr_ea59dec909731908",
+            "tr_d651b861e32efb46",
+            "tr_3d4ed39d223b1f3e",
+            "tr_ef7076f33aafe39d",
+            "tr_7c4dd896d8aaa5b4",
+            "tr_774c412f556d997a",
+            "tr_d86cad4401272bf9",
+            "tr_57a77865b455c983",
+            "tr_36473bf83eede128",
+            "tr_71b83e674f47c185",
+            "tr_225d0166adb70cdc",
+            "tr_3e19d08c0027d6bc",
+            "tr_9acdaccb640b9940"
+          ],
+          "dsr": {
+            "status": "cannot_compute",
+            "reason": "no_test_trials",
+            "detail": "every fold was flat: there is no out-of-sample series",
+            "value": null
+          },
+          "pbo": {
+            "status": "not_applicable",
+            "value": null,
+            "parameter_sets": 1
+          },
+          "spa": {
+            "status": "cannot_compute",
+            "reason": "no_test_trials",
+            "detail": "every fold was flat: there is no out-of-sample series",
+            "value": null
+          }
+        }
+      ]
+    },
+    "gng-g2-v03-zone-break": {
+      "counts": {
+        "started": 22,
+        "finished": 22,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 22,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 21
+      },
+      "candidate": null,
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "walk_forwards": [
+        {
+          "id": "gng-g2-v03-zone-break-a1",
+          "config12": "f48f8aaea6d2",
+          "family": "gng-g2-v03-zone-break",
+          "folds": 22,
+          "candidates": 1,
+          "status": "complete",
+          "train": {
+            "expected": 22,
+            "seen": 22,
+            "finished": 22,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "test": {
+            "expected_at_most": 22,
+            "seen": 0,
+            "finished": 0,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "flat_folds": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22
+          ],
+          "not_finished": [],
+          "duplicates": [],
+          "trial_ids": [
+            "tr_f5b2c506c2755622",
+            "tr_308a36e8cd7a7ccd",
+            "tr_c38fd9c26326b7bd",
+            "tr_640fe38d352573a1",
+            "tr_c84362ee9a2d0908",
+            "tr_5aecb04afb5116e9",
+            "tr_abfd4d9127eae9cf",
+            "tr_a83d9cf18d50339c",
+            "tr_ede74c077ba4e983",
+            "tr_dffbead3ccf0a73f",
+            "tr_40b4ceeb67a102d3",
+            "tr_a097a54509a90655",
+            "tr_9cc12c263fdfacf5",
+            "tr_a33d632fa0390321",
+            "tr_6f4e1ba72204f592",
+            "tr_ab73c0114bdc835f",
+            "tr_68504f76ca3086de",
+            "tr_0149d1fdce3b8859",
+            "tr_095643e9a9fc6290",
+            "tr_67fef08630918cde",
+            "tr_3592c4cab3412f53",
+            "tr_1a248d01412fa39e"
+          ],
+          "dsr": {
+            "status": "cannot_compute",
+            "reason": "no_test_trials",
+            "detail": "every fold was flat: there is no out-of-sample series",
+            "value": null
+          },
+          "pbo": {
+            "status": "not_applicable",
+            "value": null,
+            "parameter_sets": 1
+          },
+          "spa": {
+            "status": "cannot_compute",
+            "reason": "no_test_trials",
+            "detail": "every fold was flat: there is no out-of-sample series",
+            "value": null
+          }
+        }
+      ]
+    },
+    "gng-g2-v04-funding-decile": {
+      "counts": {
+        "started": 22,
+        "finished": 22,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 22,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 21
+      },
+      "candidate": null,
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "walk_forwards": [
+        {
+          "id": "gng-g2-v04-funding-decile-a1",
+          "config12": "549360745756",
+          "family": "gng-g2-v04-funding-decile",
+          "folds": 22,
+          "candidates": 1,
+          "status": "complete",
+          "train": {
+            "expected": 22,
+            "seen": 22,
+            "finished": 22,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "test": {
+            "expected_at_most": 22,
+            "seen": 0,
+            "finished": 0,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "flat_folds": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22
+          ],
+          "not_finished": [],
+          "duplicates": [],
+          "trial_ids": [
+            "tr_013c06123cd2f46d",
+            "tr_16f25d92c2420570",
+            "tr_43eec74b49eb9acf",
+            "tr_6fbb29e7bf022436",
+            "tr_7d21387208090400",
+            "tr_f0e1c10f88fcfdf4",
+            "tr_0f3e169b9e402b54",
+            "tr_c7cff378385d2c94",
+            "tr_77eb2f20d0f47169",
+            "tr_569b6f74d9b102e5",
+            "tr_344a249a2df748bf",
+            "tr_cc96af2947e3ffdf",
+            "tr_96b9b043744c02e5",
+            "tr_4e728cdafb7f29ca",
+            "tr_b5b43a1b3ab62f83",
+            "tr_bb3cee89a750fd5a",
+            "tr_3f190cd054251ad3",
+            "tr_c85b62c94f521b39",
+            "tr_2c7b8268683d69d9",
+            "tr_ecbac48294e61b80",
+            "tr_30aa3685f416eeca",
+            "tr_da5b523d2dc668dd"
+          ],
+          "dsr": {
+            "status": "cannot_compute",
+            "reason": "no_test_trials",
+            "detail": "every fold was flat: there is no out-of-sample series",
+            "value": null
+          },
+          "pbo": {
+            "status": "not_applicable",
+            "value": null,
+            "parameter_sets": 1
+          },
+          "spa": {
+            "status": "cannot_compute",
+            "reason": "no_test_trials",
+            "detail": "every fold was flat: there is no out-of-sample series",
+            "value": null
+          }
+        }
+      ]
+    },
+    "gng-g2-v08a-exit": {
+      "counts": {
+        "started": 22,
+        "finished": 22,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 22,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 21
+      },
+      "candidate": null,
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "walk_forwards": [
+        {
+          "id": "gng-g2-v08a-exit-a1",
+          "config12": "ea25e33f9def",
+          "family": "gng-g2-v08a-exit",
+          "folds": 22,
+          "candidates": 1,
+          "status": "complete",
+          "train": {
+            "expected": 22,
+            "seen": 22,
+            "finished": 22,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "test": {
+            "expected_at_most": 22,
+            "seen": 0,
+            "finished": 0,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "flat_folds": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22
+          ],
+          "not_finished": [],
+          "duplicates": [],
+          "trial_ids": [
+            "tr_7dbfa3948db951a3",
+            "tr_6122e277ceeda104",
+            "tr_cad2ab66eb20de13",
+            "tr_25d4f044c418bce9",
+            "tr_cfe914ec2adcb3a7",
+            "tr_85d8a84c2ecf7477",
+            "tr_fe46cb9c22c2262a",
+            "tr_d5ee35fe89b14a85",
+            "tr_0652bdb872018ddf",
+            "tr_08f5fd9d03d4fa9a",
+            "tr_d9bc14da2ee88016",
+            "tr_3e0c7238e1e991fb",
+            "tr_07ae5dbde25bbeba",
+            "tr_fe40f1532772e797",
+            "tr_9436205471bea060",
+            "tr_5f4e3af2aac812ce",
+            "tr_ff433686eb797abd",
+            "tr_7e23c403bcbb899c",
+            "tr_3d1c354748f44229",
+            "tr_20533bca99f44710",
+            "tr_87054630dbc1b138",
+            "tr_cc243dae93968017"
+          ],
+          "dsr": {
+            "status": "cannot_compute",
+            "reason": "no_test_trials",
+            "detail": "every fold was flat: there is no out-of-sample series",
+            "value": null
+          },
+          "pbo": {
+            "status": "not_applicable",
+            "value": null,
+            "parameter_sets": 1
+          },
+          "spa": {
+            "status": "cannot_compute",
+            "reason": "no_test_trials",
+            "detail": "every fold was flat: there is no out-of-sample series",
+            "value": null
+          }
+        }
+      ]
+    },
+    "t16-speed-check": {
+      "counts": {
+        "started": 1,
+        "finished": 1,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 1,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_a2097e442098ed29",
+        "run_id": "t16-speed-2019",
+        "param_hash": "e1f4a6b1a0e3881f60a862ef4e047c66354fe9765df1f8ef6c50c35eb34a9b00",
+        "weekly_sharpe": 0.2736362833150261,
+        "weeks": 53
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 0.04763462630435119,
+        "z": -1.668234157837389,
+        "sharpe_sd": 0.1375054030542577,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 53,
+        "moments": {
+          "weeks": 53,
+          "mean": 7.003455358490565,
+          "sd": 25.59403041747858,
+          "sharpe": 0.2736362833150261,
+          "sharpe_annualised": 1.9732193006394356,
+          "skew": 0.6454369256488404,
+          "kurtosis": 9.537608095450027
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "too_few_parameter_sets",
+        "detail": "1 parameter set(s): ranking needs at least 2",
+        "value": null,
+        "parameter_sets": 1,
+        "blocks": 16,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_a2097e442098ed29"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) t16-speed-2019 (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 1,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "t16-speed-2019"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "v01-breadth": {
+      "counts": {
+        "started": 4,
+        "finished": 4,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 4,
+        "param_sets": 4,
+        "variants": 4,
+        "distinct_configurations": 4,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_a4c25e76fadb1070",
+        "run_id": "v01-breadth-2025-02-ETH-PERPETUAL-daily",
+        "param_hash": "cc09c17e1a976c801c4209c9100c3abbdb7073b1f18aa18d07b1aaa5f7b52474",
+        "weekly_sharpe": -0.0035185390782364106,
+        "weeks": 53
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 0.00013705684565936305,
+        "z": -3.6386098604532093,
+        "sharpe_sd": 0.1392141647723891,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 53,
+        "moments": {
+          "weeks": 53,
+          "mean": -0.00855220754716985,
+          "sd": 2.430613205369444,
+          "sharpe": -0.0035185390782364106,
+          "sharpe_annualised": -0.02537254612261036,
+          "skew": 2.2034865844592733,
+          "kurtosis": 13.0507273767893
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "too_few_weeks",
+        "detail": "53 weeks give 3 per block with S = 16; at least 4 needed",
+        "value": null,
+        "parameter_sets": 4,
+        "blocks": 16,
+        "weeks": 53,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_93fd67ab88983277",
+          "tr_a4c25e76fadb1070",
+          "tr_76001e718f2759a4",
+          "tr_dc67a95a75cd2eca"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) v01-breadth-2025-01-BTC-PERPETUAL-daily, v01-breadth-2025-02-ETH-PERPETUAL-daily, v01-breadth-2025-03-BTC-PERPETUAL-hourly, v01-breadth-2025-04-ETH-PERPETUAL-hourly (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 4,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "v01-breadth-2025-01-BTC-PERPETUAL-daily",
+          "v01-breadth-2025-02-ETH-PERPETUAL-daily",
+          "v01-breadth-2025-03-BTC-PERPETUAL-hourly",
+          "v01-breadth-2025-04-ETH-PERPETUAL-hourly"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "v02-slow-trend": {
+      "counts": {
+        "started": 3,
+        "finished": 2,
+        "failed": 0,
+        "abandoned": 1,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 3,
+        "param_sets": 1,
+        "variants": 3,
+        "distinct_configurations": 3,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_34560fef56a79846",
+        "run_id": "v02b-on",
+        "param_hash": "c146a352be834315bd09f610722a9faff3079854c038a654afb00df5b4699f02",
+        "weekly_sharpe": -0.09767703522162811,
+        "weeks": 344
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 6.920525026952772e-36,
+        "z": -12.45082299741315,
+        "sharpe_sd": 0.048246170467909646,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 344,
+        "moments": {
+          "weeks": 344,
+          "mean": -0.10608289534883719,
+          "sd": 1.0860576911260285,
+          "sharpe": -0.09767703522162811,
+          "sharpe_annualised": -0.7043591178537645,
+          "skew": -2.916578833468372,
+          "kurtosis": 35.91591160440861
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "misaligned_weeks",
+        "detail": "the parameter sets were run over different weeks",
+        "value": null,
+        "parameter_sets": 2,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_f49dca58d878a4ce",
+          "tr_34560fef56a79846"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) v02-on-1y-6ea4b31, v02b-on (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 2,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "v02-on-1y-6ea4b31",
+          "v02b-on"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "v03-zone-break": {
+      "counts": {
+        "started": 3,
+        "finished": 2,
+        "failed": 0,
+        "abandoned": 1,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 3,
+        "param_sets": 1,
+        "variants": 3,
+        "distinct_configurations": 3,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_f1405eb584e8cbd8",
+        "run_id": "v03y-break",
+        "param_hash": "cbe724c664978ae0977e32c8faf061c5a1034742f181dcc09d023a5b67346aef",
+        "weekly_sharpe": -0.0477388486274534,
+        "weeks": 53
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 0.00003871485342921321,
+        "z": -3.9522193738717095,
+        "sharpe_sd": 0.13935621738153744,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 53,
+        "moments": {
+          "weeks": 53,
+          "mean": -0.11504164150943398,
+          "sd": 2.4098118160997384,
+          "sharpe": -0.0477388486274534,
+          "sharpe_annualised": -0.3442497331157938,
+          "skew": 0.14904639189988428,
+          "kurtosis": 5.796448345624756
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "misaligned_weeks",
+        "detail": "the parameter sets were run over different weeks",
+        "value": null,
+        "parameter_sets": 2,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_f1405eb584e8cbd8",
+          "tr_4e2f135285c616b0"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) v03y-break, v03b-break (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 2,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "v03y-break",
+          "v03b-break"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "v04-funding-decile": {
+      "counts": {
+        "started": 3,
+        "finished": 2,
+        "failed": 0,
+        "abandoned": 1,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 3,
+        "param_sets": 1,
+        "variants": 3,
+        "distinct_configurations": 3,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_7318a8664b9eee24",
+        "run_id": "v04b-on",
+        "param_hash": "7ab7b50041027d9ad5759f56a523653d5f4f895fcfd430aba4138be1be4a8bc9",
+        "weekly_sharpe": -0.08466219513953802,
+        "weeks": 344
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 9.560828413409392e-86,
+        "z": -19.589187738426098,
+        "sharpe_sd": 0.030000717567480555,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 344,
+        "moments": {
+          "weeks": 344,
+          "mean": -0.03966888081395349,
+          "sd": 0.4685548342866882,
+          "sharpe": -0.08466219513953802,
+          "sharpe_annualised": -0.6105077713378849,
+          "skew": -11.407831105343789,
+          "kurtosis": 154.20243750979822
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "misaligned_weeks",
+        "detail": "the parameter sets were run over different weeks",
+        "value": null,
+        "parameter_sets": 2,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_ffecc13af09bf947",
+          "tr_7318a8664b9eee24"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) v04-on-1y, v04b-on (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 2,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "v04-on-1y",
+          "v04b-on"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "v05-tsmom": {
+      "counts": {
+        "started": 7,
+        "finished": 2,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 5,
+        "repeats": 0,
+        "new_trials": 7,
+        "param_sets": 2,
+        "variants": 5,
+        "distinct_configurations": 7,
+        "duplicate_records": 0
+      },
+      "candidate": null,
+      "basis": "weekly_return_btc",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "no_weekly_return_series",
+        "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
+        "value": null
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "no_weekly_return_series",
+        "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
+        "value": null,
+        "duplicate_records": 0,
+        "columns": []
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "no_weekly_return_series",
+        "detail": "finished trial(s) tr_470803881dd1e3c9, tr_de28070d71a19360 were recorded before the ledger held a weekly return series (issue #163): they count in N and are left out of V; run the trial again to score it",
+        "value": null,
+        "benchmark": "zero",
+        "duplicate_records": 0,
+        "model_runs": []
+      },
+      "walk_forwards": []
+    },
+    "v06-funding-carry": {
+      "counts": {
+        "started": 1,
+        "finished": 1,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 1,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 0
+      },
+      "candidate": null,
+      "basis": "carry_judged_weekly_usd",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "judged_series_missing",
+        "detail": "no judged daily series for run(s) v06-carry-61e05b3 (write judged-daily.json and pass --runs)",
+        "value": null
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "judged_series_missing",
+        "detail": "no judged daily series for run(s) v06-carry-61e05b3 (write judged-daily.json and pass --runs)",
+        "value": null,
+        "duplicate_records": 0,
+        "columns": []
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "judged_series_missing",
+        "detail": "no judged daily series for run(s) v06-carry-61e05b3 (write judged-daily.json and pass --runs)",
+        "value": null,
+        "benchmark": "zero",
+        "duplicate_records": 0,
+        "model_runs": []
+      },
+      "walk_forwards": []
+    },
+    "v07-meta-label": {
+      "counts": {
+        "started": 1,
+        "finished": 1,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 1,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_c147098c370e5101",
+        "run_id": "v07-on-2025-btc-daily",
+        "param_hash": "6a64151f800f792e8f8c08011f5978f41dc80dc5769f247e624b596e268ce9e6",
+        "weekly_sharpe": -0.08524428107681595,
+        "weeks": 53
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 9.147290114760481e-7,
+        "z": -4.771404407199708,
+        "sharpe_sd": 0.12329111608449964,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 53,
+        "moments": {
+          "weeks": 53,
+          "mean": -0.14759181132075472,
+          "sd": 1.7313983936090176,
+          "sharpe": -0.08524428107681595,
+          "sharpe_annualised": -0.6147052527250491,
+          "skew": -2.7232348977601157,
+          "kurtosis": 13.427602407551257
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "too_few_parameter_sets",
+        "detail": "1 parameter set(s): ranking needs at least 2",
+        "value": null,
+        "parameter_sets": 1,
+        "blocks": 16,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_c147098c370e5101"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) v07-on-2025-btc-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 1,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "v07-on-2025-btc-daily"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "v08-exit-engineering": {
+      "counts": {
+        "started": 12,
+        "finished": 9,
+        "failed": 0,
+        "abandoned": 3,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 12,
+        "param_sets": 4,
+        "variants": 12,
+        "distinct_configurations": 12,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_ead4868f33a908ac",
+        "run_id": "v08c-structure",
+        "param_hash": "48e08af3a7e7abbd3014501aa2cefa1861691a5efbd267b71e74984eda3f385e",
+        "weekly_sharpe": -0.0655791441883347,
+        "weeks": 344
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 5.477339728106087e-34,
+        "z": -12.096996105712222,
+        "sharpe_sd": 0.04700395311338276,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 344,
+        "moments": {
+          "weeks": 344,
+          "mean": -0.03445297965116279,
+          "sd": 0.5253648866203309,
+          "sharpe": -0.0655791441883347,
+          "sharpe_annualised": -0.47289793394417406,
+          "skew": -4.6725866507780145,
+          "kurtosis": 60.748253340095694
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "misaligned_weeks",
+        "detail": "the parameter sets were run over different weeks",
+        "value": null,
+        "parameter_sets": 9,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_63785e625793c509",
+          "tr_53cbd44384f194be",
+          "tr_72f4e8cb45d5a088",
+          "tr_1049ccf71dbdf1bc",
+          "tr_2c66c17e7d3a6c64",
+          "tr_ead4868f33a908ac",
+          "tr_d4a737169736071e",
+          "tr_37fa96b7c938ee84",
+          "tr_3eeee86dd5765216"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) v08a-1y-structure, v08a-1y-timestop, v08a-1y-both, v08b-1y-partial, v08b-1y-partial-m24e1f15, v08c-structure, v08c-timestop, v08c-both, v08d-partial (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 9,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "v08a-1y-structure",
+          "v08a-1y-timestop",
+          "v08a-1y-both",
+          "v08b-1y-partial",
+          "v08b-1y-partial-m24e1f15",
+          "v08c-structure",
+          "v08c-timestop",
+          "v08c-both",
+          "v08d-partial"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "v09-sizing": {
+      "counts": {
+        "started": 1,
+        "finished": 1,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 1,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 1,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_6cbf36bd523f2318",
+        "run_id": "v09-1y-sizing",
+        "param_hash": "0106b6d8b18440bf115da6d7e54586ea15927998c6fb5f4d1619bc6479f99ec6",
+        "weekly_sharpe": -0.2085148786015199,
+        "weeks": 53
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 2.2467025495006262e-11,
+        "z": -6.586821975994456,
+        "sharpe_sd": 0.10802514092107826,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 53,
+        "moments": {
+          "weeks": 53,
+          "mean": -0.49357162264150944,
+          "sd": 2.3670810733115317,
+          "sharpe": -0.2085148786015199,
+          "sharpe_annualised": -1.5036221729898578,
+          "skew": -2.2885854067661486,
+          "kurtosis": 8.72930176386697
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "too_few_parameter_sets",
+        "detail": "1 parameter set(s): ranking needs at least 2",
+        "value": null,
+        "parameter_sets": 1,
+        "blocks": 16,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_6cbf36bd523f2318"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) v09-1y-sizing (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 1,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "v09-1y-sizing"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "v13-cost-aware-min-risk": {
+      "counts": {
+        "started": 18,
+        "finished": 18,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 18,
+        "param_sets": 6,
+        "variants": 18,
+        "distinct_configurations": 18,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_f27f80b4be7b182b",
+        "run_id": "v13-n20-2025-m193-01-BTC-PERPETUAL-daily",
+        "param_hash": "2d656b3bc7e33489ea755242b7864ee91578a665622684879fa6a7f7d94a4131",
+        "weekly_sharpe": 0.060329055904993115,
+        "weeks": 53
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 0.00013482220151466798,
+        "z": -3.6428419619820263,
+        "sharpe_sd": 0.121525567755203,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 53,
+        "moments": {
+          "weeks": 53,
+          "mean": 0.01923277358490566,
+          "sd": 0.31879785447320197,
+          "sharpe": 0.060329055904993115,
+          "sharpe_annualised": 0.43503900893157244,
+          "skew": 4.359744951403262,
+          "kurtosis": 35.04709058920422
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "misaligned_weeks",
+        "detail": "the parameter sets were run over different weeks",
+        "value": null,
+        "parameter_sets": 18,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_1a1325c6dbdc5663",
+          "tr_fe3102dd04f94283",
+          "tr_fbafd0f3fd03351b",
+          "tr_e51d50ddfcfd34e3",
+          "tr_fd53cee813757e70",
+          "tr_18fc709d15e3ccfd",
+          "tr_98bc54faae144337",
+          "tr_01cfa89dbde3ec67",
+          "tr_f27f80b4be7b182b",
+          "tr_a5fa23236f3f83c5",
+          "tr_760ff3755a5a972d",
+          "tr_4ff208d844515e53",
+          "tr_029aafaf505ae2d5",
+          "tr_fc351ae84fa4b0db",
+          "tr_3974006b7406cbd4",
+          "tr_b8bd394ddc893346",
+          "tr_856b739d3b83360a",
+          "tr_baec7d5e16f5933b"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) v13-n5-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-01-BTC-PERPETUAL-daily, v13-n20-2025-01-BTC-PERPETUAL-daily, v13-n10-2025-02-ETH-PERPETUAL-daily, v13-n20-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-01-BTC-PERPETUAL-daily, v13-n10-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-01-BTC-PERPETUAL-daily, v13-n20-2025-m193-02-ETH-PERPETUAL-daily, v13-n10-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-2025-m193-02-ETH-PERPETUAL-daily, v13-n5-full-01-BTC-PERPETUAL-daily, v13-n10-full-01-BTC-PERPETUAL-daily, v13-n20-full-01-BTC-PERPETUAL-daily, v13-n20-full-02-ETH-PERPETUAL-daily, v13-n10-full-02-ETH-PERPETUAL-daily, v13-n5-full-02-ETH-PERPETUAL-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 18,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "v13-n5-2025-01-BTC-PERPETUAL-daily",
+          "v13-n10-2025-01-BTC-PERPETUAL-daily",
+          "v13-n20-2025-01-BTC-PERPETUAL-daily",
+          "v13-n10-2025-02-ETH-PERPETUAL-daily",
+          "v13-n20-2025-02-ETH-PERPETUAL-daily",
+          "v13-n5-2025-02-ETH-PERPETUAL-daily",
+          "v13-n5-2025-m193-01-BTC-PERPETUAL-daily",
+          "v13-n10-2025-m193-01-BTC-PERPETUAL-daily",
+          "v13-n20-2025-m193-01-BTC-PERPETUAL-daily",
+          "v13-n20-2025-m193-02-ETH-PERPETUAL-daily",
+          "v13-n10-2025-m193-02-ETH-PERPETUAL-daily",
+          "v13-n5-2025-m193-02-ETH-PERPETUAL-daily",
+          "v13-n5-full-01-BTC-PERPETUAL-daily",
+          "v13-n10-full-01-BTC-PERPETUAL-daily",
+          "v13-n20-full-01-BTC-PERPETUAL-daily",
+          "v13-n20-full-02-ETH-PERPETUAL-daily",
+          "v13-n10-full-02-ETH-PERPETUAL-daily",
+          "v13-n5-full-02-ETH-PERPETUAL-daily"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "wf-tooling-demo": {
+      "counts": {
+        "started": 13,
+        "finished": 13,
+        "failed": 0,
+        "abandoned": 0,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 13,
+        "param_sets": 2,
+        "variants": 4,
+        "distinct_configurations": 4,
+        "duplicate_records": 9
+      },
+      "candidate": null,
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "walk_forward_trials_only",
+        "detail": "every trial of this family is a walk-forward window: the statistics are per walk-forward, under walk_forwards",
+        "value": null
+      },
+      "walk_forwards": [
+        {
+          "id": "demo-1",
+          "config12": "7b4b9bab26fc",
+          "family": "wf-tooling-demo",
+          "folds": 3,
+          "candidates": 2,
+          "status": "incomplete",
+          "train": {
+            "expected": 6,
+            "seen": 4,
+            "finished": 4,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "test": {
+            "expected_at_most": 3,
+            "seen": 0,
+            "finished": 0,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "flat_folds": [
+            1,
+            2
+          ],
+          "not_finished": [],
+          "duplicates": [],
+          "trial_ids": [
+            "tr_e666f1f7678b0713",
+            "tr_8b9d309f228f77ad",
+            "tr_fec9ad7ac4d6b864",
+            "tr_d46508d3aa117319"
+          ],
+          "dsr": {
+            "status": "cannot_compute",
+            "reason": "walk_forward_incomplete",
+            "detail": "walk-forward demo-1: 4 of 6 training trials finished, 0 of 0 test trials finished",
+            "value": null
+          },
+          "pbo": {
+            "status": "cannot_compute",
+            "reason": "training_fold_table_missing",
+            "detail": "provide the matching config.json for walk-forward demo-1 under --walkforward",
+            "value": null
+          },
+          "spa": {
+            "status": "cannot_compute",
+            "reason": "walk_forward_incomplete",
+            "detail": "walk-forward demo-1: 4 of 6 training trials finished, 0 of 0 test trials finished",
+            "value": null
+          }
+        },
+        {
+          "id": "demo-2",
+          "config12": "754770525794",
+          "family": "wf-tooling-demo",
+          "folds": 3,
+          "candidates": 2,
+          "status": "complete",
+          "train": {
+            "expected": 6,
+            "seen": 6,
+            "finished": 6,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "test": {
+            "expected_at_most": 3,
+            "seen": 3,
+            "finished": 3,
+            "failed": 0,
+            "abandoned": 0
+          },
+          "flat_folds": [],
+          "not_finished": [],
+          "duplicates": [],
+          "trial_ids": [
+            "tr_d16ff58880410b21",
+            "tr_b9cbfffa71138da9",
+            "tr_93dc50e26cf53eb1",
+            "tr_9b8ce5f995151235",
+            "tr_457449caff33a046",
+            "tr_a9917c4a470069ba",
+            "tr_29a71d87718c3a5a",
+            "tr_095b04b91eb064a8",
+            "tr_baf80c8fe69a7b97"
+          ],
+          "series": {
+            "week_start": "2025-02-24",
+            "weeks": 14,
+            "test_trials": [
+              "tr_93dc50e26cf53eb1",
+              "tr_a9917c4a470069ba",
+              "tr_baf80c8fe69a7b97"
+            ],
+            "flat_folds": []
+          },
+          "candidate": {
+            "weekly_sharpe": -0.646335879334014,
+            "weeks": 14
+          },
+          "dsr": {
+            "status": "cannot_compute",
+            "reason": "too_few_weeks",
+            "detail": "14 weeks, fewer than 30",
+            "value": null,
+            "trials": 143,
+            "finished_trials": 116,
+            "weeks": 14,
+            "moments": {
+              "weeks": 14,
+              "mean": -4.115209571428571,
+              "sd": 6.366983023855789,
+              "sharpe": -0.646335879334014,
+              "sharpe_annualised": -4.660794308221787,
+              "skew": -1.2506480572622267,
+              "kurtosis": 2.7457935977690413
+            }
+          },
+          "spa": {
+            "status": "cannot_compute",
+            "reason": "random_entry_series_missing",
+            "detail": "no random-entry weekly series for test run(s) f01-test-c02, f02-test-c02, f03-test-c02 (make baselines.json in each test run folder with npm run backtest:baselines and pass --walkforward)",
+            "value": null,
+            "models": 1
+          },
+          "pbo": {
+            "status": "cannot_compute",
+            "reason": "training_fold_table_missing",
+            "detail": "provide the matching config.json for walk-forward demo-2 under --walkforward",
+            "value": null
+          }
+        }
+      ]
+    },
+    "zone-baseline": {
+      "counts": {
+        "started": 75,
+        "finished": 70,
+        "failed": 0,
+        "abandoned": 5,
+        "amended": 0,
+        "repeats": 1,
+        "new_trials": 74,
+        "param_sets": 7,
+        "variants": 52,
+        "distinct_configurations": 47,
+        "duplicate_records": 27
+      },
+      "candidate": {
+        "trial_id": "tr_50687d7a02f7995b",
+        "run_id": "t21-legacy",
+        "param_hash": "0d5a2030d2fc84f309be8bd2f3917a5bf5496ea7beb4eb2f7cbdad091291d979",
+        "weekly_sharpe": 0.29999505290348355,
+        "weeks": 14
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "cannot_compute",
+        "reason": "too_few_weeks",
+        "detail": "14 weeks, fewer than 30",
+        "value": null,
+        "trials": 143,
+        "finished_trials": 116,
+        "weeks": 14,
+        "moments": {
+          "weeks": 14,
+          "mean": 1.0245138571428571,
+          "sd": 3.4151025066152365,
+          "sharpe": 0.29999505290348355,
+          "sharpe_annualised": 2.163295091258084,
+          "skew": 0.908814265341548,
+          "kurtosis": 3.0392714776786995
+        }
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "misaligned_weeks",
+        "detail": "the parameter sets were run over different weeks",
+        "value": null,
+        "parameter_sets": 42,
+        "duplicate_records": 28,
+        "columns": [
+          "tr_4b3ba5a8469e6f02",
+          "tr_50687d7a02f7995b",
+          "tr_2240bf4d757044e3",
+          "tr_32bf8aee591d7a3b",
+          "tr_599a501fd852bbff",
+          "tr_2d669c224411f700",
+          "tr_6e7a2bac6fe4b55c",
+          "tr_87f74edaa51932a1",
+          "tr_dd82f9c3fb665113",
+          "tr_d9241a995717ff29",
+          "tr_af2ba45e8182ce4e",
+          "tr_cd42d3fc52ccbac2",
+          "tr_cb5a3eb895492bfb",
+          "tr_17971e67b4b75912",
+          "tr_cc4d0e13098d7cf6",
+          "tr_de0e1193b77684ae",
+          "tr_2195104ed410ad30",
+          "tr_6643f601a490cdac",
+          "tr_f9407dba8f629258",
+          "tr_df7d992157d154f7",
+          "tr_dcb0ef1d55a1d014",
+          "tr_d61f6e526babe1ca",
+          "tr_159eba11347a648b",
+          "tr_3b0bb8b0930c63ca",
+          "tr_d7075806793ca0ae",
+          "tr_be13efe4bebb9d0b",
+          "tr_881a58a77645e177",
+          "tr_06d6277e463e26af",
+          "tr_b1a85a226e59eccd",
+          "tr_9da4ca8adb1d2fda",
+          "tr_00eb6554b4580f40",
+          "tr_451ccba6b78fd059",
+          "tr_1c43a9986ee8a3f1",
+          "tr_17694efbebbf64a6",
+          "tr_b19b800c4494bba1",
+          "tr_51ab3f5caa2db680",
+          "tr_ad1614900edd1501",
+          "tr_a19c7420c61d42a2",
+          "tr_1dc8f7dfaeeaa9b7",
+          "tr_fb22cd9e85e8ec29",
+          "tr_519a3dd0bd0d4adb",
+          "tr_59a3801abc6a2e08"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) t21-spec, t21-legacy, t21-spec-merged, t21-legacy-merged, t134-master-six-week, t134-branch-one-year, t134-branch-full, t134-branch-two-year-profile, t179-before, t179-after, v03y-reversal, window-before, window-after, t134-master-six-week-final5, t134-branch-six-week-final5, t134-master-one-year-final5, t134-branch-one-year-final5, window-before, v13-off-2025-01-BTC-PERPETUAL-daily, v13-off-2025-02-ETH-PERPETUAL-daily, window-after, v08b-1y-baseline, t134-branch-six-week-final6, t134-branch-one-year-final6, v13-off-2025-m193-01-BTC-PERPETUAL-daily, v08b-1y-baseline-m24e1f15, v13-off-2025-m193-02-ETH-PERPETUAL-daily, t134-master-six-week-final7, t134-branch-six-week-final7, t134-master-one-year-final7, t134-branch-one-year-final7, t134-master-six-week-final8, t134-branch-six-week-final8, t134-master-one-year-final8, t134-branch-one-year-final8, t134-master-one-year-v03-final8, v09-1y-baseline, v03b-reversal, v08c-baseline, v13-off-full-01-BTC-PERPETUAL-daily, v13-off-full-02-ETH-PERPETUAL-daily, v07-off-2025-btc-daily (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 42,
+        "benchmark": "random_entry",
+        "duplicate_records": 28,
+        "model_runs": [
+          "t21-spec",
+          "t21-legacy",
+          "t21-spec-merged",
+          "t21-legacy-merged",
+          "t134-master-six-week",
+          "t134-branch-one-year",
+          "t134-branch-full",
+          "t134-branch-two-year-profile",
+          "t179-before",
+          "t179-after",
+          "v03y-reversal",
+          "window-before",
+          "window-after",
+          "t134-master-six-week-final5",
+          "t134-branch-six-week-final5",
+          "t134-master-one-year-final5",
+          "t134-branch-one-year-final5",
+          "window-before",
+          "v13-off-2025-01-BTC-PERPETUAL-daily",
+          "v13-off-2025-02-ETH-PERPETUAL-daily",
+          "window-after",
+          "v08b-1y-baseline",
+          "t134-branch-six-week-final6",
+          "t134-branch-one-year-final6",
+          "v13-off-2025-m193-01-BTC-PERPETUAL-daily",
+          "v08b-1y-baseline-m24e1f15",
+          "v13-off-2025-m193-02-ETH-PERPETUAL-daily",
+          "t134-master-six-week-final7",
+          "t134-branch-six-week-final7",
+          "t134-master-one-year-final7",
+          "t134-branch-one-year-final7",
+          "t134-master-six-week-final8",
+          "t134-branch-six-week-final8",
+          "t134-master-one-year-final8",
+          "t134-branch-one-year-final8",
+          "t134-master-one-year-v03-final8",
+          "v09-1y-baseline",
+          "v03b-reversal",
+          "v08c-baseline",
+          "v13-off-full-01-BTC-PERPETUAL-daily",
+          "v13-off-full-02-ETH-PERPETUAL-daily",
+          "v07-off-2025-btc-daily"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "zones-current": {
+      "counts": {
+        "started": 2,
+        "finished": 1,
+        "failed": 0,
+        "abandoned": 1,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 2,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 2,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_c875d67854ba023f",
+        "run_id": "t16-zones-current-r2",
+        "param_hash": "e1f4a6b1a0e3881f60a862ef4e047c66354fe9765df1f8ef6c50c35eb34a9b00",
+        "weekly_sharpe": 0.32829121153643304,
+        "weeks": 366
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 6.351198930238017e-10,
+        "z": -6.07111651875374,
+        "sharpe_sd": 0.028781572796559133,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 366,
+        "moments": {
+          "weeks": 366,
+          "mean": 27.48042353278687,
+          "sd": 83.70746022769224,
+          "sharpe": 0.32829121153643304,
+          "sharpe_annualised": 2.367341592957609,
+          "skew": 6.348609263605595,
+          "kurtosis": 52.46089162845691
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "too_few_parameter_sets",
+        "detail": "1 parameter set(s): ranking needs at least 2",
+        "value": null,
+        "parameter_sets": 1,
+        "blocks": 16,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_c875d67854ba023f"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) t16-zones-current-r2 (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 1,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "t16-zones-current-r2"
+        ]
+      },
+      "walk_forwards": []
+    },
+    "zones-legacy": {
+      "counts": {
+        "started": 2,
+        "finished": 1,
+        "failed": 0,
+        "abandoned": 1,
+        "amended": 0,
+        "repeats": 0,
+        "new_trials": 2,
+        "param_sets": 1,
+        "variants": 1,
+        "distinct_configurations": 2,
+        "duplicate_records": 0
+      },
+      "candidate": {
+        "trial_id": "tr_257b639f8912164b",
+        "run_id": "t16-zones-legacy-r2",
+        "param_hash": "1cf2d13de6a03ae28cf1cc499f9e9000a18611b9eb5d5c5390adcab39c1b4ba7",
+        "weekly_sharpe": 0.1202182077421978,
+        "weeks": 366
+      },
+      "basis": "weekly_r",
+      "dsr": {
+        "status": "ok",
+        "reason": null,
+        "value": 2.6713253080445805e-12,
+        "z": -6.896161365057113,
+        "sharpe_sd": 0.055510488454466184,
+        "expected_max_sharpe": 0.5030274935773364,
+        "trials": 143,
+        "variance": 0.03592430575706555,
+        "finished_trials": 116,
+        "weeks": 366,
+        "moments": {
+          "weeks": 366,
+          "mean": 1.0998698661202186,
+          "sd": 9.148945794291302,
+          "sharpe": 0.1202182077421978,
+          "sharpe_annualised": 0.8669058245177521,
+          "skew": -0.2833695800758636,
+          "kurtosis": 26.08924116288895
+        },
+        "note": null,
+        "passes": false
+      },
+      "pbo": {
+        "status": "cannot_compute",
+        "reason": "too_few_parameter_sets",
+        "detail": "1 parameter set(s): ranking needs at least 2",
+        "value": null,
+        "parameter_sets": 1,
+        "blocks": 16,
+        "duplicate_records": 0,
+        "columns": [
+          "tr_257b639f8912164b"
+        ]
+      },
+      "spa": {
+        "status": "cannot_compute",
+        "reason": "random_entry_series_missing",
+        "detail": "no random-entry weekly series for run(s) t16-zones-legacy-r2 (make baselines.json with npm run backtest:baselines and pass --runs)",
+        "value": null,
+        "models": 1,
+        "benchmark": "random_entry",
+        "duplicate_records": 0,
+        "model_runs": [
+          "t16-zones-legacy-r2"
+        ]
+      },
+      "walk_forwards": []
+    }
+  }
+}

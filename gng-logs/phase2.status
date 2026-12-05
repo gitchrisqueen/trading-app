@@ -1,0 +1,45 @@
+2026-12-05T04:52:37Z start gng-g1-zones-spec-costs2x-a1
+2026-12-05T04:52:37Z end gng-g1-zones-spec-costs2x-a1 exit=1
+2026-12-05T04:52:37Z start gng-g1-zones-spec-score-a1
+2026-12-05T04:52:37Z end gng-g1-zones-spec-score-a1 exit=2
+2026-12-05T04:52:37Z start gng-g1-zones-spec-risk-a1
+2026-12-05T04:52:37Z end gng-g1-zones-spec-risk-a1 exit=0
+2026-12-05T04:52:37Z start gng-g1-zones-legacy-reference-costs2x-a1
+2026-12-05T04:52:49Z end gng-g1-zones-legacy-reference-costs2x-a1 exit=0
+2026-12-05T04:52:49Z start gng-g1-zones-legacy-reference-score-a1
+2026-12-05T04:52:54Z end gng-g1-zones-legacy-reference-score-a1 exit=1
+2026-12-05T04:52:54Z start gng-g1-zones-legacy-reference-risk-a1
+2026-12-05T04:52:56Z end gng-g1-zones-legacy-reference-risk-a1 exit=0
+2026-12-05T04:52:56Z start gng-g2-v02-slow-trend-costs2x-a1
+2026-12-05T04:52:56Z end gng-g2-v02-slow-trend-costs2x-a1 exit=1
+2026-12-05T04:52:56Z start gng-g2-v02-slow-trend-score-a1
+2026-12-05T04:52:56Z end gng-g2-v02-slow-trend-score-a1 exit=2
+2026-12-05T04:52:56Z start gng-g2-v02-slow-trend-risk-a1
+2026-12-05T04:52:56Z end gng-g2-v02-slow-trend-risk-a1 exit=0
+2026-12-05T04:52:56Z start gng-g2-v03-zone-break-costs2x-a1
+2026-12-05T04:52:57Z end gng-g2-v03-zone-break-costs2x-a1 exit=1
+2026-12-05T04:52:57Z start gng-g2-v03-zone-break-score-a1
+2026-12-05T04:52:57Z end gng-g2-v03-zone-break-score-a1 exit=2
+2026-12-05T04:52:57Z start gng-g2-v03-zone-break-risk-a1
+2026-12-05T04:52:57Z end gng-g2-v03-zone-break-risk-a1 exit=0
+2026-12-05T04:52:57Z start gng-g2-v04-funding-decile-costs2x-a1
+2026-12-05T04:52:57Z end gng-g2-v04-funding-decile-costs2x-a1 exit=1
+2026-12-05T04:52:57Z start gng-g2-v04-funding-decile-score-a1
+2026-12-05T04:52:57Z end gng-g2-v04-funding-decile-score-a1 exit=2
+2026-12-05T04:52:57Z start gng-g2-v04-funding-decile-risk-a1
+2026-12-05T04:52:57Z end gng-g2-v04-funding-decile-risk-a1 exit=0
+2026-12-05T04:52:57Z start gng-g2-v08a-exit-costs2x-a1
+2026-12-05T04:52:58Z end gng-g2-v08a-exit-costs2x-a1 exit=1
+2026-12-05T04:52:58Z start gng-g2-v08a-exit-score-a1
+2026-12-05T04:52:58Z end gng-g2-v08a-exit-score-a1 exit=2
+2026-12-05T04:52:58Z start gng-g2-v08a-exit-risk-a1
+2026-12-05T04:52:58Z end gng-g2-v08a-exit-risk-a1 exit=0
+2026-12-05T04:52:58Z start gng-g2-tsmom-long-short-risk-a1
+2026-12-05T04:54:08Z end gng-g2-tsmom-long-short-risk-a1 exit=0
+2026-12-05T04:54:08Z start gng-g2-tsmom-long-only-risk-a1
+2026-12-05T04:54:43Z end gng-g2-tsmom-long-only-risk-a1 exit=0
+2026-12-05T04:54:43Z start gng-g2-carry-risk-a1
+2026-12-05T04:55:31Z end gng-g2-carry-risk-a1 exit=0
+2026-12-05T04:55:31Z start gng-eval-stats-a1
+2026-12-05T04:55:32Z end gng-eval-stats-a1 exit=0
+2026-12-05T04:55:32Z phase2 p1-p4 done

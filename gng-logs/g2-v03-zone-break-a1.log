@@ -1,0 +1,495 @@
+Walk-forward folds (rolling, train 12 months, test 3 months, research end 2025-12-01, edges at 08:00 UTC)
+fold  train from   train to     test from    test to      train days  test days
+1     2019-05-01   2020-05-01   2020-05-01    2020-08-01    366          92
+2     2019-08-01   2020-08-01   2020-08-01    2020-11-01    366          92
+3     2019-11-01   2020-11-01   2020-11-01    2021-02-01    366          92
+4     2020-02-01   2021-02-01   2021-02-01    2021-05-01    366          89
+5     2020-05-01   2021-05-01   2021-05-01    2021-08-01    365          92
+6     2020-08-01   2021-08-01   2021-08-01    2021-11-01    365          92
+7     2020-11-01   2021-11-01   2021-11-01    2022-02-01    365          92
+8     2021-02-01   2022-02-01   2022-02-01    2022-05-01    365          89
+9     2021-05-01   2022-05-01   2022-05-01    2022-08-01    365          92
+10    2021-08-01   2022-08-01   2022-08-01    2022-11-01    365          92
+11    2021-11-01   2022-11-01   2022-11-01    2023-02-01    365          92
+12    2022-02-01   2023-02-01   2023-02-01    2023-05-01    365          89
+13    2022-05-01   2023-05-01   2023-05-01    2023-08-01    365          92
+14    2022-08-01   2023-08-01   2023-08-01    2023-11-01    365          92
+15    2022-11-01   2023-11-01   2023-11-01    2024-02-01    365          92
+16    2023-02-01   2024-02-01   2024-02-01    2024-05-01    365          90
+17    2023-05-01   2024-05-01   2024-05-01    2024-08-01    366          92
+18    2023-08-01   2024-08-01   2024-08-01    2024-11-01    366          92
+19    2023-11-01   2024-11-01   2024-11-01    2025-02-01    366          92
+20    2024-02-01   2025-02-01   2025-02-01    2025-05-01    366          89
+21    2024-05-01   2025-05-01   2025-05-01    2025-08-01    365          92
+22    2024-08-01   2025-08-01   2025-08-01    2025-11-01    365          92
+22 folds x 1 candidates: up to 22 training runs and 22 test runs
+Config sha256: f48f8aaea6d24918357e0b73b2da156622ca575230b7ccd5e2c6ea47e361e949 (the first 12 characters are in the purpose of every run)
+[walkforward] fold 1/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-05-17T22:59:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-05-31T16:15:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-05-31T16:15:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-06-18T09:10:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-06-18T09:10:00.000Z
+[TradingLogic.js] RISK LIMIT | daily-loss | measured: 3.02% | threshold: 3.00% | action: pause entries until 2019-07-11T08:00:00.000Z (next trading day) | equity 0.9077749469530474, start of day 0.9360301088227166
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-07-12T07:42:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-07-12T07:42:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-07-25T07:45:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-07-25T07:45:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.15% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.853029673109987 is below the high-water mark 1.0053706800510136
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.853029673109987 is below the high-water mark 1.0053706800510136)
+[walkforward] fold 1/22 no selectable candidate: flat
+[walkforward] fold 2/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-08-17T21:19:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-08-17T21:19:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-09-10T06:08:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-09-10T06:08:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-10-09T21:16:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-10-09T21:16:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-10-24T20:01:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-10-24T20:01:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-11-01T21:40:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-11-01T21:40:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-12-07T14:22:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-12-07T14:22:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-12-17T15:13:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-12-17T15:13:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-01-15T15:01:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-01-15T15:01:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-02-21T15:34:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-02-21T15:34:00.000Z
+[TradingLogic.js] Bracket UID: S:10070|E:10091.5|T:10156|1564681500|1564677900 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10792.5|E:10780|T:10742.5|1564832700|1564830900 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-04-06T09:35:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-04-06T09:35:00.000Z
+[TradingLogic.js] Bracket UID: S:10769|E:10804.5|T:10911|1564837200|1564832700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10969|E:10987|T:11041|1564956900|1564955100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:11841.5|E:11892|T:12043.5|1565385300|1565381700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:11439.5|E:11402|T:11289.5|1565435700|1565137800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:11356|E:11361.5|T:11378|1565493300|1565489700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:11417|E:11407|T:11377|1565663400|1565661600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10065|E:10124.5|T:10303|1565955900|1565951400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10302.5|E:10333|T:10424.5|1565969400|1565927100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10425|E:10409.5|T:10363|1565986500|1565981100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10165.5|E:10147|T:10091.5|1566111600|1566109800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10331|E:10297.5|T:10197|1566358200|1566177300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10008|E:10065|T:10236|1566403200|1566400500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:9896.5|E:9925|T:10010.5|1566446400|1566442800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10205|E:10150|T:9985|1566553500|1566548100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10114|E:10129|T:10174|1566724500|1566719100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10106|E:10063.5|T:9936|1566742500|1566722700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10156.5|E:10105.5|T:9952.5|1566742500|1566733500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10115.5|E:10106.5|T:10079.5|1566962100|1566960300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:9809|E:9740|T:9533|1567015200|1566439200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:9495.5|E:9515.5|T:9575.5|1567111500|1567108800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10097.5|E:10137.5|T:10257.5|1567447200|1567445400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10389|E:10372.5|T:10323|1567473300|1567467900 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10439|E:10447.5|T:10473|1567480500|1567463400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10647|E:10543|T:10231|1567558800|1567552500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10574.5|E:10632|T:10804.5|1567678500|1567672200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10460|E:10500|T:10620|1567873800|1567869300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10568|E:10560.5|T:10538|1567927800|1567924200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10403|E:10385|T:10331|1567967400|1567963800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10413|E:10430|T:10481|1567979100|1567962000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10304.5|E:10325|T:10386.5|1568004300|1568001600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10317.5|E:10305|T:10267.5|1568433600|1568430000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10299|E:10292|T:10271|1568463300|1568435400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10328|E:10333.5|T:10350|1568522700|1568520000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-05-11T14:02:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-05-11T14:02:00.000Z
+[TradingLogic.js] Bracket UID: S:10315.5|E:10320|T:10333.5|1568619900|1568616300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10222|E:10230|T:10254|1568736000|1568734200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10223|E:10199|T:10127|1568762100|1568756700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10216.5|E:10200.5|T:10152.5|1568794500|1568790000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:10196.5|E:10202.5|T:10220.5|1568808900|1568802600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:8518.5|E:8544|T:8620.5|1569446100|1569392100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:8367.5|E:8382.5|T:8427.5|1569474000|1569472200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:8418.5|E:8401|T:8348.5|1569497400|1569492900 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:8027|E:8013|T:7971|1569613500|1569611700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:7994|E:7982|T:7946|1569781800|1569779100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:7973|E:8010|T:8121|1569791700|1569789000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:8282.5|E:8253|T:8164.5|1569873600|1569869100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:8390|E:8367.5|T:8300|1569920400|1569918600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:8256.5|E:8270.5|T:8312.5|1570055400|1570053600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-05-29T08:26:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-05-29T08:26:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.31% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8491856142572666 is below the high-water mark 1.0026413327758343
+[TradingLogic.js] Bracket UID: S:8106.5|E:8138|T:8232.5|1570118400|1570114800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8491856142572666 is below the high-water mark 1.0026413327758343)
+[walkforward] fold 2/22 no selectable candidate: flat
+[walkforward] fold 3/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-12-07T14:22:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-12-07T14:22:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2019-12-17T15:13:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2019-12-17T15:13:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-01-15T15:01:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-01-15T15:01:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-02-21T15:34:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-02-21T15:34:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-04-06T09:35:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-04-06T09:35:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-05-11T14:02:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-05-11T14:02:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-05-29T08:26:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-05-29T08:26:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.20% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.9856988807082 is below the high-water mark 1.162431366310443
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.9856988807082 is below the high-water mark 1.162431366310443)
+[walkforward] fold 3/22 no selectable candidate: flat
+[walkforward] fold 4/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-02-21T15:34:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-02-21T15:34:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-04-06T09:35:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-04-06T09:35:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-05-11T14:02:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-05-11T14:02:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-05-29T08:26:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-05-29T08:26:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-06-11T22:22:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.02% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8974760992161093 is below the high-water mark 1.0560961773583448
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8974760992161093 is below the high-water mark 1.0560961773583448)
+[walkforward] fold 4/22 no selectable candidate: flat
+[walkforward] fold 5/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-05-11T14:02:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-05-11T14:02:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-05-29T08:26:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-05-29T08:26:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-06-11T22:22:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.46% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8737777969400947 is below the high-water mark 1.0335324968304993
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8737777969400947 is below the high-water mark 1.0335324968304993)
+[walkforward] fold 5/22 no selectable candidate: flat
+[walkforward] fold 6/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-08-20T12:14:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-08-20T12:14:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-08-28T12:51:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-08-28T12:51:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-09-06T09:21:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-09-06T09:21:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.06% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8929304195521962 is below the high-water mark 1.0512616368659078
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8929304195521962 is below the high-water mark 1.0512616368659078)
+[walkforward] fold 6/22 no selectable candidate: flat
+[walkforward] fold 7/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-11-22T22:42:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-11-22T22:42:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2020-12-25T11:30:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2020-12-25T11:30:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-02-01T14:12:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-03-06T00:02:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-04-06T07:08:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-04-06T07:08:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-04-10T05:40:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.11% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.9142839555870627 is below the high-water mark 1.0770219030205888
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.9142839555870627 is below the high-water mark 1.0770219030205888)
+[walkforward] fold 7/22 no selectable candidate: flat
+[walkforward] fold 8/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-03-06T00:02:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-04-06T07:08:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-04-06T07:08:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-04-10T05:40:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-05-24T02:20:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-05-24T02:20:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-06-13T07:57:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-06-13T07:57:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-06-30T20:41:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-06-30T20:41:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.03% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8845141474132021 is below the high-water mark 1.0410127617775382
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8845141474132021 is below the high-water mark 1.0410127617775382)
+[walkforward] fold 8/22 no selectable candidate: flat
+[walkforward] fold 9/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-05-26T03:30:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-06-13T07:57:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-06-13T07:57:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-06-30T20:41:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-06-30T20:41:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-07-21T23:18:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-07-21T23:18:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-08-22T12:45:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-08-22T12:45:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.41% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8990212748102281 is below the high-water mark 1.0627457012440589
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8990212748102281 is below the high-water mark 1.0627457012440589)
+[walkforward] fold 9/22 no selectable candidate: flat
+[walkforward] fold 10/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-08-22T12:45:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-08-22T12:45:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-09-08T15:34:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-09-08T15:34:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-09-25T06:40:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-09-25T06:40:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-10-16T21:24:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.44% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8572827740888254 is below the high-water mark 1.0137824277637637
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8572827740888254 is below the high-water mark 1.0137824277637637)
+[walkforward] fold 10/22 no selectable candidate: flat
+[walkforward] fold 11/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-11-14T04:04:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-11-14T04:04:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-11-21T23:20:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-11-21T23:20:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-12-06T13:02:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-12-06T13:02:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2021-12-19T09:02:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2021-12-19T09:02:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.53% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8477987771002313 is below the high-water mark 1.0036326338529549
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8477987771002313 is below the high-water mark 1.0036326338529549)
+[walkforward] fold 11/22 no selectable candidate: flat
+[walkforward] fold 12/22 train c01
+[TradingLogic.js] RISK LIMIT | daily-loss | measured: 3.15% | threshold: 3.00% | action: pause entries until 2022-02-10T08:00:00.000Z (next trading day) | equity 0.9579617510657867, start of day 0.9890939641178536
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-02-10T09:28:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: daily loss limit reached: entries paused until the next trading day
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-03-15T09:08:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-03-15T09:08:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-04-08T23:16:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-04-08T23:16:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-05-06T08:13:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-05-06T08:13:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-05-31T13:50:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-05-31T13:50:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-06-10T22:14:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-06-10T22:14:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.06% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8503257151331822 is below the high-water mark 1.0010363002631495
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8503257151331822 is below the high-water mark 1.0010363002631495)
+[walkforward] fold 12/22 no selectable candidate: flat
+[walkforward] fold 13/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-05-09T18:34:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-05-09T18:34:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-05-31T13:50:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-05-31T13:50:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-06-10T22:14:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-06-10T22:14:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-07-03T09:48:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-07-03T09:48:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.24% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8509274378472743 is below the high-water mark 1.0039636719030618
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8509274378472743 is below the high-water mark 1.0039636719030618)
+[walkforward] fold 13/22 no selectable candidate: flat
+[walkforward] fold 14/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-09-12T07:15:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-09-12T07:15:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-09-25T06:30:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-09-25T06:30:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-10-05T00:53:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.10% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8855744428574158 is below the high-water mark 1.0430692546310016
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8855744428574158 is below the high-water mark 1.0430692546310016)
+[walkforward] fold 14/22 no selectable candidate: flat
+[walkforward] fold 15/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-11-10T06:59:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-11-10T06:59:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-11-22T16:47:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-11-22T16:47:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2022-12-28T01:02:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2022-12-28T01:02:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-02-26T20:52:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-02-26T20:52:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.09% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8491789565956855 is below the high-water mark 1.0000623116338203
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8491789565956855 is below the high-water mark 1.0000623116338203)
+[walkforward] fold 15/22 no selectable candidate: flat
+[walkforward] fold 16/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-02-26T20:52:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-02-26T20:52:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-04-03T04:50:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-04-03T04:50:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-05-03T07:15:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-05-03T07:15:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-05-18T10:51:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-06-30T02:49:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-06-30T02:49:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.04% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8530210320429574 is below the high-water mark 1.004022287107702
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8530210320429574 is below the high-water mark 1.004022287107702)
+[walkforward] fold 16/22 no selectable candidate: flat
+[walkforward] fold 17/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-05-13T23:30:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-05-13T23:30:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-06-30T02:49:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-06-30T02:49:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-07-05T23:16:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-07-05T23:16:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-08-01T01:18:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-08-01T01:18:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-08-24T21:36:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-08-24T21:36:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-11-07T19:32:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-11-07T19:32:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-11-19T07:32:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-11-19T07:32:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-11-28T10:00:00.000Z
+[TradingLogic.js] Bracket UID: S:28085|E:28011|T:27789|1682991900|1682989200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:28550|E:28596.5|T:28736|1683095400|1683078300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:28604|E:28563.5|T:28442|1683114300|1683111600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:28347.5|E:28410|T:28597.5|1683144000|1683142200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29257|E:29340|T:29589|1683250200|1683197100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:28879.5|E:28906.5|T:28987.5|1683437400|1683435600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:28952|E:29025|T:29244|1683469800|1683467100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26988.5|E:26930|T:26754.5|1683854100|1683849600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26774|E:26706.5|T:26504|1683931500|1683927900 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:27032|E:27060|T:27144|1684283400|1684280700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26858.5|E:26881.5|T:26950.5|1684318500|1684315800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:27226|E:27210|T:27162|1684414800|1684393200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26857|E:26896|T:27013|1684530900|1684527300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:27149|E:27167|T:27221|1684629900|1684605600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26700|E:26748|T:26892|1684731600|1684729800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26833|E:26885|T:27041|1684762200|1684756800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26821|E:26794|T:26713|1684899000|1684775700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26869.5|E:26824|T:26687.5|1684899000|1684803600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-12-20T20:40:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-12-20T20:40:00.000Z
+[TradingLogic.js] Bracket UID: S:26264|E:26247|T:26196|1684974600|1684958400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26460.5|E:26482.5|T:26548.5|1685055600|1685052000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26817.5|E:26804.5|T:26765.5|1685121300|1685119500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:27684.5|E:27740|T:27906.5|1685401200|1685396700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:27814.5|E:27837|T:27904.5|1685437200|1685435400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26985|E:26855.5|T:26467|1685587500|1685546100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26912|E:26956|T:27088|1685637900|1685636100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:27205.5|E:27216|T:27247.5|1685805300|1685801700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26451|E:26474|T:26543|1686220200|1686213900 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26558|E:26577.5|T:26636|1686298500|1686292200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26675.5|E:26623.5|T:26467.5|1686321000|1686318300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:25715|E:25685|T:25595|1686399300|1686395700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:25905.5|E:25948.5|T:26077.5|1686527100|1686524400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:25398|E:25490.5|T:25768|1686861900|1686856500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:25524.5|E:25513|T:25478.5|1686914100|1686901500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26128|E:26169|T:26292|1686935700|1686663000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26274|E:26296|T:26362|1686975300|1686969900 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26562.5|E:26545|T:26492.5|1687043700|1687041000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26525.5|E:26501|T:26427.5|1687047300|1687044600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26387|E:26411.5|T:26485|1687136400|1687133700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:26832|E:26853.5|T:26918|1687261500|1687246200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:28893.5|E:28932|T:29047.5|1687338900|1687332600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30117.5|E:30055|T:29867.5|1687431600|1687422600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30163|E:30113.5|T:29965|1687431600|1687427100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30099|E:30075.5|T:30005|1687468500|1687461300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30568.5|E:30528|T:30406.5|1687652100|1687650300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30658.5|E:30713|T:30876.5|1687662000|1687660200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30362.5|E:30328|T:30224.5|1687772700|1687770900 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30211.5|E:30235|T:30305.5|1687818600|1687814100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30432|E:30404|T:30320|1687837500|1687835700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30117.5|E:30182|T:30375.5|1688001300|1687997700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30522|E:30507|T:30462|1688310900|1688287500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30691.5|E:30725|T:30825.5|1688368500|1688361300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:31163.5|E:31209|T:31345.5|1688433300|1688428800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:31039.5|E:31023|T:30973.5|1688455800|1688454000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30971|E:30997|T:31075|1688461200|1688458500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30817.5|E:30830.5|T:30869.5|1688510700|1688508000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30046.5|E:30099.5|T:30258.5|1688693400|1688690700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30140.5|E:30191|T:30342.5|1688706900|1688702400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30213.5|E:30232.5|T:30289.5|1688822100|1688819400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30483|E:30458|T:30383|1689066900|1689050700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30344|E:30357|T:30396|1689198300|1689195600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30286.5|E:30326|T:30444.5|1689227100|1689220800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30222.5|E:30251|T:30336.5|1689486300|1689484500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30319|E:30290.5|T:30205|1689549300|1689543900 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30311.5|E:30287.5|T:30215.5|1689572700|1689568200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30029|E:30055.5|T:30135|1689668100|1689664500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29974.5|E:29919.5|T:29754.5|1689680700|1689674400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29876.5|E:29851.5|T:29776.5|1689697800|1689694200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-02T07:30:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-02T07:30:00.000Z
+[TradingLogic.js] Bracket UID: S:30113.5|E:30084.5|T:29997.5|1689747300|1689743700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30021.5|E:29976|T:29839.5|1689756300|1689752700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30015|E:29975|T:29855|1689768000|1689762600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:30068|E:30118|T:30268|1689831000|1689793200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29891.5|E:29844|T:29701.5|1689863400|1689806700 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-07T09:56:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-07T09:56:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.08% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8559059613945643 is below the high-water mark 1.0079221885577956
+[TradingLogic.js] Bracket UID: S:29843|E:29800.5|T:29673|1689924600|1689917400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8559059613945643 is below the high-water mark 1.0079221885577956)
+[walkforward] fold 17/22 no selectable candidate: flat
+[walkforward] fold 18/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-08-25T05:40:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-11-07T19:32:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-11-07T19:32:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-11-19T07:32:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-11-19T07:32:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-11-28T10:00:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-12-20T20:40:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-12-20T20:40:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-02T07:30:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-02T07:30:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-07T09:56:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-07T09:56:00.000Z
+[TradingLogic.js] Bracket UID: S:29065|E:29060.5|T:29047|1691316000|1691314200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29057|E:29060|T:29069|1691340300|1691323200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29161|E:29144.5|T:29095|1691458200|1691449200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-20T17:36:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-20T17:36:00.000Z
+[TradingLogic.js] Bracket UID: S:29232|E:29218.5|T:29178|1691477100|1691474400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29814.5|E:29777.5|T:29666.5|1691547300|1691542800 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29887.5|E:29940.5|T:30099.5|1691584200|1691582400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29465|E:29500|T:29605|1691615700|1691613000 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29510.5|E:29494.5|T:29446.5|1691667000|1691662500 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29403.5|E:29405|T:29409.5|1691826300|1691814600 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29405.5|E:29407|T:29411.5|1691831700|1691827200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29388.5|E:29381|T:29358.5|1692011700|1692008100 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29341|E:29371|T:29461|1692044100|1692041400 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Bracket UID: S:29374.5|E:29377.5|T:29386.5|1692071100|1692069300 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-04-02T06:36:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-04-02T06:36:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.51% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8623836250360276 is below the high-water mark 1.0207088067861059
+[TradingLogic.js] Bracket UID: S:28477|E:28430|T:28289|1692279000|1692277200 | Forgotten as finished (limit 200 finished uids). Its signal may be traded again.
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8623836250360276 is below the high-water mark 1.0207088067861059)
+[walkforward] fold 18/22 no selectable candidate: flat
+[walkforward] fold 19/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-11-08T09:51:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-11-08T09:51:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-11-19T07:32:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-11-19T07:32:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-11-28T10:00:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2023-12-20T20:40:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2023-12-20T20:40:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-02T07:30:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-02T07:30:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-07T09:56:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-07T09:56:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-20T17:36:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-20T17:36:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-04-02T06:36:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-04-02T06:36:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.28% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8783293853593614 is below the high-water mark 1.0367268286568891
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8783293853593614 is below the high-water mark 1.0367268286568891)
+[walkforward] fold 19/22 no selectable candidate: flat
+[walkforward] fold 20/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-02T07:30:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-02T07:30:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-07T09:56:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-07T09:56:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-03-20T17:36:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-03-20T17:36:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-04-02T06:36:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-04-02T06:36:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-05-08T16:31:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-05-27T15:44:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-05-27T15:44:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-06-09T19:35:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-06-09T19:35:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-06-23T14:55:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-06-23T14:55:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.37% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.884665077573459 is below the high-water mark 1.0453735259199013
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.884665077573459 is below the high-water mark 1.0453735259199013)
+[walkforward] fold 20/22 no selectable candidate: flat
+[walkforward] fold 21/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-05-27T15:44:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-05-27T15:44:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-06-09T19:35:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-06-09T19:35:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-06-23T14:55:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-06-23T14:55:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-07-21T01:16:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-07-21T01:16:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-07-26T07:09:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-07-26T07:09:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-08-26T12:19:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-08-26T12:19:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.83% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8525391976001625 is below the high-water mark 1.0129288762009228
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8525391976001625 is below the high-water mark 1.0129288762009228)
+[walkforward] fold 21/22 no selectable candidate: flat
+[walkforward] fold 22/22 train c01
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-08-29T19:59:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-08-29T19:59:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-09-08T18:27:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-09-08T18:27:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-09-24T09:26:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-09-24T09:26:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-09-28T18:56:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-09-28T18:56:00.000Z
+[TradingLogic.js] RISK LIMIT | loss-streak | measured: 5 losing trades in a row | threshold: 5 | action: pause entries until 2024-10-09T10:17:00.000Z
+[TradingLogic.js] Entry refused by the risk limits: loss streak: entries paused until 2024-10-09T10:17:00.000Z
+[TradingLogic.js] RISK LIMIT | drawdown | measured: 15.17% | threshold: 15.00% | action: halt (entries refused, resting entries cancelled, open positions keep their stops) | equity 0.8546213282162654 is below the high-water mark 1.0073994431392215
+[TradingLogic.js] Entry refused by the risk limits: halted (drawdown: equity 0.8546213282162654 is below the high-water mark 1.0073994431392215)
+[walkforward] fold 22/22 no selectable candidate: flat
+[walkforward] Wrote walkforward/gng-g2-v03-zone-break-a1: 22 folds, 22 runs (trials), 0 out-of-sample trades

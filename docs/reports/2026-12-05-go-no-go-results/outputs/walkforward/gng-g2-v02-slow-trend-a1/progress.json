@@ -1,0 +1,182 @@
+{
+  "id": "gng-g2-v02-slow-trend-a1",
+  "status": "done",
+  "windows": [
+    {
+      "status": "done",
+      "fold": 1,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f01-train-c01",
+      "trial_id": "tr_23766627413d3851"
+    },
+    {
+      "status": "done",
+      "fold": 2,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f02-train-c01",
+      "trial_id": "tr_655546106c6c4ef0"
+    },
+    {
+      "status": "done",
+      "fold": 3,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f03-train-c01",
+      "trial_id": "tr_695129de64246055"
+    },
+    {
+      "status": "done",
+      "fold": 4,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f04-train-c01",
+      "trial_id": "tr_0618635028c11904"
+    },
+    {
+      "status": "done",
+      "fold": 5,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f05-train-c01",
+      "trial_id": "tr_e9c990e42e79231f"
+    },
+    {
+      "status": "done",
+      "fold": 6,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f06-train-c01",
+      "trial_id": "tr_84b8a3d9bb11c762"
+    },
+    {
+      "status": "done",
+      "fold": 7,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f07-train-c01",
+      "trial_id": "tr_597fb5534c95fadb"
+    },
+    {
+      "status": "done",
+      "fold": 8,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f08-train-c01",
+      "trial_id": "tr_d1f0cb7f11e004a2"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f09-train-c01",
+      "trial_id": "tr_5c2640856335b675"
+    },
+    {
+      "status": "done",
+      "fold": 10,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f10-train-c01",
+      "trial_id": "tr_ea59dec909731908"
+    },
+    {
+      "status": "done",
+      "fold": 11,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f11-train-c01",
+      "trial_id": "tr_d651b861e32efb46"
+    },
+    {
+      "status": "done",
+      "fold": 12,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f12-train-c01",
+      "trial_id": "tr_3d4ed39d223b1f3e"
+    },
+    {
+      "status": "done",
+      "fold": 13,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f13-train-c01",
+      "trial_id": "tr_ef7076f33aafe39d"
+    },
+    {
+      "status": "done",
+      "fold": 14,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f14-train-c01",
+      "trial_id": "tr_7c4dd896d8aaa5b4"
+    },
+    {
+      "status": "done",
+      "fold": 15,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f15-train-c01",
+      "trial_id": "tr_774c412f556d997a"
+    },
+    {
+      "status": "done",
+      "fold": 16,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f16-train-c01",
+      "trial_id": "tr_d86cad4401272bf9"
+    },
+    {
+      "status": "done",
+      "fold": 17,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f17-train-c01",
+      "trial_id": "tr_57a77865b455c983"
+    },
+    {
+      "status": "done",
+      "fold": 18,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f18-train-c01",
+      "trial_id": "tr_36473bf83eede128"
+    },
+    {
+      "status": "done",
+      "fold": 19,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f19-train-c01",
+      "trial_id": "tr_71b83e674f47c185"
+    },
+    {
+      "status": "done",
+      "fold": 20,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f20-train-c01",
+      "trial_id": "tr_225d0166adb70cdc"
+    },
+    {
+      "status": "done",
+      "fold": 21,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f21-train-c01",
+      "trial_id": "tr_3e19d08c0027d6bc"
+    },
+    {
+      "status": "done",
+      "fold": 22,
+      "role": "train",
+      "candidate": "c01",
+      "run_id": "f22-train-c01",
+      "trial_id": "tr_9acdaccb640b9940"
+    }
+  ]
+}

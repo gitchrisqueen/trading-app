@@ -1,0 +1,2 @@
+85d4f4ce6fed9ab5e195bf6ceceb81b693809fe71f36c4f3693dd842b4678f2d  gng-logs/g1-zones-spec-a1.log
+a06538a528841e76b294596676e92505041ab3f24b8cf5eb4cfa2d0f0d29e49e  gng-logs/g1-zones-legacy-reference-a1.log

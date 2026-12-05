@@ -1,0 +1,18 @@
+{
+  "id": "gng-g1-zones-legacy-reference-costs2x-a1",
+  "status": "done",
+  "windows": [
+    {
+      "status": "done",
+      "fold": 2,
+      "run_id": "f02-test-c01-costs2x",
+      "trial_id": "tr_36dddaffb8293601"
+    },
+    {
+      "status": "done",
+      "fold": 9,
+      "run_id": "f09-test-c01-costs2x",
+      "trial_id": "tr_0e9359c73577d1fa"
+    }
+  ]
+}

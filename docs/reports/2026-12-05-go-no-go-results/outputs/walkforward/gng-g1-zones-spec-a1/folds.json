@@ -1,0 +1,4006 @@
+[
+  {
+    "fold": 1,
+    "train_from": "2019-05-01T08:00:00.000Z",
+    "train_to": "2020-05-01T08:00:00.000Z",
+    "test_from": "2020-05-01T08:00:00.000Z",
+    "test_to": "2020-08-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 23,
+        "mean_r": -0.5933084798429791,
+        "score": -0.9544309647678284,
+        "run_id": "f01-train-c01",
+        "trial_id": "tr_e982893134049674",
+        "not_selectable": "23 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 40,
+        "mean_r": -0.35607833571210495,
+        "score": -0.6887410575383854,
+        "run_id": "f01-train-c02",
+        "trial_id": "tr_c266288fb0c5ddc9",
+        "not_selectable": "training score -0.6887410575383854 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 75,
+        "mean_r": -0.24157669132499032,
+        "score": -0.4808423177988364,
+        "run_id": "f01-train-c03",
+        "trial_id": "tr_5da04006c0b78f38",
+        "not_selectable": "training score -0.4808423177988364 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 78,
+        "mean_r": -0.2471169197934418,
+        "score": -0.5399816237392895,
+        "run_id": "f01-train-c04",
+        "trial_id": "tr_4423b76788a503e1",
+        "not_selectable": "training score -0.5399816237392895 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 22,
+        "mean_r": -1.0697177027754854,
+        "score": -1.202678102968299,
+        "run_id": "f01-train-c05",
+        "trial_id": "tr_00c742b3aaa73b25",
+        "not_selectable": "22 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 25,
+        "mean_r": -0.8399822033960557,
+        "score": -1.1101735444882095,
+        "run_id": "f01-train-c06",
+        "trial_id": "tr_e3364800cd95a4e2",
+        "not_selectable": "25 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 19,
+        "mean_r": -0.9308884748004077,
+        "score": -1.0048502053640087,
+        "run_id": "f01-train-c07",
+        "trial_id": "tr_51f2ab99028cfe66",
+        "not_selectable": "19 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 22,
+        "mean_r": -0.7958732257106272,
+        "score": -1.0454185984394286,
+        "run_id": "f01-train-c08",
+        "trial_id": "tr_3752ff232d3c8ff8",
+        "not_selectable": "22 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 80,
+        "mean_r": -0.341825189285449,
+        "score": -0.5620777135447419,
+        "run_id": "f01-train-c09",
+        "trial_id": "tr_e42d1860ad25394f",
+        "not_selectable": "training score -0.5620777135447419 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 108,
+        "mean_r": -0.09884411998001418,
+        "score": -0.3320228354099245,
+        "run_id": "f01-train-c10",
+        "trial_id": "tr_06f4f423e19be4a2",
+        "not_selectable": "training score -0.3320228354099245 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 20,
+        "mean_r": -0.884278712110774,
+        "score": -0.9757150645133179,
+        "run_id": "f01-train-c11",
+        "trial_id": "tr_e0faf6ec4e5f4cc2",
+        "not_selectable": "20 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 60,
+        "mean_r": -0.3277175581279231,
+        "score": -0.7565531471450235,
+        "run_id": "f01-train-c12",
+        "trial_id": "tr_5198e50befd6208e",
+        "not_selectable": "training score -0.7565531471450235 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 66,
+        "mean_r": -0.28632781002452,
+        "score": -0.6533116621450478,
+        "run_id": "f01-train-c13",
+        "trial_id": "tr_f1ac7dcf07ed33ae",
+        "not_selectable": "training score -0.6533116621450478 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 36,
+        "mean_r": -0.33641789289994034,
+        "score": -0.7334748475546873,
+        "run_id": "f01-train-c14",
+        "trial_id": "tr_8f865ffc1de962c3",
+        "not_selectable": "training score -0.7334748475546873 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 83,
+        "mean_r": -0.31490408515287777,
+        "score": -0.5887542350071753,
+        "run_id": "f01-train-c15",
+        "trial_id": "tr_56f0c5ddd829d2ee",
+        "not_selectable": "training score -0.5887542350071753 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 79,
+        "mean_r": -0.30982569737125754,
+        "score": -0.6050020277417715,
+        "run_id": "f01-train-c16",
+        "trial_id": "tr_c3c13216256d44cd",
+        "not_selectable": "training score -0.6050020277417715 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 24,
+        "mean_r": -0.8568968966135019,
+        "score": -1.1435915476830678,
+        "run_id": "f01-train-c17",
+        "trial_id": "tr_17e33e2441297361",
+        "not_selectable": "24 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 23,
+        "mean_r": -0.8318707469720702,
+        "score": -1.1080091898562774,
+        "run_id": "f01-train-c18",
+        "trial_id": "tr_10076a18344d19c3",
+        "not_selectable": "23 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 2,
+    "train_from": "2019-08-01T08:00:00.000Z",
+    "train_to": "2020-08-01T08:00:00.000Z",
+    "test_from": "2020-08-01T08:00:00.000Z",
+    "test_to": "2020-11-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 80,
+        "mean_r": -0.5164576046132205,
+        "score": -0.8020300959462828,
+        "run_id": "f02-train-c01",
+        "trial_id": "tr_e5777af44fbd445d",
+        "not_selectable": "training score -0.8020300959462828 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 28,
+        "mean_r": -0.7477666910173226,
+        "score": -1.234337541081163,
+        "run_id": "f02-train-c02",
+        "trial_id": "tr_8c36ae8421f2debe",
+        "not_selectable": "28 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 37,
+        "mean_r": -0.639672003592753,
+        "score": -0.8755283587887058,
+        "run_id": "f02-train-c03",
+        "trial_id": "tr_a0f69cee72c5f148",
+        "not_selectable": "training score -0.8755283587887058 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 36,
+        "mean_r": -0.6003963690344595,
+        "score": -0.9288904662084979,
+        "run_id": "f02-train-c04",
+        "trial_id": "tr_5ed9f4fdbaa64876",
+        "not_selectable": "training score -0.9288904662084979 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 24,
+        "mean_r": -0.0623706855616227,
+        "score": -1.2700673539831735,
+        "run_id": "f02-train-c05",
+        "trial_id": "tr_b9564e50bafa1b6c",
+        "not_selectable": "24 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 21,
+        "mean_r": 0.4228798069689817,
+        "score": -1.1609329982757204,
+        "run_id": "f02-train-c06",
+        "trial_id": "tr_43da13c107455952",
+        "not_selectable": "21 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 33,
+        "mean_r": -0.681354877685146,
+        "score": -1.0499614190913193,
+        "run_id": "f02-train-c07",
+        "trial_id": "tr_040e67f9bd102587",
+        "not_selectable": "training score -1.0499614190913193 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 32,
+        "mean_r": -0.6813571823212335,
+        "score": -1.0540681749162089,
+        "run_id": "f02-train-c08",
+        "trial_id": "tr_00dfffa38842ba4e",
+        "not_selectable": "training score -1.0540681749162089 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 46,
+        "mean_r": -0.4229878169053444,
+        "score": -0.7675090563440036,
+        "run_id": "f02-train-c09",
+        "trial_id": "tr_908b2cc4d8f40782",
+        "not_selectable": "training score -0.7675090563440036 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 99,
+        "mean_r": -0.21276017619279636,
+        "score": -0.4624761370922089,
+        "run_id": "f02-train-c10",
+        "trial_id": "tr_9bc0ab6bc6be7647",
+        "not_selectable": "training score -0.4624761370922089 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 35,
+        "mean_r": -0.5887708903639228,
+        "score": -1.0894720290638222,
+        "run_id": "f02-train-c11",
+        "trial_id": "tr_a79f38e17f68718a",
+        "not_selectable": "training score -1.0894720290638222 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 31,
+        "mean_r": -0.6716778638527686,
+        "score": -1.121682505994028,
+        "run_id": "f02-train-c12",
+        "trial_id": "tr_cc60ecdbabe82d9b",
+        "not_selectable": "training score -1.121682505994028 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 47,
+        "mean_r": -0.5045469449592604,
+        "score": -0.9977507432980971,
+        "run_id": "f02-train-c13",
+        "trial_id": "tr_9451535ed7cf15c3",
+        "not_selectable": "training score -0.9977507432980971 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 43,
+        "mean_r": -0.5158336546973202,
+        "score": -0.9648131452921443,
+        "run_id": "f02-train-c14",
+        "trial_id": "tr_6b387c4ee427b097",
+        "not_selectable": "training score -0.9648131452921443 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 39,
+        "mean_r": -0.6313232376614343,
+        "score": -0.9575463041810128,
+        "run_id": "f02-train-c15",
+        "trial_id": "tr_33494b38daeef02e",
+        "not_selectable": "training score -0.9575463041810128 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 55,
+        "mean_r": -0.43559677182752743,
+        "score": -0.7561847350543218,
+        "run_id": "f02-train-c16",
+        "trial_id": "tr_91661fb9cc1e03f4",
+        "not_selectable": "training score -0.7561847350543218 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 47,
+        "mean_r": -0.2893514100997873,
+        "score": -1.013539551845625,
+        "run_id": "f02-train-c17",
+        "trial_id": "tr_cd97a274e2d111f7",
+        "not_selectable": "training score -1.013539551845625 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 49,
+        "mean_r": -0.23291165833689945,
+        "score": -0.7445113512716459,
+        "run_id": "f02-train-c18",
+        "trial_id": "tr_a05dcbb746084c13",
+        "not_selectable": "training score -0.7445113512716459 R, not above 0 R"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 3,
+    "train_from": "2019-11-01T08:00:00.000Z",
+    "train_to": "2020-11-01T08:00:00.000Z",
+    "test_from": "2020-11-01T08:00:00.000Z",
+    "test_to": "2021-02-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 49,
+        "mean_r": -0.6626849865600358,
+        "score": -1.1160114394403142,
+        "run_id": "f03-train-c01",
+        "trial_id": "tr_e38fe74a89f609ec",
+        "not_selectable": "training score -1.1160114394403142 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 64,
+        "mean_r": -0.43747724600222104,
+        "score": -0.7978983578364297,
+        "run_id": "f03-train-c02",
+        "trial_id": "tr_8e252db41ee879be",
+        "not_selectable": "training score -0.7978983578364297 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 39,
+        "mean_r": -0.7962429948995956,
+        "score": -1.271163050404924,
+        "run_id": "f03-train-c03",
+        "trial_id": "tr_3513c5bb27106d3d",
+        "not_selectable": "training score -1.271163050404924 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 38,
+        "mean_r": -0.8091381710863657,
+        "score": -1.1719567791607548,
+        "run_id": "f03-train-c04",
+        "trial_id": "tr_9769ed98d3e9ae01",
+        "not_selectable": "training score -1.1719567791607548 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 42,
+        "mean_r": -0.9753834434358546,
+        "score": -1.4762697103181703,
+        "run_id": "f03-train-c05",
+        "trial_id": "tr_d60a794c2deca1c9",
+        "not_selectable": "training score -1.4762697103181703 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 35,
+        "mean_r": -0.925480082057192,
+        "score": -1.3773895433051184,
+        "run_id": "f03-train-c06",
+        "trial_id": "tr_9a55ef8984a824ae",
+        "not_selectable": "training score -1.3773895433051184 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 62,
+        "mean_r": 0.02708608078097043,
+        "score": -0.4002630775970607,
+        "run_id": "f03-train-c07",
+        "trial_id": "tr_8886f36cc0dacdd9",
+        "not_selectable": "training score -0.4002630775970607 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 52,
+        "mean_r": -0.04961610845214621,
+        "score": -0.5292897643279798,
+        "run_id": "f03-train-c08",
+        "trial_id": "tr_b41911d8866877e5",
+        "not_selectable": "training score -0.5292897643279798 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 79,
+        "mean_r": -0.12610900463125127,
+        "score": -0.407230301842452,
+        "run_id": "f03-train-c09",
+        "trial_id": "tr_dacafb0aee60d6ed",
+        "not_selectable": "training score -0.407230301842452 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 74,
+        "mean_r": -0.18338123261273878,
+        "score": -0.4720632970857691,
+        "run_id": "f03-train-c10",
+        "trial_id": "tr_6469330a391eb3fb",
+        "not_selectable": "training score -0.4720632970857691 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 56,
+        "mean_r": 0.20270736321129543,
+        "score": -0.7276223649768124,
+        "run_id": "f03-train-c11",
+        "trial_id": "tr_ed9300848633991d",
+        "not_selectable": "training score -0.7276223649768124 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 40,
+        "mean_r": 0.1202780218539764,
+        "score": -0.7921054428338372,
+        "run_id": "f03-train-c12",
+        "trial_id": "tr_92adef21d8055fb3",
+        "not_selectable": "training score -0.7921054428338372 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 59,
+        "mean_r": -0.3489187182931765,
+        "score": -0.707244343462501,
+        "run_id": "f03-train-c13",
+        "trial_id": "tr_34537772d52203ee",
+        "not_selectable": "training score -0.707244343462501 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 63,
+        "mean_r": -0.30882157203799415,
+        "score": -0.7384558299664625,
+        "run_id": "f03-train-c14",
+        "trial_id": "tr_f7808ee5834733d3",
+        "not_selectable": "training score -0.7384558299664625 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 35,
+        "mean_r": -0.8086875587065331,
+        "score": -1.0642063390371304,
+        "run_id": "f03-train-c15",
+        "trial_id": "tr_767060a7d8f84c07",
+        "not_selectable": "training score -1.0642063390371304 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 62,
+        "mean_r": -0.36048413000594526,
+        "score": -0.6751198086590906,
+        "run_id": "f03-train-c16",
+        "trial_id": "tr_e68c6a51f41c9b14",
+        "not_selectable": "training score -0.6751198086590906 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 40,
+        "mean_r": -0.7374293408327905,
+        "score": -1.1681841214275324,
+        "run_id": "f03-train-c17",
+        "trial_id": "tr_a31f2ff1e550e0cd",
+        "not_selectable": "training score -1.1681841214275324 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 29,
+        "mean_r": -0.9210245048382726,
+        "score": -1.2349899806723477,
+        "run_id": "f03-train-c18",
+        "trial_id": "tr_455fe9e5ee6db9fe",
+        "not_selectable": "29 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 4,
+    "train_from": "2020-02-01T08:00:00.000Z",
+    "train_to": "2021-02-01T08:00:00.000Z",
+    "test_from": "2021-02-01T08:00:00.000Z",
+    "test_to": "2021-05-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 74,
+        "mean_r": -0.33295733766526237,
+        "score": -0.7121136030723512,
+        "run_id": "f04-train-c01",
+        "trial_id": "tr_97717a1735c72f63",
+        "not_selectable": "training score -0.7121136030723512 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 102,
+        "mean_r": -0.1920419180906616,
+        "score": -0.5580170208424947,
+        "run_id": "f04-train-c02",
+        "trial_id": "tr_eccc331241bf1ff5",
+        "not_selectable": "training score -0.5580170208424947 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 49,
+        "mean_r": -0.4494633082872895,
+        "score": -0.8493283341649761,
+        "run_id": "f04-train-c03",
+        "trial_id": "tr_d7a9f162a5f9e603",
+        "not_selectable": "training score -0.8493283341649761 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 75,
+        "mean_r": -0.23184239139593169,
+        "score": -0.5902217518270979,
+        "run_id": "f04-train-c04",
+        "trial_id": "tr_a800d75fc3e98142",
+        "not_selectable": "training score -0.5902217518270979 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 29,
+        "mean_r": -0.5738834001446224,
+        "score": -1.1798555081459927,
+        "run_id": "f04-train-c05",
+        "trial_id": "tr_5b867332f212e796",
+        "not_selectable": "29 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 25,
+        "mean_r": 0.010359126134124602,
+        "score": -0.448914353565157,
+        "run_id": "f04-train-c06",
+        "trial_id": "tr_9bbb627f550d80a6",
+        "not_selectable": "25 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 26,
+        "mean_r": 0.5553659328255057,
+        "score": -0.02649479038702788,
+        "run_id": "f04-train-c07",
+        "trial_id": "tr_5e4b7b0a32381429",
+        "not_selectable": "26 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 20,
+        "mean_r": 0.4902573259130584,
+        "score": -0.19818493288185213,
+        "run_id": "f04-train-c08",
+        "trial_id": "tr_90ef19cd5bbc78d1",
+        "not_selectable": "20 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 33,
+        "mean_r": 0.22600202664767918,
+        "score": -0.19909256822186888,
+        "run_id": "f04-train-c09",
+        "trial_id": "tr_4a5e75f2bc67718a",
+        "not_selectable": "training score -0.19909256822186888 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 28,
+        "mean_r": 0.19361599422788428,
+        "score": -0.24230773165380937,
+        "run_id": "f04-train-c10",
+        "trial_id": "tr_792350d1850cd3d2",
+        "not_selectable": "28 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 26,
+        "mean_r": 0.9255790092503986,
+        "score": -0.6878426300655417,
+        "run_id": "f04-train-c11",
+        "trial_id": "tr_3ffc195355779273",
+        "not_selectable": "26 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 20,
+        "mean_r": 0.8214749640348774,
+        "score": -0.716687538430993,
+        "run_id": "f04-train-c12",
+        "trial_id": "tr_f1cf731d12d9dbe9",
+        "not_selectable": "20 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 79,
+        "mean_r": 0.12950331497831197,
+        "score": -0.2738683046093492,
+        "run_id": "f04-train-c13",
+        "trial_id": "tr_9cad9d1b5858ce3c",
+        "not_selectable": "training score -0.2738683046093492 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 80,
+        "mean_r": 0.0008930971231277202,
+        "score": -0.37241113608355664,
+        "run_id": "f04-train-c14",
+        "trial_id": "tr_9300545c29dc7815",
+        "not_selectable": "training score -0.37241113608355664 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 74,
+        "mean_r": -0.1925223904321963,
+        "score": -0.4889633644759914,
+        "run_id": "f04-train-c15",
+        "trial_id": "tr_59a9c3ea6cb81312",
+        "not_selectable": "training score -0.4889633644759914 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 72,
+        "mean_r": -0.11853821524746119,
+        "score": -0.45711737507199324,
+        "run_id": "f04-train-c16",
+        "trial_id": "tr_f55b4933d86c7f4f",
+        "not_selectable": "training score -0.45711737507199324 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 27,
+        "mean_r": -0.14442852952174023,
+        "score": -0.8723591494784965,
+        "run_id": "f04-train-c17",
+        "trial_id": "tr_6168f481709c7aa0",
+        "not_selectable": "27 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 19,
+        "mean_r": 0.20403990533975597,
+        "score": -0.5536550207818821,
+        "run_id": "f04-train-c18",
+        "trial_id": "tr_04fb19700138d6ec",
+        "not_selectable": "19 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 5,
+    "train_from": "2020-05-01T08:00:00.000Z",
+    "train_to": "2021-05-01T08:00:00.000Z",
+    "test_from": "2021-05-01T08:00:00.000Z",
+    "test_to": "2021-08-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 59,
+        "mean_r": -0.3718464332897519,
+        "score": -0.7757842929329966,
+        "run_id": "f05-train-c01",
+        "trial_id": "tr_c6478ef9776144bb",
+        "not_selectable": "training score -0.7757842929329966 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 51,
+        "mean_r": -0.3198747699595425,
+        "score": -0.6835395402556823,
+        "run_id": "f05-train-c02",
+        "trial_id": "tr_e8f76e5a7eca3c95",
+        "not_selectable": "training score -0.6835395402556823 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 34,
+        "mean_r": -0.7012052967180029,
+        "score": -0.970068359939811,
+        "run_id": "f05-train-c03",
+        "trial_id": "tr_87016db5aa0feca1",
+        "not_selectable": "training score -0.970068359939811 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 30,
+        "mean_r": -0.7581299102179674,
+        "score": -1.049011836005131,
+        "run_id": "f05-train-c04",
+        "trial_id": "tr_c7afc878f9522d93",
+        "not_selectable": "training score -1.049011836005131 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 26,
+        "mean_r": -0.894246555589566,
+        "score": -1.483608753053211,
+        "run_id": "f05-train-c05",
+        "trial_id": "tr_79862b64dd13e71a",
+        "not_selectable": "26 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 2,
+        "mean_r": -1.1808790661951933,
+        "score": -1.2130343786775402,
+        "run_id": "f05-train-c06",
+        "trial_id": "tr_e22599d2b1bcd9e4",
+        "not_selectable": "2 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 24,
+        "mean_r": 0.09953342873800199,
+        "score": -0.5530403002102634,
+        "run_id": "f05-train-c07",
+        "trial_id": "tr_50ae2d535ebdceca",
+        "not_selectable": "24 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 20,
+        "mean_r": 0.12189094219734682,
+        "score": -0.6581096197726888,
+        "run_id": "f05-train-c08",
+        "trial_id": "tr_1faf62469e5f8ba3",
+        "not_selectable": "20 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 28,
+        "mean_r": 0.1796580399253627,
+        "score": -0.3625270316976312,
+        "run_id": "f05-train-c09",
+        "trial_id": "tr_535b2a88c07fca52",
+        "not_selectable": "28 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 25,
+        "mean_r": 0.13830818609829787,
+        "score": -0.43229251520595907,
+        "run_id": "f05-train-c10",
+        "trial_id": "tr_50f1cb9769b5dadf",
+        "not_selectable": "25 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 24,
+        "mean_r": -0.13778317264969778,
+        "score": -1.1529196223042135,
+        "run_id": "f05-train-c11",
+        "trial_id": "tr_3bda79685aa528b3",
+        "not_selectable": "24 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 18,
+        "mean_r": -0.4867884479937501,
+        "score": -1.1811185973809446,
+        "run_id": "f05-train-c12",
+        "trial_id": "tr_9dfbcd068531ac17",
+        "not_selectable": "18 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 52,
+        "mean_r": -0.1606010865100423,
+        "score": -0.5572481731228806,
+        "run_id": "f05-train-c13",
+        "trial_id": "tr_5b4cbf1e6e6ec00a",
+        "not_selectable": "training score -0.5572481731228806 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 56,
+        "mean_r": -0.29274706686621255,
+        "score": -0.6179382875487299,
+        "run_id": "f05-train-c14",
+        "trial_id": "tr_1083fc26be76a69b",
+        "not_selectable": "training score -0.6179382875487299 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 52,
+        "mean_r": -0.32179810221365845,
+        "score": -0.5394703780413459,
+        "run_id": "f05-train-c15",
+        "trial_id": "tr_d0cc03078eaf4a33",
+        "not_selectable": "training score -0.5394703780413459 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 42,
+        "mean_r": -0.44135839820898615,
+        "score": -0.6508204373245094,
+        "run_id": "f05-train-c16",
+        "trial_id": "tr_26378de9b71a3479",
+        "not_selectable": "training score -0.6508204373245094 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 21,
+        "mean_r": -0.9941626464876844,
+        "score": -1.4252144421062332,
+        "run_id": "f05-train-c17",
+        "trial_id": "tr_4961702af73897d6",
+        "not_selectable": "21 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 2,
+        "mean_r": -1.1808790661951933,
+        "score": -1.2130343786775402,
+        "run_id": "f05-train-c18",
+        "trial_id": "tr_d4caff81ff100d90",
+        "not_selectable": "2 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 6,
+    "train_from": "2020-08-01T08:00:00.000Z",
+    "train_to": "2021-08-01T08:00:00.000Z",
+    "test_from": "2021-08-01T08:00:00.000Z",
+    "test_to": "2021-11-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 40,
+        "mean_r": -0.5346711253594568,
+        "score": -0.8879378104355645,
+        "run_id": "f06-train-c01",
+        "trial_id": "tr_472ffe37c7802156",
+        "not_selectable": "training score -0.8879378104355645 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 42,
+        "mean_r": -0.472398445682645,
+        "score": -0.8384231813806176,
+        "run_id": "f06-train-c02",
+        "trial_id": "tr_c0c9135b5c377584",
+        "not_selectable": "training score -0.8384231813806176 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 29,
+        "mean_r": -0.7444675756007659,
+        "score": -0.9684477770082339,
+        "run_id": "f06-train-c03",
+        "trial_id": "tr_62f4aa4e10abb722",
+        "not_selectable": "29 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 75,
+        "mean_r": -0.27149009226039955,
+        "score": -0.6123517502156809,
+        "run_id": "f06-train-c04",
+        "trial_id": "tr_e62c5f6a8948dc32",
+        "not_selectable": "training score -0.6123517502156809 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 30,
+        "mean_r": 0.5471614065322341,
+        "score": -1.10160876453262,
+        "run_id": "f06-train-c05",
+        "trial_id": "tr_f0d1613e2159d8fe",
+        "not_selectable": "training score -1.10160876453262 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 51,
+        "mean_r": 0.015461522886951793,
+        "score": -0.9595066183141971,
+        "run_id": "f06-train-c06",
+        "trial_id": "tr_2c9ea5603fc85567",
+        "not_selectable": "training score -0.9595066183141971 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 49,
+        "mean_r": -0.1791526344291976,
+        "score": -0.6424185207202718,
+        "run_id": "f06-train-c07",
+        "trial_id": "tr_dca8ec8bd457200b",
+        "not_selectable": "training score -0.6424185207202718 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 42,
+        "mean_r": -0.13776585034897343,
+        "score": -0.6273528809539692,
+        "run_id": "f06-train-c08",
+        "trial_id": "tr_c96db32751524965",
+        "not_selectable": "training score -0.6273528809539692 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 61,
+        "mean_r": -0.09975697519704309,
+        "score": -0.48561669190854373,
+        "run_id": "f06-train-c09",
+        "trial_id": "tr_2f34b31f7ea6d854",
+        "not_selectable": "training score -0.48561669190854373 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 58,
+        "mean_r": -0.15628641859780198,
+        "score": -0.5378044969116109,
+        "run_id": "f06-train-c10",
+        "trial_id": "tr_5fad742119d6891a",
+        "not_selectable": "training score -0.5378044969116109 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 37,
+        "mean_r": -0.15980047693276253,
+        "score": -0.7992939016496773,
+        "run_id": "f06-train-c11",
+        "trial_id": "tr_53d43a0e3f51addb",
+        "not_selectable": "training score -0.7992939016496773 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 29,
+        "mean_r": -0.4092660491318731,
+        "score": -0.8691411390201139,
+        "run_id": "f06-train-c12",
+        "trial_id": "tr_ed62e1a7af9bc4fc",
+        "not_selectable": "29 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 39,
+        "mean_r": -0.47517886269953535,
+        "score": -0.7846281577380195,
+        "run_id": "f06-train-c13",
+        "trial_id": "tr_d4386cf6d21478cf",
+        "not_selectable": "training score -0.7846281577380195 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 40,
+        "mean_r": -0.49715696101430523,
+        "score": -0.8864170741552005,
+        "run_id": "f06-train-c14",
+        "trial_id": "tr_63da3a579b313024",
+        "not_selectable": "training score -0.8864170741552005 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 39,
+        "mean_r": -0.4414822621520929,
+        "score": -0.6824414151184905,
+        "run_id": "f06-train-c15",
+        "trial_id": "tr_03eee4d0d6b3126c",
+        "not_selectable": "training score -0.6824414151184905 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 36,
+        "mean_r": -0.4883796853507882,
+        "score": -0.7427349747411639,
+        "run_id": "f06-train-c16",
+        "trial_id": "tr_e1d2b8d1b1f88d2b",
+        "not_selectable": "training score -0.7427349747411639 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 42,
+        "mean_r": 0.5988442169001111,
+        "score": -1.1231711204940775,
+        "run_id": "f06-train-c17",
+        "trial_id": "tr_c8044ddf6fae4df9",
+        "not_selectable": "training score -1.1231711204940775 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 27,
+        "mean_r": -0.6205425780270659,
+        "score": -1.2474915935588855,
+        "run_id": "f06-train-c18",
+        "trial_id": "tr_63042a2ef3e2b1a2",
+        "not_selectable": "27 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 7,
+    "train_from": "2020-11-01T08:00:00.000Z",
+    "train_to": "2021-11-01T08:00:00.000Z",
+    "test_from": "2021-11-01T08:00:00.000Z",
+    "test_to": "2022-02-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 31,
+        "mean_r": -0.4287863698163972,
+        "score": -0.8736430600461248,
+        "run_id": "f07-train-c01",
+        "trial_id": "tr_8baa989192cdb705",
+        "not_selectable": "training score -0.8736430600461248 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 34,
+        "mean_r": -0.3821411647981932,
+        "score": -0.8473124721226517,
+        "run_id": "f07-train-c02",
+        "trial_id": "tr_fa98524ad3f7155e",
+        "not_selectable": "training score -0.8473124721226517 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 76,
+        "mean_r": -0.20510135126105858,
+        "score": -0.50493472558087,
+        "run_id": "f07-train-c03",
+        "trial_id": "tr_61fa7e899772eb53",
+        "not_selectable": "training score -0.50493472558087 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 66,
+        "mean_r": -0.1958469144858277,
+        "score": -0.5699054337423465,
+        "run_id": "f07-train-c04",
+        "trial_id": "tr_b7e58227188001a8",
+        "not_selectable": "training score -0.5699054337423465 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 19,
+        "mean_r": 1.3501995769773223,
+        "score": -1.0884688421978501,
+        "run_id": "f07-train-c05",
+        "trial_id": "tr_7b4bf5719abd4950",
+        "not_selectable": "19 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 40,
+        "mean_r": 0.24232983379369016,
+        "score": -1.0719838177857288,
+        "run_id": "f07-train-c06",
+        "trial_id": "tr_35abe703d484ca6a",
+        "not_selectable": "training score -1.0719838177857288 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 47,
+        "mean_r": -0.14350565067260226,
+        "score": -0.6281121514913105,
+        "run_id": "f07-train-c07",
+        "trial_id": "tr_19a1fa28280bbf89",
+        "not_selectable": "training score -0.6281121514913105 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 43,
+        "mean_r": -0.14576212144808806,
+        "score": -0.6325851964928609,
+        "run_id": "f07-train-c08",
+        "trial_id": "tr_d7f3df4026729fd7",
+        "not_selectable": "training score -0.6325851964928609 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 78,
+        "mean_r": -0.12031567858827082,
+        "score": -0.43846119086932106,
+        "run_id": "f07-train-c09",
+        "trial_id": "tr_ac0884271862bce2",
+        "not_selectable": "training score -0.43846119086932106 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 61,
+        "mean_r": -0.1590554820248542,
+        "score": -0.5140131963677019,
+        "run_id": "f07-train-c10",
+        "trial_id": "tr_011cd4dafb41040d",
+        "not_selectable": "training score -0.5140131963677019 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 35,
+        "mean_r": -0.11082583260268114,
+        "score": -0.779349150444101,
+        "run_id": "f07-train-c11",
+        "trial_id": "tr_16b0015389e2f113",
+        "not_selectable": "training score -0.779349150444101 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 28,
+        "mean_r": -0.385685831298148,
+        "score": -0.8808265329909097,
+        "run_id": "f07-train-c12",
+        "trial_id": "tr_9f4afc756f328992",
+        "not_selectable": "28 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 31,
+        "mean_r": -0.43663733476300265,
+        "score": -0.8285083258424673,
+        "run_id": "f07-train-c13",
+        "trial_id": "tr_fecdf274ec2c9282",
+        "not_selectable": "training score -0.8285083258424673 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 37,
+        "mean_r": -0.3551501837456451,
+        "score": -0.8135430937472208,
+        "run_id": "f07-train-c14",
+        "trial_id": "tr_260dee81ce18b7d4",
+        "not_selectable": "training score -0.8135430937472208 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 55,
+        "mean_r": -0.25467861099293276,
+        "score": -0.5352673197794692,
+        "run_id": "f07-train-c15",
+        "trial_id": "tr_3ef6ef65700ff696",
+        "not_selectable": "training score -0.5352673197794692 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 53,
+        "mean_r": -0.250689456328813,
+        "score": -0.5725815401742005,
+        "run_id": "f07-train-c16",
+        "trial_id": "tr_51b0ac3e72520dd2",
+        "not_selectable": "training score -0.5725815401742005 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 36,
+        "mean_r": 1.2461411548361954,
+        "score": -0.6538630861720437,
+        "run_id": "f07-train-c17",
+        "trial_id": "tr_72cecde304ddd1e5",
+        "not_selectable": "training score -0.6538630861720437 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 19,
+        "mean_r": -0.31660025503551276,
+        "score": -1.1053930529256295,
+        "run_id": "f07-train-c18",
+        "trial_id": "tr_8702e53cd8ed3ad1",
+        "not_selectable": "19 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 8,
+    "train_from": "2021-02-01T08:00:00.000Z",
+    "train_to": "2022-02-01T08:00:00.000Z",
+    "test_from": "2022-02-01T08:00:00.000Z",
+    "test_to": "2022-05-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 24,
+        "mean_r": -0.7197975315742368,
+        "score": -1.1641567867333338,
+        "run_id": "f08-train-c01",
+        "trial_id": "tr_04cff544ceb3c423",
+        "not_selectable": "24 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 25,
+        "mean_r": -0.5445993210669993,
+        "score": -1.1292717132983796,
+        "run_id": "f08-train-c02",
+        "trial_id": "tr_8b12f8ed2464005d",
+        "not_selectable": "25 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 63,
+        "mean_r": -0.22582223889314598,
+        "score": -0.6088945028552071,
+        "run_id": "f08-train-c03",
+        "trial_id": "tr_65ff1d9c9edbc5cd",
+        "not_selectable": "training score -0.6088945028552071 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 51,
+        "mean_r": -0.27076588260798706,
+        "score": -0.737627047616975,
+        "run_id": "f08-train-c04",
+        "trial_id": "tr_ca2027b110d8ead6",
+        "not_selectable": "training score -0.737627047616975 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 24,
+        "mean_r": -0.6079669873035148,
+        "score": -1.1205051219352948,
+        "run_id": "f08-train-c05",
+        "trial_id": "tr_0b754eb3ff5992fe",
+        "not_selectable": "24 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 22,
+        "mean_r": -0.6225182368258284,
+        "score": -1.0880742831117038,
+        "run_id": "f08-train-c06",
+        "trial_id": "tr_e5243155fa6e475e",
+        "not_selectable": "22 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 43,
+        "mean_r": -0.17694361644294454,
+        "score": -0.6864314633975181,
+        "run_id": "f08-train-c07",
+        "trial_id": "tr_238fe96944d4fb89",
+        "not_selectable": "training score -0.6864314633975181 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 40,
+        "mean_r": -0.20022039860965543,
+        "score": -0.7045149104577818,
+        "run_id": "f08-train-c08",
+        "trial_id": "tr_39b32fb925fd273f",
+        "not_selectable": "training score -0.7045149104577818 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 74,
+        "mean_r": -0.1662773515005232,
+        "score": -0.48918376256147067,
+        "run_id": "f08-train-c09",
+        "trial_id": "tr_eeb403fd04e6ab72",
+        "not_selectable": "training score -0.48918376256147067 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 58,
+        "mean_r": -0.19693685872862488,
+        "score": -0.57367801809023,
+        "run_id": "f08-train-c10",
+        "trial_id": "tr_3fa1470c521f964e",
+        "not_selectable": "training score -0.57367801809023 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 30,
+        "mean_r": -0.39653805145156873,
+        "score": -0.9015564634056177,
+        "run_id": "f08-train-c11",
+        "trial_id": "tr_b5bd577d59cd7bc0",
+        "not_selectable": "training score -0.9015564634056177 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 26,
+        "mean_r": -0.4830446743828523,
+        "score": -0.9088638393168329,
+        "run_id": "f08-train-c12",
+        "trial_id": "tr_6c3519dd2c170704",
+        "not_selectable": "26 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 156,
+        "mean_r": -0.0992504707074267,
+        "score": -0.3471548230815761,
+        "run_id": "f08-train-c13",
+        "trial_id": "tr_b9498c60e229e6ce",
+        "not_selectable": "training score -0.3471548230815761 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 63,
+        "mean_r": -0.11950235524136067,
+        "score": -0.5541246613926807,
+        "run_id": "f08-train-c14",
+        "trial_id": "tr_58ef899ae2bf4470",
+        "not_selectable": "training score -0.5541246613926807 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 48,
+        "mean_r": -0.31506587330513475,
+        "score": -0.6267486920287684,
+        "run_id": "f08-train-c15",
+        "trial_id": "tr_e6e3c37eec038d8c",
+        "not_selectable": "training score -0.6267486920287684 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 49,
+        "mean_r": -0.2965687939743037,
+        "score": -0.6393369624660501,
+        "run_id": "f08-train-c16",
+        "trial_id": "tr_3042c01a0cd5ded6",
+        "not_selectable": "training score -0.6393369624660501 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 20,
+        "mean_r": -0.5835199501819449,
+        "score": -1.1060961480103566,
+        "run_id": "f08-train-c17",
+        "trial_id": "tr_0a719aed3d0abbb2",
+        "not_selectable": "20 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 13,
+        "mean_r": -1.0664192145580302,
+        "score": -1.0866325599048727,
+        "run_id": "f08-train-c18",
+        "trial_id": "tr_c918746feb9d7556",
+        "not_selectable": "13 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 9,
+    "train_from": "2021-05-01T08:00:00.000Z",
+    "train_to": "2022-05-01T08:00:00.000Z",
+    "test_from": "2022-05-01T08:00:00.000Z",
+    "test_to": "2022-08-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 40,
+        "mean_r": -0.3209123873249155,
+        "score": -0.8489387386370552,
+        "run_id": "f09-train-c01",
+        "trial_id": "tr_d1e50ca6ac81274e",
+        "not_selectable": "training score -0.8489387386370552 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 33,
+        "mean_r": -0.3406309255185339,
+        "score": -1.0024970223587957,
+        "run_id": "f09-train-c02",
+        "trial_id": "tr_46fb77f7d8d39973",
+        "not_selectable": "training score -1.0024970223587957 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 202,
+        "mean_r": 0.1318494225535987,
+        "score": -0.10124772853915973,
+        "run_id": "f09-train-c03",
+        "trial_id": "tr_1dd3cdda58461365",
+        "not_selectable": "training score -0.10124772853915973 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 42,
+        "mean_r": -0.2174042369825806,
+        "score": -0.623813725045432,
+        "run_id": "f09-train-c04",
+        "trial_id": "tr_1c3a0f6c778bbfe5",
+        "not_selectable": "training score -0.623813725045432 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 32,
+        "mean_r": 0.22537678113505838,
+        "score": -0.9060942798225753,
+        "run_id": "f09-train-c05",
+        "trial_id": "tr_0faf4fbb6c436b09",
+        "not_selectable": "training score -0.9060942798225753 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 33,
+        "mean_r": -0.21718646389607243,
+        "score": -1.0912747052320892,
+        "run_id": "f09-train-c06",
+        "trial_id": "tr_4e7ea89b8dbef299",
+        "not_selectable": "training score -1.0912747052320892 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 56,
+        "mean_r": -0.04074958651600369,
+        "score": -0.44438141598303055,
+        "run_id": "f09-train-c07",
+        "trial_id": "tr_cffe633fb8ba1c39",
+        "not_selectable": "training score -0.44438141598303055 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 51,
+        "mean_r": -0.09188065200042164,
+        "score": -0.45977839470595666,
+        "run_id": "f09-train-c08",
+        "trial_id": "tr_a181a76f72f89eae",
+        "not_selectable": "training score -0.45977839470595666 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 69,
+        "mean_r": -0.16218770509765046,
+        "score": -0.4610266988914425,
+        "run_id": "f09-train-c09",
+        "trial_id": "tr_33e8e0723fb062db",
+        "not_selectable": "training score -0.4610266988914425 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 54,
+        "mean_r": -0.2695862847229028,
+        "score": -0.5371912196528382,
+        "run_id": "f09-train-c10",
+        "trial_id": "tr_fb5e859e83fd295b",
+        "not_selectable": "training score -0.5371912196528382 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 18,
+        "mean_r": -0.7021007720565334,
+        "score": -1.020440157273061,
+        "run_id": "f09-train-c11",
+        "trial_id": "tr_7a2183cd776fcd7f",
+        "not_selectable": "18 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 18,
+        "mean_r": -0.7778634969154723,
+        "score": -1.0234144758604629,
+        "run_id": "f09-train-c12",
+        "trial_id": "tr_e6397491a39104fa",
+        "not_selectable": "18 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 58,
+        "mean_r": -0.14266524783327827,
+        "score": -0.5445794332505409,
+        "run_id": "f09-train-c13",
+        "trial_id": "tr_da9b2893bc842b28",
+        "not_selectable": "training score -0.5445794332505409 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 38,
+        "mean_r": -0.345037152500562,
+        "score": -0.7977582251495119,
+        "run_id": "f09-train-c14",
+        "trial_id": "tr_62f2e6f154a08778",
+        "not_selectable": "training score -0.7977582251495119 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 144,
+        "mean_r": 0.0364535083781794,
+        "score": -0.22867429293206282,
+        "run_id": "f09-train-c15",
+        "trial_id": "tr_1a05090da76f3eef",
+        "not_selectable": "training score -0.22867429293206282 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 55,
+        "mean_r": -0.26759602872529753,
+        "score": -0.5671579807885416,
+        "run_id": "f09-train-c16",
+        "trial_id": "tr_9ebeff69670a6a34",
+        "not_selectable": "training score -0.5671579807885416 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 26,
+        "mean_r": -0.48708054440130444,
+        "score": -1.1285833120276079,
+        "run_id": "f09-train-c17",
+        "trial_id": "tr_925d3c1836e3e538",
+        "not_selectable": "26 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 17,
+        "mean_r": -0.7345110618314281,
+        "score": -1.1014324264386133,
+        "run_id": "f09-train-c18",
+        "trial_id": "tr_86b03c80541a8886",
+        "not_selectable": "17 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 10,
+    "train_from": "2021-08-01T08:00:00.000Z",
+    "train_to": "2022-08-01T08:00:00.000Z",
+    "test_from": "2022-08-01T08:00:00.000Z",
+    "test_to": "2022-11-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 67,
+        "mean_r": -0.19382535330308023,
+        "score": -0.6116594262540525,
+        "run_id": "f10-train-c01",
+        "trial_id": "tr_5bd963f71413628f",
+        "not_selectable": "training score -0.6116594262540525 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 124,
+        "mean_r": 0.015131542486638196,
+        "score": -0.28358832322121846,
+        "run_id": "f10-train-c02",
+        "trial_id": "tr_6dd5fb3441882685",
+        "not_selectable": "training score -0.28358832322121846 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 162,
+        "mean_r": 0.028587773817500793,
+        "score": -0.2164063815037767,
+        "run_id": "f10-train-c03",
+        "trial_id": "tr_f7265a0e559266ab",
+        "not_selectable": "training score -0.2164063815037767 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 167,
+        "mean_r": -0.06281138494990099,
+        "score": -0.3157400126780426,
+        "run_id": "f10-train-c04",
+        "trial_id": "tr_c8d001fcbde7e6e2",
+        "not_selectable": "training score -0.3157400126780426 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 28,
+        "mean_r": -0.649955901737424,
+        "score": -1.2360733744200205,
+        "run_id": "f10-train-c05",
+        "trial_id": "tr_4b28ca6a3f5493bd",
+        "not_selectable": "28 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 57,
+        "mean_r": -0.2682221170937687,
+        "score": -0.8115341531711654,
+        "run_id": "f10-train-c06",
+        "trial_id": "tr_4dc6694c937122d8",
+        "not_selectable": "training score -0.8115341531711654 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 38,
+        "mean_r": 0.1490231572837644,
+        "score": -0.3435060969015933,
+        "run_id": "f10-train-c07",
+        "trial_id": "tr_b69a05901621f95b",
+        "not_selectable": "training score -0.3435060969015933 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 34,
+        "mean_r": 0.2638507337842353,
+        "score": -0.3036582978537549,
+        "run_id": "f10-train-c08",
+        "trial_id": "tr_b8b86055aff6334c",
+        "not_selectable": "training score -0.3036582978537549 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 49,
+        "mean_r": -0.19907074813850736,
+        "score": -0.48623610884343943,
+        "run_id": "f10-train-c09",
+        "trial_id": "tr_95368b5c148e9575",
+        "not_selectable": "training score -0.48623610884343943 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 48,
+        "mean_r": -0.23714945812573815,
+        "score": -0.5461147583447925,
+        "run_id": "f10-train-c10",
+        "trial_id": "tr_9ff4f42ab6e4074f",
+        "not_selectable": "training score -0.5461147583447925 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 39,
+        "mean_r": 0.09069559817011201,
+        "score": -0.6667407539248689,
+        "run_id": "f10-train-c11",
+        "trial_id": "tr_356844614e648b26",
+        "not_selectable": "training score -0.6667407539248689 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 34,
+        "mean_r": 0.4067974361794519,
+        "score": -0.3936830909337626,
+        "run_id": "f10-train-c12",
+        "trial_id": "tr_7d09f73e2a071064",
+        "not_selectable": "training score -0.3936830909337626 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 121,
+        "mean_r": 0.06434636305238038,
+        "score": -0.26192319184405943,
+        "run_id": "f10-train-c13",
+        "trial_id": "tr_6185bea879e81795",
+        "not_selectable": "training score -0.26192319184405943 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 98,
+        "mean_r": 0.05658991816895492,
+        "score": -0.3170256440918041,
+        "run_id": "f10-train-c14",
+        "trial_id": "tr_310aa8250769d23f",
+        "not_selectable": "training score -0.3170256440918041 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 119,
+        "mean_r": 0.0020789425288266577,
+        "score": -0.24700462104561838,
+        "run_id": "f10-train-c15",
+        "trial_id": "tr_2a15fce9cad31399",
+        "not_selectable": "training score -0.24700462104561838 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 62,
+        "mean_r": -0.27181320283520843,
+        "score": -0.5260953936310389,
+        "run_id": "f10-train-c16",
+        "trial_id": "tr_adef754a708ea3be",
+        "not_selectable": "training score -0.5260953936310389 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 50,
+        "mean_r": -0.249699628596965,
+        "score": -0.9872452548495082,
+        "run_id": "f10-train-c17",
+        "trial_id": "tr_c70834f8d7b1eccd",
+        "not_selectable": "training score -0.9872452548495082 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 53,
+        "mean_r": -0.022487563318062884,
+        "score": -0.7190253332092188,
+        "run_id": "f10-train-c18",
+        "trial_id": "tr_c6c77237e88b6933",
+        "not_selectable": "training score -0.7190253332092188 R, not above 0 R"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 11,
+    "train_from": "2021-11-01T08:00:00.000Z",
+    "train_to": "2022-11-01T08:00:00.000Z",
+    "test_from": "2022-11-01T08:00:00.000Z",
+    "test_to": "2023-02-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 193,
+        "mean_r": 0.09799212357684232,
+        "score": -0.1726459974050275,
+        "run_id": "f11-train-c01",
+        "trial_id": "tr_75786a9d484f4c2e",
+        "not_selectable": "training score -0.1726459974050275 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 85,
+        "mean_r": -0.13914119499699618,
+        "score": -0.5475963498676863,
+        "run_id": "f11-train-c02",
+        "trial_id": "tr_5201ff588e6bae10",
+        "not_selectable": "training score -0.5475963498676863 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 187,
+        "mean_r": 0.014066463713587716,
+        "score": -0.23501810245574015,
+        "run_id": "f11-train-c03",
+        "trial_id": "tr_0b68bbb32d296a2d",
+        "not_selectable": "training score -0.23501810245574015 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 190,
+        "mean_r": -0.021348013289410564,
+        "score": -0.2527772419511707,
+        "run_id": "f11-train-c04",
+        "trial_id": "tr_7a0d343bf528c4dd",
+        "not_selectable": "training score -0.2527772419511707 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 20,
+        "mean_r": -0.8690637591635465,
+        "score": -1.1872548367918279,
+        "run_id": "f11-train-c05",
+        "trial_id": "tr_22a836fd7dd7d12d",
+        "not_selectable": "20 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 19,
+        "mean_r": -0.8459293605342841,
+        "score": -1.131498063148625,
+        "run_id": "f11-train-c06",
+        "trial_id": "tr_d104f96f682e8052",
+        "not_selectable": "19 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 45,
+        "mean_r": 0.04791706484844711,
+        "score": -0.4560534545942239,
+        "run_id": "f11-train-c07",
+        "trial_id": "tr_1acb1196f362c5cd",
+        "not_selectable": "training score -0.4560534545942239 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 40,
+        "mean_r": 0.24828878399924212,
+        "score": -0.28528730074797853,
+        "run_id": "f11-train-c08",
+        "trial_id": "tr_d103853238f5d49f",
+        "not_selectable": "training score -0.28528730074797853 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 55,
+        "mean_r": -0.2435448105302482,
+        "score": -0.5746014684358728,
+        "run_id": "f11-train-c09",
+        "trial_id": "tr_7f291b3335b67b1c",
+        "not_selectable": "training score -0.5746014684358728 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 55,
+        "mean_r": -0.21014121213139533,
+        "score": -0.5287462923822468,
+        "run_id": "f11-train-c10",
+        "trial_id": "tr_71204b9c0f62908e",
+        "not_selectable": "training score -0.5287462923822468 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 46,
+        "mean_r": 0.17248660959153428,
+        "score": -0.5601283354747285,
+        "run_id": "f11-train-c11",
+        "trial_id": "tr_f5e7d2068b9d47bf",
+        "not_selectable": "training score -0.5601283354747285 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 40,
+        "mean_r": 0.35916860221941466,
+        "score": -0.3343697242144841,
+        "run_id": "f11-train-c12",
+        "trial_id": "tr_17c4dcbd0aa17d14",
+        "not_selectable": "training score -0.3343697242144841 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 133,
+        "mean_r": 0.14628526882559584,
+        "score": -0.18028822165972144,
+        "run_id": "f11-train-c13",
+        "trial_id": "tr_8d21ab1a3e6e79e6",
+        "not_selectable": "training score -0.18028822165972144 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 111,
+        "mean_r": 0.22653967981183828,
+        "score": -0.14377427966415718,
+        "run_id": "f11-train-c14",
+        "trial_id": "tr_63cdb253d2d68783",
+        "not_selectable": "training score -0.14377427966415718 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 134,
+        "mean_r": -0.05228499596242739,
+        "score": -0.3021343270158701,
+        "run_id": "f11-train-c15",
+        "trial_id": "tr_9480a87a3b369ac7",
+        "not_selectable": "training score -0.3021343270158701 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 65,
+        "mean_r": -0.1701922020761775,
+        "score": -0.4022277971560791,
+        "run_id": "f11-train-c16",
+        "trial_id": "tr_3742ff626030cfc0",
+        "not_selectable": "training score -0.4022277971560791 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 30,
+        "mean_r": -0.2052853404997947,
+        "score": -1.191379560335714,
+        "run_id": "f11-train-c17",
+        "trial_id": "tr_551efe56314ddb06",
+        "not_selectable": "training score -1.191379560335714 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 27,
+        "mean_r": -0.34636275098737945,
+        "score": -1.1451612744764796,
+        "run_id": "f11-train-c18",
+        "trial_id": "tr_dbcd68de8bfc3acf",
+        "not_selectable": "27 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 12,
+    "train_from": "2022-02-01T08:00:00.000Z",
+    "train_to": "2023-02-01T08:00:00.000Z",
+    "test_from": "2023-02-01T08:00:00.000Z",
+    "test_to": "2023-05-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 219,
+        "mean_r": 0.06092392925140429,
+        "score": -0.18190195558502134,
+        "run_id": "f12-train-c01",
+        "trial_id": "tr_b38ee6742d7adb8e",
+        "not_selectable": "training score -0.18190195558502134 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 76,
+        "mean_r": -0.07350766233004673,
+        "score": -0.5038153114021056,
+        "run_id": "f12-train-c02",
+        "trial_id": "tr_ef20e6c065c948ce",
+        "not_selectable": "training score -0.5038153114021056 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 200,
+        "mean_r": -0.04801089610782964,
+        "score": -0.2940331191906535,
+        "run_id": "f12-train-c03",
+        "trial_id": "tr_cc85acb457e8d433",
+        "not_selectable": "training score -0.2940331191906535 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 216,
+        "mean_r": -0.043960748261212226,
+        "score": -0.26963868520863205,
+        "run_id": "f12-train-c04",
+        "trial_id": "tr_e7c730e295e36451",
+        "not_selectable": "training score -0.26963868520863205 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 21,
+        "mean_r": -0.8703989778188289,
+        "score": -1.2231319021757736,
+        "run_id": "f12-train-c05",
+        "trial_id": "tr_cc9eef3f563ec005",
+        "not_selectable": "21 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 94,
+        "mean_r": 0.17435551576182873,
+        "score": -0.5405853885788053,
+        "run_id": "f12-train-c06",
+        "trial_id": "tr_8619092cb7625de9",
+        "not_selectable": "training score -0.5405853885788053 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 52,
+        "mean_r": -0.20071317857987483,
+        "score": -0.641358880156216,
+        "run_id": "f12-train-c07",
+        "trial_id": "tr_c875523aea2cc269",
+        "not_selectable": "training score -0.641358880156216 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 49,
+        "mean_r": -0.010806181935405768,
+        "score": -0.5298845112570296,
+        "run_id": "f12-train-c08",
+        "trial_id": "tr_a8e5780ca9fcd442",
+        "not_selectable": "training score -0.5298845112570296 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 63,
+        "mean_r": -0.4006441185729607,
+        "score": -0.6832618550623176,
+        "run_id": "f12-train-c09",
+        "trial_id": "tr_74199ed4315f933b",
+        "not_selectable": "training score -0.6832618550623176 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 65,
+        "mean_r": -0.27890096561415473,
+        "score": -0.6110301613657173,
+        "run_id": "f12-train-c10",
+        "trial_id": "tr_903cb15fb5da17ca",
+        "not_selectable": "training score -0.6110301613657173 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 52,
+        "mean_r": -0.19553521871603555,
+        "score": -0.8141944060655523,
+        "run_id": "f12-train-c11",
+        "trial_id": "tr_e7bc22faf1ac69a8",
+        "not_selectable": "training score -0.8141944060655523 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 39,
+        "mean_r": 0.12969248046176668,
+        "score": -0.5583667425526287,
+        "run_id": "f12-train-c12",
+        "trial_id": "tr_eb99d0d83f5ecc81",
+        "not_selectable": "training score -0.5583667425526287 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 154,
+        "mean_r": 0.11191664716015061,
+        "score": -0.19132346000964284,
+        "run_id": "f12-train-c13",
+        "trial_id": "tr_f9af38375a5b3174",
+        "not_selectable": "training score -0.19132346000964284 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 135,
+        "mean_r": 0.13562430632972555,
+        "score": -0.2167954785629687,
+        "run_id": "f12-train-c14",
+        "trial_id": "tr_e33645c02a621486",
+        "not_selectable": "training score -0.2167954785629687 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 144,
+        "mean_r": -0.0921236186231431,
+        "score": -0.3331251834863639,
+        "run_id": "f12-train-c15",
+        "trial_id": "tr_e7c1d693bb5b8be1",
+        "not_selectable": "training score -0.3331251834863639 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 130,
+        "mean_r": -0.1280019615707176,
+        "score": -0.35419105501471704,
+        "run_id": "f12-train-c16",
+        "trial_id": "tr_ed2cd71adf6896a5",
+        "not_selectable": "training score -0.35419105501471704 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 48,
+        "mean_r": -0.11557397046645075,
+        "score": -0.9378696000638453,
+        "run_id": "f12-train-c17",
+        "trial_id": "tr_faa58766a181bd5a",
+        "not_selectable": "training score -0.9378696000638453 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 15,
+        "mean_r": -1.131939045330229,
+        "score": -1.218316595380825,
+        "run_id": "f12-train-c18",
+        "trial_id": "tr_281af87614bb04d5",
+        "not_selectable": "15 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 13,
+    "train_from": "2022-05-01T08:00:00.000Z",
+    "train_to": "2023-05-01T08:00:00.000Z",
+    "test_from": "2023-05-01T08:00:00.000Z",
+    "test_to": "2023-08-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 187,
+        "mean_r": 0.0597491123945475,
+        "score": -0.25834835515717,
+        "run_id": "f13-train-c01",
+        "trial_id": "tr_d9957fa80adc7148",
+        "not_selectable": "training score -0.25834835515717 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 44,
+        "mean_r": -0.15881319350436315,
+        "score": -0.8014160383809823,
+        "run_id": "f13-train-c02",
+        "trial_id": "tr_83b0921c5dc61c69",
+        "not_selectable": "training score -0.8014160383809823 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 135,
+        "mean_r": -0.23775655281762498,
+        "score": -0.5032056168319232,
+        "run_id": "f13-train-c03",
+        "trial_id": "tr_0d36bd3ba20b0eeb",
+        "not_selectable": "training score -0.5032056168319232 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 141,
+        "mean_r": -0.0901838061517887,
+        "score": -0.3506103655721451,
+        "run_id": "f13-train-c04",
+        "trial_id": "tr_00af78744359d58c",
+        "not_selectable": "training score -0.3506103655721451 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 37,
+        "mean_r": -0.19678387707174794,
+        "score": -1.276864316177643,
+        "run_id": "f13-train-c05",
+        "trial_id": "tr_11267d8019f52399",
+        "not_selectable": "training score -1.276864316177643 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 35,
+        "mean_r": 0.40238138446327665,
+        "score": -1.1077825531161198,
+        "run_id": "f13-train-c06",
+        "trial_id": "tr_a4e882dac2512116",
+        "not_selectable": "training score -1.1077825531161198 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 35,
+        "mean_r": -0.37196515273411485,
+        "score": -0.8246154973616123,
+        "run_id": "f13-train-c07",
+        "trial_id": "tr_aa2f093acdfd1d27",
+        "not_selectable": "training score -0.8246154973616123 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 42,
+        "mean_r": -0.08039086933293722,
+        "score": -0.6202588746577222,
+        "run_id": "f13-train-c08",
+        "trial_id": "tr_8ebcd33957a1d48c",
+        "not_selectable": "training score -0.6202588746577222 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 53,
+        "mean_r": -0.36453421261984315,
+        "score": -0.6865895325496515,
+        "run_id": "f13-train-c09",
+        "trial_id": "tr_9bab1b362674caec",
+        "not_selectable": "training score -0.6865895325496515 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 52,
+        "mean_r": -0.14069031194074544,
+        "score": -0.5505405983042033,
+        "run_id": "f13-train-c10",
+        "trial_id": "tr_83f963ea8cd3735a",
+        "not_selectable": "training score -0.5505405983042033 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 34,
+        "mean_r": -0.34725531557345213,
+        "score": -1.00701092846465,
+        "run_id": "f13-train-c11",
+        "trial_id": "tr_fff39ac46a13dfd9",
+        "not_selectable": "training score -1.00701092846465 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 24,
+        "mean_r": -0.05790761886663578,
+        "score": -0.801042930908195,
+        "run_id": "f13-train-c12",
+        "trial_id": "tr_98b79ee3e66f0249",
+        "not_selectable": "24 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 130,
+        "mean_r": 0.05706060597232936,
+        "score": -0.2897931932998605,
+        "run_id": "f13-train-c13",
+        "trial_id": "tr_b44d6bdf066a62bc",
+        "not_selectable": "training score -0.2897931932998605 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 122,
+        "mean_r": 0.25899231715618304,
+        "score": -0.1323833370687022,
+        "run_id": "f13-train-c14",
+        "trial_id": "tr_1b871b4f2bbac9b1",
+        "not_selectable": "training score -0.1323833370687022 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 103,
+        "mean_r": -0.23652825563144247,
+        "score": -0.4632435432032625,
+        "run_id": "f13-train-c15",
+        "trial_id": "tr_52e1c7f3296b5af8",
+        "not_selectable": "training score -0.4632435432032625 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 118,
+        "mean_r": -0.06758948984059171,
+        "score": -0.3256282797936544,
+        "run_id": "f13-train-c16",
+        "trial_id": "tr_6396a6484dfab107",
+        "not_selectable": "training score -0.3256282797936544 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 46,
+        "mean_r": -0.32667302223863137,
+        "score": -1.049065796495148,
+        "run_id": "f13-train-c17",
+        "trial_id": "tr_18507a3ff488264f",
+        "not_selectable": "training score -1.049065796495148 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 40,
+        "mean_r": 0.026109529784776087,
+        "score": -0.9061968094019417,
+        "run_id": "f13-train-c18",
+        "trial_id": "tr_7ecda9ff3ef8ab1d",
+        "not_selectable": "training score -0.9061968094019417 R, not above 0 R"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 14,
+    "train_from": "2022-08-01T08:00:00.000Z",
+    "train_to": "2023-08-01T08:00:00.000Z",
+    "test_from": "2023-08-01T08:00:00.000Z",
+    "test_to": "2023-11-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 66,
+        "mean_r": -0.08170160405870731,
+        "score": -0.42876152728677713,
+        "run_id": "f14-train-c01",
+        "trial_id": "tr_f1fd64ebcd95d5ff",
+        "not_selectable": "training score -0.42876152728677713 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 57,
+        "mean_r": 0.049886542914700516,
+        "score": -0.4264707477741408,
+        "run_id": "f14-train-c02",
+        "trial_id": "tr_c8487d7e28e19b63",
+        "not_selectable": "training score -0.4264707477741408 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 70,
+        "mean_r": -0.33638156523352664,
+        "score": -0.6413223605507047,
+        "run_id": "f14-train-c03",
+        "trial_id": "tr_a344256666b1e071",
+        "not_selectable": "training score -0.6413223605507047 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 70,
+        "mean_r": -0.19883535299327956,
+        "score": -0.6384068287707659,
+        "run_id": "f14-train-c04",
+        "trial_id": "tr_4848c541f31f3fda",
+        "not_selectable": "training score -0.6384068287707659 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 42,
+        "mean_r": -0.4746564741827412,
+        "score": -1.060758923097389,
+        "run_id": "f14-train-c05",
+        "trial_id": "tr_7e30eb0cb653e637",
+        "not_selectable": "training score -1.060758923097389 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 34,
+        "mean_r": -0.0713765370500696,
+        "score": -0.8917915040010832,
+        "run_id": "f14-train-c06",
+        "trial_id": "tr_138595934d51b8f4",
+        "not_selectable": "training score -0.8917915040010832 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 21,
+        "mean_r": -0.8613284367286335,
+        "score": -1.1325974267769687,
+        "run_id": "f14-train-c07",
+        "trial_id": "tr_e9ba08b4fc6067b4",
+        "not_selectable": "21 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 30,
+        "mean_r": -0.0908287937787586,
+        "score": -0.8277740113534794,
+        "run_id": "f14-train-c08",
+        "trial_id": "tr_ab9d4b02fce90d91",
+        "not_selectable": "training score -0.8277740113534794 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 38,
+        "mean_r": -0.24054672866897298,
+        "score": -0.6354628000400037,
+        "run_id": "f14-train-c09",
+        "trial_id": "tr_ed13c7b5f0b488d8",
+        "not_selectable": "training score -0.6354628000400037 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 39,
+        "mean_r": 0.01313016161739516,
+        "score": -0.4800192866750427,
+        "run_id": "f14-train-c10",
+        "trial_id": "tr_32f7cc221eb3b6de",
+        "not_selectable": "training score -0.4800192866750427 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 20,
+        "mean_r": -0.8687392843349404,
+        "score": -1.1926341054595186,
+        "run_id": "f14-train-c11",
+        "trial_id": "tr_352856c21370e403",
+        "not_selectable": "20 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 19,
+        "mean_r": -0.8422438405568362,
+        "score": -1.1873105272662943,
+        "run_id": "f14-train-c12",
+        "trial_id": "tr_3399d2acdef93f0d",
+        "not_selectable": "19 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 53,
+        "mean_r": -0.10213875802709012,
+        "score": -0.5145226720788266,
+        "run_id": "f14-train-c13",
+        "trial_id": "tr_f96cdd5aad657ac3",
+        "not_selectable": "training score -0.5145226720788266 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 51,
+        "mean_r": 0.1619312398891238,
+        "score": -0.4345625251782488,
+        "run_id": "f14-train-c14",
+        "trial_id": "tr_303dfd73a8c034f8",
+        "not_selectable": "training score -0.4345625251782488 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 57,
+        "mean_r": -0.3052828552912291,
+        "score": -0.57810563190823,
+        "run_id": "f14-train-c15",
+        "trial_id": "tr_f0b0def47061fe1e",
+        "not_selectable": "training score -0.57810563190823 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 51,
+        "mean_r": -0.21987606573754143,
+        "score": -0.6424478011247627,
+        "run_id": "f14-train-c16",
+        "trial_id": "tr_0f91c6177a145956",
+        "not_selectable": "training score -0.6424478011247627 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 42,
+        "mean_r": -0.37591847876474993,
+        "score": -1.136230476215016,
+        "run_id": "f14-train-c17",
+        "trial_id": "tr_a15942cd2ae2efd6",
+        "not_selectable": "training score -1.136230476215016 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 31,
+        "mean_r": -0.6461204272683324,
+        "score": -1.1826376711285533,
+        "run_id": "f14-train-c18",
+        "trial_id": "tr_c2b4cfe735f64eb0",
+        "not_selectable": "training score -1.1826376711285533 R, not above 0 R"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 15,
+    "train_from": "2022-11-01T08:00:00.000Z",
+    "train_to": "2023-11-01T08:00:00.000Z",
+    "test_from": "2023-11-01T08:00:00.000Z",
+    "test_to": "2024-02-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 42,
+        "mean_r": -0.5758516136704831,
+        "score": -1.0226981485775422,
+        "run_id": "f15-train-c01",
+        "trial_id": "tr_745ac047bea9983d",
+        "not_selectable": "training score -1.0226981485775422 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 32,
+        "mean_r": -0.5798826726457016,
+        "score": -1.1333441757826521,
+        "run_id": "f15-train-c02",
+        "trial_id": "tr_bb156503e02778f9",
+        "not_selectable": "training score -1.1333441757826521 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 40,
+        "mean_r": -0.6860705269830081,
+        "score": -0.9979018706306462,
+        "run_id": "f15-train-c03",
+        "trial_id": "tr_c69b34ca9c53d1a9",
+        "not_selectable": "training score -0.9979018706306462 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 41,
+        "mean_r": -0.5890649830413808,
+        "score": -0.8958551883449015,
+        "run_id": "f15-train-c04",
+        "trial_id": "tr_45722270e56508c9",
+        "not_selectable": "training score -0.8958551883449015 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 32,
+        "mean_r": -0.8246338384089479,
+        "score": -1.403283676279745,
+        "run_id": "f15-train-c05",
+        "trial_id": "tr_2b3429d1eb56ae41",
+        "not_selectable": "training score -1.403283676279745 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 26,
+        "mean_r": -0.6716257045274067,
+        "score": -1.3424912077624982,
+        "run_id": "f15-train-c06",
+        "trial_id": "tr_edbde73973ad4e31",
+        "not_selectable": "26 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 42,
+        "mean_r": -0.4734842213149425,
+        "score": -0.9155566836070302,
+        "run_id": "f15-train-c07",
+        "trial_id": "tr_65270fd87bc12081",
+        "not_selectable": "training score -0.9155566836070302 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 39,
+        "mean_r": -0.5544219521384914,
+        "score": -0.9715569974081889,
+        "run_id": "f15-train-c08",
+        "trial_id": "tr_2408498398ba862a",
+        "not_selectable": "training score -0.9715569974081889 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 51,
+        "mean_r": -0.3306543544301722,
+        "score": -0.6906788593615836,
+        "run_id": "f15-train-c09",
+        "trial_id": "tr_70daed2869256662",
+        "not_selectable": "training score -0.6906788593615836 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 54,
+        "mean_r": -0.2654139912015256,
+        "score": -0.6102355347570722,
+        "run_id": "f15-train-c10",
+        "trial_id": "tr_14b29c16590188e5",
+        "not_selectable": "training score -0.6102355347570722 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 41,
+        "mean_r": -0.6869088586484638,
+        "score": -1.1240207283229868,
+        "run_id": "f15-train-c11",
+        "trial_id": "tr_2c1a3060c7f426c3",
+        "not_selectable": "training score -1.1240207283229868 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 37,
+        "mean_r": -0.7016440666584414,
+        "score": -1.1034221596486802,
+        "run_id": "f15-train-c12",
+        "trial_id": "tr_fc5a5439f57675ba",
+        "not_selectable": "training score -1.1034221596486802 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 41,
+        "mean_r": -0.40335259820707015,
+        "score": -0.7643326755974365,
+        "run_id": "f15-train-c13",
+        "trial_id": "tr_37d525b2824b41af",
+        "not_selectable": "training score -0.7643326755974365 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 32,
+        "mean_r": -0.5542211579977956,
+        "score": -0.833935970228019,
+        "run_id": "f15-train-c14",
+        "trial_id": "tr_9de5e45661bd7119",
+        "not_selectable": "training score -0.833935970228019 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 54,
+        "mean_r": -0.4287175541935246,
+        "score": -0.6871895393959864,
+        "run_id": "f15-train-c15",
+        "trial_id": "tr_c9ec81cede78d760",
+        "not_selectable": "training score -0.6871895393959864 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 34,
+        "mean_r": -0.5081537077153416,
+        "score": -0.8098691270107319,
+        "run_id": "f15-train-c16",
+        "trial_id": "tr_16ca3fc4c86cd21b",
+        "not_selectable": "training score -0.8098691270107319 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 34,
+        "mean_r": -0.1619515482727674,
+        "score": -1.2828953406138497,
+        "run_id": "f15-train-c17",
+        "trial_id": "tr_c9eaed196b0480f2",
+        "not_selectable": "training score -1.2828953406138497 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 25,
+        "mean_r": -0.5458870998918285,
+        "score": -1.2797871968354677,
+        "run_id": "f15-train-c18",
+        "trial_id": "tr_1728cb55bfe335e8",
+        "not_selectable": "25 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 16,
+    "train_from": "2023-02-01T08:00:00.000Z",
+    "train_to": "2024-02-01T08:00:00.000Z",
+    "test_from": "2024-02-01T08:00:00.000Z",
+    "test_to": "2024-05-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 29,
+        "mean_r": -1.059802065520627,
+        "score": -1.395332151354034,
+        "run_id": "f16-train-c01",
+        "trial_id": "tr_c7c8f0bc043d57c5",
+        "not_selectable": "29 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 28,
+        "mean_r": -0.9046636902279603,
+        "score": -1.3869898455988456,
+        "run_id": "f16-train-c02",
+        "trial_id": "tr_a1d8e2f0d1dd107a",
+        "not_selectable": "28 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 41,
+        "mean_r": -0.5335532630744472,
+        "score": -0.9279004583754773,
+        "run_id": "f16-train-c03",
+        "trial_id": "tr_4477070fcc2bb1b1",
+        "not_selectable": "training score -0.9279004583754773 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 42,
+        "mean_r": -0.629596172051483,
+        "score": -0.99055052680568,
+        "run_id": "f16-train-c04",
+        "trial_id": "tr_6013d7733968210d",
+        "not_selectable": "training score -0.99055052680568 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 22,
+        "mean_r": -1.3320435298906945,
+        "score": -1.4241114353659037,
+        "run_id": "f16-train-c05",
+        "trial_id": "tr_d8ce04d8246245fa",
+        "not_selectable": "22 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 27,
+        "mean_r": -1.0601579952548261,
+        "score": -1.333799187023443,
+        "run_id": "f16-train-c06",
+        "trial_id": "tr_b44c916cb777dc99",
+        "not_selectable": "27 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 40,
+        "mean_r": -0.35879005044849555,
+        "score": -0.8074634920113241,
+        "run_id": "f16-train-c07",
+        "trial_id": "tr_03a17ea3e8be8cbb",
+        "not_selectable": "training score -0.8074634920113241 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 41,
+        "mean_r": -0.4366907461251124,
+        "score": -0.833457593998077,
+        "run_id": "f16-train-c08",
+        "trial_id": "tr_01ed0ca45e8a8b32",
+        "not_selectable": "training score -0.833457593998077 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 50,
+        "mean_r": -0.1650176563532197,
+        "score": -0.5345280374910079,
+        "run_id": "f16-train-c09",
+        "trial_id": "tr_43068bc152f54b50",
+        "not_selectable": "training score -0.5345280374910079 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 55,
+        "mean_r": -0.10764206171597347,
+        "score": -0.44812976470907906,
+        "run_id": "f16-train-c10",
+        "trial_id": "tr_356fedb8e577379a",
+        "not_selectable": "training score -0.44812976470907906 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 37,
+        "mean_r": -0.6379342610243011,
+        "score": -1.1097065542407134,
+        "run_id": "f16-train-c11",
+        "trial_id": "tr_0e49e4a4fb8a64dd",
+        "not_selectable": "training score -1.1097065542407134 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 35,
+        "mean_r": -0.6994914672568912,
+        "score": -1.1222451247492928,
+        "run_id": "f16-train-c12",
+        "trial_id": "tr_dda742c8eedf2afe",
+        "not_selectable": "training score -1.1222451247492928 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 63,
+        "mean_r": -0.5821899886468496,
+        "score": -0.9045228529561458,
+        "run_id": "f16-train-c13",
+        "trial_id": "tr_883b637210caaed2",
+        "not_selectable": "training score -0.9045228529561458 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 73,
+        "mean_r": -0.3314697714037651,
+        "score": -0.7752423217446492,
+        "run_id": "f16-train-c14",
+        "trial_id": "tr_9420bc2b0013dcf6",
+        "not_selectable": "training score -0.7752423217446492 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 58,
+        "mean_r": -0.5299211987956761,
+        "score": -0.7695970436747097,
+        "run_id": "f16-train-c15",
+        "trial_id": "tr_0caefb9987dec509",
+        "not_selectable": "training score -0.7695970436747097 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 59,
+        "mean_r": -0.4547743266830077,
+        "score": -0.7142846871666598,
+        "run_id": "f16-train-c16",
+        "trial_id": "tr_5cdd833b6f95f8e3",
+        "not_selectable": "training score -0.7142846871666598 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 23,
+        "mean_r": -1.3425400139608528,
+        "score": -1.4292260537648496,
+        "run_id": "f16-train-c17",
+        "trial_id": "tr_dd2e87f79a141466",
+        "not_selectable": "23 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 20,
+        "mean_r": -1.179740904315026,
+        "score": -1.280115032494352,
+        "run_id": "f16-train-c18",
+        "trial_id": "tr_244abeda898405ea",
+        "not_selectable": "20 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 17,
+    "train_from": "2023-05-01T08:00:00.000Z",
+    "train_to": "2024-05-01T08:00:00.000Z",
+    "test_from": "2024-05-01T08:00:00.000Z",
+    "test_to": "2024-08-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 92,
+        "mean_r": -0.5704279328822363,
+        "score": -0.9290557011271287,
+        "run_id": "f17-train-c01",
+        "trial_id": "tr_dc5b21c29b3606c4",
+        "not_selectable": "training score -0.9290557011271287 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 86,
+        "mean_r": -0.24875292842805297,
+        "score": -0.6793358151194074,
+        "run_id": "f17-train-c02",
+        "trial_id": "tr_056b43205966f8a9",
+        "not_selectable": "training score -0.6793358151194074 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 55,
+        "mean_r": -0.61193350636568,
+        "score": -0.9669621540882201,
+        "run_id": "f17-train-c03",
+        "trial_id": "tr_4f5900445d10332f",
+        "not_selectable": "training score -0.9669621540882201 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 36,
+        "mean_r": -0.7960381018100232,
+        "score": -1.1419258172528004,
+        "run_id": "f17-train-c04",
+        "trial_id": "tr_5a3db2aa44bba17d",
+        "not_selectable": "training score -1.1419258172528004 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 50,
+        "mean_r": -0.8714553923416167,
+        "score": -1.4224392631027074,
+        "run_id": "f17-train-c05",
+        "trial_id": "tr_bf273b487c85b03a",
+        "not_selectable": "training score -1.4224392631027074 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 76,
+        "mean_r": -0.4363454033108973,
+        "score": -1.0482248971295722,
+        "run_id": "f17-train-c06",
+        "trial_id": "tr_e22b827b61ab3f86",
+        "not_selectable": "training score -1.0482248971295722 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 44,
+        "mean_r": -0.1742935146610232,
+        "score": -0.6568381566262044,
+        "run_id": "f17-train-c07",
+        "trial_id": "tr_087a9eb32eaac3bd",
+        "not_selectable": "training score -0.6568381566262044 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 47,
+        "mean_r": -0.29277946994381043,
+        "score": -0.7394924215028507,
+        "run_id": "f17-train-c08",
+        "trial_id": "tr_78c22dfd0a751011",
+        "not_selectable": "training score -0.7394924215028507 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 61,
+        "mean_r": -0.006329808703755553,
+        "score": -0.3788404709766994,
+        "run_id": "f17-train-c09",
+        "trial_id": "tr_a9ca20d080a29008",
+        "not_selectable": "training score -0.3788404709766994 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 64,
+        "mean_r": 0.04545519874451112,
+        "score": -0.3136704856546207,
+        "run_id": "f17-train-c10",
+        "trial_id": "tr_a87e364e7461b0cb",
+        "not_selectable": "training score -0.3136704856546207 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 35,
+        "mean_r": -0.5969007957110903,
+        "score": -1.094511087117907,
+        "run_id": "f17-train-c11",
+        "trial_id": "tr_0f1cf9091fbc5cbc",
+        "not_selectable": "training score -1.094511087117907 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 32,
+        "mean_r": -0.6858872668635655,
+        "score": -1.147274317162168,
+        "run_id": "f17-train-c12",
+        "trial_id": "tr_143841374b4d596b",
+        "not_selectable": "training score -1.147274317162168 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 69,
+        "mean_r": -0.5975831887477845,
+        "score": -0.9784727718787319,
+        "run_id": "f17-train-c13",
+        "trial_id": "tr_ee5146837d3ee4bc",
+        "not_selectable": "training score -0.9784727718787319 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 64,
+        "mean_r": -0.37658555546830547,
+        "score": -0.8487844351352634,
+        "run_id": "f17-train-c14",
+        "trial_id": "tr_1ec1d0dc481af989",
+        "not_selectable": "training score -0.8487844351352634 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 60,
+        "mean_r": -0.7179117778958454,
+        "score": -0.9768037392821086,
+        "run_id": "f17-train-c15",
+        "trial_id": "tr_af10dc03b6db510e",
+        "not_selectable": "training score -0.9768037392821086 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 54,
+        "mean_r": -0.5679404335160623,
+        "score": -0.850310128549333,
+        "run_id": "f17-train-c16",
+        "trial_id": "tr_eaed69c3e25ac962",
+        "not_selectable": "training score -0.850310128549333 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 33,
+        "mean_r": -0.9913257844189698,
+        "score": -1.426347228490916,
+        "run_id": "f17-train-c17",
+        "trial_id": "tr_172e7ae36ac6c0fc",
+        "not_selectable": "training score -1.426347228490916 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 33,
+        "mean_r": -0.7441429481566126,
+        "score": -1.1192808139981762,
+        "run_id": "f17-train-c18",
+        "trial_id": "tr_d50e8073912794a3",
+        "not_selectable": "training score -1.1192808139981762 R, not above 0 R"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 18,
+    "train_from": "2023-08-01T08:00:00.000Z",
+    "train_to": "2024-08-01T08:00:00.000Z",
+    "test_from": "2024-08-01T08:00:00.000Z",
+    "test_to": "2024-11-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 35,
+        "mean_r": -1.287011420231862,
+        "score": -1.7202677271449587,
+        "run_id": "f18-train-c01",
+        "trial_id": "tr_23077910de2ca954",
+        "not_selectable": "training score -1.7202677271449587 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 45,
+        "mean_r": -0.7535611380236744,
+        "score": -1.1750019685551167,
+        "run_id": "f18-train-c02",
+        "trial_id": "tr_a8594aaea9679123",
+        "not_selectable": "training score -1.1750019685551167 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 83,
+        "mean_r": -0.4577989168384086,
+        "score": -0.7835169253615256,
+        "run_id": "f18-train-c03",
+        "trial_id": "tr_aae9058ff85e3389",
+        "not_selectable": "training score -0.7835169253615256 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 45,
+        "mean_r": -0.8298897314967895,
+        "score": -0.9933656077827476,
+        "run_id": "f18-train-c04",
+        "trial_id": "tr_b398809380757421",
+        "not_selectable": "training score -0.9933656077827476 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 35,
+        "mean_r": -1.5889368907018955,
+        "score": -1.8836719906784292,
+        "run_id": "f18-train-c05",
+        "trial_id": "tr_ac59cb58c56e72a4",
+        "not_selectable": "training score -1.8836719906784292 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 27,
+        "mean_r": -1.142408687458284,
+        "score": -1.5994347254086283,
+        "run_id": "f18-train-c06",
+        "trial_id": "tr_a43ef3ded6371f2a",
+        "not_selectable": "27 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 50,
+        "mean_r": -0.48576597804195176,
+        "score": -0.8348468027285695,
+        "run_id": "f18-train-c07",
+        "trial_id": "tr_a9022181861f4144",
+        "not_selectable": "training score -0.8348468027285695 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 50,
+        "mean_r": -0.5223429143059222,
+        "score": -0.8502612533846375,
+        "run_id": "f18-train-c08",
+        "trial_id": "tr_5d2f4b615b18940f",
+        "not_selectable": "training score -0.8502612533846375 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 69,
+        "mean_r": -0.2286260199309459,
+        "score": -0.5297995914935801,
+        "run_id": "f18-train-c09",
+        "trial_id": "tr_5d0b08f6ee3a8c9d",
+        "not_selectable": "training score -0.5297995914935801 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 68,
+        "mean_r": -0.33050308952942364,
+        "score": -0.6358241171140443,
+        "run_id": "f18-train-c10",
+        "trial_id": "tr_1d5dbf5f8e9beef7",
+        "not_selectable": "training score -0.6358241171140443 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 29,
+        "mean_r": -1.0212057016472382,
+        "score": -1.388921335367834,
+        "run_id": "f18-train-c11",
+        "trial_id": "tr_00fd2a2e51320af8",
+        "not_selectable": "29 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 26,
+        "mean_r": -0.9913242990793589,
+        "score": -1.32565617311758,
+        "run_id": "f18-train-c12",
+        "trial_id": "tr_bedb55bc377fc003",
+        "not_selectable": "26 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 49,
+        "mean_r": -0.7767113656608705,
+        "score": -1.1904787579898628,
+        "run_id": "f18-train-c13",
+        "trial_id": "tr_ca950f55abab7091",
+        "not_selectable": "training score -1.1904787579898628 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 33,
+        "mean_r": -0.96001315365091,
+        "score": -1.3851303701528055,
+        "run_id": "f18-train-c14",
+        "trial_id": "tr_29798c95f5786ec7",
+        "not_selectable": "training score -1.3851303701528055 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 55,
+        "mean_r": -0.659599981687292,
+        "score": -0.8327051443280942,
+        "run_id": "f18-train-c15",
+        "trial_id": "tr_8cb8cad554c1d942",
+        "not_selectable": "training score -0.8327051443280942 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 47,
+        "mean_r": -0.6109448232049368,
+        "score": -0.8903586121928688,
+        "run_id": "f18-train-c16",
+        "trial_id": "tr_ee68ecccce7c4582",
+        "not_selectable": "training score -0.8903586121928688 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 41,
+        "mean_r": -0.9495774227486455,
+        "score": -1.7287652369789601,
+        "run_id": "f18-train-c17",
+        "trial_id": "tr_7973f8f8d72f9346",
+        "not_selectable": "training score -1.7287652369789601 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 26,
+        "mean_r": -1.5633508122434305,
+        "score": -1.817894416003811,
+        "run_id": "f18-train-c18",
+        "trial_id": "tr_d2feadb235925a96",
+        "not_selectable": "26 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 19,
+    "train_from": "2023-11-01T08:00:00.000Z",
+    "train_to": "2024-11-01T08:00:00.000Z",
+    "test_from": "2024-11-01T08:00:00.000Z",
+    "test_to": "2025-02-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 49,
+        "mean_r": -0.6485058817804417,
+        "score": -1.1174961470702955,
+        "run_id": "f19-train-c01",
+        "trial_id": "tr_07ca529684657d31",
+        "not_selectable": "training score -1.1174961470702955 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 50,
+        "mean_r": -0.3887534467824318,
+        "score": -0.921951384523869,
+        "run_id": "f19-train-c02",
+        "trial_id": "tr_7a7efae0638b3caa",
+        "not_selectable": "training score -0.921951384523869 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 69,
+        "mean_r": -0.43193649377684495,
+        "score": -0.7850489208310644,
+        "run_id": "f19-train-c03",
+        "trial_id": "tr_fa02aef8ff7b4200",
+        "not_selectable": "training score -0.7850489208310644 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 36,
+        "mean_r": -0.7104668262510643,
+        "score": -1.2111915236761728,
+        "run_id": "f19-train-c04",
+        "trial_id": "tr_4cf19965a7e8dda1",
+        "not_selectable": "training score -1.2111915236761728 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 22,
+        "mean_r": -1.0478967179679917,
+        "score": -1.327744022201946,
+        "run_id": "f19-train-c05",
+        "trial_id": "tr_ccd51dc076db8d28",
+        "not_selectable": "22 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 15,
+        "mean_r": -1.208119950253977,
+        "score": -1.2655791486226555,
+        "run_id": "f19-train-c06",
+        "trial_id": "tr_3605d20ada0fa3c0",
+        "not_selectable": "15 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 37,
+        "mean_r": -0.5017534017216239,
+        "score": -0.8757675324179439,
+        "run_id": "f19-train-c07",
+        "trial_id": "tr_f9622a1e77c32891",
+        "not_selectable": "training score -0.8757675324179439 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 36,
+        "mean_r": -0.4701511833491981,
+        "score": -0.8514200545638243,
+        "run_id": "f19-train-c08",
+        "trial_id": "tr_2128bdf1c071e7d6",
+        "not_selectable": "training score -0.8514200545638243 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 52,
+        "mean_r": -0.11311396010891271,
+        "score": -0.4152660889680708,
+        "run_id": "f19-train-c09",
+        "trial_id": "tr_12a7373ef3658293",
+        "not_selectable": "training score -0.4152660889680708 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 50,
+        "mean_r": -0.25242767689009654,
+        "score": -0.5859941057317207,
+        "run_id": "f19-train-c10",
+        "trial_id": "tr_699ffea1beaccbe9",
+        "not_selectable": "training score -0.5859941057317207 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 29,
+        "mean_r": -0.636615943840417,
+        "score": -1.0263575843172892,
+        "run_id": "f19-train-c11",
+        "trial_id": "tr_01353fb11bfff136",
+        "not_selectable": "29 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 26,
+        "mean_r": -0.6415718909046789,
+        "score": -1.0436026501535494,
+        "run_id": "f19-train-c12",
+        "trial_id": "tr_9e5ee28c72ad2b90",
+        "not_selectable": "26 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 27,
+        "mean_r": -0.827438424228171,
+        "score": -1.2626183354800495,
+        "run_id": "f19-train-c13",
+        "trial_id": "tr_4c4e9ecd47a98c23",
+        "not_selectable": "27 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 123,
+        "mean_r": -0.19378268751404154,
+        "score": -0.48788367958311135,
+        "run_id": "f19-train-c14",
+        "trial_id": "tr_49cb73a2bf18095f",
+        "not_selectable": "training score -0.48788367958311135 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 118,
+        "mean_r": -0.30721702545916535,
+        "score": -0.5757120616580536,
+        "run_id": "f19-train-c15",
+        "trial_id": "tr_baa2c477ff89a1b6",
+        "not_selectable": "training score -0.5757120616580536 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 36,
+        "mean_r": -0.5922066031631716,
+        "score": -0.9926048094279035,
+        "run_id": "f19-train-c16",
+        "trial_id": "tr_f451e2ef75947dbb",
+        "not_selectable": "training score -0.9926048094279035 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 21,
+        "mean_r": -1.436960097851187,
+        "score": -1.5690254961344297,
+        "run_id": "f19-train-c17",
+        "trial_id": "tr_c95cde24857d1243",
+        "not_selectable": "21 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 19,
+        "mean_r": -1.2774621436415383,
+        "score": -1.3348631109367748,
+        "run_id": "f19-train-c18",
+        "trial_id": "tr_29915b5765f4ef84",
+        "not_selectable": "19 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 20,
+    "train_from": "2024-02-01T08:00:00.000Z",
+    "train_to": "2025-02-01T08:00:00.000Z",
+    "test_from": "2025-02-01T08:00:00.000Z",
+    "test_to": "2025-05-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 63,
+        "mean_r": -0.5027145729190086,
+        "score": -0.8555264393047664,
+        "run_id": "f20-train-c01",
+        "trial_id": "tr_838e28e7d2521511",
+        "not_selectable": "training score -0.8555264393047664 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 64,
+        "mean_r": -0.32108488601682617,
+        "score": -0.7287320312954829,
+        "run_id": "f20-train-c02",
+        "trial_id": "tr_95aab25f592ce824",
+        "not_selectable": "training score -0.7287320312954829 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 86,
+        "mean_r": -0.3056725975755024,
+        "score": -0.5580942656243687,
+        "run_id": "f20-train-c03",
+        "trial_id": "tr_4ed96805c4fc4ba5",
+        "not_selectable": "training score -0.5580942656243687 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 178,
+        "mean_r": -0.16214872619773862,
+        "score": -0.41637658888628104,
+        "run_id": "f20-train-c04",
+        "trial_id": "tr_19a50775a94431f9",
+        "not_selectable": "training score -0.41637658888628104 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 86,
+        "mean_r": -0.24793224402547392,
+        "score": -0.7189077437547216,
+        "run_id": "f20-train-c05",
+        "trial_id": "tr_ff8694537c0de7d9",
+        "not_selectable": "training score -0.7189077437547216 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 84,
+        "mean_r": -0.37620974512688177,
+        "score": -0.8177705800975371,
+        "run_id": "f20-train-c06",
+        "trial_id": "tr_3b4e7538a437550e",
+        "not_selectable": "training score -0.8177705800975371 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 39,
+        "mean_r": -0.27122304777413625,
+        "score": -0.7262741951195306,
+        "run_id": "f20-train-c07",
+        "trial_id": "tr_c2eafc1ffd5fa986",
+        "not_selectable": "training score -0.7262741951195306 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 39,
+        "mean_r": -0.3503457703501125,
+        "score": -0.7506389911481406,
+        "run_id": "f20-train-c08",
+        "trial_id": "tr_71e574150301b89f",
+        "not_selectable": "training score -0.7506389911481406 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 50,
+        "mean_r": -0.19842904451573007,
+        "score": -0.5098265605241624,
+        "run_id": "f20-train-c09",
+        "trial_id": "tr_8a4e88d59c3d4dd0",
+        "not_selectable": "training score -0.5098265605241624 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 40,
+        "mean_r": -0.36252272354336884,
+        "score": -0.720237121715282,
+        "run_id": "f20-train-c10",
+        "trial_id": "tr_b2ddf7abd8181442",
+        "not_selectable": "training score -0.720237121715282 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 32,
+        "mean_r": -0.5615274396018631,
+        "score": -1.0041992931072456,
+        "run_id": "f20-train-c11",
+        "trial_id": "tr_59880962b954a88f",
+        "not_selectable": "training score -1.0041992931072456 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 40,
+        "mean_r": 0.09828180563188134,
+        "score": -0.9115973700712978,
+        "run_id": "f20-train-c12",
+        "trial_id": "tr_ac1bfecebe09c5ea",
+        "not_selectable": "training score -0.9115973700712978 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 127,
+        "mean_r": -0.05400952139318928,
+        "score": -0.35936326373681987,
+        "run_id": "f20-train-c13",
+        "trial_id": "tr_78ccf037bb470e60",
+        "not_selectable": "training score -0.35936326373681987 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 93,
+        "mean_r": -0.26029189541685366,
+        "score": -0.6293430767735175,
+        "run_id": "f20-train-c14",
+        "trial_id": "tr_9c4e267b70da1caf",
+        "not_selectable": "training score -0.6293430767735175 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 119,
+        "mean_r": -0.20832322954434532,
+        "score": -0.4836274366484454,
+        "run_id": "f20-train-c15",
+        "trial_id": "tr_5ee7faed24e69ae5",
+        "not_selectable": "training score -0.4836274366484454 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 122,
+        "mean_r": -0.1548766691385507,
+        "score": -0.4360307892549308,
+        "run_id": "f20-train-c16",
+        "trial_id": "tr_5f6dd574d9c3a511",
+        "not_selectable": "training score -0.4360307892549308 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 71,
+        "mean_r": -0.5819989957276532,
+        "score": -1.0184267644515221,
+        "run_id": "f20-train-c17",
+        "trial_id": "tr_9d07d79f610dea55",
+        "not_selectable": "training score -1.0184267644515221 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 60,
+        "mean_r": -0.481416217654342,
+        "score": -0.8692491048256827,
+        "run_id": "f20-train-c18",
+        "trial_id": "tr_cf41dd08a62a8d4d",
+        "not_selectable": "training score -0.8692491048256827 R, not above 0 R"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 21,
+    "train_from": "2024-05-01T08:00:00.000Z",
+    "train_to": "2025-05-01T08:00:00.000Z",
+    "test_from": "2025-05-01T08:00:00.000Z",
+    "test_to": "2025-08-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 44,
+        "mean_r": -0.307765359177163,
+        "score": -1.0411312809876216,
+        "run_id": "f21-train-c01",
+        "trial_id": "tr_562b1fac2dc6ae2c",
+        "not_selectable": "training score -1.0411312809876216 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 58,
+        "mean_r": -0.2576127425310764,
+        "score": -0.7786711804141485,
+        "run_id": "f21-train-c02",
+        "trial_id": "tr_e38acd0d5e34607d",
+        "not_selectable": "training score -0.7786711804141485 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 185,
+        "mean_r": -0.12796472307337764,
+        "score": -0.37723870034307255,
+        "run_id": "f21-train-c03",
+        "trial_id": "tr_ad0f44a8ad6dd0a4",
+        "not_selectable": "training score -0.37723870034307255 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 189,
+        "mean_r": -0.07449805750528506,
+        "score": -0.2919308101429828,
+        "run_id": "f21-train-c04",
+        "trial_id": "tr_f4f113c1316aa8d2",
+        "not_selectable": "training score -0.2919308101429828 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 20,
+        "mean_r": -0.0870665867960412,
+        "score": -1.2888461217267626,
+        "run_id": "f21-train-c05",
+        "trial_id": "tr_aa57bfa53eb6afce",
+        "not_selectable": "20 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 18,
+        "mean_r": -0.10973612250557802,
+        "score": -1.209782266388853,
+        "run_id": "f21-train-c06",
+        "trial_id": "tr_a9d6d9e10f1f4f53",
+        "not_selectable": "18 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 39,
+        "mean_r": -0.13231166772379058,
+        "score": -0.6556338346785021,
+        "run_id": "f21-train-c07",
+        "trial_id": "tr_b3bf4011c781a7c0",
+        "not_selectable": "training score -0.6556338346785021 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 37,
+        "mean_r": -0.08867861128256962,
+        "score": -0.5465161116551858,
+        "run_id": "f21-train-c08",
+        "trial_id": "tr_5f32c032dcd41efa",
+        "not_selectable": "training score -0.5465161116551858 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 54,
+        "mean_r": -0.31110063930414106,
+        "score": -0.576667559959598,
+        "run_id": "f21-train-c09",
+        "trial_id": "tr_c66503689b6821aa",
+        "not_selectable": "training score -0.576667559959598 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 53,
+        "mean_r": -0.29323342376076084,
+        "score": -0.6034274595307947,
+        "run_id": "f21-train-c10",
+        "trial_id": "tr_82cf6e060ea73c9d",
+        "not_selectable": "training score -0.6034274595307947 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 36,
+        "mean_r": -0.6533334039674464,
+        "score": -1.0174950416993134,
+        "run_id": "f21-train-c11",
+        "trial_id": "tr_bd9fb082fcc7a28f",
+        "not_selectable": "training score -1.0174950416993134 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 20,
+        "mean_r": -1.0300342876339053,
+        "score": -1.1249867705509833,
+        "run_id": "f21-train-c12",
+        "trial_id": "tr_553752ec3b15422f",
+        "not_selectable": "20 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 130,
+        "mean_r": -0.060931040485100646,
+        "score": -0.34342544660798524,
+        "run_id": "f21-train-c13",
+        "trial_id": "tr_e2743ef977884a8e",
+        "not_selectable": "training score -0.34342544660798524 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 127,
+        "mean_r": 0.017583082192282044,
+        "score": -0.287596770034447,
+        "run_id": "f21-train-c14",
+        "trial_id": "tr_b5bb4d69e4f079be",
+        "not_selectable": "training score -0.287596770034447 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 119,
+        "mean_r": -0.2592829324890534,
+        "score": -0.5130446375171417,
+        "run_id": "f21-train-c15",
+        "trial_id": "tr_ce19b418bd859232",
+        "not_selectable": "training score -0.5130446375171417 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 133,
+        "mean_r": -0.0832981239709571,
+        "score": -0.32629011211806536,
+        "run_id": "f21-train-c16",
+        "trial_id": "tr_683d0ab1211f814a",
+        "not_selectable": "training score -0.32629011211806536 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 15,
+        "mean_r": -0.8013901544439769,
+        "score": -1.5103590048609423,
+        "run_id": "f21-train-c17",
+        "trial_id": "tr_da55bf81bc8aa2f6",
+        "not_selectable": "15 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 16,
+        "mean_r": -0.12276007422142082,
+        "score": -1.0593360514247632,
+        "run_id": "f21-train-c18",
+        "trial_id": "tr_116e9a1e239241c1",
+        "not_selectable": "16 training trades, below the floor of 30"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  },
+  {
+    "fold": 22,
+    "train_from": "2024-08-01T08:00:00.000Z",
+    "train_to": "2025-08-01T08:00:00.000Z",
+    "test_from": "2025-08-01T08:00:00.000Z",
+    "test_to": "2025-11-01T08:00:00.000Z",
+    "candidates": [
+      {
+        "candidate_id": "c01",
+        "n_trades": 83,
+        "mean_r": -0.11575117982584977,
+        "score": -0.4323842881818865,
+        "run_id": "f22-train-c01",
+        "trial_id": "tr_45a157001e44b500",
+        "not_selectable": "training score -0.4323842881818865 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c02",
+        "n_trades": 77,
+        "mean_r": -0.2430635297525618,
+        "score": -0.5927278036556197,
+        "run_id": "f22-train-c02",
+        "trial_id": "tr_5e9ef054b02945a5",
+        "not_selectable": "training score -0.5927278036556197 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c03",
+        "n_trades": 187,
+        "mean_r": -0.14766245223855565,
+        "score": -0.3420549607862306,
+        "run_id": "f22-train-c03",
+        "trial_id": "tr_054f8d3dceaac274",
+        "not_selectable": "training score -0.3420549607862306 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c04",
+        "n_trades": 153,
+        "mean_r": -0.16404088797149982,
+        "score": -0.3624270194281623,
+        "run_id": "f22-train-c04",
+        "trial_id": "tr_2b9a1f5b2417f9e2",
+        "not_selectable": "training score -0.3624270194281623 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c05",
+        "n_trades": 27,
+        "mean_r": -0.7148490790083865,
+        "score": -1.3929965915725921,
+        "run_id": "f22-train-c05",
+        "trial_id": "tr_2e939a3ecc2142ab",
+        "not_selectable": "27 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c06",
+        "n_trades": 28,
+        "mean_r": -0.5343518044180345,
+        "score": -1.2539231979532799,
+        "run_id": "f22-train-c06",
+        "trial_id": "tr_27215af0e27b6880",
+        "not_selectable": "28 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c07",
+        "n_trades": 38,
+        "mean_r": -0.13435914274413122,
+        "score": -0.6927323423618489,
+        "run_id": "f22-train-c07",
+        "trial_id": "tr_8bbc49009afd4a1c",
+        "not_selectable": "training score -0.6927323423618489 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c08",
+        "n_trades": 34,
+        "mean_r": -0.05274922184041903,
+        "score": -0.5892338655719719,
+        "run_id": "f22-train-c08",
+        "trial_id": "tr_df5fa6690effae73",
+        "not_selectable": "training score -0.5892338655719719 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c09",
+        "n_trades": 48,
+        "mean_r": -0.18572715071520374,
+        "score": -0.5049464729765178,
+        "run_id": "f22-train-c09",
+        "trial_id": "tr_f50824be44b0370f",
+        "not_selectable": "training score -0.5049464729765178 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c10",
+        "n_trades": 50,
+        "mean_r": -0.10182759960175541,
+        "score": -0.4122794003262465,
+        "run_id": "f22-train-c10",
+        "trial_id": "tr_9dd65b824f47151d",
+        "not_selectable": "training score -0.4122794003262465 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c11",
+        "n_trades": 23,
+        "mean_r": -0.444680659010373,
+        "score": -1.0029009830961904,
+        "run_id": "f22-train-c11",
+        "trial_id": "tr_ae1f56c3b9e7a390",
+        "not_selectable": "23 training trades, below the floor of 30"
+      },
+      {
+        "candidate_id": "c12",
+        "n_trades": 34,
+        "mean_r": -0.5487242969181971,
+        "score": -0.984865314692449,
+        "run_id": "f22-train-c12",
+        "trial_id": "tr_112061408b2cd559",
+        "not_selectable": "training score -0.984865314692449 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c13",
+        "n_trades": 106,
+        "mean_r": -0.03518484680478813,
+        "score": -0.3729300611179699,
+        "run_id": "f22-train-c13",
+        "trial_id": "tr_f69d7b0895ddf0b9",
+        "not_selectable": "training score -0.3729300611179699 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c14",
+        "n_trades": 132,
+        "mean_r": 0.004917566999419427,
+        "score": -0.3037594205404097,
+        "run_id": "f22-train-c14",
+        "trial_id": "tr_0c79250e67d33b99",
+        "not_selectable": "training score -0.3037594205404097 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c15",
+        "n_trades": 106,
+        "mean_r": -0.2017478449896009,
+        "score": -0.47095329175435025,
+        "run_id": "f22-train-c15",
+        "trial_id": "tr_e8a955746fd900d7",
+        "not_selectable": "training score -0.47095329175435025 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c16",
+        "n_trades": 146,
+        "mean_r": -0.1456887050451685,
+        "score": -0.36869194695253416,
+        "run_id": "f22-train-c16",
+        "trial_id": "tr_3fa5806bdd04a991",
+        "not_selectable": "training score -0.36869194695253416 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c17",
+        "n_trades": 36,
+        "mean_r": -0.5614541002654708,
+        "score": -1.3331664601650197,
+        "run_id": "f22-train-c17",
+        "trial_id": "tr_923195db5a411461",
+        "not_selectable": "training score -1.3331664601650197 R, not above 0 R"
+      },
+      {
+        "candidate_id": "c18",
+        "n_trades": 34,
+        "mean_r": -0.47079123722773286,
+        "score": -1.2197964398868062,
+        "run_id": "f22-train-c18",
+        "trial_id": "tr_6be3d0f6b4ee0620",
+        "not_selectable": "training score -1.2197964398868062 R, not above 0 R"
+      }
+    ],
+    "selected": null,
+    "selected_overrides": null,
+    "train": null,
+    "test": {
+      "n_trades": 0,
+      "mean_r": null,
+      "run_id": null,
+      "trial_id": null,
+      "open_at_end": 0
+    },
+    "flat": true
+  }
+]

@@ -1,0 +1,731 @@
+{
+  "sample": {
+    "trades": 0,
+    "seed": 1,
+    "bootstrap_reps": 10000,
+    "funding_modelled": true
+  },
+  "exclusions": {
+    "trades_in_log": 93,
+    "trades_in_metrics": 0,
+    "trades_excluded": 93,
+    "excluded_by_reason": {
+      "entry fill matches no recorded bracket": 93
+    },
+    "never_filled_brackets": 0,
+    "open_at_end_of_run": 1
+  },
+  "warnings": [
+    "93 of 93 trades have no R multiple and are in no R metric (see exclusions).",
+    "1 trade(s) were still open at the end of the run.",
+    "No trades with an R multiple: no metric is defined."
+  ],
+  "win_rate": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "expectancy_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "median_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "profit_factor": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "average_win_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "average_loss_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "max_drawdown_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "longest_losing_streak": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "exposure": {
+    "value": 0,
+    "n": 0,
+    "in_position_minutes": 0,
+    "window_minutes": 2894400
+  },
+  "trades_per_month": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "best_year_share_of_total_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "best_5pct_trades_share_of_total_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "fees_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "funding_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "min_detectable_edge_r": {
+    "value": null,
+    "reason": "no trades",
+    "n": 0
+  },
+  "max_drawdown_pct": [],
+  "by_year": [
+    {
+      "year": 2020,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2021,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2022,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2023,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2024,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    },
+    {
+      "year": 2025,
+      "n": 0,
+      "total_r": null,
+      "mean_r": null,
+      "win_rate": null,
+      "small_sample": true
+    }
+  ],
+  "run_id": "gng-g2-tsmom-long-short.costs2x-a1",
+  "config_sha256": "623956f264dc99adc47f8f07a6f2bb2b4ff380b5ced783248d9d1ee1c94dac46",
+  "ledger_sha256": "c0cf85d8dc92c8e1dad6ff175489d2bfd2719d871f60b4fec1072cf1d30fe52b",
+  "unfilled_brackets": [],
+  "anomalies": [
+    {
+      "type": "position_flipped",
+      "time": 1588492800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1593676800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1593936000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1594281600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1594627200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1594713600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1594972800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1595059200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1595232000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1600761600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1601625600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1620374400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1620460800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1620547200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1620633600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1620892800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1627286400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1632643200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1632729600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1638604800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1646294400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1646380800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1647676800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1649318400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1649404800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1649664000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1650096000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1650268800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1650355200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1650960000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1660032000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1660896000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1661241600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1661328000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1662796800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1662969600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1663056000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1663142400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1664870400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1665129600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1666771200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1666944000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1667030400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1667548800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1667635200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1667721600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1673251200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1673424000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1673510400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1678521600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1678694400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1683964800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1684828800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1684915200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1686297600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1686384000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1687334400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1690617600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1690704000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1692259200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1697184000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1706688000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1707120000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1714377600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1715846400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1717228800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1717574400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1718611200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1721462400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1722758400000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1725264000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1725436800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1726732800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1726905600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1727164800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1738569600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1738656000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1739347200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1739865600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1739952000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1740124800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1740211200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1740297600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1740384000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1745395200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1756972800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1757923200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1758787200000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1758960000000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1760169600000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1761292800000,
+      "label": "tsmom|rebalance"
+    },
+    {
+      "type": "position_flipped",
+      "time": 1761724800000,
+      "label": "tsmom|rebalance"
+    }
+  ],
+  "caveats": [
+    "This run is the tsmom benchmark (docs/benchmark-tsmom.md). It places no stop, so it has no R multiple: every trade is excluded from the R metrics. Compare it on the risk-based metrics.",
+    "A trade open at the end of the run is marked at the last replayed close, with a pretend taker exit fee, and counted with exit reason end_of_run.",
+    "Times are 1-minute bar open times: a fill is dated to the bar it happened in.",
+    "USD figures convert the settlement currency at the exit price (inverse contract) or at 1 (USD stable quote); the exchange index price is not used.",
+    "Stops trigger on trade price in the backtest and on mark price live; there is no margin, no liquidation, no partial fill and no queue model (docs/backtest-simbroker.md, Known biases).",
+    "A backtest of the current engine also measures its known defects (docs/testing.md)."
+  ],
+  "risk_based": {
+    "currency": "BTC",
+    "sample": {
+      "daily_returns": 2010,
+      "days": 2010,
+      "start_equity": 1,
+      "end_equity": 2.5971187032970176
+    },
+    "total_return": {
+      "value": 1.5971187032970176,
+      "n": 2010
+    },
+    "annualised_return": {
+      "value": 0.1892369965335552,
+      "n": 2010,
+      "days_per_year": 365
+    },
+    "annualised_volatility": {
+      "value": 0.20794421175944697,
+      "n": 2010
+    },
+    "sharpe": {
+      "value": 0.9373281419420078,
+      "standard_error": 0.4237702720032701,
+      "n": 2010,
+      "skew": 0.3109594701506602,
+      "kurtosis": 7.951394745411796,
+      "risk_free_rate": 0
+    },
+    "max_drawdown": {
+      "value": 0.2012520183711164,
+      "n": 2011
+    },
+    "return_over_max_drawdown": {
+      "value": 0.9402986268917559,
+      "n": 2010
+    },
+    "by_year": [
+      {
+        "year": 2020,
+        "n": 244,
+        "return": 0.494377923253831,
+        "annualised_volatility": 0.2020630567147035,
+        "sharpe": 3.076998424619627
+      },
+      {
+        "year": 2021,
+        "n": 365,
+        "return": 0.059057124799590355,
+        "annualised_volatility": 0.1950660611002352,
+        "sharpe": 0.392047759772726
+      },
+      {
+        "year": 2022,
+        "n": 365,
+        "return": 0.21612709784087158,
+        "annualised_volatility": 0.20692996485069964,
+        "sharpe": 1.0487866140827946
+      },
+      {
+        "year": 2023,
+        "n": 365,
+        "return": 0.1771156217440064,
+        "annualised_volatility": 0.21283463971507807,
+        "sharpe": 0.8714531146305526
+      },
+      {
+        "year": 2024,
+        "n": 366,
+        "return": 0.13564932752755654,
+        "annualised_volatility": 0.21662064805855089,
+        "sharpe": 0.6930631708599312
+      },
+      {
+        "year": 2025,
+        "n": 305,
+        "return": 0.009414719825820095,
+        "annualised_volatility": 0.21256569292890926,
+        "sharpe": 0.15874940138940782
+      }
+    ],
+    "turnover": {
+      "value": 14.447445610649662,
+      "total": 79.5599059654954,
+      "traded": 156.14394542245714,
+      "n": 132
+    },
+    "fees": {
+      "value": 0.10930076179572001,
+      "share_of_start_equity": 0.10930076179572001,
+      "n": 132
+    },
+    "funding": {
+      "value": -0.3023269217582598,
+      "share_of_start_equity": -0.3023269217582598,
+      "n": 2364480
+    },
+    "exposure": {
+      "value": 0.9995024875621891,
+      "n": 132
+    },
+    "average_gross_leverage": {
+      "value": 0.38654425399178577,
+      "n": 2010
+    },
+    "definitions": "docs/backtest-metrics.md, \"Risk-based metrics\""
+  }
+}

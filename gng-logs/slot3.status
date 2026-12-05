@@ -1,0 +1,6 @@
+2026-12-04T05:03:12Z slot3 queue start
+2026-12-04T05:03:12Z start gng-g2-v03-zone-break-a1
+2026-12-04T05:20:00Z end gng-g2-v03-zone-break-a1 exit=0
+2026-12-04T05:20:00Z start gng-g2-v04-funding-decile-a1
+2026-12-04T05:32:21Z end gng-g2-v04-funding-decile-a1 exit=0
+2026-12-04T05:32:21Z slot3 queue done
