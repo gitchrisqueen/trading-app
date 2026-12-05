@@ -39,7 +39,9 @@ const EQUITY_REL_TOL = 1e-4;
 const NUMBER_REL_TOL = 1e-9;
 const SIZE_TOL_USD = 10;
 const REMOVED = 'removed (paper mode)';
-const STOP_LINE = /^(owner|operator:RL[0-9]{1,2}|operator:OF[1-6])$/;
+// Section 3.4: the kill-switch lines that name a cause. RL3 is removed and RL6 is folded into the kill switch, so
+// `operator:RL3`, `operator:RL6` and any other number are owner lines, as the runner and the ledger treat them.
+const STOP_LINE = /^(owner|operator:(RL1|RL2|RL4|RL5|OF[1-6]))$/;
 /** Section 3.1: the end point P is the first daily point at least `minDays` after point 0 that follows a round trip. */
 const END_RULE = Object.freeze({minDays: 56, capDays: 182});
 

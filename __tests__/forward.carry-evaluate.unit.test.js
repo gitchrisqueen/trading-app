@@ -798,7 +798,15 @@ describe('how an attempt ended', () => {
     test('a dead runner takes the first RL or OF condition at its last snapshot, else the kill-switch line', () => {
         const dead = (extra, line) => ev.resolveEnd(point0, records(extra), line);
         expect(dead({decision: decisions(1)}).cause).toBe('owner');
-        expect(dead({decision: decisions(1)}, 'operator:RL3').cause).toBe('operator:RL3');
+        // operator:RL3, operator:RL6 and other numbers are owner lines (section 3.4), as the runner treats them
+        for (const line of ['operator:RL3', 'operator:RL6', 'operator:RL12', 'operator:RL0']) {
+            expect(dead({decision: decisions(1)}, line).cause).toBe('owner');
+            expect(dead({snapshot: [snap({drawdownBtc: 0.36})], decision: decisions(1)}, line).cause).toBe('RL5');
+        }
+        for (const line of ['operator:RL1', 'operator:RL2', 'operator:RL4', 'operator:RL5', 'operator:OF1',
+            'operator:OF6']) {
+            expect(dead({decision: decisions(1)}, line).cause).toBe(line);
+        }
         expect(dead({decision: decisions(1)}, 'operator:OF9').cause).toBe('owner');
         expect(dead({decision: decisions(1)}, 'free text').cause).toBe('owner');
         expect(dead({snapshot: [snap({drawdownBtc: 0.36})], decision: decisions(1)}, 'owner').cause).toBe('RL5');
