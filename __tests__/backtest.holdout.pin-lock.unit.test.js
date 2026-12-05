@@ -116,7 +116,7 @@ describe('the forward approval id is pinned to the freeze block', () => {
     refusedWith(() => forward(), 'APPROVAL_NOT_LISTED');
   });
 
-  test('a case or whitespace variant of the listed id is not the listed id', () => {
+  test('a case variant, a suffix or a truncation of the listed id is not the listed id', () => {
     refusedWith(() => forward({ approvalId: ID.toUpperCase() }), 'APPROVAL_NOT_LISTED');
     refusedWith(() => forward({ approvalId: `${ID}x` }), 'APPROVAL_NOT_LISTED');
     refusedWith(() => forward({ approvalId: ID.slice(0, -1) }), 'APPROVAL_NOT_LISTED');

@@ -546,7 +546,6 @@ function decideRead(request, config, priorText, context = {}) {
     return { purpose, overlaps, repeat: false, readCount: 0, record: null };
   }
 
-
   const approvalId = typeof request.approvalId === 'string' ? request.approvalId.trim() : '';
   if (approvalId === '') {
     throw new HoldoutError('A go/no-go read needs a non-empty approvalId from the owner', 'NO_APPROVAL');
