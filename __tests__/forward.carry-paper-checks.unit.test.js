@@ -342,6 +342,10 @@ describe('check a: frozen commit, config hash and lockfile hash (OF4)', () => {
             configSha: sha}).ok).toBe(true);
         expect(checks.checkFrozen({expectedCommit: 'zz', head: 'zz', expectedSha: sha, configSha: sha}).ok)
             .toBe(false);
+        // A head that is not a string (the runner reads it as unreadable before this, #383) is never a match
+        expect(checks.checkFrozen({expectedCommit: COMMIT, head: undefined, expectedSha: sha, configSha: sha}))
+            .toMatchObject({ok: false, which: 'commit',
+                reason: `the checkout is at an unreadable head, not ${COMMIT}`});
     });
 });
 
@@ -906,18 +910,6 @@ describe('OF4 at every daily point, wired in main()', () => {
         ['the commit', {head: (n) => (n > 1 ? 'c'.repeat(40) : COMMIT)}, /^ALERT \| carry-fwd \| OF4 commit: /],
         ['package-lock.json', {lock: (n) => Buffer.from(n > 1 ? 'another lockfile' : 'a lockfile')},
             /^ALERT \| carry-fwd \| OF4 package-lock: package-lock.json's sha256 is /],
-        ['an unreadable head', {head: (n) => {
-            if (n > 1) {
-                throw new Error('gone');
-            }
-            return COMMIT;
-        }}, /^ALERT \| carry-fwd \| OF4 commit: the checkout is at an unreadable head/],
-        ['an unreadable lockfile', {lock: (n) => {
-            if (n > 1) {
-                throw new Error('gone');
-            }
-            return LOCK;
-        }}, /OF4 package-lock: package-lock.json's sha256 is unreadable \(error\)/],
     ])('%s changed after the start: OF4 at point 0, before any read', async (name, change, line) => {
         let heads = 0;
         let locks = 0;
@@ -1477,3 +1469,85 @@ describe('#381 item 3 (ruling on #381): an unreadable HEAD or lockfile at a real
                 expect(store.folders.get(STATE(tmp))[1]).toMatchObject({kind: 'stopped', cause: 'OF4'});
             });
     });
+
+describe('#383 item 1 (ruling A): an unreadable HEAD or lockfile at a daily check exits 1; a mismatch is OF4', () => {
+    // Readable at the start (call 1), then `bad` from the daily check on
+    const after = (good, bad) => (n) => {
+        if (n > 1) {
+            return bad();
+        }
+        return good;
+    };
+    const unreadable = () => {
+        const e = new Error('EIO: i/o\nerror\u0007 | read');
+        e.code = 'EIO';
+        throw e;
+    };
+
+    test.each([
+        ['the checkout\'s HEAD', 'head', COMMIT, new RegExp('^ALERT \\| carry-fwd \\| commit unreadable: ' +
+            'the checkout\'s HEAD cannot be read \\(EIO: i/o\\) \\| not a stop: ')],
+        ['package-lock.json', 'lock', LOCK, new RegExp('^ALERT \\| carry-fwd \\| package-lock unreadable: ' +
+            'package-lock\\.json cannot be read \\(EIO: i/o\\) \\| not a stop: ')],
+    ])('%s unreadable at point 0 and at a later daily point: one ALERT line, exit 1, nothing written', async (name,
+        dep, good, line) => {
+        // Read 1 is the start check, read 2 point 0's daily check, read 3 the next day's
+        for (const [readable, horizon, kinds] of [[1, P0 + HOUR, ['point0']],
+            [2, P0 + DAY + HOUR, ['point0', 'snapshot', 'decision', 'paperFill']]]) {
+            let n = 0;
+            const r = await run({argv: [], now: P0 - MINUTE, horizon, [dep]: () => (++n > readable ? unreadable() :
+                good)});
+            expect(r.code).toBe(1);
+            expect(alerts(r.err)).toEqual([expect.stringMatching(line)]);
+            expect(alerts(r.err)[0]).toMatch(/the unit starts the runner again$/);
+            expect(kindsAt(r.store)).toEqual(kinds);
+        }
+    });
+
+    test('the restart decides: still unreadable exits 1, a value that reads but differs stops as OF4', async () => {
+        const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+        const before = kindsAt(store);
+        const at = P0 + DAY - MINUTE;
+        const still = await run({argv: [], store, now: at, horizon: at + HOUR, head: unreadable});
+        expect(still.code).toBe(1);
+        expect(kindsAt(store)).toEqual(before);
+        const differs = await run({argv: [], store, now: at, horizon: at + HOUR, head: 'c'.repeat(40)});
+        expect(differs.code).toBe(0);
+        expect(alerts(differs.err)[0]).toMatch(/^ALERT \| carry-fwd \| OF4 commit: /);
+        expect(kindsAt(store)).toEqual([...before, 'alert', 'stopped']);
+    });
+
+    test('a value that reads but differs at the daily check itself still stops as OF4', async () => {
+        let n = 0;
+        const r = await run({argv: [], now: P0 - MINUTE, horizon: P0 + HOUR,
+            head: () => after(COMMIT, () => 'c'.repeat(40))(++n)});
+        expect(r.code).toBe(0);
+        expect(kindsAt(r.store)).toEqual(['point0', 'alert', 'stopped']);
+    });
+});
+
+describe('#383 item 4: the config and clock ALERT lines are sanitised', () => {
+    const clean = (line) => {
+        expect(line).not.toMatch(/[^\x20-\x7e]/);
+        expect(line.split(' | ')).toHaveLength(4);
+    };
+
+    test('a config error with a newline, a control character and `|` prints as one clean line', async () => {
+        const cfg = configCopy(c => Object.assign(c, {'bad\u0007|key\nsecond line': 1}));
+        const r = await run({argv: [], config: cfg});
+        expect(r.code).toBe(1);
+        expect(alerts(r.err)).toHaveLength(1);
+        expect(alerts(r.err)[0]).toMatch(/^ALERT \| carry-fwd \| config: .* has an unknown key bad\?\?key \| /);
+        clean(alerts(r.err)[0]);
+    });
+
+    test('a clock read error with a newline, a control character and `|` prints as one clean line', async () => {
+        const reader = D.fakeReader({clock: D.fakeClock(NOW), onCall: () => {
+            throw new Error('timeout\u001b[31m | x\nsecond line');
+        }});
+        const r = await run({argv: [], reader});
+        expect(r.code).toBe(1);
+        expect(alerts(r.err)).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| clock: timeout\?\[31m \? x \| /)]);
+        clean(alerts(r.err)[0]);
+    });
+});

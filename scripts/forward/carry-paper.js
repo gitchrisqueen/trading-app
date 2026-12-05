@@ -29,8 +29,11 @@
  * `stopped`, cause OF4, after the POINT0 line before point 0, and at or after point 0 the alert and `stopped` with no
  * close, as a stop before the restart check (ruling 8). That stop is recorded before any network read (#381): under
  * OF4 the reader is not built and the exchange's clock (check d) is not read. A HEAD or package-lock.json that cannot
- * be read at all is not a mismatch (ruling on #381): one ALERT line, nothing written, exit 1. Any error nobody expected
- * is one
+ * be read at all is not a mismatch (ruling on #381): one ALERT line, nothing written, exit 1. The same holds at every
+ * daily point (ruling (A) on #383): the restart's start check then decides, exit 1 again while it stays unreadable,
+ * OF4 once it reads and differs. A refusal whose reason is an error's message (config, clock, arguments, modules,
+ * state, a preflight read) prints it as errorText does (#383 item 4): its first line, in printable ASCII with no `|`,
+ * cut to 200 characters. Any error nobody expected is one
  * `ALERT | carry-fwd | unexpected error | ...` line: a ledger refusal is OF2 (exit 0); anything else, a full disk
  * included, exits 1.
  * A `stopped` record at start: exit 0, so the unit never restarts a stopped test. A ledger whose chain does not
@@ -483,7 +486,7 @@ async function start({argv, env, deps, d, held}) {
     try {
         args = parseArgs(argv);
     } catch (err) {
-        return alert('arguments', err.message, NEXT.arguments);
+        return alert('arguments', errorText(err), NEXT.arguments);
     }
 
     // a. the frozen commit, the config's sha256 and package-lock.json's sha256 (OF4)
@@ -491,7 +494,7 @@ async function start({argv, env, deps, d, held}) {
     try {
         bytes = fs.readFileSync(d.configPath);
     } catch (err) {
-        return alert('config', err.message, NEXT.config);
+        return alert('config', errorText(err), NEXT.config);
     }
     const configSha = crypto.createHash('sha256').update(bytes).digest('hex');
     // Ruling on #381 (item 3): a HEAD that cannot be read is not OF4's "differs". One ALERT line and exit 1, before
@@ -525,7 +528,7 @@ async function start({argv, env, deps, d, held}) {
     try {
         config = parseConfig(bytes);
     } catch (err) {
-        return alert('config', err.message, NEXT.config);
+        return alert('config', errorText(err), NEXT.config);
     }
     let lockSha = null;
     if (!of4) {
@@ -585,7 +588,7 @@ async function start({argv, env, deps, d, held}) {
         try {
             reader = assertReader(d.reader(config));
         } catch (err) {
-            return alert('modules', err.message, NEXT.modules);
+            return alert('modules', errorText(err), NEXT.modules);
         }
         try {
             const before = d.clock.now();
@@ -596,7 +599,7 @@ async function start({argv, env, deps, d, held}) {
             clock = {ok: false, reason: err.message};
         }
         if (!clock.ok) {
-            return alert('clock', clock.reason, NEXT.clock);
+            return alert('clock', errorText(clock.reason), NEXT.clock);
         }
         pass('clock', `offset ${clock.offsetMs} ms, tolerance ${config.timings.clockToleranceMs} ms`);
     }
@@ -609,7 +612,7 @@ async function start({argv, env, deps, d, held}) {
         try {
             entries = files.dirEntries(state.stateDir);
         } catch (err) {
-            return alert('state', err.message, NEXT.state);
+            return alert('state', errorText(err), NEXT.state);
         }
         if (entries.length) {
             return alert('state', `the attempt's state folder is not empty (${entries.length} entries)`, NEXT.state);
@@ -628,7 +631,7 @@ async function start({argv, env, deps, d, held}) {
         }
         ledgerModule = assertLedgerModule(d.ledgerModule());
     } catch (err) {
-        return alert('modules', err.message, NEXT.modules);
+        return alert('modules', errorText(err), NEXT.modules);
     }
     const point0Line = {point0Ms: p0.ms, point0: env.CARRY_FWD_POINT0, attemptId: config.attemptId, commit,
         configSha256: point0ConfigSha, startingEquityBtc: 1, approvalId: APPROVAL_ID, schema: 1};
@@ -665,7 +668,7 @@ async function start({argv, env, deps, d, held}) {
         chain = checks.checkLedger({chain: verified, firstLine: ledger.firstLine(), expected: point0Line});
     } catch (err) {
         broken = Boolean(err) && err.name === 'LedgerError' && err.code === 'BAD_CHAIN';
-        chain = {ok: false, reason: err.message};
+        chain = {ok: false, reason: errorText(err)};
     }
     if (!chain.ok) {
         if (broken && restart && !args.preflight) {
@@ -697,13 +700,16 @@ async function start({argv, env, deps, d, held}) {
         return preflightReads({d, config, reader, exNow, report, flush, alert});
     }
     flush();
-    // OF4 at every daily point: the same three hashes as check a, read again (section 5.1)
+    // OF4 at every daily point: the same three hashes as check a, read again (section 5.1). Ruling (A) on #383: a HEAD
+    // or package-lock.json that cannot be read at all is not OF4's "differs". It returns `{unreadable}`, the ALERT line
+    // of the start check; the loop prints it, writes nothing and exits 1, and the start check of the restart decides
     const frozenCheck = () => {
         let headNow;
         try {
             headNow = d.gitHead();
         } catch (err) {
-            headNow = undefined;
+            return {unreadable: `ALERT | carry-fwd | commit unreadable: the checkout's HEAD cannot be read ` +
+                `(${errorText(err)}) | ${NEXT.unreadable}`};
         }
         let shaNow;
         try {
@@ -720,7 +726,8 @@ async function start({argv, env, deps, d, held}) {
         try {
             lockNow = crypto.createHash('sha256').update(d.packageLock()).digest('hex');
         } catch (err) {
-            lockNow = `unreadable (${err.code || 'error'})`;
+            return {unreadable: `ALERT | carry-fwd | package-lock unreadable: package-lock.json cannot be read ` +
+                `(${errorText(err)}) | ${NEXT.unreadable}`};
         }
         return lockNow === config.packageLockSha256 ? null : {which: 'package-lock',
             reason: `package-lock.json's sha256 is ${lockNow}, not ${config.packageLockSha256}`};
@@ -761,7 +768,7 @@ async function preflightReads({d, config, reader, exNow, report, flush, alert}) 
         bars = await reader.minuteBars({fromMs: nowMinute - 10 * MINUTE_MS, toMs: nowMinute});
     } catch (err) {
         flush();
-        return alert('preflight read', err.message, NEXT.read);
+        return alert('preflight read', errorText(err), NEXT.read);
     }
     const s = core.FROZEN.signal(rows, point, core.PARAMS);
     const at = new Date(point).toISOString();

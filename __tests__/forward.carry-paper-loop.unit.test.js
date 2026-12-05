@@ -1180,6 +1180,62 @@ describe('#371 item 8: the 08:02:00 cut-off of the decision read (section 1.5, e
     });
 });
 
+describe('#383 item 6 (O8 in #379): every bars call of the decision read is cut off at 08:02:00', () => {
+    // A data gap: the account has charged nothing for 11 days, so point 0's bars are read in two chunks
+    const GAP_FROM = P0 - 11 * DAY;
+    function gapPaper() {
+        const p = D.fakePaperAccount();
+        const real = p.newAccount;
+        p.newAccount = (equity) => Object.assign(real(equity), {fundingThroughMs: GAP_FROM});
+        return p;
+    }
+    const closeAtFinal = (t) => (t === P0 - MINUTE ? P0 + 110 * S : t + MINUTE + S);
+    // The decision read's bar calls (the fill read's start at P0)
+    const barCalls = (r) => callsOf(r.reader, 'minuteBars').filter(c => c.now >= P0 && c.now < P0 + 3 * MINUTE &&
+        c.toMs <= P0);
+
+    test('a two-chunk read that completes by 08:02:00 decides, as before', async () => {
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, paper: gapPaper(),
+            reader: {barAt: closeAtFinal}});
+        const final = barCalls(r).filter(c => c.now >= P0 + 110 * S);
+        expect(final.map(c => [c.fromMs, c.toMs])).toEqual([[GAP_FROM, GAP_FROM + 10 * DAY], [GAP_FROM + 10 * DAY,
+            P0]]);
+        expect(ofKind(r.lines, 'decision')).toEqual([expect.objectContaining({pointMs: P0})]);
+    });
+
+    test('a two-chunk read whose second chunk completes after 08:02:00 is unusable: no decision, a missed day',
+        async () => {
+            // the final try's first chunk takes 5 s, its second 5.001 s: it completes at 08:02:00.001
+            const latency = (m, now, args) => (m === 'minuteBars' && now >= P0 + 110 * S && now < P0 + 3 * MINUTE ?
+                (args.fromMs === GAP_FROM ? 5 * S : 5 * S + 1) : 0);
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, paper: gapPaper(),
+                reader: {barAt: closeAtFinal, latencyMs: latency}});
+            expect(ofKind(r.lines, 'decision')).toEqual([]);
+            expect(ofKind(r.lines, 'snapshot')).toEqual([]);
+            expect(ofKind(r.lines, 'alert')).toEqual([expect.objectContaining({code: 'read-failed', pointMs: P0})]);
+        });
+
+    test('a first chunk that completes after 08:02:00 starts no second call: the read stops there', async () => {
+        const latency = (m, now, args) => (m === 'minuteBars' && now >= P0 + 110 * S && now < P0 + 3 * MINUTE &&
+            args.fromMs === GAP_FROM ? 10 * S + 1 : 0);
+        const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, paper: gapPaper(),
+            reader: {barAt: closeAtFinal, latencyMs: latency}});
+        expect(barCalls(r).filter(c => c.now > P0 + 2 * MINUTE)).toEqual([]);
+        expect(ofKind(r.lines, 'decision')).toEqual([]);
+        expect(ofKind(r.lines, 'alert')).toEqual([expect.objectContaining({code: 'read-failed', pointMs: P0})]);
+    });
+
+    test('a grid try starts no chunk after 08:01:45: a slow first chunk at 08:01:45 leaves the rest to the final try',
+        async () => {
+            const latency = (m, now, args) => (m === 'minuteBars' && now === P0 + 105 * S && args.fromMs === GAP_FROM
+                ? 2 * S : 0);
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, paper: gapPaper(),
+                reader: {barAt: closeAtFinal, latencyMs: latency}});
+            expect(barCalls(r).filter(c => c.now > P0 + 105 * S && c.now < P0 + 110 * S)).toEqual([]);
+            expect(ofKind(r.lines, 'decision')).toEqual([expect.objectContaining({pointMs: P0})]);
+        });
+});
+
 describe('#371 items 2 and 8: edges of the grid and of a refusal', () => {
     test('a grid slot woken after 08:01:45 makes no request; the final try comes next, at 08:01:50', async () => {
         const clock = D.fakeClock(P0 - MINUTE, {horizonMs: P0 + HOUR});

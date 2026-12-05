@@ -15,8 +15,9 @@
 # ProtectHome=tmpfs also hides the runtime folder under /run/user, where the user manager's private socket lives, so
 # that socket's folder is bound back read-only (connecting to a socket needs no write access). This is not tested off
 # the host: README step 4 shows a null `systemd` block in the status file if it is wrong. If the rehearsal shows that,
-# bind %t/bus read-only as well in the private copy. The watcher also runs `journalctl --user -u <runner unit>` to
-# archive the runner's ALERT and STATUS lines (issue #376). That needs nothing more: it reads the user journal files
+# bind %t/bus read-only as well in the private copy. The watcher also runs `journalctl --user -u <runner unit>
+# -u <watcher unit>` to archive the runner's ALERT and STATUS lines (issue #376) and its own ALERT lines (#383). That
+# needs nothing more: it reads the user journal files
 # under /var/log/journal, which ProtectSystem=strict leaves readable, through the same group or ACL as the user's own
 # shell, and it appends to journal-archive.log in <WATCH_STATE_DIR>, the one writable path. A transient unit with
 # these properties read the journal and wrote its status folder on systemd 255. Like the runner's unit, it has no

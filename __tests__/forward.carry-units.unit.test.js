@@ -276,13 +276,15 @@ describe('carry-fwd-watch.service and its timer', () => {
         expect(read('README.md')).toMatch(/must be its own folder, outside the checkout/);
     });
 
-    test('the drop-in example sets the three watcher variables and nothing else', () => {
+    test('the drop-in example sets the four watcher variables and nothing else', () => {
         const env = values(dropin, 'Service', 'Environment');
-        expect(env.map((v) => v.split('=')[0]).sort()).toEqual(['CARRY_FWD_WATCH_LEDGER', 'CARRY_FWD_WATCH_STATUS',
-            'CARRY_FWD_WATCH_UNIT']);
+        expect(env.map((v) => v.split('=')[0]).sort()).toEqual(['CARRY_FWD_WATCH_LEDGER', 'CARRY_FWD_WATCH_SELF_UNIT',
+            'CARRY_FWD_WATCH_STATUS', 'CARRY_FWD_WATCH_UNIT']);
         expect(env).toContain('CARRY_FWD_WATCH_UNIT=carry-fwd-paper.service');
+        // #383 item 7: systemd names the watcher's own unit, so its own ALERT lines are archived too
+        expect(env).toContain('CARRY_FWD_WATCH_SELF_UNIT=%n');
         expect(Object.keys(dropin)).toEqual(['Service']);
-        expect(dropin.Service).toHaveLength(3);
+        expect(dropin.Service).toHaveLength(4);
     });
 });
 
@@ -521,5 +523,20 @@ describe('#352 README and unit comments', () => {
     test('names the capability line and the missed-point fields', () => {
         expect(text).toMatch(/CapabilityBoundingSet/);
         expect(text).toMatch(/missed_points[^.]*last_missed_point/);
+    });
+});
+
+describe('#383 items 2 and 3: README wording', () => {
+    const text = read('README.md').replace(/\s+/g, ' ');
+
+    test('the probe line appears at least once: a duplicate is possible after a crash, a line is never lost', () => {
+        const atLeastOnce = 'at least once (a duplicate is possible after a crash; a line is never lost)';
+        expect(text).not.toMatch(/exactly once/);
+        expect(text).toContain(`hold the probe line ${atLeastOnce}`);
+        expect(text).toContain(`step 4 still appears ${atLeastOnce}`);
+    });
+
+    test('states only the current behaviour: no history sentence', () => {
+        expect(text).not.toMatch(/Before this change/);
     });
 });

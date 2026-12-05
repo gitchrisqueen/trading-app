@@ -49,7 +49,8 @@
  * can take no record, so the runner writes one ALERT line and exits 0 with no `stopped` record (section 3.3).
  *
  * OF4 at every daily point: before each daily point's reads (and P's), `ctx.frozenCheck()` re-reads the checkout's
- * commit, the config's sha256 and package-lock.json's sha256; a change stops the attempt as OF4 (section 5.1).
+ * commit, the config's sha256 and package-lock.json's sha256; a change stops the attempt as OF4 (section 5.1). A HEAD
+ * or lockfile that cannot be read is not a change (ruling (A) on #383): one ALERT line, nothing written, exit 1.
  *
  * The end point P on a restart: P is never counted as a missed day, the loop never steps past P, and a restart after
  * P's `end` snapshot resumes the end procedure (no second snapshot, no second end fill) and writes `stopped`.
@@ -95,8 +96,8 @@ const ALERT_TEXT = Object.freeze({
     'missing-bar': ['the bar was absent: the first later bar was used for the fill', 'none'],
     'clock-skew': ['the host clock is more than 5 s from the exchange clock', 'fix the host clock (NTP)'],
     'restart': ['the runner restarted; the paper account was rebuilt from the ledger', 'check why it restarted'],
-    'RL1': ['over-hedge: the paper short is above 1.10 x equity x price on two checks in a row (short USD, equity ' +
-        'BTC, price USD)', RL_NEXT],
+    'RL1': ['over-hedge: the paper short is above 1.10 x equity x price at two daily points in a row (short USD, ' +
+        'equity BTC, price USD)', RL_NEXT],
     'RL2': ['wrong side: the paper position is long (USD)', RL_NEXT],
     'RL4': ['runaway fills: more than 1 paper fill in a day, or more traded than the decision plus 10 USD (day, ' +
         'fills, traded USD, decision USD)', RL_NEXT],
@@ -318,10 +319,16 @@ async function runAttempt(ctx) {
         }
     }
 
-    /** The bars that start in [fromMs, toMs), read in chunks the reader can return in one read. */
-    async function readBars(fromMs, toMs) {
+    /**
+     * The bars that start in [fromMs, toMs), read in chunks the reader can return in one read. With `mayRequest`, every
+     * chunk's call is gated by it (#383 item 6): when it refuses a chunk, the read is unusable and gives null.
+     */
+    async function readBars(fromMs, toMs, mayRequest) {
         const out = [];
         for (let f = fromMs; f < toMs; f += BAR_CHUNK_MS) {
+            if (mayRequest && !mayRequest()) {
+                return null;
+            }
             const part = await reader.minuteBars({fromMs: f, toMs: Math.min(f + BAR_CHUNK_MS, toMs)});
             for (const b of part) {
                 out.push(b);
@@ -395,9 +402,12 @@ async function runAttempt(ctx) {
                 } else if (mayRequest()) {
                     S.offsetMs = c.offsetMs;
                     const rows = await reader.fundingRows({fromMs: rowsFrom, toMs: T});
-                    const bars = mayRequest() ? await readBars(barsFrom, T) : null;
+                    // Every bars call, one per chunk after a data gap, is gated as the first is (O8 in #379, #383
+                    // item 6): a chunk whose turn comes after the cut-off makes the whole read unusable
+                    const bars = await readBars(barsFrom, T, mayRequest);
                     // The deadline binds what is held (section 1.5, errata 4): a response that completes after
-                    // T + 2:00, by the exchange clock of the checks, is not held at T + 2:00 and is not used
+                    // T + 2:00, by the exchange clock of the checks, is not held at T + 2:00 and is not used. Calls
+                    // run one at a time, so the last chunk's completion bounds every earlier one's
                     if (bars && exNow() <= deadline) {
                         held = {rows, bars, retries: tries - 1, clockSkewMs: c.offsetMs, readAtMs: exNow(),
                             close: bars.find(b => b.time_ms === T - MINUTE_MS) || null,
@@ -512,11 +522,19 @@ async function runAttempt(ctx) {
 
     // ---------------------------------------------------------------- one daily point
 
-    /** OF4 now: re-check the frozen state; a change stops the attempt as OF4. Returns an exit code, or null. */
+    /**
+     * OF4 now: re-check the frozen state; a change stops the attempt as OF4. A HEAD or package-lock.json that cannot be
+     * read (`{unreadable}`, ruling (A) on #383) is not a stop: its ALERT line, nothing written, exit 1, so the unit
+     * starts the runner again and the start check decides. Returns an exit code, or null.
+     */
     async function frozenNow(T) {
         const f = ctx.frozenCheck ? ctx.frozenCheck() : null;
         if (!f) {
             return null;
+        }
+        if (f.unreadable) {
+            ctx.stderr(f.unreadable);
+            return 1;
         }
         ctx.stderr(`ALERT | carry-fwd | OF4 ${f.which}: ${f.reason} | ${STOP_TEXT[1]}`);
         return stop('OF4', {pointMs: T, values: FROZEN_VALUE[f.which] ? [FROZEN_VALUE[f.which]] : []});

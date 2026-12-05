@@ -1,5 +1,7 @@
 # Example drop-in for carry-fwd-watch.service: install it as 10-paths.conf in carry-fwd-watch.service.d/ of the user
-# unit folder. The same three names are the whole configuration of the watcher; it refuses to run without them.
+# unit folder. The same four names are the whole configuration of the watcher; it refuses to run without them.
+# CARRY_FWD_WATCH_SELF_UNIT is the watcher's own unit, so that it archives its own ALERT lines too (#383): keep it as
+# %n, which systemd replaces with the name of the unit this drop-in belongs to.
 #
 #   <STATE_DIR>         the attempt's state folder, the same as ReadWritePaths= of carry-fwd-paper.service
 #   <WATCH_STATE_DIR>   a folder for the status file; the watcher also writes a small dedup record next to it. It
@@ -10,3 +12,4 @@
 Environment=CARRY_FWD_WATCH_UNIT=carry-fwd-paper.service
 Environment=CARRY_FWD_WATCH_LEDGER=<STATE_DIR>/ledger.jsonl
 Environment=CARRY_FWD_WATCH_STATUS=<WATCH_STATE_DIR>/carry-fwd-watch-status.json
+Environment=CARRY_FWD_WATCH_SELF_UNIT=%n

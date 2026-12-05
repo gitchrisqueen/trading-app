@@ -8,10 +8,11 @@
  * docs/go-no-go/forward-test-carry-testnet.md). A systemd timer runs it at 08:15 UTC and then every hour,
  * independent of the runner. It holds no key and makes no network call: its only inputs are
  *
- *   - three environment variables, set in a drop-in of the watcher's service:
- *       CARRY_FWD_WATCH_UNIT     the runner's unit, e.g. carry-fwd-paper.service
- *       CARRY_FWD_WATCH_LEDGER   the absolute path of ledger.jsonl, or of the folder that holds it
- *       CARRY_FWD_WATCH_STATUS   the absolute path of the status file it writes
+ *   - four environment variables, set in a drop-in of the watcher's service:
+ *       CARRY_FWD_WATCH_UNIT       the runner's unit, e.g. carry-fwd-paper.service
+ *       CARRY_FWD_WATCH_LEDGER     the absolute path of ledger.jsonl, or of the folder that holds it
+ *       CARRY_FWD_WATCH_STATUS     the absolute path of the status file it writes
+ *       CARRY_FWD_WATCH_SELF_UNIT  the watcher's own unit, `%n` in the drop-in (systemd writes its name)
  *   - `systemctl --user show <unit>`, run through an injectable executor, and
  *   - the ledger file, read only (JSON Lines, the record format of section 5.3). The hash chain is the ledger's own
  *     concern (verifyChain); the watcher only reads the records it needs and skips a line that does not parse.
@@ -54,15 +55,16 @@
  *
  * The journal archive (issue #376). journald keeps 7 days; the paper test runs up to 26 weeks, and section 3.4
  * relies on the runner's `ALERT | carry-fwd` and `STATUS` lines as the evidence for a stop. Every run reads the runner
- * unit's journal since the last cursor, through the same executor (`journalctl --user -u <unit> --cursor=<cursor>
- * --output=json`, or `--since` on the first run), keeps only those lines and appends them, each with its journal
- * time, to `journal-archive.log` next to the status file (mode 0600, opened for append only, never truncated). The
- * newest cursor goes into the status file (`journal_cursor`) only after the append is written and fsynced, so a
- * crash between the two writes a line at most twice and never loses one. The cursor is read back with `--cursor`,
- * which includes the entry the cursor names: when that entry is not the first one returned, journald has rotated it
- * away. That writes a `GAP` line and one ALERT, and the run restarts from `--since` the time inside the cursor. At
- * the size cap the run raises one ALERT, appends nothing and keeps the cursor. A journalctl failure raises one ALERT
- * and keeps the cursor.
+ * unit's journal and the watcher's own (#383 item 7, section 6) since the last cursor, in one call through the same
+ * executor (`journalctl --user -u <unit> -u <own unit> --cursor=<cursor> --output=json`, or `--since` on the first
+ * run): one cursor covers both units. It keeps only the `ALERT | carry-fwd |`, `ALERT | carry-fwd-watch |` and `STATUS`
+ * lines and appends them, each with its journal time, to `journal-archive.log` next to the status file (mode 0600,
+ * opened for append only, never truncated). The newest cursor goes into the status file (`journal_cursor`) only after
+ * the append is written and fsynced, so a crash between the two writes a line at most twice and never loses one. The
+ * cursor is read back with `--cursor`, which includes the entry the cursor names: when that entry is not the first
+ * one returned, journald has rotated it away. That writes a `GAP` line and one ALERT, and the run restarts from
+ * `--since` the time inside the cursor. At the size cap the run raises one ALERT, appends nothing and keeps the cursor.
+ * A journalctl failure raises one ALERT and keeps the cursor.
  *
  * Exit code: 0 after a run (whatever it found), 1 when a state file could not be written, 2 on a bad configuration.
  */
@@ -89,6 +91,7 @@ const MAX_LEDGER_BYTES = 64 * 1024 * 1024;
 const ENV_UNIT = 'CARRY_FWD_WATCH_UNIT';
 const ENV_LEDGER = 'CARRY_FWD_WATCH_LEDGER';
 const ENV_STATUS = 'CARRY_FWD_WATCH_STATUS';
+const ENV_SELF_UNIT = 'CARRY_FWD_WATCH_SELF_UNIT';
 const UNIT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:_.@-]{0,200}\.service$/;
 const LEDGER_FILE = 'ledger.jsonl';
 const ARCHIVE_FILE = 'journal-archive.log';
@@ -100,7 +103,8 @@ const JOURNAL_LOOKBACK_MS = 8 * DAY_MS;
 const JOURNALCTL_OPTIONS = Object.freeze({timeout: 30000, maxBuffer: 16 * 1024 * 1024});
 /** A journald cursor is `s=..;i=..;b=..;m=..;t=..;x=..`, all hex. It goes into an argument, so it is checked. */
 const CURSOR_PATTERN = /^(?:[a-z]=[0-9a-f]{1,64};){0,7}[a-z]=[0-9a-f]{1,64}$/;
-const KEEP_PATTERN = /^(?:ALERT \| carry-fwd|STATUS)/;
+/** The runner's `ALERT | carry-fwd |` lines, the watcher's own `ALERT | carry-fwd-watch |` lines, and `STATUS`. */
+const KEEP_PATTERN = /^(?:ALERT \| carry-fwd(?:-watch)? \||STATUS)/;
 
 /** The properties asked of systemctl. LoadState is read only to tell a unit that is not installed. */
 const SHOW_PROPERTIES = Object.freeze(['LoadState', 'ActiveState', 'SubState', 'Result', 'ExecMainStatus',
@@ -623,8 +627,9 @@ function sinceText(ms) {
     return `${isoSecond(ms).replace('T', ' ').replace('Z', '')} UTC`;
 }
 
-function journalArgs(unit, cursor, sinceMs) {
-    const base = ['--user', '-u', unit, '--output=json', '--output-fields=MESSAGE', '--all',
+/** One journalctl call over the runner's unit and the watcher's own, so that one cursor covers both. */
+function journalArgs(units, cursor, sinceMs) {
+    const base = ['--user', '-u', units[0], '-u', units[1], '--output=json', '--output-fields=MESSAGE', '--all',
         '--no-pager'];
     return cursor === null ? [...base, `--since=${sinceText(sinceMs)}`] : [...base, `--cursor=${cursor}`];
 }
@@ -710,7 +715,8 @@ function readStoredCursor(statusPath, fsApi) {
 }
 
 /**
- * Reads the runner unit's journal since the stored cursor and appends its ALERT and STATUS lines to the archive.
+ * Reads the runner unit's and the watcher's own journal since the stored cursor and appends their ALERT lines and the
+ * STATUS lines to the archive.
  * Never throws. The cursor it returns is the one the status file may record: it moves only after the append has been
  * fsynced, and stays where it was when the run raised an alert instead.
  * @returns {Promise<{cursor: (string|null), alerts: Array<{key: string, line: string}>, writeFailed: boolean}>}
@@ -732,8 +738,8 @@ async function archiveJournal({run, config, fsApi, nowMs, maxBytes}) {
             cursor = null;
             gapSince = lookbackMs;
         }
-        let parsed = parseJournal(await run('journalctl', journalArgs(config.unit, cursor, lookbackMs),
-            JOURNALCTL_OPTIONS));
+        const units = [config.unit, config.selfUnit];
+        let parsed = parseJournal(await run('journalctl', journalArgs(units, cursor, lookbackMs), JOURNALCTL_OPTIONS));
         let entries = parsed.entries;
         if (cursor !== null) {
             if (entries.length > 0 && entries[0].cursor === cursor) {
@@ -741,7 +747,7 @@ async function archiveJournal({run, config, fsApi, nowMs, maxBytes}) {
             } else {
                 // `--cursor` returns the entry it names. Without it, journald has rotated the entry away.
                 gapSince = cursorTimeMs(cursor) === null ? lookbackMs : cursorTimeMs(cursor);
-                parsed = parseJournal(await run('journalctl', journalArgs(config.unit, null, gapSince),
+                parsed = parseJournal(await run('journalctl', journalArgs(units, null, gapSince),
                     JOURNALCTL_OPTIONS));
                 entries = parsed.entries;
             }
@@ -791,7 +797,9 @@ function readConfig(env) {
     const unit = env[ENV_UNIT];
     const ledger = env[ENV_LEDGER];
     const status = env[ENV_STATUS];
-    for (const [name, value] of [[ENV_UNIT, unit], [ENV_LEDGER, ledger], [ENV_STATUS, status]]) {
+    const selfUnit = env[ENV_SELF_UNIT];
+    for (const [name, value] of [[ENV_UNIT, unit], [ENV_LEDGER, ledger], [ENV_STATUS, status],
+        [ENV_SELF_UNIT, selfUnit]]) {
         if (typeof value !== 'string' || value === '') {
             return {config: null,
                 error: alertLine(`${name} is not set`, 'set it in the drop-in of the watcher service')};
@@ -800,6 +808,11 @@ function readConfig(env) {
     if (!UNIT_PATTERN.test(unit)) {
         return {config: null,
             error: alertLine(`${ENV_UNIT} is not a unit name`, 'use the runner unit, ending in .service')};
+    }
+    if (!UNIT_PATTERN.test(selfUnit)) {
+        return {config: null,
+            error: alertLine(`${ENV_SELF_UNIT} is not a unit name`,
+                'set it to %n in the drop-in of the watcher service')};
     }
     if (/\.jsonl$/.test(ledger) && path.basename(ledger) !== LEDGER_FILE) {
         return {config: null,
@@ -810,7 +823,7 @@ function readConfig(env) {
             return {config: null, error: alertLine(`${name} must be an absolute path`, 'fix the drop-in')};
         }
     }
-    return {config: {unit, ledgerPath: ledger, statusPath: status}, error: null};
+    return {config: {unit, selfUnit, ledgerPath: ledger, statusPath: status}, error: null};
 }
 
 // ------------------------------------------------------------------ main
@@ -818,7 +831,7 @@ function readConfig(env) {
 /**
  * One watcher run.
  * @param {Object} [options]
- * @param {Object} [options.env]       defaults to process.env; only the three CARRY_FWD_WATCH_* names are read
+ * @param {Object} [options.env]       defaults to process.env; only the four CARRY_FWD_WATCH_* names are read
  * @param {function(): number} [options.now]       epoch ms
  * @param {function(string, Array<string>): Promise<string>} [options.exec]   runs a command, returns its stdout
  * @param {function(string): void} [options.stderr]   takes one line

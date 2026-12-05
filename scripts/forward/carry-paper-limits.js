@@ -9,7 +9,7 @@
  * (scripts/forward/carry-paper-interfaces.js, HOOK_NAMES), built by `createHooks`.
  *
  * Risk limits (section 3.2; RL3 is removed in paper mode, RL6 is the kill switch of section 3.4):
- *   RL1  the paper short above 1.10 x equity x mark price, on two checks in a row
+ *   RL1  the paper short above 1.10 x equity x mark price, at two daily points in a row (counted once per point)
  *   RL2  any long paper position
  *   RL4  more than 1 paper fill on one day, or more traded in a day than the decision's amount plus 10 USD; the stop
  *        and end closes are exempt
@@ -55,7 +55,7 @@ const MINUTE_MS = 60000;
 
 /** RL1: the short may be at most this many times equity x mark price. */
 const RL1_FACTOR = 1.10;
-/** RL1: the number of checks in a row that trips it. */
+/** RL1: the number of daily points in a row that trips it. */
 const RL1_IN_A_ROW = 2;
 /** RL4: the USD traded in a day may exceed the decision's amount by at most this. */
 const RL4_SLACK_USD = 10;
@@ -167,18 +167,40 @@ function checkIntegrity(ledger) {
 }
 
 /**
- * The risk limits' state: RL1's count of checks in a row and the last daily snapshot (RL5). Both are replayed from
- * the ledger's snapshots and decisions at creation, so a restart neither forgets nor double-counts a check.
+ * The risk limits' state: RL1's count of daily points in a row and the last daily snapshot (RL5). Both are replayed
+ * from the ledger's snapshots and decisions at creation, so a restart neither forgets nor double-counts a point.
+ *
+ * RL1 counts once per daily point (J4 in #379, item 5 of #383; coordinator ruling 1 on #339). A point's position is
+ * the one its decision leaves, or, when the point has no decision (the end point P, or a restart after the daily
+ * snapshot and before the decision), its daily or end snapshot's. A trip needs two consecutive daily points over the
+ * limit. RL1 is judged at a decision and at an end snapshot, the last record of a point; a daily snapshot only opens
+ * its point, since its decision follows. Restart and stop snapshots are not points: they neither advance nor reset the
+ * count, and RL1 is not judged on them. A day missed with no record is not a point either.
  * @param {{ledger: (Object|null)}} options
  */
 function createLimits({ledger}) {
-    const S = {overInARow: 0, lastLine: null, lastDaily: null};
+    // `point`: the newest point's pointMs and its line (the decision, else the latest daily or end snapshot);
+    // `before`: the over-limit points in a row up to the point before it
+    const S = {point: null, before: 0, lastLine: null, lastDaily: null};
+
+    /** The over-limit points in a row up to and including the newest point. */
+    const inARow = () => (S.point && overHedged(S.point.line) ? S.before + 1 : 0);
 
     function remember(line) {
-        S.overInARow = overHedged(line) ? S.overInARow + 1 : 0;
         S.lastLine = line;
+        const atPoint = line.kind === 'decision' || (line.kind === 'snapshot' && DAILY_REASONS.includes(line.reason));
         if (line.kind === 'snapshot' && DAILY_REASONS.includes(line.reason)) {
             S.lastDaily = line;
+        }
+        if (!atPoint) {
+            return;
+        }
+        if (!S.point || S.point.pointMs !== line.pointMs) {
+            S.before = inARow();
+            S.point = {pointMs: line.pointMs, line};
+        } else if (line.kind === 'decision' || S.point.line.kind !== 'decision') {
+            // The decision decides its point; a later snapshot of the same point (a restart retried it) replaces one
+            S.point.line = line;
         }
     }
 
@@ -188,11 +210,11 @@ function createLimits({ledger}) {
         lines.forEach(remember);
     }
 
-    /** The limits of `which` on `line`, with RL1's count as it stands after `line`. */
-    function evaluate(line, which, overInARow) {
+    /** The limits of `which` on `line`; RL1 on the newest point when `rl1` gives its count. */
+    function evaluate(line, which, rl1) {
         for (const rl of which) {
-            if (rl === 'RL1' && overHedged(line) && overInARow >= RL1_IN_A_ROW) {
-                const p = positionOf(line);
+            if (rl === 'RL1' && rl1 && rl1.count >= RL1_IN_A_ROW) {
+                const p = positionOf(rl1.line);
                 return {cause: 'RL1', values: [p.position, p.equityBtc, p.price]};
             }
             if (rl === 'RL2') {
@@ -223,14 +245,16 @@ function createLimits({ledger}) {
                 return null;
             }
             remember(line);
-            return evaluate(line, which, S.overInARow);
+            const closesPoint = line.kind === 'decision' || (line.kind === 'snapshot' && line.reason === 'end');
+            return evaluate(line, which, closesPoint ? {line: S.point.line, count: inARow()} : null);
         },
         /** The RL condition that the next check would find, the account unchanged (section 3.4). */
         conditionNow() {
             if (!S.lastLine) {
                 return null;
             }
-            return evaluate(S.lastLine, CHECKS.snapshot, overHedged(S.lastLine) ? S.overInARow + 1 : 0);
+            const next = S.point && overHedged(S.point.line) ? {line: S.point.line, count: inARow() + 1} : null;
+            return evaluate(S.lastLine, CHECKS.snapshot, next);
         },
     };
 }
@@ -311,7 +335,8 @@ function createHooks({ledger, killSwitchFile, files, frozenCheck, limits}) {
             }
         }
         const f = frozen && frozenCheck ? frozenCheck() : null;
-        return f ? {cause: 'OF4', values: FROZEN_VALUE[f.which] ? [FROZEN_VALUE[f.which]] : []} : null;
+        // A HEAD or lockfile that cannot be read is not OF4 (ruling (A) on #383): the next daily check exits 1 on it
+        return f && !f.unreadable ? {cause: 'OF4', values: FROZEN_VALUE[f.which] ? [FROZEN_VALUE[f.which]] : []} : null;
     }
 
     function killSwitchLine() {

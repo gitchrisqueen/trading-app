@@ -18,7 +18,7 @@ the units: there is no `EnvironmentFile=` in any of them, and none may be added.
   except that the ledger folder is `ReadOnlyPaths=` and it may write to the status folder only. It allows `AF_UNIX`
   and no network family, because `systemctl --user` talks to the user manager over a unix socket.
 - `carry-fwd-watch.timer`: runs the watcher at 08:15 UTC and then at minute 15 of every hour.
-- `carry-fwd-watch.service.d/10-paths.conf.example`: the drop-in that sets the three variables of the watcher.
+- `carry-fwd-watch.service.d/10-paths.conf.example`: the drop-in that sets the four variables of the watcher.
 
 Every `<PLACEHOLDER>` is replaced in a private copy of the file. No host name, path or alert channel is written in this
 repository.
@@ -141,7 +141,8 @@ repeats the same rule).
    the test is covered by the watcher's first run after the boot: the timer has `Persistent=true`, and that run
    writes `unit_active: false` and the `inactive_reason` if the runner did not come back.
 4. Point the watcher at the rehearsal unit with a second drop-in, `20-rehearsal-bind.conf`, in the watcher's drop-in
-   folder. A later drop-in wins, so it repeats the three variables and adds the binds. The status file must lie in
+   folder. A later drop-in wins, so it repeats the three paths and adds the binds (`CARRY_FWD_WATCH_SELF_UNIT` stays
+   as `10-paths.conf` sets it). The status file must lie in
    `<WATCH_STATE_DIR>`, the only writable folder:
 
    ```ini
@@ -175,7 +176,8 @@ repeats the same rule).
    The rehearsal runner may log nothing that the archive keeps before its point 0, so put a line into its journal on
    purpose: add `ExecStartPre=/usr/bin/env sh -c 'echo "ALERT | carry-fwd | rehearsal probe | ignore" >&2'` to the
    private rehearsal copy of the runner unit, run `systemctl --user daemon-reload` and restart the rehearsal unit. After
-   the next watcher run, `journal-archive.log` must exist with mode 0600 and hold the probe line exactly once.
+   the next watcher run, `journal-archive.log` must exist with mode 0600 and hold the probe line at least once (a
+   duplicate is possible after a crash; a line is never lost).
    **The probe line must never reach the real unit.** Add it to the rehearsal copy only, never to
    `carry-fwd-paper.service`, and never make the real unit from the rehearsal copy. In the real unit it would put a
    false `ALERT` into the real attempt's journal and archive at every start. Step 7 deletes it with the rehearsal unit,
@@ -184,7 +186,9 @@ repeats the same rule).
    the hour, so wait up to an hour. The watcher's journal then shows one `ALERT` line, and the status file shows
    `unit_active: false`, `inactive_reason: "stopped-by-operator"` and `failing_checks: ["unit-inactive"]`. The next
    run also resumes the journal archive from its cursor: the archive keeps its earlier lines, and the probe line of
-   step 4 still appears exactly once.
+   step 4 still appears at least once (a duplicate is possible after a crash; a line is never lost). The watcher's own
+   `ALERT | carry-fwd-watch | unit-inactive: ...` line is archived by the run after the one that wrote it, from the
+   same cursor.
 6. Disable the timer (it stays disabled until step 10) and remove the rehearsal drop-in first, so that no run starts
    against a folder that is gone:
    `systemctl --user disable --now carry-fwd-watch.timer`, delete `20-rehearsal-bind.conf`, then
@@ -263,8 +267,7 @@ The runner exits 0 after every stop, so `Restart=on-failure` never starts a stop
 
 - `ALERT | carry-fwd | OF4 <commit, config sha256 or package-lock>: <reason> | the attempt stops as OF4: ...`: the
   checkout, the runner config or `package-lock.json` is not the forward frozen one, or the unit's
-  `CARRY_FWD_EXPECTED_COMMIT` or `CARRY_FWD_CONFIG_SHA256` does not match it. Before this change the runner exited 1
-  and the unit retried every 60 s.
+  `CARRY_FWD_EXPECTED_COMMIT` or `CARRY_FWD_CONFIG_SHA256` does not match it.
   - **No ledger in the state folder:** nothing was written and no attempt has started (no POINT0 line exists). Restore
     the forward frozen checkout and the unit's values, then run `systemctl --user reset-failed
     carry-fwd-paper.service` (harmless after an exit 0) and `systemctl --user start carry-fwd-paper.service`. It is
@@ -281,9 +284,10 @@ The runner exits 0 after every stop, so `Restart=on-failure` never starts a stop
 
 An `ALERT | carry-fwd | commit unreadable: the checkout's HEAD cannot be read (...)` or `ALERT | carry-fwd |
 package-lock unreadable: package-lock.json cannot be read (...)` line ends with `not a stop: ...` and is not OF4
-(ruling on #381): the file could not be read at all, which is not a value that differs. The runner wrote nothing and
-exited 1, and the unit starts it again after 60 s. Make the checkout readable; if it repeats until the start limit, see
-"Recovery after start-limit-hit".
+(ruling on #381 at a start, ruling (A) on #383 at a daily check): the file could not be read at all, which is not a
+value that differs. The runner wrote nothing and exited 1, and the unit starts it again after 60 s: the start check
+then exits 1 again while the file stays unreadable, and stops the attempt as OF4 if it reads but differs. Make the
+checkout readable; if it repeats until the start limit, see "Recovery after start-limit-hit".
 
 An `ALERT | carry-fwd | unexpected error: ... | the unit restarts the runner; report the error to the owner` line is
 not a stop: the runner exited 1 and the unit starts it again after 60 s. A full disk or another filesystem failure of
@@ -337,10 +341,11 @@ and the old folder and kill-switch file stay untouched as the record of the stop
 
 ## What the watcher reads and writes
 
-- **Reads:** `systemctl --user show <unit>`, `journalctl --user -u <unit>` (see "The journal archive") and the ledger,
-  read only. It holds no key and makes no network call.
-- **Configuration:** `CARRY_FWD_WATCH_UNIT`, `CARRY_FWD_WATCH_LEDGER` (the path of `ledger.jsonl`, or of its folder) and
-  `CARRY_FWD_WATCH_STATUS` (an absolute path). It refuses to run without all three.
+- **Reads:** `systemctl --user show <unit>`, `journalctl --user -u <unit> -u <watcher unit>` (see "The journal
+  archive") and the ledger, read only. It holds no key and makes no network call.
+- **Configuration:** `CARRY_FWD_WATCH_UNIT`, `CARRY_FWD_WATCH_LEDGER` (the path of `ledger.jsonl`, or of its folder),
+  `CARRY_FWD_WATCH_STATUS` (an absolute path) and `CARRY_FWD_WATCH_SELF_UNIT` (the watcher's own unit, `%n` in the
+  drop-in). It refuses to run without all four.
 - **Writes:** the status file, rewritten on every run (a temporary file in the same folder, then a rename; mode 0600),
   a small dedup record next to it, `<status file>.alerts.json`, and the journal archive, `journal-archive.log`, in the
   same folder.
@@ -367,7 +372,8 @@ stop is 0: a stop that left a position open keeps alerting, because the evaluati
 
 journald keeps about 7 days of the user journal and the test runs up to 26 weeks, but section 3.4 of the
 pre-registration relies on the runner's `ALERT` and `STATUS` lines as the evidence for any stop. So every hourly run of
-the watcher copies them out of the runner unit's journal.
+the watcher copies them out of the runner unit's journal, with the watcher's own `ALERT` lines (section 6), in one
+`journalctl` call over both units with one cursor.
 
 - **Where:** `journal-archive.log`, in the folder of the status file (`<WATCH_STATE_DIR>`), mode 0600. The watcher only
   ever appends to it: it never truncates, rewrites or rotates it. Keep that folder in the backup of the attempt, and
@@ -375,8 +381,9 @@ the watcher copies them out of the runner unit's journal.
 - **How to read it:** it is plain text, one line per entry, oldest first: `cat <WATCH_STATE_DIR>/journal-archive.log`,
   or `grep '| ALERT |'` and `grep '| STATUS'` for one kind. Each line is `<journal time, UTC, to the millisecond> |
   <the runner's line>`, for example `2026-12-10T08:01:12.345Z | STATUS | carry-fwd | ...`. Only lines that start with
-  `ALERT | carry-fwd` or `STATUS` are kept; everything else in the journal is left out. A line break inside a message is
-  written as a space, and the line is cut at 4096 characters.
+  `ALERT | carry-fwd |` (the runner's), `ALERT | carry-fwd-watch |` (the watcher's own) or `STATUS` are kept;
+  everything else in the journal is left out. A line break inside a message is written as a space, and the line is cut
+  at 4096 characters.
 - **How it keeps its place:** the status file has a field `journal_cursor`, the journald cursor of the newest journal
   entry the watcher has read. It is written only after the append has been written and fsynced. A run that is killed
   between the two writes its lines a second time at the next run, and loses none. So **a line may appear twice, never
