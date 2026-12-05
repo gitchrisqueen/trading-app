@@ -86,7 +86,9 @@ const POINT0_ISO = /^\d{4}-\d{2}-\d{2}T08:00:00(\.000)?Z$/;
 const ATTEMPT_ID = /^[a-z0-9-]{1,32}$/;
 const OF_CODES = ['OF1', 'OF2', 'OF3', 'OF4', 'OF5', 'OF6'];
 const RL_CODES = ['RL1', 'RL2', 'RL4', 'RL5'];
-const STOP_CAUSE = /^(RL1|RL2|RL4|RL5|OF[1-6]|end|owner|operator:RL[0-9]{1,2}|operator:OF[1-6])$/;
+// Paper mode: RL3 is removed and RL6 is folded into the kill switch, so an operator stop names only a live limit or
+// check (section 3); the ledger cannot record a cause the verdict table has no row for.
+const STOP_CAUSE = /^(RL1|RL2|RL4|RL5|OF[1-6]|end|owner|operator:(RL1|RL2|RL4|RL5|OF[1-6]))$/;
 /** The strings that `rebalanceDecision` returns (src/strategies/tsmom.js:164-175), and `coverage` for a skipped day. */
 const REASONS = ['at target', 'direction change', 'outside band', 'inside band', 'coverage'];
 
@@ -110,11 +112,12 @@ const KINDS = Object.freeze({
         atMs: nat, cause: oneOf('rebalance', 'end', 'stop'), pointMs: orNull(nat), decisionSeq: orNull(nat),
         barMs: nat, laterBar: bool, side: oneOf('buy', 'sell'), amount: pos, open: pos, fillPrice: pos,
         slippageTicks: oneOf(2), tickSize: oneOf(0.5), feeRate: oneOf(0.00035), feeBtc: nonNeg, realizedBtc: num,
-        positionAfter: num, averagePriceAfter: nonNeg, retries: nat,
+        positionAfter: num, averagePriceAfter: orNull(nonNeg), retries: nat,
     },
     snapshot: {
-        atMs: nat, reason: oneOf('daily', 'end', 'stop', 'restart'), pointMs: nat, markBarMs: nat, markPrice: pos,
-        balanceBtc: num, equityBtc: num, equityUsd: num, unrealizedBtc: num, positionUsd: num, averagePrice: nonNeg,
+        atMs: nat, reason: oneOf('daily', 'end', 'stop', 'restart'), pointMs: orNull(nat), markBarMs: nat,
+        markPrice: pos, balanceBtc: num, equityBtc: num, equityUsd: num, unrealizedBtc: num, positionUsd: num,
+        averagePrice: orNull(nonNeg),
         realizedBtcCum: num, feesBtcCum: nonNeg, fundingBtcCum: num, fundingThroughMs: orNull(nat),
         pendingFundingHours: listOf(72, nat), peakEquityUsd: num, peakEquityBtc: num, drawdownUsd: num,
         drawdownBtc: num,
@@ -125,7 +128,8 @@ const KINDS = Object.freeze({
         pointMs: orNull(nat), positionUsd: orNull(num), values: listOf(4, num),
     },
     stopped: {
-        atMs: nat, cause: matches(STOP_CAUSE), positionUsd: num, closeFillSeq: orNull(nat), lastSnapshotSeq: nat,
+        atMs: nat, cause: matches(STOP_CAUSE), positionUsd: num, closeFillSeq: orNull(nat),
+        lastSnapshotSeq: orNull(nat),
     },
 });
 
@@ -150,7 +154,34 @@ function fieldProblem(kind, record, ignore = []) {
         return `missing key "${missing}"`;
     }
     const bad = Object.keys(spec).find((k) => !spec[k](record[k]));
-    return bad === undefined ? null : `invalid value for "${bad}"`;
+    return bad === undefined ? crossProblem(kind, record) : `invalid value for "${bad}"`;
+}
+
+/**
+ * The rules between fields of one record (coordinator rulings, 2026-12-05): a snapshot's `pointMs` is null only on a
+ * restart snapshot; an average price is null only when the account is flat.
+ */
+function crossProblem(kind, record) {
+    if (kind === 'snapshot' && record.pointMs === null && record.reason !== 'restart') {
+        return 'pointMs is null only on a restart snapshot';
+    }
+    if (kind === 'snapshot' && record.averagePrice === null && record.positionUsd !== 0) {
+        return 'averagePrice is null only when the account is flat';
+    }
+    if (kind === 'paperFill' && record.averagePriceAfter === null && record.positionAfter !== 0) {
+        return 'averagePriceAfter is null only when the fill leaves the account flat';
+    }
+    return null;
+}
+
+/**
+ * The rule between a `stopped` line and the lines before it: `lastSnapshotSeq` is the newest snapshot's `seq`, or null
+ * when no snapshot came before. `newestSnapshotSeq` is that seq, or null. One helper, used by `append` and by
+ * `verifyChain`, so the write and the read cannot disagree.
+ */
+function stoppedProblem(record, newestSnapshotSeq) {
+    return record.lastSnapshotSeq === newestSnapshotSeq ? null :
+        'lastSnapshotSeq must be the newest snapshot\'s seq, or null when there is none';
 }
 
 /** The ordered line object for a validated record. */
@@ -289,6 +320,7 @@ function parseLine(text) {
  */
 function checkLines({lines, torn}) {
     let prev = GENESIS_PREV;
+    let newestSnapshotSeq = null;
     for (let i = 0; i < lines.length; i++) {
         const bad = (reason) => ({ok: false, lines: lines.length, headSha256: null, firstBadSeq: i, reason});
         if (torn && i === lines.length - 1) {
@@ -309,9 +341,13 @@ function checkLines({lines, torn}) {
         if (entry.kind === 'stopped' && i !== lines.length - 1) {
             return bad('stopped is not the last line');
         }
-        const problem = fieldProblem(entry.kind, entry, ['seq', 'kind', 'prev']);
+        const problem = fieldProblem(entry.kind, entry, ['seq', 'kind', 'prev']) ||
+            (entry.kind === 'stopped' ? stoppedProblem(entry, newestSnapshotSeq) : null);
         if (problem) {
             return bad(problem);
+        }
+        if (entry.kind === 'snapshot') {
+            newestSnapshotSeq = i;
         }
         if (JSON.stringify(lineObject(i, entry.kind, prev, entry)) !== lines[i]) {
             return bad('the line is not in the form append writes');
@@ -360,6 +396,14 @@ class Ledger {
         const problem = fieldProblem(kind, copy);
         if (problem) {
             throw new LedgerError(`${kind}: ${problem}`, 'BAD_RECORD');
+        }
+        if (kind === 'stopped') {
+            // `lastSnapshotSeq` names the newest snapshot, or is null when the run stopped before its first one.
+            const lastSnapshot = this.last('snapshot');
+            const stopProblem = stoppedProblem(copy, lastSnapshot === null ? null : lastSnapshot.seq);
+            if (stopProblem) {
+                throw new LedgerError(`stopped: ${stopProblem}`, 'BAD_RECORD');
+            }
         }
         const text = JSON.stringify(lineObject(this._seq, kind, this._prev, copy));
         const data = Buffer.from(text + '\n');
