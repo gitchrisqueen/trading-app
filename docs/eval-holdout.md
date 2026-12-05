@@ -63,7 +63,7 @@ assertRangeAllowed({ from, to, purpose: 'forward', approvalId }, { now: new Date
 
 - The approval id is the owner's id for that test (`ruling-279-2026-12-05`), and it must be listed in the freeze block of the forward-test document (see "The forward approval id is pinned" below). One call per id: a second call with the same id is refused (`APPROVAL_REUSED`). An id spent by a go/no-go read cannot be reused here, and the reverse.
 - `from` must be at or after 2026-12-01 08:00 UTC (the end of the spent holdout, `FORWARD_START`), and both `from` and `to` are required. An earlier start is refused (`FORWARD_TOO_EARLY`) before any data is read. A missing id is refused (`NO_APPROVAL`).
-- Every call is logged in `eval/holdout-access.jsonl` with purpose `forward`, in the same hash chain, allowed or refused. The line adds `outcome` (`allowed` or `refused`) and `refusal` (the error code, or `null`). A refused call does not spend its id. The guard still throws before logging when the time or commit SHA is missing, when the log does not verify, or when the lock is held (`LOG_LOCKED`).
+- A forward call that reaches the guard's checks is logged in `eval/holdout-access.jsonl` with purpose `forward`, in the same hash chain, allowed or refused. The line adds `outcome` (`allowed` or `refused`) and `refusal` (the error code, or `null`). A refused call does not spend its id. The guard still throws before logging when the time or commit SHA is missing, when the log does not verify, or when the lock is held (`LOG_LOCKED`). Not every call is logged: `withForwardRead` and `withGonogoRead` refuse a request that lacks `from` or `to`, or whose range is inverted, with `BAD_RANGE` before anything is logged (a bare `assertRangeAllowed` forward call with the same fault is logged as a refused line).
 - A bare forward call opens no grant: `research` reads still refuse the holdout. To load data after the call, use `withForwardRead` (next section). Forward lines never count as go/no-go reads, so they cannot make a go/no-go read look like a repeat. `npm run eval:holdout` prints the forward counts on a separate line.
 - After each forward call, allowed or refused, the caller commits the line it appended to `eval/holdout-access.jsonl` in the PR that reports the result, and `npm run eval:holdout -- --against origin/master` must pass. A refused line is evidence: it is never deleted or edited.
 - `verifyLog()` also fails an allowed forward line that starts before `FORWARD_START`, lacks `from` or `to`, or spends an id twice; a refused line may start early.
@@ -84,7 +84,8 @@ const result = await withForwardRead(
 
 - It makes the one logged call through `assertRangeAllowed` with purpose forced to `forward`, so every forward check above
   applies: the id pinned in the freeze block, the 64-character cap, the lock, `FORWARD_START` and no reuse. A refusal throws
-  before `work` starts, so no data is read.
+  before `work` starts, so no data is read. A missing `from` or `to`, or an inverted range, is refused with `BAD_RANGE`
+  before that call, so nothing is logged for it.
 - Only then does it open an in-memory grant for exactly that range on that eval folder. While `work` runs, a `research`
   request on the same eval folder that lies wholly inside the range is allowed (it logs nothing and returns
   `granted: true`). Nothing else is: a range that reaches outside it, a request with no end, or another eval folder is still
@@ -128,6 +129,8 @@ quoted anywhere else makes the block invalid. Inside the block:
 - Another HTML comment or a code fence inside the block makes it invalid, so a listing cannot hide there.
 
 Lines outside the markers never list an id. The tests pass the document path as `options.forwardFreezeDoc`; the default is the committed document.
+
+**The document is read from the working tree.** The guard reads that file from the working tree of the checkout it runs in, not from a git object, so a change to the freeze block that is not committed is read as written. For the checkout the carry paper runner runs in, the unit's clean-tree check at start and the runner's commit check at every start and daily check make that tree the forward frozen commit's. The evaluation command runs in a clean checkout of the commit that merged the freeze PR, where the freeze block is filled, and the guard logs that checkout's HEAD commit.
 
 ## Id length and the append lock
 

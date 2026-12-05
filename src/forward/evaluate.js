@@ -387,6 +387,12 @@ function checkE4(records) {
         return before.length ? before[before.length - 1].positionAfter : 0;
     };
     for (const a of restarts) {
+        // An alert without an integer seq cannot be placed in the ledger, so nothing can be compared against it
+        // (positionAt would read it as 0): it is an exception of its own, and the two comparisons are skipped.
+        if (!Number.isInteger(a.seq)) {
+            exceptions.push({seq: Number.isFinite(a.seq) ? a.seq : null, what: 'restart alert without an integer seq'});
+            continue;
+        }
         // The OF3 rule (section 3.3): the position rebuilt from the paperFill records before the last snapshot that
         // precedes the alert (a restart snapshot is skipped), against that snapshot's positionUsd.
         const prior = records.snapshot.filter((s) => s.seq < a.seq && s.reason !== 'restart').pop();
