@@ -1,0 +1,140 @@
+{
+ "read_at_utc": "2026-12-05T06:19:10+00:00",
+ "instruments": {
+  "test.deribit.com": {
+   "btc_futures_listed": [
+    "BTC-11DEC26",
+    "BTC-18DEC26",
+    "BTC-24SEP27",
+    "BTC-25DEC26",
+    "BTC-25JUN27",
+    "BTC-26FEB27",
+    "BTC-26MAR27",
+    "BTC-29JAN27",
+    "BTC-5DEC26",
+    "BTC-6DEC26",
+    "BTC-7DEC26",
+    "BTC-8DEC26",
+    "BTC-PERPETUAL"
+   ],
+   "BTC-PERPETUAL": {
+    "instrument_name": "BTC-PERPETUAL",
+    "instrument_type": "reversed",
+    "settlement_currency": "BTC",
+    "contract_size": 10.0,
+    "tick_size": 0.5,
+    "min_trade_amount": 10.0,
+    "maker_commission": 0.0,
+    "taker_commission": 0.0005001,
+    "max_leverage": 50,
+    "is_active": true
+   }
+  },
+  "www.deribit.com": {
+   "btc_futures_listed": [
+    "BTC-11DEC26",
+    "BTC-18DEC26",
+    "BTC-24SEP27",
+    "BTC-25DEC26",
+    "BTC-25JUN27",
+    "BTC-26FEB27",
+    "BTC-26MAR27",
+    "BTC-29JAN27",
+    "BTC-5DEC26",
+    "BTC-6DEC26",
+    "BTC-7DEC26",
+    "BTC-8DEC26",
+    "BTC-PERPETUAL"
+   ],
+   "BTC-PERPETUAL": {
+    "instrument_name": "BTC-PERPETUAL",
+    "instrument_type": "reversed",
+    "settlement_currency": "BTC",
+    "contract_size": 10.0,
+    "tick_size": 0.5,
+    "min_trade_amount": 10.0,
+    "maker_commission": 0.00015,
+    "taker_commission": 0.00035,
+    "max_leverage": 50,
+    "is_active": true
+   }
+  }
+ },
+ "ticker": {
+  "test.deribit.com": {
+   "timestamp": 1796451550720,
+   "index_price": 44732.93,
+   "mark_price": 44711.61,
+   "last_price": 44715.5
+  },
+  "www.deribit.com": {
+   "timestamp": 1796451550833,
+   "index_price": 44733.72,
+   "mark_price": 44711.69,
+   "last_price": 44712.5
+  },
+  "index_difference_usd": -0.7900000000008731,
+  "mark_difference_usd": -0.08000000000174623
+ },
+ "funding": {
+  "window_utc": [
+   "2025-12-10T08:00:00+00:00",
+   "2026-12-05T06:00:00+00:00"
+  ],
+  "hours": {
+   "test": 8550,
+   "main": 8638,
+   "common": 8550
+  },
+  "mean_annualised": {
+   "test": 0.04648827822281958,
+   "main": 0.02105063680885333
+  },
+  "hourly_correlation": 0.05437487428605008,
+  "share_of_hours_exactly_zero": {
+   "test": 0.5807017543859649,
+   "main": 0.29883040935672517
+  },
+  "daily_decisions_with_both_signals": 338,
+  "daily_decisions_same_state": 151,
+  "daily_signal_correlation": 0.1333665884716007,
+  "rule_on_test_funding": {
+   "entries": 3,
+   "decisions_short": 46
+  },
+  "rule_on_main_funding": {
+   "entries": 2,
+   "decisions_short": 172
+  }
+ },
+ "open_moves": {
+  "days_requested": 365,
+  "days_used": 365,
+  "last_day_utc": "2026-12-04T08:00:00+00:00",
+  "abs_move_08_00_open_to_08_04_close": {
+   "0.5": 0.0006072889305128726,
+   "0.95": 0.00248197303793507,
+   "0.99": 0.0039181472081217805
+  },
+  "abs_move_08_00_open_to_08_09_close": {
+   "0.5": 0.0008172676989536276,
+   "0.95": 0.003629522204366409,
+   "0.99": 0.006136585424262542
+  }
+ },
+ "window_length": {
+  "fills_file": "docs/reports/2026-12-05-go-no-go-results/outputs/runs/gng-g2-carry-a1/fills.json",
+  "fill_kinds": {
+   "entry": 20,
+   "exit": 19,
+   "resize": 3
+  },
+  "start_days": 1829,
+  "min_days": 56,
+  "cap_days": 182,
+  "median_days": 62.0,
+  "p75_days": 124.0,
+  "mean_days": 91.69436850738109,
+  "share_reaching_cap_without_round_trip": 0.10661563696008748
+ }
+}
