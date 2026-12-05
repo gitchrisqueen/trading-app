@@ -246,9 +246,11 @@ from its first try until its deadline, with one exception named below, and every
 on a 10 s grid from 08:00:05 (08:00:05, 08:00:15, ... 08:01:45), plus **one final try at exactly 08:01:50**, which is
 off the grid and is the one exception to the 10 s spacing (it is 5 s after the 08:01:45 try; a try still open at
 08:01:50 runs to its own 10 s timeout, and the 08:01:50 try starts regardless). The reader makes no
-retries of its own (section 5.3); every try is the runner's. A **non-retriable** error (a `PublicReadError` with
-`retriable` false, such as `bad-shape`, section 5.3) ends that read's tries at once: no decision is made, the runner
-writes an `alert` record with code `read-failed`, the position is kept, and the day counts as missed (OF1).
+retries of its own (section 5.3); every try is the runner's. On the **decision read**, a non-retriable error (a
+`PublicReadError` with `retriable` false, such as `bad-shape`, section 5.3) ends that read's tries at once: no decision
+is made, the runner writes an `alert` record with code `read-failed`, the position is kept, and the day counts as
+missed (OF1). The fill read and the restart read keep their own rules: the fill-read row below, and the 300 s deadline
+of section 6.
 
 | Read | First try | Deadline | Rule and failure |
 |---|---|---|---|
@@ -374,7 +376,7 @@ risk limit" (section 7).
 
 | # | Limit | Trips when | Why |
 |---|---|---|---|
-| RL1 | Over-hedge | the paper short exceeds 1.10 x equity x mark price, on two checks in a row. At a decision the check is on the position the decision leaves (the position after its fill, from the decision's `positionBefore` and its order), made at the decision and not after the fill is recorded, not on the position before it | The rule never shorts more than one equity's worth plus the 10% band. More is a short BTC bet |
+| RL1 | Over-hedge | the paper short exceeds 1.10 x equity x mark price, on two checks in a row. At a decision the check is on the position the decision leaves (the position after its fill, from the decision's `positionBefore` and its order), not the position before it | The rule never shorts more than one equity's worth plus the 10% band. More is a short BTC bet |
 | RL2 | Wrong side | any long paper position on BTC-PERPETUAL | The rule never goes long |
 | RL3 | *Removed (paper mode)* | | It read an exchange's maintenance margin, and a paper account has none. RL1 bounds the position |
 | RL4 | Runaway fills | more than 1 paper fill on one day, or more traded in a day than the decision's amount plus 10 USD. The stop and end closes are exempt. A stray rebalance fill over 10 USD (one with no `trade` decision at its point) trips RL4, and **RL4 wins over OF2** for it: the cause is `RL4` | One decision is one fill. A loop is a bug. The old limit of 2 orders allowed a partly filled order to be completed, and a paper fill is whole |
