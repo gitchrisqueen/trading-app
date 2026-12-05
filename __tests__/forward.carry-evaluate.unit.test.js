@@ -1294,8 +1294,23 @@ describe('a stop in E2 and E3 (J11, J13)', () => {
         const late = evaluate(stopped({barMs: STOP_BAR + MIN}));
         expect(late.criteria.E2.exceptions).toEqual([{seq: expect.any(Number), cause: 'stop'}]);
         expect(evaluate(stopped({barMs: STOP_BAR - MIN})).criteria.E2.exceptions).toHaveLength(1);
-        // Without a trip alert (an owner stop) there is no trip time to compare with
-        expect(evaluate(stopped({tripAlert: false, barMs: STOP_BAR + MIN})).criteria.E2.pass).toBe(true);
+    });
+
+    test('E2: an owner stop has no trip time; a coded stop whose trip alert is missing is an exception', () => {
+        const owner = (barMs) => stopped({tripAlert: false, barMs, tamper: ({records}) => {
+            records.stopped[0].cause = 'owner';
+        }});
+        expect(evaluate(owner(STOP_BAR + MIN)).criteria.E2.pass).toBe(true);
+        // A fill on a bar that does not exist cannot be rebuilt: the evaluation cannot compute
+        const gone = owner(STOP_BAR + MIN);
+        gone.data.bars = gone.data.bars.filter((b) => b.time_ms !== STOP_BAR + MIN);
+        expect(() => evaluate(gone)).toThrow(ev.EvaluationError);
+        const noAlert = evaluate(stopped({tripAlert: false}));
+        expect(noAlert.criteria.E2.exceptions).toEqual([{seq: expect.any(Number), cause: 'stop'}]);
+        const kill = evaluate(stopped({tripAlert: false, tamper: ({records}) => {
+            records.stopped[0].cause = 'operator:RL5';
+        }}));
+        expect(kill.criteria.E2.pass).toBe(false);
     });
 
     test('E2: a stop fill at a later bar passes only when no bar starts at the stop bar', () => {

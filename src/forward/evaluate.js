@@ -412,9 +412,13 @@ function checkE2(records, built, {point0Ms, bars, endRule = END_RULE}) {
     const decisions = new Map(records.decision.map((d) => [d.seq, d]));
     const endSnap = records.snapshot.filter((s) => s.reason === 'end').pop();
     // J13: an end fill is at the open of the bar starting at P (section 3.1), a stop fill at the first bar at or
-    // after the trip time rounded up (sections 3.2 and 3.4). An owner stop has no trip alert: no bar to compare.
+    // after the trip time rounded up (sections 3.2 and 3.4). An owner stop has no trip alert: no trip time to compare.
+    // A stop with a code (RL or OF) wrote a trip alert; one with a closing fill but no such alert cannot be placed at
+    // its stop bar, so its fill is an exception. An owner stop has none: its fill's bar must exist, which the rebuild
+    // already requires of every fill.
     const P = endPointOf(point0Ms, records.paperFill, endRule);
     const trip = tripMsOf(records);
+    const codedStop = !!records.stopped[0] && /^(operator:)?(RL|OF)[0-9]+$/.test(String(records.stopped[0].cause));
     let position = 0;
     for (const f of records.paperFill) {
         const d = f.decisionSeq === null ? null : decisions.get(f.decisionSeq);
@@ -427,7 +431,7 @@ function checkE2(records, built, {point0Ms, bars, endRule = END_RULE}) {
                 Math.abs(f.positionAfter - target) <= SIZE_TOL_USD && Math.abs(d.positionBefore - position) <= 10;
         } else {
             const barOk = f.cause === 'end' ? f.barMs === barAtOrAfter(bars, P) && !!endSnap && endSnap.pointMs === P :
-                trip === null || f.barMs === barAtOrAfter(bars, stopBarStart(trip));
+                trip === null ? !codedStop : f.barMs === barAtOrAfter(bars, stopBarStart(trip));
             ok = f.side === 'buy' && position < 0 && Math.abs(f.amount + position) < 1e-9 &&
                 isFlat(f.positionAfter) && barOk;
         }
