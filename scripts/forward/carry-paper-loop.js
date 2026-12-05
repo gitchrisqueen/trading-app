@@ -37,6 +37,12 @@
  * non-retriable `bad-shape` (a funding row off the hour or with a non-finite rate), as the coordinator ruled.
  *
  * Nothing is appended after the `stopped` line: `append` refuses it (the ledger refuses it too).
+ *
+ * OF4 at every daily point: before each daily point's reads (and P's), `ctx.frozenCheck()` re-reads the checkout's
+ * commit, the config's sha256 and package-lock.json's sha256; a change stops the attempt as OF4 (section 5.1).
+ *
+ * The end point P on a restart: P is never counted as a missed day, the loop never steps past P, and a restart after
+ * P's `end` snapshot resumes the end procedure (no second snapshot, no second end fill) and writes `stopped`.
  */
 
 const core = require('./carry-paper-core');
@@ -98,6 +104,7 @@ function fillKind(line) {
  * @param {boolean} ctx.restart      the ledger was opened (not created) at this start
  * @param {boolean} [ctx.scratch]    `--scratch-state`: start, read nothing more, record no decision, wait
  * @param {Object} [ctx.hooks]       #339's seams (carry-paper-interfaces.js, HOOK_NAMES)
+ * @param {function(): (null|{which: string, reason: string})} [ctx.frozenCheck]  OF4 at every daily point
  * @param {function(string): void} ctx.stdout
  * @param {function(string): void} ctx.stderr
  * @returns {Promise<number>}
@@ -362,6 +369,20 @@ async function runAttempt(ctx) {
 
     // ---------------------------------------------------------------- one daily point
 
+    /** OF4 at a daily point: wait for it, then re-check the frozen state. Returns an exit code, or null. */
+    async function frozenAt(T) {
+        const cause = await waitUntil(T);
+        if (cause) {
+            return stop(cause, {pointMs: T});
+        }
+        const f = ctx.frozenCheck ? ctx.frozenCheck() : null;
+        if (f) {
+            ctx.stderr(`ALERT | carry-fwd | OF4 ${f.which}: ${f.reason} | ${STOP_TEXT[1]}`);
+            return stop('OF4', {pointMs: T});
+        }
+        return null;
+    }
+
     async function dailyPoint(T) {
         if (T === point0Ms) {
             // OF5, ledger part: before any record of point 0, the ledger holds only its POINT0 line
@@ -369,6 +390,10 @@ async function runAttempt(ctx) {
             if (!chain.ok || chain.lines !== 1) {
                 return stop('OF5', {pointMs: T, values: [chain.lines]});
             }
+        }
+        const frozen = await frozenAt(T);
+        if (frozen !== null) {
+            return frozen;
         }
         const read = await decisionRead(T);
         if (read.stop) {
@@ -443,19 +468,27 @@ async function runAttempt(ctx) {
     }
 
     /** Point P: the `end` snapshot, no decision, the end close of a short, then `stopped`. */
-    async function endPoint(P) {
-        const read = await decisionRead(P);
-        if (read.stop) {
-            return stop(read.stop, {pointMs: P});
+    async function endPoint(P, {resume = false} = {}) {
+        if (!resume) {
+            const frozen = await frozenAt(P);
+            if (frozen !== null) {
+                return frozen;
+            }
+            const read = await decisionRead(P);
+            if (read.stop) {
+                return stop(read.stop, {pointMs: P});
+            }
+            if (read.ok) {
+                S.account = paper.advance(S.account, {fundingRows: read.rows, bars: read.bars, toMs: P});
+                snapshot('end', P, read.close);
+            } else {
+                alert('read-failed', {pointMs: P, values: [P]});
+            }
         }
-        if (read.ok) {
-            S.account = paper.advance(S.account, {fundingRows: read.rows, bars: read.bars, toMs: P});
-            snapshot('end', P, read.close);
-        } else {
-            alert('read-failed', {pointMs: P, values: [P]});
-        }
-        let closeFillSeq = null;
-        if (S.account.positionUsd < 0) {
+        // A restart after the end close was booked: the rebuilt account holds it, and it is not booked again
+        const booked = S.fills.find(f => f.cause === 'end');
+        let closeFillSeq = booked ? booked.seq : null;
+        if (!booked && S.account.positionUsd < 0) {
             const fill = await fillRead(P, Math.max(P + t.fillFirstTryMs, exNow()));
             if (fill.stop) {
                 return stop(fill.stop, {pointMs: P});
@@ -556,12 +589,18 @@ async function runAttempt(ctx) {
                 return stop(cause);
             }
         }
+        S.fills = ledger.records('paperFill');
+        // A restart after P's end snapshot: finish the end procedure, nothing else
+        const endSnap = ledger.records('snapshot').find(s => s.reason === 'end');
+        if (endSnap) {
+            return endPoint(endSnap.pointMs, {resume: true});
+        }
         for (const d of ledger.records('decision')) {
             S.decided.add(d.pointMs);
         }
         const recordedMiss = new Set(ledger.records('alert').filter(a => a.code === 'read-failed')
             .map(a => a.pointMs));
-        for (let T = point0Ms; T <= pointAtOrBefore(now) && T < point0Ms + CAP_DAYS * DAY_MS; T += DAY_MS) {
+        for (let T = point0Ms; T <= pointAtOrBefore(now) && !isEnd(T); T += DAY_MS) {
             if (S.decided.has(T) || now <= T + t.decisionLastTryMs) {
                 continue;
             }
@@ -602,7 +641,8 @@ async function runAttempt(ctx) {
         return started;
     }
     let T = Math.max(point0Ms, pointAtOrBefore(exNow()));
-    while (S.decided.has(T) || S.missed.has(T) || exNow() > T + t.decisionLastTryMs) {
+    // Never past the end point P: a late start on P's day still ends the test there
+    while (!isEnd(T) && (S.decided.has(T) || S.missed.has(T) || exNow() > T + t.decisionLastTryMs)) {
         T += DAY_MS;
     }
     for (;;) {

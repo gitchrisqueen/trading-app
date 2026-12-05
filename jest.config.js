@@ -370,8 +370,8 @@ module.exports = {
             "lines": 99
         },
         // Carry paper runner (issue #338): the skeleton and the daily loop on the real reader, ledger and paper-account
-        // module. Floors just under measured 2026-12-05 (carry-paper.js 99.24 / 95.3 / 94.11 / 99.23, checks
-        // 100 / 96.61 / 100 / 100, loop 99.37 / 95.92 / 97.14 / 99.35, modules 100).
+        // module. Floors just under measured 2026-12-05 (carry-paper.js 99.29 / 95.62 / 94.44 / 99.28, checks
+        // 100 / 96.61 / 100 / 100, loop 99.11 / 95.86 / 97.36 / 99.08, modules 100).
         "**/scripts/forward/carry-paper.js": {
             "statements": 99,
             "branches": 95,

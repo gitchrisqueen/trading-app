@@ -6,7 +6,7 @@
   "strategyConfig": "backtests/go-no-go/g2-carry.run.json",
   "marketHost": "www.deribit.com",
   "stateDir": "carry-fwd/carry-paper-a1",
-  "killSwitchFile": "carry-fwd/carry-paper-a1.kill-switch",
+  "killSwitchFile": "carry-fwd/carry-paper-a1/kill-switch",
   "timings": {
     "firstTryMs": 5000,
     "retryEveryMs": 10000,

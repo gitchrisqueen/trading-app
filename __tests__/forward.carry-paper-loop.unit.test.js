@@ -34,7 +34,8 @@ const LOW = -0.00002;
  * One attempt run until the horizon. `store` carries the ledger between runs (a restart). `reader` options go to
  * fakeReader; by default every hourly row exists at HIGH and every bar at 10,000 USD.
  */
-async function attempt({start, horizon, store, reader = {}, hooks, paper, restart, offsetMs = 0} = {}) {
+async function attempt({start, horizon, store, reader = {}, hooks, paper, restart, offsetMs = 0,
+    frozenCheck} = {}) {
     const clock = D.fakeClock(start, {horizonMs: horizon});
     const s = store || D.fakeLedgerStore();
     const opened = s.exists(DIR);
@@ -46,7 +47,7 @@ async function attempt({start, horizon, store, reader = {}, hooks, paper, restar
     let code;
     try {
         code = await loop.runAttempt({config: CONFIG, reader: r, ledger, paper: p, clock, offsetMs,
-            restart: restart === undefined ? opened : restart, hooks, stdout: (l) => out.push(l),
+            restart: restart === undefined ? opened : restart, hooks, frozenCheck, stdout: (l) => out.push(l),
             stderr: (l) => err.push(l)});
     } catch (e) {
         if (e.name !== 'HorizonReached') {
@@ -589,14 +590,22 @@ describe('a restart after a day already recorded as missed', () => {
 const sparseBars = (end) => (t) => (t <= P0 + HOUR || t >= end - 2 * HOUR || (t - (P0 - MINUTE)) % DAY === 0 ? 10000
     : null);
 
-/** A ledger short since point 0 with a hold decided every day to the cap; the restart lands one hour before P. */
-async function storeAtCap() {
+/**
+ * A ledger short since point 0 with a hold decided every day to the cap; the restart lands one hour before P. With
+ * `missDay`, that day has a read-failed alert instead of a decision.
+ */
+async function storeAtCap({missDay} = {}) {
     const store = D.fakeLedgerStore();
     const first = await attempt({start: P0 - MINUTE, horizon: P0 + HOUR, store});
     const ledger = store.ledger(DIR);
     const hold = Object.assign({}, ofKind(first.lines, 'decision')[0], {action: 'hold', side: null,
         orderAmount: 0, reason: 'at target', positionBefore: -10000, target: -10000});
     for (let d = 1; d < 182; d++) {
+        if (d === missDay) {
+            ledger.append('alert', {code: 'read-failed', pointMs: P0 + d * DAY, positionUsd: null,
+                values: [P0 + d * DAY], atMs: P0 + d * DAY + 2 * MINUTE});
+            continue;
+        }
         const rec = Object.assign({}, hold, {pointMs: P0 + d * DAY});
         delete rec.seq;
         delete rec.kind;
@@ -674,6 +683,90 @@ describe('the end of the test (section 3.1)', () => {
         expect(loop.pointAtOrBefore(P0)).toBe(P0);
         expect(loop.pointAtOrBefore(P0 - 1)).toBe(P0 - DAY);
         expect(loop.pointAtOrBefore(P0 + DAY - 1)).toBe(P0);
+    });
+});
+
+describe('OF4 at every daily point (section 5.1, ruling 4)', () => {
+    test('a changed commit or config found at day 1\'s point stops the attempt as OF4 before any day-1 read',
+        async () => {
+            const seen = [];
+            const r = await attempt({start: P0 - MINUTE, horizon: P0 + 3 * DAY, frozenCheck: () => {
+                seen.push(true);
+                return seen.length >= 2 ? {which: 'commit', reason: 'the checkout is at x, not y'} : null;
+            }});
+            expect(r.code).toBe(0);
+            expect(kinds(r.lines)).toEqual(['point0', 'snapshot', 'decision', 'paperFill', 'alert', 'stopped']);
+            expect(r.lines[4]).toMatchObject({code: 'OF4', pointMs: P0 + DAY, atMs: P0 + DAY});
+            expect(r.lines[5]).toMatchObject({cause: 'OF4', positionUsd: -10000});
+            expect(ofKind(r.lines, 'decision').map(d => d.pointMs)).toEqual([P0]);
+            expect(callsOf(r.reader, 'serverTime').filter(c => c.now >= P0 + DAY)).toEqual([]);
+            expect(r.err[0]).toBe('ALERT | carry-fwd | OF4 commit: the checkout is at x, not y | ' +
+                'read the ledger; see sections 3.2 to 3.4');
+        });
+
+    test('it is checked once per daily point, at the point', async () => {
+        const at = [];
+        await attempt({start: P0 - MINUTE, horizon: P0 + 2 * DAY + HOUR, frozenCheck: () => {
+            at.push(true);
+            return null;
+        }});
+        expect(at).toHaveLength(3);
+    });
+});
+
+describe('the end point P on a restart (section 3.1)', () => {
+    const end = P0 + 182 * DAY;
+
+    test('a restart after 08:01:50 on P with one missed day already: the test ends, not OF1, and nothing after P',
+        async () => {
+            const store = await storeAtCap({missDay: 100});
+            const r = await attempt({start: end + 5 * MINUTE, horizon: end + 3 * DAY, store,
+                reader: {barPrice: sparseBars(end)}});
+            expect(r.code).toBe(0);
+            const last = r.lines[r.lines.length - 1];
+            expect(last).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: 0});
+            expect(ofKind(r.lines, 'alert').filter(a => a.code === 'OF1')).toEqual([]);
+            expect(ofKind(r.lines, 'decision').filter(d => d.pointMs >= end)).toEqual([]);
+            const endFills = ofKind(r.lines, 'paperFill').filter(f => f.cause === 'end');
+            expect(endFills).toEqual([expect.objectContaining({pointMs: end, barMs: end, side: 'buy'})]);
+            expect(last.closeFillSeq).toBe(endFills[0].seq);
+        });
+
+    test('a restart between the end snapshot and the close fill books one end fill and writes stopped', async () => {
+        const store = await storeAtCap();
+        // the end bar is late, and the runner dies while it waits for it
+        await attempt({start: end - HOUR, horizon: end + 10 * MINUTE, store, reader: {
+            barAt: (t) => (t >= end ? end + 15 * MINUTE : t + MINUTE + S), barPrice: sparseBars(end)}});
+        const mid = store.folders.get(DIR);
+        expect(ofKind(mid, 'snapshot').filter(s => s.reason === 'end')).toHaveLength(1);
+        expect(ofKind(mid, 'stopped')).toEqual([]);
+        const r = await attempt({start: end + 20 * MINUTE, horizon: end + DAY, store,
+            reader: {barPrice: sparseBars(end)}});
+        expect(r.code).toBe(0);
+        expect(ofKind(r.lines, 'snapshot').filter(s => s.reason === 'end')).toHaveLength(1);
+        expect(ofKind(r.lines, 'paperFill').filter(f => f.cause === 'end')).toHaveLength(1);
+        expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: 0});
+        expect(ofKind(r.lines, 'decision').filter(d => d.pointMs >= end)).toEqual([]);
+    });
+
+    test('a restart after the end fill was booked writes only stopped, naming that fill', async () => {
+        const store = await storeAtCap();
+        await attempt({start: end - HOUR, horizon: end + 10 * MINUTE, store, reader: {
+            barAt: (t) => (t >= end ? Infinity : t + MINUTE + S), barPrice: sparseBars(end)}});
+        // the end close as the runner books it, appended before the process died
+        const ledger = store.ledger(DIR);
+        const entry = ofKind(store.folders.get(DIR), 'paperFill')[0];
+        const close = Object.assign({}, entry, {cause: 'end', pointMs: end, decisionSeq: null, barMs: end,
+            side: 'buy', positionAfter: 0, averagePriceAfter: 0, atMs: end + 2 * MINUTE});
+        for (const k of ['seq', 'kind', 'prev']) {
+            delete close[k];
+        }
+        const booked = ledger.append('paperFill', close);
+        const r = await attempt({start: end + 20 * MINUTE, horizon: end + DAY, store,
+            reader: {barPrice: sparseBars(end)}});
+        expect(ofKind(r.lines, 'paperFill').filter(f => f.cause === 'end')).toHaveLength(1);
+        expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: 0,
+            closeFillSeq: booked.seq});
     });
 });
 

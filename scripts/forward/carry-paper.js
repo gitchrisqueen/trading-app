@@ -36,7 +36,14 @@
  * reader's refusal of proxy and TLS overrides (a test reads the call).
  *
  * The clean-checkout part of OF4 (`git status --porcelain` empty) is the unit's `ExecStartPre=` (coordinator ruling 4
- * on #338): the runner starts no process.
+ * on #338): the runner starts no process. The commit, the config's sha256 and package-lock.json's sha256 are checked
+ * at this start and again at every daily point (`frozenCheck`, OF4).
+ *
+ * Not in this runner, and #339's (section 9 item 4): the risk limits, the kill-switch check every 5 minutes, the stop
+ * procedure, and the start check that `TRADING_KILL_SWITCH_FILE` equals the config's kill-switch path. Until #339
+ * merges, the kill-switch file is looked at only at start, and the runner reads no `TRADING_KILL_SWITCH_FILE`. The
+ * forward frozen commit is taken only once every section 9 item has merged, so the real unit never runs without
+ * them.
  *
  * The runner config is scripts/forward/carry-paper.config.json; its sha256 is CARRY_FWD_CONFIG_SHA256. Its state
  * folder and kill-switch path are relative to the home folder of the user that runs it, so no host path is
@@ -145,6 +152,18 @@ function wholeMsObject(obj, keys, name) {
     }
 }
 
+/**
+ * The kill-switch path must lie inside the state folder: the unit's `ProtectHome=tmpfs` hides every other path under
+ * the home folder, so a kill-switch file elsewhere would read as "no such file" for the whole attempt.
+ */
+function checkKillSwitchInside(stateDir, killSwitchFile) {
+    const rel = path.relative(path.resolve('/', stateDir), path.resolve('/', killSwitchFile));
+    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+        throw new Error(`config killSwitchFile must lie inside stateDir, got ${JSON.stringify(killSwitchFile)} and ` +
+            `${JSON.stringify(stateDir)}`);
+    }
+}
+
 /** The order the timings of sections 1.4 and 1.5 must keep. */
 function checkTimingOrder(t, r) {
     const rules = [
@@ -243,6 +262,7 @@ function parseConfig(bytes, source = 'the runner config') {
     }
     relativeInside(raw.stateDir, 'stateDir');
     relativeInside(raw.killSwitchFile, 'killSwitchFile');
+    checkKillSwitchInside(raw.stateDir, raw.killSwitchFile);
     wholeMsObject(raw.timings, TIMING_KEYS, 'timings');
     wholeMsObject(raw.reader, READER_KEYS, 'reader');
     checkTimingOrder(raw.timings, raw.reader);
@@ -534,8 +554,36 @@ async function main({argv, env = process.env, deps = {}}) {
         d.stderr(`ALERT | carry-fwd | kill switch: the kill-switch file exists at start | ${NEXT.killSwitch}`);
         return 0;
     }
+    // OF4 at every daily point: the same three hashes as check a, read again (section 5.1)
+    const frozenCheck = () => {
+        let headNow;
+        try {
+            headNow = d.gitHead();
+        } catch (err) {
+            headNow = undefined;
+        }
+        let shaNow;
+        try {
+            shaNow = crypto.createHash('sha256').update(fs.readFileSync(d.configPath)).digest('hex');
+        } catch (err) {
+            shaNow = `unreadable (${err.code})`;
+        }
+        const f = checks.checkFrozen({expectedCommit: env.CARRY_FWD_EXPECTED_COMMIT, head: headNow,
+            expectedSha: env.CARRY_FWD_CONFIG_SHA256, configSha: shaNow});
+        if (!f.ok) {
+            return {which: f.which, reason: f.reason};
+        }
+        let lockNow;
+        try {
+            lockNow = crypto.createHash('sha256').update(d.packageLock()).digest('hex');
+        } catch (err) {
+            lockNow = `unreadable (${err.code || 'error'})`;
+        }
+        return lockNow === config.packageLockSha256 ? null : {which: 'package-lock',
+            reason: `package-lock.json's sha256 is ${lockNow}, not ${config.packageLockSha256}`};
+    };
     return loop.runAttempt({config, reader, ledger, paper, clock: d.clock, offsetMs: clock.offsetMs, restart,
-        scratch: state.scratch, hooks, stdout: d.stdout, stderr: d.stderr});
+        scratch: state.scratch, hooks, frozenCheck, stdout: d.stdout, stderr: d.stderr});
 }
 
 /** The preflight's public reads: the funding rows of the last 7 days and the last 1-minute bar (section 6). */

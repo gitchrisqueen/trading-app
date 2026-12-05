@@ -132,6 +132,9 @@ describe('the runner config', () => {
             expect(config[key].split(/[\\/]/)).not.toContain('..');
         }
         expect(CONFIG_BYTES.toString('utf8')).not.toMatch(/\/home\/|\/Users\/|~\//);
+        // the committed kill-switch path lies inside the committed state folder
+        expect(path.relative(path.resolve('/', config.stateDir), path.resolve('/', config.killSwitchFile)))
+            .toBe('kill-switch');
     });
 
     test('a config with an unknown key, a bad path, id, hash or timing is refused', () => {
@@ -139,6 +142,13 @@ describe('the runner config', () => {
         expect(bad(c => Object.assign(c, {extra: 1}))).toThrow(/unknown key extra/);
         expect(bad(c => Object.assign(c, {stateDir: '/var/x'}))).toThrow(/relative/);
         expect(bad(c => Object.assign(c, {killSwitchFile: '../x'}))).toThrow(/relative/);
+        // the kill-switch path lies inside the state folder: the unit binds only that folder (ProtectHome=tmpfs)
+        expect(bad(c => Object.assign(c, {killSwitchFile: 'carry-fwd/carry-paper-a1.kill-switch'})))
+            .toThrow(/killSwitchFile must lie inside stateDir/);
+        expect(bad(c => Object.assign(c, {killSwitchFile: 'carry-fwd/carry-paper-a1'})))
+            .toThrow(/killSwitchFile must lie inside stateDir/);
+        expect(bad(c => Object.assign(c, {killSwitchFile: 'carry-fwd/carry-paper-a1x/kill-switch'})))
+            .toThrow(/killSwitchFile must lie inside stateDir/);
         expect(bad(c => Object.assign(c, {stateDir: ''}))).toThrow(/stateDir/);
         expect(bad(c => {
             delete c.version;
@@ -578,7 +588,7 @@ describe('--preflight on the attempt\'s own state folder', () => {
         let r = await run({dirEntries: {[STATE(tmp)]: ['ledger.jsonl']}});
         expect(r.code).not.toBe(0);
         expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| state: the attempt's state folder is not empty \(1/);
-        r = await run({existing: [path.join(tmp, 'carry-fwd', 'carry-paper-a1.kill-switch')]});
+        r = await run({existing: [path.join(tmp, 'carry-fwd', 'carry-paper-a1', 'kill-switch')]});
         expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| state: the attempt's kill-switch path exists/);
         expect(r.store.calls).toEqual([]);
         r = await run({dirEntries: new Proxy({}, {get: () => {
@@ -613,7 +623,7 @@ describe('--scratch-state <dir>', () => {
         const config = runner.loadConfig(CONFIG_PATH);
         const scratch = path.join(tmp, 'scratch');
         expect(runner.resolveState(config, {homeDir: tmp, scratchState: null})).toEqual({
-            stateDir: STATE(tmp), killSwitchFile: path.join(tmp, 'carry-fwd', 'carry-paper-a1.kill-switch'),
+            stateDir: STATE(tmp), killSwitchFile: path.join(tmp, 'carry-fwd', 'carry-paper-a1', 'kill-switch'),
             scratch: false});
         expect(runner.resolveState(config, {homeDir: tmp, scratchState: scratch})).toEqual({
             stateDir: scratch, killSwitchFile: path.join(scratch, 'kill-switch'), scratch: true});
@@ -696,7 +706,7 @@ describe('a start that finds the attempt over', () => {
     });
 
     test('the kill-switch file at start: exit 0; #339\'s hook takes it when given', async () => {
-        const ks = path.join(tmp, 'carry-fwd', 'carry-paper-a1.kill-switch');
+        const ks = path.join(tmp, 'carry-fwd', 'carry-paper-a1', 'kill-switch');
         let r = await run({argv: [], existing: [ks]});
         expect(r.code).toBe(0);
         expect(alerts(r.err)).toEqual([expect.stringMatching(/kill switch: the kill-switch file exists at start/)]);
@@ -726,6 +736,57 @@ describe('a real start: the daily loop runs', () => {
         expect(r.store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0', 'snapshot', 'decision',
             'paperFill']);
         expect(r.out.some(l => /^STATUS \| carry-fwd \| short \| equity 1 BTC \| trade$/.test(l))).toBe(true);
+    });
+});
+
+describe('OF4 at every daily point, wired in main()', () => {
+    test.each([
+        ['the commit', {head: (n) => (n > 1 ? 'c'.repeat(40) : COMMIT)}, /^ALERT \| carry-fwd \| OF4 commit: /],
+        ['package-lock.json', {lock: (n) => Buffer.from(n > 1 ? 'another lockfile' : 'a lockfile')},
+            /^ALERT \| carry-fwd \| OF4 package-lock: package-lock.json's sha256 is /],
+        ['an unreadable head', {head: (n) => {
+            if (n > 1) {
+                throw new Error('gone');
+            }
+            return COMMIT;
+        }}, /^ALERT \| carry-fwd \| OF4 commit: the checkout is at an unreadable head/],
+        ['an unreadable lockfile', {lock: (n) => {
+            if (n > 1) {
+                throw new Error('gone');
+            }
+            return LOCK;
+        }}, /OF4 package-lock: package-lock.json's sha256 is unreadable \(error\)/],
+    ])('%s changed after the start: OF4 at point 0, before any read', async (name, change, line) => {
+        let heads = 0;
+        let locks = 0;
+        const r = await run({argv: [], now: P0 - MINUTE, horizon: P0 + HOUR,
+            head: () => (change.head ? change.head(++heads) : COMMIT),
+            lock: () => (change.lock ? change.lock(++locks) : LOCK)});
+        expect(r.code).toBe(0);
+        expect(r.store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0', 'alert', 'stopped']);
+        expect(r.store.folders.get(STATE(tmp))[1]).toMatchObject({code: 'OF4', pointMs: P0});
+        expect(alerts(r.err)[0]).toMatch(line);
+    });
+
+    test('the config changed on disk after the start: OF4 config sha256', async () => {
+        const cfg = configCopy();
+        let heads = 0;
+        const r = await run({argv: [], now: P0 - MINUTE, horizon: P0 + HOUR, config: cfg, head: () => {
+            if (++heads === 2) {
+                fs.writeFileSync(cfg.path, '{}');
+            }
+            return COMMIT;
+        }});
+        expect(alerts(r.err)[0]).toMatch(/^ALERT \| carry-fwd \| OF4 config sha256: /);
+        const gone = configCopy(undefined, 'gone.json');
+        heads = 0;
+        const r2 = await run({argv: [], now: P0 - MINUTE, horizon: P0 + HOUR, config: gone, head: () => {
+            if (++heads === 2) {
+                fs.rmSync(gone.path);
+            }
+            return COMMIT;
+        }});
+        expect(alerts(r2.err)[0]).toMatch(/OF4 config sha256: the runner config's sha256 is unreadable \(ENOENT\)/);
     });
 });
 
