@@ -1,0 +1,2 @@
+$ npm run -s eval:leaderboard   (at this PR head, with the go/no-go ledgers)
+Wrote eval/leaderboard/leaderboard.json and leaderboard.md: 142 entries, 0 scored, 0 promoted; N = 150 distinct configurations; 672 raw records, 522 duplicate records; 0 refused card(s).

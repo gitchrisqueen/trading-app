@@ -1,0 +1,28 @@
+{
+  "daily_returns": 2010,
+  "judged_days_short_at_both_ends": 1178,
+  "judged_days_nonzero": 1177,
+  "zeroed_days": 832,
+  "fills": 42,
+  "transitions": {
+    "flat_to_short": 20,
+    "short_to_flat": 19,
+    "resize_while_short": 3,
+    "other": 0
+  },
+  "costs_as_share_of_equity": {
+    "in_series": {
+      "fills": 3,
+      "fee_share": 3.491460180065961e-05,
+      "slip_share": 1.8878824886914709e-06
+    },
+    "zeroed": {
+      "fills": 39,
+      "fee_share": 0.01358065711243752,
+      "slip_share": 0.0013762378758968693
+    }
+  },
+  "sharpe_judged_series": 4.825199587018635,
+  "sharpe_judged_series_with_zeroed_day_fill_costs_charged": 4.674008645458011,
+  "note": "information only; section 4C fixes the judged series and nothing here changes a criterion"
+}

@@ -30,11 +30,11 @@ Every number below is copied from a command output committed with this PR (under
 | Item | Value | Source |
 |---|---|---|
 | Run commit | `05736f0ccb9946e13ae0c839450672950d9c3ef6` (PR #286, the freeze merge, on the frozen commit `3535ad4`) | `git` in the run checkout; every risk output records it with `dirty: false` |
-| Checkout | One dedicated clean checkout, used only for these runs. `git status --porcelain` showed only untracked `eval/trials/gng-*.jsonl` ledgers and ignored outputs | phase 1 comment on #71 |
-| Data | BTC-PERPETUAL manifest sha256 `6a774aa5...` and funding sha256 `9c54643a...`, equal to the freeze block | phase 1 comment on #71 |
+| Checkout | One dedicated clean checkout, used only for these runs. `git status --porcelain` showed only untracked `eval/trials/gng-*.jsonl` ledgers and ignored outputs | [phase 1 comment on #71](https://github.com/gitchrisqueen/trading-app/issues/71#issuecomment-7402049394); `gng-logs/run-checkout-state.txt` (the same check, read 2026-12-05 05:18 UTC) |
+| Data | BTC-PERPETUAL manifest sha256 `6a774aa5...` and funding sha256 `9c54643a...`, equal to the freeze block (ETH-PERPETUAL's too, for row 8) | [phase 1 comment on #71](https://github.com/gitchrisqueen/trading-app/issues/71#issuecomment-7402049394); `gng-logs/run-checkout-state.txt` (`sha256sum` output) |
 | Phase 1 (engine runs) | 2026-12-04 05:03:12 to 2026-12-05 04:22:07 UTC. Every command exited 0 | `gng-logs/slot1.status` to `slot4.status` |
 | Phase 2 (P1 to P4 scoring) | 2026-12-05 04:52:37 to 04:55:32 UTC, one command at a time, each under `timeout --signal=TERM 4h`, `nice -n 10` | `gng-logs/phase2.status` |
-| Host | the freeze host: 8 vCPUs, 31 GiB, Node v22.23.4. This is below machine class `gng-16`, as the freeze block states. No `stuck-handler` line appears in any log | freeze block; `grep stuck-handler gng-logs/*.log` finds nothing |
+| Host | the freeze host: 8 vCPUs, 31 GiB, Node v22.23.4. This is below machine class `gng-16`, as the freeze block states. No `stuck-handler` line appears in any log | freeze block; `gng-logs/run-checkout-state.txt`: `grep -c stuck-handler` gives 0 for every log in the run checkout (the two large ones uncompressed there), and `zgrep -c` gives 0 for both committed `.log.gz` files |
 
 The phase 2 commands used section 9's ids, writers and logs exactly, in the order costs2x, then stitched-score, then
 `eval:risk` for each walk-forward; then `eval:risk` for the three benchmark runs; then one `eval:stats`. Two choices
@@ -106,7 +106,7 @@ on it.
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1 tsmom long-short | 2010 | 0.964 | 0.1336 pass | 0.1985 pass | 0.4123 pass | 0.1067 pass | **-0.0496 fail** | **5.2e-05; 1.1e-04 fail** | 0.019 pass (family set of 2) | `g2-tsmom-long-short-risk-a1.log`, `eval-stats-*.json` |
 | 2 tsmom long-only | 2010 | 0.990 | 0.1531 pass | 0.1851 pass | **0.5086 fail** (2020) | 0.1345 pass | **-0.0322 fail** | not computed for this run: the family's reported candidate is long-short. Not passing | 0.019 pass (same family set) | `g2-tsmom-long-only-risk-a1.log` |
-| 3 **carry** (judged series) | 2010 | judged 4.825 (SE 0.373); full BTC -0.337 | judged **4.0933 pass**; BTC -1.1792 (ranking only) | 0.0130 pass | 0.3707 pass | 4.1083 pass | does not apply (section 4D) | **0.9959; 0.9984 pass** | **0.0016 pass** | `g2-carry-risk-a1.log`, `eval-stats-a1.json`, `eval-stats-head.json` |
+| 3 **carry** (judged series) | 2010 | judged 4.825 (SE 0.373); full BTC -0.337 | judged **4.0933 pass**; BTC -1.1792 (ranking only) | 0.0130 pass | 0.3707 pass | 4.1083 pass | does not apply (section 4D) | **0.9959; 0.9984 pass** | **0.0016 pass** | `g2-carry-risk-a1.log`; B1 at `families["gng-g2-carry"].dsr.value` (0.99591... in `eval-stats-a1.json`, 0.99838... in `eval-stats-head.json`); B3 at `families["gng-g2-carry"].spa.p_consistent` (0.00159984 in both) |
 
 B2 applies to G1 only (section 4, B2). `eval:stats` still prints a PBO for the two-run tsmom family (0.839); it
 decides nothing here. The `perpetual_long` buy-and-hold series used by D1 had a Sharpe ratio of 0.827 (SE 0.430) and a
@@ -116,7 +116,18 @@ neither difference clears its D1 interval.
 Carry beside its judged series, deciding nothing: on the full series in BTC it returned -74.12% (Sharpe -0.337,
 maximum drawdown 81.52%); in USD it returned +224.25% (Sharpe 0.755, maximum drawdown 59.67%)
 (`gng-logs/g2-carry-risk-a1.log`). The judged series counts only the days that started and ended short, which hedge the
-BTC collateral. It is funding income minus fees minus hedge error. Its distribution is skewed (daily skew 3.34,
+BTC collateral. On those hedged days only, it is funding income minus fees minus hedge error.
+
+**What the judged series leaves out** (section 4C sets every other day to 0; counts from
+[carry-transition-days.json](2026-12-05-go-no-go-results/carry-transition-days.json), made by
+`carry_transition_days.py` from the run's ledger and `judged-daily.json`). Of 2010 daily returns, 1178 started and ended
+short and 832 were set to 0. The run made 42 fills: 20 from flat to short, 19 from short to flat, and 3 resizes while
+short. 39 of the 42 fills fell on a zeroed day, so their costs are outside C1 to C4, B1 and B3. The doubled-cost C4
+doubles only the costs of the 3 fills inside the series. Those 39 fills cost 1.358% of equity in fees, summed over the
+fills, plus about 0.138% in slippage (estimated as 2 ticks per fill). Direction: leaving them out flatters carry.
+Size, for information only: charging those fees and that slippage to the judged series on the day of each fill lowers
+its Sharpe ratio from 4.825 to 4.674. The hedge error and BTC exposure on the part of a transition day spent flat are
+not measured: no committed output separates them. Section 4C fixes the series, so none of this changes a criterion. Its distribution is skewed (daily skew 3.34,
 kurtosis 39.3; weekly skew 2.98, kurtosis 13.96), and the DSR uses those moments. C3 by year (share of total log
 return): 2020 0.178, 2021 0.371, 2022 0.002, 2023 0.126, 2024 0.245, 2025 0.078.
 
@@ -164,7 +175,7 @@ writer `netted-entry-anomaly-307`, and the V01d full-range legs). It also holds 
 | Frozen commit (freeze block) | 110 | 146 | freeze block |
 | Run checkout: frozen ledger plus the `gng-` ledgers (the section 9 `eval:stats` run) | 143 | 664 | `gng-logs/eval-stats-a1.json` |
 | **This PR's head**: master's ledger plus the `gng-` ledgers, counted by the frozen commit's `eval:stats` | **150** | **672** | `gng-logs/eval-stats-head.json` |
-| This PR's head, counted by the head's own `npm run eval:leaderboard` | 150 | 672 | its output line: "N = 150 distinct configurations; 672 raw records, 522 duplicate records" |
+| This PR's head, counted by the head's own `npm run eval:leaderboard` | 150 | 672 | `gng-logs/eval-leaderboard-head.txt`: "N = 150 distinct configurations; 672 raw records, 522 duplicate records" |
 
 B1 is judged at N = 150. Carry's DSR is 0.9984 at N = 150 and 0.9959 at N = 143. Both are above 0.95, so the two
 counts lead to the same result. The raw count and the effective number of trials (not computed: "the series do not
@@ -227,8 +238,22 @@ found that passes." This cannot apply, because G1 did not pass.
 
 Not made in this PR. Section 5 item 1: "The OOS stage finishes; the results PR commits every OOS figure, the two
 finalists and the parameter set each takes to the holdout, and merges. Only then is the holdout read." After this PR
-merges, the holdout bars and funding are fetched with the repository's fetcher. Then the one read runs in the run
-checkout at the freeze merge commit, with approval id `ruling-269-2026-12-03`:
+merges, in the run checkout at the freeze merge commit `05736f0`, from its root:
+
+1. Fetch the holdout bars and funding for BTC-PERPETUAL (carry trades BTC only), with no `--from`, so the fetcher
+   starts at the instrument's first day, skips the months it already has and keeps `first_bar_ms`:
+
+   ```bash
+   node scripts/data/fetch-deribit-history.js --instrument BTC-PERPETUAL --to 2026-12-01T08:00:00Z
+   ```
+
+   This changes the sha256 of `data/deribit/BTC-PERPETUAL/1/manifest.json` and of `funding.csv`. The freeze-block
+   hashes describe the research data only and no longer apply to these two files. The month files up to 2025-11 are
+   not rewritten. `data/` is git-ignored, so the tree stays clean.
+2. Check: `git status --porcelain` lists nothing but the untracked `eval/trials/gng-*.jsonl` ledgers (the command
+   allows changes under `eval/trials/`; anything else makes it refuse with `TREE_DIRTY` or `CODE_CHANGED`), and
+   `npm run eval:holdout` shows `go/no-go reads: 0`.
+3. Run the one read, with approval id `ruling-269-2026-12-03`, detached as section 9 says:
 
 ```bash
 timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/eval/gonogo.js \
@@ -237,8 +262,14 @@ timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/eval/gonogo.js 
   > gng-logs/holdout-a1.log 2>&1
 ```
 
+4. Exit codes ([eval-gonogo.md](../eval-gonogo.md)): 0 is a finished read, whatever the result says. 1 is a refusal
+   before the guard call: nothing was read or spent, so fix the cause and run it again. 2 means the read is spent
+   (`READ SPENT ... Do not rerun`): never run it again. For any other nonzero code (124, 134, 137), run
+   `npm run eval:holdout`: a new go/no-go read there means the read is spent.
+
 `--g1 none` because G1 has no parameter set (section 3). Carry has no `--g2-candidate` because it is a run config. The
-holdout access log showed 0 go/no-go reads before this PR (`npm run eval:holdout`, 2026-12-05). The follow-up PR
+holdout access log showed 0 go/no-go reads before this PR (`gng-logs/run-checkout-state.txt`, `npm run eval:holdout`,
+2026-12-05 05:18 UTC). The follow-up PR
 commits the access-log line, the log, the result file and the G2 sentence, and closes #71.
 
 ## 7. Anchored robustness check (section 4)
@@ -285,7 +316,11 @@ their trade counts and scores come from the part of the year before the halt. In
 | Stitched-score output folder set to `gng-logs/stitched-score` (operational, 2026-12-04) | None | none |
 | The costs2x command refuses an all-flat walk-forward instead of writing an all-flat result (section 1 above) | C4, A1 to A7 count as not passing instead of being computed | It affects only candidates with 0 OOS trades, which fail A2 and A3 regardless |
 | D1 assumes normal, independent daily returns (section 4D) | Daily returns are fat-tailed, so the interval may be too narrow | tsmom fails D1 even so |
-| Carry's judged series is highly skewed and fat-tailed (daily kurtosis 39.3) and holds no BTC exposure | Its Sharpe ratio (4.825) overstates what an investor holding BTC sees; its full BTC series lost 74.12% | Stated beside its figures |
+| Carry's judged series is highly skewed and fat-tailed (daily kurtosis 39.3) and holds no BTC exposure | Its Sharpe ratio (4.825) overstates what an investor holding BTC sees; its full BTC series lost 74.12% and its full USD series has a Sharpe of 0.755 | Stated beside its figures |
+| Carry's judged series sets the 832 non-hedged days to 0, so 39 of its 42 fills (the entries to and exits from the short) and their costs are outside every criterion | Flatters carry | Fees 1.358% and slippage about 0.138% of equity in total; Sharpe 4.825 falls to 4.674 when they are charged (information only). Hedge error on those days not measured |
+| Carry's DSR (B1) takes its variance pool V from the weekly BTC return-on-equity Sharpe ratios of the other no-R trials, while carry's own series is weekly USD on hedged days (`eval:stats` prints this as a cross-basis note) | Unknown sign; a screen for selection bias, not a like-for-like deflation | DSR 0.9959 to 0.9984 against the 0.95 threshold |
+| The G1 sentence's slot `<e>` (smallest detectable edge) cannot be filled with 0 trades; it is written as "not defined" | None on the verdict | A wording departure from the section 6 template, stated here |
+| The benchmark-versus-zone sentence reads an undefined zone C1 as not above the benchmark's (section 4: what cannot be computed counts as not passing) | A judgement call: a literal reading gives no comparison and no sentence | The sentence decides nothing |
 
 ## 10. What this result will and will not mean (section 7)
 
@@ -330,3 +365,18 @@ conditional configs and the one `.gitignore` line. Output:
   `judged-daily.json`, and the portfolio's pooled summary.
 - Not in this PR: the per-window run folders (ledgers, requests and trade logs, about 3.7 GB). They stay in the run
   checkout, and every ledger in them is summarised by its trial record in `eval/trials/`.
+
+### Reproduce the tables
+
+Run from the root of a checkout that holds the run outputs (`walkforward/`, `runs/`, `gng-logs/` with the two `.log.gz`
+files decompressed by `gunzip -k gng-logs/*.log.gz`). `R` is `docs/reports/2026-12-05-go-no-go-results`.
+
+| Table | Command | Output |
+|---|---|---|
+| RISK LIMIT lines | `python3 R/risk_limit_table.py gng-logs` | `R/risk-limit-lines.md` |
+| Training summary of a walk-forward | `python3 R/training_summary.py walkforward/gng-<name>-a1/folds.json` (its `folds.json` is also in `R/outputs/walkforward/gng-<name>-a1/`) | `R/training-<name>.md` |
+| #300 and #307 counts | `node R/count_anomalies.js . <path to src/backtest/tradelog.js at a commit with #300 and #307, for example this PR's head>` | `R/anomaly-count-300-307.json` |
+| Carry's zeroed days | `python3 R/carry_transition_days.py runs/gng-g2-carry-a1` (needs `judged-daily.json`, written by `eval:risk`, also in `R/outputs/runs/gng-g2-carry-a1/`) | `R/carry-transition-days.json` |
+| Freeze diff | the commands printed at the top of each block of `R/freeze-diff-check.txt` | `R/freeze-diff-check.txt` |
+
+Each script reads only its inputs and prints to standard output. None runs a backtest or reads holdout data.

@@ -1,0 +1,68 @@
+# Run checkout state, read 2026-12-05T05:18:37Z
+$ git rev-parse HEAD
+05736f0ccb9946e13ae0c839450672950d9c3ef6
+$ git status --porcelain
+?? eval/trials/gng-g1-zones-legacy-reference-costs2x.jsonl
+?? eval/trials/gng-g1-zones-legacy-reference.jsonl
+?? eval/trials/gng-g1-zones-spec.jsonl
+?? eval/trials/gng-g2-carry.costs2x.jsonl
+?? eval/trials/gng-g2-carry.jsonl
+?? eval/trials/gng-g2-tsmom-long-only.costs2x.jsonl
+?? eval/trials/gng-g2-tsmom-long-only.jsonl
+?? eval/trials/gng-g2-tsmom-long-short.costs2x.jsonl
+?? eval/trials/gng-g2-tsmom-long-short.jsonl
+?? eval/trials/gng-g2-v01c-portfolio.jsonl
+?? eval/trials/gng-g2-v02-slow-trend.jsonl
+?? eval/trials/gng-g2-v03-zone-break.jsonl
+?? eval/trials/gng-g2-v04-funding-decile.jsonl
+?? eval/trials/gng-g2-v08a-exit.jsonl
+$ sha256sum data/deribit/BTC-PERPETUAL/1/manifest.json data/deribit/BTC-PERPETUAL/funding.csv data/deribit/ETH-PERPETUAL/1/manifest.json data/deribit/ETH-PERPETUAL/funding.csv
+6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1  data/deribit/BTC-PERPETUAL/1/manifest.json
+9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0  data/deribit/BTC-PERPETUAL/funding.csv
+eb267d43af8421857c293f10c97f9a33c3f13fdbc5f877dcd5a57af8a40a0f73  data/deribit/ETH-PERPETUAL/1/manifest.json
+2aaff8b03fa6497358d4eb5c31a06f98f38deea8c14c1b662041fd1584a1a665  data/deribit/ETH-PERPETUAL/funding.csv
+$ grep -c stuck-handler gng-logs/*.log (every plain log; 0 = no line)
+gng-logs/g1-zones-legacy-reference-risk-a1.log:0
+gng-logs/g1-zones-legacy-reference-score-a1.log:0
+gng-logs/g1-zones-legacy-reference-costs2x-a1.log:0
+gng-logs/g2-carry.costs2x-a1.log:0
+gng-logs/g2-carry-a1.log:0
+gng-logs/g2-tsmom-long-short-risk-a1.log:0
+gng-logs/g2-v02-slow-trend-costs2x-a1.log:0
+gng-logs/g2-v03-zone-break-costs2x-a1.log:0
+gng-logs/g2-v04-funding-decile-risk-a1.log:0
+gng-logs/g1-zones-spec-costs2x-a1.log:0
+gng-logs/g2-tsmom-long-only-risk-a1.log:0
+gng-logs/g2-v01c-portfolio-a1.log:0
+gng-logs/g2-v08a-exit-a1.log:0
+gng-logs/g2-v02-slow-trend-risk-a1.log:0
+gng-logs/g2-v08a-exit-score-a1.log:0
+gng-logs/g2-v02-slow-trend-score-a1.log:0
+gng-logs/g2-v03-zone-break-score-a1.log:0
+gng-logs/g2-carry-risk-a1.log:0
+gng-logs/g2-v08a-exit-risk-a1.log:0
+gng-logs/g1-zones-spec-score-a1.log:0
+gng-logs/g2-tsmom-long-short.costs2x-a1.log:0
+gng-logs/g2-tsmom-long-only-a1.log:0
+gng-logs/g1-zones-spec-risk-a1.log:0
+gng-logs/g2-tsmom-long-short-a1.log:0
+gng-logs/g2-v03-zone-break-risk-a1.log:0
+gng-logs/g2-tsmom-long-only.costs2x-a1.log:0
+gng-logs/g2-v02-slow-trend-a1.log:0
+gng-logs/g2-v04-funding-decile-a1.log:0
+gng-logs/g2-v08a-exit-costs2x-a1.log:0
+gng-logs/g2-v04-funding-decile-costs2x-a1.log:0
+gng-logs/g1-zones-spec-a1.log:0
+gng-logs/g1-zones-legacy-reference-a1.log:0
+gng-logs/g2-v04-funding-decile-score-a1.log:0
+gng-logs/g2-v03-zone-break-a1.log:0
+$ zgrep -c stuck-handler on the two compressed logs as committed
+gng-logs/g1-zones-legacy-reference-a1.log.gz: 0
+gng-logs/g1-zones-spec-a1.log.gz: 0
+$ npm run -s eval:holdout
+holdout start (UTC): 2025-12-01T00:00:00.000Z
+holdout end (UTC):   open-ended
+boundary frozen at:  2026-12-02
+access log verifies: yes
+go/no-go reads:      0
+log head:            0000000000000000000000000000000000000000000000000000000000000000
