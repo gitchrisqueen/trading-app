@@ -4,7 +4,11 @@
 
 /*
  * The main-market public data reader (issue #343, section 5.3 of the carry forward pre-registration). No network:
- * every call goes to a fake fetch, and the two fixtures are small recorded replies of the public API.
+ * every call goes to a fake fetch, and the two fixtures are small recorded replies of the public API. Each is the
+ * unedited reply of a plain GET of the public method on the main market (the chart reply says `"testnet":false`),
+ * cut to a few rows, recorded on 2026-12-05. To refresh one, GET
+ * `/api/v2/public/get_tradingview_chart_data` (instrument_name=BTC-PERPETUAL, resolution=1, start_timestamp and
+ * end_timestamp in ms) or `/api/v2/public/get_funding_rate_history` (instrument_name, start_timestamp, end_timestamp).
  */
 
 const fs = require('fs');
@@ -78,7 +82,8 @@ describe('shapes (section 5.3)', () => {
             expect(url).toContain('/api/v2/public/get_funding_rate_history?');
             expect(url).toContain('instrument_name=BTC-PERPETUAL');
             expect(url).toContain(`start_timestamp=${T0 - HOUR}`);
-            expect(url).toContain(`end_timestamp=${T0 + 5 * HOUR}`);
+            // The exchange's end handling is not relied on: the reader asks 1 ms past toMs, then applies the window
+            expect(url).toContain(`end_timestamp=${T0 + 5 * HOUR + 1}`);
         });
 
     test('fundingRows sorts rows the exchange sent newest first', async () => {
@@ -173,20 +178,40 @@ describe('fundingRows bounds, validation and de-duplication', () => {
             expect(out[167].time_ms).toBe(t);
         });
 
-    test('a row that is not an integer on a whole hour, or has a non-finite rate, is dropped', async () => {
-        const good = {timestamp: T0, interest_1h: 1e-7, interest_8h: 8e-7};
-        const rows = [good,
+    test('a row in the window that is off the hour or has a rate that is not finite makes the call throw', async () => {
+        const bads = [
             {timestamp: T0 + HOUR + 1, interest_1h: 1, interest_8h: 1},
-            {timestamp: T0 + 2 * HOUR + 0.5, interest_1h: 1, interest_8h: 1},
-            {timestamp: String(T0 + 3 * HOUR), interest_1h: 1, interest_8h: 1},
             {timestamp: T0 + 4 * HOUR, interest_1h: null, interest_8h: 1},
             {timestamp: T0 + 4 * HOUR, interest_1h: NaN, interest_8h: 1},
+            {timestamp: T0 + 4 * HOUR, interest_1h: Infinity, interest_8h: 1},
             {timestamp: T0 + 4 * HOUR, interest_1h: '0.1', interest_8h: 1},
             {timestamp: T0 + 4 * HOUR, interest_1h: 1, interest_8h: null},
-            {interest_1h: 1, interest_8h: 1},
-            null, 7, 'x'];
-        const out = await reader(fakeFetch(() => rpcOk(rows))).fundingRows({fromMs: T0 - HOUR, toMs: T0 + 6 * HOUR});
-        expect(out).toEqual([{time_ms: T0, interest_1h: 1e-7, interest_8h: 8e-7}]);
+            {timestamp: T0 + 4 * HOUR, interest_1h: 1},
+            {timestamp: T0 + 4 * HOUR}];
+        for (const bad of bads) {
+            const good = {timestamp: T0, interest_1h: 1e-7, interest_8h: 8e-7};
+            const err = await thrown(reader(fakeFetch(() => rpcOk([good, bad])))
+                .fundingRows({fromMs: T0 - HOUR, toMs: T0 + 6 * HOUR}));
+            expect(err).toBeInstanceOf(PublicReadError);
+            expect(err).toMatchObject({code: 'bad-shape', retriable: false});
+        }
+    });
+
+    test('a row with no integer timestamp, or that is not an object, makes the call throw', async () => {
+        for (const bad of [{timestamp: T0 + 0.5, interest_1h: 1, interest_8h: 1}, {timestamp: String(T0)},
+            {interest_1h: 1, interest_8h: 1}, null, 7, 'x']) {
+            const err = await thrown(reader(fakeFetch(() => rpcOk([bad])))
+                .fundingRows({fromMs: T0 - HOUR, toMs: T0 + HOUR}));
+            expect(err).toMatchObject({code: 'bad-shape', retriable: false});
+        }
+    });
+
+    test('a bad row outside the window is the exchange\'s own end handling and is ignored', async () => {
+        const rows = [{timestamp: T0 - HOUR, interest_1h: null, interest_8h: 1},
+            {timestamp: T0, interest_1h: 1, interest_8h: 8},
+            {timestamp: T0 + 2 * HOUR + 5, interest_1h: 'x', interest_8h: 1}];
+        const out = await reader(fakeFetch(() => rpcOk(rows))).fundingRows({fromMs: T0 - HOUR, toMs: T0 + HOUR});
+        expect(out).toEqual([{time_ms: T0, interest_1h: 1, interest_8h: 8}]);
     });
 
     test('duplicate time_ms collapse to the first row seen', async () => {
@@ -204,7 +229,7 @@ describe('fundingRows bounds, validation and de-duplication', () => {
         const f = fakeFetch((url) => {
             const start = Number(/start_timestamp=(\d+)/.exec(url)[1]);
             const end = Number(/end_timestamp=(\d+)/.exec(url)[1]);
-            expect(end - start).toBeLessThanOrEqual(FUNDING_CHUNK_MS);
+            expect(end - start).toBeLessThanOrEqual(FUNDING_CHUNK_MS + 1);
             return rpcOk(all.filter(r => r.timestamp >= start && r.timestamp <= end));
         });
         const out = await reader(f).fundingRows({fromMs: T0 - HOUR, toMs: T0 + hours * HOUR});
@@ -289,6 +314,8 @@ describe('errors: PublicReadError.retriable', () => {
     const cases = [
         ['an RPC error body, too_many_requests', {body: {error: {code: 10028, message: 'too_many_requests'}}}, true,
             'rpc-error'],
+        ['an RPC retry_request', {body: {error: {code: 10040, message: 'retry_request'}}}, true, 'rpc-error'],
+        ['an RPC temporarily_unavailable', {body: {error: {code: 13028, message: 'x'}}}, true, 'rpc-error'],
         ['an RPC internal error', {body: {error: {code: -32603, message: 'Internal error'}}}, true, 'rpc-error'],
         ['an RPC error that another try cannot fix', {body: {error: {code: 11050, message: 'bad_request'}}}, false,
             'rpc-error'],
@@ -323,6 +350,17 @@ describe('errors: PublicReadError.retriable', () => {
         await thrown(reader(f).serverTime());
         expect(f.calls).toHaveLength(1);
         expect(f.calls[0].init.redirect).toBe('manual');
+    });
+
+    test('the body of a refused reply is cancelled so the connection is freed', async () => {
+        let cancelled = 0;
+        const f = async () => ({status: 503, headers: {get: () => null},
+            body: {cancel: async () => { cancelled += 1; }}});
+        expect(await thrown(reader(f).serverTime())).toMatchObject({code: 'http-status'});
+        const g = async () => ({status: 302, headers: {get: () => null},
+            body: {cancel: () => Promise.reject(new Error('x'))}});
+        expect(await thrown(reader(g).serverTime())).toMatchObject({code: 'redirect'});
+        expect(cancelled).toBe(1);
     });
 
     test('a network failure throws a retriable PublicReadError', async () => {

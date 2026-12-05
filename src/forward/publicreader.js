@@ -55,8 +55,9 @@ const MAX_BARS_PER_CALL = 5000;
 const FORBIDDEN_ENV = Object.freeze(['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'https_proxy',
     'http_proxy', 'all_proxy', 'no_proxy', 'NODE_OPTIONS', 'NODE_USE_ENV_PROXY', 'NODE_TLS_REJECT_UNAUTHORIZED',
     'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR']);
-// Exchange error codes worth another try by the runner: too_many_requests and an internal error
-const RETRIABLE_RPC_CODES = Object.freeze([10028, -32603]);
+// Exchange error codes worth another try by the runner: too_many_requests (10028), retry_request (10040),
+// temporarily_unavailable (13028) and an internal error (-32603)
+const RETRIABLE_RPC_CODES = Object.freeze([10028, 10040, 13028, -32603]);
 
 /** A failed public read. `retriable` tells the runner whether another try can help. */
 class PublicReadError extends Error {
@@ -215,6 +216,10 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
 
     async function parse(method, res) {
         const status = res.status;
+        if (!(status >= 200 && status < 300) && res.body && typeof res.body.cancel === 'function') {
+            // Free the connection: the body of a refused reply is never read
+            res.body.cancel().catch(() => {});
+        }
         if (status >= 300 && status < 400) {
             throw fail(`${method} answered with a redirect (HTTP ${status}), which is not followed`, 'redirect',
                 false, status);
@@ -267,7 +272,7 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
     /** One request for the rows with `afterMs < time_ms <= toMs`, added to `into`. */
     async function fundingChunk(afterMs, toMs, into) {
         const result = await rpc('public/get_funding_rate_history', {instrument_name: INSTRUMENT,
-            start_timestamp: afterMs, end_timestamp: toMs});
+            start_timestamp: afterMs, end_timestamp: toMs + 1});
         if (!Array.isArray(result)) {
             throw fail('public/get_funding_rate_history answered a result that is not a list', 'bad-shape');
         }
@@ -275,11 +280,17 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
             throw fail(`public/get_funding_rate_history answered more than ${maxRows} rows`, 'too-large');
         }
         for (const r of result) {
-            if (r === null || typeof r !== 'object' || !Number.isSafeInteger(r.timestamp) ||
-                r.timestamp % HOUR_MS !== 0 || r.timestamp <= afterMs || r.timestamp > toMs ||
-                typeof r.interest_1h !== 'number' || !Number.isFinite(r.interest_1h) ||
-                typeof r.interest_8h !== 'number' || !Number.isFinite(r.interest_8h)) {
+            if (r === null || typeof r !== 'object' || !Number.isSafeInteger(r.timestamp)) {
+                throw fail('public/get_funding_rate_history answered a row with no valid timestamp', 'bad-shape');
+            }
+            // A row outside the window is the exchange's own end handling and is ignored
+            if (r.timestamp <= afterMs || r.timestamp > toMs) {
                 continue;
+            }
+            if (r.timestamp % HOUR_MS !== 0 || typeof r.interest_1h !== 'number' || !Number.isFinite(r.interest_1h) ||
+                typeof r.interest_8h !== 'number' || !Number.isFinite(r.interest_8h)) {
+                throw fail('public/get_funding_rate_history answered a row that is not on a whole hour or has a rate ' +
+                    'that is not a finite number', 'bad-shape');
             }
             // The first row seen for an hour stands
             if (!into.has(r.timestamp)) {
@@ -295,9 +306,11 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
      * The reader applies the window itself after the call, so the exchange's own end handling does not matter. A
      * 7-day window `(t - 7 d, t]` holds 168 hourly rows. (The runner passes `fromMs = t - 7 d`, not `t - 7 d + 1 h`.)
      *
-     * This reader is the one layer that cleans the data: it drops a row whose `time_ms` is not an integer on a whole
-     * hour, or whose `interest_1h` or `interest_8h` is not a finite number, and it collapses duplicate `time_ms` to
-     * the first row seen. The caller can trust the output. A window longer than 30 days is read in consecutive
+     * Rows are returned as the exchange sent them, with only the three fields. Section 5.3 says every returned number
+     * must be finite, so a row with no integer `timestamp`, or (inside the window) a `timestamp` that is not on a
+     * whole hour, or an `interest_1h` or `interest_8h` that is not a finite number, makes the call throw a
+     * non-retriable PublicReadError (`bad-shape`): the reader never drops a row silently. Duplicate `time_ms` collapse
+     * to the first row seen. The caller can trust the output. A window longer than 30 days is read in consecutive
      * requests of at most 30 days; a window of more than `maxRows` hours is refused.
      *
      * @param {{fromMs: number, toMs: number}} range
@@ -382,7 +395,8 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
 
     /**
      * The one 1-minute bar that starts at `minuteOpenMs`, matched on the exchange's `ticks` value, or `null` when
-     * there is none or its open or close is not a finite positive number. No bar is not an error.
+     * there is none or its open or close is not a finite positive number. No bar is not an error. The exchange can
+     * also answer the minute that is still forming, whose close is not final: ask only for closed minutes.
      *
      * @param {number} minuteOpenMs  a whole minute, epoch ms
      * @returns {Promise<?MinuteBar>}
