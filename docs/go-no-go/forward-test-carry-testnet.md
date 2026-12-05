@@ -160,10 +160,11 @@ of section 5.1 confirms that they still give the committed G2 fills.
 
 **Decision price and equity.** The decision at 08:00:00 uses the **close of the bar starting 07:59:00** as `price`. This
 is the backtest's price: the connector's price is the last completed bar's close and its clock moves to the bar's end
-(`src/backtest/historicalconnector.js:254-263`, `:394-397`). If no bar starts 07:59:00, the latest bar that starts in
-`[07:50:00, 08:00:00)` is used, as the backtest uses the last bar it has; if there is none, the read failed (below).
-The backtest has no limit on how old that bar may be. A gap of over 10 minutes is a data failure, not a price, so this is
-bounded.
+(`src/backtest/historicalconnector.js:254-263`, `:394-397`). If no bar starts 07:59:00 at the deadline, the read failed
+(below), and the day is missed. The backtest would use the last bar it has, however old. That cannot be reproduced
+without a rule for when a bar is absent, which the decision read cannot confirm (it never asks for the 08:00 bar), and
+BTC-PERPETUAL has a bar in every minute of the cited fills. So the difference is accepted: such a day is a missed day, and
+F1 (b) allows it.
 `equity` is in BTC and equals the balance plus the unrealised profit at that price. The balance is deposits plus
 realised profit minus fees plus funding (`src/backtest/simbroker.js:570-573`). The unrealised profit is
 `size x (1 / averagePrice - 1 / price)` for the signed USD position (`historicalconnector.js:423-429`).
@@ -226,8 +227,8 @@ from its first try until its deadline, and every time below is by the exchange's
 
 | Read | First try | Deadline | Rule and failure |
 |---|---|---|---|
-| Server time, the funding rows and the 07:59 close, for the decision | 08:00:05 | 08:02:00 | The runner decides at the **first read at which the row stamped 08:00 and the 07:59 close are both held**. If the 07:59 close is not held at 08:02:00, **no decision is made**: the runner writes an `alert` record with code `read-failed`, the day counts as missed (OF1), and the position is kept as for a skipped day. It never decides on a guess or a stale value. If the 07:59 close is held and the row stamped 08:00 is not, the runner decides at 08:02:00 on the rows then held, and the record names them. A row that arrives later is logged as `late-row` and never changes the decision |
-| The bar that starts 08:00:00, for the fill | 08:01:10 | 08:30:00 | If the bar cannot be read by 08:30:00 the paper fill is not recorded: the runner writes an `alert` (`read-failed`) and the attempt stops as OF6. A later read of the same bar would not be a guess, but a missing fill cannot be left open: the account would be in the wrong state at the next decision. After a restart the runner completes a trade decision of the same day that has no fill, by the same read, until 08:30:00 |
+| Server time, the funding rows and the 07:59 close, for the decision | 08:00:05 | 08:02:00 (the last try starts at 08:01:50, so that its 10 s timeout ends by 08:02:00) | The runner decides at the **first read at which the row stamped 08:00 and the 07:59 close are both held**. If the 07:59 close is not held at 08:02:00, **no decision is made**: the runner writes an `alert` record with code `read-failed`, the day counts as missed (OF1), and the position is kept as for a skipped day. It never decides on a guess or a stale value. If the 07:59 close is held and the row stamped 08:00 is not, the runner decides at 08:02:00 on the rows then held, and the record names them. A row that arrives later is logged as `late-row` and never changes the decision |
+| The bar that starts 08:00:00, for the fill | 08:01:10 | 08:30:00 (the last try starts at 08:29:50) | If the bar cannot be read by 08:30:00 the paper fill is not recorded: the runner writes an `alert` (`read-failed`) and the attempt stops as OF6. A later read of the same bar would not be a guess, but a missing fill cannot be left open: the account would be in the wrong state at the next decision. After a restart the runner completes a trade decision of the same day that has no fill, by the same read, until 08:30:00 |
 
 The decision is recorded within 60 seconds of the read that made it, and so by 08:03:00, which is the end of the E1
 window. The first try is at 08:00:05, not 08:00:00, so that the 07:59 bar is final. A bar is **absent**, and the next bar
@@ -270,10 +271,11 @@ or at a stop, as sections 3.1 and 3.4 say.
   (section 10) merges, and never before 2026-12-09 08:00 UTC, so that the signal's 8-day warm-up starts after the
   spent holdout (section 4.3). After the merge the operator sets it in the unit as `CARRY_FWD_POINT0` (an ISO UTC
   time, outside the config hash like the two values of section 5.1). The runner refuses to start without it, or unless
-  it is exactly 08:00:00 UTC and not before 2026-12-09T08:00:00Z. It records no decision before it, and writes it as the
-  first line of the attempt's ledger (the POINT0 line, section 5.3); on every restart it refuses to run if the value
-  differs from that line. At point 0 it checks that the paper account is at its fixed start (an empty ledger past the
-  POINT0 line, no position, equity exactly 1 BTC) and refuses to decide, as OF5, if not. The runner must be running
+  it is exactly 08:00:00 UTC and not before 2026-12-09T08:00:00Z. It writes it as the first line of the
+  attempt's ledger (the POINT0 line, section 5.3) at its first start; on every restart it refuses to run if the value
+  differs from that line. **Before point 0 the runner writes no record except that line**: no snapshot, no decision and
+  no alert, restarts included. At point 0 it checks that the paper account is at its fixed start (the ledger holds only
+  its POINT0 line, no position, equity exactly 1 BTC) and refuses to decide, as OF5, if not. The runner must be running
   for point 0. If it is not, that day counts as missed (OF1), and point 0 does not move; a second miss stops the
   attempt (OF1). The freeze block records the main market's 7-day signal and the rule's state (flat or short) when the
   block is written, and the result reports the time from the freeze PR's opening to its merge, so any choice of start
@@ -325,11 +327,12 @@ without changing the rule.
 ### 3.2 Risk limits (an early stop, judged as a fail)
 
 The runner checks RL1, RL2 and RL4 after every decision and every snapshot, and RL5 after every snapshot. It checks
-the kill-switch file of section 3.4 every 5 minutes; that file is a stop, not a limit. A limit that trips stops the test: the runner closes the paper position with one paper fill, cause `stop`, at
-the open of the first bar that starts after the trip time, worsened by 2 ticks, at the taker fee (section 1.5), writes
-one `ALERT` line, an `alert` record and the `stopped` record with its `cause` (section 3.4), and exits. If the
-runner cannot read that bar within 30 minutes of the trip, it writes the `stopped` record with a null `closeFillSeq`,
-and the evaluation closes the position the same way (section 3.4). The verdict is "Stopped by a
+the kill-switch file of section 3.4 every 5 minutes; that file is a stop, not a limit. A limit that trips stops the test. **Every stop of the runner's own, a risk limit, an operational failure or the kill
+switch, goes the same way:** the runner closes the paper position with one paper fill, cause `stop`, at the open of the
+first bar that starts after the trip time, worsened by 2 ticks, at the taker fee (section 1.5), writes one `ALERT`
+line, an `alert` record and the `stopped` record with its `cause` (section 3.4), and exits. If the runner cannot read
+that bar within 30 minutes of the trip, it writes the `stopped` record with a null `closeFillSeq` and the open
+position in `positionUsd`, and the evaluation closes the position as section 3.4 says. The verdict is "Stopped by a
 risk limit" (section 7).
 
 | # | Limit | Trips when | Why |
@@ -349,7 +352,7 @@ risk limit" (section 7).
 | OF2 | Ledger break | the ledger's hash chain does not verify, or a field outside a kind's allowlist is found, or a `paperFill` record (cause `rebalance`) has no `decision` record with action `trade` at its point |
 | OF3 | Reconcile failure | after a restart, the position rebuilt from the ledger's `paperFill` records differs from the last `snapshot`'s position by more than 10 USD |
 | OF4 | Frozen state changed | the checkout's commit or the runner config's sha256, at start or at any daily check, differs from the forward frozen commit or the config hash in the freeze block; or the checkout has a modified or untracked file outside the state folder (the porcelain status of the checkout is not empty); or `package-lock.json`'s sha256 differs from the one in the runner config |
-| OF5 | Start state or venue | at point 0 the paper account is not at its fixed start (an empty ledger past the POINT0 line, no position, equity exactly 1 BTC; sections 3.1 and 6), or the main market's public API is unreachable for 48 hours |
+| OF5 | Start state or venue | at point 0 the paper account is not at its fixed start (the ledger holds more than its POINT0 line, a position, or equity other than exactly 1 BTC; sections 3.1 and 6), or the main market's public API is unreachable for 48 hours |
 | OF6 | Fill not read | a `decision` with action `trade` has no `paperFill` because the fill bar could not be read by 08:30 (section 1.5). A failed decision read is a missed day (OF1), as the backtest skips a day with missing data, and is not an OF6 |
 
 OF5 no longer covers the test network, the account balance, an account reset or a rejected key: none exists.
@@ -382,7 +385,9 @@ retried.
 3. Nothing else is sent anywhere, because nothing was ever sent (the **flatten command is removed**). If the ledger
    shows an open paper position and no `stopped` record, the evaluation closes the position in B and C notionally at
    the open of the bar starting at the **first 08:00 UTC point after the ledger's last `snapshot` record**, worsened by
-   2 ticks, at the taker fee, and states that it did. The rule reads the ledger only: no file time is used.
+   2 ticks, at the taker fee, and states that it did. If a `stopped` record exists with a null `closeFillSeq` and a
+   non-zero `positionUsd`, the close is at the open of the first bar that starts at or after that record's `atMs`,
+   rounded up to the next whole minute. Both rules read the ledger only: no file time is used.
 4. Leave the kill-switch file in place. The attempt is over. A later attempt never reuses it (section 3.3).
 
 Every stop writes a `stopped` record with a `cause`, so that each way of stopping maps to exactly one row of section 7:
@@ -412,9 +417,9 @@ Fixed now. Every threshold below is computed by the evaluation command of sectio
 | F4 | **Income net of every cost** (judged unless the result is "Too few to tell", section 7). Funding received minus fees minus slippage, over every fill and every hour held, in USD (each item at its own price) | at least 0 | B |
 | F5 | **Whole-account drawdown.** Maximum drawdown of the daily equity | at most 30%, in USD and in BTC | B |
 | E1 | Every daily decision recorded between 08:00:00 and 08:03:00 UTC (the `decision` record's `atMs`) | at most one missed | the `decision` records |
-| E2 | Every `paperFill`'s amount equals the frozen rule's \|target - position\| from the decision's recorded equity and price, to 10 USD; the position after each fill equals the target, to 10 USD; no fill outside the rule | no exception | the `decision` and `paperFill` records |
-| E3 | *Replaced.* The old E3 compared the ledger with an exchange's transaction log and is removed (it needs real fills). New: B's daily equity rebuilt from the ledger's fills and the final public data equals the runner's `snapshot` for the same point within 0.01%, and every `paperFill`'s recorded price, fee and `realizedPnl` equal the rebuild's | no exception | `snapshot` and `paperFill` records, B |
-| E4 | After every restart, the position was rebuilt from the ledger and equalled the last snapshot's before any fill (the ledger holds an `alert` record, code `restart`, with the rebuilt position) | no exception | `alert` records |
+| E2 | For every `paperFill` with cause `rebalance`: its amount equals the frozen rule's \|target - position\| from the decision's recorded equity and price, to 10 USD, and the position after it equals the target, to 10 USD. For a fill with cause `end` or `stop`: it is a buy for exactly the open short, at the bar that sections 3.1, 3.2 and 3.4 name, and the position after it is 0. No other fill exists | no exception | the `decision` and `paperFill` records |
+| E3 | *Replaced.* The old E3 compared the ledger with an exchange's transaction log and is removed (it needs real fills). New: B's daily equity rebuilt from the ledger's fills and the final public data equals the runner's `snapshot` for the same point within 0.01%, and every `paperFill`'s recorded price, fee and `realizedBtc` equal the rebuild's | no exception | `snapshot` and `paperFill` records, B |
+| E4 | After every restart at or after point 0, the position was rebuilt from the ledger and equalled the last snapshot's before any fill (the ledger holds an `alert` record, code `restart`, with the rebuilt position) | no exception | `alert` records |
 
 The test passes only if every criterion holds and the result is not "Too few to tell" (section 7).
 
@@ -470,7 +475,8 @@ node --max-old-space-size=12000 scripts/forward/carry-evaluate.js \
 
 `E` is P, or, for a stopped attempt, the start of the bar of the closing fill (section 3.4). `--to` is exclusive, so
 E plus 1 hour includes the funding row stamped E and every 1-minute bar before E. The evaluation command cuts every
-series at E and reads nothing after it. The fetch
+series at E and reads nothing after bar E. It reads the open of the bar starting at E, for the closing fill. Funding
+for bar E is charged on the position held before that fill, as the backtest charges it (section 1.5). The fetch
 is not behind the holdout guard: it downloads public data and loads nothing into a backtest. The guard is a tripwire
 on the repository's own loaders, not access control ([eval-holdout.md](../eval-holdout.md), "Limits"). The window's
 main-market funding is also read every day by the runner, by design. What keeps the test blind is that every rule,
@@ -486,6 +492,8 @@ threshold and the approval id are fixed before that data exists; the guard recor
   `fwd-carry-paper`).
 - It builds B from the attempt's ledger and the same main-market data with the paper-account module of section 1.5. It
   closes B's and C's open positions at P as section 3.1 says, or at a stop as section 3.4 says.
+- With `--reproduce` it runs the reproduction check of section 5.1 and makes no network call; nothing else in this
+  list applies to that mode.
 - It computes F1 to F5 and E1 to E4, the reported series of section 2, and the verdict row of section 7. It writes
   them to `forward/<attempt id>/result.json` and a `report.md`. It takes no threshold, seed or tolerance option.
 
@@ -501,11 +509,12 @@ A pass would mean:
 - F2 and F3: the paper account built from the logged decisions, on main-market prices, funding and the frozen fees,
   matched the same rule replayed on the same data, within tau. This checks the runner, not carry (section 4.2,
   "Power");
-- F4: on data that did not exist when this was written, carry's income covered every cost of every fill;
+- F4: on data that did not exist when this was written, carry's income, as modelled from the published hourly rates,
+  covered every cost of every fill;
 - F5: the account's drawdown stayed inside what the holdout year showed;
 - E1 to E4: the runner, its restarts and its ledger worked for the whole window.
 
-F1 and F4 are the evidence a pass adds: F1 that the runner is the rule, F4 that the rule's income covered its costs on
+F1 and F4 are the evidence a pass adds: F1 that the runner is the rule, F4 that the rule's income, as modelled, covered its costs on
 unseen data. Nothing else in a pass speaks to carry's economics.
 
 A pass would not mean:
@@ -518,7 +527,8 @@ A pass would not mean:
 - **That the funding income was received.** F4's funding is modelled from the published hourly `interest_1h` and valued
   at the bar's open, not at the exchange's index price (which the rows also carry). The mapping was never reconciled to
   a real funding payment, because the test reads nothing private.
-- **That real orders fill like paper fills.** The paper fill is the bar's open plus two ticks of slippage. A real market
+- **That real orders fill like paper fills.** The paper fill is the bar's open plus two ticks of slippage, booked at
+  the decision's bar even when the decision and the fill are read minutes later: it is not adjusted for latency. A real market
   order meets a real book, a queue, rejections and outages. No order was sent, so none of this was tested.
 - **That the margin path is safe in a crash**, unless one happened during the window and an exchange margin model were
   applied. None is.
@@ -590,7 +600,7 @@ data build; the runner only calls them.
 | Call | Returns | From |
 |---|---|---|
 | `serverTime()` | `{ms}` | `public/get_time` |
-| `fundingRows({fromMs, toMs})` | rows `{time_ms, interest_1h, interest_8h}`, oldest first, hourly, exactly as the exchange returned them (the names the frozen `signal` reads) | `public/get_funding_rate_history` |
+| `fundingRows({fromMs, toMs})` | the rows with `fromMs < time_ms <= toMs`, as `{time_ms, interest_1h, interest_8h}`, oldest first, hourly, as the exchange returned them (the names the frozen `signal` reads). The reader applies that window itself after the call, so the exchange's own end handling does not matter. A unit test covers the 168-row boundary of the 7-day window | `public/get_funding_rate_history` |
 | `minuteBars({fromMs, toMs})` and `minuteBar(ms)` | bars `{time_ms, open, close}` for the 1-minute bars that start in `[fromMs, toMs)`, oldest first; `minuteBar` returns the one bar that starts at `ms`, or null. The exchange's `end_timestamp` is inclusive (a one-day request returns 1,441 bars), so the reader requests `toMs - 1` and drops any bar that starts at or after `toMs` | `public/get_tradingview_chart_data`, resolution 1 |
 
 - It calls only those three `public/` methods, with a fixed allowlist. It builds no `private/` request, signs nothing,
@@ -604,10 +614,13 @@ data build; the runner only calls them.
   returned number must be finite, or the call throws.
 - **Transport, fixed.** It uses https only. It matches the host and the method by exact string equality, never by
   prefix. A redirect (a 3xx reply) is a non-retriable `PublicReadError` and is never followed. It refuses to run when
-  `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED` or `NODE_EXTRA_CA_CERTS` is set in its
-  environment. It has a request timeout of 10 seconds, a response limit of 5,000,000 bytes and a limit of 20,000 rows
-  a call, all in the runner config, and it throws past any of them. Item 1 of section 9 has a unit test for each of
-  these, including a mocked 301 to another host.
+  any of `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy`,
+  `NODE_OPTIONS`, `NODE_USE_ENV_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` or
+  `SSL_CERT_DIR` is set in its environment. It has a request timeout of 10 seconds, a response limit of 5,000,000
+  bytes, a size of at most 5,000 bars a call (the call size of `scripts/data/fetch-deribit-history.js:16`, so a longer
+  range is split into calls) and a limit of 20,000 rows in one read, all in the runner config, and it throws past any
+  of them. Item 1 of section 9 has a unit test for each of
+  these, including a mocked 301 to another host and one test per environment variable above.
 - **Difference from the runner build's interface (comment on #336).** The runner build named three reads: funding rows, the 1-minute close
   and server time. The reader keeps all three, and adds two things the fixed fill and funding rules need. (1) The
   bar's **open**, as well as its close: the fill is the open of the bar starting at 08:00 (section 1.5), which is not
@@ -631,7 +644,8 @@ The state folder has mode 0700, the file is created exclusively and never throug
 before the call returns. The runner calls `createLedger` exactly once: at its first start, when the state folder holds
 no ledger, after the checks on the commit, the config, `CARRY_FWD_POINT0`, the host and the clock (section 6). At every
 later start it calls `openLedger({dir})`, which runs `verifyChain()` and checks that the POINT0 line equals the
-`CARRY_FWD_POINT0` value. `--preflight` calls neither: it reports whether it would create or open. The evaluation also
+`CARRY_FWD_POINT0` value. `--preflight` on the attempt's real state folder calls neither: it reports whether it would create or open. With
+`--scratch-state` it calls them on the scratch folder, as a start would, and records no decision. The evaluation also
 uses `records(kind)`, which returns every record of a kind, oldest first; the runner does not need it. **Difference
 from the runner build's interface:** a sixth kind, `point0`, exists, but only as line 0, written by the creation call; `append`
 cannot write it. The runner build's five kinds and four calls are unchanged.
@@ -651,8 +665,9 @@ the exchange's time when the record was written.
 fields map to the backtest's decision record (`src/strategies/carry.js:187-203`): `pointMs` (its `time`), `barMs`
 (start of the bar whose close is `price`), `price` (its `close`), `rowsUsed` (its `funding_rows`), `coverage`,
 `annualisedFunding` (number or null), `equityBtc` (its `equity`), `positionBefore` (its `current_position`), `direction`
-(-1, 0 or null on a skip), `target` (its `target_position`), `action` (`trade`, `hold` or `skip`), `reason` (the
-strings of `rebalanceDecision`, or the skip reason of `signal`), `orderAmount` and `side` (`buy`, `sell` or null). It adds
+(-1, 0 or null on a skip), `target` (its `target_position`), `action` (`trade`, `hold` or `skip`), `reason` (a closed enum: `at target`, `direction change`, `outside band`, `inside band`, the four strings that
+`rebalanceDecision` returns at `src/strategies/tsmom.js:164-175`, or `coverage` for a skipped day, whose numbers are
+in `rowsUsed` and `coverage`; a test rejects any other string), `orderAmount` and `side` (`buy`, `sell` or null). It adds
 what the live runner must record so that F1 can be checked: `fundingRows` (every row the decision read, as
 `{time_ms, interest_1h}`, the rows with `pointMs - 7 days < time_ms <= pointMs`), `lastRowMs`, `balanceBtc`,
 `retries` (reads retried) and `clockSkewMs`.
@@ -738,24 +753,30 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
   host (the config's host must equal the string `www.deribit.com` exactly, otherwise it refuses to start, before any
   read; a lookalike or `test.deribit.com` is refused), the exchange clock (within 5 s), the ledger (created at the first start, otherwise opened with its hash chain
   verified, section 5.3), and the paper account rebuilt from the ledger against its last snapshot (E4, OF3). Then it waits for the next 08:00
-  point. A start between 08:00 and 08:03 with no decision for that day in the ledger makes it. A later start records the
+  point. A start between 08:00:05 and 08:02:00 with no decision for that day in the ledger makes it. A later start records the
   day as missed. A trade decision of the same day that has no fill is completed by the same fill read until 08:30
   (section 1.5), so a restart in that window does no harm. After a host reboot the unit starts with no login session (lingering). The runner exits with code 0
   after any stop of its own (a risk limit, an operational failure, the end of the test) and when the kill-switch file
   or a `stopped` record exists at start, so `Restart=on-failure` never restarts a stopped test.
 - **Alerting.** One `ALERT | carry-fwd | <what> | <next action>` line on standard error for each risk limit, operational
   failure, missed or skipped day, failed read, reconcile difference and restart. One `STATUS` line a day after the
-  decision: state, the paper account's equity in BTC, the action. Both go to the unit's journal. There is no paging.
+  decision: state, the paper account's equity in BTC, the action. Both are built from allowlisted fields only, and
+  both go to the unit's journal. There is no paging.
   The operator reads the `ALERT` lines once a day.
 - **Liveness watcher.** A separate timer, `carry-fwd-watch.timer` (section 9, item 8), that does not depend on the
-  runner. It runs at 08:15 UTC and then every hour. It checks that the unit is active, that after 08:20 the ledger holds
-  today's `decision` record, and that the ledger's newest `decision` or `snapshot` record is under 25 hours old; while
-  the ledger holds only its POINT0 line, the age is counted from the POINT0 time, so an empty rehearsal ledger does
-  not alert on age. If any check fails it writes one
+  runner. It runs at 08:15 UTC and then every hour. It checks that the unit is active; and, only at or after the POINT0 time read from the
+  ledger's first line, that after 08:20 the ledger holds today's `decision` record and that its newest `decision` or
+  `snapshot` record is under 25 hours old. Before the POINT0 time it checks the unit only, so a ledger that holds only
+  its POINT0 line never alerts on age or on a missing decision. If any check fails it writes one
   `ALERT` line to its own journal and posts it to the operator's existing alert channel, named in the private runbook,
-  once per distinct failure per day, through the operator's alert helper, which runs in the watcher's own unit with
-  its own credential file that the runner's unit cannot read. That credential is the only secret in the design. It is
-  never in the repository, the ledger or the journal. The operator receives the alert; nobody is paged. A unit that hit its restart limit, or
+  once per distinct failure per day, through the operator's alert helper. The watcher runs in its own unit with the
+  same sandbox directives as the runner's (section 9, item 7), the ledger folder bound read-only (`ReadOnlyPaths=`),
+  and its credential delivered by `LoadCredential=` or an equivalent file bound only into that unit, so the runner's
+  unit cannot read it. The credential posts to one channel, can read nothing, and can be revoked on its own. The
+  posted text is built only from fixed templates chosen by `code`, with `values` filled in. That credential is the only
+  secret in the design. It is never in the repository, the ledger or the journal; its leak detection and rotation are in
+  the private runbook. If the post fails, the watcher exits non-zero so that its own unit shows as failed. The operator
+  receives the alert; nobody is paged. A unit that hit its restart limit, or
   died, is found within about an hour this way, not after two missed days. The watcher stands down once the ledger
   holds a `stopped` record. It reads only the ledger and the unit's state, and holds no exchange key. It shares the runner's
   host, so a lost host silences both; that limit is accepted for a paper test, and the operator's daily read of the
@@ -774,7 +795,8 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
   it the runner never records a decision, in any mode**. The reboot and watcher checks need a running unit, which the
   real attempt cannot have before `CARRY_FWD_POINT0` exists. They run on a **rehearsal unit**: a copy of
   `carry-fwd-paper.service` whose `ExecStart` adds `--scratch-state <empty scratch folder>` (which also moves the
-  kill-switch path into that folder), with a throwaway valid `CARRY_FWD_POINT0` on or after 2026-12-09 08:00 UTC.
+  kill-switch path into that folder), with a throwaway valid `CARRY_FWD_POINT0` at least 7 days after the day of the check (and so on or after 2026-12-09
+  08:00 UTC), so that the watcher's decision check never applies to it.
   Because of `--scratch-state` it records no decision even past that time; it only starts, runs its start checks,
   reads public data and waits. It is stopped and removed after the two checks. The checks, in this order:
   - reproduction (section 5.1): `node --max-old-space-size=12000 scripts/forward/carry-evaluate.js --reproduce`. It
@@ -809,9 +831,11 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
     shows the restored values;
   - state folder, the **last** check on the real attempt: `--preflight` without `--scratch-state` is refused if the
     attempt's state folder is not empty or its kill-switch path exists (this is what makes a new attempt start clean,
-    section 3.3). No earlier check writes to that folder, so it is still empty at point 0. After the freeze PR merges,
+    section 3.3). It is run before the freeze PR opens with a throwaway valid `CARRY_FWD_POINT0` set in the shell only,
+    never in the unit, and writes nothing; it is repeated with the real value once the freeze PR has merged. No earlier
+    check writes to that folder, so it is still empty when the real unit first starts. After the freeze PR merges,
     the operator sets `CARRY_FWD_POINT0`, starts the real unit, and enables `carry-fwd-watch.timer`. At point 0 the
-    runner itself repeats the start check of the paper account (an empty ledger past the POINT0 line, no position,
+    runner itself repeats the start check of the paper account (a ledger that holds only its POINT0 line, no position,
     equity exactly 1 BTC) before its first decision, and stops as OF5 if it fails;
   - for an attempt after the first, every check above is repeated.
 
@@ -871,13 +895,13 @@ runner and what runs it; the data build makes the reader, the ledger, the guard 
 | # | Item | Build | Size | Depends on |
 |---|---|---|---|---|
 | 1 | Main-market public data reader (section 5.3): server time, funding rows and 1-minute bars (open and close, single and range) from `public/get_time`, `public/get_funding_rate_history` and `public/get_tradingview_chart_data` only; no credentials; a test that it cannot send a `private/` method or any method outside its allowlist | data | S | |
-| 2 | Paper runner `scripts/forward/carry-paper.js` (#338): the clock, timings and fixed retries of sections 1.4 and 1.5, calling the frozen functions, imported and not copied, with a parity test (on recorded inputs its decisions equal `CarryStrategy`'s); `CARRY_FWD_POINT0`, `CARRY_FWD_EXPECTED_COMMIT` and `CARRY_FWD_CONFIG_SHA256`; the read-only `--preflight` mode; the `--scratch-state <dir>` flag in both preflight and unit mode (section 6); the paper account check at point 0; it constructs no private client, calls no `private/` method, reads no key variable and calls no host but exactly `www.deribit.com`. A test shows that the transitive `require` graph of `scripts/forward/carry-paper.js` excludes `src/app.js`, `src/deribit.js`, `deribit-v2-ws-gitchrisqueen` and `src/engine/livegate.js`, and that the runner reads no `process.env` key that matches `/KEY|SECRET|TOKEN/i` | runner | L | 1, 3 |
+| 2 | Paper runner `scripts/forward/carry-paper.js` (#338): the clock, timings and fixed retries of sections 1.4 and 1.5, calling the frozen functions, imported and not copied, with a parity test (on recorded inputs its decisions equal `CarryStrategy`'s); `CARRY_FWD_POINT0`, `CARRY_FWD_EXPECTED_COMMIT` and `CARRY_FWD_CONFIG_SHA256`; the read-only `--preflight` mode; the `--scratch-state <dir>` flag in both preflight and unit mode (section 6); the paper account check at point 0; it constructs no private client, calls no `private/` method, reads no key variable and calls no host but exactly `www.deribit.com`. A test shows that the transitive `require` graph of `scripts/forward/carry-paper.js` excludes `src/app.js`, `src/deribit.js`, `deribit-v2-ws-gitchrisqueen` and `src/engine/livegate.js`, and that the runner reads no `process.env` key that matches `/KEY|SECRET|TOKEN/i`. Another test shows that with `--scratch-state` the runner records no decision in any mode | runner | L | 1, 3 |
 | 3 | Ledger and snapshots (section 5.3): hash-chained JSON Lines with `createLedger`, `openLedger` and the `append`, `firstLine`, `last`, `verifyChain` and `records` calls, an allowlist per kind with a test that fails on any other key, and the **paper-account module** of section 1.5 (fills, fees, funding, equity as one pure function of the ledger and the public data) that the runner and the evaluation both call | data | M | |
 | 4 | Risk limits RL1, RL2, RL4 and RL5, the kill-switch check and the stop procedure with its paper stop fill, operational checks OF1 to OF6, `ALERT` and `STATUS` lines | runner | M | 2, 3 |
 | 5 | Holdout guard purpose `forward` (#337, in progress): one call per approval id, ranges only at or after 2026-12-01 08:00 UTC, logged in `eval/holdout-access.jsonl` | data | S | |
 | 6 | Evaluation command `scripts/forward/carry-evaluate.js` (section 4.3): C through `run.js`, B from the ledger with the paper-account module, F1 to F5, E1 to E4, the verdict row; and its `--reproduce` mode for the reproduction check of section 5.1 (runs `g2-carry.run.json` on the research period, from the data named in section 6, and compares fills and the hedged-day series with the committed G2 outputs; no network) | data | L | 3, 5 |
-| 7 | The unit and runbook: a public template of `carry-fwd-paper.service` with systemd sandboxing (`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` with only the checkout bound read-only and the state folder bound read-write, `PrivateTmp`, `ReadWritePaths=` the state folder only, `RestrictAddressFamilies=AF_INET AF_INET6`, `CapabilityBoundingSet=` empty) running from a dedicated checkout that the unit cannot write to, and a lockfile install with `npm ci --ignore-scripts`; the private runbook names the host, paths, the alert channel, and the install, start, stop and removal commands. The runner's unit has no secret; the watcher's credential is in section 6 | runner | S | 2 |
-| 8 | Liveness watcher `carry-fwd-watch.timer` and its script (section 6), reading `CARRY_FWD_WATCH_UNIT` and `CARRY_FWD_WATCH_LEDGER` from a drop-in; holds no exchange key; posts through the alert helper in its own unit with its own credential file (section 6) | runner | S | 3, 7 |
+| 7 | The unit and runbook: a public template of `carry-fwd-paper.service` with systemd sandboxing, for the runner's unit, the watcher's unit and the rehearsal unit alike (`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` with only the checkout bound read-only and the state folder bound read-write, `PrivateTmp`, `ReadWritePaths=` the state folder only, `RestrictAddressFamilies=AF_INET AF_INET6`, `CapabilityBoundingSet=` empty) running from a dedicated checkout that the unit cannot write to, and a lockfile install with `npm ci --ignore-scripts`; the private runbook names the host, paths, the alert channel, and the install, start, stop and removal commands. The runner's unit has no secret; the watcher's credential is in section 6 | runner | S | 2 |
+| 8 | Liveness watcher `carry-fwd-watch.timer` and its script (section 6), reading `CARRY_FWD_WATCH_UNIT` and `CARRY_FWD_WATCH_LEDGER` from a drop-in; holds no exchange key; posts through the alert helper in its own sandboxed unit with its own post-only credential, which the runner's unit cannot read (section 6) | runner | S | 3, 7 |
 
 Removed from PR #335's list: the flatten command (old item 9) and #313 (old item 10, order rejections; open and not
 needed because no order is sent, section 5.4). #313 was open on 2026-12-05; so were #337 and #338.
