@@ -18,6 +18,30 @@
  * It does not import `src/backtest/holdout.js` or `src/backtest/trials.js` for the chaining: both load `child_process`
  * and the research tooling, which the runner's module graph must not contain. The chaining is the same sha256 of the
  * line text, and `GENESIS_PREV` is the same 64 zeros as `holdout.GENESIS_PREV`.
+ *
+ * One writer. The module takes no lock: the runner's unit is the only process that appends. Two writers fork the chain;
+ * the fork shows as BAD_CHAIN at the next open, and there is no repair or truncate. The runner must pass
+ * `expectedPoint0` (the CARRY_FWD_POINT0 value) to every `openLedger` call, as section 5.3 requires.
+ *
+ * Every failure is a LedgerError with a fixed message that holds no path and no fragment of the file. After a failed
+ * `append` the handle is not usable: stop, reopen the ledger, and never retry the append on the same handle.
+ *
+ *   code             meaning                                      response (section 3.3)
+ *   BAD_KIND         unknown kind, or point0 given to append      runner bug: stop
+ *   STOPPED          append after the `stopped` line              runner bug: stop
+ *   BAD_RECORD       a record breaks its allowlist                runner bug: stop
+ *   CHANGED          the file is not as this handle left it       OF2 (a second writer or tampering): stop
+ *   SHORT_WRITE      the write did not complete                   OF2 if it follows a create: a half-written
+ *                                                                 ledger.jsonl stays as the record; start a new
+ *                                                                 attempt in a new state folder (section 3.3)
+ *   EMPTY            no ledger, or no line                        OF5 at start, else OF2
+ *   BAD_DIR          the state folder is not a private directory  OF4/OF5: fix the folder, new attempt if written
+ *   BAD_FILE         the file is a symlink, not a regular file,   OF2
+ *                    shared, not ours or cannot be opened
+ *   BAD_CHAIN        the chain, an allowlist or a line is broken  OF2
+ *   POINT0_MISMATCH  the POINT0 line differs from the expected    OF4
+ *   EXISTS           createLedger found a ledger.jsonl            OF5: never overwrite
+ *   IO               any other filesystem error (errno in text)   stop and report
  */
 
 const fs = require('fs');
@@ -111,15 +135,15 @@ const APPENDABLE = Object.freeze(['decision', 'paperFill', 'snapshot', 'alert', 
 const hasKind = (kind) => typeof kind === 'string' && Object.prototype.hasOwnProperty.call(KINDS, kind);
 
 /** The first problem of a record's fields, or null. The record holds the kind's fields only (no seq, kind, prev). */
-function fieldProblem(kind, record) {
+function fieldProblem(kind, record, ignore = []) {
     const spec = KINDS[kind];
     if (!isPlain(record)) {
         return 'record is not a plain object';
     }
-    const have = Object.keys(record);
+    const have = Object.keys(record).filter((k) => !ignore.includes(k));
     const extra = have.find((k) => !Object.prototype.hasOwnProperty.call(spec, k));
     if (extra !== undefined) {
-        return `unexpected key "${extra}"`;
+        return `unexpected key ${JSON.stringify(extra.slice(0, 40))}`;
     }
     const missing = Object.keys(spec).find((k) => !Object.prototype.hasOwnProperty.call(record, k));
     if (missing !== undefined) {
@@ -144,30 +168,123 @@ function checkPoint0Time(record) {
     }
 }
 
-// ---------------------------------------------------------------- reading
-
-/** The lines of the file as text. A torn last line (no newline) is returned as is, flagged by `torn`. */
-function readLines(file) {
-    let text;
+/** Run a filesystem call; any error that is not a LedgerError becomes one, with the errno and no path. */
+function io(fn, code = 'IO') {
     try {
-        text = fs.readFileSync(file, 'utf8');
+        return fn();
     } catch (err) {
-        if (err.code === 'ENOENT') {
-            return {lines: [], torn: false, bytes: 0};
+        if (err instanceof LedgerError) {
+            throw err;
         }
-        throw err;
+        throw new LedgerError(`filesystem error ${err.code || 'unknown'}`, err.code === 'EEXIST' ? 'EXISTS' : code);
     }
-    if (text === '') {
-        return {lines: [], torn: false, bytes: 0};
-    }
-    const parts = text.split('\n');
-    const torn = parts[parts.length - 1] !== '';
-    return {lines: torn ? parts : parts.slice(0, -1), torn, bytes: Buffer.byteLength(text)};
 }
 
 /**
- * Check the whole file: the chain, the contiguous `seq`, the first line's kind, the `stopped` line only last, and
- * every line's allowlist.
+ * A copy of a record made of fresh primitives, arrays and plain objects, read once through property descriptors. An
+ * accessor, a Proxy trap, a sparse array, a symbol key, a function, `undefined` or any `toJSON` (own or not
+ * enumerable) is refused, so what is validated is exactly what is written.
+ */
+function plainCopy(value, depth = 0) {
+    if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) {
+        return value;
+    }
+    const fail = () => {
+        throw new LedgerError('record holds something other than plain data', 'BAD_RECORD');
+    };
+    if (typeof value !== 'object' || depth > 4) {
+        return fail();
+    }
+    const keys = Reflect.ownKeys(value);
+    const dataOf = (key) => {
+        const d = Object.getOwnPropertyDescriptor(value, key);
+        return d && 'value' in d && d.enumerable ? d.value : fail();
+    };
+    if (Array.isArray(value)) {
+        const length = Object.getOwnPropertyDescriptor(value, 'length').value;
+        if (keys.length !== length + 1) {
+            return fail();
+        }
+        return Array.from({length}, (unused, i) => plainCopy(dataOf(String(i)), depth + 1));
+    }
+    if (Object.getPrototypeOf(value) !== Object.prototype) {
+        return fail();
+    }
+    const out = {};
+    for (const key of keys) {
+        if (typeof key !== 'string') {
+            return fail();
+        }
+        Object.defineProperty(out, key, {value: plainCopy(dataOf(key), depth + 1), enumerable: true, writable: true,
+            configurable: true});
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- reading
+
+/** The ledger file must be a regular file with one link, private to its owner, and ours. */
+function checkFileStat(st) {
+    const mine = typeof process.getuid !== 'function' || st.uid === process.getuid();
+    if (!st.isFile() || st.nlink !== 1 || (st.mode & 0o077) !== 0 || !mine) {
+        throw new LedgerError('ledger.jsonl is not a private regular file of this user', 'BAD_FILE');
+    }
+}
+
+/**
+ * Read the file through one descriptor opened without following a symlink (and without blocking on a FIFO), checked
+ * with `fstat`. Returns null when it does not exist.
+ */
+function readFile(file) {
+    if (fs.constants.O_NOFOLLOW === undefined) {
+        throw new LedgerError('O_NOFOLLOW is not available on this platform', 'BAD_FILE');
+    }
+    let fd;
+    try {
+        fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    } catch (err) {
+        if (err.code === 'ENOENT') {
+            return null;
+        }
+        const why = err.code === 'ELOOP' ? 'ledger.jsonl is a symlink' : `cannot open ledger.jsonl (${err.code})`;
+        throw new LedgerError(why, 'BAD_FILE');
+    }
+    try {
+        const st = fs.fstatSync(fd);
+        checkFileStat(st);
+        return {text: fs.readFileSync(fd, 'utf8'), st};
+    } catch (err) {
+        return io(() => {
+            throw err;
+        }, 'BAD_FILE');
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
+/** The lines of the file as text. A torn last line (no newline) is returned as is, flagged by `torn`. */
+function readLines(file) {
+    const read = readFile(file);
+    if (read === null || read.text === '') {
+        return {lines: [], torn: false, bytes: 0, st: read && read.st};
+    }
+    const parts = read.text.split('\n');
+    const torn = parts[parts.length - 1] !== '';
+    return {lines: torn ? parts : parts.slice(0, -1), torn, bytes: Buffer.byteLength(read.text), st: read.st};
+}
+
+function parseLine(text) {
+    try {
+        return JSON.parse(text);
+    } catch (err) {
+        throw new LedgerError('a ledger line is not valid JSON', 'BAD_CHAIN');
+    }
+}
+
+/**
+ * Check the whole file: the chain, the contiguous `seq`, the first line's kind and time, the `stopped` line only last,
+ * every line's allowlist, and that every line is written exactly as `append` writes it (key order, number form, no
+ * duplicate or `__proto__` key).
  * @returns {{ok: boolean, lines: number, headSha256: (string|null), firstBadSeq: (number|null), reason: (string|null)}}
  */
 function checkLines({lines, torn}) {
@@ -192,13 +309,15 @@ function checkLines({lines, torn}) {
         if (entry.kind === 'stopped' && i !== lines.length - 1) {
             return bad('stopped is not the last line');
         }
-        const fields = Object.assign({}, entry);
-        delete fields.seq;
-        delete fields.kind;
-        delete fields.prev;
-        const problem = fieldProblem(entry.kind, fields);
+        const problem = fieldProblem(entry.kind, entry, ['seq', 'kind', 'prev']);
         if (problem) {
             return bad(problem);
+        }
+        if (JSON.stringify(lineObject(i, entry.kind, prev, entry)) !== lines[i]) {
+            return bad('the line is not in the form append writes');
+        }
+        if (i === 0 && Date.parse(entry.point0) !== entry.point0Ms) {
+            return bad('point0 does not name the time of point0Ms');
         }
         prev = sha256(lines[i]);
     }
@@ -217,39 +336,46 @@ class Ledger {
         this._seq = state.lines;
         this._prev = state.headSha256;
         this._bytes = state.bytes;
+        this._dev = state.dev;
+        this._ino = state.ino;
         this._stopped = state.stopped;
     }
 
     /**
      * Add one record. Refuses `point0`, any unknown kind, and any record that is not exactly the kind's allowlist.
-     * The line is written whole with one write, on a descriptor opened for append and never through a symlink, and
-     * flushed before this returns. Refuses to write when the file is not as this handle last left it (another
-     * writer), and after the `stopped` line.
+     * The record is copied once into plain data, and the copy is checked and written. The line is written whole with
+     * one write, on a descriptor opened for append and never through a symlink, and flushed before this returns.
+     * Refuses to write when the file is not the one, at the size, that this handle last left (another writer), and
+     * after the `stopped` line.
      * @returns {Object} the line as written (`seq`, `kind`, `prev`, then the fields)
      */
     append(kind, record) {
         if (kind === 'point0' || !hasKind(kind)) {
-            throw new LedgerError(`cannot append kind ${JSON.stringify(String(kind))}`, 'BAD_KIND');
+            throw new LedgerError('cannot append this kind', 'BAD_KIND');
         }
         if (this._stopped) {
             throw new LedgerError('the ledger holds its stopped line; nothing can follow it', 'STOPPED');
         }
-        const problem = fieldProblem(kind, record);
+        const copy = plainCopy(record);
+        const problem = fieldProblem(kind, copy);
         if (problem) {
             throw new LedgerError(`${kind}: ${problem}`, 'BAD_RECORD');
         }
-        const entry = lineObject(this._seq, kind, this._prev, record);
-        const text = JSON.stringify(entry);
+        const text = JSON.stringify(lineObject(this._seq, kind, this._prev, copy));
         const data = Buffer.from(text + '\n');
-        const fd = fs.openSync(this.file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW);
+        const flags = fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW;
+        const fd = io(() => fs.openSync(this.file, flags), 'BAD_FILE');
         try {
-            if (fs.fstatSync(fd).size !== this._bytes) {
-                throw new LedgerError('the ledger changed since this handle wrote to it', 'CHANGED');
-            }
-            if (fs.writeSync(fd, data) !== data.length) {
-                throw new LedgerError('short write to the ledger', 'SHORT_WRITE');
-            }
-            fs.fsyncSync(fd);
+            io(() => {
+                const st = fs.fstatSync(fd);
+                if (st.size !== this._bytes || st.dev !== this._dev || st.ino !== this._ino) {
+                    throw new LedgerError('the ledger changed since this handle wrote to it', 'CHANGED');
+                }
+                if (fs.writeSync(fd, data) !== data.length) {
+                    throw new LedgerError('short write to the ledger', 'SHORT_WRITE');
+                }
+                fs.fsyncSync(fd);
+            });
         } finally {
             fs.closeSync(fd);
         }
@@ -262,7 +388,7 @@ class Ledger {
 
     /** The POINT0 line, parsed. */
     firstLine() {
-        return JSON.parse(this.firstLineText());
+        return parseLine(this.firstLineText());
     }
 
     /** The POINT0 line as written, without its newline. */
@@ -280,19 +406,16 @@ class Ledger {
         return all.length ? all[all.length - 1] : null;
     }
 
-    /** Every record of a kind, oldest first. */
+    /** Every record of a kind, oldest first. A torn or invalid line is a BAD_CHAIN error. */
     records(kind) {
         if (!hasKind(kind)) {
-            throw new LedgerError(`unknown kind ${JSON.stringify(String(kind))}`, 'BAD_KIND');
+            throw new LedgerError('unknown kind', 'BAD_KIND');
         }
-        const out = [];
-        for (const line of readLines(this.file).lines) {
-            const entry = JSON.parse(line);
-            if (entry.kind === kind) {
-                out.push(entry);
-            }
+        const {lines, torn} = readLines(this.file);
+        if (torn) {
+            throw new LedgerError('the last line has no newline', 'BAD_CHAIN');
         }
-        return out;
+        return lines.map(parseLine).filter((entry) => entry.kind === kind);
     }
 
     /** @returns {{ok: boolean, lines: number, headSha256: (string|null), firstBadSeq: (number|null)}} */
@@ -302,86 +425,92 @@ class Ledger {
     }
 }
 
-/** The state folder: a real directory (created with mode 0700 when absent), not a symlink, no access for others. */
+/** The state folder: a real directory (created with mode 0700 when absent), not a symlink, ours, closed to others. */
 function stateDir(dir, create) {
     if (typeof dir !== 'string' || dir === '') {
         throw new LedgerError('dir is required', 'BAD_DIR');
     }
     if (create) {
-        fs.mkdirSync(dir, {recursive: true, mode: 0o700});
+        io(() => fs.mkdirSync(dir, {recursive: true, mode: 0o700}), 'BAD_DIR');
     }
-    const st = fs.lstatSync(dir);
+    const st = io(() => fs.lstatSync(dir), 'BAD_DIR');
     if (!st.isDirectory()) {
         throw new LedgerError('the state folder is not a directory or is a symlink', 'BAD_DIR');
     }
-    if ((st.mode & 0o077) !== 0) {
-        throw new LedgerError('the state folder must have mode 0700', 'BAD_DIR');
+    if ((st.mode & 0o077) !== 0 || (typeof process.getuid === 'function' && st.uid !== process.getuid())) {
+        throw new LedgerError('the state folder must have mode 0700 and belong to this user', 'BAD_DIR');
     }
 }
 
 /**
  * Create `<dir>/ledger.jsonl` with the POINT0 line. Fails when the file exists. The file is created exclusively, with
- * mode 0600, and never through a symlink; the folder must be mode 0700.
+ * mode 0600, and never through a symlink; the folder must be mode 0700. A write that does not complete throws
+ * SHORT_WRITE and leaves the file: see the table above.
  * @param {Object} options
  * @param {string} options.dir
  * @param {Object} options.point0  the fields of the POINT0 line (section 5.3), without seq, kind and prev
  */
 function createLedger({dir, point0} = {}) {
     stateDir(dir, true);
-    const problem = fieldProblem('point0', point0);
+    const copy = plainCopy(point0);
+    const problem = fieldProblem('point0', copy);
     if (problem) {
         throw new LedgerError(`point0: ${problem}`, 'BAD_RECORD');
     }
-    checkPoint0Time(point0);
-    const text = JSON.stringify(lineObject(0, 'point0', GENESIS_PREV, point0));
+    checkPoint0Time(copy);
+    const text = JSON.stringify(lineObject(0, 'point0', GENESIS_PREV, copy));
     const data = Buffer.from(text + '\n');
     const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW;
-    const fd = fs.openSync(path.join(dir, LEDGER_FILE), flags, 0o600);
+    const fd = io(() => fs.openSync(path.join(dir, LEDGER_FILE), flags, 0o600));
+    let st;
     try {
-        fs.writeSync(fd, data);
-        fs.fsyncSync(fd);
+        io(() => {
+            if (fs.writeSync(fd, data) !== data.length) {
+                throw new LedgerError('short write to the ledger', 'SHORT_WRITE');
+            }
+            fs.fsyncSync(fd);
+            st = fs.fstatSync(fd);
+        });
     } finally {
         fs.closeSync(fd);
     }
-    return new Ledger(dir, {lines: 1, headSha256: sha256(text), bytes: data.length, stopped: false});
+    return new Ledger(dir, {lines: 1, headSha256: sha256(text), bytes: data.length, dev: st.dev, ino: st.ino,
+        stopped: false});
 }
 
 /**
  * Open an existing ledger: runs `verifyChain` and throws when it fails. With `expectedPoint0` (the POINT0 fields as an
- * object, or as the JSON text of the whole line or of its fields) it also requires the first line to equal it.
+ * object, or as the JSON text of the whole line or of its fields) it also requires the first line to equal it. The
+ * runner always passes it (section 5.3); the module cannot know the value.
  */
 function openLedger({dir, expectedPoint0} = {}) {
     stateDir(dir, false);
-    const file = path.join(dir, LEDGER_FILE);
-    if (fs.lstatSync(file).isSymbolicLink()) {
-        throw new LedgerError('ledger.jsonl is a symlink', 'BAD_DIR');
+    const read = readLines(path.join(dir, LEDGER_FILE));
+    if (!read.st) {
+        throw new LedgerError('there is no ledger in the state folder', 'EMPTY');
     }
-    const read = readLines(file);
     const check = checkLines(read);
     if (!check.ok) {
         throw new LedgerError(`ledger chain check failed at seq ${check.firstBadSeq}: ${check.reason}`, 'BAD_CHAIN');
     }
     if (expectedPoint0 !== undefined && expectedPoint0 !== null) {
-        let want = typeof expectedPoint0 === 'string' ? JSON.parse(expectedPoint0) : expectedPoint0;
-        want = Object.assign({}, want);
-        delete want.seq;
-        delete want.kind;
-        delete want.prev;
-        if (fieldProblem('point0', want)) {
-            throw new LedgerError('the expected POINT0 value is not a POINT0 record', 'POINT0_MISMATCH');
+        const notPoint0 = new LedgerError('the expected POINT0 value is not a POINT0 record', 'POINT0_MISMATCH');
+        let want;
+        try {
+            want = typeof expectedPoint0 === 'string' ? JSON.parse(expectedPoint0) : plainCopy(expectedPoint0);
+        } catch (err) {
+            throw notPoint0;
         }
-        const got = JSON.parse(read.lines[0]);
-        delete got.seq;
-        delete got.kind;
-        delete got.prev;
-        if (JSON.stringify(lineObject(0, 'point0', GENESIS_PREV, want)) !==
-            JSON.stringify(lineObject(0, 'point0', GENESIS_PREV, got))) {
+        if (fieldProblem('point0', want, ['seq', 'kind', 'prev'])) {
+            throw notPoint0;
+        }
+        if (JSON.stringify(lineObject(0, 'point0', GENESIS_PREV, want)) !== read.lines[0]) {
             throw new LedgerError('the POINT0 line differs from the expected value', 'POINT0_MISMATCH');
         }
     }
-    const lastKind = JSON.parse(read.lines[read.lines.length - 1]).kind;
-    return new Ledger(dir, {lines: check.lines, headSha256: check.headSha256, bytes: read.bytes,
-        stopped: lastKind === 'stopped'});
+    const lastKind = parseLine(read.lines[read.lines.length - 1]).kind;
+    return new Ledger(dir, {lines: check.lines, headSha256: check.headSha256, bytes: read.bytes, dev: read.st.dev,
+        ino: read.st.ino, stopped: lastKind === 'stopped'});
 }
 
 module.exports = {

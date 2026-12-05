@@ -305,7 +305,7 @@ describe('verifyChain', () => {
     test('an edited line fails at the line after it', () => {
         const ledger = build();
         const lines = linesOf();
-        lines[2] = lines[2].replace('"price":100000.5', '"price":100000.0');
+        lines[2] = lines[2].replace('"price":100000.5', '"price":100000.25');
         rewrite(lines);
         expect(ledger.verifyChain()).toMatchObject({ok: false, lines: 5, firstBadSeq: 3});
     });
@@ -410,4 +410,229 @@ test('the module graph requires only fs, path and crypto', () => {
     const required = [...source.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]).sort();
     expect(required).toEqual(['crypto', 'fs', 'path']);
     expect(source).not.toMatch(/private\/|API_KEY|API_SECRET|process\.env/);
+});
+
+describe('hardening (gauntlet round 1)', () => {
+    const rawAlert = (prev, seq, body) => `{"seq":${seq},"kind":"alert","prev":"${prev}",${body}}`;
+    const FIELDS = '"atMs":1,"code":"read-failed","pointMs":null,"positionUsd":null,"values":[]';
+    const appendRaw = (text) => {
+        fs.writeFileSync(fileOf(), fs.readFileSync(fileOf(), 'utf8') + text + '\n');
+    };
+    const headHash = () => sha256(linesOf()[linesOf().length - 1]);
+
+    test('a correctly chained line in the exact form append writes verifies (the control)', () => {
+        const ledger = fresh();
+        appendRaw(rawAlert(headHash(), 1, FIELDS));
+        expect(ledger.verifyChain()).toMatchObject({ok: true, lines: 2});
+    });
+
+    test.each([
+        ['an own __proto__ key', `${FIELDS},"__proto__":1`],
+        ['a duplicate key', `${FIELDS},"atMs":1`],
+        ['keys in another order', '"code":"read-failed","atMs":1,"pointMs":null,"positionUsd":null,"values":[]'],
+        ['a number in another form (1.0)', FIELDS.replace('"atMs":1', '"atMs":1.0')],
+        ['an escaped character', FIELDS.replace('read-failed', 'read\\u002dfailed')],
+    ])('a chained line with %s fails at that line', (name, body) => {
+        const ledger = fresh();
+        appendRaw(rawAlert(headHash(), 1, body));
+        expect(ledger.verifyChain()).toMatchObject({ok: false, firstBadSeq: 1});
+        expect(() => openLedger({dir})).toThrow(/chain check failed/);
+    });
+
+    test('a line 0 whose point0 and point0Ms disagree fails verifyChain', () => {
+        const ledger = fresh();
+        const later = POINT0.point0Ms + 86400000;
+        const forged = linesOf()[0].replace(`"point0Ms":${POINT0.point0Ms}`, `"point0Ms":${later}`);
+        fs.writeFileSync(fileOf(), forged + '\n');
+        expect(ledger.verifyChain()).toMatchObject({ok: false, firstBadSeq: 0});
+    });
+
+    test('openLedger without expectedPoint0 opens a valid ledger (the runner must pass it; see the header)', () => {
+        fresh();
+        expect(openLedger({dir}).firstLine().attemptId).toBe('carry-paper-1');
+    });
+
+    test('a short write on create throws SHORT_WRITE and leaves the half-written file as the record', () => {
+        const real = fs.writeSync;
+        const spy = jest.spyOn(fs, 'writeSync').mockImplementationOnce((fd, data) => real(fd, data.subarray(0, 1)));
+        let error;
+        try {
+            fresh();
+        } catch (err) {
+            error = err;
+        } finally {
+            spy.mockRestore();
+        }
+        expect(error).toBeInstanceOf(LedgerError);
+        expect(error.code).toBe('SHORT_WRITE');
+        expect(fs.existsSync(fileOf())).toBe(true);
+        expect(() => fresh()).toThrow(expect.objectContaining({code: 'EXISTS'}));
+        expect(() => openLedger({dir})).toThrow(expect.objectContaining({code: 'BAD_CHAIN'}));
+    });
+
+    test('a short write on append throws SHORT_WRITE, and the handle is then unusable', () => {
+        const ledger = fresh();
+        const real = fs.writeSync;
+        const spy = jest.spyOn(fs, 'writeSync').mockImplementationOnce((fd, data) => real(fd, data.subarray(0, 1)));
+        try {
+            expect(() => ledger.append('alert', SAMPLES.alert)).toThrow(expect.objectContaining({code: 'SHORT_WRITE'}));
+        } finally {
+            spy.mockRestore();
+        }
+        expect(() => ledger.append('alert', SAMPLES.alert)).toThrow(expect.objectContaining({code: 'CHANGED'}));
+    });
+
+    test('a torn last line makes records, last, firstLine and openLedger throw BAD_CHAIN, not a raw error', () => {
+        const ledger = fresh();
+        ledger.append('alert', SAMPLES.alert);
+        fs.writeFileSync(fileOf(), fs.readFileSync(fileOf(), 'utf8').slice(0, -1));
+        for (const call of [() => ledger.records('decision'), () => ledger.last('decision'),
+            () => openLedger({dir})]) {
+            expect(call).toThrow(expect.objectContaining({code: 'BAD_CHAIN'}));
+        }
+        fs.writeFileSync(fileOf(), 'not json\n');
+        expect(() => ledger.firstLine()).toThrow(expect.objectContaining({code: 'BAD_CHAIN'}));
+        expect(() => ledger.records('alert')).toThrow(expect.objectContaining({code: 'BAD_CHAIN'}));
+        fs.writeFileSync(fileOf(), '');
+        expect(() => ledger.firstLine()).toThrow(expect.objectContaining({code: 'EMPTY'}));
+    });
+
+    test('every error code in the module is in the table of the header', () => {
+        const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'forward', 'ledger.js'), 'utf8');
+        const header = source.slice(0, source.indexOf('const fs'));
+        const errno = ['ENOENT', 'ELOOP', 'EEXIST'];
+        const used = [...new Set([...source.matchAll(/'([A-Z][A-Z0-9_]{3,})'(?=\)|,)/g)].map((m) => m[1]))]
+            .filter((c) => !errno.includes(c));
+        for (const code of ['BAD_KIND', 'STOPPED', 'BAD_RECORD', 'CHANGED', 'SHORT_WRITE', 'EMPTY', 'BAD_DIR',
+            'BAD_FILE', 'BAD_CHAIN', 'POINT0_MISMATCH', 'EXISTS', 'IO']) {
+            expect(header).toContain(code);
+        }
+        for (const code of used) {
+            expect(header).toContain(code);
+        }
+    });
+
+    describe('what is written is what was checked', () => {
+        const appendCopy = (record) => () => {
+            fs.rmSync(dir, {recursive: true, force: true});
+            return fresh().append('alert', record);
+        };
+        const base = () => clone(SAMPLES.alert);
+        const throwsClean = (call) => {
+            expect(call).toThrow(expect.objectContaining({code: 'BAD_RECORD'}));
+            expect(fs.existsSync(fileOf()) ? linesOf() : []).toHaveLength(fs.existsSync(fileOf()) ? 1 : 0);
+        };
+
+        test('a getter that returns another value on the second read is refused', () => {
+            let reads = 0;
+            const record = base();
+            const get = () => (reads++ === 0 ? 'read-failed' : '/home/x');
+            Object.defineProperty(record, 'code', {enumerable: true, get});
+            throwsClean(appendCopy(record));
+        });
+
+        test('a Proxy, a sparse array, a toJSON on an array or an element, and a symbol key are refused', () => {
+            const sparse = base();
+            sparse.values = [1, , 3]; // eslint-disable-line no-sparse-arrays
+            throwsClean(appendCopy(sparse));
+            const arr = base();
+            arr.values = [1];
+            arr.values.toJSON = () => '/home/x';
+            throwsClean(appendCopy(arr));
+            const row = clone(SAMPLES.decision);
+            const element = {time_ms: 1, interest_1h: 0.1};
+            Object.defineProperty(element, 'toJSON', {value: () => '/home/x', enumerable: false});
+            row.fundingRows = [element];
+            fs.rmSync(dir, {recursive: true, force: true});
+            expect(() => fresh().append('decision', row)).toThrow(expect.objectContaining({code: 'BAD_RECORD'}));
+            const sym = base();
+            sym[Symbol('s')] = 1;
+            throwsClean(appendCopy(sym));
+        });
+
+        test('a Proxy is read once, through its descriptors: the line holds the validated copy', () => {
+            const ledger = fresh();
+            const proxy = new Proxy(base(), {get: () => '/home/x'});
+            expect(ledger.append('alert', proxy).code).toBe('read-failed');
+            expect(linesOf()[1]).not.toContain('/home/x');
+        });
+
+        test('an own __proto__ key in a record is an extra key', () => {
+            const record = JSON.parse('{"atMs":1,"code":"read-failed","pointMs":null,"positionUsd":null,"values":[],' +
+                '"__proto__":1}');
+            expect(() => fresh().append('alert', record)).toThrow(/unexpected key/);
+        });
+
+        test('undefined, functions and class instances are refused', () => {
+            for (const bad of [undefined, () => 1, new Date(0), new Map(), Object.create(null)]) {
+                const record = base();
+                record.values = [bad];
+                expect(() => fresh().append('alert', record)).toThrow(LedgerError);
+                fs.rmSync(dir, {recursive: true, force: true});
+            }
+        });
+    });
+
+    describe('the file and the folder', () => {
+        test('readers refuse a FIFO, a hard-linked file and a file that others can read', () => {
+            const ledger = fresh();
+            const link = path.join(dir, 'other-name');
+            fs.linkSync(fileOf(), link);
+            for (const call of [() => ledger.verifyChain(), () => ledger.records('alert'), () => ledger.firstLine(),
+                () => openLedger({dir})]) {
+                expect(call).toThrow(expect.objectContaining({code: 'BAD_FILE'}));
+            }
+            fs.rmSync(link);
+            fs.chmodSync(fileOf(), 0o644);
+            expect(() => ledger.verifyChain()).toThrow(expect.objectContaining({code: 'BAD_FILE'}));
+            fs.chmodSync(fileOf(), 0o600);
+            expect(ledger.verifyChain().ok).toBe(true);
+            fs.rmSync(fileOf());
+            require('child_process').execFileSync('mkfifo', [fileOf()]);
+            expect(() => ledger.verifyChain()).toThrow(expect.objectContaining({code: 'BAD_FILE'}));
+        });
+
+        test('a same-size file renamed over the ledger is CHANGED on the next append', () => {
+            const ledger = fresh();
+            const copy = path.join(dir, 'copy');
+            fs.writeFileSync(copy, fs.readFileSync(fileOf()), {mode: 0o600});
+            fs.renameSync(copy, fileOf());
+            expect(() => ledger.append('alert', SAMPLES.alert)).toThrow(expect.objectContaining({code: 'CHANGED'}));
+        });
+
+        test('errors carry no path, no newline and no attacker text', () => {
+            const ledger = fresh();
+            const record = JSON.parse('{"a\\nb":1}');
+            let message = '';
+            try {
+                ledger.append('alert', Object.assign(clone(SAMPLES.alert), record));
+            } catch (err) {
+                message = err.message;
+            }
+            expect(message).toMatch(/unexpected key/);
+            expect(message).not.toMatch(/\n/);
+            fs.rmSync(fileOf());
+            fs.mkdirSync(fileOf());
+            for (const call of [() => openLedger({dir}), () => ledger.verifyChain(), () => ledger.append('alert',
+                SAMPLES.alert)]) {
+                try {
+                    call();
+                } catch (err) {
+                    expect(err).toBeInstanceOf(LedgerError);
+                    expect(err.message).not.toContain(dir);
+                }
+            }
+            fs.writeFileSync(path.join(path.dirname(dir), 'afile'), '');
+            expect(() => createLedger({dir: path.join(path.dirname(dir), 'afile', 'x'), point0: POINT0}))
+                .toThrow(LedgerError);
+        });
+
+        test('a missing ledger is EMPTY, and a state folder that is a file is BAD_DIR', () => {
+            fs.mkdirSync(dir, {mode: 0o700});
+            expect(() => openLedger({dir})).toThrow(expect.objectContaining({code: 'EMPTY'}));
+            fs.rmSync(dir, {recursive: true});
+            fs.writeFileSync(dir, '');
+            expect(() => openLedger({dir})).toThrow(expect.objectContaining({code: 'BAD_DIR'}));
+        });
+    });
 });
