@@ -130,7 +130,7 @@ quoted anywhere else makes the block invalid. Inside the block:
 
 Lines outside the markers never list an id. The tests pass the document path as `options.forwardFreezeDoc`; the default is the committed document.
 
-**The document is read from the working tree.** The guard reads that file from the working tree of the checkout it runs in, not from a git object, so a change to the freeze block that is not committed is read as written. For the checkout the carry paper runner runs in, the unit's clean-tree check at start and the runner's commit check at every start and daily check make that tree the forward frozen commit's. The evaluation command runs in a clean checkout, and the guard logs that checkout's HEAD commit.
+**The document is read from the working tree.** The guard reads that file from the working tree of the checkout it runs in, not from a git object, so a change to the freeze block that is not committed is read as written. For the checkout the carry paper runner runs in, the unit's clean-tree check at start and the runner's commit check at every start and daily check make that tree the forward frozen commit's. The evaluation command runs in a clean checkout of the commit that merged the freeze PR, where the freeze block is filled, and the guard logs that checkout's HEAD commit.
 
 ## Id length and the append lock
 

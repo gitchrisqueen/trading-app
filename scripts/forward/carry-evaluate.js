@@ -22,7 +22,8 @@
  * that `scripts/data/fetch-deribit-history.js` wrote. It writes no trial: C is run with the backtest's replay
  * function, which needs none, and nothing is written into eval/trials/.
  *
- * Run it from the repository root, in a clean checkout of the forward frozen commit: the guard logs `git rev-parse
+ * Run it from the repository root, in a clean checkout of the commit that merged the freeze PR (the forward frozen
+ * commit with the freeze block filled; see --help): the guard logs `git rev-parse
  * HEAD`, and the config and data paths are relative to the root. The guard's log is eval/holdout-access.jsonl.
  * The heap flag above is the doc's; the window needs far less than the `--reproduce` run.
  *
@@ -72,7 +73,11 @@ class UsageError extends Error {
 
 /** What the operator needs at 2 a.m., printed by `--help`: refusals, what each spends, and where the facts are. */
 const RUNBOOK = [
-    'Run from the repository root, in a clean git checkout of the forward frozen commit (the guard logs HEAD).',
+    'Run from the repository root, in a clean checkout of the commit that merged the freeze PR: the forward frozen',
+    'commit with only the freeze block filled. The guard reads the freeze block from this working tree (the frozen',
+    'commit itself has it unfilled and is refused with FORWARD_NOT_FROZEN) and logs HEAD. Before you run, check:',
+    '`git status --porcelain` prints nothing and exits 0, and `git rev-parse HEAD` names that merge commit. If',
+    'either is wrong, fix the checkout first: an allowed read through the wrong tree is spent.',
     '--reproduce (alone): runs g2-carry.run.json on the research period from data/deribit/BTC-PERPETUAL/ (fetched',
     'earlier with `npm run fetch:deribit -- --instrument BTC-PERPETUAL --to 2025-12-01`, kept out of the repository)',
     'and compares the fills and the hedged-day series with the committed G2 outputs. No network, no guarded read.',

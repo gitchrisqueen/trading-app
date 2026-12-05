@@ -428,6 +428,7 @@ describe('the command line and its edges', () => {
             expect(help).toMatch(/BAD_RANGE is\s+refused before anything is logged/);
             expect(help).toMatch(/LOG_LOCKED[^]*holdout-access\.jsonl\.lock[^]*trash/);
             expect(help).toMatch(/READ_OPEN[^]*already open/);
+            expect(help).toMatch(/commit that merged the freeze PR[^]*FORWARD_NOT_FROZEN[^]*git status --porcelain/);
             const a = attempt({days: 6});
             const evalDir = guardDir();
             const out = path.join(tmp(), 'out');

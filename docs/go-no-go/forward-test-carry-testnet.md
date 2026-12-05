@@ -125,7 +125,7 @@ The freeze block stays unfilled.
 
 | Where | What errata 4 records |
 |---|---|
-| 1.4, 1.5 | The final decision try runs at 08:01:50, or when the request already open ends, whichever is later. Only the 08:01:45 try can be open then, and it ends by 08:01:55 at the latest, so the final try starts between 08:01:50 and 08:01:55, always inside the 08:02:00 deadline. There is never more than one request in flight. This replaces "one final try at exactly 08:01:50, and it starts regardless of an open try" |
+| 1.4, 1.5 | The final decision try runs at 08:01:50, or when the request already open ends, whichever is later. Only the 08:01:45 try can be open then, and it ends by 08:01:55 at the latest, so the final try starts between 08:01:50 and 08:01:55, before the 08:02:00 deadline; a read that completes after 08:02:00 is not held at 08:02:00 and counts as no read (`read-failed`, day missed). There is never more than one request in flight. This replaces "one final try at exactly 08:01:50, and it starts regardless of an open try" |
 | 3.3, 6 | The clean-tree check is the exact `ExecStartPre=` form merged in PR #359, quoted in section 3.3 under the OF table. It fails the start on any output and also when git itself fails, and it prints an `ALERT`. It replaces errata 2's `test -z "$(git status --porcelain)"` in section 3.3 (OF4) and in the errata 2 row for section 3.3, because that form passes when git fails |
 | 4.1 | The E4 row says why E4 skips restart snapshots (a restart snapshot is the rebuild's own output) and that E4 is therefore stricter than the runner's OF3 on a ledger with more than one restart. The count check of restart snapshots against restart alerts is per ledger. A `restart` alert whose `seq` is not an integer is an E4 exception (`checkE4` in `src/forward/evaluate.js`) |
 | 4.3 | The line that said `carry-evaluate.js` does not exist yet is corrected. The command reads the bars only inside the forward grant and refuses a range no open grant covers (`BARS_OUTSIDE_GRANT`). Its `--help` gains `LOG_LOCKED` and `READ_OPEN`, and says that `BAD_RANGE` is refused before anything is logged. The guard reads the freeze document from the working tree of the checkout it runs in |
@@ -289,9 +289,10 @@ from its first try until its deadline, with one exception named below, and every
 on a 10 s grid from 08:00:05 (08:00:05, 08:00:15, ... 08:01:45), plus **one final try**, which is off the grid and is
 the one exception to the 10 s spacing. The final try runs at 08:01:50, or when the request already open ends,
 whichever is later (errata 4). Only the 08:01:45 try can still be open at 08:01:50, and it ends at the latest at
-08:01:55, by its own 10 s timeout; so the final try starts between 08:01:50 and 08:01:55, always inside the
-08:02:00 deadline. There is never more than one request in flight: the final try waits for an open request and
-never runs beside it. The reader makes no
+08:01:55, by its own 10 s timeout; so the final try starts between 08:01:50 and 08:01:55, before the 08:02:00
+deadline. The deadline binds what is held, not only when a try starts: by the rule of the table below, a read that
+completes after 08:02:00 is not held at 08:02:00 and counts as no read (`read-failed`, day missed, OF1). There is
+never more than one request in flight: the final try waits for an open request and never runs beside it. The reader makes no
 retries of its own (section 5.3); every try is the runner's. On the **decision read**, a non-retriable error (a
 `PublicReadError` with `retriable` false, such as `bad-shape`, section 5.3) ends that read's tries at once: no decision
 is made, the runner writes an `alert` record with code `read-failed`, the position is kept, and the day counts as
@@ -300,7 +301,7 @@ of section 6.
 
 | Read | First try | Deadline | Rule and failure |
 |---|---|---|---|
-| Server time, the funding rows and the 07:59 close, for the decision | 08:00:05 | 08:02:00 (the final try starts at 08:01:50, or when the request already open ends, whichever is later, and so no later than 08:01:55; never more than one request in flight) | The runner decides at the **first read at which the row stamped 08:00 and the 07:59 close are both held**. If the 07:59 close is not held at 08:02:00, **no decision is made**: the runner writes an `alert` record with code `read-failed`, the day counts as missed (OF1), and the position is kept as for a skipped day. It never decides on a guess or a stale value. If the 07:59 close is held and the row stamped 08:00 is not, the runner decides at 08:02:00 on the rows then held, and the record names them. A row that arrives later is logged as `late-row` and never changes the decision |
+| Server time, the funding rows and the 07:59 close, for the decision | 08:00:05 | 08:02:00 (the final try starts at 08:01:50, or when the request already open ends, whichever is later, and so no later than 08:01:55; never more than one request in flight; a read that completes after 08:02:00 counts as no read) | The runner decides at the **first read at which the row stamped 08:00 and the 07:59 close are both held**. If the 07:59 close is not held at 08:02:00, **no decision is made**: the runner writes an `alert` record with code `read-failed`, the day counts as missed (OF1), and the position is kept as for a skipped day. It never decides on a guess or a stale value. If the 07:59 close is held and the row stamped 08:00 is not, the runner decides at 08:02:00 on the rows then held, and the record names them. A row that arrives later is logged as `late-row` and never changes the decision |
 | The bar that starts 08:00:00, for the fill | 08:01:10 | 08:30:00 (the last try starts at 08:29:50) | If the bar cannot be read by 08:30:00 the paper fill is not recorded: the runner writes an `alert` (`read-failed`) and the attempt stops as OF6. A later read of the same bar would not be a guess, but a missing fill cannot be left open: the account would be in the wrong state at the next decision. After a restart the runner completes a trade decision of the same day that has no fill, by the same read, until 08:30:00 |
 
 The decision is recorded within 60 seconds of the read that made it, and so by 08:03:00, which is the end of the E1
@@ -581,7 +582,7 @@ The test passes only if every criterion holds and the result is not "Too few to 
 
 ### 4.3 Recomputing the expectation, after the test, by a fixed command
 
-After point P, in a clean checkout of the forward frozen commit:
+After point P, in a clean checkout of the commit that merged the freeze PR (the forward frozen commit with only the freeze block filled, section 5.1; the guard reads that filled block from this working tree, so the frozen commit itself, whose block is unfilled, is refused with `FORWARD_NOT_FROZEN`). Before the run, `git status --porcelain` must print nothing and exit 0, and `git rev-parse HEAD` must name that merge commit; the guard logs it, and an allowed read through a wrong tree is spent:
 
 ```bash
 node scripts/data/fetch-deribit-history.js --instrument BTC-PERPETUAL --to <E plus 1 hour, ISO time>
@@ -627,8 +628,8 @@ The guard reads the freeze document from the working tree of the checkout it run
 not a git object: [eval-holdout.md](../eval-holdout.md), "The forward approval id is pinned"). A change to the
 freeze block that is not committed would therefore be read. For the checkout the runner runs in, the unit's
 clean-tree check at start (section 3.3, OF4) and the runner's commit check at every start and daily check make that
-tree the frozen commit's. For the evaluation, the operator runs the command in a clean checkout, as the command's
-`--help` says, and the guard logs that checkout's HEAD commit.
+tree the frozen commit's. For the evaluation, the operator runs the command in a clean checkout of the commit that merged the freeze PR
+(the one command above says), where the freeze block is filled, and the guard logs that checkout's HEAD commit.
 
 A command that refuses or fails leaves the verdict "Incomplete" until it runs. A refusal before the guard call spends
 nothing and may be retried. After the guard call the read is spent, and a second read needs a new approval id, which
@@ -906,7 +907,7 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
   host (the config's host must equal the string `www.deribit.com` exactly, otherwise it refuses to start, before any
   read; a lookalike or `test.deribit.com` is refused), the exchange clock (within 5 s), the ledger (created at the first start, otherwise opened with its hash chain
   verified, section 5.3), and the paper account rebuilt from the ledger against its last snapshot (E4, OF3). Then it waits for the next 08:00
-  point. A start between 08:00:05 and 08:01:50 with no decision for that day in the ledger makes it. A later start records the
+  point. A start between 08:00:05 and 08:01:50 with no decision for that day in the ledger makes it (the delay of errata 4 applies only to a try that is already in a request, not to a fresh start). A later start records the
   day as missed, as a `read-failed` alert. A trade decision of the same day that has no fill is completed by the same fill read until 08:30
   (section 1.5), so a restart in that window does no harm. After a host reboot the unit starts with no login session (lingering). The runner exits with code 0
   after any stop of its own (a risk limit, an operational failure, the end of the test) and when the kill-switch file
