@@ -13,7 +13,9 @@
  * from the ledger's paper fills and the final public data equals every runner snapshot at its point (E3), the running
  * peaks moved only by daily snapshots (ruling 5). A second part feeds the reader a funding row off the hour and a bar
  * with no valid price: the reader throws a non-retriable `bad-shape`, a decision read becomes a missed day and a fill
- * read stops the attempt as OF6.
+ * read stops the attempt as OF6. A last part (#394) restarts the runner between point 0's daily snapshot and its
+ * decision, on the real ledger, paper-account module and #339 hooks with a fake reader: no false OF5, and point 0
+ * decides as it would have with no restart.
  *
  * No network: the only `fetch` is the fake one, injected here, in a test file.
  */
@@ -26,6 +28,7 @@ const runner = require('../scripts/forward/carry-paper');
 const {createPublicReader} = require('../src/forward/publicreader');
 const {openLedger} = require('../src/forward/ledger');
 const paper = require('../src/forward/paperaccount');
+const limits = require('../scripts/forward/carry-paper-limits');
 const D = require('../__mocks__/carryPaperDoubles');
 
 const S = 1000;
@@ -115,27 +118,38 @@ const dropHome = () => fs.rmSync(home, {recursive: true, force: true});
 
 const STATE = () => path.join(home, CONFIG.stateDir);
 
-/** One start of the runner, through main(), until the virtual horizon or its own exit. */
-async function start({clock, mkt}) {
+/**
+ * One start of the runner, through main(), until the virtual horizon or its own exit. `reader` (a reader the test
+ * built), `hooks` and `onLedger` replace the runner's own; by default the real reader over `mkt`, the real #339 hooks.
+ */
+async function start({clock, mkt, reader, hooks, onLedger}) {
     const out = [];
     const err = [];
     let code;
+    const deps = {
+        homeDir: home,
+        gitHead: () => COMMIT,
+        clock,
+        // The real reader; only a test may give it a fetch and an environment
+        reader: reader ? () => reader : (config) => createPublicReader({host: config.marketHost,
+            timeoutMs: config.reader.timeoutMs, maxResponseBytes: config.reader.maxResponseBytes,
+            maxRows: config.reader.maxRows, maxBarsPerCall: config.reader.maxBarsPerCall, fetchImpl: mkt.fetchImpl,
+            env: {}}),
+        stdout: (l) => out.push(l),
+        stderr: (l) => err.push(l),
+        // the virtual clock's end is not an error of the runner's: pass it on
+        rethrow: (e) => e.name === 'HorizonReached',
+    };
+    if (hooks) {
+        deps.hooks = hooks;
+    }
+    if (onLedger) {
+        deps.onLedger = onLedger;
+    }
     try {
         code = await runner.main({argv: [], env: {CARRY_FWD_EXPECTED_COMMIT: COMMIT,
             CARRY_FWD_CONFIG_SHA256: CONFIG_SHA, CARRY_FWD_POINT0: POINT0,
-            TRADING_KILL_SWITCH_FILE: path.join(home, CONFIG.killSwitchFile)}, deps: {
-            homeDir: home,
-            gitHead: () => COMMIT,
-            clock,
-            // The real reader; only a test may give it a fetch and an environment
-            reader: (config) => createPublicReader({host: config.marketHost, timeoutMs: config.reader.timeoutMs,
-                maxResponseBytes: config.reader.maxResponseBytes, maxRows: config.reader.maxRows,
-                maxBarsPerCall: config.reader.maxBarsPerCall, fetchImpl: mkt.fetchImpl, env: {}}),
-            stdout: (l) => out.push(l),
-            stderr: (l) => err.push(l),
-            // the virtual clock's end is not an error of the runner's: pass it on
-            rethrow: (e) => e.name === 'HorizonReached',
-        }});
+            TRADING_KILL_SWITCH_FILE: path.join(home, CONFIG.killSwitchFile)}, deps});
     } catch (e) {
         if (e.name !== 'HorizonReached') {
             throw e;
@@ -382,4 +396,121 @@ describe('#339 on the real ledger: the kill switch at start, the stop, and a led
         const text = fs.readFileSync(path.join(STATE(), 'ledger.jsonl'), 'utf8');
         expect(text.split('\n').map((l) => (l.startsWith('{') ? JSON.parse(l).kind : l))).toEqual(['point0', ' ']);
     });
+});
+
+describe('#394: a restart between point 0\'s snapshot and its decision never trips a false OF5', () => {
+    // The real ledger, the real paper-account module and the real #339 hooks, through main(); a fake reader and a
+    // fake clock. A funding row every hour (at a rate above the entry threshold) up to the restart, a bar every minute
+    const RATE = 0.00001;
+    const reader = (clock, skewMs = 0) => D.fakeReader({clock, rowRate: () => RATE, barPrice: () => 10000, skewMs});
+    // point 0's first try at 08:00:05 finds the host clock 9 s off: one clock-skew alert of point 0 (the start check,
+    // before point 0, finds it right)
+    const skewFirstTry = (now) => (now >= P0 && now < P0 + 10 * S ? 9 * S : 0);
+    beforeEach(newHome);
+    afterEach(dropHome);
+
+    /**
+     * #339's real hooks over the ledger main opened, except that the runner dies (the fake clock's end) the moment
+     * point 0's daily snapshot is written: after that snapshot and before its decision.
+     */
+    function dieAfterPoint0Snapshot() {
+        let ledger = null;
+        let real = null;
+        const hooks = () => real || (real = limits.createHooks({ledger, killSwitchFile: path.join(home,
+            CONFIG.killSwitchFile), files: runner.DEFAULT_DEPS.files, frozenCheck: () => null}));
+        return {
+            onLedger: (l) => {
+                ledger = l;
+            },
+            hooks: {
+                checkLimits: (a) => {
+                    if (a.after === 'snapshot' && a.line.reason === 'daily' && a.line.pointMs === P0) {
+                        throw new D.HorizonReached(P0);
+                    }
+                    return hooks().checkLimits(a);
+                },
+                poll: (...a) => hooks().poll(...a),
+                killSwitchAtStart: (...a) => hooks().killSwitchAtStart(...a),
+                stop: (...a) => hooks().stop(...a),
+            },
+        };
+    }
+
+    /** Point 0 with no restart, in its own home folder: the decision and fill the restarted runs must match. */
+    async function uninterrupted(skewMs) {
+        newHome();
+        const clock = D.fakeClock(P0 - 10 * MINUTE, {horizonMs: P0 + HOUR});
+        expect((await start({clock, reader: reader(clock, skewMs)})).code).toBe('horizon');
+        const {lines} = ledgerLines();
+        dropHome();
+        return lines;
+    }
+
+    const CASES = [
+        ['after the snapshot', 0, ['point0', 'snapshot']],
+        ['after point 0\'s clock-skew alert and the snapshot', skewFirstTry, ['point0', 'alert', 'snapshot']],
+    ];
+    const RESTARTS = [30 * S, 100 * S];
+
+    for (const [name, skewMs, before] of CASES) {
+        for (const restartAfter of RESTARTS) {
+            test(`a restart at 08:0${Math.floor(restartAfter / MINUTE)}:${String((restartAfter % MINUTE) / S)
+                .padStart(2, '0')} ${name}: no OF5, no stop, point 0 decides as it would have`, async () => {
+                const control = await uninterrupted(skewMs);
+                newHome();
+                const c1 = D.fakeClock(P0 - 10 * MINUTE, {horizonMs: P0 + HOUR});
+                const die = dieAfterPoint0Snapshot();
+                const first = await start({clock: c1, reader: reader(c1, skewMs), hooks: die.hooks,
+                    onLedger: die.onLedger});
+                expect(first.code).toBe('horizon');
+                const atDeath = ledgerLines().lines;
+                expect(atDeath.map((l) => l.kind)).toEqual(before);
+                expect(atDeath.filter((l) => l.kind === 'alert')).toEqual(skewMs ? [expect.objectContaining({
+                    code: 'clock-skew', pointMs: P0})] : []);
+
+                // The restart: a new process and clock, inside point 0's decision window, the same state folder
+                const restartAt = P0 + restartAfter;
+                const c2 = D.fakeClock(restartAt, {horizonMs: P0 + HOUR});
+                const r2 = reader(c2);
+                const second = await start({clock: c2, reader: r2});
+                expect(second.code).toBe('horizon');
+                const {ledger, lines} = ledgerLines();
+                const ofKind = (k) => lines.filter((l) => l.kind === k);
+
+                expect(second.err.filter((l) => /OF5/.test(l))).toEqual([]);
+                expect(ofKind('stopped')).toEqual([]);
+                expect(ledger.verifyChain().ok).toBe(true);
+                expect(lines.map((l) => l.kind)).toEqual([...before, 'snapshot', 'alert', 'snapshot', 'decision',
+                    'paperFill']);
+                expect(ofKind('alert').map((a) => [a.code, a.pointMs])).toEqual([
+                    ...(skewMs ? [['clock-skew', P0]] : []), ['restart', null]]);
+
+                // The restart's rebuild read the funding rows from 7 days before point 0 up to the restart (its first
+                // read; point 0's decision read follows at once)
+                const rowReads = r2.calls.filter((c) => c.method === 'fundingRows' && c.now === restartAt);
+                expect(rowReads[0]).toEqual(expect.objectContaining({fromMs: P0 - 7 * DAY,
+                    toMs: Math.floor(restartAt / MINUTE) * MINUTE}));
+
+                // The rebuilt account is flat at exactly 1 BTC: no funding accrues on no position
+                const [restartSnap, daily] = ofKind('snapshot').slice(-2);
+                expect(restartSnap).toMatchObject({reason: 'restart', pointMs: null, positionUsd: 0, equityBtc: 1,
+                    balanceBtc: 1, fundingBtcCum: 0, fundingThroughMs: P0, pendingFundingHours: []});
+                // Point 0 decided after the restart, on the same 168 rows and the same account as with no restart
+                expect(daily).toMatchObject({reason: 'daily', pointMs: P0, positionUsd: 0, equityBtc: 1,
+                    fundingBtcCum: 0});
+                const [decision] = ofKind('decision');
+                const [want] = control.filter((l) => l.kind === 'decision');
+                const PICK = ['pointMs', 'action', 'side', 'orderAmount', 'target', 'positionBefore', 'equityBtc',
+                    'rowsUsed', 'coverage', 'barMs', 'price'];
+                const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+                expect(pick(decision, PICK)).toEqual(pick(want, PICK));
+                expect(decision).toMatchObject({pointMs: P0, action: 'trade', side: 'sell', rowsUsed: 168});
+                const FILL = ['cause', 'pointMs', 'barMs', 'side', 'amount', 'open', 'fillPrice', 'feeBtc',
+                    'positionAfter', 'averagePriceAfter'];
+                expect(pick(ofKind('paperFill')[0], FILL))
+                    .toEqual(pick(control.filter((l) => l.kind === 'paperFill')[0], FILL));
+                expect(ofKind('paperFill')[0].decisionSeq).toBe(decision.seq);
+            });
+        }
+    }
 });
