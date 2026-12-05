@@ -137,11 +137,11 @@ moves no threshold and changes no number of sections 1.1, 1.5 or 4. The freeze b
 
 | Where | What errata 5 records |
 |---|---|
-| 6, 9 (item 8) | The watcher posts nowhere (decision on #340). The channel post, the alert helper and `LoadCredential=` are removed, and so is the credential that was "the only secret in the design": there is none. The watcher writes a status file, and once an hour appends the `ALERT` and `STATUS` lines to a journal archive file |
+| 6, 9 (item 8) | The watcher posts nowhere (decision on #340). The channel post, the alert helper and `LoadCredential=` are removed, and so is the credential that was "the only secret in the design": there is none. The watcher writes a status file and its `.alerts.json` dedup record, and once an hour appends the `ALERT` and `STATUS` lines to a journal archive file `<status file>.journal`. The merged watcher does not write that file yet; the doc follows the ruling |
 | 9 (item 7) | `CapabilityBoundingSet=` is removed from the sandbox directives: it fails the start with exit status 218 in a user manager, and `NoNewPrivileges` leaves nothing to drop |
 | 6 | The watcher stands down only when the ledger holds a `stopped` record and the position after the stop is 0 |
 | 3.3 | Checked: no stale clean-tree form remains. The only `test -z "$(git status --porcelain)"` left is the withdrawn form that errata 4 and section 3.3 explain |
-| 6 | The reboot check is static, and the host is not rebooted (it runs live services): the units are enabled for `default.target`, `Linger=yes` is set, and nothing makes a boot fail. A real reboot during the test is covered by the watcher's first run after the boot |
+| 6 | The reboot check is static, and the host is not rebooted (it runs live services): the runner unit is enabled for `default.target`, the watcher timer for `timers.target`, `Linger=yes` is set, and no start condition, missing folder or verify error is found. It does not rule out the boot network race, which is an accepted risk. A real reboot during the test is covered by the watcher's first run after the boot |
 | 6 | Package upgrades during the test are an accepted risk, watched through `inactive_reason`, with no root holds |
 
 ## 1. What runs
@@ -953,24 +953,33 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
   its POINT0 line never alerts on age or on a missing decision. If any check fails it writes one
   `ALERT` line to its own journal, once per distinct failure per UTC day. **It posts nowhere** (decision on #340,
   errata 5): no channel, no alert helper, no credential, no `LoadCredential=` and no network address family. It writes
-  two files, both in its own status folder, which is the only path its unit may write: the **status file**, rewritten on
-  every run, and the **journal archive file**, to which, once an hour, it appends the `ALERT` and `STATUS` lines of
-  the runner's and its own journals. The coordinator's daily pass reads the status file and reports any stop to the
-  owner, checking `checked_at` first: a missing file, or a `checked_at` more than 2 hours old, means the watcher is
-  dead. Nobody is paged. The watcher runs in its own unit with the same sandbox directives as the runner's (section 9,
-  item 7), the ledger folder bound read-only (`ReadOnlyPaths=`), and `AF_UNIX` as its only address family, because
-  `systemctl --user` talks to the user manager over a unix socket. A unit that hit its restart limit, or died, is found
-  within about an hour this way, not after two missed days. **Standing down:** the watcher stands down only when the
-  ledger holds a `stopped` record **and** the position after the stop is 0 (`stood_down: true`). A stop that left a
-  position open keeps alerting (`stopped-position-open`), because the evaluation must close that position (section
-  3.4). It reads only the ledger and the unit's state, and holds no exchange key and no secret. It shares the runner's
-  host, so a lost host silences both; that limit is accepted for a paper test, and the operator's daily read of the
-  status file is the backstop.
+  three files, all in its own status folder, which is the only path its unit may write: the **status file**
+  (`CARRY_FWD_WATCH_STATUS`, rewritten on every run), the small dedup record `<status file>.alerts.json` (as merged),
+  and the **journal archive file** `<status file>.journal`. Once an hour the watcher appends to the archive file the
+  `ALERT` lines of the runner's journal and of its own, and the runner's `STATUS` lines, each line once (a line that
+  an earlier append already holds is not written again), from the previous append on, or from the last 24 hours at the
+  first append. A failed append makes the run exit 1, after the status file has been written. **The archive file is a
+  ruling that the merged watcher does not implement yet** (the merged `scripts/forward/carry-watch.js` writes the first
+  two files only): it is added by a follow-up change to the watcher and the unit README, and no check of the archive
+  file can pass before that change is merged and is in the forward frozen commit. The coordinator's daily pass reads
+  the status file and reports any stop to the owner, checking `checked_at` first: a missing file, or a `checked_at`
+  more than 2 hours old, means the watcher is dead. Nobody is paged. The watcher runs in its own unit with the same
+  sandbox directives as the runner's (section 9, item 7) except those that item 7 lists for it, the ledger folder
+  bound read-only (`ReadOnlyPaths=`), and `AF_UNIX` as its only address family, because `systemctl --user` talks to the
+  user manager over a unix socket. A unit that hit its restart limit, or died, is found within about an hour this way,
+  not after two missed days. **Standing down:** the watcher stands down only when the ledger holds a `stopped` record
+  **and** the position after the stop is 0 (`stood_down: true`). A stop that left a position open keeps alerting
+  (`stopped-position-open`), because the evaluation must close that position (section 3.4). It reads only the ledger
+  and the unit's state (and, for the archive, the journals), and holds no exchange key and no secret. It shares the
+  runner's host, so a lost host silences both; that limit is accepted for a paper test, and the operator's daily read
+  of the status file is the backstop.
 - **Package upgrades are an accepted risk** (errata 5). The host's packages (node, git, systemd, libraries, the kernel)
   may be upgraded while the test runs. No root hold, pin or freeze is placed on any package. An upgrade that stops or
-  breaks the runner shows in the status file as `unit_active: false` with an `inactive_reason` (`failed`,
-  `start-limit-hit`, `start-condition-failed` or `unknown`), and is handled by the unit README's recovery steps while
-  the ledger holds no `stopped` record. A missed day is handled by OF1, as for any other cause.
+  breaks the runner shows in the status file as `unit_active: false` with an `inactive_reason` (any value: `failed`,
+  `start-limit-hit`, `start-condition-failed`, `stopped-by-operator`, `not-loaded` or `unknown`). For every value the
+  reader first reads the runner's journal, and then follows the unit README's recovery steps only while the ledger
+  holds no `stopped` record and the journal shows no OF2 or OF3 stop. A missed day is handled by OF1, as for any other
+  cause.
 - **No exchange key.** The runner, the reader and the watcher hold no exchange API key, and no 1Password item, key
   file or `EnvironmentFile=` for one exists for this test (decision O3 is removed, section 8). A key variable in the
   environment is not read.
@@ -1008,24 +1017,40 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
     refused each time;
   - kill switch: `--preflight --scratch-state <dir>` with the scratch kill-switch file present reports it and exits 0;
   - reboot (a static check; **the host is never rebooted for this test**, because it runs other live services; errata
-    5): (a) the units are enabled for `default.target`: `systemctl --user cat carry-fwd-paper.service` shows
-    `WantedBy=default.target` under `[Install]`, and `systemctl --user list-dependencies default.target` lists the
-    rehearsal unit (enabled, and removed with it afterwards; the real unit is enabled only when the run order says
-    so); (b) lingering is on: `loginctl show-user <user> -p Linger` prints `Linger=yes`; (c) nothing makes a boot
-    fail: `systemd-analyze --user verify` of each unit prints nothing, no unit has a `Condition...=` or `Assert...=`
-    line, every folder named in `BindPaths=`, `BindReadOnlyPaths=`, `ReadWritePaths=` and `ReadOnlyPaths=` exists, and
-    the user journal is persistent (`test -d /var/log/journal`). A real reboot during the test is covered by the
-    watcher's first run after the boot (the timer has `Persistent=true`, so it runs a missed check at once, or at the
-    next quarter past): it writes `unit_active: false` and the `inactive_reason` if the runner did not come back;
-  - watcher (rehearsal unit): the watcher reads the unit name and ledger folder from its own environment,
-    `CARRY_FWD_WATCH_UNIT` and `CARRY_FWD_WATCH_LEDGER`, set in a drop-in of `carry-fwd-watch.service`. With them
-    set to the rehearsal unit and its scratch folder, `systemctl --user stop` of the rehearsal unit makes the watcher's
+    5). Each command has one pass output. (a) Enablement, in two parts. For the runner unit (`default.target`):
+    `systemctl --user cat carry-fwd-paper.service` shows `WantedBy=default.target` under `[Install]`. For the watcher
+    timer (`timers.target`; the watcher service has no `[Install]` section and runs only from the timer):
+    `systemctl --user cat carry-fwd-watch.timer` shows `WantedBy=timers.target`, and, while the watcher check below has
+    the timer enabled, `systemctl --user is-enabled carry-fwd-watch.timer` prints `enabled`. The rehearsal unit is
+    enabled for this check (`systemctl --user enable carry-fwd-rehearsal.service`, without `--now` if it already runs)
+    and `systemctl --user is-enabled carry-fwd-rehearsal.service` prints `enabled`; it is disabled and removed
+    with the rehearsal. The real runner unit is enabled only at the start (below). (b) Lingering:
+    `loginctl show-user <user> -p Linger` prints `Linger=yes`. (c) Boot-failing conditions, checked on the private
+    copies with the placeholders replaced: `grep -nE '^(Condition|Assert)' <the unit and timer files>` prints nothing;
+    every folder named in `BindPaths=`, `BindReadOnlyPaths=`, `ReadWritePaths=` and `ReadOnlyPaths=` exists
+    (`test -d <folder>` for each); `systemd-analyze --user verify <unit files>` prints nothing except the notice that
+    `network-online.target` does not exist in a user manager (the units name it and it has no effect there); and the
+    user journal is persistent (`test -d /var/log/journal`). This static check does **not** rule out the boot
+    network race of the unit README (a start at boot can use up the 5 starts an hour before the network is up): that
+    is an accepted risk, shown by the watcher as `failed` or `start-limit-hit`, and answered with the README's
+    "Recovery after start-limit-hit". After the real unit and the timer are enabled at the start, the operator
+    records, with the start evidence, `systemctl --user is-enabled carry-fwd-paper.service carry-fwd-watch.timer`
+    printing `enabled` twice and `loginctl show-user <user> -p Linger` printing `Linger=yes` again. A real reboot
+    during the test is covered by the watcher's first run after the boot (the timer has `Persistent=true`, so it runs a
+    missed check at once, or at the next quarter past): it writes `unit_active: false` and the `inactive_reason` if the
+    runner did not come back; a `unit-inactive` alert in the first hour after a boot may be the runner still starting
+    and is read again at the next run, and the same alert at the second run after the boot is acted on by the
+    coordinator's daily pass at its next read, by the recovery of the README;
+  - watcher (rehearsal unit): the watcher reads the unit name, the ledger path and the status file path from its own
+    environment, `CARRY_FWD_WATCH_UNIT`, `CARRY_FWD_WATCH_LEDGER` and `CARRY_FWD_WATCH_STATUS` (an absolute path in the
+    watcher's status folder), set in a drop-in of `carry-fwd-watch.service`. With them set to the rehearsal unit, its
+    scratch ledger and a status file of its own, `systemctl --user stop` of the rehearsal unit makes the watcher's
     next run write one `ALERT` line to its journal and set its status file to `unit_active: false`,
     `inactive_reason: "stopped-by-operator"` and `failing_checks: ["unit-inactive"]`, within about an hour, and the
     journal archive file holds that line after the next hourly append. While the rehearsal unit runs, the watcher's
     journal must first show a run with no alert and its status file `unit_active: true` (the age check counts from the POINT0 time, section 6), so a watcher that always
     alerts fails the check (the scratch ledger holds no `stopped` record, so the
-    watcher does not stand down). Then the rehearsal unit, its scratch folder and the rehearsal's status and archive files are removed, the drop-in is set back
+    watcher does not stand down). Then the rehearsal unit, its scratch folder and the rehearsal's status file, `.alerts.json` dedup record and `.journal` archive file are removed, the drop-in is set back
     to `carry-fwd-paper.service` and the attempt's ledger folder, and `carry-fwd-watch.timer` is disabled until the
     real unit starts, so it never alerts on the empty real ledger; `systemctl --user cat carry-fwd-watch.service`
     shows the restored values;
@@ -1100,8 +1125,8 @@ runner and what runs it; the data build makes the reader, the ledger, the guard 
 | 4 | Risk limits RL1, RL2, RL4 and RL5, the kill-switch check and the stop procedure with its paper stop fill, operational checks OF1 to OF6, `ALERT` and `STATUS` lines | runner | M | 2, 3 |
 | 5 | Holdout guard purpose `forward` (#337, merged as PR #341, `01f5bf2`): one call per approval id, ranges only at or after 2026-12-01 08:00 UTC, logged in `eval/holdout-access.jsonl`; as amended by PR #355 it reads the freeze block of section 10, caps every approval id at 64 characters and holds `eval/holdout-access.jsonl.lock` while it reads, decides and appends | data | S | |
 | 6 | Evaluation command `scripts/forward/carry-evaluate.js` (section 4.3): C through `run.js`, B from the ledger with the paper-account module, F1 to F5, E1 to E4, the verdict row; and its `--reproduce` mode for the reproduction check of section 5.1 (runs `g2-carry.run.json` on the research period, from the data named in section 6, and compares fills and the hedged-day series with the committed G2 outputs; no network) | data | L | 3, 5 |
-| 7 | The unit and runbook: a public template of `carry-fwd-paper.service` with systemd sandboxing, for the runner's unit, the watcher's unit and the rehearsal unit alike (except that the watcher's ledger folder is `ReadOnlyPaths=`) (`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` with only the checkout bound read-only and the state folder bound read-write, `PrivateTmp`, `ReadWritePaths=` the state folder only, `RestrictAddressFamilies=AF_INET AF_INET6`; no `CapabilityBoundingSet=`, not even an empty one, because it fails the start with exit status 218 in a user manager and `NoNewPrivileges` leaves the process nothing to drop) running from a dedicated checkout that the unit cannot write to, and a lockfile install with `npm ci --ignore-scripts`; the private runbook names the host, paths, and the install, start, stop and removal commands. Neither unit has a secret | runner | S | 2 |
-| 8 | Liveness watcher `carry-fwd-watch.timer` and its script (section 6), reading `CARRY_FWD_WATCH_UNIT` and `CARRY_FWD_WATCH_LEDGER` from a drop-in; holds no exchange key and no secret; posts nowhere; writes a status file and, once an hour, appends the `ALERT` and `STATUS` lines to a journal archive file, in its own sandboxed unit (section 6) | runner | S | 3, 7 |
+| 7 | The unit and runbook: a public template of `carry-fwd-paper.service` with systemd sandboxing, for the runner's unit, the watcher's unit and the rehearsal unit alike (except that the watcher's ledger folder is `ReadOnlyPaths=`) (`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` with only the checkout bound read-only and the state folder bound read-write, `PrivateTmp`, `ReadWritePaths=` the state folder only, `RestrictAddressFamilies=AF_INET AF_INET6`; no `CapabilityBoundingSet=`, not even an empty one, because it fails the start with exit status 218 in a user manager and `NoNewPrivileges` leaves the process nothing to drop) running from a dedicated checkout that the unit cannot write to, and a lockfile install with `npm ci --ignore-scripts`; the private runbook names the host, paths, and the install, start, stop and removal commands. Neither unit has a secret. The watcher's unit differs from that sandbox in four ways, as the merged `carry-fwd-watch.service` has them: `RestrictAddressFamilies=AF_UNIX` instead of `AF_INET AF_INET6`; `ReadWritePaths=` and `BindPaths=` its own status folder, not the state folder; the state folder `ReadOnlyPaths=` and `BindReadOnlyPaths=`; and the user manager's runtime folder `%t/systemd` bound read-only | runner | S | 2 |
+| 8 | Liveness watcher `carry-fwd-watch.timer` and its script (section 6), reading `CARRY_FWD_WATCH_UNIT`, `CARRY_FWD_WATCH_LEDGER` and `CARRY_FWD_WATCH_STATUS` from a drop-in; holds no exchange key and no secret; posts nowhere; writes a status file and its `.alerts.json` dedup record and, once an hour, appends the `ALERT` and `STATUS` lines to a journal archive file (`<status file>.journal`; added after the merged watcher, section 6), in its own sandboxed unit | runner | S | 3, 7 |
 
 Removed from PR #335's list: the flatten command (old item 9) and #313 (old item 10, order rejections; open and not
 needed because no order is sent, section 5.4). #313 and #338 were open on 2026-12-05.
