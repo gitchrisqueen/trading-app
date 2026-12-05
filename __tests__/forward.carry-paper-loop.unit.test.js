@@ -1066,6 +1066,39 @@ describe('#381 item 1: the end at P always writes its end snapshot before its en
             expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: -10000,
                 closeFillSeq: null});
         });
+
+    test('a cause from poll while the end read waits stops the attempt, with no end snapshot', async () => {
+        const store = await storeAtCap();
+        // P's 07:59 bar never comes, so the end read is still trying when the poll trips
+        const r = await attempt({start: end - HOUR, horizon: end + DAY, store, hooks: {
+            poll: ({run}) => (run.exNow() >= end + 3 * MINUTE ? 'owner' : null)}, reader: {
+            barAt: (t) => (t >= end - DAY && t < end ? Infinity : t + MINUTE + S), barPrice: sparseBars(end)}});
+        expect(ofKind(r.lines, 'stopped')).toEqual([expect.objectContaining({cause: 'owner'})]);
+        expect(ofKind(r.lines, 'snapshot').filter(s => s.reason === 'end')).toEqual([]);
+        expect(ofKind(r.lines, 'paperFill').filter(f => f.cause === 'end')).toEqual([]);
+    });
+
+    test('a non-retriable error on the end read ends it at once: read-failed, no end snapshot, no end fill',
+        async () => {
+            const store = await storeAtCap();
+            // the decision read's final try (08:01:50) is the first bar read from then on; the end read, started
+            // at the same time, makes the second, and that one fails as non-retriable
+            let late = 0;
+            const r = await attempt({start: end - HOUR, horizon: end + DAY, store, reader: {
+                barAt: (t) => (t === end - MINUTE ? Infinity : t + MINUTE + S), barPrice: sparseBars(end),
+                onCall: (method, args, now) => {
+                    if (method === 'minuteBars' && now >= end + 110 * S && ++late >= 2) {
+                        throw new D.PublicReadError('a bar off the minute', false);
+                    }
+                }}});
+            expect(r.code).toBe(0);
+            expect(ofKind(r.lines, 'snapshot').filter(s => s.reason === 'end')).toEqual([]);
+            expect(ofKind(r.lines, 'paperFill').filter(f => f.cause === 'end')).toEqual([]);
+            expect(ofKind(r.lines, 'alert').filter(a => a.code === 'read-failed').map(a => a.pointMs)).toEqual([end]);
+            // one end-read request, then nothing more
+            expect(late).toBe(2);
+            expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: -10000});
+        });
 });
 
 describe('#371 item 5: fillKind refuses an amount or position that is not whole 10 USD contracts', () => {

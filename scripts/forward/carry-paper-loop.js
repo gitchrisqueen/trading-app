@@ -332,6 +332,12 @@ async function runAttempt(ctx) {
 
     // ---------------------------------------------------------------- the reads of section 1.5
 
+    /** `fromMs`, or the first hour the account has not charged yet when that is earlier. */
+    function withUncharged(fromMs) {
+        const ftm = S.account.fundingThroughMs;
+        return ftm === null ? fromMs : Math.min(fromMs, ftm);
+    }
+
     /**
      * The decision read for point T. Returns {stop} when a hook stopped the wait, {ok: false} when the 07:59 close
      * was not held at the deadline, or the read the decision is made on.
@@ -339,10 +345,9 @@ async function runAttempt(ctx) {
     async function decisionRead(T) {
         const lastTry = T + t.decisionLastTryMs;
         const deadline = T + t.decisionDeadlineMs;
-        const ftm = S.account.fundingThroughMs;
         // The frozen rule's 7 days, and any hour not yet charged before them
-        const rowsFrom = Math.min(T - LOOKBACK_MS, ftm === null ? Infinity : ftm);
-        const barsFrom = Math.min(T - DAY_MS, ftm === null ? Infinity : ftm);
+        const rowsFrom = withUncharged(T - LOOKBACK_MS);
+        const barsFrom = withUncharged(T - DAY_MS);
         // The 10 s grid from T + 5 s (errata #351): a slot already passed while a try was open is skipped
         const firstAt = T + t.firstTryMs;
         const nextSlot = (afterMs) => firstAt + Math.max(0, Math.floor((afterMs - firstAt) / t.retryEveryMs) + 1) *
@@ -631,9 +636,8 @@ async function runAttempt(ctx) {
      * Returns {stop} when a hook stopped the wait, {ok: false} when nothing could be marked, or the read.
      */
     async function endRead(P) {
-        const ftm = S.account.fundingThroughMs;
-        const rowsFrom = Math.min(P - LOOKBACK_MS, ftm === null ? Infinity : ftm);
-        const barsFrom = Math.min(P - DAY_MS, ftm === null ? Infinity : ftm);
+        const rowsFrom = withUncharged(P - LOOKBACK_MS);
+        const barsFrom = withUncharged(P - DAY_MS);
         let next = exNow();
         while (next <= P + t.fillLastTryMs) {
             const cause = await waitUntil(next);
@@ -644,12 +648,9 @@ async function runAttempt(ctx) {
             try {
                 const rows = await reader.fundingRows({fromMs: rowsFrom, toMs: P});
                 const bars = await readBars(barsFrom, P);
-                let close = null;
-                for (const b of bars) {
-                    if (b.time_ms >= P - DAY_MS && b.time_ms < P && (!close || b.time_ms > close.time_ms)) {
-                        close = b;
-                    }
-                }
+                // The bars start in [barsFrom, P), in time order: the last one is the latest before P
+                const last = bars[bars.length - 1];
+                const close = last && last.time_ms >= P - DAY_MS ? last : null;
                 if (close) {
                     return {ok: true, rows, bars, close};
                 }
