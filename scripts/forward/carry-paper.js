@@ -508,6 +508,18 @@ async function main({argv, env = process.env, deps = {}}) {
     }
     const point0Line = {point0Ms: p0.ms, point0: env.CARRY_FWD_POINT0, attemptId: config.attemptId, commit,
         configSha256: configSha, startingEquityBtc: 1, approvalId: APPROVAL_ID, schema: 1};
+    // Errata 2 (#363): a kill-switch file at a start with no ledger yet writes nothing and creates no ledger
+    if (!files.ledgerExists(state.stateDir) && files.exists(state.killSwitchFile)) {
+        if (args.preflight) {
+            report.push('PREFLIGHT | carry-fwd | kill-switch | present | the runner would stop; no ledger is created');
+            flush();
+            return 0;
+        }
+        flush();
+        d.stderr(`ALERT | carry-fwd | kill switch: the kill-switch file exists at start, and there is no ledger | ` +
+            NEXT.killSwitch);
+        return 0;
+    }
     let ledger;
     let restart;
     let chain;
@@ -547,7 +559,8 @@ async function main({argv, env = process.env, deps = {}}) {
     flush();
     const hooks = assertHooks(d.hooks);
     if (killSwitch) {
-        // #339 replaces this with the stop procedure of sections 3.2 and 3.4
+        // A ledger without a `stopped` record: errata 2 writes `stopped` with the file's cause. That is #339's
+        // (the stop procedure of sections 3.2 and 3.4, through this hook); until then nothing is written
         if (hooks.killSwitchAtStart) {
             return hooks.killSwitchAtStart({ledger, state});
         }

@@ -638,6 +638,16 @@ describe('--scratch-state <dir>', () => {
         expect(r.code).toBe(0);
         expect(r.out.some(l => /^PREFLIGHT \| carry-fwd \| kill-switch \| present/.test(l))).toBe(true);
         expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
+        // errata 2: no ledger is created when the kill-switch file is there first
+        expect(r.store.calls).toEqual([]);
+        // a scratch ledger that exists already: it is opened, and the kill switch is reported
+        const store = D.fakeLedgerStore();
+        expect((await run({argv: ['--preflight', '--scratch-state', scratch], store})).code).toBe(0);
+        const again = await run({argv: ['--preflight', '--scratch-state', scratch], store,
+            existing: [path.join(scratch, 'kill-switch')]});
+        expect(again.code).toBe(0);
+        expect(again.out).toContain('PREFLIGHT | carry-fwd | kill-switch | present | the runner would stop');
+        expect(store.folders.get(scratch).map(l => l.kind)).toEqual(['point0']);
     });
 
     test('with it, the runner never records a decision or a paper fill, in any mode', () => {
@@ -707,11 +717,21 @@ describe('a start that finds the attempt over', () => {
 
     test('the kill-switch file at start: exit 0; #339\'s hook takes it when given', async () => {
         const ks = path.join(tmp, 'carry-fwd', 'carry-paper-a1', 'kill-switch');
-        let r = await run({argv: [], existing: [ks]});
+        // errata 2: with no ledger yet, nothing is written and no ledger is created, hook or no hook
+        let r = await run({argv: [], existing: [ks], hooks: {killSwitchAtStart: () => 7}});
         expect(r.code).toBe(0);
-        expect(alerts(r.err)).toEqual([expect.stringMatching(/kill switch: the kill-switch file exists at start/)]);
-        expect(r.store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0']);
-        r = await run({argv: [], existing: [ks], hooks: {killSwitchAtStart: () => 7}});
+        expect(alerts(r.err)).toEqual([expect.stringMatching(
+            /kill switch: the kill-switch file exists at start, and there is no ledger/)]);
+        expect(r.store.folders.has(STATE(tmp))).toBe(false);
+        expect(r.store.calls).toEqual([]);
+        // with a ledger: #339's hook takes it; without the hook, an ALERT line and nothing written
+        const store = D.fakeLedgerStore();
+        await run({argv: [], store, now: P0 - 2 * DAY, horizon: P0 - DAY});
+        r = await run({argv: [], store, existing: [ks]});
+        expect(r.code).toBe(0);
+        expect(alerts(r.err)).toEqual([expect.stringMatching(/kill switch: the kill-switch file exists at start \|/)]);
+        expect(store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0']);
+        r = await run({argv: [], store, existing: [ks], hooks: {killSwitchAtStart: () => 7}});
         expect(r.code).toBe(7);
     });
 
