@@ -13,14 +13,19 @@
  * Start checks (section 6, "Restart behaviour"), in this order; each refusal is one
  * `ALERT | carry-fwd | <what> | <next action>` line on standard error and a non-zero exit:
  *   a. the checkout's commit and the runner config's sha256 against CARRY_FWD_EXPECTED_COMMIT and
- *      CARRY_FWD_CONFIG_SHA256, and package-lock.json's sha256 against the config (OF4);
+ *      CARRY_FWD_CONFIG_SHA256, and package-lock.json's sha256 against the config (OF4); then, except with
+ *      `--scratch-state`, TRADING_KILL_SWITCH_FILE against the config's kill-switch path (section 3.4);
  *   b. CARRY_FWD_POINT0: an ISO UTC time at exactly 08:00:00, not before 2026-12-09T08:00:00Z;
  *   c. the public host, exactly www.deribit.com;
  *   d. the exchange's clock (`serverTime()` of the reader), within 5 s;
  *   e. the ledger: created with its POINT0 line at the first start (`createLedger`), otherwise opened
  *      (`openLedger({dir, expectedPoint0})`) with its hash chain verified and its POINT0 line equal to this start's;
  *   then, after point 0 on a restart, the paper account rebuilt from the ledger against its last snapshot (OF3).
- * A `stopped` record or the kill-switch file at start: exit 0, so the unit never restarts a stopped test.
+ * A `stopped` record at start: exit 0, so the unit never restarts a stopped test. A ledger whose chain does not
+ * verify at a (non-preflight) restart is OF2: one ALERT line and exit 0, since no record can be appended to it
+ * (ruling 9). The kill-switch file at start: with no ledger, an ALERT line and nothing written; with a ledger, the
+ * attempt starts as usual and its first poll stops it (section 3.4, scripts/forward/carry-paper-limits.js): only
+ * `stopped` before point 0, the whole stop procedure of section 3.2 at or after it. Either way, exit 0.
  *
  * `--preflight` runs the checks, reads the public data (server time, the funding rows of the last 7 days, the last
  * 1-minute bar), prints each result and exits. On the attempt's own state folder it calls neither ledger call and
@@ -39,11 +44,8 @@
  * on #338): the runner starts no process. The commit, the config's sha256 and package-lock.json's sha256 are checked
  * at this start and again at every daily point (`frozenCheck`, OF4).
  *
- * Not in this runner, and #339's (section 9 item 4): the risk limits, the kill-switch check every 5 minutes, the stop
- * procedure, and the start check that `TRADING_KILL_SWITCH_FILE` equals the config's kill-switch path. Until #339
- * merges, the kill-switch file is looked at only at start, and the runner reads no `TRADING_KILL_SWITCH_FILE`. The
- * forward frozen commit is taken only once every section 9 item has merged, so the real unit never runs without
- * them.
+ * The risk limits, the kill-switch check every 5 minutes and the stop procedure (section 9 item 4, #339) are
+ * scripts/forward/carry-paper-limits.js, given to the loop as its hooks.
  *
  * The runner config is scripts/forward/carry-paper.config.json; its sha256 is CARRY_FWD_CONFIG_SHA256. Its state
  * folder and kill-switch path are relative to the home folder of the user that runs it, so no host path is
@@ -57,6 +59,7 @@ const path = require('path');
 
 const checks = require('./carry-paper-checks');
 const core = require('./carry-paper-core');
+const limits = require('./carry-paper-limits');
 const loop = require('./carry-paper-loop');
 const modules = require('./carry-paper-modules');
 const {APPROVAL_ID, assertReader, assertLedger, assertLedgerModule, assertPaperAccount, assertHooks,
@@ -69,6 +72,8 @@ const PACKAGE_LOCK_PATH = path.join(ROOT, 'package-lock.json');
 const LEDGER_FILE = 'ledger.jsonl';
 const MINUTE_MS = 60000;
 const DAY_MS = 24 * 3600000;
+/** The kill-switch file is read up to this many bytes: its first line is a cause, never long. */
+const KILL_SWITCH_READ_BYTES = 256;
 
 const CONFIG_KEYS = Object.freeze(['version', 'attemptId', 'label', 'instrument', 'strategyConfig', 'marketHost',
     'stateDir', 'killSwitchFile', 'timings', 'reader', 'rules', 'packageLockSha256']);
@@ -338,6 +343,18 @@ function pathExists(p) {
     }
 }
 
+/** The first line of a file, read from at most its first KILL_SWITCH_READ_BYTES bytes. Throws if unreadable. */
+function readFirstLine(file) {
+    const fd = fs.openSync(file, 'r');
+    try {
+        const buf = Buffer.alloc(KILL_SWITCH_READ_BYTES);
+        const n = fs.readSync(fd, buf, 0, buf.length, 0);
+        return buf.subarray(0, n).toString('utf8').split('\n')[0];
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
 const REAL_CLOCK = Object.freeze({
     now: () => Date.now(),
     sleepUntil: (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms - Date.now()))),
@@ -356,8 +373,10 @@ const DEFAULT_DEPS = Object.freeze({
         ledgerExists: (dir) => pathExists(path.join(dir, LEDGER_FILE)),
         dirEntries: (dir) => (pathExists(dir) ? fs.readdirSync(dir) : []),
         exists: pathExists,
+        readFirstLine,
     }),
-    hooks: Object.freeze({}),
+    // null: #339's hooks (carry-paper-limits.js) over the opened ledger; tests may inject others
+    hooks: null,
     stdout: (line) => process.stdout.write(`${line}\n`),
     stderr: (line) => process.stderr.write(`${line}\n`),
     onLedger: () => {},
@@ -366,6 +385,7 @@ const DEFAULT_DEPS = Object.freeze({
 const NEXT = Object.freeze({
     arguments: 'run with [--preflight] [--scratch-state <dir>]',
     config: 'restore the runner config of the forward frozen commit',
+    killSwitchPath: 'set TRADING_KILL_SWITCH_FILE in the unit to the config\'s kill-switch path under the home folder',
     frozen: 'run the forward frozen commit with the values of the freeze block',
     point0: 'set CARRY_FWD_POINT0 to the attempt\'s point 0, e.g. 2026-12-09T08:00:00Z',
     host: 'restore the runner config: the market host is www.deribit.com',
@@ -381,7 +401,8 @@ const NEXT = Object.freeze({
 /**
  * @param {Object} options
  * @param {Array<string>} options.argv   the arguments after the script name
- * @param {Object} [options.env]         defaults to process.env; only CARRY_FWD_* names are read
+ * @param {Object} [options.env]         defaults to process.env; only CARRY_FWD_* names and TRADING_KILL_SWITCH_FILE
+ *                                       are read
  * @param {Object} [options.deps]        overrides of DEFAULT_DEPS (tests inject doubles)
  * @returns {Promise<number>} the exit code
  */
@@ -439,6 +460,15 @@ async function main({argv, env = process.env, deps = {}}) {
             NEXT.frozen);
     }
     const commit = head.trim().toLowerCase();
+    const state = resolveState(config, {homeDir: d.homeDir, scratchState: args.scratchState});
+    if (!state.scratch) {
+        // Section 3.4: the unit's kill-switch path is the config's, so the config hash covers it
+        const ks = env.TRADING_KILL_SWITCH_FILE;
+        if (typeof ks !== 'string' || !path.isAbsolute(ks) || path.normalize(ks) !== state.killSwitchFile) {
+            return alert('kill-switch path', `TRADING_KILL_SWITCH_FILE ${ks === undefined ? 'is unset' :
+                'differs from the config\'s kill-switch path'}`, NEXT.killSwitchPath);
+        }
+    }
     pass('frozen', `commit ${commit}, config sha256 ${configSha}, package-lock sha256 ${lockSha}`);
 
     // b. point 0
@@ -478,7 +508,6 @@ async function main({argv, env = process.env, deps = {}}) {
     const exNow = () => d.clock.now() + clock.offsetMs;
 
     // e. the ledger
-    const state = resolveState(config, {homeDir: d.homeDir, scratchState: args.scratchState});
     if (args.preflight && !state.scratch) {
         // On the attempt's own folder: no ledger call, nothing written (sections 5.3 and 6)
         let entries;
@@ -523,6 +552,7 @@ async function main({argv, env = process.env, deps = {}}) {
     let ledger;
     let restart;
     let chain;
+    let broken = false;
     try {
         restart = files.ledgerExists(state.stateDir);
         ledger = assertLedger(restart ? ledgerModule.openLedger({dir: state.stateDir, expectedPoint0: point0Line})
@@ -530,11 +560,20 @@ async function main({argv, env = process.env, deps = {}}) {
         if (state.scratch) {
             ledger = guardScratchLedger(ledger);
         }
-        chain = checks.checkLedger({chain: ledger.verifyChain(), firstLine: ledger.firstLine(), expected: point0Line});
+        const verified = ledger.verifyChain();
+        broken = !verified || verified.ok !== true;
+        chain = checks.checkLedger({chain: verified, firstLine: ledger.firstLine(), expected: point0Line});
     } catch (err) {
+        broken = Boolean(err) && err.name === 'LedgerError' && err.code === 'BAD_CHAIN';
         chain = {ok: false, reason: err.message};
     }
     if (!chain.ok) {
+        if (broken && restart && !args.preflight) {
+            // OF2 at start (ruling 9): the chain cannot take a record, and starting again cannot mend it
+            flush();
+            d.stderr(loop.alertLine('OF2', []));
+            return 0;
+        }
         return alert('ledger', chain.reason, NEXT.ledger);
     }
     d.onLedger(ledger);
@@ -557,16 +596,6 @@ async function main({argv, env = process.env, deps = {}}) {
         return preflightReads({d, config, reader, exNow, report, flush, alert});
     }
     flush();
-    const hooks = assertHooks(d.hooks);
-    if (killSwitch) {
-        // A ledger without a `stopped` record: errata 2 writes `stopped` with the file's cause. That is #339's
-        // (the stop procedure of sections 3.2 and 3.4, through this hook); until then nothing is written
-        if (hooks.killSwitchAtStart) {
-            return hooks.killSwitchAtStart({ledger, state});
-        }
-        d.stderr(`ALERT | carry-fwd | kill switch: the kill-switch file exists at start | ${NEXT.killSwitch}`);
-        return 0;
-    }
     // OF4 at every daily point: the same three hashes as check a, read again (section 5.1)
     const frozenCheck = () => {
         let headNow;
@@ -595,6 +624,19 @@ async function main({argv, env = process.env, deps = {}}) {
         return lockNow === config.packageLockSha256 ? null : {which: 'package-lock',
             reason: `package-lock.json's sha256 is ${lockNow}, not ${config.packageLockSha256}`};
     };
+    const hooks = assertHooks(d.hooks || limits.createHooks({ledger, killSwitchFile: state.killSwitchFile, files,
+        frozenCheck}));
+    if (killSwitch) {
+        // A ledger without a `stopped` record (errata 2): #339's hook returns null, and the attempt's first poll,
+        // after a restart's rebuild, stops it with the file's mapped cause
+        const code = hooks.killSwitchAtStart ? await hooks.killSwitchAtStart({ledger, state}) : 0;
+        if (code !== null) {
+            if (!hooks.killSwitchAtStart) {
+                d.stderr(`ALERT | carry-fwd | kill switch: the kill-switch file exists at start | ${NEXT.killSwitch}`);
+            }
+            return code;
+        }
+    }
     return loop.runAttempt({config, reader, ledger, paper, clock: d.clock, offsetMs: clock.offsetMs, restart,
         scratch: state.scratch, hooks, frozenCheck, stdout: d.stdout, stderr: d.stderr});
 }
@@ -626,7 +668,8 @@ async function preflightReads({d, config, reader, exNow, report, flush, alert}) 
     return fundingOk && last ? 0 : 1;
 }
 
-module.exports = {main, parseArgs, parseConfig, loadConfig, resolveState, readGitHead, pathExists, checkReaderLimits,
+module.exports = {main, parseArgs, parseConfig, loadConfig, resolveState, readGitHead, pathExists, readFirstLine,
+    checkReaderLimits,
     buildReader, DEFAULT_DEPS, CONFIG_PATH, PACKAGE_LOCK_PATH, LEDGER_FILE, TIMING_KEYS, READER_KEYS,
     READER_CONSTANTS, RULES, CONFIG_VERSION};
 

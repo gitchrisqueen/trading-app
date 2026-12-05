@@ -122,7 +122,8 @@ async function start({clock, mkt}) {
     let code;
     try {
         code = await runner.main({argv: [], env: {CARRY_FWD_EXPECTED_COMMIT: COMMIT,
-            CARRY_FWD_CONFIG_SHA256: CONFIG_SHA, CARRY_FWD_POINT0: POINT0}, deps: {
+            CARRY_FWD_CONFIG_SHA256: CONFIG_SHA, CARRY_FWD_POINT0: POINT0,
+            TRADING_KILL_SWITCH_FILE: path.join(home, CONFIG.killSwitchFile)}, deps: {
             homeDir: home,
             gitHead: () => COMMIT,
             clock,
@@ -295,5 +296,88 @@ describe('a non-retriable bad-shape reply from the real reader ends the read at 
         // nothing can follow the stopped line
         expect(() => ledger.append('alert', {atMs: P0 + HOUR, code: 'restart', pointMs: null, positionUsd: null,
             values: []})).toThrow(/stopped/);
+    });
+});
+
+describe('#339 on the real ledger: the kill switch at start, the stop, and a ledger changed under the runner', () => {
+    const rate = () => 0.00001;
+    const price = () => 10000;
+    beforeEach(newHome);
+    afterEach(dropHome);
+    const killFile = (content) => {
+        const ks = path.join(home, CONFIG.killSwitchFile);
+        fs.writeFileSync(ks, content);
+    };
+
+    test('no ledger: an ALERT line, exit 0, nothing written (no ledger created)', async () => {
+        fs.mkdirSync(STATE(), {recursive: true, mode: 0o700});
+        killFile('owner\n');
+        const clock = D.fakeClock(P0 - DAY, {horizonMs: P0});
+        const r = await start({clock, mkt: market(clock, {rate, price})});
+        expect(r.code).toBe(0);
+        expect(r.err.filter((l) => l.startsWith('ALERT'))).toEqual([expect.stringMatching(/kill switch: .+no ledger/)]);
+        expect(fs.readdirSync(STATE())).toEqual(['kill-switch']);
+    });
+
+    test('a ledger, before point 0: only `stopped` after POINT0, cause mapped (operator:RL6 is owner), '
+        + 'lastSnapshotSeq null', async () => {
+        const c1 = D.fakeClock(P0 - 2 * DAY, {horizonMs: P0 - DAY});
+        expect((await start({clock: c1, mkt: market(c1, {rate, price})})).code).toBe('horizon');
+        killFile('operator:RL6\n');
+        const c2 = D.fakeClock(P0 - HOUR, {horizonMs: P0 + DAY});
+        const r = await start({clock: c2, mkt: market(c2, {rate, price})});
+        expect(r.code).toBe(0);
+        const {ledger, lines} = ledgerLines();
+        expect(lines.map((l) => l.kind)).toEqual(['point0', 'stopped']);
+        expect(lines[1]).toMatchObject({cause: 'owner', positionUsd: 0, closeFillSeq: null, lastSnapshotSeq: null});
+        expect(r.err.filter((l) => l.startsWith('ALERT'))).toEqual([
+            expect.stringMatching(/^ALERT \| carry-fwd \| owner: /)]);
+        expect(ledger.verifyChain().ok).toBe(true);
+    });
+
+    test('a ledger, after point 0: on the rebuilt account, the alert, the close at the stop bar, the stop snapshot, '
+        + 'stopped; no restart records (section 3.1); nothing can follow it', async () => {
+        const c1 = D.fakeClock(P0 - 10 * MINUTE, {horizonMs: P0 + HOUR});
+        expect((await start({clock: c1, mkt: market(c1, {rate, price})})).code).toBe('horizon');
+        killFile('operator:RL1\n');
+        const c2 = D.fakeClock(P0 + 5 * HOUR + 30 * S, {horizonMs: P0 + DAY});
+        const r = await start({clock: c2, mkt: market(c2, {rate, price})});
+        expect(r.code).toBe(0);
+        const {ledger, lines} = ledgerLines();
+        expect(lines.map((l) => l.kind)).toEqual(['point0', 'snapshot', 'decision', 'paperFill', 'alert',
+            'paperFill', 'snapshot', 'stopped']);
+        const [rl1, close, stopSnap, stopped] = lines.slice(4);
+        expect(rl1).toMatchObject({code: 'RL1'});
+        // tripped at 05:00:30: the stop bar is 05:01
+        expect(close).toMatchObject({cause: 'stop', pointMs: null, decisionSeq: null, barMs: P0 + 5 * HOUR + MINUTE,
+            side: 'buy', positionAfter: 0});
+        expect(stopSnap).toMatchObject({reason: 'stop', pointMs: P0 + 5 * HOUR + MINUTE, positionUsd: 0});
+        expect(stopped).toMatchObject({cause: 'operator:RL1', positionUsd: 0, closeFillSeq: close.seq,
+            lastSnapshotSeq: stopSnap.seq});
+        expect(ledger.verifyChain().ok).toBe(true);
+        expect(() => ledger.append('alert', {atMs: P0 + DAY, code: 'restart', pointMs: null, positionUsd: null,
+            values: []})).toThrow(/stopped/);
+    });
+
+    test('a second writer changes the ledger: the next append is CHANGED, one OF2 ALERT line, exit 0', async () => {
+        const clock = D.fakeClock(P0 - 10 * MINUTE, {horizonMs: P0 + DAY});
+        const mkt = market(clock, {rate, price});
+        const real = mkt.fetchImpl;
+        let tampered = false;
+        mkt.fetchImpl = async (url, options) => {
+            if (!tampered && clock.now() >= P0) {
+                // another process appends a byte to the ledger before the point-0 snapshot is written
+                fs.appendFileSync(path.join(STATE(), 'ledger.jsonl'), ' ');
+                tampered = true;
+            }
+            return real(url, options);
+        };
+        const r = await start({clock, mkt});
+        expect(r.code).toBe(0);
+        expect(r.err.filter((l) => l.startsWith('ALERT'))).toEqual([
+            expect.stringMatching(/^ALERT \| carry-fwd \| OF2: /)]);
+        // the POINT0 line and the other writer's byte: the runner wrote nothing after the change
+        const text = fs.readFileSync(path.join(STATE(), 'ledger.jsonl'), 'utf8');
+        expect(text.split('\n').map((l) => (l.startsWith('{') ? JSON.parse(l).kind : l))).toEqual(['point0', ' ']);
     });
 });

@@ -74,7 +74,7 @@ async function run({argv = ['--preflight'], env = {}, config, readerOptions = {}
         code = await runner.main({
             argv,
             env: Object.assign({CARRY_FWD_EXPECTED_COMMIT: COMMIT, CARRY_FWD_CONFIG_SHA256: cfg.sha,
-                CARRY_FWD_POINT0: POINT0}, env),
+                CARRY_FWD_POINT0: POINT0, TRADING_KILL_SWITCH_FILE: KILL_SWITCH(tmp)}, env),
             deps: {
                 configPath: cfg.path,
                 packageLock: typeof lock === 'function' ? lock : () => lock,
@@ -102,6 +102,7 @@ async function run({argv = ['--preflight'], env = {}, config, readerOptions = {}
 
 const alerts = (lines) => lines.filter(l => l.startsWith('ALERT | carry-fwd | '));
 const STATE = (t) => path.join(t, 'carry-fwd', 'carry-paper-a1');
+const KILL_SWITCH = (t) => path.join(STATE(t), 'kill-switch');
 
 describe('the runner config', () => {
     test('is a committed JSON file whose keys are fixed; the market host is www.deribit.com', () => {
@@ -422,7 +423,8 @@ describe('check d: the exchange clock, through the reader, within 5 s', () => {
         expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| modules: the public data reader has no fundingRows\(\)/);
         const out = [];
         const code = await runner.main({argv: ['--preflight'], env: {CARRY_FWD_EXPECTED_COMMIT: COMMIT,
-            CARRY_FWD_CONFIG_SHA256: configCopy().sha, CARRY_FWD_POINT0: POINT0},
+            CARRY_FWD_CONFIG_SHA256: configCopy().sha, CARRY_FWD_POINT0: POINT0,
+            TRADING_KILL_SWITCH_FILE: KILL_SWITCH(tmp)},
         deps: {configPath: path.join(tmp, 'config.json'), packageLock: () => LOCK, gitHead: () => COMMIT,
             homeDir: tmp, stdout: () => {}, stderr: (l) => out.push(l), reader: () => {
                 throw new Error('the reader module has not landed (#343)');
@@ -533,6 +535,78 @@ describe('check e: the ledger, created at the first start and opened after', () 
             const half = await run({argv: [], paperAccount: () => ({newAccount() {}})});
             expect(half.err[0]).toMatch(/the paper-account module has no applyFill\(\)/);
         });
+});
+
+describe('the kill-switch path: TRADING_KILL_SWITCH_FILE equals the config\'s (section 3.4)', () => {
+    test('unset, relative or another path is refused with one ALERT line, before point 0 is checked', async () => {
+        for (const value of [undefined, 'carry-fwd/carry-paper-a1/kill-switch', path.join(tmp, 'other'),
+            `${KILL_SWITCH(tmp)}.x`]) {
+            const r = await run({env: {TRADING_KILL_SWITCH_FILE: value, CARRY_FWD_POINT0: 'x'}});
+            expect(r.code).toBe(1);
+            expect(alerts(r.err)).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| kill-switch path: /)]);
+            expect(r.reader.calls).toEqual([]);
+        }
+    });
+
+    test('the same path, normalised, passes; with --scratch-state the check is skipped', async () => {
+        const same = path.join(tmp, 'carry-fwd', '.', 'carry-paper-a1', 'kill-switch');
+        expect((await run({env: {TRADING_KILL_SWITCH_FILE: same}})).code).toBe(0);
+        for (const value of [undefined, path.join(tmp, 'other')]) {
+            const r = await run({argv: ['--preflight', '--scratch-state', path.join(tmp, 's')],
+                env: {TRADING_KILL_SWITCH_FILE: value}});
+            expect(r.code).toBe(0);
+        }
+    });
+});
+
+describe('OF2 at start (ruling 9): a restart on a ledger whose chain does not verify', () => {
+    async function brokenStore() {
+        const store = D.fakeLedgerStore();
+        await run({argv: ['--preflight', '--scratch-state', STATE(tmp)], store});
+        store.ledger(STATE(tmp)).append('alert', {code: 'restart', pointMs: null, positionUsd: 0, values: [],
+            atMs: 1});
+        store.folders.get(STATE(tmp))[1].prev = 'f'.repeat(64);
+        return store;
+    }
+
+    test('one OF2 ALERT line and exit 0: no record can be appended, and a restart cannot mend it', async () => {
+        const store = await brokenStore();
+        const r = await run({argv: [], store, now: P0 + DAY});
+        expect(r.code).toBe(0);
+        expect(alerts(r.err)).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| OF2: /)]);
+        expect(store.folders.get(STATE(tmp))).toHaveLength(2);
+    });
+
+    test('the ledger module\'s own BAD_CHAIN error at open is OF2 too; another error is a refusal', async () => {
+        const store = await brokenStore();
+        const failing = (code) => () => ({createLedger: store.createLedger, openLedger() {
+            throw Object.assign(new Error('ledger chain check failed'), {name: 'LedgerError', code});
+        }});
+        let r = await run({argv: [], store, now: P0 + DAY, ledgerModule: failing('BAD_CHAIN')});
+        expect(r.code).toBe(0);
+        expect(alerts(r.err)).toEqual([expect.stringMatching(/OF2: /)]);
+        r = await run({argv: [], store, now: P0 + DAY, ledgerModule: failing('POINT0_MISMATCH')});
+        expect(r.code).toBe(1);
+        expect(alerts(r.err)).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| ledger: /)]);
+    });
+
+    test('a preflight on that ledger is a refusal, as before', async () => {
+        const store = await brokenStore();
+        const r = await run({argv: ['--preflight', '--scratch-state', STATE(tmp)], store});
+        expect(r.code).toBe(1);
+        expect(r.err[0]).toMatch(/^ALERT \| carry-fwd \| ledger: /);
+    });
+});
+
+describe('readFirstLine: the kill-switch file\'s first line, from its first 256 bytes', () => {
+    test('reads the first line; a missing file throws', () => {
+        const f = path.join(tmp, 'ks');
+        fs.writeFileSync(f, 'operator:RL2\nmore\n');
+        expect(runner.readFirstLine(f)).toBe('operator:RL2');
+        fs.writeFileSync(f, `${'x'.repeat(300)}`);
+        expect(runner.readFirstLine(f)).toHaveLength(256);
+        expect(() => runner.readFirstLine(path.join(tmp, 'absent'))).toThrow(/ENOENT/);
+    });
 });
 
 describe('the order of the checks', () => {
@@ -715,24 +789,84 @@ describe('a start that finds the attempt over', () => {
         expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
     });
 
-    test('the kill-switch file at start: exit 0; #339\'s hook takes it when given', async () => {
-        const ks = path.join(tmp, 'carry-fwd', 'carry-paper-a1', 'kill-switch');
-        // errata 2: with no ledger yet, nothing is written and no ledger is created, hook or no hook
-        let r = await run({argv: [], existing: [ks], hooks: {killSwitchAtStart: () => 7}});
-        expect(r.code).toBe(0);
-        expect(alerts(r.err)).toEqual([expect.stringMatching(
-            /kill switch: the kill-switch file exists at start, and there is no ledger/)]);
-        expect(r.store.folders.has(STATE(tmp))).toBe(false);
-        expect(r.store.calls).toEqual([]);
-        // with a ledger: #339's hook takes it; without the hook, an ALERT line and nothing written
+    test('the kill-switch file at start with no ledger: an ALERT line, exit 0, nothing written, hook or no hook',
+        async () => {
+            const ks = KILL_SWITCH(tmp);
+            for (const hooks of [undefined, {killSwitchAtStart: () => 7}]) {
+                const r = await run({argv: [], existing: [ks], hooks});
+                expect(r.code).toBe(0);
+                expect(alerts(r.err)).toEqual([expect.stringMatching(
+                    /kill switch: the kill-switch file exists at start, and there is no ledger/)]);
+                expect(r.store.folders.has(STATE(tmp))).toBe(false);
+                expect(r.store.calls).toEqual([]);
+            }
+        });
+
+    /** A ledger made by a first start at `now`, run until `horizon`; returns its store. */
+    async function ledgerFrom(now, horizon) {
         const store = D.fakeLedgerStore();
-        await run({argv: [], store, now: P0 - 2 * DAY, horizon: P0 - DAY});
-        r = await run({argv: [], store, existing: [ks]});
+        await run({argv: [], store, now, horizon});
+        return store;
+    }
+
+    test('before point 0, with a ledger: only `stopped` after the POINT0 line, the cause mapped through section '
+        + '3.4, a null lastSnapshotSeq; the ALERT line on standard error only', async () => {
+        const ks = KILL_SWITCH(tmp);
+        fs.mkdirSync(path.dirname(ks), {recursive: true});
+        for (const [first, cause, code] of [['operator:RL2', 'operator:RL2', 'RL2'], ['owner', 'owner', 'owner'],
+            ['operator:RL3', 'owner', 'owner'], ['operator:RL6', 'owner', 'owner'], ['stop it', 'owner', 'owner'],
+            ['', 'owner', 'owner'], ['operator:OF4', 'operator:OF4', 'OF4']]) {
+            const store = await ledgerFrom(P0 - 2 * DAY, P0 - DAY);
+            fs.writeFileSync(ks, `${first}\n`);
+            const r = await run({argv: [], store, existing: [ks], now: P0 - HOUR, horizon: P0 + DAY});
+            expect(r.code).toBe(0);
+            const lines = store.folders.get(STATE(tmp));
+            expect(lines.map(l => l.kind)).toEqual(['point0', 'stopped']);
+            expect(lines[1]).toMatchObject({cause, positionUsd: 0, closeFillSeq: null, lastSnapshotSeq: null,
+                atMs: P0 - HOUR});
+            expect(alerts(r.err)).toEqual([expect.stringMatching(new RegExp(`^ALERT \\| carry-fwd \\| ${code}: `))]);
+            expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
+        }
+    });
+
+    test('before point 0, an unreadable kill-switch file is the owner line too', async () => {
+        const store = await ledgerFrom(P0 - 2 * DAY, P0 - DAY);
+        // `existing` says the file is there; the real read finds none: unreadable
+        const r = await run({argv: [], store, existing: [KILL_SWITCH(tmp)], now: P0 - HOUR, horizon: P0 + DAY});
+        expect(store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0', 'stopped']);
+        expect(store.folders.get(STATE(tmp))[1]).toMatchObject({cause: 'owner'});
+        expect(alerts(r.err)).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| owner: /)]);
+    });
+
+    test('at or after point 0, with a ledger: the whole stop of section 3.2 on the rebuilt account: the alert, '
+        + 'the close at the stop bar, the stop snapshot, then stopped; no restart records (section 3.1)', async () => {
+        const ks = KILL_SWITCH(tmp);
+        const store = await ledgerFrom(P0 - MINUTE, P0 + HOUR);
+        expect(store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0', 'snapshot', 'decision',
+            'paperFill']);
+        fs.mkdirSync(path.dirname(ks), {recursive: true});
+        fs.writeFileSync(ks, 'operator:RL1\n');
+        const r = await run({argv: [], store, existing: [ks], now: P0 + 5 * HOUR, horizon: P0 + DAY});
+        expect(r.code).toBe(0);
+        const lines = store.folders.get(STATE(tmp));
+        expect(lines.map(l => l.kind).slice(4)).toEqual(['alert', 'paperFill', 'snapshot', 'stopped']);
+        const [rl1, close, stopSnap, stopped] = lines.slice(4);
+        expect(rl1).toMatchObject({code: 'RL1'});
+        expect(close).toMatchObject({cause: 'stop', side: 'buy', positionAfter: 0, barMs: P0 + 5 * HOUR});
+        expect(stopSnap).toMatchObject({reason: 'stop', pointMs: P0 + 5 * HOUR, positionUsd: 0});
+        expect(stopped).toMatchObject({cause: 'operator:RL1', positionUsd: 0, closeFillSeq: close.seq,
+            lastSnapshotSeq: stopSnap.seq});
+    });
+
+    test('a given hook may take the start; with no hook, an ALERT line and nothing written', async () => {
+        const ks = KILL_SWITCH(tmp);
+        const store = await ledgerFrom(P0 - 2 * DAY, P0 - DAY);
+        let r = await run({argv: [], store, existing: [ks], hooks: {killSwitchAtStart: () => 7}});
+        expect(r.code).toBe(7);
+        r = await run({argv: [], store, existing: [ks], hooks: {poll: () => null}});
         expect(r.code).toBe(0);
         expect(alerts(r.err)).toEqual([expect.stringMatching(/kill switch: the kill-switch file exists at start \|/)]);
         expect(store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0']);
-        r = await run({argv: [], store, existing: [ks], hooks: {killSwitchAtStart: () => 7}});
-        expect(r.code).toBe(7);
     });
 
     test('an unknown hook is refused', async () => {
