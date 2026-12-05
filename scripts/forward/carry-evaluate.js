@@ -8,6 +8,10 @@
  *
  *   node --max-old-space-size=12000 scripts/forward/carry-evaluate.js --ledger <attempt ledger folder> \
  *       --approval-id ruling-279-2026-12-05 --out <result folder> [--kill-switch <file>]
+ *   node --max-old-space-size=12000 scripts/forward/carry-evaluate.js --reproduce
+ *
+ * `--reproduce` is the reproduction check of section 5.1 (scripts/forward/carry-reproduce.js): it takes no other
+ * argument, makes no network call and no guarded read, and exits 1 on any mismatch with the committed G2 outputs.
  *
  * It opens the ledger, makes the one read of the post-test main-market data through the holdout guard (purpose
  * `forward`, range from 8 days before point 0 to the bar after the end E), runs C through the backtest on that data,
@@ -18,7 +22,7 @@
  *
  * Run it from the repository root, in a clean checkout of the forward frozen commit: the guard logs `git rev-parse
  * HEAD`, and the config and data paths are relative to the root. The guard's log is eval/holdout-access.jsonl.
- * The heap flag above is the doc's; the window needs far less than the `--reproduce` run of part 2.
+ * The heap flag above is the doc's; the window needs far less than the `--reproduce` run.
  *
  * Exit code: 0 when a result was written, whatever its verdict (an "Incomplete" after a spent read included: read
  * `verdict.result`), and 1 for a refusal or a crash.
@@ -48,6 +52,7 @@ const {loadBars} = require('../../src/backtest/barstore');
 const {loadFundingRows} = require('../../src/backtest/fundinghistory');
 const run = require('../backtest/run');
 const ev = require('../../src/forward/evaluate');
+const {reproduce} = require('./carry-reproduce');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const CONFIG_FILE = path.join(REPO_ROOT, 'backtests', 'go-no-go', 'g2-carry.run.json');
@@ -66,6 +71,11 @@ class UsageError extends Error {
 /** What the operator needs at 2 a.m., printed by `--help`: refusals, what each spends, and where the facts are. */
 const RUNBOOK = [
     'Run from the repository root, in a clean git checkout of the forward frozen commit (the guard logs HEAD).',
+    '--reproduce (alone): runs g2-carry.run.json on the research period from data/deribit/BTC-PERPETUAL/ (fetched',
+    'earlier with `npm run fetch:deribit -- --instrument BTC-PERPETUAL --to 2025-12-01`, kept out of the repository)',
+    'and compares the fills and the hedged-day series with the committed G2 outputs. No network, no guarded read.',
+    'It needs the 12,000 MB heap flag and minutes of run time. Exit 0 when both match; exit 1 on any mismatch, with',
+    'the first differing row and the count of differing rows printed. The ledger and data hashes are only reported.',
     'Exit code 0: a result was written, whatever its verdict (read verdict.result). Exit 1: a refusal or a crash.',
     'Refusals that spend nothing (the message says what to do): a bad argument; an --out inside eval/trials/ or one',
     'that holds a result.json; a ledger folder that cannot be opened; an approval id that is not the ledger\'s; data',
@@ -94,7 +104,7 @@ function helpText() {
 
 function usage() {
     return 'Usage: node scripts/forward/carry-evaluate.js --ledger <folder> --approval-id <id> --out <folder> ' +
-        '[--kill-switch <file>]';
+        '[--kill-switch <file>]\n   or: node scripts/forward/carry-evaluate.js --reproduce';
 }
 
 function parseArgs(argv) {
@@ -104,6 +114,8 @@ function parseArgs(argv) {
         const a = argv[i];
         if (a === '--help' || a === '-h') {
             args.help = true;
+        } else if (a === '--reproduce') {
+            args.reproduce = true;
         } else if (keys[a]) {
             const v = argv[++i];
             if (typeof v !== 'string' || v === '' || v.startsWith('--')) {
@@ -114,7 +126,10 @@ function parseArgs(argv) {
             throw new UsageError(`Unknown argument ${a}. ${usage()}`);
         }
     }
-    if (!args.help) {
+    if (args.reproduce && Object.keys(args).length > 1) {
+        throw new UsageError(`--reproduce takes no other argument. ${usage()}`);
+    }
+    if (!args.help && !args.reproduce) {
         for (const k of ['ledger', 'approvalId', 'out']) {
             if (!args[k]) {
                 throw new UsageError(`--${k.replace('approvalId', 'approval-id')} is required. ${usage()}`);
@@ -284,6 +299,12 @@ async function main(argv, deps) {
     if (args.help) {
         console.log(helpText());
         return 0;
+    }
+    if (args.reproduce) {
+        const check = await reproduce((deps || {}).reproduce);
+        check.lines.forEach((line) => console.log(`[carry-evaluate] reproduce: ${line}`));
+        console.log(`[carry-evaluate] reproduce: ${check.ok ? 'REPRODUCED' : 'NOT REPRODUCED'}`);
+        return check.ok ? 0 : 1;
     }
     const {result} = await runEvaluation(args, deps);
     console.log(`[carry-evaluate] ${result.verdict.result}: ${result.verdict.sentence}`);
