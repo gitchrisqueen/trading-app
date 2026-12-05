@@ -14,12 +14,15 @@ for (const wf of fs.readdirSync(path.join(G, 'walkforward'))) {
     if (fs.existsSync(c2)) {
         for (const id of fs.readdirSync(c2)) {
             const rr = path.join(c2, id, 'runs');
-            if (fs.existsSync(rr)) for (const r of fs.readdirSync(rr)) dirs.push({group: wf + '/costs2x', run: path.join(rr, r)});
+            if (!fs.existsSync(rr)) continue;
+            for (const r of fs.readdirSync(rr)) dirs.push({group: wf + '/costs2x', run: path.join(rr, r)});
         }
     }
 }
 for (const r of fs.readdirSync(path.join(G, 'runs'))) {
-    if (r.startsWith('gng-g2-v01c-portfolio-a1-0')) dirs.push({group: 'gng-g2-v01c-portfolio-a1', run: path.join(G, 'runs', r)});
+    if (r.startsWith('gng-g2-v01c-portfolio-a1-0')) {
+        dirs.push({group: 'gng-g2-v01c-portfolio-a1', run: path.join(G, 'runs', r)});
+    }
 }
 const out = {};
 for (const {group, run} of dirs) {
@@ -39,7 +42,9 @@ for (const {group, run} of dirs) {
         if (a.type !== 'netted_entry') continue;
         g.netted_entry[a.outcome]++;
         if (isTest) g.netted_entry_in_test++;
-        if (g.examples.length < 5) g.examples.push({run: path.basename(run), time: a.time, outcome: a.outcome, amount: a.amount});
+        if (g.examples.length < 5) {
+            g.examples.push({run: path.basename(run), time: a.time, outcome: a.outcome, amount: a.amount});
+        }
     }
 }
 console.log(JSON.stringify(out, null, 2));

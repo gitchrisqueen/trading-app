@@ -24,4 +24,5 @@ for f in folds:
     print(f"| {f['fold']} | {len(big)} of {len(cands)} | {fmt(best_s)} | {fmt(best_m)} | "
           f"{most['n_trades']} ({most['candidate_id']}) | {len(pos)} |")
 print()
-print(f'Training windows with a score above 0, any trade count: {tot_pos} of {sum(len(f["candidates"]) for f in folds)}')
+total = sum(len(f['candidates']) for f in folds)
+print(f'Training windows with a score above 0, any trade count: {tot_pos} of {total}')
