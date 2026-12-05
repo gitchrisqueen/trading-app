@@ -624,7 +624,8 @@ function sinceText(ms) {
 }
 
 function journalArgs(unit, cursor, sinceMs) {
-    const base = ['--user', '-u', unit, '--output=json', '--output-fields=MESSAGE', '--no-pager'];
+    const base = ['--user', '-u', unit, '--output=json', '--output-fields=MESSAGE', '--all',
+        '--no-pager'];
     return cursor === null ? [...base, `--since=${sinceText(sinceMs)}`] : [...base, `--cursor=${cursor}`];
 }
 
@@ -718,7 +719,9 @@ async function archiveJournal({run, config, fsApi, nowMs, maxBytes}) {
     const stored = readStoredCursor(config.statusPath, fsApi);
     const alerts = [];
     const alert = (key, what, next) => alerts.push({key, line: alertLine(what, next)});
-    const result = {cursor: stored, alerts, writeFailed: false};
+    // A stored cursor that is not a journald cursor is never written back: it would fail the status schema
+    const result = {cursor: stored !== null && CURSOR_PATTERN.test(stored) ? stored : null, alerts,
+        writeFailed: false};
     let writing = false;
     try {
         const archivePath = path.join(path.dirname(config.statusPath), ARCHIVE_FILE);

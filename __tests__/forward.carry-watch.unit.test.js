@@ -1358,7 +1358,7 @@ describe('#376 the first run and a run that resumes from a cursor', () => {
         expect(r.jcalls).toHaveLength(1);
         const [file, args, opts] = r.jcalls[0];
         expect(file).toBe('journalctl');
-        expect(args).toEqual(['--user', '-u', UNIT, '--output=json', '--output-fields=MESSAGE', '--no-pager',
+        expect(args).toEqual(['--user', '-u', UNIT, '--output=json', '--output-fields=MESSAGE', '--all', '--no-pager',
             '--since=2026-12-02 09:15:02 UTC']);
         expect(opts.maxBuffer).toBeGreaterThan(1 << 20);
         expect(opts.timeout).toBeGreaterThan(0);
@@ -1393,7 +1393,7 @@ describe('#376 the first run and a run that resumes from a cursor', () => {
         journal.add('noise').add(ALERT_LINE);
         const b = await run({dir, journal, now: NOW + HOUR});
         expect(b.jcalls[0][1]).toEqual(['--user', '-u', UNIT, '--output=json', '--output-fields=MESSAGE',
-            '--no-pager', `--cursor=${journal.entries[0].cursor}`]);
+            '--all', '--no-pager', `--cursor=${journal.entries[0].cursor}`]);
         expect(b.archive.startsWith(before)).toBe(true);
         expect(archiveLines(b)).toHaveLength(2);
         expect(archiveLines(b)[1]).toContain(ALERT_LINE);
@@ -1674,6 +1674,18 @@ describe('#376 a cursor that journald has rotated away', () => {
             expect(r.alerts[0]).toContain('journal cursor is gone');
             expect(archiveLines(r)[0]).toMatch(/^GAP \|/);
             expect(r.status.journal_cursor).toBe(journal.entries[0].cursor);
+        });
+
+    test('a stored cursor that is not valid, with journalctl failing, still leaves a status file that passes the schema',
+        async () => {
+            const dir = tmpDir();
+            fs.mkdirSync(path.join(dir, 'status'));
+            fs.writeFileSync(path.join(dir, 'status', 'watch-status.json'), JSON.stringify({journal_cursor: 'junk'}));
+            const journal = fakeJournal([STATUS_LINE]);
+            journal.failWith = Object.assign(new Error('x'), {code: 1});
+            const r = await run({dir, journal});
+            expect(r.code).toBe(0);
+            expect(r.status.journal_cursor).toBeNull();
         });
 
     test('a cursor with no time in it restarts from the lookback', async () => {

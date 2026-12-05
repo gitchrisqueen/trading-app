@@ -126,11 +126,16 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    exists with mode 0600 as soon as the rehearsal unit has logged a `STATUS` or `ALERT` line. A `journalctl failed`
    `ALERT`, or a `null` cursor after the unit has run for an hour, means the sandbox cannot read the user journal: add
    the read-only bind or group the `ALERT` names to the private copy of the unit, and repeat this step.
+
+   The rehearsal runner may log nothing that the archive keeps before its point 0, so put a line into its journal on
+   purpose: add `ExecStartPre=/usr/bin/env sh -c 'echo "ALERT | carry-fwd | rehearsal probe | ignore" >&2'` to the
+   private rehearsal copy of the runner unit, run `systemctl --user daemon-reload` and restart the rehearsal unit. After
+   the next watcher run, `journal-archive.log` must exist with mode 0600 and hold the probe line exactly once.
 5. Stop the rehearsal unit with `systemctl --user stop carry-fwd-rehearsal.service`. The timer fires at minute 15 of
    the hour, so wait up to an hour. The watcher's journal then shows one `ALERT` line, and the status file shows
    `unit_active: false`, `inactive_reason: "stopped-by-operator"` and `failing_checks: ["unit-inactive"]`. The next
-   run also resumes the journal archive from its cursor: the archive keeps its earlier lines, and no line appears
-   twice.
+   run also resumes the journal archive from its cursor: the archive keeps its earlier lines, and the probe line of
+   step 4 still appears exactly once.
 6. Disable the timer and remove the rehearsal drop-in first, so that no run starts against a folder that is gone:
    `systemctl --user disable --now carry-fwd-watch.timer`, delete `20-rehearsal-bind.conf`, then
    `systemctl --user daemon-reload`. `systemctl --user list-timers carry-fwd-watch.timer` must list nothing.
@@ -230,7 +235,13 @@ and the old folder and kill-switch file stay untouched as the record of the stop
    The new kill-switch path lies inside the new state folder.
 4. In the watcher's `carry-fwd-watch.service.d/10-paths.conf`: `CARRY_FWD_WATCH_LEDGER` set to the new ledger, and in
    `carry-fwd-watch.service` the new state folder in both `BindReadOnlyPaths=` and `ReadOnlyPaths=`. Give the new
-   attempt its own `CARRY_FWD_WATCH_STATUS` file, so that the old status file stays as the record.
+   attempt its own `CARRY_FWD_WATCH_STATUS` file, so that the old status file stays as the record. The archive lies in
+   the folder of the status file, named `journal-archive.log`: move the old attempt's archive aside first
+   (`mv journal-archive.log journal-archive.<old attempt>.log`, never delete it), so that the new attempt starts
+   its own.
+   The new status file has no cursor, so the first run reads the last 8 days of the runner unit's journal: if the unit
+   name is unchanged this includes lines of the old attempt, which carry their journal times, so read the new archive
+   from the new point 0.
 5. Run `systemctl --user daemon-reload` and `systemctl --user reset-failed carry-fwd-paper.service` (the old attempt's
    unit may sit failed), repeat the state-folder check of step 8 on the new config, start the runner unit, check that
    it waits for point 0, and only then run `systemctl --user enable --now carry-fwd-watch.timer`.
@@ -294,6 +305,10 @@ the watcher copies them out of the runner unit's journal.
 - **`journalctl` fails** (no such program, a timeout, a bad cursor): one `ALERT` per failure code per day, the cursor is
   kept, the rest of the run is unaffected, and the next run tries again. An archive that cannot be written (a full
   disk, a symlink or a folder in its place) is one `ALERT` and exit code 1, and the cursor is not moved.
+- **Daily reader:** do not rely on the watcher's own journal for this, it has the same 7 days. In the status file,
+  `journal_cursor` must not be `null` once the runner has logged, and must change after new runner lines. After
+  point 0's 08:20 UTC, `journal-archive.log` must exist and end with the day's `STATUS` line. Read
+  `journalctl --user -u carry-fwd-watch.service` for `journal-archive` `ALERT` lines at least weekly.
 - **Standing down:** after a stop with a flat position the watcher keeps archiving, so the last `STATUS` and `ALERT`
   lines of the runner are copied, and it raises no `ALERT` about the archive either.
 - **Sandbox:** nothing was added to the unit. `journalctl --user` reads the user journal files of the system journal
