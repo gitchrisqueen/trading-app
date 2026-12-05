@@ -31,6 +31,7 @@ module.exports = {
         "**/src/backtest/holdout.js",
         "**/src/backtest/simbroker.js",
         "**/src/engine/*.js",
+        "**/src/forward/*.js",
         "**/src/strategies/*.js",
         "**/scripts/forward/carry-watch.js",
         "!**/node_modules/**",
@@ -90,6 +91,13 @@ module.exports = {
             "branches": 91,
             "functions": 95,
             "lines": 95
+        },
+        // forward/publicreader: the carry paper test's public data reader (#343)
+        "**/src/forward/publicreader.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
         },
         // Engine modules split out of src/tradinglogic.js (T17, issue #62). Floors just under measured
         // (statements / branches / functions / lines).
