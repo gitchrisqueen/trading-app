@@ -17,10 +17,11 @@
  *   string are refused when the reader is built.
  * - Retries: none. Section 5.3 puts retries and deadlines in the runner (section 1.5). Every failed call makes one
  *   request and throws a PublicReadError. The reader never returns a guessed, stale or partial value.
- * - Timeout: 10 000 ms by default (`timeoutMs` is optional). Response limit 5 000 000 bytes. At most 20 000 rows (or
- *   bars) a call.
+ * - Limits (each an option): timeout 10 000 ms (`timeoutMs`), response 5 000 000 bytes, 5 000 bars a call (a longer
+ *   range is split into calls), 20 000 rows in one read. It throws past any of them.
  * - A redirect (a 3xx reply) is a non-retriable error and is never followed.
- * - It refuses to be built or used while a proxy or TLS override variable is set in its environment.
+ * - It refuses to be built or used while a proxy, node-option or TLS override variable (the list in section 5.3) is
+ *   set in its environment.
  *
  * @typedef {Object} FundingRow
  * @property {number} time_ms       the exchange's `timestamp`: epoch ms on a whole hour
@@ -47,9 +48,13 @@ const MAX_RESPONSE_BYTES = 5000000;
 const MAX_ROWS = 20000;
 // One funding request covers at most 30 days; a longer window is read in consecutive requests of this size
 const FUNDING_CHUNK_MS = 30 * 24 * HOUR_MS;
-// Environment variables whose presence would route or weaken the https call. Both cases are checked.
-const FORBIDDEN_ENV = Object.freeze(['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NODE_TLS_REJECT_UNAUTHORIZED',
-    'NODE_EXTRA_CA_CERTS']);
+// Bars asked of the exchange in one call (the call size of scripts/data/fetch-deribit-history.js); a longer range is
+// split into consecutive calls
+const MAX_BARS_PER_CALL = 5000;
+// Environment variables whose presence would route or weaken the https call (section 5.3, "Transport, fixed")
+const FORBIDDEN_ENV = Object.freeze(['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'https_proxy',
+    'http_proxy', 'all_proxy', 'no_proxy', 'NODE_OPTIONS', 'NODE_USE_ENV_PROXY', 'NODE_TLS_REJECT_UNAUTHORIZED',
+    'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR']);
 // Exchange error codes worth another try by the runner: too_many_requests and an internal error
 const RETRIABLE_RPC_CODES = Object.freeze([10028, -32603]);
 
@@ -87,7 +92,7 @@ function assertHost(host) {
 
 function assertEnv(env) {
     for (const name of FORBIDDEN_ENV) {
-        if (env[name] !== undefined || env[name.toLowerCase()] !== undefined) {
+        if (env[name] !== undefined) {
             throw fail(`the reader refuses to run while ${name} is set`, 'bad-env');
         }
     }
@@ -146,6 +151,9 @@ async function readBody(res, maxBytes) {
  * @param {number} [options.timeoutMs]     one request's deadline in ms, default 10 000
  * @param {function(string, Object): Promise<Object>} [options.fetchImpl]  default: the global `fetch`
  * @param {Object} [options.env]           the environment to check for proxy and TLS overrides, default process.env
+ * @param {number} [options.maxResponseBytes]  response limit, default 5 000 000
+ * @param {number} [options.maxRows]       rows (hours of funding, minutes of bars) in one read, default 20 000
+ * @param {number} [options.maxBarsPerCall]  bars asked of the exchange in one call, default 5 000
  * @returns {{serverTime: function(): Promise<{ms: number}>,
  *   fundingRows: function({fromMs: number, toMs: number}): Promise<FundingRow[]>,
  *   minuteBars: function({fromMs: number, toMs: number}): Promise<MinuteBar[]>,
@@ -153,10 +161,13 @@ async function readBody(res, maxBytes) {
  *   rpc: function(string, Object): Promise<*>}}
  */
 function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = globalThis.fetch,
-    env = process.env} = {}) {
+    env = process.env, maxResponseBytes = MAX_RESPONSE_BYTES, maxRows = MAX_ROWS,
+    maxBarsPerCall = MAX_BARS_PER_CALL} = {}) {
     assertHost(host);
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
-        throw fail('timeoutMs must be a positive integer', 'bad-argument');
+    for (const [name, value] of Object.entries({timeoutMs, maxResponseBytes, maxRows, maxBarsPerCall})) {
+        if (!Number.isSafeInteger(value) || value <= 0) {
+            throw fail(`${name} must be a positive integer`, 'bad-argument');
+        }
     }
     if (typeof fetchImpl !== 'function') {
         throw fail('the reader needs a fetch implementation', 'bad-argument');
@@ -214,7 +225,7 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
         }
         let text;
         try {
-            text = await readBody(res, MAX_RESPONSE_BYTES);
+            text = await readBody(res, maxResponseBytes);
         } catch (err) {
             if (err instanceof PublicReadError) {
                 throw err;
@@ -253,18 +264,19 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
         return {ms};
     }
 
-    async function fundingChunk(fromMs, toMs, into) {
+    /** One request for the rows with `afterMs < time_ms <= toMs`, added to `into`. */
+    async function fundingChunk(afterMs, toMs, into) {
         const result = await rpc('public/get_funding_rate_history', {instrument_name: INSTRUMENT,
-            start_timestamp: fromMs, end_timestamp: toMs});
+            start_timestamp: afterMs, end_timestamp: toMs});
         if (!Array.isArray(result)) {
             throw fail('public/get_funding_rate_history answered a result that is not a list', 'bad-shape');
         }
-        if (result.length > MAX_ROWS) {
-            throw fail(`public/get_funding_rate_history answered more than ${MAX_ROWS} rows`, 'too-large');
+        if (result.length > maxRows) {
+            throw fail(`public/get_funding_rate_history answered more than ${maxRows} rows`, 'too-large');
         }
         for (const r of result) {
             if (r === null || typeof r !== 'object' || !Number.isSafeInteger(r.timestamp) ||
-                r.timestamp % HOUR_MS !== 0 || r.timestamp < fromMs || r.timestamp > toMs ||
+                r.timestamp % HOUR_MS !== 0 || r.timestamp <= afterMs || r.timestamp > toMs ||
                 typeof r.interest_1h !== 'number' || !Number.isFinite(r.interest_1h) ||
                 typeof r.interest_8h !== 'number' || !Number.isFinite(r.interest_8h)) {
                 continue;
@@ -279,11 +291,14 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
     /**
      * Hourly funding rows of BTC-PERPETUAL from `public/get_funding_rate_history`, oldest first.
      *
-     * The bounds are INCLUSIVE at both ends: a row is returned when `fromMs <= time_ms <= toMs`. This reader is the
-     * one layer that cleans the data: it drops a row whose `time_ms` is not an integer on a whole hour, or whose
-     * `interest_1h` or `interest_8h` is not a finite number, and it collapses duplicate `time_ms` to the first row
-     * seen. The caller can trust the output. A window longer than 30 days is read in consecutive requests of at most
-     * 30 days; a window of more than 20 000 hours is refused.
+     * The window is `fromMs < time_ms <= toMs`: EXCLUSIVE at `fromMs`, INCLUSIVE at `toMs`, as section 5.3 fixes it.
+     * The reader applies the window itself after the call, so the exchange's own end handling does not matter. A
+     * 7-day window `(t - 7 d, t]` holds 168 hourly rows. (The runner passes `fromMs = t - 7 d`, not `t - 7 d + 1 h`.)
+     *
+     * This reader is the one layer that cleans the data: it drops a row whose `time_ms` is not an integer on a whole
+     * hour, or whose `interest_1h` or `interest_8h` is not a finite number, and it collapses duplicate `time_ms` to
+     * the first row seen. The caller can trust the output. A window longer than 30 days is read in consecutive
+     * requests of at most 30 days; a window of more than `maxRows` hours is refused.
      *
      * @param {{fromMs: number, toMs: number}} range
      * @returns {Promise<FundingRow[]>}
@@ -291,15 +306,15 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
     async function fundingRows({fromMs, toMs} = {}) {
         assertInt('fromMs', fromMs);
         assertInt('toMs', toMs);
-        if (fromMs > toMs) {
-            throw fail('fromMs must not be after toMs', 'bad-argument');
+        if (fromMs >= toMs) {
+            throw fail('fromMs must be before toMs', 'bad-argument');
         }
-        if ((toMs - fromMs) / HOUR_MS >= MAX_ROWS) {
-            throw fail(`a funding window is at most ${MAX_ROWS} hours`, 'bad-argument');
+        if ((toMs - fromMs) / HOUR_MS > maxRows) {
+            throw fail(`a funding window is at most ${maxRows} hours`, 'bad-argument');
         }
         const rows = new Map();
-        for (let start = fromMs; start <= toMs; start += FUNDING_CHUNK_MS) {
-            await fundingChunk(start, Math.min(toMs, start + FUNDING_CHUNK_MS - 1), rows);
+        for (let after = fromMs; after < toMs; after += FUNDING_CHUNK_MS) {
+            await fundingChunk(after, Math.min(toMs, after + FUNDING_CHUNK_MS), rows);
         }
         return [...rows.values()].sort((a, b) => a.time_ms - b.time_ms);
     }
@@ -319,8 +334,8 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
             open.length !== ticks.length || close.length !== ticks.length) {
             throw fail('public/get_tradingview_chart_data answered a result of the wrong shape', 'bad-shape');
         }
-        if (ticks.length > MAX_ROWS) {
-            throw fail(`public/get_tradingview_chart_data answered more than ${MAX_ROWS} bars`, 'too-large');
+        if (ticks.length > maxBarsPerCall) {
+            throw fail(`public/get_tradingview_chart_data answered more than ${maxBarsPerCall} bars`, 'too-large');
         }
         const bars = new Map();
         ticks.forEach((t, i) => {
@@ -337,6 +352,8 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
      * `public/get_tradingview_chart_data`. A bar the exchange did not return is not returned. The reader asks the
      * exchange for `toMs - 1`, because the exchange's end is inclusive. Only `time_ms`, `open` and `close` are
      * passed on. A bar with a non-finite or non-positive number, or a `time_ms` that is not an integer, throws.
+     * A range of more than 5 000 bars is split into consecutive calls of at most 5 000; a range of more than
+     * `maxRows` minutes is refused.
      *
      * @param {{fromMs: number, toMs: number}} range
      * @returns {Promise<MinuteBar[]>}
@@ -347,10 +364,13 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
         if (fromMs >= toMs) {
             throw fail('fromMs must be before toMs', 'bad-argument');
         }
-        if ((toMs - fromMs) / MINUTE_MS > MAX_ROWS) {
-            throw fail(`a bar window is at most ${MAX_ROWS} minutes`, 'bad-argument');
+        if ((toMs - fromMs) / MINUTE_MS > maxRows) {
+            throw fail(`a bar window is at most ${maxRows} minutes`, 'bad-argument');
         }
-        const bars = await rawBars(fromMs, toMs);
+        const bars = [];
+        for (let start = fromMs; start < toMs; start += maxBarsPerCall * MINUTE_MS) {
+            bars.push(...await rawBars(start, Math.min(toMs, start + maxBarsPerCall * MINUTE_MS)));
+        }
         for (const b of bars) {
             if (!Number.isSafeInteger(b.time_ms) || !isFinitePositive(b.open) || !isFinitePositive(b.close)) {
                 throw fail('public/get_tradingview_chart_data answered a bar with a number that is not valid',
@@ -384,4 +404,4 @@ function createPublicReader({host, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = g
 }
 
 module.exports = {createPublicReader, PublicReadError, PUBLIC_METHODS, MARKET_HOST, INSTRUMENT, DEFAULT_TIMEOUT_MS,
-    MAX_RESPONSE_BYTES, MAX_ROWS, FUNDING_CHUNK_MS};
+    MAX_RESPONSE_BYTES, MAX_ROWS, MAX_BARS_PER_CALL, FUNDING_CHUNK_MS};

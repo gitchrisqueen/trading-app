@@ -10,7 +10,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const {createPublicReader, PublicReadError, PUBLIC_METHODS, DEFAULT_TIMEOUT_MS, MAX_ROWS, FUNDING_CHUNK_MS} =
+const {createPublicReader, PublicReadError, PUBLIC_METHODS, DEFAULT_TIMEOUT_MS, MAX_ROWS, MAX_BARS_PER_CALL,
+    FUNDING_CHUNK_MS} =
     require('../src/forward/publicreader');
 
 const MODULE_FILE = path.join(__dirname, '..', 'src', 'forward', 'publicreader.js');
@@ -67,7 +68,7 @@ describe('shapes (section 5.3)', () => {
     test('fundingRows returns {time_ms, interest_1h, interest_8h} oldest first, unchanged, and drops other fields',
         async () => {
             const f = fakeFetch(() => ({body: funding}));
-            const rows = await reader(f).fundingRows({fromMs: T0, toMs: T0 + 5 * HOUR});
+            const rows = await reader(f).fundingRows({fromMs: T0 - HOUR, toMs: T0 + 5 * HOUR});
             expect(rows).toHaveLength(6);
             expect(Object.getOwnPropertyNames(rows[0]).sort()).toEqual(['interest_1h', 'interest_8h', 'time_ms']);
             expect(rows[1]).toEqual({time_ms: funding.result[1].timestamp, interest_1h: funding.result[1].interest_1h,
@@ -76,13 +77,13 @@ describe('shapes (section 5.3)', () => {
             const url = f.calls[0].url;
             expect(url).toContain('/api/v2/public/get_funding_rate_history?');
             expect(url).toContain('instrument_name=BTC-PERPETUAL');
-            expect(url).toContain(`start_timestamp=${T0}`);
+            expect(url).toContain(`start_timestamp=${T0 - HOUR}`);
             expect(url).toContain(`end_timestamp=${T0 + 5 * HOUR}`);
         });
 
     test('fundingRows sorts rows the exchange sent newest first', async () => {
         const f = fakeFetch(() => rpcOk([...funding.result].reverse()));
-        const rows = await reader(f).fundingRows({fromMs: T0, toMs: T0 + 5 * HOUR});
+        const rows = await reader(f).fundingRows({fromMs: T0 - HOUR, toMs: T0 + 5 * HOUR});
         expect(rows.map(r => r.time_ms)).toEqual(funding.result.map(r => r.timestamp));
     });
 
@@ -154,12 +155,23 @@ describe('shapes (section 5.3)', () => {
 });
 
 describe('fundingRows bounds, validation and de-duplication', () => {
-    test('the bounds are inclusive at both ends: fromMs <= time_ms <= toMs', async () => {
+    test('the window is fromMs < time_ms <= toMs: exclusive at fromMs, inclusive at toMs (section 5.3)', async () => {
         const rows = [-1, 0, 1, 2, 3, 4].map(i => ({timestamp: T0 + i * HOUR, interest_1h: i, interest_8h: i}));
         const f = fakeFetch(() => rpcOk(rows));
         const out = await reader(f).fundingRows({fromMs: T0, toMs: T0 + 3 * HOUR});
-        expect(out.map(r => r.time_ms)).toEqual([T0, T0 + HOUR, T0 + 2 * HOUR, T0 + 3 * HOUR]);
+        expect(out.map(r => r.time_ms)).toEqual([T0 + HOUR, T0 + 2 * HOUR, T0 + 3 * HOUR]);
     });
+
+    test('a 7-day window (t - 7 d, t] holds exactly 168 hourly rows, with the row at t and without the one at t - 7 d',
+        async () => {
+            const t = T0 + 200 * HOUR;
+            const rows = Array.from({length: 400}, (_, i) => ({timestamp: t - 300 * HOUR + i * HOUR,
+                interest_1h: 1e-8, interest_8h: 8e-8}));
+            const out = await reader(fakeFetch(() => rpcOk(rows))).fundingRows({fromMs: t - 168 * HOUR, toMs: t});
+            expect(out).toHaveLength(168);
+            expect(out[0].time_ms).toBe(t - 167 * HOUR);
+            expect(out[167].time_ms).toBe(t);
+        });
 
     test('a row that is not an integer on a whole hour, or has a non-finite rate, is dropped', async () => {
         const good = {timestamp: T0, interest_1h: 1e-7, interest_8h: 8e-7};
@@ -173,14 +185,14 @@ describe('fundingRows bounds, validation and de-duplication', () => {
             {timestamp: T0 + 4 * HOUR, interest_1h: 1, interest_8h: null},
             {interest_1h: 1, interest_8h: 1},
             null, 7, 'x'];
-        const out = await reader(fakeFetch(() => rpcOk(rows))).fundingRows({fromMs: T0, toMs: T0 + 6 * HOUR});
+        const out = await reader(fakeFetch(() => rpcOk(rows))).fundingRows({fromMs: T0 - HOUR, toMs: T0 + 6 * HOUR});
         expect(out).toEqual([{time_ms: T0, interest_1h: 1e-7, interest_8h: 8e-7}]);
     });
 
     test('duplicate time_ms collapse to the first row seen', async () => {
         const rows = [{timestamp: T0, interest_1h: 1, interest_8h: 8}, {timestamp: T0 + HOUR, interest_1h: 2,
             interest_8h: 16}, {timestamp: T0, interest_1h: 99, interest_8h: 99}];
-        const out = await reader(fakeFetch(() => rpcOk(rows))).fundingRows({fromMs: T0, toMs: T0 + HOUR});
+        const out = await reader(fakeFetch(() => rpcOk(rows))).fundingRows({fromMs: T0 - HOUR, toMs: T0 + HOUR});
         expect(out).toEqual([{time_ms: T0, interest_1h: 1, interest_8h: 8},
             {time_ms: T0 + HOUR, interest_1h: 2, interest_8h: 16}]);
     });
@@ -192,10 +204,10 @@ describe('fundingRows bounds, validation and de-duplication', () => {
         const f = fakeFetch((url) => {
             const start = Number(/start_timestamp=(\d+)/.exec(url)[1]);
             const end = Number(/end_timestamp=(\d+)/.exec(url)[1]);
-            expect(end - start).toBeLessThan(FUNDING_CHUNK_MS);
+            expect(end - start).toBeLessThanOrEqual(FUNDING_CHUNK_MS);
             return rpcOk(all.filter(r => r.timestamp >= start && r.timestamp <= end));
         });
-        const out = await reader(f).fundingRows({fromMs: T0, toMs: T0 + hours * HOUR});
+        const out = await reader(f).fundingRows({fromMs: T0 - HOUR, toMs: T0 + hours * HOUR});
         expect(f.calls).toHaveLength(2);
         expect(out).toHaveLength(hours + 1);
         expect(out[0].time_ms).toBe(T0);
@@ -206,17 +218,17 @@ describe('fundingRows bounds, validation and de-duplication', () => {
         const f = fakeFetch(() => rpcOk([]));
         const r = reader(f);
         for (const range of [{fromMs: T0 + 1, toMs: T0}, {fromMs: 1.5, toMs: 3}, {fromMs: '1', toMs: 3}, {},
-            {fromMs: 0, toMs: MAX_ROWS * HOUR}, undefined]) {
+            {fromMs: T0, toMs: T0}, {fromMs: 0, toMs: (MAX_ROWS + 1) * HOUR}, undefined]) {
             expect((await thrown(r.fundingRows(range))).code).toBe('bad-argument');
         }
         expect(f.calls).toHaveLength(0);
     });
 
     test('a result that is not a list, or holds too many rows, throws', async () => {
-        expect((await thrown(reader(fakeFetch(() => rpcOk({}))).fundingRows({fromMs: T0, toMs: T0})))
+        expect((await thrown(reader(fakeFetch(() => rpcOk({}))).fundingRows({fromMs: T0 - HOUR, toMs: T0})))
             .code).toBe('bad-shape');
         const many = Array.from({length: MAX_ROWS + 1}, () => ({}));
-        expect((await thrown(reader(fakeFetch(() => rpcOk(many))).fundingRows({fromMs: T0, toMs: T0})))
+        expect((await thrown(reader(fakeFetch(() => rpcOk(many))).fundingRows({fromMs: T0 - HOUR, toMs: T0})))
             .code).toBe('too-large');
     });
 });
@@ -238,11 +250,32 @@ describe('minuteBars argument and shape checks', () => {
             expect((await thrown(reader(fakeFetch(() => reply)).minuteBars({fromMs: 0, toMs: MINUTE}))).code)
                 .toBe('bad-shape');
         }
-        const n = MAX_ROWS + 1;
+        const n = MAX_BARS_PER_CALL + 1;
         const many = rpcOk({status: 'ok', ticks: new Array(n).fill(0), open: new Array(n).fill(1),
             close: new Array(n).fill(1)});
         expect((await thrown(reader(fakeFetch(() => many)).minuteBars({fromMs: 0, toMs: MINUTE}))).code)
             .toBe('too-large');
+    });
+
+    test('a range of more than 5 000 bars is split into consecutive calls of at most 5 000, then joined', async () => {
+        const minutes = 12000;
+        const f = fakeFetch((url) => {
+            const start = Number(/start_timestamp=(\d+)/.exec(url)[1]);
+            const end = Number(/end_timestamp=(\d+)/.exec(url)[1]);
+            const ticks = [];
+            for (let t = start; t <= end; t += MINUTE) {
+                ticks.push(t);
+            }
+            return rpcOk({status: 'ok', ticks, open: ticks.map(() => 2), close: ticks.map(() => 3)});
+        });
+        const bars = await reader(f).minuteBars({fromMs: 0, toMs: minutes * MINUTE});
+        expect(f.calls).toHaveLength(3);
+        expect(bars).toHaveLength(minutes);
+        expect(bars[0].time_ms).toBe(0);
+        expect(bars[minutes - 1].time_ms).toBe((minutes - 1) * MINUTE);
+        const spans = f.calls.map(c => Number(/end_timestamp=(\d+)/.exec(c.url)[1]) -
+            Number(/start_timestamp=(\d+)/.exec(c.url)[1]) + 1);
+        expect(spans).toEqual([5000 * MINUTE, 5000 * MINUTE, 2000 * MINUTE]);
     });
 
     test('duplicate ticks collapse to the first bar', async () => {
@@ -312,7 +345,7 @@ describe('errors: PublicReadError.retriable', () => {
     test('the same errors come from every method', async () => {
         const f = fakeFetch(() => ({status: 503, body: ''}));
         const r = reader(f);
-        for (const call of [() => r.serverTime(), () => r.fundingRows({fromMs: T0, toMs: T0}),
+        for (const call of [() => r.serverTime(), () => r.fundingRows({fromMs: T0 - HOUR, toMs: T0}),
             () => r.minuteBars({fromMs: 0, toMs: MINUTE}), () => r.minuteBar(0)]) {
             expect(await thrown(call())).toMatchObject({retriable: true, code: 'http-status', status: 503});
         }
@@ -474,8 +507,11 @@ describe('the host', () => {
 });
 
 describe('environment and fetch', () => {
-    test.each(['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_EXTRA_CA_CERTS',
-        'https_proxy', 'http_proxy', 'all_proxy'])('%s set in the environment refuses to build', (name) => {
+    const ENV_NAMES = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'all_proxy', 'no_proxy',
+    'NODE_OPTIONS', 'NODE_USE_ENV_PROXY', 'NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE',
+    'SSL_CERT_DIR'];
+
+    test.each(ENV_NAMES)('%s set in the environment refuses to build', (name) => {
         expect(() => createPublicReader({host: 'www.deribit.com', fetchImpl: fakeFetch(() => rpcOk(1)),
             env: {[name]: '0'}})).toThrow(/refuses to run/);
     });
@@ -494,8 +530,7 @@ describe('environment and fetch', () => {
         const f = fakeFetch(() => rpcOk(1));
         expect(() => createPublicReader({host: 'www.deribit.com', fetchImpl: f, env: {PATH: '/bin'}})).not.toThrow();
         const saved = {};
-        const names = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_EXTRA_CA_CERTS',
-            'https_proxy', 'http_proxy', 'all_proxy'];
+        const names = ENV_NAMES;
         names.forEach((n) => { saved[n] = process.env[n]; delete process.env[n]; });
         try {
             expect(() => createPublicReader({host: 'www.deribit.com', fetchImpl: f})).not.toThrow();
@@ -510,6 +545,22 @@ describe('environment and fetch', () => {
                 }
             });
         }
+    });
+
+    test('the limits are options, and a bad one is refused when the reader is built', async () => {
+        const f = fakeFetch(() => rpcOk(1764894000123));
+        for (const name of ['timeoutMs', 'maxResponseBytes', 'maxRows', 'maxBarsPerCall']) {
+            for (const bad of [0, -1, 1.5, '5', null]) {
+                expect(() => reader(f, {[name]: bad})).toThrow(/positive integer/);
+            }
+        }
+        const small = reader(fakeFetch(() => ({body: '{"result":1764894000123}'})), {maxResponseBytes: 10});
+        expect((await thrown(small.serverTime())).code).toBe('too-large');
+        const few = reader(fakeFetch(() => rpcOk([])), {maxRows: 3});
+        expect((await thrown(few.fundingRows({fromMs: 0, toMs: 4 * HOUR}))).code).toBe('bad-argument');
+        const bars = reader(fakeFetch(() => rpcOk({status: 'ok', ticks: [0, MINUTE, 2 * MINUTE], open: [1, 1, 1],
+            close: [1, 1, 1]})), {maxBarsPerCall: 2});
+        expect((await thrown(bars.minuteBars({fromMs: 0, toMs: 2 * MINUTE}))).code).toBe('too-large');
     });
 
     test('a reader needs a fetch implementation', () => {
