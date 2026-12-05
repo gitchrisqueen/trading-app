@@ -305,7 +305,13 @@ describe('the command line and its edges', () => {
         const log = jest.spyOn(console, 'log').mockImplementation(() => {});
         try {
             await expect(cli.main(['--help'])).resolves.toBe(0);
-            expect(log).toHaveBeenLastCalledWith(cli.usage());
+            expect(log).toHaveBeenLastCalledWith(cli.helpText());
+            const help = log.mock.calls[0][0];
+            expect(help.startsWith(cli.usage())).toBe(true);
+            for (const code of ['FORWARD_TOO_EARLY', 'LOG_BROKEN', 'NO_CONFIG', 'NO_COMMIT', 'BAD_RANGE',
+                'APPROVAL_REUSED']) {
+                expect(help).toContain(code);
+            }
             const a = attempt({days: 6});
             const evalDir = guardDir();
             const out = path.join(tmp(), 'out');

@@ -33,7 +33,8 @@
  * result.json that names the guard record is written at once and replaced by the final one, so a crash leaves a
  * record of the spent read. The command accepts only the ledger's own approval id, and the ledger's POINT0 line
  * allows only that one id, so a second read is not possible for this attempt: it stays "Incomplete", or a new attempt
- * with a new ledger and a new owner-approved id (section 3.3) starts. The guard refuses a reused id (APPROVAL_REUSED).
+ * with a new ledger and a new owner-approved id (section 3.3) starts. The guard refuses a reused id. `--help`
+ * prints the runbook: every refusal, what it spends and what to do.
  */
 'use strict';
 
@@ -60,6 +61,31 @@ class UsageError extends Error {
         super(message);
         this.name = 'UsageError';
     }
+}
+
+/** What the operator needs at 2 a.m., printed by `--help`: refusals, what each spends, and where the facts are. */
+const RUNBOOK = [
+    'Run from the repository root, in a clean git checkout of the forward frozen commit (the guard logs HEAD).',
+    'Exit code 0: a result was written, whatever its verdict (read verdict.result). Exit 1: a refusal or a crash.',
+    'Refusals that spend nothing (the message says what to do): a bad argument; an --out inside eval/trials/ or one',
+    'that holds a result.json; a ledger folder that cannot be opened; an approval id that is not the ledger\'s; data',
+    'that do not reach E (the message names the fetch command); a stopped record that names a closing fill that is',
+    'not in the ledger (the ledger is damaged: report it to the owner).',
+    'Guard refusals (src/backtest/holdout.js). None spends the approval id; APPROVAL_REUSED says it was already',
+    'spent. FORWARD_TOO_EARLY, NO_APPROVAL, BAD_RANGE and APPROVAL_REUSED append a',
+    '"refused" line to eval/holdout-access.jsonl; the others cannot be logged:',
+    '  FORWARD_TOO_EARLY  the range starts before 2026-12-01T08:00Z: the ledger\'s point 0 is wrong; report it.',
+    '  BAD_RANGE, NO_APPROVAL, NO_TIME   a fault in the command or its input (NO_TIME is not logged): report it.',
+    '  LOG_BROKEN         the access log does not verify: never edit it by hand; report it to the owner.',
+    '  NO_CONFIG, BAD_CONFIG   eval/holdout.json is missing or invalid: run from the repository root; restore it.',
+    '  NO_COMMIT          git cannot name HEAD: run inside a git checkout.',
+    '  APPROVAL_REUSED    the read is spent: the attempt stays Incomplete (a new attempt starts, section 3.3).',
+    'After the guard call a provisional "Incomplete" result.json names the spent read. A failure after it keeps its',
+    'name and message in result.inputs.error; the stack trace goes to stderr only (the unit\'s journal under systemd).',
+].join('\n');
+
+function helpText() {
+    return `${usage()}\n\n${RUNBOOK}`;
 }
 
 function usage() {
@@ -203,7 +229,8 @@ async function runEvaluation(args, deps = {}) {
     if (args.approvalId !== point0.approvalId) {
         throw new UsageError('the approval id is not the one in the ledger\'s POINT0 line');
     }
-    const end = ev.resolveEnd(point0, records, readKillLine(args.killSwitch));
+    const killLine = readKillLine(args.killSwitch);
+    const end = ev.resolveEnd(point0, records, killLine);
     const raw = deps.rawConfig || JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
     const fromMs = point0.point0Ms - WARMUP_MS;
     const toMs = end.endMs + ev.MIN;
@@ -233,7 +260,7 @@ async function runEvaluation(args, deps = {}) {
         try {
             const data = (deps.loadData || loadData)(raw, fromMs, toMs, scratch);
             const c = await (deps.runC || runC)(raw, point0.point0Ms, end.endMs, scratch);
-            result = ev.evaluate({point0, records, data, c, killLine: readKillLine(args.killSwitch)});
+            result = ev.evaluate({point0, records, data, c, killLine});
         } catch (error) {
             // The stack holds local paths, so it goes to stderr only; the result keeps the name and the message
             console.error(`[carry-evaluate] ${error.stack || error}`);
@@ -250,7 +277,7 @@ async function runEvaluation(args, deps = {}) {
 async function main(argv, deps) {
     const args = parseArgs(argv);
     if (args.help) {
-        console.log(usage());
+        console.log(helpText());
         return 0;
     }
     const {result} = await runEvaluation(args, deps);
@@ -268,4 +295,4 @@ if (require.main === module) {
     );
 }
 
-module.exports = {main, parseArgs, runEvaluation, usage, UsageError};
+module.exports = {main, parseArgs, runEvaluation, usage, helpText, UsageError};
