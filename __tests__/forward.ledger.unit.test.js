@@ -33,7 +33,7 @@ const SAMPLES = {
         drawdownUsd: 0, drawdownBtc: 0,
     },
     alert: {atMs: 1, code: 'read-failed', pointMs: null, positionUsd: null, values: [1, 2]},
-    stopped: {atMs: 1, cause: 'end', positionUsd: 0, closeFillSeq: null, lastSnapshotSeq: 1},
+    stopped: {atMs: 1, cause: 'end', positionUsd: 0, closeFillSeq: null, lastSnapshotSeq: null},
 };
 
 let dir;
@@ -235,11 +235,13 @@ describe('append', () => {
 
     test('stopped causes: the closed set and the operator forms only', () => {
         const ledger = fresh();
-        const bad = ['RL3', 'OF7', 'operator', 'operator:x', 'operator:OF7', 'End', 'Owner'];
+        const bad = ['RL3', 'OF7', 'operator', 'operator:x', 'operator:OF7', 'End', 'Owner', 'operator:RL3',
+            'operator:RL6', 'operator:RL12', 'operator:RL0', 'RL6'];
         for (const cause of bad) {
             expect(() => ledger.append('stopped', Object.assign(clone(SAMPLES.stopped), {cause}))).toThrow(LedgerError);
         }
-        const good = ['RL1', 'RL2', 'RL4', 'RL5', 'OF1', 'OF6', 'end', 'owner', 'operator:RL4', 'operator:OF2'];
+        const good = ['RL1', 'RL2', 'RL4', 'RL5', 'OF1', 'OF6', 'end', 'owner', 'operator:RL1', 'operator:RL2',
+            'operator:RL4', 'operator:RL5', 'operator:OF1', 'operator:OF2', 'operator:OF6'];
         for (const cause of good) {
             const other = path.join(path.dirname(dir), `s-${cause.replace(':', '-')}`);
             const l = createLedger({dir: other, point0: POINT0});
@@ -636,3 +638,67 @@ describe('hardening (gauntlet round 1)', () => {
         });
     });
 });
+
+describe('null fields and stop causes (coordinator rulings, 2026-12-05; issue #356)', () => {
+    test('a snapshot pointMs is null only on a restart snapshot', () => {
+        const ledger = fresh();
+        const snap = (reason) => Object.assign(clone(SAMPLES.snapshot), {reason, pointMs: null});
+        expect(ledger.append('snapshot', snap('restart')).pointMs).toBeNull();
+        for (const reason of ['daily', 'end', 'stop']) {
+            expect(() => ledger.append('snapshot', snap(reason))).toThrow(/pointMs is null only on a restart/);
+        }
+        expect(ledger.verifyChain().ok).toBe(true);
+    });
+
+    test('an average price is null only when the account is flat', () => {
+        const ledger = fresh();
+        const flat = Object.assign(clone(SAMPLES.snapshot), {positionUsd: 0, averagePrice: null});
+        expect(ledger.append('snapshot', flat).averagePrice).toBeNull();
+        expect(ledger.append('snapshot', Object.assign(clone(SAMPLES.snapshot), {positionUsd: 0, averagePrice: 0}))
+            .averagePrice).toBe(0);
+        expect(() => ledger.append('snapshot', Object.assign(clone(SAMPLES.snapshot),
+            {positionUsd: -100000, averagePrice: null}))).toThrow(/averagePrice is null only when the account is flat/);
+        const closing = Object.assign(clone(SAMPLES.paperFill),
+            {side: 'buy', positionAfter: 0, averagePriceAfter: null});
+        expect(ledger.append('paperFill', closing).averagePriceAfter).toBeNull();
+        expect(() => ledger.append('paperFill', Object.assign(clone(SAMPLES.paperFill), {averagePriceAfter: null})))
+            .toThrow(/averagePriceAfter is null only when the fill leaves the account flat/);
+        expect(ledger.verifyChain().ok).toBe(true);
+    });
+
+    test('stopped.lastSnapshotSeq is null before the first snapshot, else the newest snapshot seq', () => {
+        const early = fresh();
+        expect(() => early.append('stopped', Object.assign(clone(SAMPLES.stopped), {lastSnapshotSeq: 1})))
+            .toThrow(/lastSnapshotSeq/);
+        expect(early.append('stopped', SAMPLES.stopped).lastSnapshotSeq).toBeNull();
+
+        const other = path.join(path.dirname(dir), 'late');
+        const late = createLedger({dir: other, point0: POINT0});
+        const first = late.append('snapshot', SAMPLES.snapshot).seq;
+        const second = late.append('snapshot', SAMPLES.snapshot).seq;
+        expect(() => late.append('stopped', SAMPLES.stopped)).toThrow(/lastSnapshotSeq/);
+        expect(() => late.append('stopped', Object.assign(clone(SAMPLES.stopped), {lastSnapshotSeq: first})))
+            .toThrow(/lastSnapshotSeq/);
+        expect(late.append('stopped', Object.assign(clone(SAMPLES.stopped), {lastSnapshotSeq: second}))
+            .lastSnapshotSeq).toBe(second);
+        expect(late.verifyChain().ok).toBe(true);
+    });
+
+    test('verifyChain applies the same cross-field rules to a line written by hand', () => {
+        const ledger = fresh();
+        ledger.append('snapshot', SAMPLES.snapshot);
+        const lines = linesOf();
+        const bad = Object.assign(JSON.parse(lines[1]), {pointMs: null});
+        const text = JSON.stringify(bad);
+        fs.writeFileSync(fileOf(), [lines[0], text].join('\n') + '\n');
+        expect(openLedgerSafe()).toBe(false);
+    });
+});
+
+function openLedgerSafe() {
+    try {
+        return openLedger({dir}).verifyChain().ok;
+    } catch (err) {
+        return false;
+    }
+}
