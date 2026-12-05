@@ -9,6 +9,9 @@
  */
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const pa = require('../../../src/forward/paperaccount');
 const carry = require('../../../src/strategies/carry');
 const tsmom = require('../../../src/strategies/tsmom');
@@ -134,4 +137,25 @@ function simulate({append, data, point0Ms = POINT0_MS, days, skipDecisions = new
     return {c, endMs};
 }
 
-module.exports = {makeData, simulate, memoryLedger, wave, POINT0_MS, MIN, HOUR, DAY, SPEC};
+/** Write `data` as the files a run config names: 1-minute CSV and manifest, and the hourly funding CSV. */
+function writeDataFiles(dir, data) {
+    const rows = data.bars.map((b) => [b.time_ms, b.open, Math.max(b.open, b.close) + 1, Math.min(b.open, b.close) - 1,
+        b.close, 1].join(','));
+    const csv = `${['time_ms,open,high,low,close,volume'].concat(rows).join('\n')}\n`;
+    const bars = path.join(dir, 'bars.csv');
+    fs.writeFileSync(bars, csv);
+    const first = data.bars[0].time_ms;
+    const last = data.bars[data.bars.length - 1].time_ms;
+    const manifest = path.join(dir, 'manifest.json');
+    fs.writeFileSync(manifest, JSON.stringify({version: 1, instrument: 'BTC-PERPETUAL', resolution: '1',
+        files: {'bars.csv': {rows: data.bars.length, expected: data.bars.length, gaps: 0,
+            sha256: crypto.createHash('sha256').update(csv).digest('hex'), from_ms: first, to_ms: last}},
+        first_bar_ms: first}));
+    const funding = path.join(dir, 'funding.csv');
+    const hourly = data.fundingRows.map((r) => [r.time_ms, 8 * r.interest_1h, r.interest_1h, 30000, 30000].join(','));
+    fs.writeFileSync(funding, `${['time_ms,interest_8h,interest_1h,index_price,prev_index_price'].concat(hourly)
+        .join('\n')}\n`);
+    return {manifest, funding};
+}
+
+module.exports = {writeDataFiles, makeData, simulate, memoryLedger, wave, POINT0_MS, MIN, HOUR, DAY, SPEC};
