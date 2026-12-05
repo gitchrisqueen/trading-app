@@ -101,7 +101,8 @@ H2's Sharpe ratio of 4.59 is large because the judged series is calm, not becaus
   the short position's gain while BTC fell: the fills were at $89,537.5 and $64,725, then at $64,149.5 and $57,886.
   It is not carry.
 
-Section 4C fixes the judged series, so none of this changes the verdict. It sets the size of what passed. Out of
+Direction: read alone, the judged series and its H2 flatter carry. Section 4C fixes the judged series, so none of this
+changes the verdict. It sets the size of what passed. Out of
 sample, too, the judged series was small in return: its total log return was 0.5409 over 66 months (about +71.8%),
 from `outputs/runs/gng-g2-carry-a1/risk/gng-g2-carry-risk-a1.json`, criterion C3 inputs.
 
