@@ -354,7 +354,7 @@ module.exports = {
             "lines": 99
         },
         // Carry paper test liveness watcher (issue #340). Floors just under measured 2026-12-05
-        // (99.14 / 91.47 / 93.93 / 99.54); the uncovered code is the default clock and stderr arrows of main().
+        // (99.22 / 91.74 / 94.11 / 99.58); the uncovered code is the default executor line of runOnce().
         "**/scripts/forward/carry-watch.js": {
             "statements": 99,
             "branches": 91,

@@ -28,12 +28,19 @@ Work in a dedicated clean checkout at the forward frozen commit, and install fro
 npm ci --ignore-scripts
 ```
 
-Then copy the templates into your user unit folder, replace the placeholders, and run `systemctl --user daemon-reload`.
-Create the state folder and the status folder first: `ReadWritePaths=` fails the start when a folder is missing. The
-state folder is created empty and stays empty until the runner writes the first line of its ledger. The units run
-`/usr/bin/env node`, so `node` must be on the user manager's `PATH`. If it is not, put the absolute path of `node` in
-the private copy of `ExecStart=`. `ProtectHome=tmpfs` hides the home folder: if `node` lives under it, bind its folder
-read-only as well.
+Copy the templates into your user unit folder (`<USER_UNIT_DIR>`, normally `.config/systemd/user` under the home
+folder) and replace the placeholders in the copies. Install the watcher's drop-in as
+`<USER_UNIT_DIR>/carry-fwd-watch.service.d/10-paths.conf`, without the `.example` suffix. Create the state folder and
+the status folder first: a missing `BindPaths=` folder fails the start. The state folder stays empty until the runner
+writes the first line of its ledger.
+
+- The **kill-switch path** of the runner config must lie inside the state folder. `ProtectHome=tmpfs` hides every other
+  path under the home folder, so a kill-switch file elsewhere would read as "no such file" for the whole attempt.
+- The units run `/usr/bin/env node`, so `node` must be on the user manager's `PATH`. If it is not, put the absolute path
+  of `node` in the private copy of `ExecStart=`. If `node` lives under the home folder, bind its folder read-only too.
+- Lingering lets the units run and survive a reboot with no login session: `loginctl enable-linger <user>`.
+- After every edit of a unit, a drop-in or the timer, run `systemctl --user daemon-reload`. Without it the running
+  manager keeps the old values.
 
 ## Run order
 
@@ -41,27 +48,48 @@ The order is the one of section 6, so that the watcher is proved on a rehearsal 
 alerts on the real attempt's empty ledger. The checks of section 6 that need no unit (reproduction, public data, point
 0, host, frozen state, kill switch) come first and are not repeated here. The state-folder check comes last.
 
-1. Install as above on the forward frozen commit, with the watcher's drop-in set to the real unit and the attempt's
-   ledger folder, and the timer not enabled.
-2. Make the rehearsal unit: a copy of `carry-fwd-paper.service` whose `ExecStart=` adds `--scratch-state <scratch>`,
-   with `BindPaths=` and `ReadWritePaths=` set to the scratch folder, and a throwaway valid `CARRY_FWD_POINT0` at least
-   7 days after the day of the check (and not before 2026-12-09 08:00 UTC).
-3. Start the rehearsal unit and reboot the host with no login session: the unit starts and waits for its point 0.
-4. Point the watcher's drop-in at the rehearsal unit and its scratch ledger, with the scratch folder bound read-only
-   in the watcher's copy, and enable the timer. While the rehearsal unit runs, the watcher's journal must show a run
-   with no `ALERT`, so a watcher that always alerts fails the check.
-5. Stop the rehearsal unit with `systemctl --user stop`. Within about an hour the watcher writes its one `ALERT` line.
-6. Remove the rehearsal unit and its scratch folder, and delete the rehearsal's status file and dedup record.
-7. Set the drop-in back to the real unit and the attempt's ledger, and disable the timer until the real unit starts.
-8. Read `systemctl --user cat carry-fwd-watch.service`: it shows the restored values. Then run the state-folder check
-   of section 6, the last check, with a throwaway `CARRY_FWD_POINT0` set in the shell only, never in the unit.
+1. Install as above on the forward frozen commit. Enable the real runner unit but do not start it:
+   `systemctl --user enable carry-fwd-paper.service`. Leave `CARRY_FWD_POINT0` out of the real unit (delete that line or
+   comment it out), because point 0 does not exist before the freeze PR merges. Do not enable the timer.
+2. Make the rehearsal unit, `carry-fwd-rehearsal.service`: a copy of `carry-fwd-paper.service` whose `ExecStart=` adds
+   `--scratch-state <SCRATCH>`, with `BindPaths=` and `ReadWritePaths=` set to the scratch folder (not the state
+   folder) and a throwaway valid `CARRY_FWD_POINT0` at least 7 days after the day of the check, not before
+   2026-12-09 08:00 UTC. Run `systemctl --user daemon-reload`.
+3. Enable and start the rehearsal unit, then reboot the host with no login session:
+   `systemctl --user enable --now carry-fwd-rehearsal.service`. After the reboot,
+   `systemctl --user is-active carry-fwd-rehearsal.service` prints `active`, and its journal shows the runner waiting
+   for its point 0.
+4. Point the watcher at the rehearsal unit: add a second drop-in, `20-rehearsal-bind.conf`, to the watcher's drop-in
+   folder. It sets `CARRY_FWD_WATCH_UNIT`, `CARRY_FWD_WATCH_LEDGER` and `CARRY_FWD_WATCH_STATUS` again for the
+   rehearsal (a later drop-in wins), and adds `BindReadOnlyPaths=<SCRATCH>` and `ReadOnlyPaths=<SCRATCH>`. Run
+   `systemctl --user daemon-reload` and `systemctl --user enable --now carry-fwd-watch.timer`. The scratch ledger must
+   hold its POINT0 line first. Read the next run with `journalctl --user -u carry-fwd-watch.service --since <time>`: it
+   shows no `ALERT`, and the status file shows `unit_active: true`. A watcher that cannot see the scratch folder writes
+   `ledger-unreadable` instead, which proves the bind is wrong; fix it before going on.
+5. Stop the rehearsal unit with `systemctl --user stop carry-fwd-rehearsal.service`. The timer fires at minute 15 of
+   the hour, so wait up to an hour. The watcher's journal then shows one `ALERT` line, and the status file shows
+   `unit_active: false`, `inactive_reason: "stopped-by-operator"` and `failing_checks: ["unit-inactive"]`.
+6. Remove the rehearsal unit and its leftovers: `systemctl --user disable --now carry-fwd-rehearsal.service`, delete its
+   unit file, `systemctl --user daemon-reload`, `systemctl --user reset-failed carry-fwd-rehearsal.service`, and trash
+   the scratch folder, the rehearsal's status file and its `.alerts.json` dedup record.
+7. Remove the `20-rehearsal-bind.conf` drop-in and disable the timer, so that the watcher points at the real unit again.
+   Run `systemctl --user daemon-reload`, then `systemctl --user disable --now carry-fwd-watch.timer`. Check that
+   `systemctl --user list-timers carry-fwd-watch.timer` lists nothing.
+8. Check the restored values: `systemctl --user show -p Environment carry-fwd-watch.service` names the real unit and
+   ledger. Then run the state-folder check of section 6, the last check, with a throwaway `CARRY_FWD_POINT0` set in
+   the shell only, never in the unit.
 9. Run the freeze: open the freeze PR and merge it. Repeat the state-folder check with the real value and record it
    as a comment on the freeze PR.
-10. Set `CARRY_FWD_POINT0` in the real unit, start the real unit, and enable the timer.
+10. Set `CARRY_FWD_POINT0` in the real unit, start it, and only then enable the timer. Run
+    `systemctl --user daemon-reload` and `systemctl --user start carry-fwd-paper.service`, check that it waits for
+    point 0, and then run `systemctl --user enable --now carry-fwd-watch.timer`.
 
-Step 5 expects, for the stopped rehearsal unit, `unit_active: false`, `inactive_reason: "stopped-by-operator"` and
-`failing_checks: ["unit-inactive"]`. The scratch ledger holds no `stopped` record, so the watcher does not stand down.
-The rehearsal's point 0 is in the future, so the two ledger checks do not apply to it.
+If a step fails halfway, stop the unit, run `systemctl --user reset-failed <unit>`, and make sure the state folder (or
+the scratch folder) is empty again before trying the step once more: the runner refuses to create a ledger where one
+exists.
+
+Step 5 expects the scratch ledger to hold no `stopped` record, so the watcher does not stand down. The rehearsal's
+point 0 is in the future, so the two ledger checks do not apply to it.
 
 ## What the watcher reads and writes
 
@@ -77,7 +105,11 @@ Two differences from the text of section 6, both from the alerting decision reco
 no channel, so it has no credential, no `LoadCredential=` and no network family; its status file, read once a day, is
 what reports a stop. And it stands down only when the ledger holds a `stopped` record **and** the position after the
 stop is 0: a stop that left a position open keeps alerting, because the evaluation must close that position.
-- **Exit code:** 0 after a run, whatever it found; 1 when a state file could not be written; 2 for a bad configuration.
+- **Unreadable ledger:** a wrong ledger path, a folder not bound into the unit or any read error but "no file yet"
+  writes one `ledger-unreadable` `ALERT` a day. It is an alert only, not a failing-check id. A record with a time out
+  of range or more than 5 minutes ahead of the clock is skipped.
+- **Exit code:** 0 after a run, whatever it found; 1 when a state file could not be written
+  or the run failed (it then writes one `ALERT` line); 2 for a bad configuration. The unit is killed after 120 s.
 
 ## The status file
 
@@ -90,7 +122,7 @@ One JSON object, schema `carry-fwd-watch-status/1`, with exactly these fields:
 - `systemd`: `ActiveState`, `SubState`, `Result`, `ExecMainStatus` and `NRestarts`, as systemd reported them.
 - `last_heartbeat`: the later of the newest `decision` record and the newest `snapshot` record, or `null`.
 - `status_line_today`: `true` when today's 08:00 point has a `decision` record in the ledger, else `false`. It is
-  `false` before point 0 and before 08:20 as well: only `failing_checks` says whether that is a failure.
+  `false` until that record is written, and before point 0: only `failing_checks` says whether that is a failure.
 - `snapshot_age_hours`: the age of the newest `snapshot` record, to 0.1 hour, or `null`.
 - `stopped`: `null`, or `{"cause", "at"}` from the ledger's `stopped` record. `cause` is one of `RL1`, `RL2`, `RL4`,
   `RL5`, `OF1` to `OF6`, `end`, `owner`, `operator:RL1`, `operator:RL2`, `operator:RL4`, `operator:RL5` or

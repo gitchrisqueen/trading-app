@@ -77,6 +77,11 @@ describe('carry-fwd-paper.service', () => {
             'TRADING_KILL_SWITCH_FILE']);
     });
 
+    test('the template and the README say the kill-switch path lies inside the state folder', () => {
+        expect(read('carry-fwd-paper.service')).toMatch(/<KILL_SWITCH_FILE>[\s\S]*MUST lie inside <STATE_DIR>/);
+        expect(read('README.md')).toMatch(/kill-switch path[^.]*inside the state folder/i);
+    });
+
     test('is installable as a user unit', () => {
         expect(one(unit, 'Install', 'WantedBy')).toBe('default.target');
     });
@@ -109,6 +114,10 @@ describe('carry-fwd-watch.service and its timer', () => {
         expect(one(service, 'Service', 'RestrictAddressFamilies')).toBe('AF_UNIX');
         expect(one(service, 'Service', 'CapabilityBoundingSet')).toBe('');
         expect(values(service, 'Service', 'LoadCredential')).toEqual([]);
+    });
+
+    test('a hung watcher run is killed, so the timer can fire again', () => {
+        expect(one(service, 'Service', 'TimeoutStartSec')).toBe('120');
     });
 
     test('the service itself sets no watcher variable: the drop-in does', () => {
@@ -187,6 +196,15 @@ describe('README', () => {
             'unknown', 'unit-inactive', 'no-status-today', 'snapshot-stale', 'stood_down',
             'carry-fwd-watch-status/1']) {
             expect(text).toContain(word);
+        }
+    });
+
+    test('has the commands the operator needs: linger, enable, daemon-reload, timer start and stop', () => {
+        for (const cmd of ['loginctl enable-linger', 'systemctl --user enable carry-fwd-paper.service',
+            'systemctl --user daemon-reload', 'systemctl --user enable --now carry-fwd-watch.timer',
+            'systemctl --user disable --now carry-fwd-watch.timer', 'reset-failed', 'journalctl --user',
+            '20-rehearsal-bind.conf']) {
+            expect(text).toContain(cmd);
         }
     });
 

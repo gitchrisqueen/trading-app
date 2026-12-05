@@ -366,6 +366,78 @@ describe('the three checks', () => {
     });
 });
 
+describe('a ledger that cannot be trusted or read', () => {
+    test('a record with a future or absurd time is skipped, and the run still writes the file', async () => {
+        const bad = [point0, snap(BEAT), decision(BEAT, TODAY_POINT), snap(1e300), snap(NOW + DAY),
+            stopped(1e16, 'RL1', 0), decision(NOW + DAY, TODAY_POINT + DAY)];
+        const r = await run({ledger: bad});
+        expect(r.code).toBe(0);
+        expect(r.status.failing_checks).toEqual([]);
+        expect(r.status.stopped).toBeNull();
+        expect(r.status.last_heartbeat).toBe('2026-12-10T08:01:12Z');
+    });
+
+    test('a point 0 that is out of range is no point 0', async () => {
+        const bad = Object.assign({}, point0, {point0Ms: 1e300});
+        expect((await run({ledger: [bad]})).status.failing_checks).toEqual([]);
+        const neg = Object.assign({}, point0, {point0Ms: -5});
+        expect((await run({ledger: [neg]})).status.failing_checks).toEqual([]);
+    });
+
+    test('a missing ledger folder is one ledger-unreadable ALERT a day, and the file is still written', async () => {
+        const dir = tmpDir();
+        const gone = path.join(dir, 'nowhere', 'ledger.jsonl');
+        const first = await run({dir, ledger: null, env: {CARRY_FWD_WATCH_LEDGER: gone}});
+        expect(first.code).toBe(0);
+        expect(first.alerts).toHaveLength(1);
+        expect(first.alerts[0]).toContain('ledger-unreadable');
+        expect(first.status.failing_checks).toEqual([]);
+        const second = await run({dir, ledger: null, now: NOW + HOUR, env: {CARRY_FWD_WATCH_LEDGER: gone}});
+        expect(second.alerts).toEqual([]);
+    });
+
+    test('no ledger file in a folder that exists is a ledger that does not exist yet: no alert', async () => {
+        const r = await run({ledger: null});
+        expect(r.alerts).toEqual([]);
+    });
+
+    test('a ledger folder that holds no ledger file yet is no fault', async () => {
+        const dir = tmpDir();
+        const r = await run({dir, ledger: null, env: {CARRY_FWD_WATCH_LEDGER: dir}});
+        expect(r.alerts).toEqual([]);
+    });
+
+    test('a read error other than no such file is an ALERT too', async () => {
+        const dir = tmpDir();
+        fs.writeFileSync(path.join(dir, 'ledger.jsonl'), ledgerText(healthy()));
+        const fsApi = Object.assign({}, fs, {readFileSync: (p, enc) => {
+            if (String(p).endsWith('ledger.jsonl')) {
+                const e = new Error('denied');
+                e.code = 'EACCES';
+                throw e;
+            }
+            return fs.readFileSync(p, enc);
+        }});
+        const r = await run({dir, ledger: healthy(), fsApi});
+        expect(r.alerts.join('\n')).toContain('ledger-unreadable: cannot read the ledger (EACCES)');
+    });
+
+    test('a throw inside a run is one ALERT and exit 1, never an exception', async () => {
+        const lines = [];
+        const code = await watch.main({
+            env: {CARRY_FWD_WATCH_UNIT: UNIT, CARRY_FWD_WATCH_LEDGER: '/x/ledger.jsonl',
+                CARRY_FWD_WATCH_STATUS: '/x/s.json'},
+            now: () => {
+                throw new Error('boom');
+            },
+            exec: async () => showText(), stderr: (l) => lines.push(l)
+        });
+        expect(code).toBe(1);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(/^ALERT \| carry-fwd-watch \| watcher run failed: boom \| /);
+    });
+});
+
 describe('ALERT lines and their dedup', () => {
     const down = showText({ActiveState: 'inactive', SubState: 'dead'});
 

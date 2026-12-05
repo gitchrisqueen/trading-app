@@ -30,6 +30,11 @@
  * ledger yet, or a first line that is not one) the same holds, because no point 0 is known. A point 0 with no record
  * after it is given 20 minutes of grace before it counts as stale.
  *
+ * A ledger that cannot be read (a wrong path, a folder not bound into the unit, any error but "no file yet") writes one
+ * `ledger-unreadable` ALERT per day: it is an alert only, not a failing-check id. A record whose time is out of range
+ * or more than 5 minutes ahead of the clock is skipped. Nothing escapes `main`: a failed run writes one ALERT and
+ * exits 1.
+ *
  * Every run rewrites the status file (schema carry-fwd-watch-status/1, see the comment on #340), atomically, mode
  * 0600, with only the fields of the schema. Each distinct failure also writes one
  *   ALERT | carry-fwd-watch | <what> | <next action>
@@ -52,6 +57,8 @@ const POINT_OFFSET_MS = 8 * HOUR_MS;
 const DECISION_DUE_MS = 20 * 60000;
 const SNAPSHOT_MAX_AGE_MS = 25 * HOUR_MS;
 const SYSTEMCTL_TIMEOUT_MS = 15000;
+const FUTURE_SKEW_MS = 5 * 60000;
+const MAX_TIME_MS = 8.64e15;
 
 const ENV_UNIT = 'CARRY_FWD_WATCH_UNIT';
 const ENV_LEDGER = 'CARRY_FWD_WATCH_LEDGER';
@@ -153,21 +160,43 @@ const EMPTY_SYSTEMD = Object.freeze({LoadState: null, ActiveState: null, SubStat
 
 // ------------------------------------------------------------------ the ledger
 
+/** True when the parent folder of the ledger path can be read: its absence means a wrong or unbound path. */
+function folderExists(ledgerPath, fsApi) {
+    try {
+        if (fsApi.statSync(ledgerPath).isDirectory()) {
+            return true;
+        }
+    } catch (err) {
+        // the path itself is missing: look at its parent
+    }
+    try {
+        return fsApi.statSync(path.dirname(ledgerPath)).isDirectory();
+    } catch (err) {
+        return false;
+    }
+}
+
 /**
  * Reads ledger.jsonl read only and keeps the records the watcher needs. A missing file is an empty ledger. The POINT0
  * time counts only from the first line (kind `point0`, section 5.3); every other record needs a finite `atMs`.
  * @returns {{point0Ms: (number|null), snapshot: (Object|null), decisionPoints: Set<number>,
  *            decisionAtMs: (number|null), stopped: (Object|null)}}
  */
-function readLedger(ledgerPath, fsApi) {
+function readLedger(ledgerPath, fsApi, nowMs = Infinity) {
     let text = '';
+    let unreadable = null;
     try {
         const stat = fsApi.statSync(ledgerPath);
         text = fsApi.readFileSync(stat.isDirectory() ? path.join(ledgerPath, LEDGER_FILE) : ledgerPath, 'utf8');
     } catch (err) {
         text = '';
+        // No file yet is a ledger that does not exist. A missing folder, or any other failure, is a fault.
+        if (!(err && err.code === 'ENOENT' && folderExists(ledgerPath, fsApi))) {
+            unreadable = String((err && err.code) || 'error').replace(/[^A-Za-z0-9_]/g, '').slice(0, 20) || 'error';
+        }
     }
-    const out = {point0Ms: null, snapshot: null, decisionPoints: new Set(), decisionAtMs: null, stopped: null};
+    const out = {point0Ms: null, snapshot: null, decisionPoints: new Set(), decisionAtMs: null, stopped: null,
+        unreadable};
     let first = true;
     for (const line of text.split('\n')) {
         if (line === '') {
@@ -182,12 +211,15 @@ function readLedger(ledgerPath, fsApi) {
             continue;
         }
         if (isFirst) {
-            if (isObject(rec) && rec.kind === 'point0' && Number.isInteger(rec.point0Ms)) {
+            if (isObject(rec) && rec.kind === 'point0' && Number.isInteger(rec.point0Ms) && rec.point0Ms >= 0 &&
+                rec.point0Ms <= MAX_TIME_MS) {
                 out.point0Ms = rec.point0Ms;
             }
             continue;
         }
-        if (!isObject(rec) || !isFiniteNumber(rec.atMs)) {
+        // A time that is out of range, or more than a small skew ahead of now, is not trusted: the record is skipped.
+        if (!isObject(rec) || !isFiniteNumber(rec.atMs) || rec.atMs < 0 || rec.atMs > MAX_TIME_MS ||
+            rec.atMs > nowMs + FUTURE_SKEW_MS) {
             continue;
         }
         if (rec.kind === 'snapshot') {
@@ -429,8 +461,18 @@ function readConfig(env) {
  * @param {Object} [options.fsApi]     the fs functions used
  * @returns {Promise<number>} the exit code
  */
-async function main({env = process.env, now = () => Date.now(), exec, stderr, fsApi = fs} = {}) {
-    const out = stderr || ((line) => process.stderr.write(`${line}\n`));
+async function main(options = {}) {
+    const out = options.stderr || ((line) => process.stderr.write(`${line}\n`));
+    try {
+        return await runOnce(options, out);
+    } catch (err) {
+        // Nothing escapes: a run that cannot finish says so in one line and exits 1.
+        out(alertLine(`watcher run failed: ${err && err.message}`, 'read the watcher journal and the ledger'));
+        return 1;
+    }
+}
+
+async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi = fs}, out) {
     const run = exec || createExec();
     const {config, error} = readConfig(env);
     if (!config) {
@@ -445,7 +487,7 @@ async function main({env = process.env, now = () => Date.now(), exec, stderr, fs
     } catch (err) {
         // systemctl could not run: the unit's state is unknown, which is reported as such
     }
-    const ledger = readLedger(config.ledgerPath, fsApi);
+    const ledger = readLedger(config.ledgerPath, fsApi, nowMs);
     const {status, inactiveReason} = buildStatus({unit: config.unit, systemd, ledger, nowMs});
     assertStatusSchema(status);
 
@@ -453,6 +495,11 @@ async function main({env = process.env, now = () => Date.now(), exec, stderr, fs
     const dedupPath = `${config.statusPath}.alerts.json`;
     const seen = readDedup(dedupPath, day, fsApi);
     if (!status.stood_down) {
+        if (ledger.unreadable && !seen.includes('ledger-unreadable')) {
+            seen.push('ledger-unreadable');
+            out(alertLine(`ledger-unreadable: cannot read the ledger (${ledger.unreadable})`,
+                'check CARRY_FWD_WATCH_LEDGER and that the ledger folder is bound into the watcher unit'));
+        }
         for (const check of status.failing_checks) {
             const key = check === 'unit-inactive' ? `${check}:${inactiveReason || 'unknown'}` : check;
             if (seen.includes(key)) {
@@ -495,5 +542,7 @@ module.exports = {main, buildStatus, deriveInactiveReason, assertStatusSchema, p
 if (require.main === module) {
     main().then((code) => {
         process.exitCode = code;
+    }, () => {
+        process.exitCode = 1;
     });
 }

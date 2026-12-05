@@ -16,6 +16,7 @@ Description=Carry paper test liveness watcher (reads the unit state and the ledg
 
 [Service]
 Type=oneshot
+TimeoutStartSec=120
 WorkingDirectory=<CHECKOUT>
 ExecStart=/usr/bin/env node scripts/forward/carry-watch.js
 NoNewPrivileges=yes

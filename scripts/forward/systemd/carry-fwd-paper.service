@@ -4,7 +4,9 @@
 #
 #   <CHECKOUT>                  the dedicated clean checkout, at the forward frozen commit; the unit sees it read-only
 #   <STATE_DIR>                 the attempt's state folder (it holds ledger.jsonl); the only path the unit may write
-#   <KILL_SWITCH_FILE>          the kill-switch path of the runner config
+#   <KILL_SWITCH_FILE>          the kill-switch path of the runner config. It MUST lie inside <STATE_DIR>: ProtectHome=tmpfs
+#                               hides every other path under the home folder, so the runner would read "no such file"
+#                               for the whole attempt and never see the stop. (Any other folder needs its own BindPaths=.)
 #   <FORWARD_FROZEN_COMMIT>     the forward frozen commit (40 hex), from the freeze block
 #   <RUNNER_CONFIG_SHA256>      the sha256 of scripts/forward/carry-paper.config.json (64 hex), from the freeze block
 #   <POINT0_ISO_UTC>            point 0, e.g. 2026-12-09T08:00:00Z, set by the operator after the freeze PR merges
