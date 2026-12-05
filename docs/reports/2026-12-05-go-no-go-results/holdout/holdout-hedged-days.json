@@ -1,0 +1,36 @@
+{
+  "daily_returns": 365,
+  "judged_days_short_at_both_ends": 170,
+  "zeroed_days": 195,
+  "fills": [
+    {
+      "time": "2025-12-29T08:00:00+00:00",
+      "direction": "sell",
+      "position_after": -89530,
+      "fee_btc": 0.0003499706826748569,
+      "on_judged_day": false
+    },
+    {
+      "time": "2026-02-06T08:00:00+00:00",
+      "direction": "buy",
+      "position_after": 0,
+      "fee_btc": 0.0004841328698339127,
+      "on_judged_day": false
+    },
+    {
+      "time": "2026-07-11T08:00:00+00:00",
+      "direction": "sell",
+      "position_after": -89010,
+      "fee_btc": 0.00048563901511313416,
+      "on_judged_day": false
+    },
+    {
+      "time": "2026-11-21T08:00:00+00:00",
+      "direction": "buy",
+      "position_after": 0,
+      "fee_btc": 0.0005381871264208963,
+      "on_judged_day": false
+    }
+  ],
+  "fee_btc_total": 0.0018579296940428001
+}
