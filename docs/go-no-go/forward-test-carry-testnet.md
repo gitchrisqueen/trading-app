@@ -162,9 +162,8 @@ of section 5.1 confirms that they still give the committed G2 fills.
 is the backtest's price: the connector's price is the last completed bar's close and its clock moves to the bar's end
 (`src/backtest/historicalconnector.js:254-263`, `:394-397`). If no bar starts 07:59:00 at the deadline, the read failed
 (below), and the day is missed. The backtest would use the last bar it has, however old. That cannot be reproduced
-without a rule for when a bar is absent, which the decision read cannot confirm (it never asks for the 08:00 bar), and
-BTC-PERPETUAL has a bar in every minute of the cited fills. So the difference is accepted: such a day is a missed day, and
-F1 (b) allows it.
+without a rule for when a bar is absent, which the decision read cannot confirm (it never asks for the 08:00 bar). So the difference is accepted: such a day is
+a missed day (OF1), which F1 (b) allows.
 `equity` is in BTC and equals the balance plus the unrealised profit at that price. The balance is deposits plus
 realised profit minus fees plus funding (`src/backtest/simbroker.js:570-573`). The unrealised profit is
 `size x (1 / averagePrice - 1 / price)` for the signed USD position (`historicalconnector.js:423-429`).
