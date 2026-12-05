@@ -32,6 +32,7 @@ module.exports = {
         "**/src/backtest/simbroker.js",
         "**/src/engine/*.js",
         "**/src/strategies/*.js",
+        "**/scripts/forward/*.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/.stryker-tmp/**",
@@ -354,6 +355,37 @@ module.exports = {
         },
         // Funding-carry benchmark (issue #101). Measured 100 / 100 / 100 / 100 (statements / branches / functions /
         // lines).
+        // Carry paper runner skeleton (issue #338). Floors just under measured 2026-12-05.
+        "**/scripts/forward/carry-paper.js": {
+            "statements": 98,
+            "branches": 93,
+            "functions": 90,
+            "lines": 98
+        },
+        "**/scripts/forward/carry-paper-checks.js": {
+            "statements": 99,
+            "branches": 93,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/scripts/forward/carry-paper-core.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/scripts/forward/carry-paper-interfaces.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/scripts/forward/carry-paper-market.js": {
+            "statements": 99,
+            "branches": 91,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/strategies/carry.js": {
             "statements": 99,
             "branches": 99,

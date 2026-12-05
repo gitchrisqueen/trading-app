@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "attemptId": "carry-paper-a1",
+  "label": "carry-fwd|paper",
+  "instrument": "BTC-PERPETUAL",
+  "strategyConfig": "backtests/go-no-go/g2-carry.run.json",
+  "marketHost": "www.deribit.com",
+  "stateDir": "carry-fwd/carry-paper-a1",
+  "killSwitchFile": "carry-fwd/carry-paper-a1.kill-switch",
+  "timings": {
+    "decisionUtc": "08:00:00",
+    "fundingWaitUntilUtc": "08:02:00",
+    "decisionDeadlineUtc": "08:03:00",
+    "clockToleranceMs": 5000,
+    "checkIntervalMs": 300000
+  }
+}
