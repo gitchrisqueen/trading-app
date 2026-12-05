@@ -208,8 +208,9 @@ The runner exits 0 after every stop, so `Restart=on-failure` never starts a stop
   `CARRY_FWD_EXPECTED_COMMIT` or `CARRY_FWD_CONFIG_SHA256` does not match it. Before this change the runner exited 1
   and the unit retried every 60 s.
   - **No ledger in the state folder:** nothing was written and no attempt has started (no POINT0 line exists). Restore
-    the forward frozen checkout and the unit's values, then `systemctl --user start carry-fwd-paper.service`. It is
-    the same attempt, with the same attempt id.
+    the forward frozen checkout and the unit's values, then run `systemctl --user reset-failed
+    carry-fwd-paper.service` (harmless after an exit 0) and `systemctl --user start carry-fwd-paper.service`. It is
+    the same attempt, with the same attempt id, not a new one.
   - **A ledger exists:** the runner wrote `stopped` with cause `OF4`: only that record after the POINT0 line before
     point 0, and the OF4 `alert` and `stopped`, with no close, at or after it. The attempt is over: the next step is a
     new attempt (section 3.3). If another refusal followed the OF4 line (`clock`, `modules`, `ledger`) and the ledger
