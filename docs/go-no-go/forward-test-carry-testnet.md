@@ -449,7 +449,9 @@ risk limit" (section 7).
 | OF6 | Fill not read | a `decision` with action `trade` has no `paperFill` because the fill bar could not be read by 08:30 (section 1.5). A failed decision read is a missed day (OF1), as the backtest skips a day with missing data, and is not an OF6 |
 
 The OF4 clean-tree command, exactly as in `scripts/forward/systemd/carry-fwd-paper.service` (`<CHECKOUT>` is the
-forward frozen checkout; `$$` is systemd's escape for one `$`):
+forward frozen checkout; `$$` is systemd's escape for one `$`). It is the second of the unit's two `ExecStartPre=`
+lines: the first, added by PR #372, refuses a checkout that is not a plain clone or that sets `core.fsmonitor`, and
+runs before this one:
 
 ```text
 ExecStartPre=/usr/bin/env sh -c 'out=$$(git --no-optional-locks -C <CHECKOUT> status --porcelain) || { echo "ALERT | carry-fwd | OF4 clean checkout: git status failed | restore the forward frozen checkout" >&2; exit 1; }; test -z "$$out" || { echo "ALERT | carry-fwd | OF4 clean checkout: the checkout has a modified or untracked file | restore the forward frozen checkout" >&2; exit 1; }'
