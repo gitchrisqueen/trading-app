@@ -27,7 +27,10 @@
  * the commit, the config's sha256 or package-lock.json's against well-formed expected values) is a stop: with no
  * ledger it writes nothing; with the attempt's ledger (its POINT0 line names the expected commit and config) it writes
  * `stopped`, cause OF4, after the POINT0 line before point 0, and at or after point 0 the alert and `stopped` with no
- * close, as a stop before the restart check (ruling 8). Any error nobody expected is one
+ * close, as a stop before the restart check (ruling 8). That stop is recorded before any network read (#381): under
+ * OF4 the reader is not built and the exchange's clock (check d) is not read. A HEAD or package-lock.json that cannot
+ * be read at all is not a mismatch (ruling on #381): one ALERT line, nothing written, exit 1. Any error nobody expected
+ * is one
  * `ALERT | carry-fwd | unexpected error | ...` line: a ledger refusal is OF2 (exit 0); anything else, a full disk
  * included, exits 1.
  * A `stopped` record at start: exit 0, so the unit never restarts a stopped test. A ledger whose chain does not
@@ -400,6 +403,7 @@ const NEXT = Object.freeze({
     frozen: 'run the forward frozen commit with the values of the freeze block',
     frozenStop: 'the attempt stops as OF4: do not start the unit again until scripts/forward/systemd/README.md, ' +
         '"Runner exits 0 without a stopped record", says so',
+    unreadable: 'not a stop: make the forward frozen checkout readable; the unit starts the runner again',
     point0: 'set CARRY_FWD_POINT0 to the attempt\'s point 0, e.g. 2026-12-09T08:00:00Z',
     host: 'restore the runner config: the market host is www.deribit.com',
     clock: 'fix the host clock (NTP) or the network, then start again',
@@ -410,6 +414,13 @@ const NEXT = Object.freeze({
     killSwitch: 'none: the kill-switch file stops the attempt (section 3.4)',
     read: 'check the main market\'s public API, then run the preflight again',
 });
+
+/** A read error for an ALERT line: the first line of its message in printable ASCII, `|` excluded, cut to 200. */
+function errorText(err) {
+    const e = err || {};
+    return String(e.message === undefined ? err : e.message).split(/[\r\n]/)[0].slice(0, 200)
+        .replace(/[^\x20-\x7e]|\|/g, '?');
+}
 
 /** The freeze block's commit and config sha256 from the unit's environment, in lower case; null when malformed. */
 function expectedFrozen(env) {
@@ -483,11 +494,13 @@ async function start({argv, env, deps, d, held}) {
         return alert('config', err.message, NEXT.config);
     }
     const configSha = crypto.createHash('sha256').update(bytes).digest('hex');
+    // Ruling on #381 (item 3): a HEAD that cannot be read is not OF4's "differs". One ALERT line and exit 1, before
+    // anything is written, so the unit starts the runner again; only a value that reads fine and differs is OF4
     let head;
     try {
         head = d.gitHead();
     } catch (err) {
-        head = undefined;
+        return alert('commit unreadable', `the checkout's HEAD cannot be read (${errorText(err)})`, NEXT.unreadable);
     }
     const frozen = checks.checkFrozen({expectedCommit: env.CARRY_FWD_EXPECTED_COMMIT, head,
         expectedSha: env.CARRY_FWD_CONFIG_SHA256, configSha});
@@ -514,13 +527,18 @@ async function start({argv, env, deps, d, held}) {
     } catch (err) {
         return alert('config', err.message, NEXT.config);
     }
-    let lockSha;
-    try {
-        lockSha = crypto.createHash('sha256').update(d.packageLock()).digest('hex');
-    } catch (err) {
-        lockSha = `unreadable (${err.message})`;
+    let lockSha = null;
+    if (!of4) {
+        // Ruling on #381 (item 3), as for the HEAD above. Under an OF4 already found the lockfile is not read: the
+        // start is a stop whatever it holds
+        try {
+            lockSha = crypto.createHash('sha256').update(d.packageLock()).digest('hex');
+        } catch (err) {
+            return alert('package-lock unreadable', `package-lock.json cannot be read (${errorText(err)})`,
+                NEXT.unreadable);
+        }
     }
-    if (lockSha !== config.packageLockSha256 && !of4) {
+    if (!of4 && lockSha !== config.packageLockSha256) {
         const code = startStop('package-lock', `package-lock.json's sha256 is ${lockSha}, not ` +
             config.packageLockSha256);
         if (code !== null) {
@@ -558,26 +576,30 @@ async function start({argv, env, deps, d, held}) {
     }
     pass('host', config.marketHost);
 
-    // d. the exchange's clock, through the reader
-    let reader;
-    try {
-        reader = assertReader(d.reader(config));
-    } catch (err) {
-        return alert('modules', err.message, NEXT.modules);
+    // d. the exchange's clock, through the reader. An OF4 stop found at start needs no network (#381, item 2): the
+    // commit and hash checks are local, so the stop is recorded with no reader and no read, by the host's clock. Only
+    // the stop's own records follow, and a stop before the restart check makes no close (ruling 8), so none reads
+    let reader = null;
+    let clock = {ok: true, offsetMs: 0};
+    if (!of4) {
+        try {
+            reader = assertReader(d.reader(config));
+        } catch (err) {
+            return alert('modules', err.message, NEXT.modules);
+        }
+        try {
+            const before = d.clock.now();
+            const server = await reader.serverTime();
+            clock = checks.checkClock({serverMs: server && server.ms, before, after: d.clock.now(),
+                toleranceMs: config.timings.clockToleranceMs});
+        } catch (err) {
+            clock = {ok: false, reason: err.message};
+        }
+        if (!clock.ok) {
+            return alert('clock', clock.reason, NEXT.clock);
+        }
+        pass('clock', `offset ${clock.offsetMs} ms, tolerance ${config.timings.clockToleranceMs} ms`);
     }
-    let clock;
-    try {
-        const before = d.clock.now();
-        const server = await reader.serverTime();
-        clock = checks.checkClock({serverMs: server && server.ms, before, after: d.clock.now(),
-            toleranceMs: config.timings.clockToleranceMs});
-    } catch (err) {
-        clock = {ok: false, reason: err.message};
-    }
-    if (!clock.ok) {
-        return alert('clock', clock.reason, NEXT.clock);
-    }
-    pass('clock', `offset ${clock.offsetMs} ms, tolerance ${config.timings.clockToleranceMs} ms`);
     const exNow = () => d.clock.now() + clock.offsetMs;
 
     // e. the ledger

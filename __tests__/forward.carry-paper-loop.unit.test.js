@@ -666,7 +666,10 @@ describe('the end of the test (section 3.1)', () => {
         const r = await attempt({start: end - HOUR, horizon: end + DAY, store, reader: {
             barAt: (t) => (t >= end - MINUTE ? Infinity : t + MINUTE + S),
             barPrice: sparseBars(end)}});
-        expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['restart', 'read-failed', 'read-failed']);
+        // #381: the end snapshot is marked at the latest bar before P (07:58); the end bar is never read
+        expect(ofKind(r.lines, 'alert').map(a => a.code)).toEqual(['restart', 'read-failed']);
+        expect(ofKind(r.lines, 'snapshot').filter(s => s.reason === 'end')).toEqual([expect.objectContaining({
+            pointMs: end, markBarMs: end - 2 * MINUTE})]);
         expect(r.lines[r.lines.length - 1]).toMatchObject({cause: 'end', positionUsd: -10000, closeFillSeq: null});
     });
 
@@ -755,9 +758,11 @@ describe('the end point P on a restart (section 3.1)', () => {
         expect(r.code).toBe(0);
         expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: -10000});
         expect(nothingAfter(r.lines, end)).toEqual([]);
-        // P's reads are past their deadlines: two read-failed alerts at P, and no OF1
+        // P's reads are past their deadlines: one read-failed alert at P (no end snapshot), no end fill without it
+        // (#381), and no OF1
         expect(ofKind(r.lines, 'alert').filter(a => a.code !== 'restart').map(a => [a.code, a.pointMs]))
-            .toEqual([['read-failed', end], ['read-failed', end]]);
+            .toEqual([['read-failed', end]]);
+        expect(ofKind(r.lines, 'paperFill').filter(f => f.cause === 'end')).toEqual([]);
     });
 
     test('a restart two days after a round-trip P, with no end record yet, ends the test at P', async () => {
@@ -963,10 +968,13 @@ describe('#371 item 4: a late restart after P whose end fill succeeds', () => {
         const r = await attempt({start: end + 10 * MINUTE, horizon: end + DAY, store,
             reader: {barPrice: sparseBars(end)}});
         expect(r.code).toBe(0);
-        // P's decision read is past its 08:02:00 deadline: a read-failed alert at P, and no end snapshot
-        expect(ofKind(r.lines, 'alert').filter(a => a.code !== 'restart').map(a => [a.code, a.pointMs]))
-            .toEqual([['read-failed', end]]);
+        // P's decision read is past its 08:02:00 deadline; since #381 the end snapshot is read after it, so no
+        // read-failed alert, and the end snapshot comes before the end fill
+        expect(ofKind(r.lines, 'alert').filter(a => a.code !== 'restart')).toEqual([]);
+        const endSnaps = ofKind(r.lines, 'snapshot').filter(s => s.reason === 'end');
         const endFills = ofKind(r.lines, 'paperFill').filter(f => f.cause === 'end');
+        expect(endSnaps).toEqual([expect.objectContaining({pointMs: end})]);
+        expect(endSnaps[0].seq).toBeLessThan(endFills[0].seq);
         expect(endFills).toEqual([expect.objectContaining({pointMs: end, barMs: end, decisionSeq: null, side: 'buy',
             amount: 10000, positionAfter: 0, laterBar: false})]);
         expect(endFills[0].atMs).toBe(end + 10 * MINUTE);
@@ -975,6 +983,89 @@ describe('#371 item 4: a late restart after P whose end fill succeeds', () => {
         expect(r.lines.filter(l => typeof l.pointMs === 'number' && l.pointMs > end)).toEqual([]);
         expect(ofKind(r.lines, 'decision').filter(d => d.pointMs >= end)).toEqual([]);
     });
+});
+
+describe('#381 item 1: the end at P always writes its end snapshot before its end fill (E2)', () => {
+    const end = P0 + 182 * DAY;
+    /** The values of a snapshot that do not depend on when it was written. */
+    const valuesOf = (s) => {
+        const v = Object.assign({}, s);
+        for (const k of ['seq', 'prev', 'atMs']) {
+            delete v[k];
+        }
+        return v;
+    };
+
+    test('a restart on P after its decision window, with a short held: restart records, the end snapshot, the end '
+        + 'fill, then stopped; the attempt ends at P', async () => {
+        const store = await storeAtCap();
+        const before = store.folders.get(DIR).length;
+        const r = await attempt({start: end + 10 * MINUTE, horizon: end + DAY, store,
+            reader: {barPrice: sparseBars(end)}});
+        expect(r.code).toBe(0);
+        const added = r.lines.slice(before);
+        expect(kinds(added)).toEqual(['snapshot', 'alert', 'snapshot', 'paperFill', 'stopped']);
+        expect(added[0]).toMatchObject({reason: 'restart'});
+        expect(added[1]).toMatchObject({code: 'restart'});
+        const [endSnap, fill, stopped] = added.slice(2);
+        expect(endSnap).toMatchObject({reason: 'end', pointMs: end, markBarMs: end - MINUTE, positionUsd: -10000});
+        expect(fill).toMatchObject({cause: 'end', pointMs: end, barMs: end, decisionSeq: null, side: 'buy',
+            amount: 10000, positionAfter: 0, laterBar: false});
+        expect(endSnap.seq).toBeLessThan(fill.seq);
+        expect(stopped).toMatchObject({cause: 'end', positionUsd: 0, closeFillSeq: fill.seq,
+            lastSnapshotSeq: endSnap.seq});
+        // E2's rule for an end fill: an end snapshot at the fill's bar (src/forward/evaluate.js, checkE2)
+        expect(ofKind(r.lines, 'snapshot').filter(s => s.reason === 'end' && s.pointMs === fill.barMs))
+            .toHaveLength(1);
+        expect(ofKind(r.lines, 'alert').filter(a => a.code === 'read-failed')).toEqual([]);
+        expect(r.lines.filter(l => typeof l.pointMs === 'number' && l.pointMs > end)).toEqual([]);
+        expect(ofKind(r.lines, 'decision').filter(d => d.pointMs >= end)).toEqual([]);
+    });
+
+    test('the late end snapshot holds the same values as the on-time one, and the end fill is the same', async () => {
+        const onTime = await attempt({start: end - HOUR, horizon: end + DAY, store: await storeAtCap(),
+            reader: {barPrice: sparseBars(end)}});
+        const late = await attempt({start: end + 10 * MINUTE, horizon: end + DAY, store: await storeAtCap(),
+            reader: {barPrice: sparseBars(end)}});
+        const endOf = (lines) => ofKind(lines, 'snapshot').filter(s => s.reason === 'end');
+        expect(endOf(onTime.lines)).toHaveLength(1);
+        expect(endOf(late.lines)).toHaveLength(1);
+        expect(valuesOf(endOf(late.lines)[0])).toEqual(valuesOf(endOf(onTime.lines)[0]));
+        const fillOf = (lines) => valuesOf(ofKind(lines, 'paperFill').filter(f => f.cause === 'end')[0]);
+        const lateFill = fillOf(late.lines);
+        const onTimeFill = fillOf(onTime.lines);
+        // the retries differ: the late fill reads at once, the on-time one waits for the bar
+        delete lateFill.retries;
+        delete onTimeFill.retries;
+        expect(lateFill).toEqual(onTimeFill);
+    });
+
+    test('P\'s 07:59 bar never comes: the end snapshot is marked at the latest earlier bar, as the evaluation\'s '
+        + 'rebuild marks a point, and then the end fill', async () => {
+        const store = await storeAtCap();
+        const r = await attempt({start: end - HOUR, horizon: end + DAY, store, reader: {
+            barAt: (t) => (t === end - MINUTE ? Infinity : t + MINUTE + S), barPrice: sparseBars(end)}});
+        expect(r.code).toBe(0);
+        const tail = r.lines.slice(-3);
+        expect(kinds(tail)).toEqual(['snapshot', 'paperFill', 'stopped']);
+        expect(tail[0]).toMatchObject({reason: 'end', pointMs: end, markBarMs: end - 2 * MINUTE});
+        expect(tail[1]).toMatchObject({cause: 'end', barMs: end});
+        expect(ofKind(r.lines, 'alert').filter(a => a.code === 'read-failed')).toEqual([]);
+    });
+
+    test('no end snapshot can be read: no end fill either; stopped keeps the open position for the evaluation',
+        async () => {
+            const store = await storeAtCap();
+            // no bar in the day before P ever comes; P's own bar does
+            const r = await attempt({start: end - HOUR, horizon: end + DAY, store, reader: {
+                barAt: (t) => (t >= end - DAY && t < end ? Infinity : t + MINUTE + S), barPrice: sparseBars(end)}});
+            expect(r.code).toBe(0);
+            expect(ofKind(r.lines, 'snapshot').filter(s => s.reason === 'end')).toEqual([]);
+            expect(ofKind(r.lines, 'paperFill').filter(f => f.cause === 'end')).toEqual([]);
+            expect(ofKind(r.lines, 'alert').filter(a => a.code === 'read-failed').map(a => a.pointMs)).toEqual([end]);
+            expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'stopped', cause: 'end', positionUsd: -10000,
+                closeFillSeq: null});
+        });
 });
 
 describe('#371 item 5: fillKind refuses an amount or position that is not whole 10 USD contracts', () => {

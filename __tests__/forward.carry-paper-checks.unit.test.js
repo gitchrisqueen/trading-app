@@ -287,7 +287,10 @@ describe('check a: frozen commit, config hash and lockfile hash (OF4)', () => {
         const r = await run({head: () => {
             throw new Error('no HEAD');
         }});
-        expect(r.err[0]).toMatch(/OF4 commit/);
+        // not OF4: a HEAD that cannot be read is no value that differs (ruling on #381)
+        expect(r.code).toBe(1);
+        expect(r.err[0]).toMatch(
+            /^ALERT \| carry-fwd \| commit unreadable: the checkout's HEAD cannot be read \(no HEAD\)/);
     });
 
     test('a missing or different config sha256 is refused', async () => {
@@ -327,7 +330,9 @@ describe('check a: frozen commit, config hash and lockfile hash (OF4)', () => {
         r = await run({lock: () => {
             throw new Error('ENOENT');
         }});
-        expect(r.err[0]).toMatch(/OF4 package-lock: .*unreadable \(ENOENT\)/);
+        // an unreadable lockfile is not a mismatch (ruling on #381): one ALERT line, exit 1
+        expect(r.code).toBe(1);
+        expect(r.err[0]).toMatch(/package-lock unreadable: package-lock\.json cannot be read \(ENOENT\)/);
         expect(r.reader.calls).toEqual([]);
     });
 
@@ -1314,8 +1319,8 @@ describe('#371 item 7: an OF4 mismatch at start is a stop (sections 3.1 and 3.3,
                 atMs: P0 - HOUR});
             expect(alerts(r.err)[0]).toMatch(/^ALERT \| carry-fwd \| OF4 (commit|package-lock): /);
             expect(alerts(r.err)[1]).toMatch(/^ALERT \| carry-fwd \| OF4: frozen state changed .* \((1|3)\) \| /);
-            // no read but the clock check; nothing decided
-            expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
+            // no read at all, not even the clock check (#381 item 2); nothing decided
+            expect(r.reader.calls).toEqual([]);
         }
     });
 
@@ -1348,7 +1353,7 @@ describe('#371 item 7: an OF4 mismatch at start is a stop (sections 3.1 and 3.3,
         expect(lines[4]).toMatchObject({code: 'OF4', pointMs: null, values: [1]});
         expect(lines[5]).toMatchObject({cause: 'OF4', positionUsd: -10000, closeFillSeq: null,
             lastSnapshotSeq: lines[1].seq, atMs: P0 + 5 * HOUR});
-        expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
+        expect(r.reader.calls).toEqual([]);
     });
 
     test('a ledger that already holds stopped gets no write', async () => {
@@ -1360,3 +1365,115 @@ describe('#371 item 7: an OF4 mismatch at start is a stop (sections 3.1 and 3.3,
         expect(store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0', 'stopped']);
     });
 });
+
+describe('#381 item 2: an OF4 stop at start is recorded before any network read', () => {
+    /** An exchange that cannot be reached: every call of the reader fails. */
+    const unreachable = {onCall: () => {
+        throw new D.PublicReadError('connect ECONNREFUSED', true);
+    }};
+
+    test.each([
+        ['the commit', {head: 'c'.repeat(40)}, 1],
+        ['package-lock.json', {lock: Buffer.from('another lockfile')}, 3],
+        ['the config sha256', {env: {CARRY_FWD_CONFIG_SHA256: '0'.repeat(64)}}, 2],
+    ])('before point 0, %s differs and the exchange is unreachable: stopped OF4, no read, exit 0',
+        async (name, change, value) => {
+            const store = await ledgerAt(P0 - 2 * DAY, P0 - DAY);
+            const r = await run(Object.assign({argv: [], store, now: P0 - HOUR, horizon: P0 + DAY,
+                readerOptions: unreachable}, change));
+            expect(r.code).toBe(0);
+            expect(r.reader.calls).toEqual([]);
+            const lines = store.folders.get(STATE(tmp));
+            if (value === 2) {
+                // a changed config opens no ledger of the expected config: nothing is written (#371 item 7)
+                expect(lines.map(l => l.kind)).toEqual(['point0']);
+                return;
+            }
+            expect(lines.map(l => l.kind)).toEqual(['point0', 'stopped']);
+            expect(lines[1]).toMatchObject({cause: 'OF4', atMs: P0 - HOUR});
+            expect(alerts(r.err).some(l => l.includes(`OF4: frozen state changed`) && l.includes(`(${value})`)))
+                .toBe(true);
+        });
+
+    test('after point 0: the OF4 alert and stopped, with no close and no read, while the exchange is unreachable',
+        async () => {
+            const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+            const r = await run({argv: [], store, head: 'c'.repeat(40), now: P0 + 5 * HOUR, horizon: P0 + DAY,
+                readerOptions: unreachable});
+            expect(r.code).toBe(0);
+            expect(r.reader.calls).toEqual([]);
+            const lines = store.folders.get(STATE(tmp));
+            expect(lines.map(l => l.kind).slice(4)).toEqual(['alert', 'stopped']);
+            expect(lines[4]).toMatchObject({code: 'OF4', values: [1]});
+            expect(lines[5]).toMatchObject({cause: 'OF4', positionUsd: -10000, closeFillSeq: null,
+                atMs: P0 + 5 * HOUR});
+            expect(alerts(r.err).filter(l => /\| clock: /.test(l))).toEqual([]);
+        });
+
+    test('without OF4 the clock is still read at start, and an unreachable exchange is a refusal, exit 1',
+        async () => {
+            const store = await ledgerAt(P0 - 2 * DAY, P0 - DAY);
+            const r = await run({argv: [], store, now: P0 - HOUR, horizon: P0 + DAY, readerOptions: unreachable});
+            expect(r.code).toBe(1);
+            expect(r.reader.calls.map(c => c.method)).toEqual(['serverTime']);
+            expect(alerts(r.err)).toEqual([expect.stringMatching(/^ALERT \| carry-fwd \| clock: /)]);
+            expect(store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0']);
+        });
+});
+
+describe('#381 item 3 (ruling on #381): an unreadable HEAD or lockfile at a real start exits 1; a mismatch is OF4',
+    () => {
+        const unreadable = () => {
+            const e = new Error('EIO: i/o error, read');
+            e.code = 'EIO';
+            throw e;
+        };
+
+        test.each([
+            ['the checkout\'s HEAD', {head: unreadable},
+                /^ALERT \| carry-fwd \| commit unreadable: the checkout's HEAD cannot be read /],
+            ['package-lock.json', {lock: unreadable},
+                /^ALERT \| carry-fwd \| package-lock unreadable: package-lock\.json cannot be read /],
+        ])('%s unreadable, with a ledger: one ALERT line, exit 1, nothing written, no read', async (name, change,
+            line) => {
+            for (const [from, now] of [[P0 - 2 * DAY, P0 - HOUR], [P0 - MINUTE, P0 + 5 * HOUR]]) {
+                const store = await ledgerAt(from, from === P0 - MINUTE ? P0 + HOUR : P0 - DAY);
+                const linesBefore = store.folders.get(STATE(tmp)).length;
+                const appends = store.calls.filter(c => c.method === 'append').length;
+                const r = await run(Object.assign({argv: [], store, now, horizon: now + DAY}, change));
+                expect(r.code).toBe(1);
+                expect(alerts(r.err)).toEqual([expect.stringMatching(line)]);
+                expect(alerts(r.err)[0]).toMatch(/the unit starts the runner again/);
+                expect(store.folders.get(STATE(tmp))).toHaveLength(linesBefore);
+                expect(store.calls.filter(c => c.method === 'append')).toHaveLength(appends);
+                expect(r.reader.calls).toEqual([]);
+            }
+        });
+
+        test.each([
+            ['the checkout\'s HEAD', {head: unreadable}],
+            ['package-lock.json', {lock: unreadable}],
+        ])('%s unreadable with no ledger: exit 1, no ledger created', async (name, change) => {
+            const r = await run(Object.assign({argv: [], now: P0 - HOUR, horizon: P0 + DAY}, change));
+            expect(r.code).toBe(1);
+            expect(alerts(r.err)).toHaveLength(1);
+            expect(r.store.folders.has(STATE(tmp))).toBe(false);
+            expect(r.store.calls.filter(c => /Ledger$/.test(c.method))).toEqual([]);
+        });
+
+        test('a HEAD that reads fine but differs is still the OF4 stop, exit 0 (the mismatch case)', async () => {
+            const store = await ledgerAt(P0 - 2 * DAY, P0 - DAY);
+            const r = await run({argv: [], store, head: 'c'.repeat(40), now: P0 - HOUR, horizon: P0 + DAY});
+            expect(r.code).toBe(0);
+            expect(store.folders.get(STATE(tmp)).map(l => l.kind)).toEqual(['point0', 'stopped']);
+        });
+
+        test('a mismatch already found makes an unreadable lockfile irrelevant: the OF4 stop of the commit',
+            async () => {
+                const store = await ledgerAt(P0 - 2 * DAY, P0 - DAY);
+                const r = await run({argv: [], store, head: 'c'.repeat(40), lock: unreadable, now: P0 - HOUR,
+                    horizon: P0 + DAY});
+                expect(r.code).toBe(0);
+                expect(store.folders.get(STATE(tmp))[1]).toMatchObject({kind: 'stopped', cause: 'OF4'});
+            });
+    });
