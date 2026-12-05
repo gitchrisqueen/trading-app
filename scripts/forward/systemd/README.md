@@ -120,16 +120,23 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    Read the next run with `journalctl --user -u carry-fwd-watch.service --since <time>` and `cat` the status file: the
    journal shows no `ALERT`, the status file shows `unit_active: true`, and its `systemd.ActiveState` is `active`, not
    `null`. A `null` there means the watcher cannot reach the user manager (see the comment in the unit). A watcher that
-   cannot see the scratch folder writes `ledger-unreadable` instead: fix the bind before going on.
+   cannot see the scratch folder writes `ledger-unreadable` instead: fix the bind before going on. Check the journal
+   archive too: the status file has a `journal_cursor` that is not `null` (the rehearsal unit has written to its
+   journal), the journal shows no `ALERT` that names `journal-archive`, and `<WATCH_STATE_DIR>/journal-archive.log`
+   exists with mode 0600 as soon as the rehearsal unit has logged a `STATUS` or `ALERT` line. A `journalctl failed`
+   `ALERT`, or a `null` cursor after the unit has run for an hour, means the sandbox cannot read the user journal: add
+   the read-only bind or group the `ALERT` names to the private copy of the unit, and repeat this step.
 5. Stop the rehearsal unit with `systemctl --user stop carry-fwd-rehearsal.service`. The timer fires at minute 15 of
    the hour, so wait up to an hour. The watcher's journal then shows one `ALERT` line, and the status file shows
-   `unit_active: false`, `inactive_reason: "stopped-by-operator"` and `failing_checks: ["unit-inactive"]`.
+   `unit_active: false`, `inactive_reason: "stopped-by-operator"` and `failing_checks: ["unit-inactive"]`. The next
+   run also resumes the journal archive from its cursor: the archive keeps its earlier lines, and no line appears
+   twice.
 6. Disable the timer and remove the rehearsal drop-in first, so that no run starts against a folder that is gone:
    `systemctl --user disable --now carry-fwd-watch.timer`, delete `20-rehearsal-bind.conf`, then
    `systemctl --user daemon-reload`. `systemctl --user list-timers carry-fwd-watch.timer` must list nothing.
 7. Remove the rehearsal unit and its leftovers: `systemctl --user disable --now carry-fwd-rehearsal.service`, delete its
    unit file, `systemctl --user daemon-reload`, `systemctl --user reset-failed carry-fwd-rehearsal.service`, and trash
-   the scratch folder, the rehearsal's status file and its `.alerts.json` dedup record.
+   the scratch folder, the rehearsal's status file, its `.alerts.json` dedup record and its `journal-archive.log`.
 8. Check the restored values: `systemctl --user cat carry-fwd-watch.service` shows the real unit and ledger and no
    rehearsal drop-in. Then run the state-folder check of section 6, the last check, on the real attempt's config with a
    throwaway `CARRY_FWD_POINT0` set in the shell only, never in the unit:
@@ -231,11 +238,13 @@ and the old folder and kill-switch file stay untouched as the record of the stop
 
 ## What the watcher reads and writes
 
-- **Reads:** `systemctl --user show <unit>` and the ledger, read only. It holds no key and makes no network call.
+- **Reads:** `systemctl --user show <unit>`, `journalctl --user -u <unit>` (see "The journal archive") and the ledger,
+  read only. It holds no key and makes no network call.
 - **Configuration:** `CARRY_FWD_WATCH_UNIT`, `CARRY_FWD_WATCH_LEDGER` (the path of `ledger.jsonl`, or of its folder) and
   `CARRY_FWD_WATCH_STATUS` (an absolute path). It refuses to run without all three.
 - **Writes:** the status file, rewritten on every run (a temporary file in the same folder, then a rename; mode 0600),
-  and a small dedup record next to it, `<status file>.alerts.json`.
+  a small dedup record next to it, `<status file>.alerts.json`, and the journal archive, `journal-archive.log`, in the
+  same folder.
 - **`ALERT` lines:** `ALERT | carry-fwd-watch | <what> | <next action>` on standard error, so in the unit's journal. One
   per distinct failure per UTC day. Nothing is posted anywhere else.
 
@@ -254,6 +263,43 @@ stop is 0: a stop that left a position open keeps alerting, because the evaluati
   removes it. After each rename the watcher syncs the folder, so that a crash cannot lose the new file.
 - **Exit code:** 0 after a run, whatever it found; 1 when a state file could not be written
   or the run failed (it then writes one `ALERT` line); 2 for a bad configuration. The unit is killed after 120 s.
+
+## The journal archive
+
+journald keeps about 7 days of the user journal and the test runs up to 26 weeks, but section 3.4 of the
+pre-registration relies on the runner's `ALERT` and `STATUS` lines as the evidence for any stop. So every hourly run of
+the watcher copies them out of the runner unit's journal.
+
+- **Where:** `journal-archive.log`, in the folder of the status file (`<WATCH_STATE_DIR>`), mode 0600. The watcher only
+  ever appends to it: it never truncates, rewrites or rotates it. Keep that folder in the backup of the attempt, and
+  keep it after the test ends, with the ledger.
+- **How to read it:** it is plain text, one line per entry, oldest first: `cat <WATCH_STATE_DIR>/journal-archive.log`,
+  or `grep '| ALERT |'` and `grep '| STATUS'` for one kind. Each line is `<journal time, UTC, to the millisecond> |
+  <the runner's line>`, for example `2026-12-10T08:01:12.345Z | STATUS | carry-fwd | ...`. Only lines that start with
+  `ALERT | carry-fwd` or `STATUS` are kept; everything else in the journal is left out. A line break inside a message is
+  written as a space, and the line is cut at 4096 characters.
+- **How it keeps its place:** the status file has a field `journal_cursor`, the journald cursor of the newest journal
+  entry the watcher has read. It is written only after the append has been written and fsynced. A run that is killed
+  between the two writes its lines a second time at the next run, and loses none. So **a line may appear twice, never
+  zero times**: a reader who counts lines must allow for a repeated line with the same time.
+- **First run:** asks for the last 8 days (`journalctl --since`). Later runs ask for `--cursor=<journal_cursor>`, which
+  returns the entry the cursor names first; the watcher drops it and archives what follows.
+- **A rotated cursor:** if that entry is not returned, journald has rotated it away (the watcher was down for most of a
+  week, or the journal was vacuumed). The watcher writes one line `GAP | <time> | journal cursor lost, restarted from
+  <time> UTC` into the archive, raises one `ALERT`, and restarts from `--since` the time inside the old cursor, so the
+  archive shows exactly where a gap may lie. Lines that journald had already rotated away cannot be recovered.
+- **The size cap:** 16 MiB. At the cap the watcher raises one `ALERT`, appends nothing and keeps the cursor, so no line
+  is lost while the journal still holds it. Move the file aside (`mv`, never delete it) to continue: the next run
+  starts a new file and archives the lines that waited.
+- **`journalctl` fails** (no such program, a timeout, a bad cursor): one `ALERT` per failure code per day, the cursor is
+  kept, the rest of the run is unaffected, and the next run tries again. An archive that cannot be written (a full
+  disk, a symlink or a folder in its place) is one `ALERT` and exit code 1, and the cursor is not moved.
+- **Standing down:** after a stop with a flat position the watcher keeps archiving, so the last `STATUS` and `ALERT`
+  lines of the runner are copied, and it raises no `ALERT` about the archive either.
+- **Sandbox:** nothing was added to the unit. `journalctl --user` reads the user journal files of the system journal
+  folder, which `ProtectSystem=strict` leaves readable, and the archive lies in the one writable folder. A transient
+  unit with the unit's properties read the journal and wrote the status folder on systemd 255. The rehearsal (step 4
+  and step 5 of the run order) checks this on the real host and user.
 
 ## The status file
 
@@ -285,6 +331,9 @@ One JSON object, schema `carry-fwd-watch-status/1`, with exactly these fields:
 - `last_position_usd`: the position after the stop if there is a `stopped` record, else the newest snapshot's.
 - `failing_checks`: the checks that failed on this run, from the list below.
 - `stood_down`: `true` once the ledger has a `stopped` record and the last position is 0.
+- `journal_cursor`: the journald cursor of the newest entry of the runner unit's journal that the watcher has archived
+  or passed (see "The journal archive"), or `null` before the first entry. The watcher reads it back from here; a status
+  file without it makes the next run a first run.
 
 `inactive_reason` is one of:
 
@@ -335,5 +384,5 @@ watcher stands down if the position is flat.
 
 ## Tests
 
-`__tests__/forward.carry-watch.unit.test.js` fakes `systemctl` and the clock, and
+`__tests__/forward.carry-watch.unit.test.js` fakes `systemctl`, `journalctl` and the clock, and
 `__tests__/forward.carry-units.unit.test.js` parses these templates. Neither starts a unit or calls the network.

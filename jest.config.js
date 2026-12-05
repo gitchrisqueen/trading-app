@@ -361,12 +361,12 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Carry paper test liveness watcher (issue #340). Floors just under measured 2026-12-05
-        // (99.22 / 91.9 / 94.11 / 99.59); the uncovered code is the default parameters in the runOnce() signature.
+        // Carry paper test liveness watcher (issue #340, journal archive #376). Floors just under measured 2026-12-05
+        // (99.54 / 94.81 / 96.29 / 99.75); the uncovered code is the default parameters in the runOnce() signature.
         "**/scripts/forward/carry-watch.js": {
             "statements": 99,
-            "branches": 91,
-            "functions": 93,
+            "branches": 94,
+            "functions": 96,
             "lines": 99
         },
         // Carry paper runner (issue #338): the skeleton and the daily loop on the real reader, ledger and paper-account

@@ -63,7 +63,8 @@ const healthy = () => [point0, snap(BEAT), decision(BEAT, TODAY_POINT)];
 const MISSED = [point0, snap(TODAY_POINT - HOUR), decision(TODAY_POINT - HOUR, TODAY_POINT - DAY)];
 
 /** Runs the watcher once. `ledger` is a record list, a raw string or null (no ledger file). */
-async function run({ledger = healthy(), show = showText(), now = NOW, dir = tmpDir(), env = {}, exec, fsApi} = {}) {
+async function run({ledger = healthy(), show = showText(), now = NOW, dir = tmpDir(), env = {}, exec, fsApi, journal,
+    maxArchiveBytes} = {}) {
     const ledgerPath = path.join(dir, 'ledger.jsonl');
     const statusPath = path.join(dir, 'status', 'watch-status.json');
     fs.mkdirSync(path.join(dir, 'status'), {recursive: true});
@@ -71,20 +72,33 @@ async function run({ledger = healthy(), show = showText(), now = NOW, dir = tmpD
         fs.writeFileSync(ledgerPath, typeof ledger === 'string' ? ledger : ledgerText(ledger));
     }
     const calls = [];
+    const jcalls = [];
     const stderr = [];
-    const code = await watch.main({
+    const options = {
         env: Object.assign({CARRY_FWD_WATCH_UNIT: UNIT, CARRY_FWD_WATCH_LEDGER: ledgerPath,
             CARRY_FWD_WATCH_STATUS: statusPath}, env),
         now: () => now,
-        exec: exec || (async (file, args) => {
+        // systemctl answers `show`; journalctl answers the fake journal (an empty one when none is given)
+        exec: exec || (async (file, args, opts) => {
+            if (file === 'journalctl') {
+                jcalls.push([file, args, opts]);
+                return journal ? journal.answer(args) : '';
+            }
             calls.push([file, args]);
             return show;
         }),
         stderr: (line) => stderr.push(line),
         fsApi: fsApi || fs
-    });
+    };
+    if (maxArchiveBytes !== undefined) {
+        options.maxArchiveBytes = maxArchiveBytes;
+    }
+    const code = await watch.main(options);
     const read = (p) => (fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null);
-    return {code, calls, stderr, dir, statusPath, ledgerPath, status: read(statusPath),
+    const archivePath = path.join(path.dirname(statusPath), 'journal-archive.log');
+    return {code, calls, jcalls, stderr, dir, statusPath, ledgerPath, archivePath, status: read(statusPath),
+        archive: fs.existsSync(archivePath) && fs.statSync(archivePath).isFile() ?
+            fs.readFileSync(archivePath, 'utf8') : null,
         alerts: stderr.filter((l) => l.startsWith('ALERT'))};
 }
 
@@ -108,11 +122,12 @@ describe('healthy run', () => {
             stopped: null,
             last_position_usd: 0,
             failing_checks: [],
-            stood_down: false
+            stood_down: false,
+            journal_cursor: null
         });
         expect(Object.keys(r.status)).toEqual(['schema', 'checked_at', 'unit', 'unit_active', 'inactive_reason',
             'systemd', 'last_heartbeat', 'status_line_today', 'missed_points', 'last_missed_point', 'snapshot_age_hours',
-            'stopped', 'last_position_usd', 'failing_checks', 'stood_down']);
+            'stopped', 'last_position_usd', 'failing_checks', 'stood_down', 'journal_cursor']);
     });
 
     test('asks systemctl for the unit with an argument list, never through a shell', async () => {
@@ -1279,5 +1294,552 @@ describe('#352 item 5: robustness', () => {
         const r = await run({fsApi: mk('EIO')});
         expect(r.code).toBe(1);
         expect(r.stderr.join('\n')).toMatch(/status file not written/);
+    });
+});
+
+// ------------------------------------------------------------------ #376 the journal archive
+
+const J0 = Date.UTC(2026, 11, 10, 8, 0, 3);
+const STATUS_LINE = 'STATUS | carry-fwd | flat | equity 1 BTC | position 0 USD | next 2026-12-11T08:00:00Z';
+const ALERT_LINE = 'ALERT | carry-fwd | read-failed: public API 503 | the unit restarts it; check the public API';
+
+/**
+ * A fake journal of one unit. An entry has a real-looking cursor, whose `t=` is its time in hex microseconds. `answer`
+ * does what `journalctl --cursor=C` does (the named entry and all after it, nothing when the entry is gone) and what
+ * `--since` does (entries at or after the time).
+ */
+function fakeJournal(texts = []) {
+    const entries = [];
+    let seq = 0;
+    const self = {
+        entries,
+        calls: [],
+        failWith: null,
+        add(message, ms) {
+            seq += 1;
+            const at = ms === undefined ? J0 + seq * 1000 : ms;
+            entries.push({at, message, cursor: `s=aa11;i=${seq.toString(16)};b=bb22;m=${(seq * 7).toString(16)};` +
+                `t=${(at * 1000).toString(16)};x=cc33`});
+            return self;
+        },
+        rotate(count) {
+            entries.splice(0, count);
+            return self;
+        },
+        answer(args) {
+            self.calls.push(args);
+            if (self.failWith) {
+                throw self.failWith;
+            }
+            const cursorArg = args.find((a) => a.startsWith('--cursor='));
+            const sinceArg = args.find((a) => a.startsWith('--since='));
+            let list = [];
+            if (cursorArg) {
+                const i = entries.findIndex((e) => e.cursor === cursorArg.slice(9));
+                list = i < 0 ? [] : entries.slice(i);
+            } else if (sinceArg) {
+                const t = Date.parse(sinceArg.slice(8).replace(' UTC', 'Z').replace(' ', 'T'));
+                list = entries.filter((e) => e.at >= t);
+            }
+            return list.map((e) => JSON.stringify({__CURSOR: e.cursor, __REALTIME_TIMESTAMP: String(e.at * 1000),
+                MESSAGE: e.message})).join('\n') + (list.length ? '\n' : '');
+        }
+    };
+    texts.forEach((t) => self.add(t));
+    return self;
+}
+
+const archiveLines = (r) => (r.archive === null ? [] : r.archive.split('\n').filter((l) => l !== ''));
+
+describe('#376 the first run and a run that resumes from a cursor', () => {
+    test('the first run asks for the runner unit with --since, through the executor, with an argument list', async () => {
+        const journal = fakeJournal(['Started carry-fwd-paper.service', STATUS_LINE]);
+        const r = await run({journal});
+        expect(r.jcalls).toHaveLength(1);
+        const [file, args, opts] = r.jcalls[0];
+        expect(file).toBe('journalctl');
+        expect(args).toEqual(['--user', '-u', UNIT, '--output=json', '--output-fields=MESSAGE', '--no-pager',
+            '--since=2026-12-02 09:15:02 UTC']);
+        expect(opts.maxBuffer).toBeGreaterThan(1 << 20);
+        expect(opts.timeout).toBeGreaterThan(0);
+        expect(r.code).toBe(0);
+    });
+
+    test('keeps each ALERT and STATUS line with its journal time, in order, and stores the newest cursor', async () => {
+        const journal = fakeJournal();
+        journal.add('Started carry-fwd-paper.service').add(STATUS_LINE).add('node: warning x').add(ALERT_LINE);
+        const r = await run({journal});
+        expect(archiveLines(r)).toEqual([
+            `${new Date(journal.entries[1].at).toISOString()} | ${STATUS_LINE}`,
+            `${new Date(journal.entries[3].at).toISOString()} | ${ALERT_LINE}`]);
+        // the cursor is the newest entry's, kept or not: a quiet hour still moves it
+        expect(r.status.journal_cursor).toBe(journal.entries[3].cursor);
+        expect(r.alerts).toEqual([]);
+    });
+
+    test('the archive and the status file have mode 0600', async () => {
+        const r = await run({journal: fakeJournal([STATUS_LINE])});
+        expect(fs.statSync(r.archivePath).mode & 0o777).toBe(0o600);
+        expect(fs.statSync(r.statusPath).mode & 0o777).toBe(0o600);
+        expect(path.dirname(r.archivePath)).toBe(path.dirname(r.statusPath));
+    });
+
+    test('a later run resumes with --cursor, appends only what is new and never touches the earlier lines', async () => {
+        const journal = fakeJournal();
+        journal.add(STATUS_LINE);
+        const dir = tmpDir();
+        const a = await run({dir, journal});
+        const before = a.archive;
+        journal.add('noise').add(ALERT_LINE);
+        const b = await run({dir, journal, now: NOW + HOUR});
+        expect(b.jcalls[0][1]).toEqual(['--user', '-u', UNIT, '--output=json', '--output-fields=MESSAGE',
+            '--no-pager', `--cursor=${journal.entries[0].cursor}`]);
+        expect(b.archive.startsWith(before)).toBe(true);
+        expect(archiveLines(b)).toHaveLength(2);
+        expect(archiveLines(b)[1]).toContain(ALERT_LINE);
+        expect(b.status.journal_cursor).toBe(journal.entries[2].cursor);
+        // an hour with nothing new changes nothing
+        const c = await run({dir, journal, now: NOW + 2 * HOUR});
+        expect(c.archive).toBe(b.archive);
+        expect(c.status.journal_cursor).toBe(b.status.journal_cursor);
+        expect(c.alerts).toEqual([]);
+    });
+
+    test('only lines that start with "ALERT | carry-fwd" or "STATUS" are kept', async () => {
+        const journal = fakeJournal(['  STATUS | indented', 'status | lower case', 'ALERT | other-unit | x | y',
+            'prefix ALERT | carry-fwd | x | y', 'STATUS | carry-fwd | ok', 'ALERT | carry-fwd | stopped: OF2 | read it']);
+        const r = await run({journal});
+        expect(archiveLines(r).map((l) => l.split(' | ').slice(1).join(' | '))).toEqual(['STATUS | carry-fwd | ok',
+            'ALERT | carry-fwd | stopped: OF2 | read it']);
+    });
+
+    test('a line break or control character in a message cannot split or hide an archive line', async () => {
+        const journal = fakeJournal([`STATUS | a\nforged line\r\nSTATUS | b\u0007c`, `STATUS | ${'x'.repeat(9000)}`]);
+        const r = await run({journal});
+        const lines = archiveLines(r);
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toContain('STATUS | a forged line STATUS | b?c');
+        expect(lines[1].length).toBeLessThan(4096 + 40);
+    });
+
+    test('a byte-array MESSAGE is decoded, and an entry with no time is archived with a marker', async () => {
+        const bytes = [...Buffer.from('STATUS | bytes')];
+        const text = [JSON.stringify({__CURSOR: 's=a;i=1;t=10', MESSAGE: bytes}),
+            JSON.stringify({__CURSOR: 's=a;i=2;t=20', MESSAGE: 'STATUS | no time', __REALTIME_TIMESTAMP: 'x'})]
+            .join('\n') + '\n';
+        const r = await run({exec: async (file) => (file === 'journalctl' ? text : showText())});
+        expect(archiveLines(r)).toEqual(['time-unknown | STATUS | bytes', 'time-unknown | STATUS | no time']);
+        expect(r.status.journal_cursor).toBe('s=a;i=2;t=20');
+    });
+
+    test('a journal with no cursor yet and nothing in it leaves no archive and a null cursor', async () => {
+        const r = await run({journal: fakeJournal()});
+        expect(r.archive).toBeNull();
+        expect(r.status.journal_cursor).toBeNull();
+    });
+
+    test('the runs hold no real journalctl: only the injected executor sees the call', async () => {
+        const seen = [];
+        const r = await run({exec: async (file, args) => {
+            seen.push(file);
+            return file === 'journalctl' ? '' : showText();
+        }});
+        expect(seen.sort()).toEqual(['journalctl', 'systemctl']);
+        expect(r.code).toBe(0);
+    });
+});
+
+describe('#376 a crash between the append and the cursor: a duplicate, never a loss', () => {
+    test('the cursor is written only after the archive is fsynced and closed', async () => {
+        const events = [];
+        const fds = new Map();
+        const spy = Object.assign({}, fs, {
+            openSync: (p, ...rest) => {
+                const fd = fs.openSync(p, ...rest);
+                fds.set(fd, path.basename(String(p)));
+                return fd;
+            },
+            fsyncSync: (fd) => {
+                events.push(`fsync:${fds.get(fd)}`);
+                return fs.fsyncSync(fd);
+            },
+            renameSync: (from, to) => {
+                events.push(`rename:${path.basename(to)}`);
+                return fs.renameSync(from, to);
+            }
+        });
+        await run({fsApi: spy, journal: fakeJournal([STATUS_LINE])});
+        const archiveSync = events.indexOf('fsync:journal-archive.log');
+        const statusRename = events.indexOf('rename:watch-status.json');
+        expect(archiveSync).toBeGreaterThan(-1);
+        expect(statusRename).toBeGreaterThan(archiveSync);
+    });
+
+    test('a run killed before the status file is renamed archives its lines again next time: at most twice, none lost',
+        async () => {
+            const journal = fakeJournal([STATUS_LINE, 'noise', ALERT_LINE]);
+            const dir = tmpDir();
+            const crash = Object.assign({}, fs, {renameSync: (from, to) => {
+                if (path.basename(to) === 'watch-status.json') {
+                    throw Object.assign(new Error('killed'), {code: 'EIO'});
+                }
+                return fs.renameSync(from, to);
+            }});
+            const a = await run({dir, journal, fsApi: crash});
+            expect(a.code).toBe(1);
+            expect(a.status).toBeNull();
+            expect(archiveLines(a)).toHaveLength(2);
+            journal.add('STATUS | carry-fwd | later');
+            const b = await run({dir, journal, now: NOW + HOUR});
+            const lines = archiveLines(b).map((l) => l.split(' | ').slice(1).join(' | '));
+            for (const want of [STATUS_LINE, ALERT_LINE, 'STATUS | carry-fwd | later']) {
+                expect(lines).toContain(want);
+            }
+            // duplicates are bounded by what the one lost run had written
+            expect(lines).toHaveLength(2 + 3);
+            expect(b.alerts).toEqual([]);
+            const c = await run({dir, journal, now: NOW + 2 * HOUR});
+            expect(c.archive).toBe(b.archive);
+        });
+
+    test('a line the archive could not take leaves the cursor where it was, so the next run writes it', async () => {
+        const journal = fakeJournal([STATUS_LINE]);
+        const dir = tmpDir();
+        const a = await run({dir, journal});
+        journal.add(ALERT_LINE);
+        const names = new Map();
+        const fail = Object.assign({}, fs, {
+            openSync: (p, ...rest) => {
+                const fd = fs.openSync(p, ...rest);
+                names.set(fd, path.basename(String(p)));
+                return fd;
+            },
+            fsyncSync: (fd) => {
+                if (names.get(fd) === 'journal-archive.log') {
+                    throw Object.assign(new Error('disk'), {code: 'EIO'});
+                }
+                return fs.fsyncSync(fd);
+            }
+        });
+        const b = await run({dir, journal, fsApi: fail, now: NOW + HOUR});
+        expect(b.code).toBe(1);
+        expect(b.alerts).toHaveLength(1);
+        expect(b.alerts[0]).toContain('journal-archive: the archive was not written (EIO)');
+        expect(b.status.journal_cursor).toBe(journal.entries[0].cursor);
+        const c = await run({dir, journal, now: NOW + 2 * HOUR});
+        expect(c.status.journal_cursor).toBe(journal.entries[1].cursor);
+        expect(c.archive).toContain(ALERT_LINE);
+    });
+
+    test('a last line cut short by a killed write is closed before the next line is appended', async () => {
+        const dir = tmpDir();
+        fs.mkdirSync(path.join(dir, 'status'));
+        fs.writeFileSync(path.join(dir, 'status', 'journal-archive.log'), 'earlier line\ntorn li');
+        const r = await run({dir, journal: fakeJournal([STATUS_LINE])});
+        const lines = archiveLines(r);
+        expect(lines.slice(0, 2)).toEqual(['earlier line', 'torn li']);
+        expect(lines[2]).toContain(STATUS_LINE);
+    });
+
+    test('a short write is finished, not dropped', async () => {
+        const short = Object.assign({}, fs, {writeSync: (fd, buf, off, len, ...rest) => (Buffer.isBuffer(buf) ?
+            fs.writeSync(fd, buf, off, Math.min(len, 7)) : fs.writeSync(fd, buf, off, len, ...rest))});
+        const r = await run({fsApi: short, journal: fakeJournal([STATUS_LINE])});
+        expect(archiveLines(r)).toHaveLength(1);
+        expect(archiveLines(r)[0]).toContain(STATUS_LINE);
+    });
+
+    test('an archive that is a symlink or a folder is refused, not followed', async () => {
+        const dir = tmpDir();
+        fs.mkdirSync(path.join(dir, 'status'));
+        const target = path.join(dir, 'elsewhere.txt');
+        fs.writeFileSync(target, 'keep');
+        fs.symlinkSync(target, path.join(dir, 'status', 'journal-archive.log'));
+        const r = await run({dir, journal: fakeJournal([STATUS_LINE])});
+        expect(fs.readFileSync(target, 'utf8')).toBe('keep');
+        expect(r.code).toBe(1);
+        expect(r.alerts).toHaveLength(1);
+        expect(r.alerts[0]).toContain('journal-archive: the archive was not written');
+        expect(r.status.journal_cursor).toBeNull();
+        const dir2 = tmpDir();
+        fs.mkdirSync(path.join(dir2, 'status', 'journal-archive.log'), {recursive: true});
+        const r2 = await run({dir: dir2, journal: fakeJournal([STATUS_LINE])});
+        expect(r2.code).toBe(1);
+        expect(r2.alerts[0]).toContain('journal-archive: the archive was not written');
+    });
+
+    test('a file that is not a regular file once opened is refused', async () => {
+        const odd = Object.assign({}, fs, {fstatSync: (fd) => Object.assign(fs.fstatSync(fd),
+            {isFile: () => false})});
+        const r = await run({fsApi: odd, journal: fakeJournal([STATUS_LINE])});
+        expect(r.code).toBe(1);
+        expect(r.alerts[0]).toContain('(NOTFILE)');
+    });
+});
+
+describe('#376 the size cap', () => {
+    test('at the cap the watcher raises one ALERT, appends nothing, never truncates and keeps the cursor', async () => {
+        const journal = fakeJournal([STATUS_LINE]);
+        const dir = tmpDir();
+        const a = await run({dir, journal});
+        const size = a.archive.length;
+        journal.add(ALERT_LINE).add(STATUS_LINE);
+        const b = await run({dir, journal, now: NOW + HOUR, maxArchiveBytes: size + 10});
+        expect(b.alerts).toHaveLength(1);
+        expect(b.alerts[0]).toMatch(/^ALERT \| carry-fwd-watch \| journal-archive: the archive reached its size cap/);
+        expect(b.archive).toBe(a.archive);
+        expect(b.status.journal_cursor).toBe(a.status.journal_cursor);
+        expect(b.code).toBe(0);
+        // the same day, no second ALERT
+        const c = await run({dir, journal, now: NOW + 2 * HOUR, maxArchiveBytes: size + 10});
+        expect(c.alerts).toEqual([]);
+        expect(c.archive).toBe(a.archive);
+        // a larger cap resumes from the kept cursor: the lines of the capped hours are written, none lost
+        const d = await run({dir, journal, now: NOW + 3 * HOUR});
+        expect(archiveLines(d)).toHaveLength(3);
+        expect(d.archive.startsWith(a.archive)).toBe(true);
+    });
+
+    test('an exact fit is allowed, one byte over is not', async () => {
+        const journal = fakeJournal([STATUS_LINE]);
+        const a = await run({journal});
+        const exact = a.archive.length;
+        const fit = await run({journal, maxArchiveBytes: exact});
+        expect(fit.alerts).toEqual([]);
+        expect(fit.archive).toBe(a.archive);
+        const over = await run({journal, maxArchiveBytes: exact - 1});
+        expect(over.alerts).toHaveLength(1);
+        expect(archiveLines(over)).toEqual([]);
+        expect(over.status.journal_cursor).toBeNull();
+    });
+
+    test('the cap is generous by default', () => {
+        expect(watch.MAX_ARCHIVE_BYTES).toBeGreaterThanOrEqual(8 * 1024 * 1024);
+    });
+});
+
+describe('#376 a cursor that journald has rotated away', () => {
+    test('one ALERT, a GAP line, and the run restarts from --since the time in the cursor', async () => {
+        const journal = fakeJournal();
+        journal.add(STATUS_LINE, J0).add(ALERT_LINE, J0 + 1000);
+        const dir = tmpDir();
+        const a = await run({dir, journal});
+        journal.add('x', J0 + 2000).add('STATUS | carry-fwd | after the rotation', J0 + 3000);
+        journal.rotate(2);
+        const b = await run({dir, journal, now: NOW + HOUR});
+        expect(b.jcalls).toHaveLength(2);
+        expect(b.jcalls[0][1]).toContain(`--cursor=${a.status.journal_cursor}`);
+        expect(b.jcalls[1][1]).toContain('--since=2026-12-10 08:00:04 UTC');
+        expect(b.alerts).toHaveLength(1);
+        expect(b.alerts[0]).toContain('journal-archive: the journal cursor is gone');
+        const lines = archiveLines(b);
+        expect(lines).toHaveLength(4);
+        expect(lines[2]).toBe(`GAP | ${new Date(NOW + HOUR).toISOString()} | journal cursor lost, restarted from ` +
+            '2026-12-10 08:00:04 UTC');
+        expect(lines[3]).toContain('after the rotation');
+        expect(b.status.journal_cursor).toBe(journal.entries[1].cursor);
+    });
+
+    test('a rotation that leaves nothing resets the cursor, so the GAP is written once, not every hour', async () => {
+        const journal = fakeJournal();
+        journal.add(STATUS_LINE, J0);
+        const dir = tmpDir();
+        await run({dir, journal});
+        journal.rotate(1);
+        const b = await run({dir, journal, now: NOW + HOUR});
+        expect(b.alerts).toHaveLength(1);
+        expect(archiveLines(b).filter((l) => l.startsWith('GAP |'))).toHaveLength(1);
+        expect(b.status.journal_cursor).toBeNull();
+        const c = await run({dir, journal, now: NOW + 2 * HOUR});
+        expect(c.alerts).toEqual([]);
+        expect(archiveLines(c).filter((l) => l.startsWith('GAP |'))).toHaveLength(1);
+        // when the unit writes again, the first run after that archives the line
+        journal.add('STATUS | carry-fwd | back', NOW + 2 * HOUR + 1000);
+        const d = await run({dir, journal, now: NOW + 3 * HOUR});
+        expect(archiveLines(d)[archiveLines(d).length - 1]).toContain('STATUS | carry-fwd | back');
+    });
+
+    test('a cursor in the status file that is not a journald cursor is treated as lost, never passed to journalctl',
+        async () => {
+            const dir = tmpDir();
+            fs.mkdirSync(path.join(dir, 'status'));
+            fs.writeFileSync(path.join(dir, 'status', 'watch-status.json'),
+                JSON.stringify({journal_cursor: '--vacuum-size=1; touch x'}));
+            const journal = fakeJournal([STATUS_LINE]);
+            const r = await run({dir, journal});
+            expect(r.jcalls).toHaveLength(1);
+            expect(r.jcalls[0][1].join(' ')).not.toContain('vacuum');
+            expect(r.jcalls[0][1]).toContain('--since=2026-12-02 09:15:02 UTC');
+            expect(r.alerts).toHaveLength(1);
+            expect(r.alerts[0]).toContain('journal cursor is gone');
+            expect(archiveLines(r)[0]).toMatch(/^GAP \|/);
+            expect(r.status.journal_cursor).toBe(journal.entries[0].cursor);
+        });
+
+    test('a cursor with no time in it restarts from the lookback', async () => {
+        const dir = tmpDir();
+        fs.mkdirSync(path.join(dir, 'status'));
+        fs.writeFileSync(path.join(dir, 'status', 'watch-status.json'),
+            JSON.stringify({journal_cursor: 's=aa;i=1'}));
+        const r = await run({dir, journal: fakeJournal([STATUS_LINE])});
+        expect(r.jcalls[1][1]).toContain('--since=2026-12-02 09:15:02 UTC');
+        expect(archiveLines(r)[0]).toMatch(/^GAP \|/);
+    });
+
+    test('a status file that is not JSON, or has no cursor, is a first run', async () => {
+        for (const text of ['{broken', JSON.stringify({journal_cursor: 5}), JSON.stringify([1])]) {
+            const dir = tmpDir();
+            fs.mkdirSync(path.join(dir, 'status'));
+            fs.writeFileSync(path.join(dir, 'status', 'watch-status.json'), text);
+            const r = await run({dir, journal: fakeJournal([STATUS_LINE])});
+            expect(r.jcalls).toHaveLength(1);
+            expect(r.jcalls[0][1].join(' ')).toContain('--since=');
+            expect(r.alerts).toEqual([]);
+        }
+    });
+});
+
+describe('#376 journalctl fails or answers badly', () => {
+    test('a failing journalctl is one ALERT; the status file is still written, the cursor kept and the run is exit 0',
+        async () => {
+            const journal = fakeJournal([STATUS_LINE]);
+            const dir = tmpDir();
+            const a = await run({dir, journal});
+            journal.failWith = Object.assign(new Error('Failed to seek to cursor'), {code: 1});
+            const b = await run({dir, journal, now: NOW + HOUR});
+            expect(b.code).toBe(0);
+            expect(b.alerts).toHaveLength(1);
+            expect(b.alerts[0]).toMatch(/^ALERT \| carry-fwd-watch \| journal-archive: journalctl failed \(1\) \| /);
+            expect(b.status.journal_cursor).toBe(a.status.journal_cursor);
+            expect(b.archive).toBe(a.archive);
+            const c = await run({dir, journal, now: NOW + 2 * HOUR});
+            expect(c.alerts).toEqual([]);
+            // it recovers, nothing lost
+            journal.failWith = null;
+            journal.add(ALERT_LINE);
+            const d = await run({dir, journal, now: NOW + 3 * HOUR});
+            expect(d.archive).toContain(ALERT_LINE);
+            expect(d.alerts).toEqual([]);
+        });
+
+    test('a journalctl that cannot run (no file) is the same ALERT with its code', async () => {
+        const journal = fakeJournal([STATUS_LINE]);
+        journal.failWith = Object.assign(new Error('spawn journalctl ENOENT'), {code: 'ENOENT'});
+        const r = await run({journal});
+        expect(r.alerts[0]).toContain('journalctl failed (ENOENT)');
+        expect(r.status.journal_cursor).toBeNull();
+        expect(r.status.unit_active).toBe(true);
+    });
+
+    test('a failure of the second query, after a lost cursor, is also one ALERT with the cursor kept', async () => {
+        const journal = fakeJournal([STATUS_LINE]);
+        const dir = tmpDir();
+        const a = await run({dir, journal});
+        journal.rotate(1);
+        let n = 0;
+        const flaky = {answer: (args) => {
+            n += 1;
+            if (n === 2) {
+                throw Object.assign(new Error('boom'), {code: 'ETIMEDOUT'});
+            }
+            return journal.answer(args);
+        }};
+        const b = await run({dir, journal: flaky, now: NOW + HOUR});
+        expect(b.alerts).toHaveLength(1);
+        expect(b.alerts[0]).toContain('journalctl failed (ETIMEDOUT)');
+        expect(b.status.journal_cursor).toBe(a.status.journal_cursor);
+    });
+
+    test('a line that is not a journal entry is skipped with one ALERT; the others are archived', async () => {
+        const good = JSON.stringify({__CURSOR: 's=a;i=1;t=10', MESSAGE: STATUS_LINE,
+            __REALTIME_TIMESTAMP: '1796000000000000'});
+        const text = ['garbage', '[1]', JSON.stringify({__CURSOR: 'bad cursor', MESSAGE: 'STATUS | x'}),
+            JSON.stringify({__CURSOR: 's=a;i=3;t=30', MESSAGE: 5}), good].join('\n');
+        const r = await run({exec: async (file) => (file === 'journalctl' ? text : showText())});
+        expect(archiveLines(r)).toHaveLength(1);
+        expect(r.alerts).toHaveLength(1);
+        expect(r.alerts[0]).toContain('4 journal line(s) could not be read');
+        expect(r.status.journal_cursor).toBe('s=a;i=1;t=10');
+    });
+
+    test('an executor that throws for every call still lets the run finish with its own ALERT', async () => {
+        const r = await run({exec: async () => {
+            throw new Error('nothing runs');
+        }});
+        expect(r.code).toBe(0);
+        expect(r.alerts.some((l) => l.includes('journalctl failed'))).toBe(true);
+        expect(r.status).not.toBeNull();
+    });
+});
+
+describe('#376 the status file and standing down', () => {
+    test('the schema allows journal_cursor, as a journald cursor or null, and nothing else new', async () => {
+        const good = (await run({journal: fakeJournal([STATUS_LINE])})).status;
+        expect(() => watch.assertStatusSchema(good)).not.toThrow();
+        expect(() => watch.assertStatusSchema(Object.assign({}, good, {journal_cursor: null}))).not.toThrow();
+        for (const bad of ['', 'x', '--all', 's=zz', 5, {}, 's=aa;'.repeat(9) + 'x=1']) {
+            expect(() => watch.assertStatusSchema(Object.assign({}, good, {journal_cursor: bad})))
+                .toThrow(/journal_cursor/);
+        }
+        const copy = Object.assign({}, good);
+        delete copy.journal_cursor;
+        expect(() => watch.assertStatusSchema(copy)).toThrow(/journal_cursor/);
+        expect(() => watch.assertStatusSchema(Object.assign({}, good, {journal_archive: 1}))).toThrow(/unexpected/);
+    });
+
+    test('the cursor is the only journal text in the status file', async () => {
+        const r = await run({journal: fakeJournal(['STATUS | secret-looking text'])});
+        expect(JSON.stringify(r.status)).not.toContain('secret-looking');
+    });
+
+    test('after a stop with a flat position the watcher keeps archiving and raises no ALERT', async () => {
+        const down = showText({ActiveState: 'inactive', SubState: 'dead'});
+        const flat = [point0, snap(BEAT, 0), decision(BEAT, TODAY_POINT), stopped(BEAT + 5000, 'RL1', 0)];
+        const journal = fakeJournal(['STATUS | carry-fwd | stopped RL1']);
+        const dir = tmpDir();
+        const a = await run({dir, show: down, ledger: flat, journal});
+        expect(a.status.stood_down).toBe(true);
+        expect(archiveLines(a)).toHaveLength(1);
+        journal.failWith = Object.assign(new Error('x'), {code: 1});
+        const b = await run({dir, show: down, ledger: flat, journal, now: NOW + HOUR});
+        expect(b.alerts).toEqual([]);
+        expect(b.status.journal_cursor).toBe(a.status.journal_cursor);
+    });
+
+    test('the journal ALERT is deduplicated with the other alerts of the day, and returns the next day', async () => {
+        const journal = fakeJournal([STATUS_LINE]);
+        journal.failWith = Object.assign(new Error('x'), {code: 1});
+        const dir = tmpDir();
+        const a = await run({dir, journal});
+        const keys = JSON.parse(fs.readFileSync(`${a.statusPath}.alerts.json`, 'utf8')).keys;
+        expect(keys).toEqual(['journal-failed:1']);
+        const b = await run({dir, journal, now: NOW + HOUR});
+        const c = await run({dir, journal, now: NOW + DAY});
+        const mine = (r) => r.alerts.filter((l) => l.includes('journal-archive')).length;
+        expect([mine(a), mine(b), mine(c)]).toEqual([1, 0, 1]);
+    });
+
+    test('the other checks still work beside the archive', async () => {
+        const r = await run({ledger: MISSED, journal: fakeJournal([STATUS_LINE])});
+        expect(r.status.failing_checks).toContain('no-status-today');
+        expect(r.alerts).toHaveLength(1);
+        expect(archiveLines(r)).toHaveLength(1);
+    });
+});
+
+describe('#376 the default executor takes limits for journalctl', () => {
+    test('options raise the timeout and the buffer; without them the systemctl limits stay', async () => {
+        const execFile = jest.fn((file, args, opts, cb) => cb(null, ''));
+        const exec = watch.createExec(execFile);
+        await exec('systemctl', ['--user', 'show', UNIT]);
+        await exec('journalctl', ['--user'], {timeout: 30000, maxBuffer: 1 << 24});
+        expect(execFile.mock.calls[0][2]).toEqual({timeout: 15000, maxBuffer: 1 << 16});
+        expect(execFile.mock.calls[1][2]).toEqual({timeout: 30000, maxBuffer: 1 << 24});
+    });
+
+    test('the watcher source asks journalctl for the user journal of one unit and nothing wider', () => {
+        const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'forward', 'carry-watch.js'), 'utf8');
+        expect(source).toContain("'--user', '-u', unit");
+        expect(source).not.toMatch(/--follow|--vacuum|--rotate|--flush|--setup-keys|--system|--merge/);
     });
 });
