@@ -61,12 +61,54 @@ The carry paper forward test reads main-market data that was recorded after the 
 assertRangeAllowed({ from, to, purpose: 'forward', approvalId }, { now: new Date() });
 ```
 
-- The approval id is the owner's id for that test (`ruling-279-2026-12-05`). One call per id: a second call with the same id is refused (`APPROVAL_REUSED`). An id spent by a go/no-go read cannot be reused here, and the reverse.
+- The approval id is the owner's id for that test (`ruling-279-2026-12-05`), and it must be listed in the freeze block of the forward-test document (see "The forward approval id is pinned" below). One call per id: a second call with the same id is refused (`APPROVAL_REUSED`). An id spent by a go/no-go read cannot be reused here, and the reverse.
 - `from` must be at or after 2026-12-01 08:00 UTC (the end of the spent holdout, `FORWARD_START`), and both `from` and `to` are required. An earlier start is refused (`FORWARD_TOO_EARLY`) before any data is read. A missing id is refused (`NO_APPROVAL`).
 - Every call is logged in `eval/holdout-access.jsonl` with purpose `forward`, in the same hash chain, allowed or refused. The line adds `outcome` (`allowed` or `refused`) and `refusal` (the error code, or `null`). A refused call does not spend its id. The guard still throws before logging when the time or commit SHA is missing, or when the log does not verify.
 - A forward read opens no grant: `research` reads still refuse the holdout. Forward lines never count as go/no-go reads, so they cannot make a go/no-go read look like a repeat. `npm run eval:holdout` prints the forward counts on a separate line.
 - After each forward call, allowed or refused, the caller commits the line it appended to `eval/holdout-access.jsonl` in the PR that reports the result, and `npm run eval:holdout -- --against origin/master` must pass. A refused line is evidence: it is never deleted or edited.
 - `verifyLog()` also fails an allowed forward line that starts before `FORWARD_START`, lacks `from` or `to`, or spends an id twice; a refused line may start early.
+
+### The forward approval id is pinned
+
+A forward call is allowed only for an id that the forward-test document
+([go-no-go/forward-test-carry-testnet.md](go-no-go/forward-test-carry-testnet.md)) lists in its freeze block. The guard
+reads that document at call time, so a new attempt's id needs a new line there and no code change. A refusal is named, is
+logged like any other forward refusal, and happens before any data is read. The codes, in the order the guard checks them:
+
+| Code | When |
+|---|---|
+| `ID_TOO_LONG` | the id is longer than 64 characters |
+| `NO_APPROVAL` | the id is empty |
+| `FORWARD_NOT_FROZEN` | the freeze block still says it is **not yet filled** (every call is refused, whatever the id: a forward read before the freeze is never legitimate, and the template's own listing line is not a listing) |
+| `FORWARD_FREEZE_INVALID` | the document is missing or unreadable, or the block is not in the format below |
+| `APPROVAL_NOT_LISTED` | the id is not one of the listed ids |
+
+Then the range rules and `APPROVAL_REUSED` apply as before.
+
+**How the block is read.** The block is the text between the markers `<!-- forward-freeze:start -->` and
+`<!-- forward-freeze:end -->`. Each marker must appear exactly once in the whole document, alone on its line; a marker
+quoted anywhere else makes the block invalid. Inside the block:
+
+- A line with `not yet filled` anywhere in it means unfilled.
+- An id is listed by a line that is exactly (no indent, no trailing space; the id is 1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or digit):
+
+  ```text
+  - Forward-read approval id (O2): `ruling-279-2026-12-05`
+  ```
+
+  Any other line that mentions the forward-read approval id is invalid, not ignored. The owner's-decision line that also
+  names an id lists nothing. The same id twice is invalid.
+- Exactly one line `- Forward frozen commit: <40 hex characters>` (backticks around the SHA are optional) must be filled in.
+- Another HTML comment or a code fence inside the block makes it invalid, so a listing cannot hide there.
+
+Lines outside the markers never list an id. The tests pass the document path as `options.forwardFreezeDoc`; the default is the committed document.
+
+## Id length and the append lock
+
+- **Every approval id, for every purpose, is at most 64 characters.** A longer id is refused with `ID_TOO_LONG` before
+  anything is read. A refused forward call is still logged, with the first 64 characters of the id, and `verifyLog()` fails any line whose id is longer than 64.
+- **Each go/no-go or forward call holds a lock file, `eval/holdout-access.jsonl.lock`**, while it reads the log, decides and appends. The lock is created with `fs.openSync(lock, 'wx')` and removed when the call ends, after success or error. If the lock exists, the call throws `LOG_LOCKED` and the log is unchanged. Research reads take no lock.
+- **A stale lock is never removed automatically.** A crash can leave one. Confirm that no go/no-go or forward run is active, check that `npm run eval:holdout` still passes, then delete the file by hand (`trash eval/holdout-access.jsonl.lock`). Do not commit it.
 
 ## What burns the holdout
 
@@ -99,4 +141,5 @@ This is a guard for honest automation in this repo. It is **not a security bound
 - The log is a plain file in git. Someone who can rewrite it and its history can forge it. The defence is code review, the `--against` check, and the approval ids.
 - The guard only protects callers that use it. A loader that skips `assertRangeAllowed` is not protected. Code review must check that every data read goes through it.
 - The go/no-go record can be wrong if the caller passes a wrong range; the guard logs what it is told.
-- Two runs started at the same moment could both append before either sees the other. The log would then fail to verify, which is the safe outcome. Go/no-go is a single, human-approved run, so there is no lock.
+- Two runs started at the same moment cannot both append: the second is refused with `LOG_LOCKED`. The lock covers one checkout, not two clones that each append and merge; the `--against` check and review cover that case.
+- The pin reads the document the caller points at (`options.forwardFreezeDoc`, default the committed file), so a caller that passes a different path is outside the guard, like a loader that skips it.

@@ -18,7 +18,19 @@ const NOW = '2026-12-12T10:00:00Z';
 const ID = 'ruling-279-2026-12-05';
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
+// A filled freeze block (the ids these tests use are the ones it lists); the pin itself is tested in
+// backtest.holdout.pin-lock.unit.test.js.
+const FREEZE_DOC = [
+  '# Forward test',
+  '<!-- forward-freeze:start -->',
+  `- Forward frozen commit: ${'a'.repeat(40)}`,
+  ...[ID, 'ruling-next', 'id-2', 'fwd-id', 'shared-id'].map((id) => `- Forward-read approval id (O2): \`${id}\``),
+  '<!-- forward-freeze:end -->',
+  '',
+].join('\n');
+
 let dir;
+let docPath;
 const logPath = () => path.join(dir, 'holdout-access.jsonl');
 const readLog = () => fs.readFileSync(logPath(), 'utf8');
 const lines = () => readLog().split('\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -26,7 +38,7 @@ const lines = () => readLog().split('\n').filter(Boolean).map((line) => JSON.par
 const forward = (extra = {}, now = NOW) =>
   assertRangeAllowed(
     { from: '2026-12-01T08:00:00Z', to: '2026-12-12T08:00:00Z', purpose: 'forward', approvalId: ID, ...extra },
-    { evalDir: dir, now, commitSha: SHA }
+    { evalDir: dir, now, commitSha: SHA, forwardFreezeDoc: docPath }
   );
 const gonogo = (approvalId) =>
   assertRangeAllowed(
@@ -51,6 +63,8 @@ beforeEach(() => {
     JSON.stringify({ holdoutStart: '2025-12-01T00:00:00.000Z', holdoutEnd: null, frozenAt: '2026-12-02' })
   );
   fs.writeFileSync(logPath(), '');
+  docPath = path.join(dir, 'forward-test.md');
+  fs.writeFileSync(docPath, FREEZE_DOC);
 });
 
 afterEach(() => {
