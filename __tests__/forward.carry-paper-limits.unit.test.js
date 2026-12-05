@@ -483,7 +483,8 @@ describe('the ledger changes under the runner (CHANGED): OF2, one ALERT line, no
         const store = D.fakeLedgerStore();
         const ledger = store.createLedger({dir: DIR, point0: POINT0_LINE});
         ledger.append = () => {
-            throw Object.assign(new Error('short write to the ledger'), {name: 'LedgerError', code: 'SHORT_WRITE'});
+            throw Object.assign(new Error('snapshot: a field is outside the allowlist'), {name: 'LedgerError',
+                code: 'BAD_RECORD'});
         };
         const clock = D.fakeClock(P0 - MINUTE, {horizonMs: P0 + DAY});
         const err = [];
@@ -493,8 +494,23 @@ describe('the ledger changes under the runner (CHANGED): OF2, one ALERT line, no
         stdout: () => {}, stderr: (l) => err.push(l)});
         expect(code).toBe(0);
         expect(kinds(store.folders.get(DIR))).toEqual(['point0']);
-        expect(err[0]).toBe('ALERT | carry-fwd | unexpected error: LedgerError SHORT_WRITE: short write to the ' +
-            'ledger | the attempt stops as OF2 (section 3.3)');
+        expect(err[0]).toBe('ALERT | carry-fwd | unexpected error: LedgerError BAD_RECORD: snapshot: a field is ' +
+            'outside the allowlist | the attempt stops as OF2 (section 3.3)');
+    });
+
+    test.each(['IO', 'BAD_FILE', 'SHORT_WRITE'])('a filesystem failure of the ledger (%s) is not a refusal: it '
+        + 'throws, so the runner exits 1 and the unit restarts it (#371)', async (code) => {
+        const store = D.fakeLedgerStore();
+        const ledger = store.createLedger({dir: DIR, point0: POINT0_LINE});
+        ledger.append = () => {
+            throw Object.assign(new Error('filesystem error ENOSPC'), {name: 'LedgerError', code});
+        };
+        const clock = D.fakeClock(P0 - MINUTE, {horizonMs: P0 + DAY});
+        await expect(loop.runAttempt({config: CONFIG, reader: D.fakeReader({clock, rowRate: () => HIGH,
+            barPrice: () => 10000}), ledger, paper: D.fakePaperAccount(), clock, restart: false,
+        hooks: limits.createHooks({ledger, killSwitchFile: KS, files: {exists: () => false}, frozenCheck: () => null}),
+        stdout: () => {}, stderr: () => {}})).rejects.toThrow(/ENOSPC/);
+        expect(kinds(store.folders.get(DIR))).toEqual(['point0']);
     });
 });
 

@@ -1131,6 +1131,28 @@ describe('#371 item 2: one top-level handler for an unexpected error', () => {
                 lastSnapshotSeq: lines[6].seq});
         });
 
+    test('a full disk (a filesystem failure, not a refusal) exits 1, writes no stopped, and says the unit restarts '
+        + 'the runner', async () => {
+        const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
+        const real = store.openLedger;
+        store.openLedger = (args) => {
+            const l = real(args);
+            const append = l.append;
+            l.append = (kind, record) => {
+                if (kind === 'decision') {
+                    throw Object.assign(new Error('filesystem error ENOSPC'), {name: 'LedgerError', code: 'IO'});
+                }
+                return append(kind, record);
+            };
+            return l;
+        };
+        const r = await run({argv: [], store, now: P0 + DAY - MINUTE, horizon: P0 + 2 * DAY});
+        expect(r.code).toBe(1);
+        expect(kindsAt(store).filter(k => k === 'stopped')).toEqual([]);
+        expect(alerts(r.err).pop()).toBe('ALERT | carry-fwd | unexpected error: LedgerError IO: filesystem error ' +
+            'ENOSPC | the unit restarts the runner; report the error to the owner');
+    });
+
     test('a refusal after the stopped line writes nothing more; exit 0', async () => {
         const store = await ledgerAt(P0 - MINUTE, P0 + HOUR);
         const r = await run({argv: [], store, now: P0 + DAY - MINUTE, horizon: P0 + 2 * DAY, hooks: {

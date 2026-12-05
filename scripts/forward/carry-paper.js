@@ -28,7 +28,8 @@
  * ledger it writes nothing; with the attempt's ledger (its POINT0 line names the expected commit and config) it writes
  * `stopped`, cause OF4, after the POINT0 line before point 0, and at or after point 0 the alert and `stopped` with no
  * close, as a stop before the restart check (ruling 8). Any error nobody expected is one
- * `ALERT | carry-fwd | unexpected error | ...` line: a ledger refusal is OF2 (exit 0), anything else exits 1.
+ * `ALERT | carry-fwd | unexpected error | ...` line: a ledger refusal is OF2 (exit 0); anything else, a full disk
+ * included, exits 1.
  * A `stopped` record at start: exit 0, so the unit never restarts a stopped test. A ledger whose chain does not
  * verify at a (non-preflight) restart is OF2: one ALERT line and exit 0, since no record can be appended to it
  * (ruling 9). The kill-switch file at start: with no ledger, an ALERT line and nothing written; with a ledger, the
@@ -397,7 +398,8 @@ const NEXT = Object.freeze({
     config: 'restore the runner config of the forward frozen commit',
     killSwitchPath: 'set TRADING_KILL_SWITCH_FILE in the unit to the config\'s kill-switch path under the home folder',
     frozen: 'run the forward frozen commit with the values of the freeze block',
-    frozenStop: 'the attempt stops as OF4: read the ledger; see sections 3.2 to 3.4',
+    frozenStop: 'the attempt stops as OF4: do not start the unit again until scripts/forward/systemd/README.md, ' +
+        '"Runner exits 0 without a stopped record", says so',
     point0: 'set CARRY_FWD_POINT0 to the attempt\'s point 0, e.g. 2026-12-09T08:00:00Z',
     host: 'restore the runner config: the market host is www.deribit.com',
     clock: 'fix the host clock (NTP) or the network, then start again',
@@ -418,8 +420,9 @@ function expectedFrozen(env) {
 
 /**
  * The runner's start and run (#338). Never rejects: one top-level handler (#371) turns any unexpected error into one
- * `ALERT | carry-fwd | unexpected error | ...` line. A ledger refusal is OF2 and exits 0 (the loop stops the attempt
- * as OF2 itself; one found at start writes nothing, as ruling 9's OF2 at start); any other error exits 1, so
+ * `ALERT | carry-fwd | unexpected error | ...` line. A ledger refusal (`loop.LEDGER_REFUSALS`) is OF2 and exits 0
+ * (the loop stops the attempt as OF2 itself; one found at start writes nothing, as ruling 9's OF2 at start); any
+ * other error, a filesystem failure of the ledger included, exits 1, so
  * `Restart=on-failure` starts the runner again, unless the ledger already holds `stopped`.
  *
  * @param {Object} options
@@ -438,9 +441,9 @@ async function main({argv, env = process.env, deps = {}}) {
         if (d.rethrow(err)) {
             throw err;
         }
-        const ledgerError = loop.isLedgerError(err);
-        d.stderr(loop.unexpectedErrorLine(err, ledgerError ? loop.UNEXPECTED_NEXT.ledger : loop.UNEXPECTED_NEXT.other));
-        if (ledgerError) {
+        const refusal = loop.isLedgerRefusal(err);
+        d.stderr(loop.unexpectedErrorLine(err, refusal ? loop.UNEXPECTED_NEXT.ledger : loop.UNEXPECTED_NEXT.other));
+        if (refusal) {
             return 0;
         }
         try {

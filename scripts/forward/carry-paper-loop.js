@@ -118,14 +118,17 @@ function alertLine(code, values = []) {
 }
 
 /**
- * The one ALERT line for an error nobody expected (#371): its name, its code when it has one, and the first line of
- * its message, then the next action.
+ * The one ALERT line for an error nobody expected (#371): its name (an identifier, else `Error`), its code when it
+ * has one, and the first line of its message in printable ASCII (anything else, `|` included, becomes `?`), cut to
+ * 200 characters, then the next action.
  */
 function unexpectedErrorLine(err, next) {
     const e = err || {};
+    const name = typeof e.name === 'string' && /^[A-Za-z_$][\w$]{0,40}$/.test(e.name) ? e.name : 'Error';
     const code = typeof e.code === 'string' && /^[A-Z_]{1,32}$/.test(e.code) ? ` ${e.code}` : '';
-    const message = String(e.message === undefined ? err : e.message).split('\n')[0].slice(0, 200);
-    return `ALERT | carry-fwd | unexpected error: ${e.name || 'Error'}${code}: ${message} | ${next}`;
+    const message = String(e.message === undefined ? err : e.message).split(/[\r\n]/)[0].slice(0, 200)
+        .replace(/[^\x20-\x7e]|\|/g, '?');
+    return `ALERT | carry-fwd | unexpected error: ${name}${code}: ${message} | ${next}`;
 }
 
 /** The next action of an unexpected error: a ledger refusal stops as OF2; anything else exits 1. */
@@ -134,9 +137,17 @@ const UNEXPECTED_NEXT = Object.freeze({
     other: 'the unit restarts the runner; report the error to the owner',
 });
 
-/** A ledger module's own error (src/forward/ledger.js). */
-function isLedgerError(err) {
-    return Boolean(err) && err.name === 'LedgerError';
+/**
+ * The ledger's refusals (src/forward/ledger.js): a record or kind it will not take, a chain or POINT0 line that does
+ * not verify, a write after `stopped`, a file another writer changed. Each is OF2. A filesystem failure (`IO`,
+ * `BAD_FILE`, `BAD_DIR`, `SHORT_WRITE`, `EXISTS`, `EMPTY`) is not: it may pass (a full disk), and a restart reopens the
+ * ledger and verifies its chain, which finds a torn line as OF2 at start (ruling 9).
+ */
+const LEDGER_REFUSALS = Object.freeze(['BAD_RECORD', 'BAD_KIND', 'BAD_CHAIN', 'STOPPED', 'CHANGED', 'POINT0_MISMATCH']);
+
+/** A ledger refusal: OF2 (section 3.3). */
+function isLedgerRefusal(err) {
+    return Boolean(err) && err.name === 'LedgerError' && LEDGER_REFUSALS.includes(err.code);
 }
 
 /** A hook's stop: a cause string, or `{cause, values}`; anything falsy is no stop. */
@@ -868,12 +879,12 @@ async function runAttempt(ctx) {
         }
         return await attempt();
     } catch (err) {
-        if (isLedgerError(err) && err.code === 'CHANGED') {
+        if (isLedgerRefusal(err) && err.code === 'CHANGED') {
             // OF2: the ledger changed under this handle, which can take no record (section 3.3)
             ctx.stderr(alertLine('OF2', []));
             return 0;
         }
-        if (isLedgerError(err)) {
+        if (isLedgerRefusal(err)) {
             ctx.stderr(unexpectedErrorLine(err, UNEXPECTED_NEXT.ledger));
             return stopAfterRefusal();
         }
@@ -881,5 +892,6 @@ async function runAttempt(ctx) {
     }
 }
 
-module.exports = {runAttempt, pointAtOrBefore, fillKind, alertLine, unexpectedErrorLine, isLedgerError,
+module.exports = {runAttempt, pointAtOrBefore, fillKind, alertLine, unexpectedErrorLine, isLedgerRefusal,
+    LEDGER_REFUSALS,
     UNEXPECTED_NEXT, BAR_CHUNK_MS, MIN_DAYS, CAP_DAYS, MAX_MISSED, RECONCILE_USD, ALERT_TEXT, CONTRACT_USD};

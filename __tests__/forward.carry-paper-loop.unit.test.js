@@ -1126,5 +1126,8 @@ describe('#371 items 2 and 8: edges of the grid and of a refusal', () => {
             'ALERT | carry-fwd | unexpected error: Error: undefined | n');
         expect(loop.unexpectedErrorLine({name: 'X', code: 'not a code', message: 'm'}, 'n')).toBe(
             'ALERT | carry-fwd | unexpected error: X: m | n');
+        // no control character, no pipe and no free-text name reach the line
+        expect(loop.unexpectedErrorLine({name: 'Bad name\x1b', message: 'a\x1b[31m|b\rc'}, 'n')).toBe(
+            'ALERT | carry-fwd | unexpected error: Error: a?[31m?b | n');
     });
 });
