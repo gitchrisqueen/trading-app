@@ -202,11 +202,11 @@ checked against A's own equity instead (E2).
   time, outside the config hash like the two values of section 5.1). The runner refuses to start without it, or unless
   it is exactly 08:00:00 UTC and not before 2026-12-09T08:00:00Z. It places no order and records no decision before
   it, and writes it as the first line of the attempt's ledger; on every restart it refuses to run if the value differs
-  from that line. At point 0 it refuses to decide, as OF5, if the subaccount holds under 2 BTC. The runner must be
-  running for point 0. If it is not, that day counts as missed (OF1), and point 0 does not move; a second miss stops
-  the attempt (OF1). The freeze block records the main market's 7-day signal and the rule's state (flat or short) when
-  the block is written, and the result reports the time from the freeze PR's opening to its merge, so any choice of
-  start date is visible.
+  from that line. At point 0 it repeats the account check of section 6 (flat, no open order, BTC only, at least 2 BTC)
+  and refuses to decide, as OF5, if any part fails. The runner must be running for point 0. If it is not, that day
+  counts as missed (OF1), and point 0 does not move; a second miss stops the attempt (OF1). The freeze block records
+  the main market's 7-day signal and the rule's state (flat or short) when the block is written, and the result
+  reports the time from the freeze PR's opening to its merge, so any choice of start date is visible.
 - **End:** the first daily point P at which both of these hold: P is at least 56 days after point 0, and a round trip
   is complete strictly before P (an entry fill, flat to short, and a later exit fill, short to flat, both by the live
   runner inside the window). If no such P comes first, the end is point 0 plus 182 days. At P the runner takes the
@@ -276,7 +276,7 @@ exits, and the flatten step of section 3.4 applies. The verdict is "Stopped by a
 | OF2 | Ledger break | a fill, order or funding entry in the exchange's transaction log is missing from the ledger after one reconciliation; or the ledger's hash chain does not verify |
 | OF3 | Reconcile failure | after a restart, the exchange's position differs from the ledger's last position by more than 10 USD |
 | OF4 | Frozen state changed | the checkout's commit or the runner config's sha256, at start or at any daily check, differs from the forward frozen commit or the config hash in the freeze block |
-| OF5 | Venue | the subaccount under 2 BTC at point 0 (section 3.1), the test network unreachable for 48 hours, the account reset or its balance changed by anything other than fills, fees and funding, or the API key rejected |
+| OF5 | Venue | the account check at point 0 fails (not flat, an open order, not BTC only, or under 2 BTC; sections 3.1 and 6), the test network unreachable for 48 hours, the account reset or its balance changed by anything other than fills, fees and funding, or the API key rejected |
 | OF6 | Main-market data | the main market's funding endpoint unreachable at 3 daily decisions in a row (each is a skip under `minCoverage`, as the backtest does when data are missing) |
 
 After an operational stop the cause may be fixed in a reviewed PR and the test started again as a new **attempt**,
@@ -462,7 +462,8 @@ block into the unit before the pre-start checks; both are known before the freez
 every start and at every daily check. The unit file itself is not hashed. The operator may set in it only
 `CARRY_FWD_EXPECTED_COMMIT`, `CARRY_FWD_CONFIG_SHA256`, `CARRY_FWD_POINT0` (section 3.1),
 `TRADING_KILL_SWITCH_FILE` and `DERIBIT_API_URL` (each must equal the config's value) and the `EnvironmentFile=` path of
-the key. The block
+the key. The one other permitted difference is the `--scratch-state <dir>` flag, used only on the rehearsal unit and in
+`--preflight` runs (section 6); with it the runner never orders or decides. The block
 names:
 
 - the forward frozen commit and the code it holds: the runner, the watcher, the flatten command, the evaluation command
@@ -592,14 +593,18 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
   2). It runs every start check of "Restart behaviour" above, then reads the account through `private/` read methods
   only, prints each result, and exits. It never sends an order, never records a decision, and writes nothing to the
   attempt's state folder. With `--scratch-state <empty folder>` it uses that folder, and a kill-switch path inside it,
-  in place of the config's, for that run only. Every `--preflight` run below is made with the account-under-test key
+  in place of the config's, for that run only. `--scratch-state` is the only permitted difference from the hashed
+  config, and **with it the runner never sends an order and never records a decision, in any mode**, so a run with
+  it cannot trade the account under test. Every `--preflight` run below is made with the account-under-test key
   (`API_KEY`, `API_SECRET`, through the helper above); a run refused by a start check stops before the key is read,
   and a run that passes them reads the account. The host comes from `DERIBIT_API_URL` alone, as `src/app.js` reads
   it today; the runner config records the expected host, and a difference between the two is itself a refusal. The
   reboot and watcher checks need a running unit, which the real attempt cannot have before `CARRY_FWD_POINT0` exists.
-  They run on a **rehearsal unit**: a copy of `carry-fwd-testnet.service` with a throwaway valid `CARRY_FWD_POINT0`
-  (on or after 2026-12-09 08:00 UTC and later than the rehearsal), a scratch state folder and a scratch kill-switch
-  path, removed after the check. The checks, in this order:
+  They run on a **rehearsal unit**: a copy of `carry-fwd-testnet.service` whose `ExecStart` adds
+  `--scratch-state <empty scratch folder>` (which also moves the kill-switch path into that folder), with a throwaway
+  valid `CARRY_FWD_POINT0` on or after 2026-12-09 08:00 UTC. Because of `--scratch-state` it places no order and
+  records no decision even past that time; it only starts, runs its start checks, reads the account and waits. It is
+  stopped and removed after the two checks. The checks, in this order:
   - reproduction (section 5.1): `node scripts/forward/carry-evaluate.js --reproduce` (no key);
   - account: `--preflight` with the account-under-test key (`API_KEY`, `API_SECRET`, through the helper above)
     reports flat, no open order, BTC only, at least 2 BTC;
@@ -614,10 +619,14 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
   - reboot (rehearsal unit): after the operator reboots the host with no login session, `systemctl --user status`
     of the rehearsal unit and its journal show the runner started, read the key from its `EnvironmentFile=`, and is
     waiting for its throwaway point 0;
-  - watcher (rehearsal unit, with the watcher pointed at the scratch ledger): `systemctl --user stop` of the rehearsal
-    unit makes the watcher post its `ALERT` to the alert channel within about an hour (the scratch ledger holds no
-    `stopped` record, so the watcher does not stand down). Then the rehearsal unit, its scratch folder and its
-    kill-switch path are removed, and the watcher is pointed back at the attempt's ledger;
+  - watcher (rehearsal unit): the watcher reads the unit name and ledger folder from its own environment,
+    `CARRY_FWD_WATCH_UNIT` and `CARRY_FWD_WATCH_LEDGER`, set in a drop-in of `carry-fwd-watch.service`. With them
+    set to the rehearsal unit and its scratch folder, `systemctl --user stop` of the rehearsal unit makes the watcher
+    post its `ALERT` to the alert channel within about an hour (the scratch ledger holds no `stopped` record, so the
+    watcher does not stand down). Then the rehearsal unit and its scratch folder are removed, the drop-in is set back
+    to `carry-fwd-testnet.service` and the attempt's ledger folder, and `carry-fwd-watch.timer` is disabled until the
+    real unit starts, so it never alerts on the empty real ledger; `systemctl --user cat carry-fwd-watch.service`
+    shows the restored values;
   - smoke: `node scripts/forward/carry-flatten.js --smoke --log <smoke log>` with the smoke key (above) places one 10
     USD market order, its reversal, and one flatten on the smoke subaccount. `--smoke` takes no `--cause` and refuses
     `--ledger`, so it cannot touch the attempt's ledger; the order ids and fills from the smoke log go into the freeze
@@ -625,7 +634,9 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
   - state folder, the **last** check on the real attempt: `--preflight` without `--scratch-state` is refused if the
     attempt's state folder is not empty or its kill-switch path exists (this is what makes a new attempt start clean,
     section 3.3). No earlier check writes to that folder, so it is still empty at point 0. After the freeze PR merges,
-    the operator sets `CARRY_FWD_POINT0` and starts the real unit;
+    the operator sets `CARRY_FWD_POINT0`, starts the real unit, and enables `carry-fwd-watch.timer`. At point 0 the
+    runner itself repeats the account check (flat, no open order, BTC only, at least 2 BTC) before its first decision,
+    and stops as OF5 if any part fails, because the account may have changed since this check;
   - for an attempt after the first, every check above is repeated.
 
 ## 7. The verdict table
@@ -678,13 +689,13 @@ Each item is its own reviewed PR. Sizes: S under a day, M one to two days, L thr
 | # | Item | Size | Depends on |
 |---|---|---|---|
 | 1 | Main-market public funding reader: `public/get_funding_rate_history` only, no credentials, a test that it cannot send any `private/` method | S | |
-| 2 | Live carry runner (`scripts/forward/carry-testnet.js`): the clock, timing and decision of section 1.5, calling the frozen functions; `CARRY_FWD_POINT0`, `CARRY_FWD_EXPECTED_COMMIT` and `CARRY_FWD_CONFIG_SHA256`; the read-only `--preflight` mode with `--scratch-state` (section 6); one market order through `src/deribit.js`; fill confirmation; refuses any host but exactly `test.deribit.com` before reading the key, with tests on lookalike hosts. With a parity test: on recorded inputs its decisions equal `CarryStrategy`'s | L | 1, #313 |
+| 2 | Live carry runner (`scripts/forward/carry-testnet.js`): the clock, timing and decision of section 1.5, calling the frozen functions; `CARRY_FWD_POINT0`, `CARRY_FWD_EXPECTED_COMMIT` and `CARRY_FWD_CONFIG_SHA256`; the read-only `--preflight` mode; the `--scratch-state <dir>` flag in both preflight and unit mode, which replaces the state folder and kill-switch path and blocks every order and decision (section 6); the account check at point 0; one market order through `src/deribit.js`; fill confirmation; refuses any host but exactly `test.deribit.com` before reading the key, with tests on lookalike hosts. With a parity test: on recorded inputs its decisions equal `CarryStrategy`'s | L | 1, #313 |
 | 3 | Ledger and snapshots (section 5.3): hash-chained JSON Lines, transaction-log reconciliation, an allowlist of stored fields per ledger file with a test that fails on any other key (so no account identity reaches the public result) | M | 2 |
 | 4 | Risk limits RL1 to RL6, the stop procedure, operational checks OF1 to OF6, `ALERT` and `STATUS` lines | M | 2, 3 |
 | 5 | Holdout guard purpose `forward`: one call per approval id, ranges only at or after 2026-12-01 08:00 UTC, logged in `eval/holdout-access.jsonl` | S | |
 | 6 | Evaluation command `scripts/forward/carry-evaluate.js` (section 4.3): C through `run.js`, B from the ledger, A, F1 to F5, E1 to E4, the verdict row; and its `--reproduce` mode for the reproduction check of section 5.1 (runs `g2-carry.run.json` on the research period and compares fills and the hedged-day series with the committed G2 outputs) | L | 3, 5 |
 | 7 | The unit and runbook: a public template of `carry-fwd-testnet.service` with systemd sandboxing (`NoNewPrivileges`, `ProtectSystem`, `PrivateTmp`, writes only to the state folder) and a lockfile install (`npm ci`); the private runbook names the host, paths, the alert channel, the secret helper call, and the install, start, stop and removal commands | S | 2 |
-| 8 | Liveness watcher `carry-fwd-watch.timer` and its script (section 6) | S | 3, 7 |
+| 8 | Liveness watcher `carry-fwd-watch.timer` and its script (section 6), reading `CARRY_FWD_WATCH_UNIT` and `CARRY_FWD_WATCH_LEDGER` from a drop-in; holds no key | S | 3, 7 |
 | 9 | Flatten command `scripts/forward/carry-flatten.js` (section 3.4): one reduce-only market order on `test.deribit.com` only, a required `--cause`, appended to the ledger; and its `--smoke` mode for the pre-start check (one order, its reversal and a flatten on the smoke subaccount; no `--cause`; refuses `--ledger`; writes only `--log`) | S | 2, 3 |
 | 10 | #313 (open) | M | |
 
