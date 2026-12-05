@@ -31,6 +31,7 @@ module.exports = {
         "**/src/backtest/holdout.js",
         "**/src/backtest/simbroker.js",
         "**/src/engine/*.js",
+        "**/src/forward/*.js",
         "**/src/strategies/*.js",
         "**/scripts/forward/*.js",
         "!**/node_modules/**",
@@ -90,6 +91,13 @@ module.exports = {
             "branches": 91,
             "functions": 95,
             "lines": 95
+        },
+        // forward/publicreader: the carry paper test's public data reader (#343)
+        "**/src/forward/publicreader.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
         },
         // Engine modules split out of src/tradinglogic.js (T17, issue #62). Floors just under measured
         // (statements / branches / functions / lines).
@@ -351,6 +359,14 @@ module.exports = {
             "statements": 99,
             "branches": 89,
             "functions": 99,
+            "lines": 99
+        },
+        // Carry paper test liveness watcher (issue #340). Floors just under measured 2026-12-05
+        // (99.22 / 91.9 / 94.11 / 99.59); the uncovered code is the default parameters in the runOnce() signature.
+        "**/scripts/forward/carry-watch.js": {
+            "statements": 99,
+            "branches": 91,
+            "functions": 93,
             "lines": 99
         },
         // Funding-carry benchmark (issue #101). Measured 100 / 100 / 100 / 100 (statements / branches / functions /
