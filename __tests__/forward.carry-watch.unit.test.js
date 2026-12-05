@@ -102,6 +102,8 @@ describe('healthy run', () => {
             systemd: {ActiveState: 'active', SubState: 'running', Result: 'success', ExecMainStatus: 0, NRestarts: 0},
             last_heartbeat: '2026-12-10T08:01:12Z',
             status_line_today: true,
+            missed_points: 0,
+            last_missed_point: null,
             snapshot_age_hours: 1.2,
             stopped: null,
             last_position_usd: 0,
@@ -109,8 +111,8 @@ describe('healthy run', () => {
             stood_down: false
         });
         expect(Object.keys(r.status)).toEqual(['schema', 'checked_at', 'unit', 'unit_active', 'inactive_reason',
-            'systemd', 'last_heartbeat', 'status_line_today', 'snapshot_age_hours', 'stopped', 'last_position_usd',
-            'failing_checks', 'stood_down']);
+            'systemd', 'last_heartbeat', 'status_line_today', 'missed_points', 'last_missed_point', 'snapshot_age_hours',
+            'stopped', 'last_position_usd', 'failing_checks', 'stood_down']);
     });
 
     test('asks systemctl for the unit with an argument list, never through a shell', async () => {
@@ -165,7 +167,11 @@ describe('inactive_reason', () => {
         ['stopped-by-operator', showText({ActiveState: 'inactive', SubState: 'dead'}), healthy()],
         ['not-loaded', showText({LoadState: 'not-found', ActiveState: 'inactive', SubState: 'dead'}), healthy()],
         ['unknown', showText({ActiveState: 'activating', SubState: 'auto-restart', Result: 'exit-code',
-            ExecMainStatus: '1', NRestarts: '1'}), healthy()]
+            ExecMainStatus: '1', NRestarts: '1'}), healthy()],
+        // A failed ExecStartPre= leaves Result=exit-code and ExecMainStatus=0 (the main process never ran), observed
+        // with a transient unit on systemd 255
+        ['start-condition-failed', showText({ActiveState: 'activating', SubState: 'auto-restart',
+            Result: 'exit-code', ExecMainStatus: '0', NRestarts: '3'}), healthy()]
     ];
 
     test.each(cases)('%s', async (reason, show, ledger) => {
@@ -175,10 +181,82 @@ describe('inactive_reason', () => {
         expect(r.status.failing_checks).toContain('unit-inactive');
     });
 
-    test('stopped-by-runner needs the unit to have exited 0', async () => {
-        const show = showText({ActiveState: 'failed', SubState: 'failed', Result: 'exit-code', ExecMainStatus: '1'});
-        const r = await run({show, ledger: [point0, snap(BEAT), stopped(BEAT + 1000, 'OF1', 0)]});
-        expect(r.status.inactive_reason).toBe('failed');
+    test('a stopped record decides before the systemd fields (#352 item 4)', async () => {
+        const ledger = [point0, snap(BEAT, 0), decision(BEAT, TODAY_POINT), stopped(BEAT + 1000, 'OF3', 0)];
+        const shows = [
+            showText({ActiveState: 'failed', SubState: 'failed', Result: 'exit-code', ExecMainStatus: '1'}),
+            showText({ActiveState: 'failed', SubState: 'failed', Result: 'start-limit-hit', ExecMainStatus: '1'}),
+            showText({ActiveState: 'inactive', SubState: 'dead', Result: 'success', ExecMainStatus: '15'}),
+            showText({ActiveState: 'inactive', SubState: 'dead', Result: 'success', ExecMainStatus: '0'}),
+            showText({ActiveState: 'activating', SubState: 'auto-restart', Result: 'exit-code', ExecMainStatus: '0'}),
+            showText({LoadState: 'not-found', ActiveState: 'inactive', SubState: 'dead'})
+        ];
+        for (const show of shows) {
+            const r = await run({show, ledger});
+            expect(r.status.inactive_reason).toBe('stopped-by-runner');
+        }
+    });
+
+    test('an OF2 or OF3 stop that wrote a stopped record never reads as stopped-by-operator', async () => {
+        for (const cause of ['OF2', 'OF3']) {
+            const open = [point0, snap(BEAT, 500), decision(BEAT, TODAY_POINT), stopped(BEAT + 1000, cause, 500)];
+            const r = await run({show: showText({ActiveState: 'inactive', SubState: 'dead', ExecMainStatus: '15'}),
+                ledger: open});
+            expect(r.status.inactive_reason).toBe('stopped-by-runner');
+            expect(r.status.stopped.cause).toBe(cause);
+        }
+    });
+
+    test('with a stopped record no ALERT text advises starting the unit again, and each names a new attempt',
+        async () => {
+            const open = [point0, snap(BEAT, 500), decision(BEAT, TODAY_POINT), stopped(BEAT + 1000, 'OF3', 500)];
+            for (const show of [showText({ActiveState: 'inactive', SubState: 'dead'}),
+                showText({ActiveState: 'failed', SubState: 'failed', Result: 'start-limit-hit'})]) {
+                const r = await run({show, ledger: open, now: NOW + DAY + 2 * HOUR});
+                expect(r.alerts.length).toBeGreaterThan(0);
+                for (const line of r.alerts) {
+                    expect(line).not.toMatch(/start the unit again|start it again|restart rules|then restart/i);
+                }
+                expect(r.alerts.join('\n')).toMatch(/new attempt/);
+            }
+        });
+
+    test('without a stopped record the stopped-by-operator text names OF2, OF3 and a new attempt', async () => {
+        const r = await run({show: showText({ActiveState: 'inactive', SubState: 'dead'})});
+        expect(r.alerts).toHaveLength(1);
+        expect(r.alerts[0]).toMatch(/OF2/);
+        expect(r.alerts[0]).toMatch(/OF3/);
+        expect(r.alerts[0]).toMatch(/new attempt/);
+    });
+
+    test('start-condition-failed needs Result exit-code and ExecMainStatus 0, and no stopped record', async () => {
+        const pre = showText({ActiveState: 'failed', SubState: 'failed', Result: 'exit-code', ExecMainStatus: '0'});
+        const r = await run({show: pre, ledger: [point0]});
+        expect(r.status.inactive_reason).toBe('start-condition-failed');
+        expect(r.status.systemd).toEqual({ActiveState: 'failed', SubState: 'failed', Result: 'exit-code',
+            ExecMainStatus: 0, NRestarts: 0});
+        // the runner ran and exited 1: that is `failed`, and a missing status is not a start-condition failure
+        const ran = await run({show: showText({ActiveState: 'failed', SubState: 'failed', Result: 'exit-code',
+            ExecMainStatus: '1'}), ledger: [point0]});
+        expect(ran.status.inactive_reason).toBe('failed');
+        const none = await run({show: 'ActiveState=failed\nResult=exit-code\n', ledger: [point0]});
+        expect(none.status.inactive_reason).toBe('failed');
+    });
+
+    test('the start-condition-failed ALERT matches the README: the unit restarts itself, start by hand only if failed', async () => {
+        const r = await run({show: showText({ActiveState: 'activating', SubState: 'auto-restart',
+            Result: 'exit-code', ExecMainStatus: '0', NRestarts: '2'})});
+        expect(r.alerts[0]).toMatch(/restarts itself within 60 s/);
+        expect(r.alerts[0]).not.toMatch(/start the unit again/);
+    });
+
+    test('the start-condition-failed ALERT says no record was written and what to restore', async () => {
+        const r = await run({show: showText({ActiveState: 'activating', SubState: 'auto-restart',
+            Result: 'exit-code', ExecMainStatus: '0', NRestarts: '2'})});
+        expect(r.alerts).toHaveLength(1);
+        expect(r.alerts[0]).toContain('start-condition-failed');
+        expect(r.alerts[0]).toMatch(/no ledger record/);
+        expect(r.alerts[0]).toMatch(/clean/);
     });
 
     test('the raw systemd fields are kept for unknown', async () => {
@@ -392,6 +470,8 @@ describe('a ledger that cannot be trusted or read', () => {
         expect(first.alerts).toHaveLength(1);
         expect(first.alerts[0]).toContain('ledger-unreadable');
         expect(first.status.failing_checks).toEqual([]);
+        expect(JSON.parse(fs.readFileSync(`${first.statusPath}.alerts.json`, 'utf8')).keys)
+            .toEqual(['ledger-unreadable:ENOENT']);
         const second = await run({dir, ledger: null, now: NOW + HOUR, env: {CARRY_FWD_WATCH_LEDGER: gone}});
         expect(second.alerts).toEqual([]);
     });
@@ -401,10 +481,12 @@ describe('a ledger that cannot be trusted or read', () => {
         expect(r.alerts).toEqual([]);
     });
 
-    test('a ledger folder that holds no ledger file yet is no fault', async () => {
-        const dir = tmpDir();
-        const r = await run({dir, ledger: null, env: {CARRY_FWD_WATCH_LEDGER: dir}});
+    test('an empty ledger folder (before point 0) is no fault: the one stated exception', async () => {
+        const empty = tmpDir();
+        const r = await run({ledger: null, env: {CARRY_FWD_WATCH_LEDGER: empty}});
+        expect(r.code).toBe(0);
         expect(r.alerts).toEqual([]);
+        expect(r.status).not.toBeNull();
     });
 
     test('a read error other than no such file is an ALERT too', async () => {
@@ -545,8 +627,9 @@ describe('standing down', () => {
         const r = await run({show: down, ledger: open});
         expect(r.status.stood_down).toBe(false);
         expect(r.status.last_position_usd).toBe(-45000);
+        expect(r.status.failing_checks).toContain('stopped-position-open');
         expect(r.alerts).toHaveLength(1);
-        expect(r.alerts[0]).toContain('unit-inactive');
+        expect(r.alerts[0]).toContain('stopped-position-open');
     });
 
     test('with no stopped record the watcher never stands down, even with a flat position', async () => {
@@ -613,6 +696,15 @@ describe('what is written', () => {
         expect(bad((s) => {
             s.failing_checks = ['made-up'];
         })).toThrow(/failing_checks/);
+        expect(bad((s) => {
+            s.missed_points = -1;
+        })).toThrow(/missed_points/);
+        expect(bad((s) => {
+            s.last_missed_point = '2026';
+        })).toThrow(/last_missed_point/);
+        expect(bad((s) => {
+            delete s.last_missed_point;
+        })).toThrow(/last_missed_point/);
         expect(bad((s) => {
             s.schema = 'x/2';
         })).toThrow(/schema/);
@@ -827,5 +919,365 @@ describe('the watcher holds no key and makes no network call', () => {
         for (const line of source.split('\n')) {
             expect(line.length).toBeLessThanOrEqual(120);
         }
+    });
+});
+
+// ------------------------------------------------------------------ #352 hardening
+
+const alertRec = (atMs, pointMs, code = 'read-failed') => ({kind: 'alert', atMs, code, pointMs, positionUsd: 0,
+    values: [pointMs]});
+const DOWN = showText({ActiveState: 'inactive', SubState: 'dead'});
+
+describe('#352 item 1: a missed point leaves a mark in the status file', () => {
+    test('a first missed decision shows as missed_points 1 and the missed point, with the unit active', async () => {
+        const missedPoint = TODAY_POINT - DAY;
+        const r = await run({ledger: [point0, alertRec(missedPoint + 4 * 60000, missedPoint), snap(BEAT),
+            decision(BEAT, TODAY_POINT)]});
+        expect(r.status.missed_points).toBe(1);
+        expect(r.status.last_missed_point).toBe('2026-12-09T08:00:00Z');
+        expect(r.status.failing_checks).toEqual([]);
+        expect(r.alerts).toEqual([]);
+    });
+
+    test('a healthy ledger has missed_points 0 and no last_missed_point', async () => {
+        const r = await run();
+        expect(r.status.missed_points).toBe(0);
+        expect(r.status.last_missed_point).toBeNull();
+    });
+
+    test('the same point alerted twice counts once, and the last one is the newest point', async () => {
+        const a = TODAY_POINT - 3 * DAY;
+        const b = TODAY_POINT - DAY;
+        const r = await run({ledger: [point0, alertRec(a + 1000, a), alertRec(a + 2000, a), alertRec(b + 1000, b),
+            snap(BEAT), decision(BEAT, TODAY_POINT)]});
+        expect(r.status.missed_points).toBe(2);
+        expect(r.status.last_missed_point).toBe('2026-12-09T08:00:00Z');
+    });
+
+    test('a read-failed alert for a point that has a decision is a failed fill, not a missed point', async () => {
+        const r = await run({ledger: [point0, decision(BEAT, TODAY_POINT), alertRec(BEAT + 1000, TODAY_POINT), snap(BEAT)]});
+        expect(r.status.missed_points).toBe(0);
+        expect(r.status.last_missed_point).toBeNull();
+    });
+
+    test('other alert codes and a null or absurd point are not missed points', async () => {
+        const r = await run({ledger: [point0, alertRec(BEAT, TODAY_POINT - DAY, 'clock-skew'),
+            alertRec(BEAT, TODAY_POINT - DAY, 'skipped-day'), alertRec(BEAT, null), alertRec(BEAT, 1e300),
+            snap(BEAT), decision(BEAT, TODAY_POINT)]});
+        expect(r.status.missed_points).toBe(0);
+    });
+
+    test('a missed point stays in the file on the days after it, and a second one is counted', async () => {
+        const a = TODAY_POINT - DAY;
+        const ledger = [point0, alertRec(a + 1000, a), snap(BEAT), decision(BEAT, TODAY_POINT)];
+        const dir = tmpDir();
+        const one = await run({dir, ledger});
+        expect(one.status.missed_points).toBe(1);
+        const later = Date.UTC(2026, 11, 11, 9, 15, 2);
+        const next = [...ledger, alertRec(TODAY_POINT + DAY + 1000, TODAY_POINT + DAY)];
+        const two = await run({dir, ledger: next, now: later});
+        expect(two.status.missed_points).toBe(2);
+        expect(two.status.last_missed_point).toBe('2026-12-11T08:00:00Z');
+    });
+});
+
+describe('#352 gauntlet L: the end point is not a missed day', () => {
+    const P = TODAY_POINT;
+
+    test('a failed end read at P with no decision, then a stopped record with cause end, is no missed point', async () => {
+        const ledger = [point0, snap(P - 5 * HOUR), decision(P - DAY + 60000, P - DAY), alertRec(P + 4 * 60000, P),
+            stopped(P + 10 * 60000, 'end', 0)];
+        const r = await run({show: DOWN, ledger});
+        expect(r.status.missed_points).toBe(0);
+        expect(r.status.last_missed_point).toBeNull();
+    });
+
+    test('an earlier mid-test miss still counts after an end stop, and so does a miss when the cause is not end', async () => {
+        const mid = P - 3 * DAY;
+        const ledger = [point0, alertRec(mid + 1000, mid), alertRec(P + 4 * 60000, P), stopped(P + 10 * 60000, 'end', 0)];
+        const a = await run({show: DOWN, ledger});
+        expect(a.status.missed_points).toBe(1);
+        expect(a.status.last_missed_point).toBe('2026-12-07T08:00:00Z');
+        const of6 = [point0, alertRec(P + 4 * 60000, P), stopped(P + 10 * 60000, 'OF1', 0)];
+        const b = await run({show: DOWN, ledger: of6});
+        expect(b.status.missed_points).toBe(1);
+    });
+});
+
+describe('#352 gauntlet H: a ledger that is not a regular file is not read', () => {
+    test('a FIFO or device in place of ledger.jsonl is reported as unreadable, never read', async () => {
+        const reads = [];
+        const odd = Object.assign({}, fs, {
+            statSync: (p, ...rest) => (String(p).endsWith('ledger.jsonl') ? {isDirectory: () => false,
+                isFile: () => false, size: 0} : fs.statSync(p, ...rest)),
+            readFileSync: (p, enc) => {
+                reads.push(String(p));
+                return fs.readFileSync(p, enc);
+            }
+        });
+        const r = await run({fsApi: odd});
+        expect(reads.filter((p) => p.endsWith('ledger.jsonl'))).toEqual([]);
+        expect(r.alerts.join('\n')).toContain('ledger-unreadable: cannot read the ledger (notfile)');
+    });
+});
+
+describe('#352 gauntlet E: no ALERT field is cut short', () => {
+    test('every next action fits the 300-character field, with room to spare', () => {
+        expect(watch.MAX_FIELD_CHARS).toBe(300);
+        for (const [key, text] of Object.entries(watch.NEXT_ACTION)) {
+            expect({key, length: text.length, fits: text.length <= watch.MAX_FIELD_CHARS - 10})
+                .toEqual({key, length: text.length, fits: true});
+        }
+    });
+
+    test('the rendered start-condition-failed ALERT ends with its last clause', async () => {
+        const r = await run({show: showText({ActiveState: 'activating', SubState: 'auto-restart',
+            Result: 'exit-code', ExecMainStatus: '0', NRestarts: '2'})});
+        expect(r.alerts[0].endsWith('counts toward OF1')).toBe(true);
+    });
+
+    test('every reason that can be raised renders its whole next action', async () => {
+        const shows = {
+            'failed': showText({ActiveState: 'failed', SubState: 'failed', Result: 'exit-code', ExecMainStatus: '1'}),
+            'start-limit-hit': showText({ActiveState: 'failed', SubState: 'failed', Result: 'start-limit-hit'}),
+            'stopped-by-operator': DOWN,
+            'not-loaded': showText({LoadState: 'not-found', ActiveState: 'inactive', SubState: 'dead'}),
+            'unknown': showText({ActiveState: 'activating', SubState: 'auto-restart', Result: 'exit-code',
+                ExecMainStatus: '1'})
+        };
+        for (const [reason, show] of Object.entries(shows)) {
+            const r = await run({show});
+            expect(r.alerts[0].endsWith(` | ${watch.NEXT_ACTION[reason]}`)).toBe(true);
+        }
+        const open = [point0, snap(BEAT, -45000), decision(BEAT, TODAY_POINT), stopped(BEAT + 5000, 'RL2', -45000)];
+        const s = await run({show: DOWN, ledger: open, now: NOW + DAY});
+        expect(s.alerts[0].endsWith(` | ${watch.NEXT_ACTION['stopped-position-open']}`)).toBe(true);
+    });
+});
+
+describe('#352 item 2: a ledger path that is neither a file nor a ledger folder is refused', () => {
+    const refuse = async (target) => {
+        const r = await run({ledger: null, env: {CARRY_FWD_WATCH_LEDGER: target}});
+        expect(r.code).toBe(2);
+        expect(r.status).toBeNull();
+        expect(r.alerts).toHaveLength(1);
+        expect(r.alerts[0]).toMatch(/CARRY_FWD_WATCH_LEDGER/);
+        return r;
+    };
+
+    test('a mistyped name in a folder that exists (no .jsonl suffix) is refused, not "no ledger yet"', async () => {
+        const dir = tmpDir();
+        await refuse(path.join(dir, 'ledgr'));
+        await refuse(path.join(dir, 'state'));
+    });
+
+    test('a folder that does not exist is refused', async () => {
+        await refuse(path.join(tmpDir(), 'nowhere'));
+    });
+
+    test('a folder that holds something but no ledger.jsonl is refused', async () => {
+        const dir = tmpDir();
+        fs.writeFileSync(path.join(dir, 'kill-switch'), '');
+        await refuse(dir);
+    });
+
+    test('an existing file, a folder holding ledger.jsonl and an empty folder pass', async () => {
+        const dir = tmpDir();
+        fs.writeFileSync(path.join(dir, 'ledger.jsonl'), ledgerText(healthy()));
+        expect((await run({ledger: null, env: {CARRY_FWD_WATCH_LEDGER: dir}})).code).toBe(0);
+        const plain = path.join(tmpDir(), 'ledger-copy');
+        fs.writeFileSync(plain, ledgerText(healthy()));
+        expect((await run({ledger: null, env: {CARRY_FWD_WATCH_LEDGER: plain}})).code).toBe(0);
+        expect((await run({ledger: null, env: {CARRY_FWD_WATCH_LEDGER: tmpDir()}})).code).toBe(0);
+    });
+
+    test('a folder whose ledger.jsonl or listing cannot be read is left to the read, not refused', async () => {
+        const dir = tmpDir();
+        const deny = (name) => Object.assign({}, fs, {[name]: (p, ...rest) => {
+            if (name === 'statSync' && String(p).endsWith('ledger.jsonl')) {
+                throw Object.assign(new Error('denied'), {code: 'EACCES'});
+            }
+            if (name === 'readdirSync' && String(p) === dir) {
+                throw Object.assign(new Error('denied'), {code: 'EACCES'});
+            }
+            return fs[name](p, ...rest);
+        }});
+        const a = await run({ledger: null, env: {CARRY_FWD_WATCH_LEDGER: dir}, fsApi: deny('statSync')});
+        expect(a.code).toBe(0);
+        expect(a.alerts.join('\n')).toContain('ledger-unreadable:');
+        const b = await run({ledger: null, env: {CARRY_FWD_WATCH_LEDGER: dir}, fsApi: deny('readdirSync')});
+        expect(b.code).toBe(0);
+    });
+
+    test('ledger.jsonl that does not exist yet, in a folder that does, is still "no ledger yet"', async () => {
+        const dir = tmpDir();
+        const r = await run({ledger: null, env: {CARRY_FWD_WATCH_LEDGER: path.join(dir, 'ledger.jsonl')}});
+        expect(r.code).toBe(0);
+        expect(r.alerts).toEqual([]);
+    });
+
+    test('the README states the empty-folder exception', () => {
+        const text = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'forward', 'systemd', 'README.md'), 'utf8')
+            .replace(/\s+/g, ' ');
+        expect(text).toMatch(/empty folder/i);
+        expect(text).toMatch(/neither an existing file nor/);
+    });
+});
+
+describe('#352 item 3: a stop that leaves a position open has its own check', () => {
+    const open = [point0, snap(BEAT, -45000), decision(BEAT, TODAY_POINT), stopped(BEAT + 5000, 'RL2', -45000)];
+
+    test('it reports stopped-position-open, not no-status-today, on every later day', async () => {
+        for (const days of [1, 2, 5]) {
+            const r = await run({show: DOWN, ledger: open, now: NOW + days * DAY});
+            expect(r.status.failing_checks).toContain('stopped-position-open');
+            expect(r.alerts).toHaveLength(1);
+            expect(r.alerts[0]).toContain('stopped-position-open');
+            expect(r.alerts[0]).not.toMatch(/no-status-today|no decision recorded|snapshot-stale/);
+            expect(r.alerts[0]).toMatch(/RL2/);
+            expect(r.alerts[0]).toMatch(/position is not flat/);
+        }
+    });
+
+    test('it dedups once a day like the others, and alerts again the next day', async () => {
+        const dir = tmpDir();
+        expect((await run({dir, show: DOWN, ledger: open, now: NOW + DAY})).alerts).toHaveLength(1);
+        expect((await run({dir, show: DOWN, ledger: open, now: NOW + DAY + HOUR})).alerts).toEqual([]);
+        expect((await run({dir, show: DOWN, ledger: open, now: NOW + 2 * DAY})).alerts).toHaveLength(1);
+    });
+
+    test('a flat stop stands down and a running unit with no stop never reports it', async () => {
+        const flat = [point0, snap(BEAT, 0), decision(BEAT, TODAY_POINT), stopped(BEAT + 5000, 'end', 0)];
+        const a = await run({show: DOWN, ledger: flat, now: NOW + 2 * DAY});
+        expect(a.status.failing_checks).not.toContain('stopped-position-open');
+        expect(a.alerts).toEqual([]);
+        const b = await run({ledger: MISSED});
+        expect(b.status.failing_checks).not.toContain('stopped-position-open');
+    });
+
+    test('a missed day with no stop still alerts as no-status-today', async () => {
+        const r = await run({ledger: MISSED});
+        expect(r.status.failing_checks).toContain('no-status-today');
+        expect(r.alerts.join('\n')).toContain('no-status-today');
+    });
+});
+
+describe('#352 item 5: robustness', () => {
+    test('stale temporary files of a killed run are removed at the next run, and nothing else is', async () => {
+        const dir = tmpDir();
+        const statusDir = path.join(dir, 'status');
+        fs.mkdirSync(statusDir, {recursive: true});
+        const stale = ['.watch-status.json.4242.0.tmp', '.watch-status.json.alerts.json.4242.3.tmp'];
+        const keep = ['.other.json.4242.0.tmp', 'watch-status.json.4242.0.tmp', '.watch-status.json.tmp',
+            'notes.txt'];
+        for (const f of [...stale, ...keep]) {
+            fs.writeFileSync(path.join(statusDir, f), 'x');
+        }
+        fs.mkdirSync(path.join(statusDir, '.watch-status.json.7.7.tmp'));
+        const r = await run({dir});
+        expect(r.code).toBe(0);
+        const left = fs.readdirSync(statusDir).sort();
+        for (const f of stale) {
+            expect(left).not.toContain(f);
+        }
+        for (const f of [...keep, '.watch-status.json.7.7.tmp']) {
+            expect(left).toContain(f);
+        }
+    });
+
+    test('a failure to list or remove a stale file never stops the run', async () => {
+        const broken = Object.assign({}, fs, {readdirSync: () => {
+            throw new Error('EIO');
+        }});
+        const r = await run({fsApi: broken});
+        expect(r.code).toBe(0);
+        expect(r.status).not.toBeNull();
+    });
+
+    test('the ledger-unreadable dedup key carries the error code, so a new code alerts again the same day', async () => {
+        const dir = tmpDir();
+        fs.writeFileSync(path.join(dir, 'ledger.jsonl'), ledgerText(healthy()));
+        const denied = Object.assign({}, fs, {readFileSync: (p, enc) => {
+            if (String(p).endsWith('ledger.jsonl')) {
+                throw Object.assign(new Error('denied'), {code: 'EACCES'});
+            }
+            return fs.readFileSync(p, enc);
+        }});
+        const io = Object.assign({}, fs, {readFileSync: (p, enc) => {
+            if (String(p).endsWith('ledger.jsonl')) {
+                throw Object.assign(new Error('io'), {code: 'EIO'});
+            }
+            return fs.readFileSync(p, enc);
+        }});
+        const a = await run({dir, ledger: healthy(), fsApi: denied});
+        expect(a.alerts).toHaveLength(1);
+        const again = await run({dir, ledger: healthy(), fsApi: denied, now: NOW + HOUR});
+        expect(again.alerts).toEqual([]);
+        const b = await run({dir, ledger: healthy(), fsApi: io, now: NOW + 2 * HOUR});
+        expect(b.alerts).toHaveLength(1);
+        expect(b.alerts[0]).toContain('(EIO)');
+        const keys = JSON.parse(fs.readFileSync(`${a.statusPath}.alerts.json`, 'utf8')).keys;
+        expect(keys).toEqual(['ledger-unreadable:EACCES', 'ledger-unreadable:EIO']);
+    });
+
+    test('a ledger over the size cap is not read: ledger-unreadable with the code toolarge', async () => {
+        const reads = [];
+        const big = Object.assign({}, fs, {
+            statSync: (p, ...rest) => {
+                const s = fs.statSync(p, ...rest);
+                return String(p).endsWith('ledger.jsonl') ? {isDirectory: () => false, isFile: () => true,
+                    size: watch.MAX_LEDGER_BYTES + 1} : s;
+            },
+            readFileSync: (p, enc) => {
+                reads.push(String(p));
+                return fs.readFileSync(p, enc);
+            }
+        });
+        const r = await run({fsApi: big});
+        expect(reads.filter((p) => p.endsWith('ledger.jsonl'))).toEqual([]);
+        expect(r.alerts).toHaveLength(1);
+        expect(r.alerts[0]).toContain('ledger-unreadable: cannot read the ledger (toolarge)');
+        expect(r.code).toBe(0);
+        expect(watch.MAX_LEDGER_BYTES).toBeGreaterThanOrEqual(16 * 1024 * 1024);
+    });
+
+    test('the folder is fsynced after the rename, for the status file and the dedup record', async () => {
+        const events = [];
+        const fds = new Map();
+        const spy = Object.assign({}, fs, {
+            openSync: (p, flags, mode) => {
+                const fd = fs.openSync(p, flags, mode);
+                fds.set(fd, String(p));
+                return fd;
+            },
+            renameSync: (from, to) => {
+                events.push(`rename:${path.basename(to)}`);
+                return fs.renameSync(from, to);
+            },
+            fsyncSync: (fd) => {
+                events.push(`fsync:${path.basename(fds.get(fd))}`);
+                return fs.fsyncSync(fd);
+            }
+        });
+        const r = await run({fsApi: spy});
+        const folder = path.basename(path.dirname(r.statusPath));
+        const at = events.indexOf('rename:watch-status.json');
+        expect(at).toBeGreaterThan(-1);
+        expect(events[at + 1]).toBe(`fsync:${folder}`);
+        const at2 = events.indexOf('rename:watch-status.json.alerts.json');
+        expect(events[at2 + 1]).toBe(`fsync:${folder}`);
+    });
+
+    test('a folder that cannot be fsynced (EINVAL) does not fail the run, another error does', async () => {
+        const mk = (code) => Object.assign({}, fs, {fsyncSync: (fd) => {
+            if (fs.fstatSync(fd).isDirectory()) {
+                throw Object.assign(new Error('x'), {code});
+            }
+            return fs.fsyncSync(fd);
+        }});
+        expect((await run({fsApi: mk('EINVAL')})).code).toBe(0);
+        const r = await run({fsApi: mk('EIO')});
+        expect(r.code).toBe(1);
+        expect(r.stderr.join('\n')).toMatch(/status file not written/);
     });
 });

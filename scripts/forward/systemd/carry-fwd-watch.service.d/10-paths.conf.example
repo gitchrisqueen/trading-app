@@ -4,7 +4,7 @@
 #   <STATE_DIR>         the attempt's state folder, the same as ReadWritePaths= of carry-fwd-paper.service
 #   <WATCH_STATE_DIR>   a folder for the status file; the watcher also writes a small dedup record next to it. It
 #                       must be its own folder, outside the checkout (OF4 fails an untracked file there) and outside
-#                       <STATE_DIR> (which must stay empty until point 0)
+#                       <STATE_DIR>, which holds nothing until the runner writes the POINT0 line of its ledger
 
 [Service]
 Environment=CARRY_FWD_WATCH_UNIT=carry-fwd-paper.service
