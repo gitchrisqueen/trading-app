@@ -365,6 +365,23 @@ describe('README', () => {
         expect(text).toMatch(/section 3\.3/);
     });
 
+    test('documents the journal archive: where it lives, how to read it, and what a duplicate or a gap means (#376)', () => {
+        const flat = text.replace(/\s*\n\s*/g, ' ');
+        for (const word of ['journal-archive.log', 'journal_cursor', 'GAP |', '--cursor', '--since', '16 MiB',
+            'never truncates', 'a line may appear twice, never zero times', 'mode 0600', 'ALERT | carry-fwd']) {
+            expect(flat).toContain(word);
+        }
+        expect(text).toMatch(/cat <WATCH_STATE_DIR>\/journal-archive\.log/);
+        expect(text).toMatch(/journal_cursor[^.]*not `null`/);
+    });
+
+    test('the watcher unit says what journalctl needs, and the sandbox adds no path or network family for it (#376)', () => {
+        const unit = read('carry-fwd-watch.service');
+        expect(unit).toMatch(/journalctl --user -u <runner unit>/);
+        expect(unit).toMatch(/issue #376/);
+        expect(unit).not.toMatch(/AF_INET/);
+    });
+
     test('names the source of the STATUS check', () => {
         expect(text).toMatch(/decision/);
         expect(text).toMatch(/ledger/);

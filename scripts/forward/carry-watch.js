@@ -52,6 +52,18 @@
  * them (`missed_points`) and names the newest (`last_missed_point`), so that a first miss, which the runner survives
  * (a second one is OF1), is still visible to the daily reader.
  *
+ * The journal archive (issue #376). journald keeps 7 days; the paper test runs up to 26 weeks, and section 3.4
+ * relies on the runner's `ALERT | carry-fwd` and `STATUS` lines as the evidence for a stop. Every run reads the runner
+ * unit's journal since the last cursor, through the same executor (`journalctl --user -u <unit> --cursor=<cursor>
+ * --output=json`, or `--since` on the first run), keeps only those lines and appends them, each with its journal
+ * time, to `journal-archive.log` next to the status file (mode 0600, opened for append only, never truncated). The
+ * newest cursor goes into the status file (`journal_cursor`) only after the append is written and fsynced, so a
+ * crash between the two writes a line at most twice and never loses one. The cursor is read back with `--cursor`,
+ * which includes the entry the cursor names: when that entry is not the first one returned, journald has rotated it
+ * away. That writes a `GAP` line and one ALERT, and the run restarts from `--since` the time inside the cursor. At
+ * the size cap the run raises one ALERT, appends nothing and keeps the cursor. A journalctl failure raises one ALERT
+ * and keeps the cursor.
+ *
  * Exit code: 0 after a run (whatever it found), 1 when a state file could not be written, 2 on a bad configuration.
  */
 
@@ -79,13 +91,23 @@ const ENV_LEDGER = 'CARRY_FWD_WATCH_LEDGER';
 const ENV_STATUS = 'CARRY_FWD_WATCH_STATUS';
 const UNIT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:_.@-]{0,200}\.service$/;
 const LEDGER_FILE = 'ledger.jsonl';
+const ARCHIVE_FILE = 'journal-archive.log';
+/** The runner writes a few hundred bytes of ALERT and STATUS lines a day: 16 MiB is years of headroom. */
+const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
+const MAX_ARCHIVE_LINE_CHARS = 4096;
+/** The first run, and a run after a lost cursor with no time in it, ask for this much: journald holds 7 days. */
+const JOURNAL_LOOKBACK_MS = 8 * DAY_MS;
+const JOURNALCTL_OPTIONS = Object.freeze({timeout: 30000, maxBuffer: 16 * 1024 * 1024});
+/** A journald cursor is `s=..;i=..;b=..;m=..;t=..;x=..`, all hex. It goes into an argument, so it is checked. */
+const CURSOR_PATTERN = /^(?:[a-z]=[0-9a-f]{1,64};){0,7}[a-z]=[0-9a-f]{1,64}$/;
+const KEEP_PATTERN = /^(?:ALERT \| carry-fwd|STATUS)/;
 
 /** The properties asked of systemctl. LoadState is read only to tell a unit that is not installed. */
 const SHOW_PROPERTIES = Object.freeze(['LoadState', 'ActiveState', 'SubState', 'Result', 'ExecMainStatus',
     'NRestarts']);
 const STATUS_KEYS = Object.freeze(['schema', 'checked_at', 'unit', 'unit_active', 'inactive_reason', 'systemd',
     'last_heartbeat', 'status_line_today', 'missed_points', 'last_missed_point', 'snapshot_age_hours', 'stopped',
-    'last_position_usd', 'failing_checks', 'stood_down']);
+    'last_position_usd', 'failing_checks', 'stood_down', 'journal_cursor']);
 const SYSTEMD_KEYS = Object.freeze(['ActiveState', 'SubState', 'Result', 'ExecMainStatus', 'NRestarts']);
 const STOPPED_KEYS = Object.freeze(['cause', 'at']);
 const INACTIVE_REASONS = Object.freeze(['stopped-by-runner', 'failed', 'start-limit-hit', 'stopped-by-operator',
@@ -143,13 +165,15 @@ function alertLine(what, next) {
 // ------------------------------------------------------------------ the executor
 
 /**
- * Wraps child_process.execFile as `exec(file, args) => Promise<stdout>`. An argument list, no shell, a timeout.
+ * Wraps child_process.execFile as `exec(file, args, options) => Promise<stdout>`. An argument list, no shell, a
+ * timeout; `options` may raise the timeout and the output buffer (journalctl).
  * @param {Function} [execFile]
  */
 function createExec(execFile) {
     const run = execFile || require('child_process').execFile;
-    return (file, args) => new Promise((resolve, reject) => {
-        run(file, args, {timeout: SYSTEMCTL_TIMEOUT_MS, maxBuffer: 1 << 16}, (err, stdout) => {
+    return (file, args, options) => new Promise((resolve, reject) => {
+        const limits = Object.assign({timeout: SYSTEMCTL_TIMEOUT_MS, maxBuffer: 1 << 16}, options);
+        run(file, args, limits, (err, stdout) => {
             if (err) {
                 reject(err);
                 return;
@@ -366,7 +390,7 @@ function pointAtOrBefore(ms) {
  * Builds the status object from the unit's state, the ledger and the clock. Pure.
  * @returns {{status: Object, reasonLabel: (string|null)}}
  */
-function buildStatus({unit, systemd, ledger, nowMs}) {
+function buildStatus({unit, systemd, ledger, nowMs, journalCursor = null}) {
     const unitActive = systemd.ActiveState === 'active';
     const inactiveReason = deriveInactiveReason(systemd, ledger.stopped !== null);
     const todayPoint = Math.floor(nowMs / DAY_MS) * DAY_MS + POINT_OFFSET_MS;
@@ -432,7 +456,8 @@ function buildStatus({unit, systemd, ledger, nowMs}) {
         stopped,
         last_position_usd: lastPosition,
         failing_checks: failing,
-        stood_down: ledger.stopped !== null && lastPosition === 0
+        stood_down: ledger.stopped !== null && lastPosition === 0,
+        journal_cursor: journalCursor
     };
     return {status, inactiveReason};
 }
@@ -489,6 +514,7 @@ function assertStatusSchema(s) {
     must(orNull(s.last_position_usd, isFiniteNumber), 'last_position_usd');
     must(Array.isArray(s.failing_checks) && s.failing_checks.every((c) => CHECKS.includes(c)), 'failing_checks');
     must(typeof s.stood_down === 'boolean', 'stood_down');
+    must(orNull(s.journal_cursor, (v) => typeof v === 'string' && CURSOR_PATTERN.test(v)), 'journal_cursor');
 }
 
 // ------------------------------------------------------------------ files
@@ -583,6 +609,181 @@ function readDedup(dedupPath, day, fsApi) {
     return [];
 }
 
+// ------------------------------------------------------------------ the journal archive
+
+/** The journald time inside a cursor (`t=<hex microseconds>`) in ms, or null. */
+function cursorTimeMs(cursor) {
+    const m = /(?:^|;)t=([0-9a-f]+)(?:;|$)/.exec(String(cursor));
+    const ms = m ? Math.floor(parseInt(m[1], 16) / 1000) : NaN;
+    return Number.isFinite(ms) && ms >= 0 && ms <= MAX_TIME_MS ? ms : null;
+}
+
+/** `2026-12-10 09:15:02 UTC`, the form of `journalctl --since`, cut down to the second. */
+function sinceText(ms) {
+    return `${isoSecond(ms).replace('T', ' ').replace('Z', '')} UTC`;
+}
+
+function journalArgs(unit, cursor, sinceMs) {
+    const base = ['--user', '-u', unit, '--output=json', '--output-fields=MESSAGE', '--all',
+        '--no-pager'];
+    return cursor === null ? [...base, `--since=${sinceText(sinceMs)}`] : [...base, `--cursor=${cursor}`];
+}
+
+/** One printable line: line breaks become spaces, other control characters `?`, at most MAX_ARCHIVE_LINE_CHARS. */
+function archiveText(message) {
+    return message.replace(/[\r\n]+/g, ' ').replace(/[\x00-\x1f\x7f]/g, '?').slice(0, MAX_ARCHIVE_LINE_CHARS);
+}
+
+/**
+ * The entries of `journalctl --output=json`: {cursor, ms, message}. A line that is not a JSON object with a valid
+ * cursor and a text or byte-array MESSAGE is counted in `bad` and left out.
+ */
+function parseJournal(text) {
+    const entries = [];
+    let bad = 0;
+    for (const line of String(text).split('\n')) {
+        if (line.trim() === '') {
+            continue;
+        }
+        let rec = null;
+        try {
+            rec = JSON.parse(line);
+        } catch (err) {
+            // counted below
+        }
+        const message = isObject(rec) ? (Array.isArray(rec.MESSAGE) ? Buffer.from(rec.MESSAGE).toString('utf8') :
+            rec.MESSAGE) : null;
+        if (typeof message !== 'string' || typeof rec.__CURSOR !== 'string' || !CURSOR_PATTERN.test(rec.__CURSOR)) {
+            bad += 1;
+            continue;
+        }
+        const us = /^\d{10,17}$/.test(String(rec.__REALTIME_TIMESTAMP)) ? Number(rec.__REALTIME_TIMESTAMP) : null;
+        entries.push({cursor: rec.__CURSOR, ms: us === null ? null : Math.floor(us / 1000), message});
+    }
+    return {entries, bad};
+}
+
+/**
+ * Appends text to the archive: opened for append only (O_APPEND, no truncate, no symlink), mode 0600, fsynced. A last
+ * line left without its newline by a killed run is closed first. Returns false, writing nothing, when the file would
+ * pass the cap.
+ */
+function appendArchive(file, text, cap, fsApi) {
+    const {O_RDWR, O_APPEND, O_CREAT, O_NOFOLLOW} = fs.constants;
+    const fd = fsApi.openSync(file, O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600);
+    try {
+        const stat = fsApi.fstatSync(fd);
+        if (!stat.isFile()) {
+            throw Object.assign(new Error('not a regular file'), {code: 'NOTFILE'});
+        }
+        fsApi.fchmodSync(fd, 0o600);
+        let data = Buffer.from(text, 'utf8');
+        if (stat.size > 0) {
+            const last = Buffer.alloc(1);
+            fsApi.readSync(fd, last, 0, 1, stat.size - 1);
+            if (last[0] !== 0x0a) {
+                data = Buffer.concat([Buffer.from('\n'), data]);
+            }
+        }
+        if (stat.size + data.length > cap) {
+            return false;
+        }
+        for (let done = 0; done < data.length;) {
+            done += fsApi.writeSync(fd, data, done, data.length - done);
+        }
+        fsApi.fsyncSync(fd);
+    } finally {
+        fsApi.closeSync(fd);
+    }
+    syncFolder(path.dirname(file), fsApi);
+    return true;
+}
+
+/** The cursor of the previous run, from the status file: a string, or null (no file, not JSON, no field). */
+function readStoredCursor(statusPath, fsApi) {
+    try {
+        const rec = JSON.parse(fsApi.readFileSync(statusPath, 'utf8'));
+        return isObject(rec) && typeof rec.journal_cursor === 'string' ? rec.journal_cursor : null;
+    } catch (err) {
+        return null;
+    }
+}
+
+/**
+ * Reads the runner unit's journal since the stored cursor and appends its ALERT and STATUS lines to the archive.
+ * Never throws. The cursor it returns is the one the status file may record: it moves only after the append has been
+ * fsynced, and stays where it was when the run raised an alert instead.
+ * @returns {Promise<{cursor: (string|null), alerts: Array<{key: string, line: string}>, writeFailed: boolean}>}
+ */
+async function archiveJournal({run, config, fsApi, nowMs, maxBytes}) {
+    const stored = readStoredCursor(config.statusPath, fsApi);
+    const alerts = [];
+    const alert = (key, what, next) => alerts.push({key, line: alertLine(what, next)});
+    // A stored cursor that is not a journald cursor is never written back: it would fail the status schema
+    const result = {cursor: stored !== null && CURSOR_PATTERN.test(stored) ? stored : null, alerts,
+        writeFailed: false};
+    let writing = false;
+    try {
+        const archivePath = path.join(path.dirname(config.statusPath), ARCHIVE_FILE);
+        const lookbackMs = nowMs - JOURNAL_LOOKBACK_MS;
+        let cursor = stored;
+        let gapSince = null;
+        if (stored !== null && !CURSOR_PATTERN.test(stored)) {
+            cursor = null;
+            gapSince = lookbackMs;
+        }
+        let parsed = parseJournal(await run('journalctl', journalArgs(config.unit, cursor, lookbackMs),
+            JOURNALCTL_OPTIONS));
+        let entries = parsed.entries;
+        if (cursor !== null) {
+            if (entries.length > 0 && entries[0].cursor === cursor) {
+                entries = entries.slice(1);
+            } else {
+                // `--cursor` returns the entry it names. Without it, journald has rotated the entry away.
+                gapSince = cursorTimeMs(cursor) === null ? lookbackMs : cursorTimeMs(cursor);
+                parsed = parseJournal(await run('journalctl', journalArgs(config.unit, null, gapSince),
+                    JOURNALCTL_OPTIONS));
+                entries = parsed.entries;
+            }
+        }
+        const lines = [];
+        if (gapSince !== null) {
+            lines.push(`GAP | ${new Date(nowMs).toISOString()} | journal cursor lost, restarted from ` +
+                `${sinceText(gapSince)}`);
+            alert('journal-cursor-lost', 'journal-archive: the journal cursor is gone (rotated away)',
+                'a GAP line is in the archive; read the unit journal for the missing time');
+        }
+        for (const e of entries.filter((x) => KEEP_PATTERN.test(x.message))) {
+            lines.push(`${e.ms === null ? 'time-unknown' : new Date(e.ms).toISOString()} | ${archiveText(e.message)}`);
+        }
+        if (parsed.bad > 0) {
+            alert('journal-unreadable-lines', `journal-archive: ${parsed.bad} journal line(s) could not be read`,
+                'they are skipped; read the unit journal by hand for that time');
+        }
+        const next = entries.length > 0 ? entries[entries.length - 1].cursor : (gapSince !== null ? null : cursor);
+        writing = true;
+        if (lines.length > 0 && !appendArchive(archivePath, `${lines.join('\n')}\n`, maxBytes, fsApi)) {
+            // The cursor stays: the lines are archived once the cap is lifted, if the journal still holds them.
+            alerts.length = 0;
+            alert('journal-archive-cap', `journal-archive: the archive reached its size cap (${maxBytes} bytes)`,
+                'no line is appended and the cursor is kept; move the archive aside by hand, it is never truncated');
+            return result;
+        }
+        result.cursor = next;
+    } catch (err) {
+        const code = errorCode(err);
+        if (writing) {
+            result.writeFailed = true;
+            alert(`journal-archive-write:${code}`, `journal-archive: the archive was not written (${code})`,
+                'check that the status folder is writable and that journal-archive.log is a plain file');
+        } else {
+            alert(`journal-failed:${code}`, `journal-archive: journalctl failed (${code})`,
+                'run journalctl --user -u on the runner unit by hand; the cursor is kept, so no line is lost');
+        }
+    }
+    return result;
+}
+
 // ------------------------------------------------------------------ configuration
 
 /** @returns {{config: (Object|null), error: (string|null)}} */
@@ -622,6 +823,7 @@ function readConfig(env) {
  * @param {function(string, Array<string>): Promise<string>} [options.exec]   runs a command, returns its stdout
  * @param {function(string): void} [options.stderr]   takes one line
  * @param {Object} [options.fsApi]     the fs functions used
+ * @param {number} [options.maxArchiveBytes]   the size cap of the journal archive
  * @returns {Promise<number>} the exit code
  */
 async function main(options = {}) {
@@ -635,7 +837,8 @@ async function main(options = {}) {
     }
 }
 
-async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi = fs}, out) {
+async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi = fs,
+    maxArchiveBytes = MAX_ARCHIVE_BYTES}, out) {
     const run = exec || createExec();
     const {config, error} = readConfig(env);
     if (!config) {
@@ -657,7 +860,9 @@ async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi =
         // systemctl could not run: the unit's state is unknown, which is reported as such
     }
     const ledger = readLedger(config.ledgerPath, fsApi, nowMs);
-    const {status, inactiveReason} = buildStatus({unit: config.unit, systemd, ledger, nowMs});
+    const journal = await archiveJournal({run, config, fsApi, nowMs, maxBytes: maxArchiveBytes});
+    const {status, inactiveReason} = buildStatus({unit: config.unit, systemd, ledger, nowMs,
+        journalCursor: journal.cursor});
     assertStatusSchema(status);
 
     const day = isoSecond(nowMs).slice(0, 10);
@@ -669,6 +874,12 @@ async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi =
             seen.push(unreadableKey);
             out(alertLine(`ledger-unreadable: cannot read the ledger (${ledger.unreadable})`,
                 'check CARRY_FWD_WATCH_LEDGER and that the ledger folder is bound into the watcher unit'));
+        }
+        for (const a of journal.alerts) {
+            if (!seen.includes(a.key)) {
+                seen.push(a.key);
+                out(a.line);
+            }
         }
         // A stop with a position open has its own check: the unit state and the two data checks that follow from the
         // stop would only repeat it, and no-status-today would read as a missed decision
@@ -697,7 +908,7 @@ async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi =
         }
     }
 
-    let code = 0;
+    let code = journal.writeFailed ? 1 : 0;
     try {
         writeAtomic(config.statusPath, `${JSON.stringify(status, null, 2)}\n`, fsApi);
     } catch (err) {
@@ -714,8 +925,8 @@ async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi =
 }
 
 module.exports = {main, buildStatus, deriveInactiveReason, assertStatusSchema, parseShow, readLedger, readConfig,
-    createExec, writeAtomic, MAX_LEDGER_BYTES, NEXT_ACTION, MAX_FIELD_CHARS, SCHEMA, SHOW_PROPERTIES,
-    INACTIVE_REASONS, CHECKS};
+    createExec, writeAtomic, MAX_LEDGER_BYTES, MAX_ARCHIVE_BYTES, ARCHIVE_FILE, NEXT_ACTION, MAX_FIELD_CHARS, SCHEMA,
+    SHOW_PROPERTIES, INACTIVE_REASONS, CHECKS};
 
 /* istanbul ignore next: the command line entry */
 if (require.main === module) {
