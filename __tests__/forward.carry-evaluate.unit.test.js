@@ -12,6 +12,7 @@ const sim = require('./fixtures/forward/carry-sim');
 const ledgerLib = require('../src/forward/ledger');
 const ev = require('../src/forward/evaluate');
 const cli = require('../scripts/forward/carry-evaluate');
+const holdout = require('../src/backtest/holdout');
 
 const ROOT = path.resolve(__dirname, '..');
 const APPROVAL = 'ruling-279-2026-12-05';
@@ -253,6 +254,29 @@ describe('the verdict, through the command', () => {
             loadData: () => a.data, runC: async () => a.c})).rejects.toMatchObject({code: 'FORWARD_NOT_FROZEN'});
         expect(guardLines(evalDir)).toMatchObject([{outcome: 'refused', refusal: 'FORWARD_NOT_FROZEN'}]);
         expect(fs.existsSync(path.join(out, 'result.json'))).toBe(false);
+    });
+
+    test('the grant lets the loaders read inside the logged range only, and closes after the command', async () => {
+        const a = attempt({days: 6});
+        const evalDir = guardDir();
+        const inside = [];
+        const outside = [];
+        const loadData = (config, fromMs, toMs, dir) => {
+            inside.push(holdout.assertRangeAllowed({from: fromMs, to: toMs}, {evalDir: dir}));
+            try {
+                holdout.assertRangeAllowed({from: fromMs, to: toMs + MIN}, {evalDir: dir});
+            } catch (error) {
+                outside.push(error.code);
+            }
+            return a.data;
+        };
+        await runCli({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
+            {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40), loadData,
+                runC: async () => a.c});
+        expect(inside).toMatchObject([{allowed: true, granted: true}]);
+        expect(outside).toEqual(['HOLDOUT_LOCKED']);
+        expect(() => holdout.assertRangeAllowed({from: P0, to: P0 + DAY}, {evalDir})).toThrow(
+            expect.objectContaining({code: 'HOLDOUT_LOCKED'}));
     });
 
     test('a second read with the same approval id is refused by the guard', async () => {
@@ -808,12 +832,17 @@ describe('the whole command on real data files', () => {
         const config = Object.assign(raw, {data: {manifest: path.join(dir, 'manifest.json')},
             fundingHistory: path.join(dir, 'funding.csv')});
         const evalDir = guardDir();
+        const mkdtemp = jest.spyOn(fs, 'mkdtempSync');
         const done = await runCli({ledger: a.dir, approvalId: APPROVAL, out: path.join(tmp(), 'out')},
             {now: () => new Date('2027-02-01T00:00:00Z'), evalDir, commitSha: 'c'.repeat(40), rawConfig: config});
         expect(done.result.verdict.result).toBe('Passes');
         expect(done.result.criteria.F1.differences).toEqual([]);
         expect(done.result.series.B.returnBtcPct).toBeCloseTo(done.result.series.C.returnBtcPct, 9);
         expect(guardLines(evalDir)).toHaveLength(1);
+        expect(guardLines(evalDir)[0]).toMatchObject({purpose: 'forward', approvalId: APPROVAL, outcome: 'allowed'});
+        // No scratch holdout config: the loaders' research reads were let through by the grant, inside the range
+        expect(mkdtemp.mock.calls.map(([prefix]) => path.basename(String(prefix)))).not.toContain('carry-eval-');
+        mkdtemp.mockRestore();
         const stub = await runCommand(a);
         expect(done.result.series.C.returnUsdPct).toBeCloseTo(stub.result.series.C.returnUsdPct, 9);
     }, 120000);
