@@ -46,10 +46,10 @@ runner writes the POINT0 line of its ledger.
   unit's user. If `node` lives under the home folder, bind its folder read-only too.
 - The dedicated checkout must be a **plain clone**, never a git worktree. A worktree's `.git` is a file that points
   outside the checkout, and the runner's read of the commit cannot follow it inside the sandbox, so the runner stops
-  at its first start. The checkout's git configuration must also set no `core.fsmonitor` (the check sees the checkout's
-  and the system's configuration; the sandbox hides the home folder's): it names a program that git runs on every
-  `git status`. Both are the first `ExecStartPre=` line, which fails the start with
-  one `ALERT` line and no ledger record before the status check can run anything.
+  at its first start. The checkout's git configuration must also set no `core.fsmonitor`, not even `false` (the check
+  sees the checkout's and the system's configuration; the sandbox hides the home folder's): it names a program that
+  git runs on every `git status`. Both are the first `ExecStartPre=` line, which fails the start with one `ALERT` line
+  and no ledger record before the status check can run anything.
 - Lingering lets the units run and survive a reboot with no login session: `loginctl enable-linger <user>`. Check it
   with `loginctl show-user <user> -p Linger`, which must print `Linger=yes`.
 - Keep the scratch folder of the rehearsal out of the system temporary folders (the units have `PrivateTmp=yes`) and
@@ -59,11 +59,11 @@ runner writes the POINT0 line of its ledger.
   stop procedure, and it does not compare `TRADING_KILL_SWITCH_FILE` with the config's kill-switch path. The forward
   frozen commit is taken only once every section 9 item has merged, #339 included.
 - The runner unit's second `ExecStartPre=` runs `git status --porcelain` in the checkout and fails the start on any
-  output (the clean-checkout part of OF4). `git` must be on the user manager's `PATH`, and the checkout must hold no
-  modified or untracked file that `.gitignore` does not cover: `npm ci` writes only `node_modules/`, which it covers.
-  A failed `ExecStartPre=` writes no ledger record. The watcher reports it as `start-condition-failed` while the unit
-  waits to restart (systemd restarts it by itself every 60 s once the checkout is restored), and as `start-limit-hit`
-  once five starts have failed.
+  output (the clean-checkout part of OF4). `git` must be on the user manager's `PATH` and not under the home folder,
+  which the sandbox hides, and the checkout must hold no modified or untracked file that `.gitignore` does not cover:
+  `npm ci` writes only `node_modules/`, which it covers. A failed `ExecStartPre=` writes no ledger record. The watcher
+  reports it as `start-condition-failed` while the unit waits to restart (systemd restarts it by itself every 60 s
+  once the checkout is restored), and as `start-limit-hit` once five starts have failed.
 - **The user journal must be persistent.** The `ALERT` and `STATUS` lines are read from `journalctl --user`, and a
   volatile journal loses them at a reboot. Set `Storage=persistent` in the journal configuration (or keep `auto` with
   the journal folder present), then check after the reboot of step 3 that `journalctl --user -u
@@ -96,8 +96,8 @@ alerts on the real attempt's empty ledger. The checks of section 6 that need no 
    limit. Do not enable the timer.
 2. Make the rehearsal unit, `carry-fwd-rehearsal.service`: a copy of `carry-fwd-paper.service` whose `ExecStart=` adds
    `--scratch-state <SCRATCH>`, with `BindPaths=` and `ReadWritePaths=` set to the scratch folder (not the state
-   folder) and a throwaway valid `CARRY_FWD_POINT0` at least 7 days after the day of the check, not before
-   2026-12-09 08:00 UTC. Run `systemctl --user daemon-reload`.
+   folder; `--scratch-state` also moves the kill-switch path into it) and a throwaway valid `CARRY_FWD_POINT0` at least
+   7 days after the day of the check, not before 2026-12-09 08:00 UTC. Run `systemctl --user daemon-reload`.
 3. Enable and start the rehearsal unit, then reboot the host with no login session:
    `systemctl --user enable --now carry-fwd-rehearsal.service`. After the reboot,
    `systemctl --user is-active carry-fwd-rehearsal.service` prints `active`, its journal shows the runner waiting

@@ -1021,6 +1021,40 @@ describe('#352 gauntlet H: a ledger that is not a regular file is not read', () 
     });
 });
 
+describe('#352 gauntlet E: no ALERT field is cut short', () => {
+    test('every next action fits the 300-character field, with room to spare', () => {
+        expect(watch.MAX_FIELD_CHARS).toBe(300);
+        for (const [key, text] of Object.entries(watch.NEXT_ACTION)) {
+            expect({key, length: text.length, fits: text.length <= watch.MAX_FIELD_CHARS - 10})
+                .toEqual({key, length: text.length, fits: true});
+        }
+    });
+
+    test('the rendered start-condition-failed ALERT ends with its last clause', async () => {
+        const r = await run({show: showText({ActiveState: 'activating', SubState: 'auto-restart',
+            Result: 'exit-code', ExecMainStatus: '0', NRestarts: '2'})});
+        expect(r.alerts[0].endsWith('counts toward OF1')).toBe(true);
+    });
+
+    test('every reason that can be raised renders its whole next action', async () => {
+        const shows = {
+            'failed': showText({ActiveState: 'failed', SubState: 'failed', Result: 'exit-code', ExecMainStatus: '1'}),
+            'start-limit-hit': showText({ActiveState: 'failed', SubState: 'failed', Result: 'start-limit-hit'}),
+            'stopped-by-operator': DOWN,
+            'not-loaded': showText({LoadState: 'not-found', ActiveState: 'inactive', SubState: 'dead'}),
+            'unknown': showText({ActiveState: 'activating', SubState: 'auto-restart', Result: 'exit-code',
+                ExecMainStatus: '1'})
+        };
+        for (const [reason, show] of Object.entries(shows)) {
+            const r = await run({show});
+            expect(r.alerts[0].endsWith(` | ${watch.NEXT_ACTION[reason]}`)).toBe(true);
+        }
+        const open = [point0, snap(BEAT, -45000), decision(BEAT, TODAY_POINT), stopped(BEAT + 5000, 'RL2', -45000)];
+        const s = await run({show: DOWN, ledger: open, now: NOW + DAY});
+        expect(s.alerts[0].endsWith(` | ${watch.NEXT_ACTION['stopped-position-open']}`)).toBe(true);
+    });
+});
+
 describe('#352 item 2: a ledger path that is neither a file nor a ledger folder is refused', () => {
     const refuse = async (target) => {
         const r = await run({ledger: null, env: {CARRY_FWD_WATCH_LEDGER: target}});

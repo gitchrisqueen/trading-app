@@ -61,6 +61,8 @@ const path = require('path');
 const SCHEMA = 'carry-fwd-watch-status/1';
 const DEDUP_SCHEMA = 'carry-fwd-watch-dedup/1';
 const LABEL = 'carry-fwd-watch';
+/** `clean` cuts every ALERT field here: a next action longer than this loses its end in the journal. */
+const MAX_FIELD_CHARS = 300;
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
 const POINT_OFFSET_MS = 8 * HOUR_MS;
@@ -93,8 +95,7 @@ const CHECKS = Object.freeze(['unit-inactive', 'no-status-today', 'snapshot-stal
 const CAUSE_PATTERN = /^(RL[1245]|OF[1-6]|end|owner|operator:(RL[1245]|OF[1-6]))$/;
 const ISO_PATTERN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
-const NEW_ATTEMPT = 'the next step is a new attempt under a new freeze PR (section 3.3 of the pre-registration), ' +
-    'not a restart of this one';
+const NEW_ATTEMPT = 'the next step is a new attempt under a new freeze PR (section 3.3), not a restart of this one';
 const NEXT_ACTION = Object.freeze({
     'stopped-by-runner': 'the runner stopped (see the stopped record) and the position is not flat: read the stopped ' +
         'record and the journal, then close the position as the pre-registration says; ' + NEW_ATTEMPT,
@@ -107,10 +108,9 @@ const NEXT_ACTION = Object.freeze({
         'an OF2 or OF3 stop writes no record, and then ' + NEW_ATTEMPT + '; do not start the unit before the cause ' +
         'is known',
     'not-loaded': 'the unit is not installed or its name is wrong: check CARRY_FWD_WATCH_UNIT and the installed units',
-    'start-condition-failed': 'a start condition of the unit failed before the runner ran, so no ledger record was ' +
-        'written: restore the forward frozen checkout (clean, a plain clone, no core.fsmonitor); the unit restarts ' +
-        'itself within 60 s, so start it by hand only if it shows failed, and read the README on start-limit-hit if ' +
-        'the limit was reached; each day without a decision counts toward OF1',
+    'start-condition-failed': 'a start check failed before the runner ran, so no ledger record was written: restore ' +
+        'the forward frozen checkout (clean, plain clone, no core.fsmonitor); the unit restarts itself within 60 s, ' +
+        'start it by hand only if it shows failed; each day without a decision counts toward OF1',
     'unknown': 'read the raw fields in the status file and the unit journal',
     'no-status-today': 'read the unit journal and the ledger for the missed decision, then follow section 3.3 of ' +
         'the pre-registration',
@@ -133,7 +133,7 @@ function isoSecond(ms) {
 /** One printable-ASCII line fragment with no `|`, no `://` and no `@`, at most 300 characters. */
 function clean(text) {
     return String(text).replace(/[^\x20-\x7e]/g, '?').replace(/\|/g, '/').replace(/:\/\//g, ':/').replace(/@/g, '(at)')
-        .slice(0, 300);
+        .slice(0, MAX_FIELD_CHARS);
 }
 
 function alertLine(what, next) {
@@ -714,7 +714,8 @@ async function runOnce({env = process.env, now = () => Date.now(), exec, fsApi =
 }
 
 module.exports = {main, buildStatus, deriveInactiveReason, assertStatusSchema, parseShow, readLedger, readConfig,
-    createExec, writeAtomic, MAX_LEDGER_BYTES, SCHEMA, SHOW_PROPERTIES, INACTIVE_REASONS, CHECKS};
+    createExec, writeAtomic, MAX_LEDGER_BYTES, NEXT_ACTION, MAX_FIELD_CHARS, SCHEMA, SHOW_PROPERTIES,
+    INACTIVE_REASONS, CHECKS};
 
 /* istanbul ignore next: the command line entry */
 if (require.main === module) {
