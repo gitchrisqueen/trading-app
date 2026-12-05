@@ -129,8 +129,34 @@ function resolveEnd(point0, records, killLine) {
         point0.point0Ms + DAY;
     const condition = conditionAtLastSnapshot(records, point0.point0Ms, afterLast);
     const line = typeof killLine === 'string' ? killLine.trim() : '';
-    const cause = condition || (STOP_LINE.test(line) && line !== 'owner' ? line : 'owner');
+    // A kill-switch line that names a cause is kept as written; a condition found in the ledger replaces only `owner`
+    const named = STOP_LINE.test(line) && line !== 'owner' ? line : null;
+    const cause = named || condition || 'owner';
     return {cause, endMs: afterLast, closing: closeOf(open), how: 'runner dead: closed by the evaluation'};
+}
+
+/** The quantity that tripped a risk limit, as text for the section 7 sentence, read from the ledger's last records. */
+function limitValue(cause, records) {
+    const limit = cause.replace('operator:', '');
+    const snaps = records.snapshot;
+    const last = snaps[snaps.length - 1];
+    if (limit === 'RL4') {
+        const perDay = new Map();
+        records.paperFill.filter((f) => f.cause === 'rebalance').forEach((f) => perDay.set(f.pointMs,
+            (perDay.get(f.pointMs) || 0) + 1));
+        return `${Math.max(0, ...perDay.values())} paper fills in one day`;
+    }
+    if (!last) {
+        return 'no snapshot';
+    }
+    if (limit === 'RL1') {
+        return `${fmt(Math.max(0, -last.positionUsd) / (last.equityBtc * last.markPrice))} times equity short`;
+    }
+    if (limit === 'RL2') {
+        return `${fmt(Math.max(0, last.positionUsd))} USD long`;
+    }
+    const inBtc = last.drawdownBtc > last.drawdownUsd;
+    return `${fmt(100 * (inBtc ? last.drawdownBtc : last.drawdownUsd))}% drawdown in ${inBtc ? 'BTC' : 'USD'}`;
 }
 
 // ---------------------------------------------------------------- the accounts
@@ -389,7 +415,7 @@ function verdictOf({cause, crit, facts}) {
     const n = facts.days;
     if (/^(RL[0-9]+|operator:RL[0-9]+)$/.test(cause)) {
         return row('Stopped by a risk limit', `The funding-carry strategy's forward paper test was stopped by a risk ` +
-            `limit (${cause.replace('operator:', '')}, ${fmt(facts.ddUsd)}% drawdown in USD, ${iso(facts.endMs)}). ` +
+            `limit (${cause.replace('operator:', '')}, ${facts.limitValue}, ${iso(facts.endMs)}). ` +
             'Live trading is not proposed.');
     }
     if (cause !== 'end' || !crit) {
@@ -499,7 +525,8 @@ function evaluate({point0, records, data, c, killLine = null}) {
         b.fills[i - 1].positionAfter < 0 && f.barMs < endMs);
     const facts = {days: (endMs - point0Ms) / DAY, point0Ms, endMs, b: bs, c: cs, entries: entries.length,
         roundTrip: entries.length > 0 && exits.some((x) => x.barMs > entries[0].barMs),
-        earlyEntry: entries.some((x) => x.barMs <= endMs - TOO_FEW_DAYS * DAY), ddUsd: bs.maxDrawdownUsdPct};
+        earlyEntry: entries.some((x) => x.barMs <= endMs - TOO_FEW_DAYS * DAY),
+        limitValue: limitValue(end.cause, records)};
     const crit = {F1: f1, F2: ret.F2, F3: ret.F3, F4: checkF4(income.netUsd), F5: checkF5(bs, cs),
         E1: checkE1(records, point0Ms, endMs), E2: checkE2(records, b),
         E3: checkE3(records, b, bInLedgerOrder, missed), E4: checkE4(records)};
@@ -569,4 +596,5 @@ function incompleteResult(point0, reason) {
 }
 
 module.exports = {evaluate, renderReport, resolveEnd, incompleteResult, EvaluationError, expectedPoints, missedPoints,
-    maxDrawdownPct, stateChanges, checkF1, checkReturns, checkF4, checkF5, checkE1, verdictOf, REMOVED, DAY, HOUR, MIN};
+    maxDrawdownPct, stateChanges, limitValue, checkF1, checkReturns, checkF4, checkF5, checkE1, verdictOf, REMOVED, DAY,
+    HOUR, MIN};

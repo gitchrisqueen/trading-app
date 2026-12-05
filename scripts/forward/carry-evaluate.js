@@ -16,9 +16,24 @@
  * that `scripts/data/fetch-deribit-history.js` wrote. It writes no trial: C is run with the backtest's replay
  * function, which needs none, and nothing is written into eval/trials/.
  *
- * Refusals before the guard call (a bad argument, an unreadable ledger, an approval id that is not the ledger's, data
- * that do not reach E) spend nothing and may be retried. After the guard call the read is spent: a second read needs
- * a new approval id, and the result states the one it used.
+ * Run it from the repository root, in a clean checkout of the forward frozen commit: the guard logs `git rev-parse
+ * HEAD`, and the config and data paths are relative to the root. The guard's log is eval/holdout-access.jsonl.
+ * The heap flag above is the doc's; the window needs far less than the `--reproduce` run of part 2.
+ *
+ * Exit code: 0 when a result was written, whatever its verdict (an "Incomplete" after a spent read included: read
+ * `verdict.result`), and 1 for a refusal or a crash.
+ *
+ * Refusals before the guard call spend nothing and may be retried:
+ *   - a bad argument, or an `--out` inside eval/trials/ or holding a result.json: fix the argument or pick a folder;
+ *   - a ledger folder that cannot be opened: fix the path (a broken chain is not a refusal: it is the verdict
+ *     "Incomplete", written without a read);
+ *   - an approval id that is not the one in the ledger's POINT0 line: give that one;
+ *   - data that do not reach E: the message names the exact fetch command and time; run it, then run this again.
+ * After the guard call the read is spent and the attempt's approval id is spent with it. A provisional "Incomplete"
+ * result.json that names the guard record is written at once and replaced by the final one, so a crash leaves a
+ * record of the spent read. The command accepts only the ledger's own approval id, and the ledger's POINT0 line
+ * allows only that one id, so a second read is not possible for this attempt: it stays "Incomplete", or a new attempt
+ * with a new ledger and a new owner-approved id (section 3.3) starts. The guard refuses a reused id (APPROVAL_REUSED).
  */
 'use strict';
 
@@ -109,19 +124,22 @@ function readKillLine(file) {
 }
 
 /** Refuse, before the guard call, what would fail after it: data that do not reach E. */
-function checkDataReaches(config, toMs) {
+function checkDataReaches(config, toMs, endMs) {
+    const fetch = `node scripts/data/fetch-deribit-history.js --instrument BTC-PERPETUAL --to ${
+        new Date(endMs + ev.HOUR).toISOString()}`;
     let manifest;
     try {
         manifest = JSON.parse(fs.readFileSync(config.data.manifest, 'utf8'));
     } catch (error) {
-        throw new UsageError('the 1-minute data manifest cannot be read: fetch the data first (section 4.3)');
+        throw new UsageError(`the 1-minute data manifest cannot be read: fetch the data first (${fetch})`);
     }
     const last = Math.max(...Object.values(manifest.files || {}).map((f) => f.to_ms).filter(Number.isFinite));
     if (!(last >= toMs - ev.MIN)) {
-        throw new UsageError('the 1-minute data do not reach the bar at the end of the window: fetch them first');
+        throw new UsageError(`the 1-minute data do not reach the bar at the end of the window: fetch them first ` +
+            `(${fetch})`);
     }
     if (!fs.existsSync(config.fundingHistory)) {
-        throw new UsageError('the funding file cannot be read: fetch the data first (section 4.3)');
+        throw new UsageError(`the funding file cannot be read: fetch the data first (${fetch})`);
     }
 }
 
@@ -190,26 +208,39 @@ async function runEvaluation(args, deps = {}) {
     const fromMs = point0.point0Ms - WARMUP_MS;
     const toMs = end.endMs + ev.MIN;
     if (!deps.loadData) {
-        checkDataReaches(raw, toMs);
+        checkDataReaches(raw, toMs, end.endMs);
     }
     const guard = holdout.assertRangeAllowed({from: fromMs, to: toMs, purpose: GUARD_PURPOSE,
         approvalId: args.approvalId}, {now: (deps.now || (() => new Date()))(), evalDir: deps.evalDir,
         commitSha: deps.commitSha});
     const scratch = scratchEvalDir();
+    const inputs = {ledgerLines: read.chain.lines, ledgerHeadSha256: read.chain.headSha256,
+        guard: {approvalId: args.approvalId, purpose: GUARD_PURPOSE, from: guard.record.from, to: guard.record.to,
+            readCount: guard.readCount}};
+    // The read is spent from here on: a crash must leave a record of it, so a provisional result goes down first
+    const save = (result) => {
+        try {
+            writeResult(outDir, Object.assign(result, {inputs}));
+        } catch (error) {
+            console.error(`[carry-evaluate] the result could not be written; ${JSON.stringify({
+                verdict: result.verdict, inputs})}`);
+            throw error;
+        }
+    };
     try {
+        save(ev.incompleteResult(point0, 'the read is spent and the evaluation did not finish'));
         let result;
         try {
             const data = (deps.loadData || loadData)(raw, fromMs, toMs, scratch);
             const c = await (deps.runC || runC)(raw, point0.point0Ms, end.endMs, scratch);
             result = ev.evaluate({point0, records, data, c, killLine: readKillLine(args.killSwitch)});
         } catch (error) {
-            // The read is spent: the verdict is Incomplete until the command runs again with a new approval id
+            // The stack holds local paths, so it goes to stderr only; the result keeps the name and the message
+            console.error(`[carry-evaluate] ${error.stack || error}`);
+            inputs.error = {name: error.name || 'Error', message: String(error.message)};
             result = ev.incompleteResult(point0, `the criteria could not be computed: ${error.message}`);
         }
-        result.inputs = {ledgerLines: read.chain.lines, ledgerHeadSha256: read.chain.headSha256,
-            guard: {approvalId: args.approvalId, purpose: GUARD_PURPOSE, from: guard.record.from, to: guard.record.to,
-                readCount: guard.readCount}};
-        writeResult(outDir, result);
+        save(result);
         return {code: 0, result};
     } finally {
         fs.rmSync(scratch, {recursive: true, force: true});

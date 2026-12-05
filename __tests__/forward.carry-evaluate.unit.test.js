@@ -68,9 +68,8 @@ const guardLines = (dir) => {
 };
 
 /** Run the command on an attempt with stub data and a stub C. */
-async function runCommand(a, {killSwitch, approvalId = APPROVAL, deps = {}} = {}) {
+async function runCommand(a, {killSwitch, approvalId = APPROVAL, deps = {}, out = path.join(tmp(), 'out')} = {}) {
     const evalDir = guardDir();
-    const out = path.join(tmp(), 'out');
     const args = {ledger: a.dir, approvalId, out, killSwitch};
     const done = await cli.runEvaluation(args, Object.assign({now: () => new Date('2027-02-01T00:00:00Z'), evalDir,
         commitSha: 'c'.repeat(40), loadData: () => a.data, runC: async () => a.c}, deps));
@@ -183,15 +182,55 @@ describe('the verdict, through the command', () => {
         expect(guardLines(done.evalDir)).toEqual([]);
     });
 
-    test('a computation that fails after the read is Incomplete and states the spent read', async () => {
+    test('a computation that fails after the read is Incomplete; the stack goes to stderr only', async () => {
         const a = attempt({days: 6});
-        const done = await runCommand(a, {deps: {runC: async () => {
-            throw new Error('the backtest failed');
+        const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const done = await runCommand(a, {deps: {runC: async () => {
+                throw new TypeError('the backtest failed');
+            }}});
+            expect(done.result.verdict.result).toBe('Incomplete');
+            expect(done.result.verdict.sentence).toMatch(/could not be computed: the backtest failed/);
+            expect(done.result.inputs.guard.readCount).toBe(1);
+            expect(done.result.inputs.error).toEqual({name: 'TypeError', message: 'the backtest failed'});
+            expect(JSON.stringify(done.result)).not.toMatch(/\bat |\.js:\d+/);
+            expect(err.mock.calls[0][0]).toMatch(/TypeError: the backtest failed\n\s+at /);
+            expect(guardLines(done.evalDir)).toHaveLength(1);
+        } finally {
+            err.mockRestore();
+        }
+    });
+
+    test('a provisional Incomplete result names the spent read before the work starts', async () => {
+        const a = attempt({days: 20});
+        const out = path.join(tmp(), 'out');
+        let seen = null;
+        const done = await runCommand(a, {out, deps: {runC: async () => {
+            seen = JSON.parse(fs.readFileSync(path.join(out, 'result.json'), 'utf8'));
+            return a.c;
         }}});
-        expect(done.result.verdict.result).toBe('Incomplete');
-        expect(done.result.verdict.sentence).toMatch(/could not be computed: the backtest failed/);
-        expect(done.result.inputs.guard.readCount).toBe(1);
-        expect(guardLines(done.evalDir)).toHaveLength(1);
+        expect(seen.verdict.result).toBe('Incomplete');
+        expect(seen.verdict.sentence).toMatch(/the read is spent/);
+        expect(seen.inputs.guard).toMatchObject({approvalId: APPROVAL, purpose: 'forward', readCount: 1});
+        expect(done.result.verdict.result).toBe('Passes');
+        expect(JSON.parse(fs.readFileSync(path.join(out, 'result.json'), 'utf8')).verdict.result).toBe('Passes');
+    });
+
+    test('a result that cannot be written is reported on stderr with the guard record, and raised', async () => {
+        const a = attempt({days: 6});
+        const out = path.join(tmp(), 'out');
+        const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            await expect(runCommand(a, {out, deps: {runC: async () => {
+                fs.chmodSync(path.join(out, 'result.json'), 0o400);
+                return a.c;
+            }}})).rejects.toThrow(/EACCES/);
+            expect(err.mock.calls.pop()[0]).toMatch(/could not be written; .*"approvalId":"ruling-279-2026-12-05"/);
+            expect(JSON.parse(fs.readFileSync(path.join(out, 'result.json'), 'utf8')).verdict.result)
+                .toBe('Incomplete');
+        } finally {
+            err.mockRestore();
+        }
     });
 
     test('a second read with the same approval id is refused by the guard', async () => {
@@ -202,6 +241,11 @@ describe('the verdict, through the command', () => {
                 loadData: () => a.data, runC: async () => a.c});
         await run();
         await expect(run()).rejects.toMatchObject({code: 'APPROVAL_REUSED'});
+        // The spent id is terminal: another id is refused before the guard, and the log keeps its one line
+        await expect(cli.runEvaluation({ledger: a.dir, approvalId: 'ruling-280-2026-12-06',
+            out: path.join(tmp(), 'out')}, {evalDir, loadData: () => a.data, runC: async () => a.c}))
+            .rejects.toThrow(/not the one in the ledger/);
+        expect(guardLines(evalDir)).toHaveLength(2);
     });
 });
 
@@ -235,7 +279,9 @@ describe('refusals that spend nothing', () => {
             data: {manifest: path.join(dir, 'missing.json')}, fundingHistory: path.join(dir, 'funding.csv')})};
         await expect(cli.runEvaluation(args, deps)).rejects.toThrow(/manifest cannot be read/);
         fs.writeFileSync(path.join(dir, 'missing.json'), JSON.stringify({files: {'x.csv': {to_ms: P0}}}));
-        await expect(cli.runEvaluation(args, deps)).rejects.toThrow(/do not reach the bar/);
+        const fetchTo = new Date(P0 + 6 * DAY + 3600000).toISOString();
+        await expect(cli.runEvaluation(args, deps)).rejects.toThrow(new RegExp(
+            `do not reach the bar.*fetch-deribit-history.js --instrument BTC-PERPETUAL --to ${fetchTo}`));
         fs.writeFileSync(path.join(dir, 'missing.json'), JSON.stringify({files: {'x.csv': {to_ms: P0 + 9 * DAY}}}));
         await expect(cli.runEvaluation(args, deps)).rejects.toThrow(/funding file cannot be read/);
         expect(guardLines(evalDir)).toEqual([]);
@@ -462,8 +508,11 @@ describe('how an attempt ended', () => {
         expect(dead({decision: decisions(1)}, 'operator:RL3').cause).toBe('operator:RL3');
         expect(dead({decision: decisions(1)}, 'operator:OF9').cause).toBe('owner');
         expect(dead({decision: decisions(1)}, 'free text').cause).toBe('owner');
-        expect(dead({snapshot: [snap({drawdownBtc: 0.36})], decision: decisions(1)}, 'operator:OF2').cause)
-            .toBe('RL5');
+        expect(dead({snapshot: [snap({drawdownBtc: 0.36})], decision: decisions(1)}, 'owner').cause).toBe('RL5');
+        expect(dead({snapshot: [snap({drawdownBtc: 0.36})], decision: decisions(1)}, 'operator:OF3').cause)
+            .toBe('operator:OF3');
+        expect(dead({snapshot: [snap({pointMs: P0 + 2 * DAY})], decision: []}, 'operator:RL2').cause)
+            .toBe('operator:RL2');
         expect(dead({snapshot: [snap({drawdownUsd: 0.35})], decision: decisions(1)}).cause).toBe('owner');
         expect(dead({snapshot: [snap({positionUsd: 100})], decision: decisions(1)}).cause).toBe('RL2');
         const over = (s) => snap({seq: s, positionUsd: -34000, equityBtc: 1, markPrice: 30000});
@@ -535,8 +584,34 @@ describe('the report and the series', () => {
         expect(ev.stateChanges([{positionAfter: -10}, {positionAfter: -20}, {positionAfter: 0}])).toBe(2);
     });
 
+    test('the stop sentence names the quantity that tripped each limit', () => {
+        const base = {decision: [], paperFill: [], alert: [], stopped: []};
+        const snap = (extra) => ({positionUsd: 0, equityBtc: 2, markPrice: 30000, drawdownUsd: 0, drawdownBtc: 0,
+            ...extra});
+        expect(ev.limitValue('RL1', {...base, snapshot: [snap({positionUsd: -66000})]}))
+            .toBe('1.10 times equity short');
+        expect(ev.limitValue('operator:RL2', {...base, snapshot: [snap({positionUsd: 250})]})).toBe('250.00 USD long');
+        expect(ev.limitValue('RL5', {...base, snapshot: [snap({drawdownUsd: 0.36})]}))
+            .toBe('36.00% drawdown in USD');
+        expect(ev.limitValue('RL5', {...base, snapshot: [snap({drawdownUsd: 0.1, drawdownBtc: 0.4})]}))
+            .toBe('40.00% drawdown in BTC');
+        const two = [{cause: 'rebalance', pointMs: 1}, {cause: 'rebalance', pointMs: 1}, {cause: 'end', pointMs: 1}];
+        expect(ev.limitValue('RL4', {...base, snapshot: [], paperFill: two})).toBe('2 paper fills in one day');
+        expect(ev.limitValue('RL4', {...base, snapshot: []})).toBe('0 paper fills in one day');
+        expect(ev.limitValue('RL5', {...base, snapshot: []})).toBe('no snapshot');
+    });
+
+    test('a kill-switch line that names an operational cause stays Incomplete although RL5 holds', async () => {
+        const dead = attempt({days: 12, rate: always, simOptions: {stop: {cause: null, afterDays: 9}}});
+        const file = path.join(tmp(), 'kill');
+        fs.writeFileSync(file, 'operator:OF3\n');
+        const done = await runCommand(dead, {killSwitch: file});
+        expect(done.result.attempt.cause).toBe('operator:OF3');
+        expect(done.result.verdict.result).toBe('Incomplete');
+    });
+
     test('sentences for the other rows name their values', () => {
-        const facts = {days: 10, point0Ms: P0, endMs: P0 + 10 * DAY, entries: 1, ddUsd: 41.5,
+        const facts = {days: 10, point0Ms: P0, endMs: P0 + 10 * DAY, entries: 1, limitValue: '41.50% drawdown in USD',
             b: {returnUsdPct: 1, returnBtcPct: 2, maxDrawdownUsdPct: 3, maxDrawdownBtcPct: 4},
             c: {returnUsdPct: 1, returnBtcPct: 2, maxDrawdownUsdPct: 3, maxDrawdownBtcPct: 4}};
         expect(ev.verdictOf({cause: 'operator:RL4', crit: null, facts}).sentence)
