@@ -121,12 +121,12 @@ BTC collateral. On those hedged days only, it is funding income minus fees minus
 **What the judged series leaves out** (section 4C sets every other day to 0; counts from
 [carry-transition-days.json](2026-12-05-go-no-go-results/carry-transition-days.json), made by
 `carry_transition_days.py` from the run's ledger and `judged-daily.json`). Of 2010 daily returns, 1178 started and ended
-short and 832 were set to 0. The run made 42 fills: 20 from flat to short, 19 from short to flat, and 3 resizes while
+short (1177 of them non-zero) and 832 were set to 0. The run made 42 fills: 20 from flat to short, 19 from short to flat, and 3 resizes while
 short. 39 of the 42 fills fell on a zeroed day, so their costs are outside C1 to C4, B1 and B3. The doubled-cost C4
 doubles only the costs of the 3 fills inside the series. Those 39 fills cost 1.358% of equity in fees, summed over the
-fills, plus about 0.138% in slippage (estimated as 2 ticks per fill). Direction: leaving them out flatters carry.
+fills ($238.44 at the fill prices), plus about 0.138% in slippage (about $20.37; estimated as 2 ticks per fill). Direction: leaving them out flatters carry.
 Size, for information only: charging those fees and that slippage to the judged series on the day of each fill lowers
-its Sharpe ratio from 4.825 to 4.674. The hedge error and BTC exposure on the part of a transition day spent flat are
+its Sharpe ratio from 4.825 to 4.674. The full USD series, which includes those days, has a Sharpe ratio of 0.755. The hedge error and BTC exposure on the part of a transition day spent flat are
 not measured: no committed output separates them. Section 4C fixes the series, so none of this changes a criterion. Its distribution is skewed (daily skew 3.34,
 kurtosis 39.3; weekly skew 2.98, kurtosis 13.96), and the DSR uses those moments. C3 by year (share of total log
 return): 2020 0.178, 2021 0.371, 2022 0.002, 2023 0.126, 2024 0.245, 2025 0.078.
@@ -317,7 +317,7 @@ their trade counts and scores come from the part of the year before the halt. In
 | The costs2x command refuses an all-flat walk-forward instead of writing an all-flat result (section 1 above) | C4, A1 to A7 count as not passing instead of being computed | It affects only candidates with 0 OOS trades, which fail A2 and A3 regardless |
 | D1 assumes normal, independent daily returns (section 4D) | Daily returns are fat-tailed, so the interval may be too narrow | tsmom fails D1 even so |
 | Carry's judged series is highly skewed and fat-tailed (daily kurtosis 39.3) and holds no BTC exposure | Its Sharpe ratio (4.825) overstates what an investor holding BTC sees; its full BTC series lost 74.12% and its full USD series has a Sharpe of 0.755 | Stated beside its figures |
-| Carry's judged series sets the 832 non-hedged days to 0, so 39 of its 42 fills (the entries to and exits from the short) and their costs are outside every criterion | Flatters carry | Fees 1.358% and slippage about 0.138% of equity in total; Sharpe 4.825 falls to 4.674 when they are charged (information only). Hedge error on those days not measured |
+| Carry's judged series sets the 832 non-hedged days to 0, so 39 of its 42 fills (the entries to and exits from the short) and their costs are outside every criterion | Flatters carry | Fees 1.358% ($238.44) and slippage about 0.138% (about $20.37) of equity in total; the judged Sharpe 4.825 falls to 4.674 (full USD series: 0.755) when they are charged (information only). Hedge error on those days not measured |
 | Carry's DSR (B1) takes its variance pool V from the weekly BTC return-on-equity Sharpe ratios of the other no-R trials, while carry's own series is weekly USD on hedged days (`eval:stats` prints this as a cross-basis note) | Unknown sign; a screen for selection bias, not a like-for-like deflation | DSR 0.9959 to 0.9984 against the 0.95 threshold |
 | The G1 sentence's slot `<e>` (smallest detectable edge) cannot be filled with 0 trades; it is written as "not defined" | None on the verdict | A wording departure from the section 6 template, stated here |
 | The benchmark-versus-zone sentence reads an undefined zone C1 as not above the benchmark's (section 4: what cannot be computed counts as not passing) | A judgement call: a literal reading gives no comparison and no sentence | The sentence decides nothing |

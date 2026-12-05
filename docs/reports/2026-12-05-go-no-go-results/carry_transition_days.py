@@ -9,7 +9,8 @@ Then, for information only, it charges the zeroed-day fills' fees and slippage t
 happened and prints the Sharpe ratio of that series. That figure decides nothing (section 4C fixes the series).
 
 Slippage estimate: section 1's 2 ticks ($1.00) per fill on an inverse contract cost about amount * 1.00 / price^2 BTC.
-Costs are taken as a share of the BTC equity at the fill, which equals the share of USD equity at that moment.
+Costs are taken as a share of the BTC equity at the fill, which equals the share of USD equity at that moment, and
+in USD at the fill price (the account starts with 1 BTC, so USD amounts depend on the BTC price path).
 """
 import bisect
 import json
@@ -48,8 +49,8 @@ for p in points:
 
 starts = [d['start'] for d in days]
 transitions = {'flat_to_short': 0, 'short_to_flat': 0, 'resize_while_short': 0, 'other': 0}
-cost = {'in_series': {'fills': 0, 'fee_share': 0.0, 'slip_share': 0.0},
-        'zeroed': {'fills': 0, 'fee_share': 0.0, 'slip_share': 0.0}}
+cost = {'in_series': {'fills': 0, 'fee_share': 0.0, 'slip_share': 0.0, 'fee_usd': 0.0, 'slip_usd': 0.0},
+        'zeroed': {'fills': 0, 'fee_share': 0.0, 'slip_share': 0.0, 'fee_usd': 0.0, 'slip_usd': 0.0}}
 charge = [0.0] * len(days)
 prev = 0
 for f in fills:
@@ -77,6 +78,8 @@ for f in fills:
     cost[bucket]['fills'] += 1
     cost[bucket]['fee_share'] += fee_share
     cost[bucket]['slip_share'] += slip_share
+    cost[bucket]['fee_usd'] += f['fee'] * f['price']                  # BTC fee valued at the fill price
+    cost[bucket]['slip_usd'] += f['amount'] * SLIPPAGE_USD / f['price']
 
 
 def sharpe(xs):
