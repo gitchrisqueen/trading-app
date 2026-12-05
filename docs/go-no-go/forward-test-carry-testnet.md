@@ -99,6 +99,20 @@ criterion, moves no threshold and changes no number of sections 1.1, 1.5 or 4. T
 | 4.1, 5.3 | The `restart` alert's `positionUsd` is the position rebuilt from the whole ledger; the OF3 subset is used only in the OF3 and E4 comparison. A stop snapshot's `pointMs` is the open time of the stop bar |
 | 5.3, 3.2 | Confirmed as written: the reader's row-limit option is `maxRows`, and the stop-bar rule rounds the trip time up to the next whole minute |
 
+**Errata 3 of 2026-12-05 (#368).** Made, like the others, before the freeze block is filled and before point 0. It records
+the coordinator's rulings of 2026-12-05 on the post-test read, as the evaluation command was built (PRs #354 and #362).
+It adds no criterion, moves no threshold and changes no number of sections 1.1, 1.5 or 4. The freeze block stays
+unfilled.
+
+| Where | What errata 3 records |
+|---|---|
+| 4.3 | C runs through the backtest's `replay`, not "as a trial": the evaluation adds no trial and writes nothing into `eval/trials/` |
+| 4.3 | The read range ends 1 minute after E, because the closing fill needs the bar starting at E |
+| 4.3, 1.5 | Funding for the bar starting at E is not charged, in B and C alike |
+| 4.3 | A spent read is terminal: a second read needs a new approval id, a new ledger and an owner decision |
+| 4.3 | `--reproduce` exits 0 on REPRODUCED and 1 on a mismatch, printing the count and the first differing row |
+| 4.3 | The post-test read uses `withForwardRead` in the holdout guard: one logged `forward` call, then a grant for exactly its range, inside which the loaders' `research` reads are allowed and nothing else is. No scratch holdout config is used |
+
 ## 1. What runs
 
 ### 1.1 The rule, as frozen
@@ -540,8 +554,8 @@ node --max-old-space-size=12000 scripts/forward/carry-evaluate.js \
 
 `E` is P, or, for a stopped attempt, the start of the bar of the closing fill (section 3.4). `--to` is exclusive, so
 E plus 1 hour includes the funding row stamped E and every 1-minute bar before E. The evaluation command cuts every
-series at E and reads nothing after bar E. It reads the open of the bar starting at E, for the closing fill. Funding
-for bar E is charged on the position held before that fill, as the backtest charges it (section 1.5). The fetch
+series at E and reads nothing after bar E. It reads the open of the bar starting at E, for the closing fill. Under
+errata 3, funding for the bar starting at E is not charged, in B and C alike. The fetch
 is not behind the holdout guard: it downloads public data and loads nothing into a backtest. The guard is a tripwire
 on the repository's own loaders, not access control ([eval-holdout.md](../eval-holdout.md), "Limits"). The window's
 main-market funding is also read every day by the runner, by design. What keeps the test blind is that every rule,
@@ -549,22 +563,28 @@ threshold and the approval id are fixed before that data exists; the guard recor
 
 `scripts/forward/carry-evaluate.js` does not exist yet (section 9, item 6). Its contract is fixed here:
 
-- It calls the holdout guard **once**, with a new purpose `forward` (section 9, item 5) and the approval id
-  `ruling-279-2026-12-05`, for the range from 8 days before point 0 to P. That covers the signal's warm-up and the
-  window. The guard allows only ranges that start at or after 2026-12-01 08:00 UTC, the end of the spent holdout;
-  point 0 is never before 2026-12-09 08:00 UTC (section 3.1), so the range always qualifies.
-- It runs C through `scripts/backtest/run.js` with the config of section 2, as a trial in the ledger (family
-  `fwd-carry-paper`).
+- It calls the holdout guard **once**, through `withForwardRead`, with purpose `forward` (section 9, item 5) and the
+  approval id `ruling-279-2026-12-05`, for the range from 8 days before point 0 to 1 minute after E (errata 3: the
+  closing fill needs the bar starting at E). That covers the signal's warm-up and the window. The guard allows only
+  ranges that start at or after 2026-12-01 08:00 UTC, the end of the spent holdout; point 0 is never before
+  2026-12-09 08:00 UTC (section 3.1), so the range always qualifies. The post-test read uses `withForwardRead`: the one
+  logged call opens a grant for exactly that range, inside which the data loaders' `research` reads are allowed and
+  nothing else is; the grant ends with the work ([eval-holdout.md](../eval-holdout.md)). A refusal throws before any
+  data is read.
+- It runs C through the backtest's `replay` with the config of section 2 (errata 3: not as a trial). It adds no trial
+  and writes nothing into `eval/trials/`.
 - It builds B from the attempt's ledger and the same main-market data with the paper-account module of section 1.5. It
   closes B's and C's open positions at P as section 3.1 says, or at a stop as section 3.4 says.
 - With `--reproduce` it runs the reproduction check of section 5.1 and makes no network call; nothing else in this
-  list applies to that mode.
+  list applies to that mode. It exits 0 on REPRODUCED and 1 on a mismatch, printing the count and the first differing
+  row.
 - It computes F1 to F5 and E1 to E4, the reported series of section 2, and the verdict row of section 7. It writes
   them to `forward/<attempt id>/result.json` and a `report.md`. It takes no threshold, seed or tolerance option.
 
 A command that refuses or fails leaves the verdict "Incomplete" until it runs. A refusal before the guard call spends
 nothing and may be retried. After the guard call the read is spent, and a second read needs a new approval id, which
-the result states.
+the result states. A spent read is terminal: a second read needs a new approval id, a new ledger and an owner
+decision.
 
 ### 4.4 What a pass would and would not mean
 
