@@ -1,0 +1,33 @@
+# Operator record of the holdout read (gng-holdout-a1), 2026-12-05 UTC.
+# The gonogo command prints no exit code, so the wrapper wrote one line after each start:
+#   bash -c '<the section 9 command>; echo "exit=$? $(date -u +%FT%TZ)"'
+# Lines marked "observed" are command outputs copied from the operator's shell; they are not written by the command.
+
+## Before the first start (observed)
+$ npm run -s eval:holdout | grep 'go/no-go'
+go/no-go reads:      0
+$ git status --porcelain | grep -v '^?? eval/trials/gng-'
+(no output)
+
+## First start
+started 2026-12-05T05:35:57Z
+exit=1 2026-12-05T05:35:57Z
+log: gng-logs/holdout-a1.refused-TREE_DIRTY.log ("GoNoGoError (TREE_DIRTY)")
+
+## Between the starts (observed)
+$ npm run -s eval:holdout | grep -E 'go/no-go|verifies'
+access log verifies: yes
+go/no-go reads:      0
+$ for f in eval/trials/gng-*.jsonl; do cmp -s $f <checkout of PR #333 head>/$f || echo DIFF $f; done
+(no DIFF line: all 14 ledgers byte-identical to the committed copies)
+$ mv eval/trials/gng-*.jsonl <a folder outside the checkout>/
+$ git status --porcelain | wc -l
+0
+
+## Second start
+started 2026-12-05T05:36:20Z
+exit=0 2026-12-05T05:36:27Z
+log: gng-logs/holdout-a1.log (ends "[gonogo] Wrote runs/gng-holdout-a1-result.json")
+
+## After (observed)
+The 14 ledgers were moved back into eval/trials/. State: gng-logs/holdout-state-after.txt.

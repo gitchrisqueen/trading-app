@@ -1,0 +1,110 @@
+{
+  "run_id": "gng-holdout-a1-g2",
+  "trial": {
+    "trial_id": null,
+    "writer": "gng-holdout",
+    "family": null,
+    "note": "no trial written: the read is in the holdout access log"
+  },
+  "created_at": "2026-12-05T05:36:23.104Z",
+  "config": {
+    "strategy": "carry",
+    "instrument": "BTC-PERPETUAL",
+    "venue": "deribit",
+    "data": {
+      "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"
+    },
+    "from": "2025-12-01T08:00:00.000Z",
+    "to": "2026-12-01T08:00:00.000Z",
+    "broker": {
+      "fillRule": "trade_through",
+      "slippageTicks": 2,
+      "sameBarMode": "pessimistic",
+      "restingGapFill": "limit",
+      "makerFee": 0.00015,
+      "takerFee": 0.00035
+    },
+    "startingEquityBTC": 1,
+    "carry": {
+      "lookbackDays": 7,
+      "annualisationDays": 365,
+      "entryThresholdAnnualised": 0.05,
+      "exitThresholdAnnualised": 0,
+      "minCoverage": 0.9,
+      "weight": 1,
+      "rebalanceBand": 0.1
+    },
+    "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv"
+  },
+  "config_sha256": "43cd609f8c83c7cfa95b8065c9b8337eaa0f5c5d438193d0a441ba5c1c05a118",
+  "data": {
+    "manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json",
+    "manifest_sha256": "ce4909bf8ed1067a24b8965dd7bc20406ce5c72129cbc115b35f1207df0f4f29",
+    "files": {
+      "2025-11.csv": "e01db16ffb3e8e583c14f4053085229f22224fd500928b6957d1334987da01cc",
+      "2025-12.csv": "b0199b713cd3daee0b75a2c0192d60aee63e12537932306245191fe02cbadeae",
+      "2026-01.csv": "48c5c9fae3a36873f587eaef8766da1755ee5ae701023b8e11eea5afb6a5ada3",
+      "2026-02.csv": "1f3a409a0d822de858afe9c25d901cb3ebc0279664573f546d1e551a0aa0498f",
+      "2026-03.csv": "13d2e670c8052e5bb756933db532c76b056de274e24399c57f0b7a4729b994ff",
+      "2026-04.csv": "6aae88e49d4fd366f05d84df364b8b089e5c8f50156d4bd31003b7bcde7bad52",
+      "2026-05.csv": "4f87922a7f44a946392817e67a4645cf9686c50c0f724bf47c29e37a0aa0f7fe",
+      "2026-06.csv": "50225daa35a7b8aceded12888b8906236dbb695a13e455c88808dc43e6a98484",
+      "2026-07.csv": "7e48da641b9b3119ff619448d6fd705bee7a264588a97761da3ca0ed4e037f8c",
+      "2026-08.csv": "f19d218011a0d699e9cb7a0fc292c5ea85646a4c2f27b967823ca71392158b32",
+      "2026-09.csv": "8245b1fcbac3bd04e03113d34333b3e529ac7f570ad85b03602e6648720a97c1",
+      "2026-10.csv": "c00c6c497fdfb3f20ea841edfa9e330e9214470653a2ff3fd9af0e24de1b6e13",
+      "2026-11.csv": "1a5dba9609fe34914fa9b7f187db8e84fd2014d4a80e47e0b122b70550af1c62",
+      "2026-12.csv": "fdc4b42c20a35e737ee7c58be2be40b977b0aba17b2e2fd22503dea83922a551"
+    },
+    "loaded_from": "2025-11-30T08:00:00.000Z",
+    "bars_loaded": 527040,
+    "manifest_gaps": 0,
+    "funding": {
+      "file": "data/deribit/BTC-PERPETUAL/funding.csv",
+      "sha256": "f63846797f6c7c62fd4fac5f30ee719e635f41dc7403c2f3e4510a8b9d840c10",
+      "rows_used": 8759,
+      "first": "2025-12-01T08:00:00.000Z",
+      "end": "2026-12-01T07:00:00.000Z",
+      "signal_rows": 8927,
+      "signal_from": "2025-11-24T08:00:00.000Z"
+    }
+  },
+  "ledger_sha256": "0b8bf6dc2c7dbebb71358491681cad74cebb6dd70dac029e0402f046aaf2ed51",
+  "requests_sha256": "28539b2d3c526d6edc89c9c26172913ab67a1a406e1c5971328841e32c9a5cdd",
+  "decisions_sha256": "1f314b3d489f0a2eb328bc7c8be156732403770a9bdb560c658dd167c85486f2",
+  "summary": {
+    "bars_replayed": 525600,
+    "order_requests": 4,
+    "decisions": 365,
+    "fills": 4,
+    "closes_already_pending": 0,
+    "account": {
+      "deposits_btc": 1,
+      "realized_pnl_btc": 0.5334579956194795,
+      "fees_btc": 0.0018579296940428001,
+      "funding_btc": 0.022292876603409277,
+      "funding_modelled": true,
+      "funding_modelled_by_instrument": {
+        "BTC-PERPETUAL": true
+      },
+      "equity_btc": 1.553892942528846,
+      "total_btc": 1.553892942528846,
+      "accounts": {
+        "BTC": {
+          "deposits": 1,
+          "realized_pnl": 0.5334579956194795,
+          "fees": 0.0018579296940428001,
+          "funding": 0.022292876603409277,
+          "equity": 1.553892942528846,
+          "total": 1.553892942528846
+        }
+      }
+    }
+  },
+  "timing": {
+    "load_seconds": 0.90415245,
+    "replay_seconds": 1.597696242,
+    "bars_per_second": 328973.6723308885
+  },
+  "decisions": "decisions.json holds one record per daily decision of the carry benchmark (funding rows and coverage of the look-back, annualised funding, direction, equity, current and target position, action); requests.json holds every order call it made."
+}

@@ -1,0 +1,124 @@
+{
+  "kind": "go-no-go-holdout",
+  "version": 1,
+  "status": "complete",
+  "id": "gng-holdout-a1",
+  "writer": "gng-holdout",
+  "approval_id": "ruling-269-2026-12-03",
+  "created_at": "2026-12-05T05:36:27.158Z",
+  "commit": "05736f0ccb9946e13ae0c839450672950d9c3ef6",
+  "frozen_commit": "3535ad4ed26c331efa1e044aadb749d32beca27c",
+  "writes_trial": false,
+  "window": {
+    "from": "2025-12-01T08:00:00.000Z",
+    "to": "2026-12-01T08:00:00.000Z"
+  },
+  "range": {
+    "from": "2025-11-24T08:00:00.000Z",
+    "to": "2026-12-01T08:00:00.000Z"
+  },
+  "guard": {
+    "seq": 1,
+    "time": "2026-12-05T05:36:20.223Z",
+    "approvalId": "ruling-269-2026-12-03",
+    "purpose": "gonogo",
+    "from": "2025-11-24T08:00:00.000Z",
+    "to": "2026-12-01T08:00:00.000Z",
+    "holdoutStart": "2025-12-01T00:00:00.000Z",
+    "commit": "05736f0ccb9946e13ae0c839450672950d9c3ef6",
+    "readCount": 1,
+    "repeat": false,
+    "prev": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "finalists": {
+    "g1": {
+      "goal": "g1",
+      "status": "none",
+      "classification": {
+        "result": "not run",
+        "failed": [],
+        "trades": null,
+        "reason": "no finalist was given (none)",
+        "checks": []
+      }
+    },
+    "g2": {
+      "goal": "g2",
+      "file": "backtests/go-no-go/g2-carry.run.json",
+      "sha256": "ffd3d0c8455586a8d29f78414c323fdf7a1edc9644676fc5ef86c5440d7a3f07",
+      "candidate": null,
+      "strategy": "carry",
+      "run_id": "gng-holdout-a1-g2",
+      "status": "finished",
+      "isR": false,
+      "dApplies": false,
+      "errors": {},
+      "halts": [],
+      "trades": 0,
+      "meanR": null,
+      "randomMedian": null,
+      "randomP95": null,
+      "sharpe": 4.591007156644449,
+      "standardError": 1.1750878523180213,
+      "maxDrawdown": 0.0035268943094516336,
+      "holdSharpe": null,
+      "judged": "carry_judged_usd",
+      "classification": {
+        "result": "consistent",
+        "failed": [],
+        "trades": 0,
+        "reason": null,
+        "checks": [
+          {
+            "id": "H1",
+            "applies": false,
+            "threshold": "mean R above 0",
+            "value": null,
+            "pass": null,
+            "reason": "applies to R strategies only"
+          },
+          {
+            "id": "H2",
+            "applies": true,
+            "threshold": "Sharpe ratio (BTC; for carry, the judged series) above 0",
+            "value": 4.591007156644449,
+            "pass": true,
+            "reason": null
+          },
+          {
+            "id": "H3",
+            "applies": true,
+            "threshold": "maximum drawdown of the daily equity at most 20%",
+            "value": 0.0035268943094516336,
+            "pass": true,
+            "reason": null
+          },
+          {
+            "id": "H4",
+            "applies": false,
+            "threshold": "mean R above the random-entry median (primary model)",
+            "value": null,
+            "pass": null,
+            "reason": "applies to R strategies only"
+          },
+          {
+            "id": "H5",
+            "applies": true,
+            "threshold": "no halt",
+            "value": 0,
+            "pass": true,
+            "reason": null
+          },
+          {
+            "id": "H6",
+            "applies": false,
+            "threshold": "Sharpe ratio at or above the perpetual_long Sharpe ratio",
+            "value": null,
+            "pass": null,
+            "reason": "applies to strategies under D only"
+          }
+        ]
+      }
+    }
+  }
+}
