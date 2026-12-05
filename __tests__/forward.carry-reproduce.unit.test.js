@@ -180,6 +180,13 @@ describe('the whole check on synthetic research data', () => {
         expect(files).toEqual([]);
     }, 240000);
 
+    test('missing research data is one clear error that names the fetch command', async () => {
+        const s = await setup();
+        const raw = Object.assign({}, s.raw, {fundingHistory: path.join(tmp(), 'no-funding.csv')});
+        await expect(reproducer.reproduce({config: raw, runsDir: s.runsDir})).rejects.toThrow(
+            /research data are missing: run from the repository root.*fetch:deribit -- --instrument BTC-PERPETUAL/);
+    });
+
     test('--reproduce through the command: 0 when equal, 1 with the first differing row printed', async () => {
         const s = await setup();
         const first = await reproducer.reproduce({config: s.raw, runsDir: s.runsDir});

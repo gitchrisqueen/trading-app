@@ -14,7 +14,8 @@
  *
  * The committed run is found by the config's hash (the committed manifest's `config_sha256`), so no run id is named
  * here. The run replays about 5.5 years of 1-minute bars and holds the whole simulated ledger in memory: start it with
- * `node --max-old-space-size=12000`, and expect minutes, not seconds.
+ * `node --max-old-space-size=12000` (the doc's ceiling). The hand run of 2026-12-05 took about 37 seconds.
+ * Run it from the repository root: the config's data paths are relative to it.
  */
 'use strict';
 
@@ -28,6 +29,7 @@ const {hashJson} = require('../../src/backtest/runner');
 const holdout = require('../../src/backtest/holdout');
 const {loadBars} = require('../../src/backtest/barstore');
 const {equityPoints} = require('../../src/backtest/riskmetrics');
+const {resolveSpec} = require('../../src/backtest/report');
 const {dayOffsetMs} = require('../../src/backtest/baselines');
 const RB = require('../../src/backtest/riskbar');
 const repro = require('../../src/forward/reproduce');
@@ -35,7 +37,6 @@ const repro = require('../../src/forward/reproduce');
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const CONFIG_FILE = path.join(REPO_ROOT, 'backtests', 'go-no-go', 'g2-carry.run.json');
 const RUNS_DIR = path.join(REPO_ROOT, 'docs', 'reports', '2026-12-05-go-no-go-results', 'outputs', 'runs');
-const BTC_SPEC = Object.freeze({inverse: true, settlementCurrency: 'BTC'});
 
 const sha256File = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -61,6 +62,11 @@ async function reproduce(options = {}) {
     const raw = options.config || readJson(CONFIG_FILE);
     const config = run.normaliseConfig(raw);
     const configHash = hashJson(config);
+    const missing = [config.data.manifest, config.fundingHistory].filter((file) => !fs.existsSync(file));
+    if (missing.length) {
+        throw new Error('the research data are missing: run from the repository root and fetch them first ' +
+            '(npm run fetch:deribit -- --instrument BTC-PERPETUAL --to 2025-12-01; section 6 of the doc)');
+    }
     const committedDir = findCommittedRun(options.runsDir || RUNS_DIR, configHash);
     const committed = {manifest: readJson(path.join(committedDir, 'manifest.json')),
         fills: readJson(path.join(committedDir, 'fills.json')), judged: readJson(path.join(committedDir,
@@ -70,12 +76,14 @@ async function reproduce(options = {}) {
         const replayed = await run.replay(config, configHash, 'reproduction', dir, {connector: null, replayed: 0},
             {log: () => {}, evalDir: options.evalDir, trialInfo: null, git: {commit: null, dirty: null}});
         const ledger = replayed.result.ledger;
+        // The committed fills.json holds the run ledger's `fill` events
         const fills = JSON.parse(JSON.stringify(ledger.filter((e) => e.type === 'fill')));
         const window = {from_ms: Date.parse(config.from), to_ms: Date.parse(config.to)};
         holdout.assertRangeAllowed({from: window.from_ms, to: window.to_ms, purpose: 'research'},
             {evalDir: options.evalDir});
         const bars = loadBars({manifestPath: config.data.manifest, from: window.from_ms, to: window.to_ms});
-        const points = equityPoints({ledger, bars, spec: BTC_SPEC, window, dayOffsetMs: dayOffsetMs(config)});
+        const points = equityPoints({ledger, bars, spec: resolveSpec(config), window,
+            dayOffsetMs: dayOffsetMs(config)});
         const judged = RB.judgedReturns(points, bars.length ? bars.open[0] : null);
         const series = RB.judgedDailyDoc(committed.manifest.run_id, replayed.manifest.ledger_sha256,
             judged.returns).points;

@@ -5,7 +5,7 @@
 /**
  * The comparison of the reproduction check (section 5.1 of docs/go-no-go/forward-test-carry-testnet.md): a fresh run
  * of the frozen G2 carry config must give the committed fills "field for field" and the committed hedged-day series
- * "point for point". Pure: no file, no clock, no network. The run itself is in scripts/forward/carry-evaluate.js.
+ * "point for point". Pure: no file, no clock, no network. The run itself is in scripts/forward/carry-reproduce.js.
  */
 'use strict';
 
