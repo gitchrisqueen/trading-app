@@ -372,7 +372,7 @@ module.exports = {
         },
         // Carry paper test evaluation (issue #346, part 1 of 2). Floors just under measured 2026-12-05
         // (statements / branches / functions / lines). evaluate: 99.47 / 95.43 / 100 / 99.36. carry-evaluate:
-        // 96.96 / 88.33 / 90 / 96.87; the uncovered code is the command's own `require.main` start.
+        // 97.03 / 88.33 / 90.47 / 96.94; the uncovered code is the command's own `require.main` start.
         "**/src/forward/evaluate.js": {
             "statements": 99,
             "branches": 94,
