@@ -87,6 +87,18 @@ sections 1.1 and 1.5. The freeze block stays unfilled.
 | 9 | The same interface details in the build items |
 | 10 | The freeze block's exact format as the holdout guard now reads it. The 64-character id cap and the log lock |
 
+**Errata 2 of 2026-12-05 (#363).** Made, like the first, before the freeze block is filled and before point 0. It
+records the coordinator's rulings of 2026-12-05 on six gaps the reviewers of the first errata found. It adds no
+criterion, moves no threshold and changes no number of sections 1.1, 1.5 or 4. The freeze block stays unfilled.
+
+| Where | What errata 2 records |
+|---|---|
+| 3.1, 6 | A kill-switch file present at a start: with no ledger, nothing is written (an `ALERT` line, exit 0, no ledger created); with a ledger that has no `stopped` record, `stopped` is written with the file's cause, then exit 0 |
+| 3.3 | The clean-tree check's exact command, and what a dirty tree means before and after point 0 (the same attempt restarts; the watcher reports "start condition failed") |
+| 3.4 | A kill switch with `operator:RL<n>` writes its alert with code `RL<n>` |
+| 4.1, 5.3 | The `restart` alert's `positionUsd` is the position rebuilt from the whole ledger; the OF3 subset is used only in the OF3 and E4 comparison. A stop snapshot's `pointMs` is the open time of the stop bar |
+| 5.3, 3.2 | Confirmed as written: the reader's row-limit option is `maxRows`, and the stop-bar rule rounds the trip time up to the next whole minute |
+
 ## 1. What runs
 
 ### 1.1 The rule, as frozen
@@ -303,7 +315,9 @@ or at a stop, as sections 3.1 and 3.4 say.
   differs from that line. **Before point 0 the runner writes no record except that line**: no snapshot, no decision and
   no alert, restarts included. The one exception is a stop: a kill switch found before point 0 writes the `stopped`
   record after the POINT0 line (section 3.3 gives the same exception for OF4 and OF5). A kill-switch file that
-  already exists at a start makes the runner exit 0 as section 6 says. At point 0 it checks that the paper account is at its
+  already exists at a start makes the runner exit 0 as section 6 says. If no ledger exists yet, it writes nothing:
+  it prints an `ALERT` line and exits 0, and no ledger is created. If a ledger exists and holds no `stopped` record, it
+  first writes `stopped` with the file's cause (section 3.4), then exits 0 (errata 2). At point 0 it checks that the paper account is at its
   fixed start (the ledger holds only its POINT0 line, no position, equity exactly 1 BTC) and refuses to decide, as
   OF5, if not. The ledger half of that check runs once, **before the first point-0 try** (08:00:05), and a restart after that try
   does not repeat it; the account half (no
@@ -390,8 +404,8 @@ risk limit" (section 7).
 | OF1 | Missed decisions | 2 daily decisions in total not recorded by 08:03 UTC (one is allowed and recorded; a missed day is never caught up later in the day) |
 | OF2 | Ledger break | the ledger's hash chain does not verify, or a field outside a kind's allowlist is found, or a `paperFill` record (cause `rebalance`) has no `decision` record with action `trade` at its point (a stray fill over 10 USD is RL4 first, section 3.2). When it is found **at a start**, the runner writes one `ALERT` line and exits 0, writing no record; this holds for a real start, not for `--preflight`. The start checks only the chain and the allowlists; RL4 is checked after a decision or a snapshot (section 3.2) |
 | OF3 | Reconcile failure | after a restart, the position rebuilt from the `paperFill` records recorded before the last `snapshot` (those with a `seq` below the snapshot's) differs from that snapshot's `positionUsd` by more than 10 USD |
-| OF4 | Frozen state changed | the checkout's commit or the runner config's sha256, at start or at any daily check, differs from the forward frozen commit or the config hash in the freeze block; or the checkout has a modified or untracked file outside the state folder (the porcelain status of the checkout is not empty); or `package-lock.json`'s sha256 differs from the one in the runner config. The clean-tree check is made **at start only**, in the unit's `ExecStartPre=` as `git status --porcelain`, where any output fails the start (the state folder is outside the checkout, section 5.3, so it never shows): no
-runner code runs, so no record is written, and no OF4 `stopped` record exists for it. The runner checks the commit and the config hash (which carries the lockfile's sha256) at every start and daily; a mismatch there is the runner's OF4 stop |
+| OF4 | Frozen state changed | the checkout's commit or the runner config's sha256, at start or at any daily check, differs from the forward frozen commit or the config hash in the freeze block; or the checkout has a modified or untracked file outside the state folder (the porcelain status of the checkout is not empty); or `package-lock.json`'s sha256 differs from the one in the runner config. The clean-tree check is made **at start only**, in the unit's `ExecStartPre=` as `/bin/sh -c 'test -z "$(git status --porcelain)"'`, where any output fails the start (`git status --porcelain` itself exits 0 even when it prints, so the `test -z` wrapper is what fails it; the state folder is outside the checkout, section 5.3, so it never shows): no
+runner code runs, so no record is written, and no OF4 `stopped` record exists for it. Before point 0 the test has not started: the operator restores a clean tree and starts the same attempt, with no new attempt id. After point 0 the runner is simply down: the days it misses are handled by the missed-day and OF rules that already apply, and the operator restores a clean tree and restarts the same attempt. The watcher reports the reason as "start condition failed" (errata 2). The runner checks the commit and the config hash (which carries the lockfile's sha256) at every start and daily; a mismatch there is the runner's OF4 stop |
 | OF5 | Start state or venue | at point 0 the paper account is not at its fixed start (the ledger holds more than its POINT0 line, a position, or equity other than exactly 1 BTC; sections 3.1 and 6), or the main market's public API is unreachable for 48 hours |
 | OF6 | Fill not read | a `decision` with action `trade` has no `paperFill` because the fill bar could not be read by 08:30 (section 1.5). A failed decision read is a missed day (OF1), as the backtest skips a day with missing data, and is not an OF6 |
 
@@ -447,7 +461,7 @@ Every stop writes a `stopped` record with a `cause`, so that each way of stoppin
 | The runner trips RL1, RL2, RL4 or RL5 | `RL<n>` | Stopped by a risk limit |
 | The runner trips OF1 to OF6 | `OF<n>` | Incomplete |
 | Point P | `end` | judged on the criteria |
-| Kill-switch file, first line `operator:RL1`, `operator:RL2`, `operator:RL4`, `operator:RL5` or `operator:OF1` to `operator:OF6` | that string | Stopped by a risk limit, or Incomplete |
+| Kill-switch file, first line `operator:RL1`, `operator:RL2`, `operator:RL4`, `operator:RL5` or `operator:OF1` to `operator:OF6` | that string; for `operator:RL<n>` the `alert` written with the stop has code `RL<n>` (errata 2) | Stopped by a risk limit, or Incomplete |
 | Kill-switch file, first line `owner`, `operator:RL3`, `operator:RL6`, any other text, empty or unreadable | the RL1, RL2, RL4, RL5 or OF condition the runner finds on its next check, if one holds (whoever made the file); otherwise `owner` | as that condition, or Incomplete |
 | Runner dead, no `stopped` record | none is written; the evaluation takes the kill-switch file's first line, checks it against the same list, and re-reads the ledger: if an RL or OF condition held at the last snapshot it records that condition instead of `owner`; with no file the cause is `OF1` if the missed days reached 2, else `owner` | as above |
 
@@ -471,7 +485,7 @@ Fixed now. Every threshold below is computed by the evaluation command of sectio
 | E1 | Every daily decision recorded between 08:00:00 and 08:03:00 UTC (the `decision` record's `atMs`) | at most one missed | the `decision` records |
 | E2 | For every `paperFill` with cause `rebalance`: its amount equals the frozen rule's \|target - position\| from the decision's recorded equity and price, to 10 USD, and the position after it equals the target, to 10 USD. For a fill with cause `end` or `stop`: it is a buy for exactly the open short, at the bar that sections 3.1, 3.2 and 3.4 name, and the position after it is 0. No other fill exists | no exception | the `decision` and `paperFill` records |
 | E3 | *Replaced.* The old E3 compared the ledger with an exchange's transaction log and is removed (it needs real fills). New: B's daily equity rebuilt from the ledger's fills and the final public data equals the runner's `snapshot` for the same point within 0.01%, and every `paperFill`'s recorded price, fee and `realizedBtc` equal the rebuild's. Only points that have a runner `snapshot` are compared: a day with no 07:59 bar by the deadline has no snapshot and no decision, only a `read-failed` alert, counts as missed under OF1, and is not compared | no exception | `snapshot` and `paperFill` records, B |
-| E4 | After every restart at or after point 0, the position was rebuilt from the ledger (by the OF3 rule: the fills recorded before the last snapshot) and equalled the last snapshot's before any fill (the ledger holds an `alert` record, code `restart`, with the rebuilt position) | no exception | `alert` records |
+| E4 | After every restart at or after point 0, the position was rebuilt from the ledger (by the OF3 rule: the fills recorded before the last snapshot) and equalled the last snapshot's before any fill (the comparison uses the OF3-rule position, which the evaluation rebuilds itself from the ledger; the `alert` record with code `restart` stores the position rebuilt from the whole ledger, what the account holds, errata 2) | no exception | `alert` records |
 
 The test passes only if every criterion holds and the result is not "Too few to tell" (section 7).
 
@@ -746,14 +760,14 @@ the nominal bar was absent and a later one was used), `side`, `amount`, `open`, 
 account flat), `retries`.
 
 **`snapshot`** (at every 08:00 point before the decision, at P, at a stop, and after a restart): `reason` (`daily`,
-`end`, `stop` or `restart`), `pointMs` (null for a restart snapshot, and only for a restart snapshot; `ledger.js:164-167`), `markBarMs`, `markPrice` (the 07:59 close used), `balanceBtc`, `equityBtc`,
+`end`, `stop` or `restart`), `pointMs` (null for a restart snapshot, and only for a restart snapshot; `ledger.js:164-167`; for a stop snapshot, the open time of the stop bar, the bar used for the paper close, errata 2), `markBarMs`, `markPrice` (the 07:59 close used), `balanceBtc`, `equityBtc`,
 `equityUsd` (`equityBtc x markPrice`), `unrealizedBtc`, `positionUsd`, `averagePrice` (0 when the account is flat, the paper-account module's encoding; the ledger also
 accepts null, and only when flat), `realizedBtcCum`, `feesBtcCum`,
 `fundingBtcCum`, `fundingThroughMs` (the first bar not yet charged), `pendingFundingHours` (hour starts not yet
 accrued, at most 72), `peakEquityUsd`, `peakEquityBtc`, `drawdownUsd`, `drawdownBtc` (fractions, for RL5). Peaks update only on daily and end snapshots.
 
 **`alert`**: `code` (one of `read-failed`, `skipped-day`, `late-row`, `missing-bar`, `clock-skew`, `restart`, `RL1`, `RL2`,
-`RL4`, `RL5`, `OF1` to `OF6`), `pointMs` (or null), `positionUsd` (the rebuilt position, for `restart`; else null) and
+`RL4`, `RL5`, `OF1` to `OF6`), `pointMs` (or null), `positionUsd` (for `restart`, the position rebuilt from the whole ledger, what the account holds; the position rebuilt by the OF3 rule, from the fills recorded before the last snapshot, is used only in the OF3 and E4 comparison and is not stored; else null; errata 2) and
 `values` (an array of at most 4 finite numbers). The text of the `ALERT` line and its next action are fixed
 templates chosen by `code`, with only `values` filled in. No free text is stored.
 
@@ -828,7 +842,10 @@ this test neither needs nor closes any of them. They stay on #72 for the zone en
   day as missed, as a `read-failed` alert. A trade decision of the same day that has no fill is completed by the same fill read until 08:30
   (section 1.5), so a restart in that window does no harm. After a host reboot the unit starts with no login session (lingering). The runner exits with code 0
   after any stop of its own (a risk limit, an operational failure, the end of the test) and when the kill-switch file
-  or a `stopped` record exists at start, so `Restart=on-failure` never restarts a stopped test.
+  or a `stopped` record exists at start, so `Restart=on-failure` never restarts a stopped test. A kill-switch file at
+  a start with no ledger writes nothing (an `ALERT` line only, no ledger created); with a ledger that holds no
+  `stopped` record it writes `stopped` with the file's cause first (section 3.1, errata 2). A failed `ExecStartPre=`
+  clean-tree check is not a runner exit at all: the runner never runs (section 3.3).
 - **Runner constants, held in the hashed config** (section 5.1) and so fixed for the attempt: the restart-read
   deadline is 300 s, after which the runner exits 1 with no write (so `Restart=on-failure` starts it again). The
   restart read is the read of the funding rows and 1-minute bars that the rebuild needs; it follows the retry rule of
