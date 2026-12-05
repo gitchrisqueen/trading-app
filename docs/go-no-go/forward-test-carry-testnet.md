@@ -812,7 +812,7 @@ threshold and the approval id are fixed before that data exists; the guard recor
   the guard call and uses it only for the dead-runner cause of section 3.4: a line `owner`, `operator:RL3`, `operator:RL6`
   or any other number or text names no cause, and the ledger's condition or `owner` is used (errata 6, item 5; PR #392). A missing file, or no option, gives no named
   cause; any other read error gives an empty line, which names none. No other option exists
-  (`scripts/forward/carry-evaluate.js:125-207`, `:307`).
+  (`scripts/forward/carry-evaluate.js:125-189`, `:289`).
 - With `--reproduce` it runs the reproduction check of section 5.1 and makes no network call; nothing else in this
   list applies to that mode. It exits 0 on REPRODUCED and 1 on a mismatch, printing the count and the first differing
   row.
