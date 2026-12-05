@@ -276,7 +276,7 @@ exits, and the flatten step of section 3.4 applies. The verdict is "Stopped by a
 | OF2 | Ledger break | a fill, order or funding entry in the exchange's transaction log is missing from the ledger after one reconciliation; or the ledger's hash chain does not verify |
 | OF3 | Reconcile failure | after a restart, the exchange's position differs from the ledger's last position by more than 10 USD |
 | OF4 | Frozen state changed | the checkout's commit or the runner config's sha256, at start or at any daily check, differs from the forward frozen commit or the config hash in the freeze block |
-| OF5 | Venue | the test network unreachable for 48 hours, the account reset or its balance changed by anything other than fills, fees and funding, or the API key rejected |
+| OF5 | Venue | the subaccount under 2 BTC at point 0 (section 3.1), the test network unreachable for 48 hours, the account reset or its balance changed by anything other than fills, fees and funding, or the API key rejected |
 | OF6 | Main-market data | the main market's funding endpoint unreachable at 3 daily decisions in a row (each is a skip under `minCoverage`, as the backtest does when data are missing) |
 
 After an operational stop the cause may be fixed in a reviewed PR and the test started again as a new **attempt**,
@@ -461,7 +461,8 @@ forward frozen commit) and `CARRY_FWD_CONFIG_SHA256` (the runner config's sha256
 block into the unit before the pre-start checks; both are known before the freeze PR opens. The runner checks them at
 every start and at every daily check. The unit file itself is not hashed. The operator may set in it only
 `CARRY_FWD_EXPECTED_COMMIT`, `CARRY_FWD_CONFIG_SHA256`, `CARRY_FWD_POINT0` (section 3.1),
-`TRADING_KILL_SWITCH_FILE` (which must equal the config's value) and the `EnvironmentFile=` path of the key. The block
+`TRADING_KILL_SWITCH_FILE` and `DERIBIT_API_URL` (each must equal the config's value) and the `EnvironmentFile=` path of
+the key. The block
 names:
 
 - the forward frozen commit and the code it holds: the runner, the watcher, the flatten command, the evaluation command
@@ -591,7 +592,14 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
   2). It runs every start check of "Restart behaviour" above, then reads the account through `private/` read methods
   only, prints each result, and exits. It never sends an order, never records a decision, and writes nothing to the
   attempt's state folder. With `--scratch-state <empty folder>` it uses that folder, and a kill-switch path inside it,
-  in place of the config's, for that run only. The checks:
+  in place of the config's, for that run only. Every `--preflight` run below is made with the account-under-test key
+  (`API_KEY`, `API_SECRET`, through the helper above); a run refused by a start check stops before the key is read,
+  and a run that passes them reads the account. The host comes from `DERIBIT_API_URL` alone, as `src/app.js` reads
+  it today; the runner config records the expected host, and a difference between the two is itself a refusal. The
+  reboot and watcher checks need a running unit, which the real attempt cannot have before `CARRY_FWD_POINT0` exists.
+  They run on a **rehearsal unit**: a copy of `carry-fwd-testnet.service` with a throwaway valid `CARRY_FWD_POINT0`
+  (on or after 2026-12-09 08:00 UTC and later than the rehearsal), a scratch state folder and a scratch kill-switch
+  path, removed after the check. The checks, in this order:
   - reproduction (section 5.1): `node scripts/forward/carry-evaluate.js --reproduce` (no key);
   - account: `--preflight` with the account-under-test key (`API_KEY`, `API_SECRET`, through the helper above)
     reports flat, no open order, BTC only, at least 2 BTC;
@@ -603,18 +611,21 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
   - frozen state: `--preflight` with a wrong `CARRY_FWD_EXPECTED_COMMIT`, then a wrong `CARRY_FWD_CONFIG_SHA256`, is
     refused each time;
   - kill switch: `--preflight --scratch-state <dir>` with the scratch kill-switch file present reports it and exits 0;
-  - state folder: `--preflight` is refused if the attempt's state folder is not empty or its kill-switch path exists
-    (this is what makes a new attempt start clean, section 3.3);
-  - reboot: after the operator reboots the host with no login session, `systemctl --user status
-    carry-fwd-testnet.service` and its journal show the runner started, read the key from its `EnvironmentFile=`, and
-    is waiting for point 0;
-  - watcher: `systemctl --user stop carry-fwd-testnet.service` before point 0 makes `carry-fwd-watch.timer` post its
-    `ALERT` to the alert channel within about an hour (the ledger holds no `stopped` record, so the watcher does not
-    stand down); the operator then starts the unit again;
+  - reboot (rehearsal unit): after the operator reboots the host with no login session, `systemctl --user status`
+    of the rehearsal unit and its journal show the runner started, read the key from its `EnvironmentFile=`, and is
+    waiting for its throwaway point 0;
+  - watcher (rehearsal unit, with the watcher pointed at the scratch ledger): `systemctl --user stop` of the rehearsal
+    unit makes the watcher post its `ALERT` to the alert channel within about an hour (the scratch ledger holds no
+    `stopped` record, so the watcher does not stand down). Then the rehearsal unit, its scratch folder and its
+    kill-switch path are removed, and the watcher is pointed back at the attempt's ledger;
   - smoke: `node scripts/forward/carry-flatten.js --smoke --log <smoke log>` with the smoke key (above) places one 10
     USD market order, its reversal, and one flatten on the smoke subaccount. `--smoke` takes no `--cause` and refuses
     `--ledger`, so it cannot touch the attempt's ledger; the order ids and fills from the smoke log go into the freeze
     block. The account under test starts untouched;
+  - state folder, the **last** check on the real attempt: `--preflight` without `--scratch-state` is refused if the
+    attempt's state folder is not empty or its kill-switch path exists (this is what makes a new attempt start clean,
+    section 3.3). No earlier check writes to that folder, so it is still empty at point 0. After the freeze PR merges,
+    the operator sets `CARRY_FWD_POINT0` and starts the real unit;
   - for an attempt after the first, every check above is repeated.
 
 ## 7. The verdict table
