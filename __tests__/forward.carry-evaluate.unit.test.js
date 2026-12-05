@@ -607,6 +607,34 @@ describe('E1 to E4', () => {
                 .toEqual(['restart alert position differs from the whole-ledger position']);
         });
 
+        test('a flat ledger (expected 0): a coercible bad value is flagged, exactly 10 off passes', () => {
+            const flat = (alertPosition, snapshotPosition) => {
+                const b = inMemory({days: 20, rate: always});
+                const first = b.records.snapshot.find((s) => s.reason === 'daily');
+                expect(b.records.paperFill.every((f) => f.seq > first.seq)).toBe(true);
+                if (snapshotPosition !== undefined) {
+                    first.positionUsd = snapshotPosition;
+                }
+                b.records.alert.push({seq: first.seq + 0.1, kind: 'alert', atMs: 1, code: 'restart',
+                    pointMs: first.pointMs, positionUsd: alertPosition, values: []});
+                b.records.snapshot.push(Object.assign({}, first, {seq: first.seq + 0.2, reason: 'restart'}));
+                return evaluate(b).criteria.E4;
+            };
+            expect(flat(0)).toMatchObject({pass: true, exceptions: []});
+            [null, '0', '', undefined].forEach((bad) => {
+                expect(flat(bad).exceptions.map((x) => x.what))
+                    .toEqual(['restart alert position differs from the whole-ledger position']);
+            });
+            [null, '0', ''].forEach((bad) => {
+                expect(flat(0, bad).exceptions.map((x) => x.what))
+                    .toEqual(['rebuilt position differs from the last snapshot']);
+            });
+            expect(flat(10).pass).toBe(true);
+            expect(flat(10.01).pass).toBe(false);
+            expect(flat(0, 10).pass).toBe(true);
+            expect(flat(0, 10.01).pass).toBe(false);
+        });
+
         test('two restarts with a later fill between them: each alert against its own ledger position', () => {
             const b = inMemory({days: 20, rate: always});
             const [f0, f1] = b.records.paperFill;

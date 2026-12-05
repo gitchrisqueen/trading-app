@@ -91,7 +91,7 @@ sections 1.1 and 1.5. The freeze block stays unfilled.
 records the coordinator's rulings of 2026-12-05 on six gaps the reviewers of the first errata found. It adds no
 criterion, moves no threshold and changes no number of sections 1.1, 1.5 or 4. The freeze block stays unfilled. The
 last two rows of the table were added by #366 on the same day, also before the freeze block is filled: they are not
-among those six rulings.
+among those six rulings. The second of them changes how E4 is evaluated: E4 now makes two checks per restart alert.
 
 | Where | What errata 2 records |
 |---|---|
