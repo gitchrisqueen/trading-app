@@ -262,8 +262,12 @@ cancels any open order, closes the position with one reduce-only market order, w
 | OF6 | Main-market data | the main market's funding endpoint unreachable at 3 daily decisions in a row (each is a skip under `minCoverage`, as the backtest does when data are missing) |
 
 After an operational stop the cause may be fixed in a reviewed PR and the test started again as a new **attempt**,
-from point 0, under a new freeze block that the operator files in a new freeze PR. Every attempt's ledger and result
-are reported. At most two attempts; a third needs the owner's approval. A risk-limit stop is never retried.
+from point 0, under a new freeze block that the operator files in a new freeze PR. A new attempt uses a new attempt id,
+a new, empty state folder (so a new ledger with no `stopped` record) and a new kill-switch path, all in the new runner
+config and its sha256. The old folder and kill-switch file stay untouched as the record of the stopped attempt. Without
+this, the runner would find the old `stopped` record or kill-switch file and exit at start (section 6). Every attempt's
+ledger and result are reported. At most two attempts; a third needs the owner's approval. A risk-limit stop is never
+retried.
 
 ### 3.4 Who may stop it
 
@@ -283,7 +287,7 @@ are reported. At most two attempts; a third needs the owner's approval. A risk-l
 3. If the subaccount still holds a position: run the flatten command (section 9, item 9). It sends one reduce-only
    market order to `test.deribit.com` only, for the whole position, and appends it to the ledger as `manual-flatten`.
    The owner, or the operator under the condition above, may run it. RL4 and the "Never" row of section 1.5 exempt it.
-4. Leave the kill-switch file in place. The attempt is over.
+4. Leave the kill-switch file in place. The attempt is over. A later attempt never reuses it (section 3.3).
 
 ## 4. The pass bar
 
@@ -408,8 +412,8 @@ nothing else. That PR's merge starts the clock for point 0 (section 3.1). The ru
 tree. It reads the two values OF4 compares against from the unit's environment: `CARRY_FWD_EXPECTED_COMMIT` (the
 forward frozen commit) and `CARRY_FWD_CONFIG_SHA256` (the runner config's sha256). The operator copies both from the
 block into the unit before the pre-start checks; both are known before the freeze PR opens. The runner checks them at
-every start and at every daily check. The unit file itself is not hashed; any change to it is recorded in the ledger
-as an `ALERT` at the next start. The block names:
+every start and at every daily check. The unit file itself is not hashed; what it may change is limited to those two
+values, the key file and the paths the runner config already fixes. The block names:
 
 - the forward frozen commit and the code it holds: the runner, the watcher, the flatten command, the evaluation command
   and the guard purpose, each with the merge commit of its PR;
@@ -523,6 +527,8 @@ neither needs nor closes those items. They stay on #72 for the zone engine's own
   - the unit refuses a non-test host (a dry start with a wrong host);
   - after a reboot with no login session, the unit starts and reads the key from its `EnvironmentFile=`;
   - the runner refuses to start when `CARRY_FWD_EXPECTED_COMMIT` or `CARRY_FWD_CONFIG_SHA256` does not match;
+  - for an attempt after the first: the state folder is new and empty, and the kill-switch path in the config does not
+    exist;
   - the kill switch halts it (one start with the file present);
   - stopping the unit makes the watcher post its `ALERT` within about an hour;
   - one manual smoke order and its reversal, and one run of the flatten command, on a **different** test subaccount,
