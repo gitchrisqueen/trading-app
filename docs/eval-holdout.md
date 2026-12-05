@@ -53,6 +53,20 @@ read allowed by `withGonogoRead`, is described in [eval-gonogo.md](eval-gonogo.m
 
 Each line records the time, approval id, range, the git commit SHA of the code, the boundary in force, a read count, a `repeat` flag, and `prev`, the SHA-256 of the previous line (64 zeros for the first). Call the guard once per run: a second call with the same id is refused.
 
+## The forward purpose
+
+The carry paper forward test reads main-market data that was recorded after the go/no-go read. It calls the guard once, with purpose `forward`:
+
+```js
+assertRangeAllowed({ from, to, purpose: 'forward', approvalId }, { now: new Date() });
+```
+
+- The approval id is the owner's id for that test (`ruling-279-2026-12-05`). One call per id: a second call with the same id is refused (`APPROVAL_REUSED`). An id spent by a go/no-go read cannot be reused here, and the reverse.
+- `from` must be at or after 2026-12-01 08:00 UTC (the end of the spent holdout, `FORWARD_START`), and both `from` and `to` are required. An earlier start is refused (`FORWARD_TOO_EARLY`) before any data is read. A missing id is refused (`NO_APPROVAL`).
+- Every call is logged in `eval/holdout-access.jsonl` with purpose `forward`, in the same hash chain, allowed or refused. The line adds `outcome` (`allowed` or `refused`) and `refusal` (the error code, or `null`). A refused call does not spend its id. The guard still throws before logging when the time or commit SHA is missing, or when the log does not verify.
+- A forward read opens no grant: `research` reads still refuse the holdout. Forward lines never count as go/no-go reads, so they cannot make a go/no-go read look like a repeat. `npm run eval:holdout` prints the forward counts on a separate line.
+- `verifyLog()` also fails a forward line that starts before `FORWARD_START`, or that spends an id twice.
+
 ## What burns the holdout
 
 A holdout is burned once anyone has looked at it and then changed a decision because of it. The log shows looks, not intent, so the rule is simple:
