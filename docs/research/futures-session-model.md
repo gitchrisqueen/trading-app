@@ -110,7 +110,8 @@ of the contract month.
     between R1 and R2 at 110.00 to 111.00. After R1, the engine reads Z1 at 99.50 to 100.50 and Z2 at 110.00 to 111.00.
     After R2, it reads Z1 at 99.00 to 100.00 (shift `d1 + d2 = +1.00`) and Z2 at 109.50 to 110.50 (shift `d2` only).
     A long entry at each zone's top (proximal) edge, placed after R2 on C, is at 100.00 for Z1 (its original 99.00
-    plus `d1 + d2 = +1.00`) and at 110.50 for Z2 (its original 111.00 plus `d2 = -0.50`). Both are prices on C. Nothing
+    plus `d1 + d2 = +1.00`) and at 110.50 for Z2 (its original 111.00 plus `d2 = -0.50`). The bottom (distal) edges on C are 99.00 for Z1 (98.00 plus `d1 + d2`) and 109.50 for Z2 (110.00 plus `d2`); a
+    long stop sits beyond them. All of these are prices on C. Nothing
     dated after `t` is used: at a time between R1 and R2, `d2` does not exist yet.
   - **Open positions and resting orders across a roll.** The roll is decided at the close of a session and takes effect
     at the next open: close the old contract and open the same size on the new one at the open, count both commissions
