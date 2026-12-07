@@ -307,7 +307,7 @@ module.exports = {
             "functions": 100,
             "lines": 98
         },
-        // Order-event log (issue #313): measured 100 / 97.02 / 100 / 100.
+        // Order-event log (issue #313): measured 100 / 97.14 / 100 / 100.
         "**/src/orderlog.js": {
             "statements": 99,
             "branches": 96,

@@ -11,8 +11,12 @@ exchange reported (fills, cancels, refusals). Code: `src/orderlog.js`; tests: `_
 | `ORDER_LOG_FILE` | Absolute path outside the repository, for example `/var/lib/trading-app/orders-hourly.jsonl`. One file per account. Unset: the log is inert and nothing is written (backtests and tests are unaffected). |
 | `ORDER_LOG_ACCOUNT` | A short label for the account, such as `hourly`, `daily` or `carry`: lower-case letters, digits, `-` or `_`, at most 32 characters. Required when `ORDER_LOG_FILE` is set. |
 
-A relative path, a path inside the repository or a missing or malformed account label stops the start with an error,
-before any order. The live gate (`src/engine/livegate.js`) is unchanged; the log never decides whether an order goes.
+When the Deribit connector is built, the start stops with an error, before any order, on any of these: a relative
+path; a path inside the repository, also through a linked directory; a missing or malformed account label; a directory
+that does not exist; a file that cannot be opened for append (`ORDER_LOG_FILE is not writable: <reason>`). That check
+opens the file once, so it exists (empty, mode 0600) from the start. A write that fails later, for example on a full
+disk, is reported as below. The live gate (`src/engine/livegate.js`) is unchanged; the log never decides whether an
+order goes.
 
 ## Writing
 
@@ -50,3 +54,20 @@ connection's own key and secret are replaced by `[redacted]`. A `reason` keeps o
 
 Matching a line to a backtest-style rejection is by label and time, as `docs/backtest-metrics.md` describes; the
 in-memory `getRejections()` list is unchanged.
+
+## Operating it
+
+- **Directory.** The operator creates it before the start, owned by the user the bot runs as, mode 0700, for example
+  `install -d -m 0700 /var/lib/trading-app`. The bot never creates a directory. Put it on local disk: every event is
+  written and fsynced synchronously, before the order call returns or the engine sees the order update, so a slow or
+  network mount slows order handling.
+- **Health.** A start that passed the check above has an empty file. The first line appears with the first order
+  call, not at start. Watch stderr for `[OrderLog] ALERT`: each such line is an event that is not on disk, so the log
+  is incomplete from that point. A run with no ALERT line and no order calls has an empty file.
+- **Size and rotation.** The file only grows; there is no built-in rotation or size cap. Rotate it only while the bot
+  is stopped (move the file away; the next start creates a new one). A full disk makes every write fail with an ALERT
+  line; trading goes on.
+- **Reading.** Parse line by line. A process killed in the middle of a write can leave a last line that is not
+  complete JSON; skip it.
+- **Turning it off (rollback).** Unset `ORDER_LOG_FILE` and restart. Nothing else changes: no other code path reads
+  the file, and there is nothing to migrate. Reverting the change removes the variable's effect the same way.

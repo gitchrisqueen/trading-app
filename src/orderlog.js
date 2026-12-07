@@ -53,8 +53,9 @@ function reasonText(error) {
 
 class OrderLog {
     /**
-     * The log the environment asks for: inert when ORDER_LOG_FILE is unset. Throws on a bad setting, so a run that
-     * asked for a log never starts without one.
+     * The log the environment asks for: inert when ORDER_LOG_FILE is unset. Throws on a bad setting (a relative path,
+     * a path inside the repository, also through a linked directory, a bad account label) and on a path that cannot be
+     * opened for append, so a run that asked for a log never starts without one. The file is opened once here.
      * @param {Object} env
      * @param {Object} [options] {fs, now, secrets: strings to redact wherever they appear}
      * @returns {OrderLog}
@@ -64,14 +65,31 @@ class OrderLog {
         if (!file) {
             return new OrderLog(Object.assign({}, options, {file: null}));
         }
-        const fromRoot = path.relative(REPO_ROOT, path.resolve(String(file)));
-        if (!path.isAbsolute(String(file)) || !fromRoot.startsWith('..')) {
-            throw new Error('ORDER_LOG_FILE must be an absolute path outside the repository');
+        const outside = 'ORDER_LOG_FILE must be an absolute path outside the repository';
+        if (!path.isAbsolute(String(file))) {
+            throw new Error(outside);
         }
         if (!ACCOUNT_PATTERN.test(env.ORDER_LOG_ACCOUNT || '')) {
             throw new Error('ORDER_LOG_ACCOUNT must be a short label: lower-case letters, digits, - or _');
         }
-        return new OrderLog(Object.assign({}, options, {file: String(file), account: env.ORDER_LOG_ACCOUNT}));
+        const fileSystem = options.fs || fs;
+        const log = new OrderLog(Object.assign({}, options, {file: String(file), account: env.ORDER_LOG_ACCOUNT}));
+        let dir;
+        try {
+            dir = fileSystem.realpathSync(path.dirname(path.resolve(String(file))));
+        } catch (error) {
+            throw new Error(`ORDER_LOG_FILE is not writable: ${error.message}`);
+        }
+        const fromRoot = path.relative(fs.realpathSync(REPO_ROOT), dir);
+        if (fromRoot !== '..' && !fromRoot.startsWith('..' + path.sep)) {
+            throw new Error(outside);
+        }
+        try {
+            fileSystem.closeSync(log._open());
+        } catch (error) {
+            throw new Error(`ORDER_LOG_FILE is not writable: ${error.message}`);
+        }
+        return log;
     }
 
     constructor({file = null, account = null, fs: fileSystem = fs, now = Date.now, secrets = []}) {
@@ -195,10 +213,14 @@ class OrderLog {
         return text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text;
     }
 
-    _append(line) {
+    _open() {
         const c = fs.constants;
         // O_NOFOLLOW: never write through a link planted at the path
-        const fd = this._fs.openSync(this._file, c.O_WRONLY | c.O_APPEND | c.O_CREAT | c.O_NOFOLLOW, 0o600);
+        return this._fs.openSync(this._file, c.O_WRONLY | c.O_APPEND | c.O_CREAT | c.O_NOFOLLOW, 0o600);
+    }
+
+    _append(line) {
+        const fd = this._open();
         try {
             this._fs.fchmodSync(fd, 0o600);
             const bytes = Buffer.from(line);
@@ -211,7 +233,7 @@ class OrderLog {
         }
         if (!this._dirSynced) {
             // The first line may have created the file: make its directory entry durable too
-            const dir = this._fs.openSync(path.dirname(this._file), c.O_RDONLY);
+            const dir = this._fs.openSync(path.dirname(this._file), fs.constants.O_RDONLY);
             try {
                 this._fs.fsyncSync(dir);
             } finally {
