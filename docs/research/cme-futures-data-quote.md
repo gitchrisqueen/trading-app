@@ -21,10 +21,13 @@ reportedly taught on equity-index and metals futures (ES, NQ, gold). Issue #403 
 
 ## 2. Date range
 
-- **Recommended: 2019-05-01 to the day of purchase** (about 7.6 years).
+- **Recommended: replay from 2019-05-01, so buy from 2018-12-01 to the day of purchase** (about 8 years).
   The BTC research period starts at 2019-05-01 08:00 UTC and the last BTC test window ends at 2025-11-01
-  (`docs/go-no-go/preregistration.md`, section 3). Using the same start makes the BTC and futures results cover the
-  same years (2020 crash, 2022 rate cycle, 2024 to 2026), so any difference is the market, not the sample.
+  (`docs/go-no-go/preregistration.md`, section 3). Using the same replay start makes the BTC and futures results cover
+  the same years (2020 crash, 2022 rate cycle, 2024 to 2026), so any difference is the market, not the sample. The
+  extra five months before 2019-05-01 are the warm-up: the `daily` preset keeps 93 days of daily history
+  (`HISTORY_DAYS_DEFAULT`, `src/engine/market.js`), so data must start at least 93 days, about 2019-01-27, before the
+  first replayed day. The purchase must include the contract that was front month on 2018-12-01 and the one after it.
 - The BTC holdout starts 2025-12-01 and is spent for BTC (`eval/holdout.json`). For futures it is a different
   question: question 3 of #403 wants a new pre-registered test after a boundary **the owner sets**. So buy through
   today, and the owner picks the boundary before anyone looks at data after it. The existing holdout guard blocks
@@ -46,7 +49,7 @@ reportedly taught on equity-index and metals futures (ES, NQ, gold). Issue #403 
 | Bar behaviour | Built from trades. No trade in a minute means no record. `ohlcv-1d` uses UTC dates, not the exchange session, so build daily bars from 1-minute bars | https://databento.com/docs/schemas-and-data-formats/ohlcv |
 | Symbology | `ES.FUT` for all contracts (spreads included); continuous `ES.c.0` (calendar), `ES.n.0` (open interest), `ES.v.0` (volume), all **unadjusted** | https://databento.com/docs/standards-and-conventions/symbology |
 | Formats | DBN, CSV, JSON; CSV and JSON are billed at the smaller binary size | https://databento.com/docs/faqs/usage-pricing-and-data-credits |
-| Usage-based price | Historical data is billed in dollars per GB of uncompressed binary data, no subscription. The public pages give only "from $0.50/GB" for CME history as a floor; the per-schema rates sit behind the portal (Browse, dataset page, Data request) or `metadata.get_cost`, which needs an API key and so an account | https://databento.com/docs/faqs/usage-pricing-and-data-credits, https://databento.com/docs/api-reference-historical/metadata/metadata-get-cost |
+| Usage-based price | Historical data is billed in dollars per GB of uncompressed binary data, no subscription. The futures page says CME history is "from $0.50/GB" (the lowest rate across schemas, not the `ohlcv-1m` rate; https://databento.com/futures, read 2026-12-07); the per-schema rates sit behind the portal (Browse, dataset page, Data request) or `metadata.get_cost`, which needs an API key and so an account | https://databento.com/docs/faqs/usage-pricing-and-data-credits, https://databento.com/docs/api-reference-historical/metadata/metadata-get-cost |
 | Free credit | $125 for a new account, valid 6 months, usable on historical data | https://databento.com/docs/faqs/usage-pricing-and-data-credits |
 | Standard plan | **$199 per month**, monthly term, "No license fees"; lists 16+ years of L0 data (OHLCV, definitions, statistics) as included | https://databento.com/catalog/cme/GLBX.MDP3 |
 | Higher plans | Plus $1,750 per month and Unlimited $4,500 per month, both annual contracts | same page |
@@ -64,16 +67,18 @@ about 352,000 bars or 20 MB a year for one contract series.
 
 | Range | One series | ES + NQ + GC front series only | With the next contract around each roll (about 2 times) |
 |---|---|---|---|
-| 2019-05-01 to 2026-12-04 (7.6 years) | at most 0.15 GB | at most 0.45 GB | at most 0.9 GB |
+| 2018-12-01 to 2026-12-04 (8.0 years; the arithmetic below uses 7.6 for the replay span, so treat the sizes as 5 percent low) | at most 0.15 GB | at most 0.45 GB | at most 0.9 GB |
 | 2010-06-06 to 2026-12-04 (16.5 years) | at most 0.33 GB | at most 1.0 GB | at most 2.0 GB |
 
 Gold trades fewer minutes overnight, so its real size is smaller. Definitions and statistics add a small amount (a few
 thousand contract records, one row per contract per day), to be priced with `get_cost`.
 
-Cost range for the recommended range: at the $0.50 per GB floor, under $1; at a rate of 100 dollars per GB (an
-assumption, not a published figure) up to $90. If the owner finds the real rate is above about 130 dollars per GB for
-the larger sizes, the **Standard plan for one month at $199** is a hard ceiling on this purchase, because it lists the
-same L0 history as included, and it can be cancelled after a month (monthly term). The exact figure is one free
+Cost = rate x size, and the `ohlcv-1m` rate is not public. Two illustrations (estimates, not quotes): at the
+"from $0.50/GB" lowest rate the 1 GB case costs about $0.50; at an assumed 100 dollars per GB (not a published
+figure) it costs about $100. The **Standard plan for one month at $199** caps the spend: it lists the same L0 history as
+included, it is a monthly term, and the owner can cancel after a month. The usage-based route is cheaper whenever
+rate x size is under $199, and the $125 credit covers it whenever rate x size is under $125 (for 1 GB, a rate under
+about $125 per GB). The exact figure is one free
 `get_cost` call after sign-up, so the owner (or a person he names) should run that call before paying anything.
 
 **Licence.** The pages say a licence is not required to access historical data, and that Standard includes personal use
@@ -96,10 +101,10 @@ hours quoted in the session design come from CME pages found by search and are c
 
 Costs are the dollars the owner pays and the owner's own time. Agent time is not counted.
 
-1. **Recommended: Databento, 2019-05-01 to today, `ohlcv-1m` + `definition` + `statistics` for ES, NQ and GC, with a
+1. **Recommended: Databento, 2018-12-01 to today (replay from 2019-05-01), `ohlcv-1m` + `definition` + `statistics` for ES, NQ and GC, with a
    $199 ceiling.**
-   - Cost: **$0 to $199**. Under the $125 new-account credit if the `ohlcv-1m` rate is below about $130 per GB
-     for 0.9 GB (estimate; the rate is not public). Hard ceiling: Standard plan for one month, $199 (cancel after).
+   - Cost: **$0 to $199**. Under the $125 new-account credit if the `ohlcv-1m` rate is below about $125 per GB
+     for 1 GB (estimate; the rate is not public). Hard ceiling: Standard plan for one month, $199 (cancel after).
    - Owner time: about 30 minutes: create the account, run one `get_cost` call or read the Data request page, approve the
      number. The agent then fetches the data.
    - Why first: the only option that gives unadjusted per-contract bars, definitions and settlement statistics, which
@@ -122,7 +127,21 @@ Costs are the dollars the owner pays and the owner's own time. Agent time is not
 FirstRate is held out of the options only because its one-off price is not public. If the owner asks the checkout page
 for the ES, NQ and GC price, it can replace option 2.
 
-## 6. What does not change
+## 6. Notes for whoever fetches the data
+
+- `ES.FUT` includes calendar spreads. Keep outright futures only, using the `instrument_class` of the `definition`
+  record.
+- Statistics can arrive more than once per date (preliminary, then final). Use the last record and its final flag, and do
+  not convert `ts_ref` to a local time (https://databento.com/docs/venues-and-datasets/glbx-mdp3). The Friday session's
+  settlement arrives on the Sunday.
+- The `ohlcv-1m` page says `ts_event` is the inclusive start of the bar. Confirm that on a sample before building the
+  CSV, because the repo's `time_ms` is the minute start.
+- Kibot, FirstRate and Portara timestamps: the time zone is not stated on the pages read. Confirm it from a free sample
+  before aligning with the Central-time session design.
+- The account and its API key are the owner's to create. Store the key with the credential tool the owner's rules name,
+  never in the repo, a log or a chat.
+
+## 7. What does not change
 
 - No purchase, subscription or sign-up happens under #403 without the owner's yes.
 - No CME data goes into the repo. `data/` is gitignored (`.gitignore`, `/data/`).

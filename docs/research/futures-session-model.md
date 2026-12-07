@@ -50,7 +50,7 @@ are US Central Time (CT), the exchange's time zone for these products.
 
 Presets (`src/engine/market.js`, `TIMEFRAME_PRESETS`): `daily` is HTF `1D`, ITF 60, LTF 15; `hourly` is HTF 60, ITF 15,
 LTF 5. The aggregator today buckets by `floor(time / tf) * tf` in UTC with a fixed per-timeframe minute offset
-(`src/backtest/aggregator.js`, "Alignment rule").
+(`src/backtest/aggregator.js`; the rule is described under "Alignment rule" in `docs/backtest-data.md`).
 
 | Timeframe | Rule | Note |
 |---|---|---|
@@ -85,19 +85,42 @@ of the contract month.
 
 - A roll never happens inside a session or while a position is open without a **roll order**: close on the old
   contract, open the same size on the new one, cost counted (two commissions plus the spread). Same rule as #402.
-- **Refuse a contract inside its last N days** (N is a parameter, recorded in the manifest), as #402 does.
-- **Back-adjustment for zones; the held contract for fills.**
-  - Zone detection reads a continuous series built by adjusting every earlier contract by the price difference at each
-    roll (difference adjustment), so a roll does not create a fake gap or a fake zone. Design choice: **difference**
-    (absolute) adjustment, because it keeps every bar's range in real points, so ATR-based strength and the zone-width
-    rules are unchanged. Ratio adjustment keeps percentages instead; run it as a sensitivity check, not the default.
-    FirstRate and Portara both sell the continuous series both ways (see the quote); Databento sells unadjusted data and
-    the repo builds the adjustment, which is what the next point needs anyway.
-  - Orders and fills use the **unadjusted** prices of the contract actually held, from the same 1-minute files. A zone
-    boundary is mapped back from adjusted to unadjusted price by the adjustment in force on the day the order is
-    placed, with the offset recorded per order.
-  - A zone is not re-written when a later roll adds another adjustment; it keeps the offset it was detected with, so
-    the series the engine reads at time `t` equals what a trader had at time `t` (no lookahead from later rolls).
+- **Refuse a contract inside its last N trading days.** N is a parameter recorded in the manifest. Proposed default
+  (a design choice, untested): 5 trading days. For ES and NQ, count back from the last trading day; they are
+  quarterly index futures believed to be cash-settled (**to verify** on the CME specification pages, which timed out
+  on 2026-12-07). For GC count back from **first notice day**, not the last trading day: gold futures are physically
+  delivered (**to verify**; the GC page read on 2026-12-07 gives only the last trading day, 12:30 CT on the third last
+  business day of the contract month), and a trader leaves before the notice period. GC trades most in the
+  bi-monthly cycle, so a volume rule skips the thin months by itself.
+- **Back-adjustment for zones; the held contract for fills.** One rule, stated as of time `t`:
+  - **The engine's basis is the currently held contract, unadjusted.** The engine at time `t` reads the held contract's
+    bars as they traded. Every earlier bar, and every zone detected earlier, is shifted by the sum of the roll
+    differences `d` of the rolls dated on or before `t`. A later roll is never applied to what the engine saw earlier,
+    so there is no lookahead.
+  - **Roll difference.** `d = close_new - close_old`, the 1-minute closes of the new and old contract at the last minute
+    of the roll-decision session in which both traded (fall back to the last earlier minute in which both did). Not
+    the settlement: it keeps the formula inside the 1-minute files the runner already loads.
+  - **Worked example (made-up numbers).** Contract A trades at 100.00; a zone sits at 98.00 to 99.00. At the roll, B
+    closes at 101.50 where A closes at 100.00, so `d = +1.50`. From the next session the zone reads 99.50 to 100.50 and
+    B trades at 101.50: the zone's top edge is still 1.00 below the price, as it was before the roll. An order placed from that
+    zone is placed at its B price, 99.50, which is B's real tick-grid price, because `d` is a difference of two
+    tick-grid prices and so is itself on the grid.
+  - **Open positions and resting orders across a roll.** The roll is decided at the close of a session and takes effect
+    at the next open: close the old contract and open the same size on the new one at the open, count both commissions
+    and the spread, and re-place every protective stop and resting order at its old price plus `d`. A position is never
+    left on a contract that is about to be refused.
+  - **Roll decision (volume rule).** Roll when the next contract's volume in the session just ended exceeds the held
+    contract's. Once rolled, never roll back (this is the hysteresis; without it two contracts of similar volume flip
+    daily). The decision uses only volume known at the session close.
+  - **Tick check.** Tick size and point value come from the `definition` record. Before any run, they must equal CME's
+    specification (checked once, by hand, and recorded in the manifest); a mismatch stops the run. The ratio-adjusted
+    sensitivity run puts prices off the grid, so it rounds a stop away from the market and an entry toward it, to the
+    nearest tick.
+  - **Difference versus ratio.** Difference adjustment keeps every bar's range in real points, so ATR-based strength and
+    zone width are unchanged. Over a long history it can make early prices negative and it changes percent returns;
+    ratio adjustment avoids both and is the sensitivity run, not the default. FirstRate sells three versions of its
+    continuous series (see the quote) and Portara's page lists zero, back, forward and ratio adjustment for continuous
+    daily series; Databento sells unadjusted data, so the repo builds the adjustment itself.
 - **Relation to #402.** Issue #402 designs the same split (a back-adjusted continuous series for zones, the traded
   contract for fills, a roll rule, a refusal near expiry) for Deribit's dated BTC futures. The two should share one
   roll module and one "contract map" file (contract, first day held, last day held, adjustment): the venue differs, the
@@ -107,12 +130,22 @@ of the contract month.
 
 ## 5. Holidays and early closes
 
-- CME publishes a holiday calendar with closed days and early closes (equity index and metals differ on some days).
-  **The table is not reproduced here** because it changes each year and the CME pages were not all readable. Design
-  rule: load it from a versioned file (`data/cme/calendar-<year>.json`, gitignored, built from CME's published
-  calendar) and key it by trade date, with the session open and close times for that date.
-- A **closed day** has no bars and no daily candle. An **early close** gives a shorter session and a daily candle that
-  closes at that earlier time, which is still "the exchange session close". A shorter daily bar is not an error.
+- CME publishes a holiday calendar. On many US holidays Globex does not close: equity-index and metals products run an
+  **abbreviated session**, and the trade date of that session follows CME's calendar, not the "date the session ends"
+  rule of section 2. **To verify** on CME's holiday calendar: how a Monday-holiday weekend is dated and which products
+  close outright. The table is not reproduced here because it changes each year and the CME pages were not all
+  readable.
+- Design rule: the session model reads a versioned file, `data/cme/calendar-<year>.json` (gitignored), built by a new
+  script `scripts/data/build-cme-calendar.js` from CME's published calendar. One entry per trade date and product
+  family: `trade_date`, `session_open_utc`, `session_close_utc`, `closed` (true or false), `early_close` (true or
+  false), `halts` (a list of `[start_utc, end_utc]` pairs for halts inside a session). The calendar is the single
+  source for the trade date, the daily bucket and the expected minutes; section 2's rule is only the default for a
+  date the calendar marks as a normal session.
+- ES and NQ may have a short halt inside the session (a price-limit or scheduled halt; **to verify** on CME's
+  equity-index pages). If one exists it is a `halts` entry, and its minutes are expected-missing, not a data gap.
+- A **closed day** has no bars and no daily candle. An **early close** or abbreviated session gives a shorter daily
+  candle that closes at that earlier time, which is still "the exchange session close". A shorter daily bar is not an
+  error.
 - The run refuses to start if a date in its range is missing from the calendar, so a missing holiday is not silently
   treated as 23 hours of missing data.
 - The minimum check to run first: count 1-minute bars per trade date against the calendar's expected session length
@@ -139,6 +172,7 @@ is new work (section 7).
 | `src/backtest/simbroker.js` | Fees as a fraction of notional | Per-contract commission option; roll orders |
 | `scripts/backtest/run.js` | `startingEquityBTC`, `instrument`, `venue` | Start equity in USD for the linear spec; `venue: cme`; contract-map input; roll parameters in the normalised config and its hash |
 | `src/backtest/holdout.js`, `eval/holdout.json` | One global boundary, 2025-12-01, for every instrument | A boundary per instrument (or per venue), so futures data after 2025-12-01 can be used for research until the owner sets the futures boundary; the BTC boundary must not move |
+| New `scripts/data/build-cme-calendar.js` | none | Builds `data/cme/calendar-<year>.json` (fields in section 5) from CME's published calendar |
 | A new roll module | none | Volume and calendar rolls, back-adjustment, roll orders; shared with #402 |
 
 Each change needs its own tests and its own PR; this document is the design for them, not their approval. The BTC
