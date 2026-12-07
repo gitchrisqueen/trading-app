@@ -395,3 +395,16 @@ name their own working directory.
 | Freeze diff | the commands printed at the top of each block of `R/freeze-diff-check.txt` | `R/freeze-diff-check.txt` |
 
 Each script reads only its inputs and prints to standard output. None runs a backtest or reads holdout data.
+
+## Addendum 2026-12-07: markets tested
+
+This addendum was added after the report merged. It changes no sentence, number or verdict above.
+
+Every supply/demand (zone) result in this report, and in the verdict that follows it, was measured on BTC-PERPETUAL
+(Deribit); ETH-PERPETUAL was used only for the portfolio row. None was measured on the futures markets the method
+reportedly was taught on: E-mini S&P 500 (ES), E-mini Nasdaq-100 (NQ) and gold (GC) futures. The strategy document
+names no market. So these results say nothing, in either direction, about how the method performs on ES, NQ or GC, and
+a "no-go" for the zone strategy here is a result for BTC-PERPETUAL only. Issue #403 tracks the research: a CME data
+cost quote for the owner ([quote](../research/cme-futures-data-quote.md)) and a session model for those markets
+([session model](../research/futures-session-model.md)). No futures data has been bought and no futures backtest has
+been run.
