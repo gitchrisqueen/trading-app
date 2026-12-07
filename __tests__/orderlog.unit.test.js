@@ -271,4 +271,27 @@ describe('safety of the log', () => {
             .toThrow(/ORDER_LOG_FILE/);
         expect(OrderLog.fromEnv({ORDER_LOG_FILE: file, ORDER_LOG_ACCOUNT: 'carry'}).enabled).toBe(true);
     });
+
+    test('a set but unusable path stops the start: missing directory, refused open', () => {
+        const env = (f) => ({ORDER_LOG_FILE: f, ORDER_LOG_ACCOUNT: 'hourly'});
+        expect(() => OrderLog.fromEnv(env(path.join(dir, 'missing', 'orders.jsonl')))).toThrow(/not writable/);
+        const refused = Object.assign({}, fs, {openSync: () => { throw new Error('EACCES: permission denied'); }});
+        expect(() => OrderLog.fromEnv(env(file), {fs: refused})).toThrow(/not writable: EACCES/);
+        expect(() => new Deribit(makeApi(), false, {env: env(path.join(dir, 'no', 'x.jsonl'))}))
+            .toThrow(/not writable/);
+        // A usable path is opened once at start, 0600, empty
+        OrderLog.fromEnv(env(file));
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+        expect(fs.statSync(file).size).toBe(0);
+    });
+
+    test('inside the repository through a linked directory or a name starting with .. is refused', () => {
+        const link = path.join(dir, 'link');
+        fs.symlinkSync(__dirname, link);
+        const env = (f) => ({ORDER_LOG_FILE: f, ORDER_LOG_ACCOUNT: 'hourly'});
+        expect(() => OrderLog.fromEnv(env(path.join(link, 'orders.jsonl')))).toThrow(/outside/);
+        const dotted = Object.assign({}, fs, {realpathSync: () => path.join(__dirname, '..', '..x')});
+        expect(() => OrderLog.fromEnv(env(file), {fs: dotted})).toThrow(/outside/);
+        expect(fs.existsSync(path.join(__dirname, 'orders.jsonl'))).toBe(false);
+    });
 });
