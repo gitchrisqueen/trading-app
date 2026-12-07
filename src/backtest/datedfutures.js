@@ -42,6 +42,14 @@ class ExpiryError extends Error {
     }
 }
 
+/** A time or a day count that is not a finite number refuses, so a bad bar can never read as tradable. */
+function finite(value, label) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new ExpiryError(`${label} must be a finite number, got ${JSON.stringify(value)}`, 'BAD_TIME');
+    }
+    return value;
+}
+
 /** Last Friday of the month, 08:00 UTC, as epoch ms. `month` is 0-based. */
 function lastFriday(year, month) {
     const d = new Date(Date.UTC(year, month + 1, 0, EXPIRY_HOUR_UTC));
@@ -74,7 +82,7 @@ function contractName(expiryMs, underlying = BTC_DATED.underlying) {
  */
 function parseContractName(name) {
     const m = NAME_PATTERN.exec(String(name));
-    if (!m) throw new Error(`dated contract name must look like BTC-26DEC25, got ${JSON.stringify(name)}`);
+    if (!m || (m[2].length === 2 && m[2][0] === '0')) throw new Error(`dated contract name must look like BTC-26DEC25, got ${JSON.stringify(name)}`);
     const [day, month, year] = [Number(m[2]), MONTHS.indexOf(m[3]), 2000 + Number(m[4])];
     const expiryMs = Date.UTC(year, month, day, EXPIRY_HOUR_UTC);
     if (new Date(expiryMs).getUTCDate() !== day) {
@@ -99,7 +107,7 @@ function datedSpec(name) {
 
 /** Days from `timeMs` to the contract's expiry (negative after it). */
 function daysToExpiry(name, timeMs) {
-    return (parseContractName(name).expiryMs - timeMs) / DAY_MS;
+    return (parseContractName(name).expiryMs - finite(timeMs, 'timeMs')) / DAY_MS;
 }
 
 /**
@@ -107,6 +115,7 @@ function daysToExpiry(name, timeMs) {
  * @throws {ExpiryError} code CONTRACT_EXPIRED or CONTRACT_EXPIRING
  */
 function assertTradable(name, timeMs, rollDays = ROLL_DAYS) {
+    finite(rollDays, 'rollDays');
     const left = daysToExpiry(name, timeMs);
     if (left <= 0) {
         throw new ExpiryError(`${name} expired at ${new Date(timeMs + left * DAY_MS).toISOString()}`,
@@ -121,6 +130,8 @@ function assertTradable(name, timeMs, rollDays = ROLL_DAYS) {
 
 /** The contract to hold at `timeMs`: the nearest quarterly that is not inside its last `rollDays` days. */
 function heldContract(timeMs, rollDays = ROLL_DAYS) {
+    finite(timeMs, 'timeMs');
+    finite(rollDays, 'rollDays');
     const horizon = timeMs + (rollDays + 366) * DAY_MS;
     const next = quarterlyExpiries(timeMs, horizon).find((e) => e - rollDays * DAY_MS > timeMs);
     return contractName(next);
@@ -132,6 +143,7 @@ function heldContract(timeMs, rollDays = ROLL_DAYS) {
  * @returns {Array<{timeMs: number, from: string, to: string}>}
  */
 function rollSchedule(fromMs, toMs, rollDays = ROLL_DAYS) {
+    [finite(fromMs, 'fromMs'), finite(toMs, 'toMs'), finite(rollDays, 'rollDays')];
     const expiries = quarterlyExpiries(fromMs, toMs + (rollDays + 100) * DAY_MS);
     const rolls = [];
     for (let i = 0; i < expiries.length - 1; i++) {
@@ -159,7 +171,7 @@ function slippageBtc(side, amountUsd, price, slip) {
 function rollCost({size, oldPrice, newPrice, slippageTicks = 2, takerFee = BTC_DATED.takerFee,
     tickSize = BTC_DATED.tickSize}) {
     if (!(Number.isFinite(size) && size !== 0)) throw new Error('rollCost: size must be a non-zero number');
-    if (!(oldPrice > 0 && newPrice > 0)) throw new Error('rollCost: both prices must be above 0');
+    if (!(Number.isFinite(oldPrice) && Number.isFinite(newPrice) && oldPrice > 0 && newPrice > 0)) throw new Error('rollCost: both prices must be above 0');
     const amount = Math.abs(size);
     const slip = slippageTicks * tickSize;
     const closeSide = size > 0 ? 'sell' : 'buy';

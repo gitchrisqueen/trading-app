@@ -34,6 +34,8 @@ describe('contract names and expiry', () => {
             expect(() => df.parseContractName(bad)).toThrow(/must look like BTC-26DEC25/);
         }
         expect(() => df.parseContractName('BTC-31FEB25')).toThrow(/not a real date/);
+        // Deribit does not pad the day: a padded spelling would split one contract across two keys
+        expect(() => df.parseContractName('BTC-07DEC26')).toThrow(/must look like/);
     });
 
     test('the spec carries the Deribit BTC dated facts, is frozen, and keeps a perpetual out of this module', () => {
@@ -78,11 +80,8 @@ describe('roll rule and expiry refusal', () => {
         expect(error.message).toMatch(/inside its last 7 days \(7\.00 days to expiry\)/);
         expect(() => df.assertTradable('BTC-26DEC25', expiry - DAY)).toThrow(/inside its last 7 days/);
         expect(() => df.assertTradable('BTC-26DEC25', expiry)).toThrow(/expired at 2025-12-26T08:00:00.000Z/);
-        try {
-            df.assertTradable('BTC-26DEC25', expiry + DAY);
-        } catch (e) {
-            expect(e.code).toBe('CONTRACT_EXPIRED');
-        }
+        expect(() => df.assertTradable('BTC-26DEC25', expiry + DAY)).toThrow(
+            expect.objectContaining({code: 'CONTRACT_EXPIRED'}));
         expect(() => df.assertTradable('BTC-26DEC25', expiry - 3 * DAY, 2)).not.toThrow();
         expect(df.daysToExpiry('BTC-26DEC25', expiry - DAY / 2)).toBe(0.5);
     });
@@ -101,6 +100,25 @@ describe('roll rule and expiry refusal', () => {
             expect(df.heldContract(r.timeMs)).toBe(r.to);
         }
         expect(df.rollSchedule(at('2025-03-21T08:00:01Z'), at('2025-06-20T07:59:59Z'))).toEqual([]);
+    });
+});
+
+describe('a time that is not a finite number never reads as tradable', () => {
+    test.each([[NaN], [undefined], [Infinity], ['2025-12-01']])('time %p is refused everywhere', (bad) => {
+        const refused = expect.objectContaining({code: 'BAD_TIME'});
+        expect(() => df.assertTradable('BTC-26DEC25', bad)).toThrow(refused);
+        expect(() => df.daysToExpiry('BTC-26DEC25', bad)).toThrow(refused);
+        expect(() => df.heldContract(bad)).toThrow(refused);
+        expect(() => df.rollSchedule(bad, 1)).toThrow(refused);
+        expect(() => df.rollSchedule(0, bad)).toThrow(refused);
+    });
+
+    test('a roll window that is not a finite number is refused too', () => {
+        const refused = expect.objectContaining({code: 'BAD_TIME'});
+        const t = Date.parse('2025-12-01T00:00:00Z');
+        expect(() => df.assertTradable('BTC-26DEC25', t, NaN)).toThrow(refused);
+        expect(() => df.heldContract(t, NaN)).toThrow(refused);
+        expect(() => df.rollSchedule(t, t + 1, NaN)).toThrow(refused);
     });
 });
 
@@ -141,5 +159,6 @@ describe('roll cost', () => {
         expect(() => df.rollCost({...base, size: 0})).toThrow(/size must be a non-zero number/);
         expect(() => df.rollCost({...base, size: NaN})).toThrow(/size must be a non-zero number/);
         expect(() => df.rollCost({...base, newPrice: 0})).toThrow(/both prices must be above 0/);
+        expect(() => df.rollCost({...base, oldPrice: Infinity})).toThrow(/both prices must be above 0/);
     });
 });
