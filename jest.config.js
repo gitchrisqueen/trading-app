@@ -34,6 +34,8 @@ module.exports = {
         "**/src/forward/*.js",
         "**/src/strategies/*.js",
         "**/scripts/forward/*.js",
+        "**/src/testnet/*.js",
+        "**/scripts/testnet/*.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/.stryker-tmp/**",
@@ -381,6 +383,21 @@ module.exports = {
         "**/scripts/forward/carry-paper-checks.js": {
             "statements": 99,
             "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
+        // Carry shadow part 1 (issue #405): decision core, start checks, test-network client, order log, script.
+        // Measured 2026-12-07: 100 / 100 / 100 / 100 for src/testnet; the script 100 / 85.71 / 100 / 100 (its
+        // uncovered branches are main's and dryRun's default arguments).
+        "**/src/testnet/*.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/scripts/testnet/carry-shadow.js": {
+            "statements": 99,
+            "branches": 85,
             "functions": 99,
             "lines": 99
         },
