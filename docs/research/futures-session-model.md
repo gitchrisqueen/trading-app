@@ -94,9 +94,9 @@ of the contract month.
   bi-monthly cycle, so a volume rule skips the thin months by itself.
 - **Back-adjustment for zones; the held contract for fills.** One rule, stated as of time `t`:
   - **The engine's basis is the currently held contract, unadjusted.** The engine at time `t` reads the held contract's
-    bars as they traded. Every earlier bar, and every zone detected earlier, is shifted by the sum of the roll
-    differences `d` of the rolls dated on or before `t`. A later roll is never applied to what the engine saw earlier,
-    so there is no lookahead.
+    bars as they traded. A bar or a zone created at time `z` is read at time `t` shifted by the sum of the roll
+    differences `d` of only those rolls dated after `z` and on or before `t`. A zone detected after roll 1 therefore
+    gets no `d1`. A roll dated after `t` is never applied, so there is no lookahead.
   - **Roll difference.** `d = close_new - close_old`, the 1-minute closes of the new and old contract at the last minute
     of the roll-decision session in which both traded (fall back to the last earlier minute in which both did). Not
     the settlement: it keeps the formula inside the 1-minute files the runner already loads.
@@ -105,6 +105,12 @@ of the contract month.
     B trades at 101.50: the zone's top edge is still 1.00 below the price, as it was before the roll. An order placed from that
     zone is placed at its B price, 99.50, which is B's real tick-grid price, because `d` is a difference of two
     tick-grid prices and so is itself on the grid.
+  - **Two rolls (made-up numbers).** Contracts A, B, C; roll 1 (A to B) on date R1 with `d1 = +1.50`; roll 2 (B to C)
+    on date R2 with `d2 = -0.50`. Zone Z1 is detected on A before R1 at 98.00 to 99.00. Zone Z2 is detected on B
+    between R1 and R2 at 110.00 to 111.00. After R1, the engine reads Z1 at 99.50 to 100.50 and Z2 at 110.00 to 111.00.
+    After R2, it reads Z1 at 99.00 to 100.00 (shift `d1 + d2 = +1.00`) and Z2 at 109.50 to 110.50 (shift `d2` only).
+    An order from either zone is placed at the zone's price as read, which is a price on C. Nothing dated after `t`
+    is used: at a time between R1 and R2, `d2` does not exist yet.
   - **Open positions and resting orders across a roll.** The roll is decided at the close of a session and takes effect
     at the next open: close the old contract and open the same size on the new one at the open, count both commissions
     and the spread, and re-place every protective stop and resting order at its old price plus `d`. A position is never
@@ -112,15 +118,25 @@ of the contract month.
   - **Roll decision (volume rule).** Roll when the next contract's volume in the session just ended exceeds the held
     contract's. Once rolled, never roll back (this is the hysteresis; without it two contracts of similar volume flip
     daily). The decision uses only volume known at the session close.
+  - **Forced roll.** If the held contract reaches the N-day refusal window and the volume rule has not fired, the roll
+    happens at that session's close anyway (one outcome, never a stop of the run).
   - **Tick check.** Tick size and point value come from the `definition` record. Before any run, they must equal CME's
-    specification (checked once, by hand, and recorded in the manifest); a mismatch stops the run. The ratio-adjusted
-    sensitivity run puts prices off the grid, so it rounds a stop away from the market and an entry toward it, to the
-    nearest tick.
+    specification, checked once by hand and recorded in the manifest; a mismatch stops the run. The specification
+    pages, all **to verify** (the ES and NQ pages timed out on 2026-12-07): ES
+    https://www.cmegroup.com/markets/equities/sp/e-mini-sandp500.contractSpecs.html, NQ
+    https://www.cmegroup.com/markets/equities/nasdaq/nasdaq-100.contractSpecs.html, GC
+    https://www.cmegroup.com/markets/metals/precious/gold.contractSpecs.html. If a page cannot be read, the run does
+    not start.
+  - **Rounding to the tick.** Every order price is rounded to the tick from the `definition` record, in one direction
+    per order type, the conservative side, which never lowers the assumed risk or raises the assumed reward. Long entry limit: ceiling. Short entry limit: floor.
+    Long stop: floor. Short stop: ceiling. Long target: floor. Short target: ceiling. There is no "nearest tick". With
+    the default difference adjustment, `d` is already on the grid, so rounding changes nothing; it matters for the
+    ratio-adjusted sensitivity run.
   - **Difference versus ratio.** Difference adjustment keeps every bar's range in real points, so ATR-based strength and
     zone width are unchanged. Over a long history it can make early prices negative and it changes percent returns;
     ratio adjustment avoids both and is the sensitivity run, not the default. FirstRate sells three versions of its
-    continuous series (see the quote) and Portara's page lists zero, back, forward and ratio adjustment for continuous
-    daily series; Databento sells unadjusted data, so the repo builds the adjustment itself.
+    continuous series (see the quote) and Portara's page (https://www.portaracqg.com/) lists zero, back, forward and ratio
+    adjustment for continuous daily series; Databento sells unadjusted data, so the repo builds the adjustment itself.
 - **Relation to #402.** Issue #402 designs the same split (a back-adjusted continuous series for zones, the traded
   contract for fills, a roll rule, a refusal near expiry) for Deribit's dated BTC futures. The two should share one
   roll module and one "contract map" file (contract, first day held, last day held, adjustment): the venue differs, the
@@ -136,7 +152,9 @@ of the contract month.
   close outright. The table is not reproduced here because it changes each year and the CME pages were not all
   readable.
 - Design rule: the session model reads a versioned file, `data/cme/calendar-<year>.json` (gitignored), built by a new
-  script `scripts/data/build-cme-calendar.js` from CME's published calendar. One entry per trade date and product
+  script `scripts/data/build-cme-calendar.js` from CME's published calendar, https://www.cmegroup.com/trading-hours.html
+  (**to verify**: the page timed out on 2026-12-07, so its holiday section was not read). If that page cannot be
+  fetched, the script exits non-zero and writes no file. One entry per trade date and product
   family: `trade_date`, `session_open_utc`, `session_close_utc`, `closed` (true or false), `early_close` (true or
   false), `halts` (a list of `[start_utc, end_utc]` pairs for halts inside a session). The calendar is the single
   source for the trade date, the daily bucket and the expected minutes; section 2's rule is only the default for a
@@ -172,7 +190,7 @@ is new work (section 7).
 | `src/backtest/simbroker.js` | Fees as a fraction of notional | Per-contract commission option; roll orders |
 | `scripts/backtest/run.js` | `startingEquityBTC`, `instrument`, `venue` | Start equity in USD for the linear spec; `venue: cme`; contract-map input; roll parameters in the normalised config and its hash |
 | `src/backtest/holdout.js`, `eval/holdout.json` | One global boundary, 2025-12-01, for every instrument | A boundary per instrument (or per venue), so futures data after 2025-12-01 can be used for research until the owner sets the futures boundary; the BTC boundary must not move |
-| New `scripts/data/build-cme-calendar.js` | none | Builds `data/cme/calendar-<year>.json` (fields in section 5) from CME's published calendar |
+| New `scripts/data/build-cme-calendar.js` | none | Builds `data/cme/calendar-<year>.json` (fields in section 5) from CME's published calendar, https://www.cmegroup.com/trading-hours.html (to verify) |
 | A new roll module | none | Volume and calendar rolls, back-adjustment, roll orders; shared with #402 |
 
 Each change needs its own tests and its own PR; this document is the design for them, not their approval. The BTC
