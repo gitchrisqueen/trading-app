@@ -33,4 +33,6 @@ module.exports = {
     // itself (src/engine/livegate.js); nothing here sets them.
     risk_state_file: process.env.RISK_STATE_FILE,
     kill_switch_file: process.env.TRADING_KILL_SWITCH_FILE
+    // The order-event log (issue #313, docs/order-log.md): src/orderlog.js reads ORDER_LOG_FILE and
+    // ORDER_LOG_ACCOUNT itself when the Deribit connector is built; nothing here sets them.
 };

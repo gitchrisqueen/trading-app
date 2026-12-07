@@ -8,6 +8,7 @@ const utils = require('./utils');
 const iDataConnector = require('./interfaces/iDataConnector');
 const liveGate = require('./engine/livegate');
 const {validateOrderArgs} = require('./interfaces/orderargs');
+const {OrderLog} = require('./orderlog');
 const {barsFromDays, bucketBounds, MONTH_MINUTES} = require('./backtest/aggregator');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -62,8 +63,12 @@ class Deribit extends iDataConnector {
         // environment, and checked before every order: no order goes to a host other than Deribit's test network
         // unless ALLOW_LIVE_TRADING and LIVE_TRADING_HOST both allow that exact host. Fixed for the connector's life,
         // so a protective order for a position opened under it is never refused by a later change.
-        this._liveGate = liveGate.checkLiveGate(deribitApi ? deribitApi.WSdomain : undefined,
-            (options && options.env) || process.env);
+        const env = (options && options.env) || process.env;
+        this._liveGate = liveGate.checkLiveGate(deribitApi ? deribitApi.WSdomain : undefined, env);
+        // The order-event log (issue #313, src/orderlog.js): inert unless ORDER_LOG_FILE is set; throws on a bad one.
+        // The client's key and secret are redacted wherever they appear in a line.
+        this._orderLog = (options && options.orderLog) ||
+            OrderLog.fromEnv(env, {secrets: deribitApi ? [deribitApi.key, deribitApi.secret] : []});
         this._chalk = null;
         this.loadChalk();
         // Orders the exchange or the connector refused (issue #299), newest last, capped: a long live run must not
@@ -864,7 +869,27 @@ class Deribit extends iDataConnector {
     }
 
     async subscribeOrderUpdates(instrument, onCallback) {
-        await this._subscribeChannel('user.orders.' + instrument + '.100ms', onCallback);
+        // Issue #313: every message is logged before the engine sees it
+        await this._subscribeChannel('user.orders.' + instrument + '.100ms', (data) => {
+            this._orderLog.recordChannel(data);
+            return onCallback(data);
+        });
+    }
+
+    /**
+     * Issue #313: log one order call. `order_sent` before the request; then `order_accepted` with the order the
+     * exchange returned, or `order_refused` with the reason. Returns the function that logs the outcome.
+     */
+    _logCall(fields) {
+        const base = Object.assign({source: 'call'}, fields);
+        this._orderLog.record('order_sent', base);
+        return (data, error) => {
+            const order = (data && data.result && data.result.order) || {};
+            this._orderLog.record(error ? 'order_refused' : 'order_accepted', Object.assign({}, base, {
+                order_id: base.order_id || order.order_id, state: order.order_state,
+                filled_amount: order.filled_amount, average_price: order.average_price,
+                reason: error || undefined}));
+        };
     }
 
     /**
@@ -989,7 +1014,9 @@ class Deribit extends iDataConnector {
      *     in `lastStopEditError` as {orderId, code, message} (code null when there is none); true clears it.
      */
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
+        const logged = this._logCall({action: 'edit', order_id: orderId, amount: orderSizeUSD, price: stopPrice});
         const failed = (error) => {
+            logged(null, error);
             this.log(`Could Not Edit Stop Order: ${orderId}`, error);
             const e = error !== null && typeof error === 'object' ? error : {message: error};
             this.lastStopEditError = {orderId: orderId, code: e.code !== undefined ? e.code : null,
@@ -1003,6 +1030,7 @@ class Deribit extends iDataConnector {
                     return failed(data['error']);
                 }
                 this.lastStopEditError = null;
+                logged(data);
                 return true;
             })
             .catch(failed);
@@ -1014,14 +1042,17 @@ class Deribit extends iDataConnector {
      * @returns {Promise<boolean>} true when the exchange accepted the close, false on error
      */
     async closeOpenPosition(instrument) {
+        const logged = this._logCall({action: 'close_position', instrument: instrument, type: 'market'});
         return await this._deribitApi.close_position(instrument, 'market')
             .then((data) => {
                 //dbthis.log(`Position(s) Closed`);
                 this.log(`Close Position(s) Result: ${JSON.stringify(data)}`);
                 // The client resolves JSON-RPC errors instead of rejecting them
+                logged(data, data && data['error']);
                 return !(data && data['error']);
             })
             .catch((error) => {
+                logged(null, error);
                 this.log(`Could Not Close Open Position`, error);
                 return false;
             });
@@ -1033,9 +1064,11 @@ class Deribit extends iDataConnector {
      * @returns {Promise<boolean>} true when the exchange accepted the cancel, false on error
      */
     async cancelByLabel(label) {
+        const logged = this._logCall({action: 'cancel_by_label', label: label});
         return await this._deribitApi.cancel_order_by_label(label)
             .then((data) => {
                 // The client resolves JSON-RPC errors instead of rejecting them
+                logged(data, data && data['error']);
                 if (data && data['error']) {
                     this.log(`Could Not Cancel By Label: ${label}`, data['error']);
                     return false;
@@ -1043,6 +1076,7 @@ class Deribit extends iDataConnector {
                 return true;
             })
             .catch((error) => {
+                logged(null, error);
                 this.log(`Could Not Cancel By Label: ${label}`, error);
                 return false;
             });
@@ -1069,15 +1103,27 @@ class Deribit extends iDataConnector {
     }
 
     async placeOrder(instrument, orderType, orderSizeUSD, price, label = "tradingapp", reduceOnly = false) {
+        // Issue #313: _placeOrder logs `order_sent` once the checks pass; this logs how the call ended
+        const call = {logged: null};
         try {
-            await this._placeOrder(instrument, orderType, orderSizeUSD, price, label, reduceOnly);
+            const response = await this._placeOrder(instrument, orderType, orderSizeUSD, price, label, reduceOnly,
+                call);
+            call.logged(response);
         } catch (error) {
             this._recordRejection(label, orderType, error);
+            if (call.logged) {
+                call.logged(null, error);
+            } else {
+                // Refused before anything was sent (the live gate or the argument checks)
+                const [side, type] = String(orderType).split(/_(.*)/);
+                this._orderLog.record('order_refused', {source: 'call', action: 'place', instrument: instrument,
+                    label: label, side: side, type: type, amount: orderSizeUSD, price: price, reason: error});
+            }
             throw error;
         }
     }
 
-    async _placeOrder(instrument, orderType, orderSizeUSD, price, label, reduceOnly) {
+    async _placeOrder(instrument, orderType, orderSizeUSD, price, label, reduceOnly, call = {}) {
         if (!this._liveGate.allowed) {
             // Live gate (T24): refuse before anything reaches the exchange
             throw new Error(this._liveGate.message);
@@ -1111,6 +1157,10 @@ class Deribit extends iDataConnector {
             orderOptions['reduce_only'] = true; // This will cause stop orders to only reduce the position size. That way we wont stop higher than our current position
         }
 
+        const [side, type] = orderType.split(/_(.*)/);
+        call.logged = this._logCall({action: 'place', instrument: instrument, label: label, side: side, type: type,
+            amount: orderSizeUSD, price: /market$/.test(orderType) && !/stop/.test(orderType) ? undefined : price});
+        let placed;
         //dbthis.log(`Order Options: `,orderOptions);
         switch (orderType) {
             case this.orderTypes.buystopmarket:
@@ -1133,6 +1183,7 @@ class Deribit extends iDataConnector {
                         if (response.error) {
                             throw new Error(JSON.stringify(response.error));
                         }
+                        placed = response;
                         //dbthis.log('Buy Response: ', response);
                         this.log(this._chalk.rgb(69, 255, 0)(`${orderType} | ${label} | placed.`));
                     })
@@ -1161,6 +1212,7 @@ class Deribit extends iDataConnector {
                         if (response.error) {
                             throw new Error(JSON.stringify(response.error));
                         }
+                        placed = response;
                         //dbthis.log('Sell Response: ', response);
                         this.log(this._chalk.rgb(255, 0, 0)(`${orderType} | ${label} | placed.`));
                     })
@@ -1173,6 +1225,7 @@ class Deribit extends iDataConnector {
                 // Unreachable while the type check above and this switch agree; fails loudly if they drift apart
                 throw new Error(`Deribit: unsupported order type ${orderType}`);
         }
+        return placed;
     }
 
     isLoggedIn() {

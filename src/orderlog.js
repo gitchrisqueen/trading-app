@@ -1,0 +1,225 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+// Issue #313: the order-event log for test-network runs (docs/order-log.md). One JSON line per order event, appended to
+// ORDER_LOG_FILE (absolute, outside the repository, mode 0600) and fsynced before record() returns. ORDER_LOG_ACCOUNT
+// names the account (a short label such as `hourly`). With ORDER_LOG_FILE unset the log is inert: it writes nothing.
+// A failed write prints one ALERT line and never throws, so it never stops trading.
+
+const fs = require('fs');
+const path = require('path');
+
+const REPO_ROOT = path.resolve(__dirname, '..');
+const ACCOUNT_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
+const MAX_TEXT = 200;
+// Orders whose last channel state is kept, to drop repeated messages; the oldest is forgotten first
+const MAX_TRACKED = 2000;
+
+const BASE = ['atMs', 'account', 'kind', 'source', 'action', 'instrument', 'label', 'order_id', 'side', 'type',
+    'amount', 'price'];
+const OUTCOME = ['state', 'filled_amount', 'average_price', 'reason'];
+// The only keys each kind may carry. Anything else is dropped before the line is written.
+const FIELDS = {
+    order_sent: BASE,
+    order_accepted: BASE.concat(OUTCOME),
+    order_refused: BASE.concat(OUTCOME),
+    order_update: BASE.concat(OUTCOME),
+    fill: BASE.concat(OUTCOME),
+    cancel: BASE.concat(OUTCOME)
+};
+const NUMBERS = new Set(['atMs', 'amount', 'price', 'filled_amount', 'average_price']);
+
+/**
+ * The reason of an error, a Deribit error object or its JSON text: only its code, message and data.reason/param, so
+ * nothing else the exchange or the client put in it (an account id, a request) can reach the log.
+ */
+function reasonText(error) {
+    let e = error instanceof Error ? error.message : error;
+    if (typeof e === 'string') {
+        try {
+            e = JSON.parse(e);
+        } catch (notJson) {
+            return e;
+        }
+    }
+    if (!e || typeof e !== 'object') {
+        return String(e);
+    }
+    const data = e.data && typeof e.data === 'object' ? e.data : {};
+    return [e.code, e.message, data.reason, data.param].filter((x) => typeof x === 'string' || typeof x === 'number')
+        .join(' ');
+}
+
+class OrderLog {
+    /**
+     * The log the environment asks for: inert when ORDER_LOG_FILE is unset. Throws on a bad setting, so a run that
+     * asked for a log never starts without one.
+     * @param {Object} env
+     * @param {Object} [options] {fs, now, secrets: strings to redact wherever they appear}
+     * @returns {OrderLog}
+     */
+    static fromEnv(env, options = {}) {
+        const file = env && env.ORDER_LOG_FILE;
+        if (!file) {
+            return new OrderLog(Object.assign({}, options, {file: null}));
+        }
+        const fromRoot = path.relative(REPO_ROOT, path.resolve(String(file)));
+        if (!path.isAbsolute(String(file)) || !fromRoot.startsWith('..')) {
+            throw new Error('ORDER_LOG_FILE must be an absolute path outside the repository');
+        }
+        if (!ACCOUNT_PATTERN.test(env.ORDER_LOG_ACCOUNT || '')) {
+            throw new Error('ORDER_LOG_ACCOUNT must be a short label: lower-case letters, digits, - or _');
+        }
+        return new OrderLog(Object.assign({}, options, {file: String(file), account: env.ORDER_LOG_ACCOUNT}));
+    }
+
+    constructor({file = null, account = null, fs: fileSystem = fs, now = Date.now, secrets = []}) {
+        this._file = file;
+        this._account = account;
+        this._fs = fileSystem;
+        this._now = now;
+        this._secrets = secrets.filter((s) => typeof s === 'string' && s.length >= 4);
+        this._seen = new Map();
+        this._dirSynced = false;
+    }
+
+    get enabled() {
+        return this._file !== null;
+    }
+
+    /**
+     * Append one event. Never throws.
+     * @param {string} kind - a key of FIELDS
+     * @param {Object} fields
+     */
+    record(kind, fields) {
+        if (!this.enabled) {
+            return;
+        }
+        try {
+            const allowed = FIELDS[kind];
+            if (!allowed) {
+                throw new Error(`unknown kind ${kind}`);
+            }
+            const line = {};
+            const all = Object.assign({}, fields, {atMs: this._now(), account: this._account, kind: kind});
+            for (const key of allowed) {
+                const value = this._clean(key, all[key]);
+                if (value !== undefined) {
+                    line[key] = value;
+                }
+            }
+            this._append(JSON.stringify(line) + '\n');
+        } catch (error) {
+            console.error(`[OrderLog] ALERT | Could not write an order event (${kind}): ` +
+                `${this._text((error && error.message) || error)}. Trading continues; this event is not on disk.`);
+        }
+    }
+
+    /**
+     * Record one `user.orders` channel message: an order or a list of orders. Each order gives a `fill` line when its
+     * filled amount rose, a `cancel` or `order_refused` line when it reached the `cancelled` or `rejected` state,
+     * and an `order_update` line otherwise. A message identical to the order's last one is dropped. Never throws.
+     * Order states per the Deribit API: open, filled, rejected, cancelled, untriggered.
+     */
+    recordChannel(data) {
+        if (!this.enabled) {
+            return;
+        }
+        for (const order of (Array.isArray(data) ? data : [data])) {
+            if (order && typeof order === 'object') {
+                this._recordOrder(order);
+            }
+        }
+    }
+
+    _recordOrder(o) {
+        const state = o.order_state;
+        const filled = typeof o.filled_amount === 'number' ? o.filled_amount : 0;
+        const snapshot = JSON.stringify([state, o.filled_amount, o.amount, o.price, o.trigger_price,
+            o.cancel_reason]);
+        const id = o.order_id === undefined ? null : String(o.order_id);
+        const prev = id === null ? undefined : this._seen.get(id);
+        if (prev && prev.snapshot === snapshot) {
+            return;
+        }
+        if (id !== null) {
+            this._seen.delete(id);
+            this._seen.set(id, {snapshot: snapshot, state: state, filled: filled});
+            if (this._seen.size > MAX_TRACKED) {
+                this._seen.delete(this._seen.keys().next().value);
+            }
+        }
+        const fields = {source: 'channel', instrument: o.instrument_name, label: o.label, order_id: o.order_id,
+            side: o.direction, type: o.order_type, amount: o.amount,
+            price: typeof o.price === 'number' ? o.price : o.trigger_price, state: state,
+            filled_amount: o.filled_amount, average_price: o.average_price, reason: o.cancel_reason};
+        const filledMore = filled > (prev ? prev.filled : 0);
+        const newState = !prev || prev.state !== state;
+        if (filledMore) {
+            this.record('fill', fields);
+        }
+        if (newState && state === 'cancelled') {
+            this.record('cancel', fields);
+        } else if (newState && state === 'rejected') {
+            this.record('order_refused', fields);
+        } else if (!filledMore) {
+            this.record('order_update', fields);
+        }
+    }
+
+    _clean(key, value) {
+        if (value === undefined || value === null) {
+            return undefined;
+        }
+        if (key === 'reason') {
+            return this._text(reasonText(value));
+        }
+        if (NUMBERS.has(key)) {
+            return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+        }
+        return this._text(value);
+    }
+
+    /** One line, at most MAX_TEXT characters, with addresses, long tokens and the given secrets redacted. */
+    _text(value) {
+        let text = String(value);
+        for (const secret of this._secrets) {
+            text = text.split(secret).join('[redacted]');
+        }
+        // Bounded first, so no pattern below runs on a long input
+        text = text.slice(0, 4 * MAX_TEXT).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ')
+            .replace(/[\w.+-]{0,64}@[\w.-]{1,255}/g, '[redacted]')
+            .replace(/[A-Za-z0-9_\-+/=.]{32,}/g, '[redacted]');
+        return text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text;
+    }
+
+    _append(line) {
+        const c = fs.constants;
+        // O_NOFOLLOW: never write through a link planted at the path
+        const fd = this._fs.openSync(this._file, c.O_WRONLY | c.O_APPEND | c.O_CREAT | c.O_NOFOLLOW, 0o600);
+        try {
+            this._fs.fchmodSync(fd, 0o600);
+            const bytes = Buffer.from(line);
+            if (this._fs.writeSync(fd, bytes) !== bytes.length) {
+                throw new Error('short write');
+            }
+            this._fs.fsyncSync(fd);
+        } finally {
+            this._fs.closeSync(fd);
+        }
+        if (!this._dirSynced) {
+            // The first line may have created the file: make its directory entry durable too
+            const dir = this._fs.openSync(path.dirname(this._file), c.O_RDONLY);
+            try {
+                this._fs.fsyncSync(dir);
+            } finally {
+                this._fs.closeSync(dir);
+            }
+            this._dirSynced = true;
+        }
+    }
+}
+
+module.exports = {OrderLog, FIELDS};
