@@ -604,6 +604,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Dated futures rules (issue #408). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/datedfutures.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Walk-forward (issue #60). Measured 99.37 / 93.07 / 100 / 100.
         "**/src/backtest/walkforward.js": {
             "statements": 99,
