@@ -109,8 +109,9 @@ of the contract month.
     on date R2 with `d2 = -0.50`. Zone Z1 is detected on A before R1 at 98.00 to 99.00. Zone Z2 is detected on B
     between R1 and R2 at 110.00 to 111.00. After R1, the engine reads Z1 at 99.50 to 100.50 and Z2 at 110.00 to 111.00.
     After R2, it reads Z1 at 99.00 to 100.00 (shift `d1 + d2 = +1.00`) and Z2 at 109.50 to 110.50 (shift `d2` only).
-    An order from either zone is placed at the zone's price as read, which is a price on C. Nothing dated after `t`
-    is used: at a time between R1 and R2, `d2` does not exist yet.
+    A long entry at each zone's top (proximal) edge, placed after R2 on C, is at 100.00 for Z1 (its original 99.00
+    plus `d1 + d2 = +1.00`) and at 110.50 for Z2 (its original 111.00 plus `d2 = -0.50`). Both are prices on C. Nothing
+    dated after `t` is used: at a time between R1 and R2, `d2` does not exist yet.
   - **Open positions and resting orders across a roll.** The roll is decided at the close of a session and takes effect
     at the next open: close the old contract and open the same size on the new one at the open, count both commissions
     and the spread, and re-place every protective stop and resting order at its old price plus `d`. A position is never
@@ -119,7 +120,9 @@ of the contract month.
     contract's. Once rolled, never roll back (this is the hysteresis; without it two contracts of similar volume flip
     daily). The decision uses only volume known at the session close.
   - **Forced roll.** If the held contract reaches the N-day refusal window and the volume rule has not fired, the roll
-    happens at that session's close anyway (one outcome, never a stop of the run).
+    is decided at that session's close and takes effect at the next open anyway (one outcome, never a stop of the run).
+    The refusal check is made against the session in which the roll was decided, so the forced roll is never itself
+    refused.
   - **Tick check.** Tick size and point value come from the `definition` record. Before any run, they must equal CME's
     specification, checked once by hand and recorded in the manifest; a mismatch stops the run. The specification
     pages, all **to verify** (the ES and NQ pages timed out on 2026-12-07): ES
@@ -172,7 +175,8 @@ of the contract month.
 ## 6. Contract and cost facts the broker needs (to verify)
 
 ES, NQ and GC are linear dollar contracts. Tick sizes and point values must come from each contract's definition
-record (Databento `definition`) and be checked against CME's specification, not typed from memory. The simulated broker
+record (Databento `definition`) and be checked against CME's specification (the three pages are listed under "Tick check" in section 4), not typed from
+memory. The simulated broker
 already supports linear contracts, but its fees are a fraction of notional (`makerFee`, `takerFee`,
 `src/backtest/simbroker.js`); futures commissions are a fixed amount per contract per side, so a per-contract fee mode
 is new work (section 7).
