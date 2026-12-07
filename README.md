@@ -67,6 +67,8 @@ A Deribit start (`LOGIC_TYPE=deribit`) reads these risk settings besides the `DE
   directory is missing or not writable, the start is refused with exit code 1.
 - `TRADING_KILL_SWITCH_FILE`, optional; absolute, for example `/var/lib/trading-app/KILL`. Create that file to halt a
   running bot.
+- `ORDER_LOG_FILE` and `ORDER_LOG_ACCOUNT`, optional: the order-event log, one JSON line per order event
+  ([docs/order-log.md](docs/order-log.md)). Unset, nothing is written.
 - `ALLOW_LIVE_TRADING` and `LIVE_TRADING_HOST`: only for real-money trading on a host other than
   `test.deribit.com`, and not needed for the test network. The first must hold the exact confirmation value given in
   docs/risk-limits.md, the second the host named in `DERIBIT_API_URL`. Turning on live trading is the owner's
