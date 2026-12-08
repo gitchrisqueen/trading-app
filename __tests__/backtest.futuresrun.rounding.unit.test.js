@@ -154,6 +154,25 @@ describe.each(ROOTS)('%s: every order price reaches the broker on the tick grid'
             expect(connector._onTick(TYPES.buy_market, OFF)).toBe(OFF);
         });
 
+    test('the connector counts the orders it moved, by part of the bracket (issue #528)', async () => {
+        expect(connector.rounded).toEqual({limit: 0, stop: 0, target: 0, stop_edit: 0, other: 0});
+        await connector.placeOrder(connector.instrument, TYPES.buy_limit, size, OFF, 'u1|entry');
+        await connector.placeOrder(connector.instrument, TYPES.sell_stop, size, OFF, 'u1|stop', true);
+        await connector.placeOrder(connector.instrument, TYPES.sell_limit, size, OFF, 'u1|target', true);
+        await connector.placeOrder(connector.instrument, TYPES.sell_limit, size, OFF, 'u1|partial', true);
+        const stop = [...connector.broker._orders.values()][1];
+        expect(await connector.editStopOrder(stop.order_id, size, OFF - 0.5)).toBe(true);
+        expect(connector.rounded).toEqual({limit: 1, stop: 1, target: 1, stop_edit: 1, other: 1});
+    });
+
+    test('a market order, a price already on the grid and an unknown order are not counted', async () => {
+        await connector.placeOrder(connector.instrument, TYPES.buy_market, size, OFF, 'u1|entry');
+        await connector.placeOrder(connector.instrument, TYPES.buy_limit, size, near.down, 'u2|entry');
+        await connector.placeOrder(connector.instrument, TYPES.sell_stop, size, near.up, 'u2|stop', true);
+        await connector.editStopOrder('SIM-404', size, OFF);
+        expect(connector.rounded).toEqual({limit: 0, stop: 0, target: 0, stop_edit: 0, other: 0});
+    });
+
     test('a market order and an order already on the grid are sent as they are', async () => {
         await connector.placeOrder(connector.instrument, TYPES.buy_limit, size, near.down, 'u1|entry');
         await connector.placeOrder(connector.instrument, TYPES.sell_stop, size, near.up, 'u1|stop', true);
@@ -182,6 +201,10 @@ describe.each(ROOTS)('a %s run whose engine prices on a finer grid than the root
             expect(spy).toHaveBeenCalled();
             expect(result.manifest.summary.refusals.total).toBe(0);
             expect(result.manifest.summary.refusals.by_reason.off_grid).toBe(0);
+            // The engine's stops were off the root's grid and were moved: the summary says how many (issue #528)
+            const rounded = result.manifest.summary.rounded;
+            expect(Object.keys(rounded)).toEqual(['limit', 'stop', 'target', 'stop_edit', 'other']);
+            expect(rounded.stop + rounded.stop_edit).toBeGreaterThan(0);
         });
 
     test('without the rounding the same run fails OFF_GRID (the gate of issue #495 still stands)', async () => {
