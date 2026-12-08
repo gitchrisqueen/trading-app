@@ -239,6 +239,34 @@ function isPivotAt(bars, i, len, side) {
  * @param {number} [legacyPivotSize] - the pivot size 'legacy' uses (`getPivotSize`)
  * @returns {{trend: (string|null), HL: boolean, HH: boolean, LL: boolean, LH: boolean}}
  */
+/**
+ * `determineTrendSpec(allBars, params)` read from the newest bars only (issue #514), where `tail(count)` gives the
+ * newest `count` of `allBars` (all of them when there are fewer). The spec trend reads, from the newest bar back,
+ * the bars of the two newest pivots of each side with `len` bars on their left, and the ATR's newest `atrPeriod` + 1
+ * bars. In a suffix every index at or past `len` is checked as a pivot against the same bars as in the whole array,
+ * in the same order, so when the suffix holds two pivots of each side at such indexes and at least `atrPeriod` + 1
+ * bars, the answer is the whole array's. Otherwise the suffix grows, up to every bar.
+ * @param {function(number): Array<Object>} tail
+ * @param {Object} [params] - `pivotLen`, `equalToleranceAtr`, `atrPeriod`, `atrSmoothing`
+ * @param {number} [first] - the first suffix length tried
+ * @returns {{trend: string, HL: boolean, HH: boolean, LL: boolean, LH: boolean}}
+ */
+function determineSpecFromTail(tail, params = DEFAULT_PARAMS, first = 256) {
+    let len = params.pivotLen >= 1 ? Math.floor(params.pivotLen) : DEFAULT_PARAMS.pivotLen;
+    let atrBars = Number.isInteger(params.atrPeriod) && params.atrPeriod >= 1 ? params.atrPeriod + 1 : Infinity;
+    for (let count = Math.max(first, 1); ; count *= 4) {
+        let bars = tail(count);
+        if (bars.length < count) {
+            // Every bar: the whole array
+            return determineTrendSpec(bars, params);
+        }
+        if (bars.length >= atrBars && getPivots(bars, len, 2, 'high').length === 2 &&
+            getPivots(bars, len, 2, 'low').length === 2) {
+            return determineTrendSpec(bars, params);
+        }
+    }
+}
+
 function determine(bars, params = DEFAULT_PARAMS, legacyPivotSize) {
     if (params.contextRules === 'legacy') {
         return determineTrendLegacy(bars, legacyPivotSize, params.pivotCount);
@@ -247,4 +275,4 @@ function determine(bars, params = DEFAULT_PARAMS, legacyPivotSize) {
 }
 
 module.exports = {TREND, getPivotSize, getPivots, determine, determineTrendSpec, determineTrendLegacy,
-    specRetainFromIndex};
+    specRetainFromIndex, determineSpecFromTail};

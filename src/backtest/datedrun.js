@@ -207,7 +207,7 @@ class DatedBroker extends SimBroker {
             return 0;
         }
         let moved = 0;
-        for (const o of this._orders.values()) {
+        for (const o of this._active.values()) {
             if (o.instrument_name !== instrument || !this._isActive(o)) {
                 continue;
             }
