@@ -14,10 +14,10 @@
  * `--write` checks the store (mode 0700, a git repository with no remote, outside this repository, a clean tree with a
  * commit) and writes `eval/futures-records.sha256` in this repository: the store's HEAD commit and the salted sha256
  * of every record it tracks (bulk folders as one digest each); it changes no other file. Commit that file in a PR to
- * publish the hashes. `--init` writes the store's 256-bit salt, `records.salt` (mode 0600), once; commit it in the store
- * before the first `--write`. `--check` runs the holdout gate's store check (recordsstore.verifyStore) and prints the
- * result. `FUTURES_RECORDS_DIR` names the store when `--records-dir` is not given. Exit 0 on success, 1 on a refusal
- * (its code is printed). Reads no market data; only `--init` writes in the store.
+ * publish the hashes. `--init` writes the store's 256-bit salt, `records.salt` (mode 0600), once; commit it in the
+ * store before the first `--write`. `--check` runs the holdout gate's store check (recordsstore.verifyStore) and
+ * prints the result. `FUTURES_RECORDS_DIR` names the store when `--records-dir` is not given. Exit 0 on success, 1
+ * on a refusal (its code is printed). Reads no market data; only `--init` writes in the store.
  */
 'use strict';
 
