@@ -14,9 +14,9 @@ Every source is paraphrased; nothing is copied. URLs were checked on 2026-12-08 
 
 | Tag | Document | Public copy | Status |
 |---|---|---|---|
-| S1 | "5 years of Sam Seiden supply and demand teaching", a compilation of the OTA instructor's articles and class notes (the scoring sheet is on its pages 2 to 5) | https://faratrade.ir/wp-content/uploads/2020/08/5-years-of-sam-seiden-supply-and-demand-teaching-1.pdf | Hosted by a third party (faratrade.ir), not on an OTA site. The title is the file's name; the file does not say who compiled it. Page numbers are PDF pages |
+| S1 | "5 years of Sam Seiden supply and demand teaching": class notes and first-person articles whose author says he teaches at OTA (pages 60 and 93) (the scoring sheet is on its pages 2 to 5) | https://faratrade.ir/wp-content/uploads/2020/08/5-years-of-sam-seiden-supply-and-demand-teaching-1.pdf | Hosted by a third party (faratrade.ir), not on an OTA site. The title is the file's name; the file does not say who compiled it. Page numbers are PDF pages |
 | S2 | OTA "Supply and Demand Levels User Guide" (the Grid) | https://myotaenlightstorage.blob.core.windows.net/pub/SupplyDemandLevelsUserGuide.pdf | Hosted on an OTA storage URL; its last page (page 6) carries a 2016 OTA copyright line |
-| S3 | OTA "Core Strategy Course" curriculum, day by day | https://www.sharekhan.com/MediaGalary/docs/CoreStrategyCourse-201805051400238399966.pdf | OTA (2018), hosted on sharekhan.com. Topics only, no rules |
+| S3 | OTA "Core Strategy Course" curriculum, day by day | https://www.sharekhan.com/MediaGalary/docs/CoreStrategyCourse-201805051400238399966.pdf | Hosted on sharekhan.com; each page's footer carries a 2018 OTA copyright line. Topics only, no rules |
 | W | `wiki/TradingStrategyDoc.md` (cited by heading) and its spec `wiki/TradingStrategyDoc_text_only.md` (cited as "spec section N") | this repo | The repo's own strategy document |
 | SM | `docs/research/futures-session-model.md` (PR 413), cited by section | this repo | Design only |
 
@@ -169,7 +169,8 @@ Testable as: demand zones with proximal lines at 95 (older) and 97 (newer), pric
 select the newer.
 
 3.3 **Stack.** A farther same-type zone joins the stack when it overlaps the stack's outer zone or its proximal line is
-within `stackGap` of that zone's distal line (open parameter P7). Repeat outward until no zone joins.
+within `stackGap` of that zone's distal line (open parameter P7). For demand the gap is the outer zone's distal line
+minus B's proximal line; a gap of 0 or less is an overlap. Repeat outward until no zone joins.
 Testable as (demand A: proximal 97, distal 96; `stackGap` = 0.5 x A's height = 0.5; each case turns on one clause):
 gap clause, B (proximal 95.8, distal 94.8) is 0.2 below A's distal line, so it stacks; gap too wide, B (proximal
 95.4, distal 94.4) is 0.6 below, so it does not; overlap clause, B (proximal 96.2, distal 95) overlaps A, so it
