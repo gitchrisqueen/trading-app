@@ -17,6 +17,7 @@
 
 const candles = require('./candles');
 const exits = require('./exits');
+const otaScore = require('./otascore');
 const {DEFAULT_PARAMS} = require('./params');
 
 // Floating-point slack for a ratio that is exactly on a threshold (0.3 / 0.1 is 2.9999999999999996 in floating point)
@@ -280,6 +281,9 @@ function entryTiers(p) {
     }
     if (p.scoreMode === 'seiden') {
         return [[p.seidenLimitMinScore, 'limit'], [p.seidenConfirmMinScore, 'confirmation']];
+    }
+    if (p.scoreMode === 'ota') {
+        return otaScore.otaTiers(p);
     }
     return [[p.minOddsEnhancerScore, 'limit']];
 }

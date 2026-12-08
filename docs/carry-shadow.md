@@ -4,7 +4,7 @@ Issues #405 and #406, part of #401. The carry shadow runs the frozen carry rule 
 and places its orders on one Deribit **test-network** sub-account. It is unjudged: the carry paper test (#72) stays
 the only verdict for carry. It tests the order path (placement, fills, refusals, restarts), not the strategy's edge.
 It uses test funds only. It makes a few HTTP requests for each decision try (at most 12 tries a day) and for each
-order, and its key can reach no host but `test.deribit.com`. The unit templates come with #407.
+order, and its key can reach no host but `test.deribit.com`. The unit template and its README are in [`scripts/testnet/systemd/`](../scripts/testnet/systemd/README.md) (#407).
 
 Code: `scripts/testnet/carry-shadow.js`, `src/testnet/`, and the order log `src/orderlog.js`
 ([order-log.md](order-log.md)).
@@ -83,7 +83,7 @@ An `[OrderLog] ALERT | Could not write an order event (<kind>) ...` line means t
 the kind is `order_sent`, `order_accepted`, `fill` or `position`, the next reconcile compares against an incomplete
 log: check the exchange position against the last `position` line, and reset with the kill switch if they differ.
 
-The person who runs the test-network accounts (#401) owns these alerts.
+The operator (the person who holds the test sub-account's key) owns these alerts and reads the unit journal every day, and records the result in the operator's own log (see the unit README, "Who reads it, and when").
 
 ## Orders, in short
 

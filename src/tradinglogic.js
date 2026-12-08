@@ -11,6 +11,7 @@ const freshness = require('./engine/freshness');
 const curve = require('./engine/curve');
 const trend = require('./engine/trend');
 const oddsEnhancers = require('./engine/oddsenhancers');
+const otaScore = require('./engine/otascore');
 const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
@@ -1703,13 +1704,15 @@ class TradingLogic {
     usesBoundedBars() {
         let p = this.params;
         // The test-only reference keeps every bar and reads them as before #134
+        // The `ota` score reads the bars of a visit in progress (rule 1.6), which a bounded map may have dropped
         return !this.retainAllBars && p.zoneDetection === zones.DETECTION.SPEC && p.freshnessRules === 'spec' &&
-            p.scoringRules === 'spec' && p.contextRules === 'spec' && p.exitRules === 'spec';
+            p.scoringRules === 'spec' && p.contextRules === 'spec' && p.exitRules === 'spec' &&
+            p.scoreMode !== 'ota';
     }
 
     /**
-     * True when a setup may be entered by confirmation (`entryMode: 'confirmation'`, or `scoreMode: 'seiden'`, which
-     * picks the entry mode by score), so the confirmation trackers must be kept.
+     * True when a setup may be entered by confirmation (`entryMode: 'confirmation'`, or `scoreMode: 'seiden'` or
+     * `'ota'`, which picks the entry mode by score), so the confirmation trackers must be kept.
      * @returns {boolean}
      */
     mayConfirmEntries() {
@@ -2137,6 +2140,24 @@ class TradingLogic {
             market = this.getExitMarket(zoneLTF, timeframe);
         }
         let planned = oddsEnhancers.plannedEntryAndStop(entryAndStop, buy, this.params, market);
+        if (this.params.scoreMode === 'ota') {
+            // The six enhancers of the OTA score (issue #421, src/engine/otascore.js)
+            let reward = oddsEnhancers.nearestOpposingReward(planned.entry, buy, freshOpposing,
+                (other) => zones.getZoneProperties(other, price).proximal);
+            return otaScore.scoreSetup({
+                zone: zoneLTF,
+                measures: oddsEnhancers.measureZone(zoneLTF, this.getBarSource(timeframe), this.params),
+                visits: fresh.count,
+                tracker: this.freshnessTrackers.get(timeframe).get(zoneLTF[0].time),
+                reward: reward,
+                risk: Math.abs(planned.entry - planned.stop),
+                buy: buy,
+                curve: this.getPlacementKey(this.curve, this.curvePlacements),
+                trend: this.getPlacementKey(this.trend, this.trends),
+                opposing: zoneMaps ? (buy ? zoneMaps.supply : zoneMaps.demand).values() : [],
+                source: this.getBarSource(timeframe)
+            }, this.params);
+        }
         return oddsEnhancers.scoreEntryZone({
             measures: oddsEnhancers.measureZone(zoneLTF, this.getBarSource(timeframe), this.params),
             touchCount: fresh.count,

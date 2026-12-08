@@ -21,6 +21,7 @@ const zoneBreak = require('./zonebreak');
 const tradePlan = require('./tradeplan');
 const freshness = require('./freshness');
 const oddsEnhancers = require('./oddsenhancers');
+const otaScore = require('./otascore');
 
 /**
  * What a TradeManager reads from its host (TradingLogic implements all of it).
@@ -501,6 +502,13 @@ class TradeManager {
             visits--;
         }
         let enhancers = scored.enhancers;
+        if (this.params.scoreMode === 'ota') {
+            // Rule 1.4: the retracements point counts the visits before the traded one, so a visit in progress is out
+            visits = otaScore.completedVisits({inVisit: now.inVisit}, now.visits);
+            let otaTotal = oddsEnhancers.getTotalScore(enhancers) - enhancers.retracements +
+                otaScore.retracementPoints(visits);
+            return {score: otaTotal, visits: visits};
+        }
         let score = oddsEnhancers.getTotalScore(enhancers) - enhancers.freshness + freshness.scoreVisits(visits,
             this.params);
         return {score: score, visits: visits};
