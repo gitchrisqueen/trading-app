@@ -580,6 +580,50 @@ describe('front-month roll schedule', () => {
             .toThrow(/no contract to start/);
     });
 
+    describe('the start skips an expiring volume leader (issue #560)', () => {
+        // Notice day Thu 2024-03-28: the five dates after Thu 2024-03-21 are 22, 25, 26, 27 and 28 March
+        const gc = {GCJ4: {lastTradeDate: '2024-04-26', firstNoticeDate: '2024-03-28'},
+            GCM4: {lastTradeDate: '2024-06-26', firstNoticeDate: '2024-05-31'}};
+        const start = (from, volumes, contracts = gc, to = '2024-04-10') => rolls.frontMonthSchedule({
+            tradeDates: weekdays(from, to), volumes: {[from]: volumes}, contracts});
+
+        test('a leader with exactly 5 trade dates left is kept', () => {
+            const s = start('2024-03-21', {GCJ4: 400, GCM4: 40});
+            expect(s.held[0]).toEqual({tradeDate: '2024-03-21', contract: 'GCJ4'});
+        });
+
+        test('a leader with 4 trade dates left is skipped for the leader of the rest', () => {
+            const s = start('2024-03-22', {GCJ4: 400, GCM4: 40});
+            expect(s.held.map((h) => h.contract)).toEqual(Array(s.held.length).fill('GCM4'));
+            expect(s.rolls).toEqual([]);
+        });
+
+        test('the start reads only the volume of the first date: later volume does not change it', () => {
+            const volumes = {'2024-03-22': {GCJ4: 400, GCM4: 40}, '2024-03-25': {GCJ4: 1, GCM4: 9999}};
+            const s = rolls.frontMonthSchedule({tradeDates: weekdays('2024-03-22', '2024-04-10'), volumes,
+                contracts: gc});
+            expect(s.held[0].contract).toBe('GCM4');
+        });
+
+        test('a skipped leader: the series starts on the next listed contract', () => {
+            const g = {GCG0: {lastTradeDate: '2020-02-26', firstNoticeDate: '2020-01-31'},
+                GCJ0: {lastTradeDate: '2020-04-28', firstNoticeDate: '2020-03-31'}};
+            const s = start('2020-01-27', {GCG0: 900, GCJ0: 100}, g, '2020-02-14');
+            expect(s.held[0]).toEqual({tradeDate: '2020-01-27', contract: 'GCJ0'});
+        });
+
+        test('with no contract that qualifies, the start still refuses, with the expiring code', () => {
+            expect(() => start('2024-03-22', {GCJ4: 400}, {GCJ4: gc.GCJ4}))
+                .toThrow(expect.objectContaining({name: 'ExpiryError', code: 'CONTRACT_EXPIRING'}));
+            expect(() => start('2024-03-22', {GCJ4: 400, GCM4: 0}))
+                .toThrow(expect.objectContaining({code: 'CONTRACT_EXPIRING'}));
+        });
+
+        test('with no volume at all, the start refuses as before', () => {
+            expect(() => start('2024-03-22', {})).toThrow(expect.objectContaining({code: 'NO_NEXT_CONTRACT'}));
+        });
+    });
+
     test('a roll with no later contract, or into a contract that is itself in its last days, refuses', () => {
         const volumes = {};
         for (const d of dates) volumes[d] = {ESH4: 1000};

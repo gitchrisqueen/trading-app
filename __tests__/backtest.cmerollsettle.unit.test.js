@@ -195,13 +195,16 @@ describe('check script', () => {
     });
 
     test('--roll-settle prints the roll reference counts of each series, counts only (#555)', () => {
-        const reference = {rule: 'final-settlement-spread', root: 'GC', published_at_ct: '12:35 CT', rolls: 35,
-            from_settlement: 34, fallbacks: 1, fallback_rolls: [{decision_date: '2023-11-23'}]};
+        // invented counts and dates (no real data): 9 rolls, 7 from the settlement spread, 2 fallbacks
+        const reference = {rule: 'final-settlement-spread', root: 'GC', published_at_ct: '12:35 CT', rolls: 9,
+            from_settlement: 7, fallbacks: 2,
+            fallback_rolls: [{decision_date: '2024-02-14'}, {decision_date: '2024-06-12'}]};
         const load = () => Object.assign(series(), {rollReference: reference});
         const text = script.rollSettle({dataset: 'set', roots: ['ES'], load, readSettlements: () => SETTLEMENTS});
-        expect(text).toContain('Roll reference of the series (issue #555)\nES: 35 rolls, 34 from the final ' +
-            'settlement spread (published by 12:35 CT, assumed), 1 fell back to the minute rule');
-        expect(text).not.toContain('2023-11-23');
+        expect(text).toContain('Roll reference of the series (issue #555)\nES: 9 rolls, 7 from the final ' +
+            'settlement spread (published by 12:35 CT, assumed), 2 fell back to the minute rule');
+        expect(text).not.toContain('2024-02-14');
+        expect(text).not.toContain('2024-06-12');
     });
 
     test('a reader that returns a boundary row stops the report', () => {
