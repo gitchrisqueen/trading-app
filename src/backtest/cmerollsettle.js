@@ -5,7 +5,8 @@
 /**
  * Roll gap against final settlement spread (issue #547, a freeze prerequisite after the roll-gap report of #539).
  * Pure functions: no file or network access, so they run on synthetic fixtures. The CLI is
- * `scripts/data/check-cme-calendar.js --roll-settle`; the results are in docs/research/cme-calendar-check.md.
+ * `scripts/data/check-cme-calendar.js --roll-settle`; the method is in
+ * docs/research/cme-calendar-check.md (results kept privately, Databento licence).
  *
  * Under #547 each roll of `cmecontinuous.js` took its gap from ONE 1-minute close on each contract (the reference
  * minute); since #555 the series takes it from the final settlement spread below, so this check shows 0 on every roll

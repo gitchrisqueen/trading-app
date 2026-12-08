@@ -5,7 +5,8 @@
 /**
  * Checks of the CME calendar table and the ES, NQ and GC contract specifications against real data (issue #435).
  * Pure functions: no file or network access, so they run on synthetic fixtures. The CLI is
- * `scripts/data/check-cme-calendar.js`; the results are in docs/research/cme-calendar-check.md.
+ * `scripts/data/check-cme-calendar.js`; the method is in
+ * docs/research/cme-calendar-check.md (results kept privately, Databento licence).
  *
  * The check is deliberately narrow. It reads only WHEN bars exist (which trade dates have bars, and when a session's
  * last bar ends) and the reference fields of a definition record (tick size, point value, unit, currency). It

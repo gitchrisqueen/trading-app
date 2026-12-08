@@ -7,17 +7,17 @@
  *
  * The trading days come from the DATA: a trade date exists when the contract has bars. A small table of expected
  * US exchange holidays and early closes is the CHECK on that, not the source. The dates are rule-derived, then
- * checked against the real 1-minute bars of ES, NQ and GC for trade dates 2018-12-03 to 2025-11-28 (issue #435,
- * `scripts/data/check-cme-calendar.js`, results in docs/research/cme-calendar-check.md). `verified` is true for an
- * entry in that window whose behaviour the data shows: no bars (closed), an abbreviated session (`open`), or a
- * short session (an early close). CME's calendar page (https://www.cmegroup.com/trading-hours.html) answered
- * HTTP 403 and timed out on 2026-12-08, so entries outside the window stay `verified: false`. Each entry also carries
- * `closes`, the session close of each root it applies to, as a CT minute of the day (issue #456). Every close in this
- * file is one a published CME holiday schedule or Special Executive Report states (CLOSE_RULES, CME_SCHEDULES; issue
- * #571). A close no CME document states lives in a private calendar overlay kept with the dataset, outside the repo,
- * and checked against its recorded sha256 (`loadCalendarOverlay`, docs/cme-sessions.md). A trade date with no entry
- * runs to the regular 16:00 CT close. `reconciledCalendar` is what setup detection takes: the table checked against
- * the data's own trade dates.
+ * checked against the 1-minute bars of ES, NQ and GC for trade dates 2018-12-03 to 2025-11-28 (issue #435,
+ * `scripts/data/check-cme-calendar.js`; method in docs/research/cme-calendar-check.md, results kept privately under
+ * the Databento licence). `verified` is true for an entry in that window that the check confirmed: no bars (closed),
+ * an abbreviated session (`open`), or a short session (an early close). CME's calendar page
+ * (https://www.cmegroup.com/trading-hours.html) answered HTTP 403 and timed out on 2026-12-08, so entries outside the
+ * window stay `verified: false`. Each entry also carries `closes`, the session close of each root it applies to, as a
+ * CT minute of the day (issue #456). Every close in this file is one a published CME holiday schedule or Special
+ * Executive Report states (CLOSE_RULES, CME_SCHEDULES; issue #571). A close no CME document states lives in a private
+ * calendar overlay kept with the dataset, outside the repo, and checked against its recorded sha256
+ * (`loadCalendarOverlay`, docs/cme-sessions.md). A trade date with no entry runs to the regular 16:00 CT close.
+ * `reconciledCalendar` is what setup detection takes: the table checked against the data's own trade dates.
  */
 'use strict';
 
@@ -36,7 +36,8 @@ const CHECKED_TO = '2025-11-28';
 const SOURCE_NOTE = 'rule-derived from the US exchange holiday pattern; outside the checked window, not read ' +
     'from CME (to verify)';
 const CHECKED_NOTE = 'rule-derived and matches the research-window data (docs/research/cme-calendar-check.md)';
-// Good Friday is a closed day, except when the US jobs report fell on it and CME equity ran an abbreviated session.
+// Good Friday is a closed day, except the dates the US jobs report fell on it, which the table lists as abbreviated
+// equity sessions (issue #435 check; CME's 2021 and 2023 Good Friday schedules state the 08:15 CT close, below).
 const GOOD_FRIDAY_JOBS_REPORT = Object.freeze(['2021-04-02', '2023-04-07']);
 // The two CME notices below were found by web search and read as excerpts; cmegroup.com timed out on a direct fetch.
 const NOTICE_SER_8289 = 'https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html';
@@ -286,7 +287,7 @@ function sourcedClose(name, date, root) {
     return url ? {minute, source: url, confirmed: true} : {minute, source: null, confirmed: false};
 }
 
-/** Roots that trade an abbreviated session on a holiday (the data shows which); the others are closed. */
+/** Roots that trade an abbreviated session on a holiday (confirmed by the issue #435 check); the others are closed. */
 function openRoots(name, date) {
     if (name === 'New Year\'s Day' || name === 'Christmas Day') return [];
     if (name === 'Good Friday') return GOOD_FRIDAY_JOBS_REPORT.includes(date) ? EQUITY_ROOTS : [];

@@ -2,8 +2,8 @@
 
 Implements the first part of `docs/research/futures-session-model.md` for ES, NQ and GC: pure code, no data and no
 network. Back-adjusted series, fills on the held contract and roll costs are part 424b; the opening gap and
-first-hour setups are part 424c. Issue #435 later checked the calendar and the specification values against the real
-research-window data (see "Trading days" below). Nothing in these modules enforces the 2025-12-01 futures boundary:
+first-hour setups are part 424c. Issue #435 later checked the calendar and the specification values against the
+research-window data (see "Trading days" below; results kept privately, Databento licence). Nothing in these modules enforces the 2025-12-01 futures boundary:
 they read no data. The read guard belongs to the data part (#423).
 
 ## Sessions and trade date (`src/backtest/cmesessions.js`)
@@ -31,14 +31,14 @@ they read no data. The read guard belongs to the data part (#423).
 - `expectedDayTable(fromYear, toYear, root, overlay)` is the check on that. It lists US exchange holidays and short
   days (3 July when 4 July is a Tuesday to Friday, the day after Thanksgiving, Christmas Eve and two national days of
   mourning), plus the entries of the private overlay (below). Each entry has `roots` (the roots it applies to; 3 July is
-  ES and NQ only) and a holiday has `open`, the
-  roots that trade an **abbreviated** session on it (the rest are closed). The real data says most holidays are
-  abbreviated, not closed: only New Year's Day, Christmas Day and Good Friday are closed (Good Friday opened for equity
-  index on 2021-04-02 and 2023-04-07). Issue #435 checked every entry against the research-window bars and the
-  definitions; results, clock times and the public sources are in
+  ES and NQ only) and a holiday has `open`, the roots that trade an **abbreviated** session on it (the rest are
+  closed); which holidays are abbreviated for which root is that field, in the code. Issue #435 checked every entry
+  against the research-window bars and the definitions; the method and the public sources are in
   [research/cme-calendar-check.md](research/cme-calendar-check.md), which also says how to rerun the check
-  (`node scripts/data/check-cme-calendar.js --data data/cme`). `verified` is true for an entry the data shows in
-  trade dates 2018-12-03 to 2025-11-28 and false outside it, and false for an overlay entry.
+  (`node scripts/data/check-cme-calendar.js --data data/cme`); its results are kept privately (Databento licence).
+  `verified` is true for an entry the check confirmed in trade dates 2018-12-03 to 2025-11-28 and false outside it,
+  and false for an overlay entry. CME's calendar page (https://www.cmegroup.com/trading-hours.html) still answers
+  HTTP 403 and times out, so no date was read from it.
 - **Session closes come from CME documents (issue #571).** Each entry carries `closes`, the session close of each root
   it applies to as a CT minute, and `closeSources`, where each close comes from. Every close in the code is one a
   published CME Globex holiday schedule or Special Executive Report states. `CLOSE_RULES` in `cmecalendar.js` holds
@@ -117,7 +117,7 @@ const {buildSessionBars} = require('./src/backtest/cmesessions');
 const {observedSessions, expectedDayTable, reconcile, assertReconciled} = require('./src/backtest/cmecalendar');
 const {frontMonthSchedule} = require('./src/backtest/cmerolls');
 
-const {bars, outside} = buildSessionBars(minuteBars, {earlyCloses: {'2024-11-29': 12 * 60}});
+const {bars, outside} = buildSessionBars(minuteBars, {earlyCloses: {'2024-11-29': 12 * 60}}); // invented close
 const sessions = observedSessions(minuteBars);
 assertReconciled(reconcile(sessions, expectedDayTable(2019, 2025)));
 const schedule = frontMonthSchedule({
@@ -135,10 +135,15 @@ Run the tests with `npx jest __tests__/backtest.cme.unit.test.js`.
   (`tickValue` is the USD value of one tick). #423 defines the converter; when it merges, its definition output
   should map onto these three fields, and nothing else here depends on its format. Point value is derived.
 - `checkFacts` and `assertFacts` compare a definition with the specification values: ES tick 0.25 (USD 12.50, point
-  value 50), NQ tick 0.25 (USD 5.00, point value 20), GC tick 0.10 (USD 10.00, point value 100). These are
-  `verified: true` for tick size, tick value and point value: issue #435 found every research-window definition row
-  (ES 28, NQ 28, GC 84) equal to them. Issue #499 checked the roll anchors: `rollAnchorVerified` is true for ES and NQ and stays false for GC (first notice day, secondary source only; docs/research/cme-calendar-check.md). The CME
-  specification pages (`SPEC_PAGES`) were not readable on 2026-12-08. A mismatch stops the run.
+  value 50), NQ tick 0.25 (USD 5.00, point value 20), GC tick 0.10 (USD 10.00, point value 100). Source: CME's
+  contract specifications (`SPEC_PAGES`):
+  <https://www.cmegroup.com/markets/equities/sp/e-mini-sandp500.contractSpecs.html>,
+  <https://www.cmegroup.com/markets/equities/nasdaq/nasdaq-100.contractSpecs.html> and
+  <https://www.cmegroup.com/markets/metals/precious/gold.contractSpecs.html>. They are `verified: true` for tick size,
+  tick value and point value: issue #435 checked them against the research-window definition rows (result kept
+  privately, Databento licence). Issue #499 checked the roll anchors: `rollAnchorVerified` is true for ES and NQ and
+  stays false for GC (first notice day, secondary source only; docs/research/cme-calendar-check.md). The CME
+  specification pages were not readable from the build host on 2026-12-08. A mismatch stops the run.
 - Fees (issue #436): `FEES` holds a per-side USD figure per root, read on 2026-12-08, including a clearing
   assumption. Sources, conditions and what is not included are in [cme-continuous.md](cme-continuous.md#fees).
   `perSideFee` still refuses a table entry whose `usdPerSide` is null.
@@ -152,6 +157,10 @@ Run the tests with `npx jest __tests__/backtest.cme.unit.test.js`.
   with 5, the fifth-from-last trade date is the first one refused),
   counted back from the last trading day (ES, NQ) or the first notice day (GC; to verify). If the volume rule has not
   rolled by then the roll is forced. A refusal throws `ExpiryError` from `datedfutures.js`.
+- With no `initial`, the first held contract is the volume leader of the first trade date among the contracts with at
+  least `refuseDays` trade dates left after that date (an expiring leader is skipped; issue #560). It reads that
+  date's own session volume, known only at the close: a one-session look-ahead on the start contract alone, as no
+  earlier session is loaded. With none left, it refuses with `CONTRACT_EXPIRING`.
 - `contracts` must hold only the cycle to be held (ES and NQ: H, M, U, Z; GC: G, J, M, Q, Z). The next contract is
   the next one listed, so an illiquid month left in is rolled into and then out of, which doubles the roll cost 424b
   counts.
@@ -201,12 +210,10 @@ market order of rule 5.6 stay there.
 - **Holidays and early closes.** Section 5 gives a holiday no behaviour, so none is added: a trade date with no RTH
   bars has no record. An abbreviated session moves the RTH close (and so the next date's prior close) to its table
   close. A session that closes at or before 08:30 CT leaves no RTH; a close between 08:30 and 09:30 CT would keep the
-  gap and give no first-hour range (`firstHourFlag` `'early-close'`), but no ES or NQ entry of the table closes then, so
-  that case is checked only on `firstHourOf` directly. The closes are the clock times in [research/cme-calendar-check.md](research/cme-calendar-check.md)
-  (the last bar's end in the research-window data): for example 12:15 CT for ES and NQ on the day after Thanksgiving,
-  Christmas Eve and 3 July, 12:00 CT on the other holidays, 08:30 CT on the two days of mourning. Outside the checked
-  window the entry carries the time of the same day in it and stays `verified: false`; each record says so in
-  `calendarVerified`.
+  gap and give no first-hour range (`firstHourFlag` `'early-close'`); that case is tested on `firstHourOf` directly.
+  The closes are the `closes` of the calendar table: the ones CME holiday schedules and notices state (above, issue
+  #571), and on real data the entries of the dataset's private calendar overlay. An entry outside the checked window
+  stays `verified: false`; each record says so in `calendarVerified`.
 - **The prior close is the true RTH close.** Each record carries `priorCloseTime` (the start of the bar the prior close
   comes from), `priorRthMinutes` (the RTH bars the prior date had) and `priorRthExpectedMinutes` (390 on a full day,
   fewer on an abbreviated one). When the prior RTH is truncated or holed (more than `maxMissingMinutes` missing) the
@@ -214,11 +221,12 @@ market order of rule 5.6 stay there.
   allowance, a prior day without the bar of its last RTH minute (14:59 CT on a full day) also gives no gap
   (`'prior-close-bar-missing'`, coordinator ruling 2026-12-08). `maxMissingMinutes` is one value per root, in
   `PRODUCTS[root].maxMissingMinutes` (issue #513): the smallest that keeps 95% of the research window's full-calendar
-  days, 0 for ES, NQ and GC (counts in [research/cme-calendar-check.md](research/cme-calendar-check.md)). `buildSetups`
+  days, 0 for ES, NQ and GC (rule and method in [research/cme-calendar-check.md](research/cme-calendar-check.md); the
+  counts are kept privately, Databento licence). `buildSetups`
   alone defaults to 0. When the calendar has RTH on a weekday between the prior record and this one and the data has no RTH bar that day, the
   prior close is not from the previous session and `gapSkipped` is `'prior-day-missing'`. A real minute with no trade
   also prints no bar, so a quiet minute counts as a hole at 0; raise `maxMissingMinutes` only with a reason
-  written down (the counts show 0 is enough on the research window). The record also carries its own `rthMinutes`,
+  written down (the rule of issue #513 set 0 for the research window). The record also carries its own `rthMinutes`,
   `rthExpectedMinutes`, `abbreviated` (the close is before 16:00 CT) and `closeMinuteCt`.
 - **A partial first hour has no first-hour setup.** `firstHour` is null, and `firstHourFlag` says why, when the RTH
   ends before 09:30 CT (`'early-close'`), the first bar is after 08:30 CT (`'late-open'`) or more than

@@ -23,8 +23,8 @@ Backtest only: nothing places an order or talks to an exchange.
 ```
 
 This shows the config's keys over the whole research window. The pre-registered runs are the walk-forward's windows,
-each at most 12 months (below): do not run one `ota` replay over the six years. Measured on synthetic data (see "Cost
-of an `ota` run"), a single year replays in about two minutes, while the six-year window did not finish in 50 minutes.
+each at most 12 months (below): do not run one `ota` replay over the six years. What a run and a whole walk-forward cost
+is under "Cost of an `ota` run".
 
 ## The config
 
@@ -56,12 +56,12 @@ of an `ota` run"), a single year replays in about two minutes, while the six-yea
    `assertReconciled` against the calendar table of `cmecalendar.js`: a weekday with no bars and no table entry, or an
    unlisted short session, stops the run (pre-registration section 2). Weekdays before the first or after the last
    trade date with bars count too, so data that starts late or ends early inside the range is refused (`CALENDAR`).
-   The table's dates are checked against the research-window data
-   ([research/cme-calendar-check.md](research/cme-calendar-check.md)); an entry outside that window is
-   `verified: false`, and each setup record says so in `calendarVerified`. Its session closes are the ones CME
-   holiday schedules and notices state; a close no CME document states comes from the dataset's private calendar
-   overlay, loaded and sha256-checked before any bar is read (`OVERLAY_MISSING`, `OVERLAY_HASH` and the other codes in
-   [cme-sessions.md](cme-sessions.md#private-calendar-overlay-issue-571)).
+   The table's dates were checked against the research-window data (method in
+   [research/cme-calendar-check.md](research/cme-calendar-check.md); results kept privately, Databento licence); an
+   entry outside that window is `verified: false`, and each setup record says so in `calendarVerified`. Its session
+   closes are the ones CME holiday schedules and notices state; a close no CME document states comes from the
+   dataset's private calendar overlay, loaded and sha256-checked before any bar is read (`OVERLAY_MISSING`,
+   `OVERLAY_HASH` and the other codes in [cme-sessions.md](cme-sessions.md#private-calendar-overlay-issue-571)).
 4. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
    `definitions.csv`, each checked by `definitionToContract`. `frontMonthSchedule` rolls on volume at a session's close,
    effective at the next open, never back, and never holds a contract on its last 5 trade dates, counted from the last
@@ -86,7 +86,9 @@ of an `ota` run"), a single year replays in about two minutes, while the six-yea
 ## Tick grid (issue #495)
 
 The engine rounds every price it computes with the tick of the instrument it trades, which on a futures run is the
-root's own: ES and NQ 0.25, GC 0.10 (`runSpec`, from `cmecontracts.js`). The engine reads it through the connector's
+root's own: ES and NQ 0.25, GC 0.10 (`runSpec`, from `cmecontracts.js`; source: CME's contract specifications: <https://www.cmegroup.com/markets/equities/sp/e-mini-sandp500.contractSpecs.html>,
+<https://www.cmegroup.com/markets/equities/nasdaq/nasdaq-100.contractSpecs.html> and
+<https://www.cmegroup.com/markets/metals/precious/gold.contractSpecs.html>). The engine reads it through the connector's
 instrument spec (`TradingLogic.getTickSize`), the same spec the broker checks orders against, so the two cannot
 differ. A limit entry is the zone's line, a bar price of the adjusted series; that series is raw plus a whole number
 of ticks, so the entry is on the grid whenever the raw bars are. Stops, targets, partial targets and trailing stops
@@ -107,6 +109,12 @@ On GC, a whole number of 0.10 ticks is given as its decimal (99.6, not 99.600000
 (`exits.ticksToPrice`) and in the connector's conversion between the two price spaces (`onGrid`). ES and NQ ticks are
 binary fractions and multiply exactly.
 
+The run counts the orders whose price the connector moved to the grid, by part of the bracket (`summary.rounded`,
+issue #528): `limit` (a resting entry), `stop`, `target`, `stop_edit` (a stop moved after it was placed, which is where
+a confirmation or gap entry shows, as its own order is a market order) and `other` (a partial target). A price already
+on the grid is not counted, so a run whose prices all start on the grid reports zeros. The counts are in the run
+manifest only: the trades, the ledger and the order requests are unchanged.
+
 The run counts the orders the broker refused (`summary.refusals`, [backtest.md](backtest.md), "Refused orders"), and
 **fails** (`OFF_GRID`) when any order price was refused as off the grid, an entry or any other order, or a stop edit
 was. The check runs after the window's replay, so the window costs its full replay before it fails.
@@ -118,7 +126,7 @@ asked for was on the grid. The test that a 0.25 grid on GC is caught is in
 ## Money
 
 The contracts are linear and settle in USD. The broker's unit is one dollar per point: one contract is `pointValue`
-units (ES 50, NQ 20, GC 100), so `amount` in the ledger is contracts times the point value, P&L is `amount` times the
+units (ES 50, NQ 20, GC 100; source: CME's contract specifications, the pages cited under "Tick grid"), so `amount` in the ledger is contracts times the point value, P&L is `amount` times the
 price change in USD, and the size step is one contract (sizing rounds down to whole contracts, T28a rule 6.4). The
 engine sizes from the per-contract fee shown as a share of the notional at the last raw close, which is the fee to
 within the stop's distance over the price. There is no funding. The account is marked at the held contract's raw
@@ -304,17 +312,21 @@ timeout --signal=TERM 24h \
 
 ### Status
 
-The six walk-forwards can run. The scoring cannot complete until the doubled-cost re-run of a futures walk-forward
-exists (#473); [eval-futures-score.md](eval-futures-score.md) says the same.
+The six walk-forwards can run, and the doubled-cost re-run of a futures walk-forward exists (`npm run
+backtest:walkforward-costs2x`, issue #473, closed): run it on each finished walk-forward, then the scoring
+([eval-futures-score.md](eval-futures-score.md)). The doubled-cost command refuses a walk-forward in which every fold
+was flat, so a scoring input needs a walk-forward that traded.
 
 ### Cost of an `ota` run (synthetic data, measured on 2026-12-08, not reproduced by CI)
 
-On a generated random-walk ES dataset of 2,427,480 held 1-minute bars (2018-12-01 to 2025-12-01), on a loaded
-shared host: loading the series took 23.9 s without the setups and 39.8 s with them (1,759 records; the setups add about
+On a generated random-walk ES dataset of 2,427,480 held 1-minute bars (2018-12-01 to 2025-12-01; the generator is not
+in the repo, so these measurements cannot be repeated exactly), on a loaded shared host: loading the series took 23.9 s without the setups and 39.8 s with them (1,759 records; the setups add about
 400 MB of live heap, peak resident memory 1.67 GB either way). A replay of 345,060 bars (one year) took 127 s and
-660 MB. The six-year replay did not finish in 50 minutes. Real data will differ. When a timer starts an `ota`
-run, give it a wall-clock limit. An `ota` run is a window of 12 months or less, as the walk-forward folds are, so
-about two minutes on that host; Node's default heap limit is enough for such a window but not tested for more.
+660 MB (an earlier measurement whose preset is not stated here, so it does not match the one-year row of the table
+below), the figure before issue #514 (the six-year replay did not finish in 50 minutes); the current figures are the
+tables below. Real data will differ. When a timer starts an `ota` run, give it a wall-clock limit. An `ota` run is a
+window of 12 months or less, as the walk-forward folds are; Node's default heap limit is enough for such a window but
+not tested for more.
 
 **After issue #514 (measured once on 2026-12-08, not reproduced by CI).** The cost per replayed bar grew with the
 length of the run: an `ota` run keeps every bar (the #134 bound is off under `ota`), and on every new bar the engine
@@ -337,6 +349,74 @@ the later years of those runs replay bars and zones but place no orders. The bar
 with the run (up to about 2.4 GB of heap in the four-year hourly run), and garbage collection takes a growing
 share: the hourly runs took 48 s for one year and 92 s a year over six.
 
+**A whole walk-forward (issue #528; synthetic ES, measured once on 2026-12-08, not reproduced by CI).** The full
+`fsd-es-hourly` walk-forward (22 folds, 4 candidates each, 88 training runs) on the generated ES dataset, only the
+dataset path changed, under `systemd-run --scope` with a `MemoryMax` (its value was not recorded; the peak below is
+far under any cap used here), `CPUWeight=20` and `nice -n 10`, started 2026-12-08 16:31:52 UTC on a host with load
+average 8.85, 3.77, 1.41 (the host was also running other work):
+
+| Measure | Value |
+|---|---|
+| Wall time (`/usr/bin/time`) | 3:17:58, exit status 0 |
+| CPU | 103 % of one core (user 11,814 s, system 454 s) |
+| Peak resident memory | 1.41 GB |
+| Wall time of fold 1, fold 11, fold 22 | 345 s, 553 s, 771 s (4 training runs each) |
+| Folds with a selectable candidate | 0 of 22 (no test run, so no test-window cost is in this figure) |
+
+The fold time grows from fold to fold, about 2.2 times from first to last (the bars and zones held grow with the
+run, see above; the cause was not isolated here). The wrapper's own END line is missing for this run (its log holds the START line only); the end is taken
+from `/usr/bin/time`'s elapsed figure, and the last run manifest was written at 19:49:31 UTC. An earlier attempt of the
+same walk-forward was stopped by hand after 2:21:06 for a host reboot (17 of 22 folds); it is not used here.
+
+**Projection of the six cells (marked: a projection, not a measurement).** One training fold of each other cell was run
+on synthetic data of the same shape (fold 1 only: ES hourly 345 s, NQ hourly 362 s, GC hourly 293 s, ES daily 191 s,
+NQ daily 208 s, GC daily 165 s). Scaling the measured ES hourly walk-forward by those fold-1 ratios gives about 3.3 h
+(ES hourly), 3.5 h (NQ hourly), 2.8 h (GC hourly), 1.8 h (ES daily), 2.0 h (NQ daily) and 1.6 h (GC daily): 15.0 h of
+single-core work. This leaves out the test runs and the doubled-cost re-runs, which exist only when a fold has a
+selectable candidate (none did here), and real data will differ.
+
+| Concurrency | `MemoryMax` per walk-forward | Memory held | Total time if there is no slowdown | Longest walk-forward |
+|---|---|---|---|---|
+| 1 | 6G | 6 GB | about 15 h | about 3.5 h |
+| 2 | 6G | 12 GB | about 7.5 h | about 3.5 h |
+| 3 | 6G | 18 GB | about 5 h | about 3.5 h |
+
+Every walk-forward is far under the 24 h `timeout` and under the 12 h target (the task's own target, issue #528) at every
+concurrency. The host has 8 CPUs and 31 GB, and the peak resident memory was 1.41 GB, so three runs of 6 GB each leave
+13 GB free (the task asked for at least 6 GB free). The "no slowdown" column is an assumption: the runs share memory
+bandwidth and the host's other load, which no run here measured.
+
+**Running several at once is not tested and is not what "Run the six cells" above says.** That section runs one cell at
+a time. Whether two walk-forwards may append to the one trial ledger and write under the same `--out` folder was not
+tested, and no two runs were made at once here; the figures above show only that time and memory would allow it. The
+one measured run was started as `systemd-run --user --scope --collect -p MemoryMax=<n>G -p CPUWeight=20 nice -n 10
+timeout --signal=TERM 24h <the walk-forward command>` (the `MemoryMax` of that run is not recorded). If running
+several is ruled safe, use that form with `MemoryMax=6G`, one command per cell under its own id and log, and check
+that `npm run eval:trials` verifies the ledger afterwards. Until then, treat one at a time (about 15 h in all) as the
+plan.
+
+**The 0-OFF_GRID check on runs that fill orders (issue #521, #528).** One-fold slices of the six cell types, synthetic
+data, each 4 training runs, with their fills and `summary.refusals`: ES daily 308 fills, ES hourly 1,140, NQ daily 450,
+NQ hourly 2,036, GC daily 220, GC hourly 790 (and 878 on a second synthetic GC set); the full ES hourly run above: 13,994 fills over 88 runs. Every run reports 0 refusals of any reason,
+0 `OFF_GRID` and 0 off-grid stop edits. `summary.rounded` is also 0 for every run: the synthetic prices are generated on
+the tick grid, so the connector had nothing to move. Only the unit test (`backtest.futuresrun.rounding.unit.test.js`)
+runs a price off the grid and sees a non-zero count; no run of this page does.
+
+**The GC warm-up start (open, issue #560; not fixed here).** A GC window whose first loaded trade date has the expiring
+month as the volume leader is refused at the start (`CONTRACT_EXPIRING`, `cmerolls.js`), because the start contract is
+the volume leader and a contract in its last 5 trade dates before first notice is never held. The calendar shows 9 of
+the 26 window starts exposed if that month leads. Whether any real window is affected depends on the real volumes. No
+roll or start rule was changed.
+
+**The six-cell score was not timed on a traded walk-forward.** `npm run eval:futures-score` needs, for each cell, a
+walk-forward with a doubled-cost re-run, and the doubled-cost command refuses a walk-forward in which every fold was
+flat. All the synthetic walk-forwards here are flat, so the command could not be run on them: pointing the score at the
+ES hourly folder stopped in 0.33 s with the missing doubled-cost file. The only score timed is the unit test's, six
+copies of one synthetic one-fold cell through the real command with 20 seeds, which ran in 0.36 s (the file's 10 tests
+in 19 s wall); that is a floor for the code path, not a projection. The score and the holdout command each run under a
+4 h `timeout` ([eval-futures-score.md](eval-futures-score.md), [futures-holdout.md](futures-holdout.md)); the score cost
+on real data is not known until a traded walk-forward exists.
+
 ### When the gap handler fails
 
 The run stops with an error whose message starts `The opening-gap handler failed at <minute>`. In a walk-forward the run
@@ -355,7 +435,7 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
 `src/backtest/futuresdaily.js`.
 
 - A futures run's daily points are its start, then the 16:00 CT close of each trade date that has a 1-minute bar in the
-  run's window. The data says which days had a session, so a closed day has no point, while an abbreviated holiday
+  run's window. The bars say which days had a session, so a closed day has no point, while an abbreviated holiday
   session and a short session each have one
   (the account is marked at the last bar that closed at or before the close). The run's report (`metrics.json`, the
   daily returns that feed the weekly series) uses the same points and sqrt(252).
@@ -365,9 +445,10 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
   (under one session) is in no return of that window, which is what section 6 means by "the equity reset at a window
   edge makes no return".
 - A flat fold has no bars. Its zero returns sit on the weekdays that the calendar table of `cmecalendar.js` does not
-  list as closed on every root. Most holidays are abbreviated sessions with bars (#435), so they are points here too, as
-  in a trading fold; only New Year's Day, Christmas Day and most Good Fridays are not. The table's dates are checked
-  against the research-window data ([research/cme-calendar-check.md](research/cme-calendar-check.md)).
+  list as closed on every root. A holiday whose `open` field lists a root is an abbreviated session with bars (#435),
+  so it is a point here too, as in a trading fold. The table's dates were checked against the research-window data
+  (method in [research/cme-calendar-check.md](research/cme-calendar-check.md); results kept privately, Databento
+  licence).
 - `riskbar-read.readRun` reads a futures run: the run's hashes and its dataset manifest are verified (the dataset folder
   of `cmeFutures`, not a `data.manifest`), and the marks are the held contract's raw bars, as the report's are.
 

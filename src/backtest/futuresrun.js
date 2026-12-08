@@ -45,6 +45,10 @@ const DAY_MS = 86400000;
 // The way each priced order type is rounded to the tick (FuturesConnector._onTick): away from the market for a stop,
 // the trader's way for a limit (a buy limit down, a sell limit up). Market orders carry no price.
 const ROUND_WAY = Object.freeze({buy_limit: 'down', sell_limit: 'up', buy_stop_market: 'up', sell_stop_market: 'down'});
+// What `FuturesConnector.rounded` counts: the orders whose price the connector moved to the tick (issue #528), by the
+// part of the bracket they are. A confirmation or gap entry is a market order with no price, so its rounding shows as
+// the `stop_edit` of its breakeven stop (the connector cannot tell the two entry kinds apart).
+const ROUNDED_KINDS = Object.freeze(['limit', 'stop', 'target', 'stop_edit', 'other']);
 const ROOTS = Object.freeze(['ES', 'NQ', 'GC']);
 /** The contract months held (docs/go-no-go/preregistration-futures.md section 2). */
 const CYCLES = Object.freeze({ES: 'HMUZ', NQ: 'HMUZ', GC: 'GJMQZ'});
@@ -435,6 +439,12 @@ class FuturesConnector extends DatedConnector {
         return true;
     }
 
+    constructor(options) {
+        super(options);
+        /** The orders whose price was moved to the tick, by part of the bracket (ROUNDED_KINDS), issue #528. */
+        this.rounded = Object.fromEntries(ROUNDED_KINDS.map((kind) => [kind, 0]));
+    }
+
     /** The raw price of an engine price, without the float noise of the offset (onGrid). */
     toFillPrice(price) {
         return onGrid(super.toFillPrice(price), this.series.tick);
@@ -465,15 +475,29 @@ class FuturesConnector extends DatedConnector {
         return way && Number.isFinite(n) && n > 0 ? roundToTick(n, this.series.tick, way) : price;
     }
 
+    /** Count one order whose price `_onTick` moved: `kind` is one of ROUNDED_KINDS. */
+    _countRounded(kind, orderType, price) {
+        const rounded = this._onTick(orderType, price);
+        if (rounded !== price && Math.abs(rounded - Number(price)) > this.series.tick * 1e-6) {
+            this.rounded[kind]++;
+        }
+        return rounded;
+    }
+
     async placeOrder(instrument, orderType, orderSizeUSD, price, label = 'tradingapp', reduceOnly = false) {
-        return super.placeOrder(instrument, orderType, orderSizeUSD, this._onTick(orderType, price), label,
-            reduceOnly);
+        // The part of the bracket is the last part of the label (`<uid>|entry`, `|stop`, `|target`); a resting
+        // limit entry is counted as `limit`, a market order has no price and is never counted
+        const part = String(label).split('|').pop();
+        const kind = {entry: 'limit', stop: 'stop', target: 'target'}[part] || 'other';
+        return super.placeOrder(instrument, orderType, orderSizeUSD, this._countRounded(kind, orderType, price),
+            label, reduceOnly);
     }
 
     async editStopOrder(orderId, orderSizeUSD, stopPrice) {
         const order = this.broker._orders.get(orderId);
         const type = order ? (order.direction === 'buy' ? 'buy_stop_market' : 'sell_stop_market') : null;
-        return super.editStopOrder(orderId, orderSizeUSD, type ? this._onTick(type, stopPrice) : stopPrice);
+        return super.editStopOrder(orderId, orderSizeUSD,
+            type ? this._countRounded('stop_edit', type, stopPrice) : stopPrice);
     }
 
     _rollPrices(roll) {
