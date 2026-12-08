@@ -117,6 +117,10 @@ describe('a CME futures run', () => {
         expect(result.trades[0]).toMatchObject({planned_entry: 101 + BASIS, planned_stop: 99.5 + BASIS,
             planned_target: 107 + BASIS, exit_reason: 'target'});
         expect(result.trades[0].r_multiple).toBeGreaterThan(3);
+        // Rule 5.7 (P15 record): the entry filled in the evening (CT), not in the first RTH hour
+        const csv = fs.readFileSync(path.join(result.dir, 'tradelog.csv'), 'utf8').trim().split('\n');
+        expect(csv[0].endsWith(',first_hour')).toBe(true);
+        expect(csv[1].endsWith(',false')).toBe(true);
         const text = fs.readFileSync(path.join(result.dir, 'report.md'), 'utf8');
         expect(text).toMatch(/continuous series of CME ES futures/);
         expect(text).toMatch(/2\.30 USD per contract per side/);

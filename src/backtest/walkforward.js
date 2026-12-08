@@ -571,7 +571,9 @@ function warnings(config, folds, metrics, fundingFlags) {
 
 /** The stitched trade log as CSV: the trade log's columns, then fold and candidate, then the trade's id in its run. */
 function tradesToCsv(trades) {
-    const columns = CSV_COLUMNS.concat(['fold', 'candidate_id', 'run_trade_id']);
+    // A CME futures walk-forward's trades carry `first_hour` (T28a rule 5.7); no other run's do
+    const extra = trades.some(t => t.first_hour !== undefined) ? ['first_hour'] : [];
+    const columns = CSV_COLUMNS.concat(extra, ['fold', 'candidate_id', 'run_trade_id']);
     const lines = [columns.join(',')];
     for (const t of trades) lines.push(columns.map(c => csvCell(t[c])).join(','));
     return lines.join('\n') + '\n';

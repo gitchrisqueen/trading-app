@@ -31,8 +31,9 @@ const {loadFuturesBars, FUTURES_BOUNDARY_MS} = require('./futuresguard');
 const {continuousSeries, definitionToContract, rollFills} = require('./cmecontinuous');
 const {frontMonthSchedule} = require('./cmerolls');
 const {PRODUCTS, parseSymbol} = require('./cmecontracts');
-const {ctFields, isoDate, sessionBounds, tradeDate} = require('./cmesessions');
+const {ctFields, isoDate, sessionBounds, tradeDate, buildSessionBars} = require('./cmesessions');
 const {observedSessions, reconcile, assertReconciled, expectedDayTable, expectedDays} = require('./cmecalendar');
+const {hasGapSetups, buildSetups, dailyAtrBefore} = require('./cmesetups');
 const {validateSpec} = require('./instruments');
 
 const DAY_MS = 86400000;
@@ -272,7 +273,28 @@ function loadSeries({dataset, root, from, to}) {
     aligned.rollOpens = rollOpens(aligned, minuteBars);
     aligned.schedule = schedule;
     aligned.facts = Object.fromEntries(contracts.map((c) => [c.symbol, c.facts]));
+    aligned.gapSetups = gapSetups(aligned, root);
     return aligned;
+}
+
+/**
+ * The opening-gap setups of ES and NQ (T28a section 5, `cmesetups.js`), keyed by `orderTime`: the close of the
+ * 08:30 CT RTH open bar, when the engine may act on one. They are read from the series the engine sees (the adjusted
+ * prices, so a gap never spans two price levels) and from its trade-date daily bars for the ATR(14) known at the prior
+ * session's close. A record holds only what is known at its `orderTime` (the first-hour range is gated by
+ * `firstHourAt` and not read here). GC has none (P14): an empty map.
+ * @returns {Map<number, Object>}
+ */
+function gapSetups(series, root) {
+    if (!hasGapSetups(root)) return new Map();
+    const bars = [];
+    for (let i = 0; i < series.length; i++) {
+        bars.push({time: series.time[i], open: series.open[i], high: series.high[i], low: series.low[i],
+            close: series.close[i], volume: series.volume[i]});
+    }
+    const daily = buildSessionBars(bars, {timeframes: [1440]}).bars[1440];
+    const setups = buildSetups(bars, {root, atrBefore: (date) => dailyAtrBefore(daily, date)});
+    return new Map(setups.map((s) => [s.orderTime, s]));
 }
 
 /** First index `k` below `n` with `timeAt(k) >= t` (times ascending), or `n`. */
@@ -372,6 +394,14 @@ class FuturesConnector extends DatedConnector {
         return this.series.rollOpens[`${roll.from}>${roll.to}`];
     }
 
+    /**
+     * The opening-gap setup the engine may act on at `nowMs` (issue #458, T28a rule 5.6): the one whose RTH open bar
+     * has just closed, or null. Once per trade date, never later in the day.
+     */
+    getGapSetup(nowMs) {
+        return (this.series.gapSetups && this.series.gapSetups.get(nowMs)) || null;
+    }
+
     _unrealized() {
         const p = this.broker.getPositionFor(this.instrument);
         if (p.size === 0 || !this._rawPrice) return 0;
@@ -433,4 +463,4 @@ function summarise(connector) {
 
 module.exports = {ROOTS, CYCLES, PREREGISTERED_COSTS, PREREGISTERED_EQUITY_USD, WARMUP_MARGIN_MS, FuturesRunError,
     FuturesBroker, FuturesConnector, instrumentOf, runSpec, firstNoticeDate, provenance, loadSeries, loadRange,
-    prepare, rawBars, summarise, rollOpens, dataStartMs};
+    prepare, rawBars, summarise, rollOpens, dataStartMs, gapSetups};

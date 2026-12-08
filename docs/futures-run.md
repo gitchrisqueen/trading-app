@@ -123,9 +123,32 @@ of sections 1 to 5, are #440's (F8).
 - The doubled-cost re-run (`npm run backtest:walkforward-costs2x`) still resolves rate fees, so it refuses a futures
   walk-forward (#473).
 
+## Opening-gap and first-hour setups (T28a section 5)
+
+Under `scoreMode: 'ota'`, an ES or NQ run also takes the opening-gap fade of T28a rules 5.5 and 5.6, with the
+parameters of the pre-registration (section 3): P11 the gap from the prior RTH close to the RTH open, P12 at least 0.25
+times the daily ATR(14), P13 not against the ITF trend, P14 none for GC, P20 RTH 08:30 to 15:00 CT, P22 a market order
+at any score of 8 or more. `cmesetups.buildSetups` reads the setups from the series the engine sees (adjusted prices)
+and its trade-date daily bars; the run keys them by `orderTime`, the close of the 08:30 CT bar.
+
+- After every 1-minute bar the runner asks the engine (`onMinuteClose`). Only the futures connector offers setups
+  (`getGapSetup`), so no other run calls it. A setup is offered once, at its `orderTime`: never later in the day.
+- The engine fades a gap up into an LTF supply zone that holds the open, or a gap down into demand, when the trade
+  matrix allows the side and the ITF trend is not against it (`cmesetups.gapCandidate`; a strong trend counts as up or
+  down). The bracket is the spec plan with a market entry planned at the open: the stop of rule 6.1 beyond the distal
+  line, the 3:1 check and the 3R target from the open. It must score at least `otaConfirmMinScore` (8). It is sent at
+  once and fills at the next bar's open (the 08:31 CT bar), under the usual market-entry checks (instrument free,
+  price within `confirmationMaxSlipR` of the plan). A bracket of the same zone pair already on the exchange stops it.
+- A setup on a late open (the first RTH bar after 08:35 CT) has no gap direction (#457). There is no professional gap
+  (P16).
+- **First hour (rule 5.7, P15 `record`).** `tradelog.csv` of a futures run, and the walk-forward's `trades.csv`, add
+  `first_hour`: true when the entry filled from 08:30 to before 09:30 CT on its trade date. It decides nothing. GC has
+  no RTH, so it is empty there.
+- Early closes are not passed to the setups: on a short day the prior close is the last printed bar, which is what rule
+  5.3 asks for; the calendar check stops a run on an unlisted short session (#456 tracks the rest).
+
 ## Not done here
 
-- The gap and first-hour setups of T28a section 5: a later part of #458.
 - The trade-date daily points the futures scoring joins on (#465), the random-entry baselines on a linear contract
   (#466) and one equity check across the six cells (#467).
 - A trade that spans a roll has the limits #469 lists for the dated run: the size of a stop placed before the roll is

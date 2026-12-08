@@ -17,13 +17,14 @@ const path = require('path');
 const crypto = require('crypto');
 
 const HistoricalDataConnector = require('./historicalconnector');
-const {buildTradeLog, toCsv} = require('./tradelog');
+const {buildTradeLog, toCsv, CSV_COLUMNS} = require('./tradelog');
 const {computeMetrics} = require('./metrics');
 const {computeRiskMetrics, usdView, equityPoints, dailyReturns} = require('./riskmetrics');
 const {hashJsonArray, readJsonArray} = require('./jsonarray');
 const {validateSpec} = require('./instruments');
 const datedRun = require('./datedrun');
 const futuresRun = require('./futuresrun');
+const {hasGapSetups, isFirstHourFill} = require('./cmesetups');
 const {BTC_DATED} = require('./datedfutures');
 
 const MINUTE_MS = 60000;
@@ -409,6 +410,14 @@ function generateReport(runDir, options = {}) {
     const log = buildTradeLog({ledger, requests, rejections, decisions, spec, bars, markToMarket: mark,
         offsetAt: manifest.dated ? datedRun.offsetAtFrom(manifest.dated) :
             manifest.futures ? datedRun.offsetAtFrom(manifest.futures) : null});
+    if (config.cmeFutures) {
+        // T28a rule 5.7 (P15 `record`): a trade whose entry filled from 08:30 to before 09:30 CT is a first-hour
+        // trade. Recorded, decides nothing. GC has no RTH (P14): null
+        const rth = hasGapSetups(config.cmeFutures.root);
+        for (const t of log.trades) {
+            t.first_hour = rth && Number.isFinite(t.entry_ms) ? isFirstHourFill(t.entry_ms) : null;
+        }
+    }
     const funding = manifest.summary.account.funding_modelled;
     const metrics = computeMetrics(log.trades, {seed: options.seed, bootstrapReps: options.bootstrapReps, window,
         unfilledBrackets: log.unfilled.length, fundingModelled: funding});
@@ -487,7 +496,8 @@ function generateReport(runDir, options = {}) {
 
     const markdown = renderReport({manifest, metrics, trades: log.trades, unfilled: log.unfilled, caveats,
         anomalies: log.anomalies, risk});
-    fs.writeFileSync(path.join(runDir, 'tradelog.csv'), toCsv(log.trades));
+    fs.writeFileSync(path.join(runDir, 'tradelog.csv'), toCsv(log.trades,
+        config.cmeFutures ? CSV_COLUMNS.concat(['first_hour']) : CSV_COLUMNS));
     fs.writeFileSync(path.join(runDir, 'metrics.json'), JSON.stringify(Object.assign({}, metrics, {
         run_id: manifest.run_id, config_sha256: manifest.config_sha256, ledger_sha256: manifest.ledger_sha256,
         unfilled_brackets: log.unfilled, anomalies: log.anomalies, caveats: caveats, risk_based: risk,
