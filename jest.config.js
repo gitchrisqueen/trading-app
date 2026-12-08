@@ -317,10 +317,10 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // CME futures read guard (issue #423): measured 100 / 98.41 / 100 / 100.
+        // CME futures read guard (issues #423, #443): measured 100 / 100 / 100 / 100.
         "**/src/backtest/futuresguard.js": {
             "statements": 99,
-            "branches": 97,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
