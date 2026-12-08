@@ -98,12 +98,18 @@ describe('carry-shadow.service', () => {
         expect(unset).toEqual([...forbidden].sort());
     });
 
-    test('refuses a checkout that is not a clean plain clone', () => {
+    test('refuses a checkout that is not a plain clone, sets core.fsmonitor, or is not clean', () => {
         const pre = values(unit, 'Service', 'ExecStartPre');
-        expect(pre).toHaveLength(1);
+        expect(pre).toHaveLength(2);
+        // the fsmonitor refusal comes first: git status would run the program, with the key in its environment
         expect(pre[0]).toMatch(/test -d <CHECKOUT>\/\.git/);
-        expect(pre[0]).toMatch(/git --no-optional-locks -C <CHECKOUT> status --porcelain/);
-        expect(pre[0]).toMatch(/ALERT carry-shadow \|/);
+        expect(pre[0]).toMatch(/git -C <CHECKOUT> config --get core\.fsmonitor/);
+        expect(pre[0]).toMatch(/\$\$rc -eq 0/);
+        expect(pre[0]).toMatch(/\$\$rc -ne 1/);
+        expect(pre[1]).toMatch(/git --no-optional-locks -C <CHECKOUT> status --porcelain/);
+        for (const line of pre) {
+            expect(line).toMatch(/ALERT carry-shadow \|/);
+        }
     });
 
     test('installs under default.target', () => {
@@ -175,6 +181,20 @@ describe('README.md', () => {
         expect(text).toMatch(/agent-secret run/);
         expect(text).toMatch(/only while the unit is stopped/);
         expect(text).toMatch(/partial last line/);
+    });
+
+    test('both rehearsal probes carry every sandbox directive of the unit, and the same unset list', () => {
+        const probes = text.split('```').filter((b) => b.startsWith('bash') && b.includes('systemd-run --user --collect'));
+        expect(probes).toHaveLength(2);
+        const unit = parseUnit(read(UNIT));
+        const unset = values(unit, 'Service', 'UnsetEnvironment')[0];
+        for (const probe of probes) {
+            for (const key of ['NoNewPrivileges', 'ProtectSystem', 'ProtectHome', 'PrivateTmp', 'RestrictAddressFamilies',
+                'SystemCallFilter', 'SystemCallArchitectures', 'BindReadOnlyPaths', 'BindPaths', 'ReadWritePaths']) {
+                expect(probe).toContain(`${key}=`);
+            }
+            expect(probe).toContain(`UnsetEnvironment=${unset}`);
+        }
     });
 
     test('the unit file has every placeholder the README explains', () => {

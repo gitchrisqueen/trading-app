@@ -67,18 +67,26 @@ Use the key of the dedicated carry sub-account only. Never put a main-account ke
 
 ## Rehearsal
 
-Run both steps before the first start, with the carry sub-account's key. This is the first live check of the
-exchange's field names, and of whether the subscribe reply names the channel exactly as the shadow requested it.
-If every channel shows an `ALERT` and then a `Recovered` line, look at that first. A recovery line missing on a quiet
-channel means "unknown", not "still down".
+Run both steps before the first start, with the carry sub-account's key. The shadow talks to the exchange over HTTP
+only. This is the first live check of the exchange's field names: a wrong one shows as
+`API shape: <method> has no "<field>"`.
 
-Probes run as transient units with `systemd-run --user --collect` and the same sandbox as the unit.
+The rehearsal never places an order: the first order is sent by the real, unattended start. Be present for the first
+08:00 UTC decision after the start, and read its `STATUS` line.
+
+Probes run as transient units with `systemd-run --user --collect` and the unit's sandbox directives
+(`NoNewPrivileges`, `ProtectSystem`, `ProtectHome`, the binds, `PrivateTmp`, `RestrictAddressFamilies`,
+`SystemCallFilter`, `SystemCallArchitectures` and `UnsetEnvironment`). They do not run the unit's two `ExecStartPre=`
+checks (plain clone, no `core.fsmonitor`, clean checkout): only a real start does, so run
+`git status --porcelain` in the checkout by hand first.
 
 ```bash
 # 1. the start checks: no order, no log
 systemd-run --user --collect --wait --pipe \
   -p EnvironmentFile=<ENV_FILE> -p WorkingDirectory=<CHECKOUT> -p NoNewPrivileges=yes -p ProtectSystem=strict \
-  -p ProtectHome=tmpfs -p BindReadOnlyPaths=<CHECKOUT> -p PrivateTmp=yes \
+  -p ProtectHome=tmpfs -p BindReadOnlyPaths=<CHECKOUT> -p BindPaths=<STATE_DIR> -p ReadWritePaths=<STATE_DIR> \
+  -p PrivateTmp=yes -p "RestrictAddressFamilies=AF_INET AF_INET6" -p SystemCallFilter=@system-service \
+  -p SystemCallArchitectures=native \
   -p "UnsetEnvironment=HTTPS_PROXY HTTP_PROXY ALL_PROXY NO_PROXY https_proxy http_proxy all_proxy no_proxy NODE_OPTIONS NODE_USE_ENV_PROXY NODE_TLS_REJECT_UNAUTHORIZED NODE_EXTRA_CA_CERTS SSL_CERT_FILE SSL_CERT_DIR" \
   <NODE_PATH> scripts/testnet/carry-shadow.js --preflight
 ```
@@ -92,7 +100,8 @@ install -d -m 0700 <STATE_DIR>/rehearsal
 systemd-run --user --collect --unit=carry-shadow-rehearsal \
   -p EnvironmentFile=<ENV_FILE> -p WorkingDirectory=<CHECKOUT> -p NoNewPrivileges=yes -p ProtectSystem=strict \
   -p ProtectHome=tmpfs -p BindReadOnlyPaths=<CHECKOUT> -p BindPaths=<STATE_DIR> -p ReadWritePaths=<STATE_DIR> \
-  -p PrivateTmp=yes \
+  -p PrivateTmp=yes -p "RestrictAddressFamilies=AF_INET AF_INET6" -p SystemCallFilter=@system-service \
+  -p SystemCallArchitectures=native \
   -p "UnsetEnvironment=HTTPS_PROXY HTTP_PROXY ALL_PROXY NO_PROXY https_proxy http_proxy all_proxy no_proxy NODE_OPTIONS NODE_USE_ENV_PROXY NODE_TLS_REJECT_UNAUTHORIZED NODE_EXTRA_CA_CERTS SSL_CERT_FILE SSL_CERT_DIR" \
   /usr/bin/env CARRY_SHADOW_LOG=<STATE_DIR>/rehearsal/order-log.jsonl \
   <NODE_PATH> scripts/testnet/carry-shadow.js --dry-run
@@ -119,8 +128,10 @@ Enable the unit for boot (`systemctl --user enable carry-shadow.service`) only a
 
 ## Who reads it, and when
 
-The `ALERT` and `STATUS` lines go to the unit's journal. The coordinator's daily pass reads that journal every day;
-nothing pages anyone. The user journal keeps only 7 days, so a day not read is a day that can be lost.
+The `ALERT` and `STATUS` lines go to the unit's journal, and nothing pages anyone. The operator reads that journal
+every day; in our setup that is the coordinator's daily pass. The journal keeps only what journald's `MaxRetentionSec=`
+and `SystemMaxUse=` allow (7 days on our host: check yours with `journalctl --user --disk-usage` and
+`journald.conf`), so a day not read can be lost.
 
 ```bash
 journalctl --user -u carry-shadow.service --since "24 hours ago" | grep -E 'ALERT|STATUS'
@@ -139,12 +150,18 @@ use the kill switch first.
 
 ## Kill switch
 
+Only a running or starting shadow reads the kill-switch file. A stopped unit ignores it.
+
 1. Create the file named by `CARRY_SHADOW_KILL_FILE`. A running shadow sees it within 60 s, closes the position with
    one reduce-only market order, records the flat position, and **exits 0**. With `Restart=on-failure` the unit then
    stays stopped.
-2. Read the journal for `the kill switch closed the position; exiting`. A `did not close` ALERT means exit 1: close
-   the position on the test site by hand, then run the kill switch again so the flat position is recorded.
-3. Delete the file before the next start.
+2. If the unit is stopped, start it with the file in place: a start flattens and exits 0. If it is `failed`, run
+   `systemctl --user reset-failed carry-shadow.service` first.
+3. Read the journal for `the kill switch closed the position; exiting`. A `did not close` ALERT is exit 1: the unit
+   restarts and tries the close again, up to 5 starts an hour. Close the position on the test site by hand, then run
+   the kill switch again so the flat position is recorded.
+4. Delete the file before the next start. A reboot with the file still in place flattens and exits 0 again: safe, but
+   the unit stays stopped.
 
 ## Recovery
 
@@ -158,9 +175,14 @@ use the kill switch first.
 
 ## Leaked key
 
-If the key may have leaked: stop the unit and use the kill switch first. The owner rotates the key in 1Password and on Deribit
-(the test network's own site). Then the EnvironmentFile is rewritten through `agent-secret run`, so no value is
-printed, and the unit restarts. Check the new file is still mode 0600, then run `--preflight` again before the start.
+If the key may have leaked, in this order:
+
+1. If a flat account is wanted, run the kill switch first (above): it needs the old key and a running unit.
+2. Stop the unit.
+3. The owner rotates the key in 1Password and on Deribit (the test network's own site).
+4. The EnvironmentFile is rewritten through `agent-secret run`, or any secret manager that never prints the value:
+   write it with `umask 077`, and check `stat -c %a <ENV_FILE>` prints 600.
+5. Run `--preflight` again, then start the unit.
 
 ## Order log
 

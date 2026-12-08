@@ -20,9 +20,13 @@
 # 5 starts an hour; then the unit stays failed until `systemctl --user reset-failed`.
 # While the kill-switch file exists, every start flattens the account and exits 0. Delete it before the next start.
 #
-# The checkout must be a plain clone: its .git is a folder. The one ExecStartPre= refuses a checkout that is not, or
-# that has a modified or untracked file (git status --porcelain must print nothing). --no-optional-locks keeps git
-# from writing the index of the read-only checkout.
+# The checkout must be a plain clone: its .git is a folder. Two ExecStartPre= lines run in order, inside the sandbox:
+#   1. refuses a checkout that is not a plain clone, or whose git configuration sets core.fsmonitor. That setting names a
+#      program git runs on every `git status`, and a pre-start line sees the EnvironmentFile, so the key would be in
+#      that program's environment. It is checked before line 2 runs git status. A git failure refuses too.
+#   2. git status --porcelain of the checkout must print nothing, or the start fails with one ALERT line.
+#      --no-optional-locks keeps git from writing the index of the read-only checkout.
+# The rehearsal probes (README) do not run them: only a real start does.
 # UnsetEnvironment= is applied after the EnvironmentFile, so no proxy or TLS override can reach the process: the
 # test-network client refuses to run while one is set. The shadow reads no other variable.
 # No CapabilityBoundingSet=: a user manager is unprivileged, and with that line (even empty) the start fails with exit
@@ -42,7 +46,8 @@ StartLimitBurst=5
 Type=simple
 WorkingDirectory=<CHECKOUT>
 EnvironmentFile=<ENV_FILE>
-ExecStartPre=/usr/bin/env sh -c 'test -d <CHECKOUT>/.git || { echo "ALERT carry-shadow | start condition: the checkout is not a plain clone (.git is not a folder)" >&2; exit 1; }; out=$$(git --no-optional-locks -C <CHECKOUT> status --porcelain) || { echo "ALERT carry-shadow | start condition: git status failed" >&2; exit 1; }; test -z "$$out" || { echo "ALERT carry-shadow | start condition: the checkout has a modified or untracked file" >&2; exit 1; }'
+ExecStartPre=/usr/bin/env sh -c 'test -d <CHECKOUT>/.git || { echo "ALERT carry-shadow | start condition: the checkout is not a plain clone (.git is not a folder)" >&2; exit 1; }; git -C <CHECKOUT> config --get core.fsmonitor >/dev/null; rc=$$?; if [ $$rc -eq 0 ]; then echo "ALERT carry-shadow | start condition: the checkout sets core.fsmonitor" >&2; exit 1; elif [ $$rc -ne 1 ]; then echo "ALERT carry-shadow | start condition: git config failed" >&2; exit 1; fi'
+ExecStartPre=/usr/bin/env sh -c 'out=$$(git --no-optional-locks -C <CHECKOUT> status --porcelain) || { echo "ALERT carry-shadow | start condition: git status failed" >&2; exit 1; }; test -z "$$out" || { echo "ALERT carry-shadow | start condition: the checkout has a modified or untracked file" >&2; exit 1; }'
 ExecStart=<NODE_PATH> scripts/testnet/carry-shadow.js --orders
 Restart=on-failure
 RestartSec=60
