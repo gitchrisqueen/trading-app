@@ -75,6 +75,31 @@ describe('reference prices (rule 5.3)', () => {
         expect(d2.orderTime).toBe(at('2024-01-09T14:32:00Z'));
     });
 
+    test('a first bar at 08:35 CT keeps the gap; at 08:36 CT there is no gap setup; a 08:30 open is normal', () => {
+        const from = (hhmmZ) => flat(`2024-01-09T${hhmmZ}:00Z`, '2024-01-09T21:00:00Z', 110);
+        const run = (hhmmZ) => setups.buildSetups([...winterPrior(100), ...from(hhmmZ)],
+            {root: 'ES', atrBefore: atr40})[1];
+        const normal = run('14:30');
+        const edge = run('14:35'); // 08:35 CT
+        const late = run('14:36'); // 08:36 CT
+        expect([normal.lateOpen, edge.lateOpen, late.lateOpen]).toEqual([false, false, true]);
+        expect([normal.gapDirection, edge.gapDirection, late.gapDirection]).toEqual(['UP', 'UP', null]);
+        expect(late.gap).toBe(10);
+        expect(late.openTime).toBe(at('2024-01-09T14:36:00Z'));
+        const supply = {zoneType: 'supply', proximal: 108, distal: 115};
+        const args = {zones: [supply], trend: 'DOWN', allowed: {SELL: true, BUY: true}};
+        expect(setups.gapCandidate(edge, args)).not.toBeNull();
+        expect(setups.gapCandidate(late, args)).toBeNull();
+    });
+
+    test('a late open does not change the prior close of the next date', () => {
+        const day2 = flat('2024-01-10T14:40:00Z', '2024-01-10T21:00:00Z', 120);
+        const list = setups.buildSetups([...winterPrior(100), ...flat('2024-01-09T14:36:00Z', '2024-01-09T21:00:00Z',
+            110), ...day2], {root: 'ES', atrBefore: atr40});
+        expect(list[2].priorClose).toBe(110);
+        expect(list[2].lateOpen).toBe(true);
+    });
+
     test('the order fills at the 08:31 CT bar when the 08:30 bar exists', () => {
         const [, d2] = setups.buildSetups([...winterPrior(100), ...winterDay(110)], {root: 'ES', atrBefore: atr40});
         expect(d2.orderTime).toBe(at('2024-01-09T14:31:00Z'));
@@ -221,6 +246,15 @@ describe('gap into a zone (rule 5.5)', () => {
         expect(setups.gapCandidate(up, {zones: [supply], trend: 'STRONGUP', allowed: both})).toBeNull();
         expect(setups.gapCandidate(up, {zones: [supply], trend: 'SIDEWAYS', allowed: both})).not.toBeNull();
         expect(setups.gapCandidate(up, {zones: [supply], trend: 'STRONGDOWN', allowed: both})).not.toBeNull();
+    });
+
+    test('STRONGUP and STRONGDOWN act as UP and DOWN for the trend filter (coordinator ruling 2026-12-08)', () => {
+        const args = (trend) => ({zones: [supply], trend, allowed: both});
+        const dArgs = (trend) => ({zones: [demand], trend, allowed: both});
+        expect(setups.gapCandidate(up, args('STRONGDOWN')).side).toBe('SELL');
+        expect(setups.gapCandidate(up, args('STRONGUP'))).toBeNull();
+        expect(setups.gapCandidate(down, dArgs('STRONGUP')).side).toBe('BUY');
+        expect(setups.gapCandidate(down, dArgs('STRONGDOWN'))).toBeNull();
     });
 
     test('a gap down into demand mirrors it', () => {
