@@ -28,7 +28,6 @@ const metrics = require('./metrics');
 const baselinesLib = require('./baselines');
 const trialsLib = require('./trials');
 const holdoutLib = require('./holdout');
-const HistoricalDataConnector = require('./historicalconnector');
 const {buildTradeLog} = require('./tradelog');
 const {resolveSpec, takerFeeRate, readJson} = require('./report');
 const {hashJson} = require('./runner');
@@ -613,13 +612,14 @@ function loadTrades(raw, options) {
     let mark = null;
     let problem = null;
     try {
-        const load = options.loadHistory || HistoricalDataConnector.loadHistory;
-        bars = load({manifestPath: config.data.manifest, from: window.from_ms, to: window.to_ms,
-            holdout: {purpose: 'research'}});
+        // A futures run reads the held contract's own bars (baselines.loadRunBars); any other run its bar files
+        bars = baselinesLib.loadRunBars({config, manifest: raw.manifest, window,
+            loadHistory: options.loadHistory}).bars;
         if (bars && bars.length > 0) {
             const last = bars.length - 1;
-            mark = {time: bars.time[last] + MINUTE_MS, price: bars.close[last],
-                takerFeeRate: takerFeeRate(config, spec)};
+            mark = {time: bars.time[last] + MINUTE_MS, price: bars.close[last], takerFeeRate: config.cmeFutures ?
+                baselinesLib.markFeeRate(baselinesLib.costSettings(config), bars.close[last]) :
+                takerFeeRate(config, spec)};
         } else {
             bars = null;
             problem = 'the replay window holds no 1-minute bars';

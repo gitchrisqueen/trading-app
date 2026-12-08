@@ -231,8 +231,7 @@ timeout --signal=TERM 24h \
 ### Status
 
 The six walk-forwards can run. The scoring cannot complete until the doubled-cost re-run of a futures walk-forward
-(#473) and the random-entry baselines on a linear contract (#466) exist; [eval-futures-score.md](eval-futures-score.md)
-says the same.
+exists (#473); [eval-futures-score.md](eval-futures-score.md) says the same.
 
 ## Daily points (issue #465)
 
@@ -258,8 +257,11 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
 
 ## Not done here
 
-- The random-entry baselines on a linear contract (#466). The futures scoring refuses a cell whose starting equity is
-  not USD 1,000,000 (#467).
+- The random-entry baselines of a futures run are made
+  ([backtest-baselines.md](backtest-baselines.md), "A CME futures run"): `npm run backtest:baselines` and the stitched
+  random entry of the futures scoring read its fee per contract, its slippage in ticks and the held contract's raw
+  prices.
+  The futures scoring refuses a cell whose starting equity is not USD 1,000,000 (#467).
 - A trade that spans a roll has the limits #469 lists for the dated run: the size of a stop placed before the roll is
   not redone, a stop moved after the roll can be named a trail, and price-R excursions mix two contracts' prices. The
   futures run shares that code; #469 covers both.

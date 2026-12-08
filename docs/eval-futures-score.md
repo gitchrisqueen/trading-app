@@ -76,7 +76,7 @@ applicable" case here: the test always has four parameter sets.
 ## Limits
 
 - Status: the six walk-forwards can run, but the scoring cannot complete until the doubled-cost re-run of a futures
-  walk-forward (#473) and the random-entry baselines on a linear contract (#466) exist; `docs/futures-run.md` says the same.
+  walk-forward exists (#473); `docs/futures-run.md` says the same.
 - The six configs are under `backtests/futures-sd/` (`fsd-<root>-<preset>.walkforward.json`); a unit test checks them
   against the pre-registration. The run path that writes the walk-forwards is #458.
 - The daily points of a cell come from its test runs as `riskbar-read.js` reads them. The pre-registration wants CME
