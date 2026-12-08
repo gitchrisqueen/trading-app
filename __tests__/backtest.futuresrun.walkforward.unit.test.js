@@ -87,7 +87,7 @@ describe('the walk-forward command on a futures dataset', () => {
             base: base(), from: '2023-11-01', to: '2024-01-01', mode: 'rolling', trainMonths: 1, testMonths: 1,
             minTrainTrades: 1, grid: {stopBufferTicks: [0, 2]}}));
         await cmd.main([file, '--out', out, '--id', 'es', '--quiet'], {print: (m) => printed.push(m),
-            trial: {trialsDir, git: CLEAN_GIT}});
+            trial: {trialsDir, git: CLEAN_GIT, writer: 'w'}});
     });
 
     test('every window ran through the run command as a futures run', () => {
@@ -131,7 +131,7 @@ describe('the walk-forward command on a futures dataset', () => {
         fs.writeFileSync(file, JSON.stringify({family: 'fsd-early', base: base(), from: '2023-09-01',
             to: '2024-01-01', trainMonths: 1, testMonths: 1, candidates: [{}]}));
         await expect(cmd.main([file, '--out', out, '--id', 'early', '--quiet'], {print: () => {},
-            trial: {trialsDir, git: CLEAN_GIT}})).rejects.toThrow(/The data starts at 2023-07-20T.* warm-up/);
+            trial: {trialsDir, git: CLEAN_GIT, writer: 'w'}})).rejects.toThrow(/The data starts at 2023-07-20T.* warm-up/);
         expect(fs.existsSync(path.join(out, 'early'))).toBe(false);
     });
 
