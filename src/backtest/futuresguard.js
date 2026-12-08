@@ -465,8 +465,63 @@ function loadFuturesBars({ approvalId, docPath, evalDir, now, commitSha, ...rest
   return loadBarsBehindFuturesGuard({ ...rest, ...bounds });
 }
 
+/**
+ * The final-settlements reader behind the same boundary (issue #547). Settlements are not bars, but a row whose
+ * session date is at or after 2025-12-01 is holdout data all the same, so this reader filters while it reads: such a
+ * row is counted and dropped before it is parsed further, and never reaches the caller. It refuses an approval id
+ * outright (no settlement read past the boundary exists), checks settlements.csv against the sha256 the dataset's
+ * top-level manifest lists, and logs nothing, because nothing past the boundary is ever returned.
+ * Returns an array of `{symbol, sessionDate, price, flags}`, with `.heldBack` (the count of rows dropped by date).
+ */
+const SETTLEMENTS_FILE = 'settlements.csv';
+const SETTLEMENTS_COLUMNS = 'symbol,instrument_id,session_date,settlement_price,stat_flags';
+const SESSION_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const BOUNDARY_DAY = toIso(FUTURES_BOUNDARY_MS).slice(0, 10);
+
+function loadFuturesSettlements({ dataset, approvalId } = {}) {
+  if (approvalId !== undefined && approvalId !== null) {
+    throw new FuturesGuardError(
+      'PAST_BOUNDARY',
+      `Settlements at or after ${BOUNDARY_DAY} are never read by this reader: it takes no approval id`
+    );
+  }
+  if (typeof dataset !== 'string' || dataset === '') throw new FuturesGuardError('MANIFEST', 'dataset is required');
+  let top;
+  let text;
+  try {
+    top = JSON.parse(fs.readFileSync(path.join(dataset, 'manifest.json'), 'utf8'));
+    text = fs.readFileSync(path.join(dataset, SETTLEMENTS_FILE));
+  } catch (err) {
+    throw new FuturesGuardError('MANIFEST', `Cannot read the dataset manifest or ${SETTLEMENTS_FILE}`);
+  }
+  const entry = top && top.files ? top.files[SETTLEMENTS_FILE] : undefined;
+  if (!entry || entry.sha256 !== sha256(text)) {
+    throw new FuturesGuardError('SHA_MISMATCH', `${SETTLEMENTS_FILE} does not match the dataset manifest`);
+  }
+  const lines = text.toString('utf8').split('\n').filter((l) => l !== '');
+  if (lines[0] !== SETTLEMENTS_COLUMNS) {
+    throw new FuturesGuardError('MANIFEST', `${SETTLEMENTS_FILE} has an unknown header`);
+  }
+  const rows = [];
+  let heldBack = 0;
+  for (const line of lines.slice(1)) {
+    const f = line.split(',');
+    if (f.length !== 5 || !SESSION_DATE.test(f[2])) {
+      throw new FuturesGuardError('MANIFEST', `${SETTLEMENTS_FILE} has a malformed row`);
+    }
+    if (f[2] >= BOUNDARY_DAY) {
+      heldBack++;
+      continue;
+    }
+    rows.push({ symbol: f[0], sessionDate: f[2], price: Number(f[3]), flags: Number(f[4]) });
+  }
+  rows.heldBack = heldBack;
+  return rows;
+}
+
 module.exports = {
   FuturesGuardError,
+  loadFuturesSettlements,
   FUTURES_BOUNDARY_MS,
   parseFuturesFreeze,
   loadFuturesFreeze,

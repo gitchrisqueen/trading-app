@@ -771,6 +771,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Roll gap against final settlement spread (issue #547). Measured below.
+        "**/src/backtest/cmerollsettle.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/cmerolls.js": {
             "statements": 99,
             "branches": 96,
