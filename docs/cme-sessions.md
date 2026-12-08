@@ -2,8 +2,9 @@
 
 Implements the first part of `docs/research/futures-session-model.md` for ES, NQ and GC: pure code, no data and no
 network. Back-adjusted series, fills on the held contract and roll costs are part 424b; the opening gap and
-first-hour setups are part 424c. Nothing here reads CME data (none is on this host). Nothing in these modules
-enforces the 2025-12-01 futures boundary: they read no data. The read guard belongs to the data part (#423).
+first-hour setups are part 424c. Issue #435 later checked the calendar and the specification values against the real
+research-window data (see "Trading days" below). Nothing in these modules enforces the 2025-12-01 futures boundary:
+they read no data. The read guard belongs to the data part (#423).
 
 ## Sessions and trade date (`src/backtest/cmesessions.js`)
 
@@ -27,11 +28,18 @@ enforces the 2025-12-01 futures boundary: they read no data. The read guard belo
 
 - Trading days come from the data: `observedSessions(bars)` lists the trade dates that have bars, with first bar, last
   bar end and minute count.
-- `expectedDayTable(fromYear, toYear)` is the check on that. It lists US exchange holidays and three short days (3 July
-  when 4 July is a Tuesday to Friday, the day after Thanksgiving, Christmas Eve). **Every entry is rule-derived and marked `verified: false`.** CME's calendar page
-  (https://www.cmegroup.com/trading-hours.html) answered HTTP 403 to a plain request and timed out through the fetch
-  tool on 2026-12-08, so no date was read from CME. Whether a listed holiday is closed or an abbreviated session, and
-  each early-close time, are **to verify**.
+- `expectedDayTable(fromYear, toYear, root)` is the check on that. It lists US exchange holidays and short days (3 July
+  when 4 July is a Tuesday to Friday, the day after Thanksgiving, Christmas Eve, two national days of mourning and one
+  gold halt). Each entry has `roots` (the roots it applies to; 3 July is ES and NQ only) and a holiday has `open`, the
+  roots that trade an **abbreviated** session on it (the rest are closed). The real data says most holidays are
+  abbreviated, not closed: only New Year's Day, Christmas Day and Good Friday are closed (Good Friday opened for equity
+  index on 2021-04-02 and 2023-04-07). Issue #435 checked every entry against the research-window bars and the
+  definitions; results, clock times and the public sources are in
+  [research/cme-calendar-check.md](research/cme-calendar-check.md), which also says how to rerun the check
+  (`node scripts/data/check-cme-calendar.js --data data/cme`). `verified` is true for an entry the data shows in
+  trade dates 2018-12-03 to 2025-11-28 and false outside it; 2020-06-30 stays false because no CME notice explains it.
+  CME's calendar page (https://www.cmegroup.com/trading-hours.html) still answers HTTP 403 and times out, so no date
+  was read from it. The early-close clock times are in the results document; the table holds none.
 - `reconcile(sessions, table)` reports weekdays with no bars and no table entry (`missingUnexplained`), table holidays
   that have bars (`holidaysWithBars`), and short sessions the table does (`shortListed`) or does not
   (`shortUnlisted`) list. `assertReconciled` throws on the first and the last kind, so a missing holiday is never read
@@ -63,8 +71,9 @@ Run the tests with `npx jest __tests__/backtest.cme.unit.test.js`.
   should map onto these three fields, and nothing else here depends on its format. Point value is derived.
 - `checkFacts` and `assertFacts` compare a definition with the specification values: ES tick 0.25 (USD 12.50, point
   value 50), NQ tick 0.25 (USD 5.00, point value 20), GC tick 0.10 (USD 10.00, point value 100). These are
-  `verified: false`: the CME specification pages (listed in `SPEC_PAGES`) were not readable on 2026-12-08. A mismatch
-  stops the run.
+  `verified: true` for tick size, tick value and point value: issue #435 found every research-window definition row
+  (ES 28, NQ 28, GC 84) equal to them. The roll anchors stay unverified (`rollAnchorVerified: false`). The CME
+  specification pages (`SPEC_PAGES`) were not readable on 2026-12-08. A mismatch stops the run.
 - Fees (issue #436): `FEES` holds a per-side USD figure per root, read on 2026-12-08, including a clearing
   assumption. Sources, conditions and what is not included are in [cme-continuous.md](cme-continuous.md#fees).
   `perSideFee` still refuses a table entry whose `usdPerSide` is null.
@@ -118,8 +127,8 @@ market order of rule 5.6 stay there.
   bars has no record, and the gap on the next date is measured from the last date that has one. An early close
   moves the RTH close (and so the next date's prior close) to the early minute through `earlyCloses`, the same map
   `buildSessionBars` takes. An early close at or before 08:30 CT leaves no RTH; one before 09:30 CT keeps the gap
-  but gives no first-hour range. Section 5 says nothing more, and the calendar's early-close times are still
-  unverified (see above).
+  but gives no first-hour range. Section 5 says nothing more. The early-close times the real data shows are in
+  [research/cme-calendar-check.md](research/cme-calendar-check.md); the calendar table holds dates, not times.
 - **Late open (coordinator ruling 2026-12-08).** A trade date whose first RTH bar starts after 08:35 CT has no gap
   setup: `lateOpen` is true, `gapDirection` is null and `gapCandidate` gives none. A first bar at 08:35 CT exactly
   still counts. The date keeps its record, its first hour and its close, so the next date's prior close is unchanged.

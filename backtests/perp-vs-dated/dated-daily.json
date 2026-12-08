@@ -1,0 +1,9 @@
+{
+  "family": "t27-402d-perp-vs-dated",
+  "purpose": "perpetual vs dated BTC futures, daily preset, dated leg with quarterly rolls 7 days before expiry, research period 2019-05-01 to 2025-12-01, default parameters, not pre-registered",
+  "datedFutures": {"root": "data/deribit"},
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "startingEquityBTC": 1
+}
