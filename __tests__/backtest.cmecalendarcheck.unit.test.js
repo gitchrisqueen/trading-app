@@ -258,7 +258,8 @@ describe('check script', () => {
         expect(() => script.parseArgs(['--what'])).toThrow(/unknown argument/);
         expect(() => script.parseArgs(['--roots', 'CL'])).toThrow(/must be from/);
         expect(() => script.run([])).toThrow(/--data is required/);
-        expect(script.parseArgs(['--data', 'x', '--roots', 'GC,ES'])).toEqual({data: 'x', roots: ['GC', 'ES'], missingMinutes: false});
+        expect(script.parseArgs(['--data', 'x', '--roots', 'GC,ES']))
+            .toEqual({data: 'x', roots: ['GC', 'ES'], missingMinutes: false});
     });
 });
 
@@ -332,7 +333,8 @@ describe('missing-minute counts (issue #513)', () => {
     });
 
     test('the text holds the rule, the counts and the value, and never a price or a path', () => {
-        const text = check.formatMissingReport([report('ES', es({})), report('NQ', es({'2024-01-08': (m) => m < 530}))]);
+        const short = es({'2024-01-08': (m) => m < 530});
+        const text = check.formatMissingReport([report('ES', es({})), report('NQ', short)]);
         expect(text).toContain('rule: the smallest maxMissingMinutes that keeps at least 95%');
         expect(text).toContain('ES missing minutes, trade dates 2024-01-08 to 2024-01-12, RTH 08:30 to 15:00 CT');
         expect(text).toContain('days by missing minutes: 0: 5, 1: 0, 2-5: 0, 6-15: 0, >15: 0');
