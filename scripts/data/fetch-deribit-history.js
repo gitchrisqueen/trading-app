@@ -11,6 +11,9 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { datedPlan } = require('../../src/backtest/dateddata');
+const { datedSpec } = require('../../src/backtest/datedfutures');
+const holdout = require('../../src/backtest/holdout');
 
 const BASE_URL = 'https://www.deribit.com/api/v2';
 const MAX_CANDLES_PER_CALL = 5000;
@@ -37,6 +40,10 @@ const HELP = `Usage: node scripts/data/fetch-deribit-history.js [options]
   --delay-ms <n>        pause between requests (default 250)
   --max-retries <n>     retries on 429/5xx/network error (default 6)
   --no-funding          skip funding-rate history
+  --dated               the Deribit dated BTC futures a research range needs, by the roll rule (docs/dated-futures.md):
+                        needs --from and --to, 1-minute candles, no --instrument, --instruments or --out; each
+                        contract is fetched for its own window (a day either side of its rolls) into
+                        data/deribit/<contract>/1/, with no funding
   --help
 `;
 
@@ -99,7 +106,7 @@ function parseArgs(argv, now = Date.now()) {
     if (!arg.startsWith('--')) throw new Error(`Unexpected argument: ${arg}`);
     const eq = arg.indexOf('=');
     const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
-    if (['help', 'no-funding'].includes(key)) {
+    if (['help', 'no-funding', 'dated'].includes(key)) {
       raw[key] = true;
     } else if (eq !== -1) {
       raw[key] = arg.slice(eq + 1);
@@ -109,7 +116,8 @@ function parseArgs(argv, now = Date.now()) {
     }
   }
   const known = [
-    'help', 'no-funding', 'instrument', 'instruments', 'resolution', 'from', 'to', 'out', 'delay-ms', 'max-retries',
+    'help', 'no-funding', 'dated', 'instrument', 'instruments', 'resolution', 'from', 'to', 'out', 'delay-ms',
+    'max-retries',
   ];
   for (const key of Object.keys(raw)) {
     if (!known.includes(key)) throw new Error(`Unknown option: --${key}`);
@@ -126,13 +134,25 @@ function parseArgs(argv, now = Date.now()) {
   } else if (raw.instrument !== undefined) {
     instruments = [raw.instrument];
   }
-  instruments.forEach(validateInstrument);
-  const instrument = instruments[0];
   const resolution = String(raw.resolution || '1');
   if (!(resolution in RESOLUTION_MINUTES)) throw new Error(`Unsupported resolution: ${resolution}`);
   const from = raw.from === undefined ? null : parseTime(raw.from, '--from');
   const to = raw.to === undefined ? now : parseTime(raw.to, '--to');
   if (from !== null && to <= from) throw new Error('--to must be after --from');
+  let windows;
+  if (raw.dated) {
+    if (raw.instrument !== undefined || raw.instruments !== undefined || raw.out !== undefined) {
+      throw new Error('--dated cannot be combined with --instrument, --instruments or --out');
+    }
+    if (from === null || raw.to === undefined) throw new Error('--dated needs --from and --to');
+    if (resolution !== '1') throw new Error('--dated fetches 1-minute candles only');
+    holdout.assertRangeAllowed({ from, to, purpose: 'research' }); // research window only: never the holdout
+    const plan = datedPlan(from, to);
+    instruments = plan.contracts.map((c) => c.name);
+    windows = Object.fromEntries(plan.contracts.map((c) => [c.name, { from: c.from, to: c.to }]));
+  }
+  instruments.forEach(validateInstrument);
+  const instrument = instruments[0];
   const delayMs = raw['delay-ms'] === undefined ? 250 : Number(raw['delay-ms']);
   const maxRetries = raw['max-retries'] === undefined ? 6 : Number(raw['max-retries']);
   if (!(delayMs >= 0) || !Number.isInteger(maxRetries) || maxRetries < 0) {
@@ -141,6 +161,8 @@ function parseArgs(argv, now = Date.now()) {
   return {
     help: !!raw.help,
     funding: !raw['no-funding'],
+    dated: !!raw.dated,
+    windows,
     instrument,
     instruments,
     resolution,
@@ -510,6 +532,29 @@ async function fetchInstrumentInfo(getJson, instrument) {
 }
 
 /**
+ * A dated contract's facts from the repo's own rule (src/backtest/datedfutures.js): an expired contract is not in
+ * `public/get_instruments`, so nothing is asked of the API. Not fetched, so there is no `fetched_at`.
+ */
+function datedInstrumentInfo(instrument) {
+  const spec = datedSpec(instrument);
+  return {
+    instrument_name: spec.name,
+    kind: spec.kind,
+    instrument_type: 'reversed',
+    inverse: spec.inverse,
+    tick_size: spec.tickSize,
+    contract_size: spec.contractSize,
+    base_currency: spec.baseCurrency,
+    quote_currency: spec.quoteCurrency,
+    settlement_currency: spec.settlementCurrency,
+    maker_commission: spec.makerFee,
+    taker_commission: spec.takerFee,
+    expiry_ms: spec.expiryMs,
+    source: 'dated-futures rule (src/backtest/datedfutures.js), not fetched',
+  };
+}
+
+/**
  * First day with candle data at or after `from`. Probes daily candles, at most
  * 5,000 days per call, so an instrument with a late start costs a few calls
  * instead of one per window at the requested resolution.
@@ -557,7 +602,9 @@ async function run(options, deps = {}) {
     backoffMs: deps.backoffMs,
     log,
   });
-  const info = await fetchInstrumentInfo(getJson, options.instrument);
+  const info = options.dated
+    ? datedInstrumentInfo(options.instrument)
+    : await fetchInstrumentInfo(getJson, options.instrument);
   fs.mkdirSync(options.out, { recursive: true });
   const instrumentDir = path.dirname(path.resolve(options.out));
   writeAtomic(path.join(instrumentDir, 'instrument.json'), JSON.stringify(info, null, 2) + '\n');
@@ -591,6 +638,10 @@ async function run(options, deps = {}) {
     const r = await processMonth(ctx, month);
     if (r) months.push(r);
   }
+  if (options.dated && months.every((m) => m.rows === 0)) {
+    const hint = 'check the name against the quarterly rule (docs/dated-futures.md)';
+    throw new Error(`no candles for ${options.instrument}: ${hint}`);
+  }
   let funding = null;
   if (options.funding && /-PERPETUAL$/.test(options.instrument)) funding = await processFunding(ctx);
   const firstBar = firstBarOf(options.out, months.filter((m) => m.rows > 0).map((m) => m.file));
@@ -605,9 +656,12 @@ async function runAll(options, deps = {}) {
   const results = [];
   for (const instrument of options.instruments) {
     const out =
-      options.instruments.length === 1 ? options.out : path.join('data', 'deribit', instrument, options.resolution);
+      options.instruments.length === 1
+        ? options.out
+        : path.join(options.root || path.join('data', 'deribit'), instrument, options.resolution);
     log(`== ${instrument}`);
-    const result = await run({ ...options, instrument, out }, { ...deps, log });
+    const window = (options.windows && options.windows[instrument]) || {};
+    const result = await run({ ...options, ...window, instrument, out }, { ...deps, log });
     const { rows, gaps, months } = result.summary;
     log(`done ${instrument}: ${rows} rows, ${gaps} gaps across ${months} month file(s)`);
     results.push(result);

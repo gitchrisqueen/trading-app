@@ -662,6 +662,20 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Instrument-agnostic back-adjustment (issue #409). Measured 98.33 / 97.56 / 100 / 100.
+        "**/src/backtest/backadjust.js": {
+            "statements": 97,
+            "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
+        // Dated-contract history, Deribit side (issue #409). Measured 100 / 95.65 / 100 / 100.
+        "**/src/backtest/dateddata.js": {
+            "statements": 99,
+            "branches": 90,
+            "functions": 99,
+            "lines": 99
+        },
         // Walk-forward (issue #60). Measured 99.37 / 93.07 / 100 / 100.
         "**/src/backtest/walkforward.js": {
             "statements": 99,
