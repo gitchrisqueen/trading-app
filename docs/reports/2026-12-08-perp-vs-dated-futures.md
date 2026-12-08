@@ -28,7 +28,7 @@ logged trials in the family `t27-402d-perp-vs-dated`.
 | Code | commit `a11632069a3d5301df88b72238fd5cf1bda75376` (master `d8cb0ce` plus the four config files in `backtests/perp-vs-dated/`). Every trial record says `dirty: false` |
 | Window | replay 2019-05-01 to 2025-12-01 (end excluded), 3,464,640 one-minute bars in every run. Data loaded from 2019-01-27 08:00 UTC (the 93-day warm-up) |
 | Parameters | the engine defaults, `startingEquityBTC` 1, no setting changed after any result. Daily preset (HTF `1D`, ITF 60, LTF 15) and hourly preset (60, 15, 5) |
-| Costs | the broker defaults, the same for all four: 2 ticks of penetration and slippage, maker 0.00015 and taker 0.00035, same-bar mode `pessimistic`. Contract size 10 USD on both. The tick differs: 0.5 USD (perpetual) and 2.5 USD (dated) |
+| Costs | the broker defaults, the same for all four: 2 ticks of penetration and slippage, maker 0.00015 and taker 0.00035, same-bar mode `pessimistic`. Contract size 10 USD on both. The perpetual takes its fees from the broker default and the dated spec carries the same values; both are today's values applied to the whole history (Deribit's API does not version them). The tick differs: 0.5 USD (perpetual) and 2.5 USD (dated) |
 | Perpetual data | BTC-PERPETUAL 1-minute candles fetched 2026-12-03, manifest sha256 `6a774aa5e10fef198f14ada2a6eaab600fbda919b613a0e36926214fa65937b1`, funding file sha256 `9c54643add2e8e78a65fb78c5da68912eb256be52f7cb195dc6e7479eec088d0` (the same files as the [first baseline](2026-12-03-first-baseline.md)) |
 | Dated data | 29 quarterly contracts, `BTC-28DEC18` to `BTC-26DEC25`, fetched 2026-12-08 with `npm run fetch:deribit -- --dated --from 2018-12-01 --to 2025-12-01`. Combined manifest sha256 `5e26ee17d31ba418547e9b8ac78b9f9b5aead9b4123ea4eca4daff4c895748fb`. 112 monthly files, 3,762,720 rows, 0 gaps in every month file |
 | Funding | the perpetual runs use the historical funding series (`fundingHistory`); the dated runs have none, as dated futures pay no funding. This is the one intended difference besides the contract |
@@ -80,7 +80,8 @@ trade count. Standard errors of mean R are in brackets.
 All four runs report fewer trades than the go/no-go floor of 100. The 95% bootstrap interval of the dated daily mean R
 (-0.958 to -0.095, 30 weekly blocks) excludes zero; the other three intervals are marked unreliable by the report
 command (fewer than 30 weekly blocks). A negative mean R over a few dozen trades, stopped by a risk limit, is the
-result of this engine at its defaults in those months, not a result about the contract.
+result of this engine at its defaults in those months, not a result about the contract. The four intervals are not
+corrected for multiple looks.
 
 ## 3. The drawdown halt: why the windows differ
 
@@ -94,8 +95,10 @@ the halt:
 | `dated-daily` | 2020-02-26 05:00 | 0.8523 | 301 |
 | `dated-hourly` | 2019-06-14 00:05 | 0.8508 | 44 |
 
-The replay then goes on to 2025-12-01 with no trading: 2,406 daily points, of which at most 301 had a position.
-Consequences:
+The replay then goes on to 2025-12-01 with no new trading: 2,407 daily equity points (2,406 days), of which at most 301
+days had a position opened. The "days traded" are not exposure windows: the equity at the end of the window differs from
+the equity at the halt by up to 0.5 percentage points in two runs (`dated-daily` -15.22% against a halt equity of
+0.8523 BTC; `dated-hourly` -15.40% against 0.8508), and this report did not investigate why. Consequences:
 
 - The windows that produced the numbers are 22 to 301 days long, in different months. The one period all four runs
   traded is 2019-05-01 to 2019-05-23, shorter than a month; no table here is restricted to it, as it holds almost no
@@ -141,8 +144,8 @@ A descriptive figure that is not a trial, and holds for a constant long position
 
 | | Over the window | Per year |
 |---|---|---|
-| Perpetual funding a constant long pays: the sum of `interest_1h` over the 57,741 hourly rows from 2019-05-01 to 2025-12-01 | 55.7% of notional | about 8.4% (6.59 years) |
-| Basis a constant long pays by rolling: the sum of `-gap / old price` over the 26 rolls of the back-adjusted series (2019-06-21 to 2025-09-19) | 48.4% of notional | about 7.5% (6.50 years) |
+| Perpetual funding a constant long pays: the sum of the `interest_1h` column of `funding.csv` over the 57,741 hourly rows with `time_ms` after 2019-05-01 00:00 UTC and at or before 2025-12-01 00:00 UTC | 55.7% of notional | about 8.4% (6.59 years) |
+| Basis a constant long pays by rolling: the sum of `-gap / from_price` over the 26 entries of `dated.rolls` in the `dated-daily` run's `manifest.json` (rolls from 2019-06-21 to 2025-09-19; `gap` is old minus new) | 48.4% of notional | about 7.3% (the same 6.59 years) |
 
 The two are of the same order. They are measured on different things (funding accrues hourly on the position; the basis
 is the price difference between consecutive quarterlies at each roll), so they are not a like-for-like cost, and they
@@ -186,12 +189,32 @@ A fair comparison needs the refusals and the halt understood first, then a pre-r
 
 ## 8. To reproduce
 
-1. Fetch both data sets to the same end date: `npm run fetch:deribit -- --instrument BTC-PERPETUAL --to 2025-12-01`
-   and `npm run fetch:deribit -- --dated --from 2018-12-01 --to 2025-12-01`. Compare the manifest hashes above. The
-   venue can revise history, so a differing hash means different data.
-2. On the commit above, from a clean tree: `npm run backtest -- --config backtests/perp-vs-dated/<name>.json --run-id
-   t27-402d-<name> --writer t27-402d-perp-vs-dated` for the four names `perp-daily`, `perp-hourly`, `dated-daily` and
-   `dated-hourly`. Give Node more heap (`node --max-old-space-size=12000 scripts/backtest/run.js ...`): the perpetual
-   runs book funding rows. Measured on 2026-12-08, not reproduced by CI: replay took 6 minutes (`perp-daily`), 47
-   minutes (`perp-hourly`), 5 minutes (`dated-daily`) and 34 minutes (`dated-hourly`), with other jobs on the host.
-3. `npm run eval:trials` verifies the ledger and shows the four trials and their halts.
+1. **Data.** `npm run fetch:deribit -- --instrument BTC-PERPETUAL --to 2025-12-01` (no `--from`: the default is the
+   instrument's creation day, which gave the month files from 2018-08; the same command writes `funding.csv`, as in the
+   [first baseline](2026-12-03-first-baseline.md)) and `npm run fetch:deribit -- --dated --from 2018-12-01 --to
+   2025-12-01`. Compare `data/deribit/BTC-PERPETUAL/1/manifest.json` and `data/deribit/BTC-PERPETUAL/funding.csv`
+   (`sha256sum`) with the hashes in section 1. The dated manifest hash is the `data` hash in each dated run's
+   `manifest.json`. The venue can revise history: a differing hash means different data, so record the new hashes and
+   do not compare the results with this report. The raw data is not archived, so these hashes detect a revision and
+   cannot restore the inputs.
+2. **Code.** The numbers come from commit `a11632069a3d5301df88b72238fd5cf1bda75376`, which is on the branch of PR
+   [#491](https://github.com/gitchrisqueen/trading-app/pull/491) and will not be on master after a squash merge. Get it
+   with `git fetch origin pull/491/head`. Master moved after it: `scripts/backtest/run.js`, `src/backtest/runner.js`
+   and `src/backtest/datedrun.js` changed (futures runs of other issues), so a later master is not the code that
+   produced these figures until a run shows the same ledger hashes.
+3. **Runs.** From a clean tree (the command refuses a dirty one), once per name `perp-daily`, `perp-hourly`,
+   `dated-daily` and `dated-hourly`: `node --max-old-space-size=12000 scripts/backtest/run.js --config
+   backtests/perp-vs-dated/<name>.json --run-id repro-<name> --writer repro-<name>`. Use your own run id and writer.
+   The committed writer `t27-402d-perp-vs-dated` is not for a re-run: a second run appends to its chain and the merged
+   view counts it as a repeat (`docs/eval-trials.md`, "Concurrency and merges"); the committed ledger must stay
+   untouched, and a run id that already exists in `runs/` is refused. The heap flag was used for all four runs. Measured
+   on 2026-12-08, not reproduced by CI: the replay took 6 minutes (`perp-daily`), 47 (`perp-hourly`), 5
+   (`dated-daily`) and 34 (`dated-hourly`), with other jobs on the host. A re-run on the same code and data is expected to give
+   the same ledger sha256 as in section 1; this was not tried.
+4. **Where each table comes from.** Section 2: the run writes `report.md` and `metrics.json` into its run folder (the
+   figures are in `metrics.json`; `npm run backtest:report -- runs/<run id> --seed 1 --reps 10000` makes them again).
+   Section 3: the `halt` field of each `finished` record in `eval/trials/t27-402d-perp-vs-dated.jsonl`. Section 4:
+   `summary.order_requests` in the run's `manifest.json`, and the number of entries in its `rejections.json`. Section
+   5: `dated.roll_fee_btc`, `dated.roll_slippage_btc`, `dated.roll_cost_btc` and `dated.rolls` in a dated run's
+   `manifest.json`, the funding figures in `metrics.json`, and the two sums by the formulas in that section.
+5. `npm run eval:trials` verifies the ledger and shows the four trials and their halts.
