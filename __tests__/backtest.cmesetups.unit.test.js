@@ -421,6 +421,15 @@ describe('the prior close is the true RTH close (issue #456)', () => {
         expect(list[1]).toMatchObject({gapSkipped: 'prior-day-missing', gap: null, priorClose: 200});
     });
 
+    test('calendarVerified is true in the checked window, false after it, null with no entry', () => {
+        const day = (date) => flat(`${date}T14:30:00Z`, `${date}T18:15:00Z`, 100); // 08:30 to 12:15 CT
+        const [inWindow] = build(day('2024-11-29'), {root: 'ES', atrBefore: atr40});
+        const [after] = build(day('2026-11-27'), {root: 'ES', atrBefore: atr40});
+        const [plain] = build(winterDay(100), {root: 'ES', atrBefore: atr40});
+        expect([inWindow, after, plain].map((r) => r.calendarVerified)).toEqual([true, false, null]);
+        expect(after).toMatchObject({abbreviated: true, closeMinuteCt: 12 * 60 + 15});
+    });
+
     test('an abbreviated prior day that is whole gives a gap; its close is the table close', () => {
         const mourning = flat('2025-01-09T14:00:00Z', '2025-01-09T14:30:00Z', 100); // ends 08:30 CT: no RTH
         const before = flat('2025-01-08T14:30:00Z', '2025-01-08T21:00:00Z', 100);
