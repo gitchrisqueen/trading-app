@@ -41,13 +41,8 @@ const bar = heldBar(series, 10);   // {time, contract, offset, raw: {...}, adjus
   contracts with at least 5 trade dates left, so a leader in its last days is skipped and the series starts on the next
   listed contract (issue #560). It reads that one date's volume, so there is no look-ahead, and it agrees with the roll
   rule: the series can then hold the start contract until the first roll. If no contract with volume qualifies, the
-  start refuses with `CONTRACT_EXPIRING`. Research-window check, 2026-12-08, through the read guard, ranges ending
-  before 2025-12-01 and no approval id, on the final dataset (top-level manifest sha256 `0d1d18c9...ec98`): of the 26
-  distinct GC window starts of the pre-registered layout (2019-05-01 to 2025-08-01; the hourly and daily presets give
-  the same answer), the skip applies to 8: 2019-11-01, 2020-05-01, 2020-11-01, 2021-05-01, 2021-11-01, 2022-11-01,
-  2023-11-01 and 2024-05-01. All 8 are among the 22 fold training starts (2019-05-01 to 2024-08-01). No value is kept
-  here. Run before the change, those 8 starts would have refused with `CONTRACT_EXPIRING` (the synthetic reproduction
-  does).
+  start refuses with `CONTRACT_EXPIRING`. Research-window check: run through the guard (before 2025-12-01, no approval
+  id); the result is kept privately (Databento licence).
 - The futures holdout (outside the holdout command's one open read, issue #441, which may reach the end of its
   logged range): `toMs` defaults to and may not pass 2025-12-01 00:00 UTC, and any input bar at or after it
   refuses (`HOLDOUT`). The read guard for the data files is the data part's (#423).
