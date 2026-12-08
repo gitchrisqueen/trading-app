@@ -50,8 +50,8 @@ Every refusal names this page and the pre-registration file in its message.
 | `BAD_APPROVAL` | The id is not a string, is longer than 64 characters, or is not listed in the freeze block | Use an id from the block; ids are issued only through the pre-registration |
 | `FREEZE_UNREADY` | `docs/go-no-go/preregistration-futures.md` is missing, its block says `not yet filled`, or the block breaks a rule above | Open that file and fix the block; until the freeze PR adds the block every read past the boundary stays refused |
 | `RANGE` | `from` or `to` is not epoch ms or ISO 8601 with `Z`, or `to` is not after `from` | Pass epoch milliseconds or an ISO string with `Z` |
-| `LOG_BROKEN` | `eval/futures-access.jsonl` does not verify (an edited, reordered or malformed line, or a missing newline) | Restore the log from git; never edit a line |
-| `LOG_LOCKED` | `eval/futures-access.jsonl.lock` exists: another read is running, or a crash left it | Confirm no read is active (`pgrep -fl node` shows no run that loads futures bars) and that the log still verifies (`checkFuturesLog()`), then `trash` the lock file by hand. It is never removed automatically |
+| `LOG_BROKEN` | `eval/futures-access.jsonl` does not verify (an edited, reordered or malformed line, or a missing newline) | Restore the log from git (if the bad lines are uncommitted, see "The access log"); never edit a line |
+| `LOG_LOCKED` | `eval/futures-access.jsonl.lock` exists: another read is running, or a crash left it | Confirm no read is active (`pgrep -fl node` shows no run that loads futures bars; on a shared or containerised host, ask whoever else runs reads there) and that the log still verifies (`checkFuturesLog()`), then `trash` the lock file by hand. It is never removed automatically |
 | `LOG_IO` | The log or its lock cannot be written (folder missing, no permission) | Fix the folder; the read did not happen |
 | `NO_COMMIT` | `git rev-parse HEAD` gave no 40-character SHA, so the log line cannot name the code | Run from a git checkout |
 
