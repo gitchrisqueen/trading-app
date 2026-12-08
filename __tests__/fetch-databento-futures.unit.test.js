@@ -714,3 +714,31 @@ describe('--resume (#437 item 4) and the spend ledger (#437 item 5)', () => {
     expect(() => fetchScript.openLedger(dir)).toThrow(/not a valid spend ledger/);
   });
 });
+
+describe('a run killed mid-request (#437)', () => {
+  test('the ledger holds a pending entry before the request, and it still counts after the kill', async () => {
+    const { dataRoot, out } = setup();
+    const real = fetchScript.createClient({ apiKey: KEY, fetchImpl: mockFetch(() => 1), sleep: async () => {} });
+    let onDisk = null;
+    const dying = {
+      ...real,
+      async download(r, dest, hooks) {
+        hooks.before();
+        onDisk = JSON.parse(fs.readFileSync(path.join(`${out}.raw`, 'spend.json'), 'utf8')).entries;
+        throw new Error('killed');
+      },
+    };
+    const opts = base({ out, roots: 'ES' });
+    await expect(fetchScript.run(opts, { client: dying, apiKey: KEY, now: NOW, dataRoot })).rejects.toThrow(/killed/);
+    expect(onDisk.map((e) => [e.status, e.cost_usd])).toEqual([['pending', 1]]);
+    expect(fetchScript.openLedger(`${out}.raw`).total()).toBe(1);
+
+    // The rerun counts the lost request: $1 pending plus 3 quotes of $1 is over 3.5, and it is not over 4.
+    const again = { client: real, apiKey: KEY, now: NOW, dataRoot };
+    await expect(fetchScript.run({ ...opts, resume: true, maxCostUsd: '3.5' }, again)).rejects.toThrow(
+      /Ledger \$1\.0000 plus \$3\.0000 to buy is over --max-cost-usd 3\.5/
+    );
+    await fetchScript.run({ ...opts, resume: true, maxCostUsd: '4' }, again);
+    expect(fetchScript.openLedger(`${out}.raw`).total()).toBe(4);
+  });
+});

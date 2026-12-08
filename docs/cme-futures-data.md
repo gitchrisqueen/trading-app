@@ -64,9 +64,9 @@ timestamp that is not a plain integer, so a request made with pretty values fail
   a kill or power loss, delete any leftover `<out>.tmp-*` folder by hand.
 - Downloads use Node's `https` module, not the built-in `fetch`, whose body timeout of 300 seconds between chunks
   ended a 58 MB download with `terminated` while the server was still preparing the next file. Now only the script's
-  own `DOWNLOAD_TIMEOUT_MS` (30 minutes per request) applies. The request still goes to `hist.databento.com` only, with
-  the same Basic-auth header, and the script refuses any other host. A body that fails is retried up to 3 times in
-  total, and the error shows its cause. **A retried request may be billed again**; every attempt counts in the ledger.
+  own `DOWNLOAD_TIMEOUT_MS` applies: 30 minutes in total per attempt, not an idle limit, so three attempts can take
+  90 minutes. The request still goes to `hist.databento.com` only, with the same Basic-auth header, and the script
+  refuses any other host. A body that fails is retried up to 3 times in total, and the error shows its cause. **A retried request may be billed again**; every attempt counts in the ledger.
 - Without `--resume` the script refuses to start a download when `<out>` or `<out>.raw` is not empty.
 - **The download failed or was cut** (no `<out>.raw/fetch.json`): run the same command again with `--resume`. It keeps
   each raw file that exists under its real name (the `.part` rename means it arrived whole), deletes leftover `.part`
@@ -74,20 +74,44 @@ timestamp that is not a plain integer, so a request made with pretty values fail
   `--resume --price-only` prints only that remaining cost and changes nothing on disk. When every file exists it writes
   `<out>.raw/fetch.json`, with each file's `cost_usd` and `source` (`this-run` or `earlier-run`; a kept file's cost is
   its ledger entry, or `null` when the ledger has none), and then converts.
-- Deleting `<out>.raw` (with its ledger) is no way to save money: the next run downloads and bills everything again.
+- Deleting `<out>.raw` deletes its ledger too, so the cap forgets what was spent, and the next run downloads and
+  bills everything again. Do not do it to start over.
+
+- **The conversion failed after the downloads finished** (`<out>.raw/fetch.json` exists; for example a `FORMAT` error
+  on real data): keep `<out>.raw`. Delete only `<out>` and any `<out>.tmp-*` folder, then rebuild with no request and
+  no key, giving the same `--from`, `--to` and `--roots`:
+
+  ```bash
+  node scripts/data/fetch-databento-futures.js --convert-only --from 2018-12-01 --to 2025-12-01 --roots ES,NQ,GC
+  ```
+
+  It refuses when a planned raw file is missing or `<out>` is not empty, and the manifest then carries
+  `fetch.converted_only: true` beside the original fetch time and cost. Deleting `<out>.raw` is the only action that
+  makes a rerun bill again.
+- The quote and the download use the same dataset, symbols, schema, `stype_in` and dates; the download only adds the
+  output format (CSV, integer prices and timestamps). The quote doc says CSV and JSON are billed at the smaller binary
+  size ([docs/research/cme-futures-data-quote.md](research/cme-futures-data-quote.md), section 3); a failed or retried
+  request may still be billed, which is why the ledger counts them. The ceiling is a cap on the quotes, not a promise
+  about the bill.
 
 ## Spend ledger
 
 `<out>.raw/spend.json` records every request that was sent, as `{ "entries": [...] }`. An entry has `key`
 (`<root>/<file name>`), `root`, `schema`, `start`, `end`, `cost_usd` (the `get_cost` quote), `at` and `status`:
 
+- `pending`: written before the request goes out. Counted. A `pending` entry that is left behind means a run was
+  killed while the request was in flight (a kill, a power loss, the 30-minute run limit). It stays counted, because
+  the request may have been billed; `--resume` buys that file again and the ledger then holds both entries.
 - `finished`: the whole body arrived. Counted.
 - `failed`: a body was cut, a 5xx came back or nothing came back. Counted, because Databento may have billed it.
+  This is deliberately cautious: repeated connection failures that were never billed still use up the cap.
 - `refused`: a 4xx answer before any body, such as the 422 above. Not counted.
 
 `--max-cost-usd` is the cap on the counted total across all runs: a run stops before any download when the counted
 total plus the quotes still to buy is over it, and before each retry when one more attempt would pass it. The counted
-total is printed at the start and at the end. The file is written after every entry, so a killed run loses nothing.
+total is printed at the start and at the end. The file is written when an entry is added and again when it is
+settled. A kill loses only the outcome of the request in flight, which stays `pending` and counted. Run one fetch
+at a time per `<out>`: there is no lock, and two runs at once can overwrite each other's entries.
 
 To seed the ledger with the first two real requests (made before the ledger existed), create the folder and the file
 by hand, then run with `--resume`:
@@ -103,23 +127,9 @@ by hand, then run with `--resume`:
 
 Use the file names and dates of your own plan (`--price-only` prints them). `finished` for the definition file also
 tells `--resume` the cost of that kept file; the file itself must still exist under `<out>.raw/ES/`. The `failed`
-statistics entry counts toward the cap, so the cap is the total across both runs ($0.3858 counted here).
-- **The conversion failed after the downloads finished** (`<out>.raw/fetch.json` exists; for example a `FORMAT` error
-  on real data): keep `<out>.raw`. Delete only `<out>` and any `<out>.tmp-*` folder, then rebuild with no request and
-  no key, giving the same `--from`, `--to` and `--roots`:
-
-  ```bash
-  node scripts/data/fetch-databento-futures.js --convert-only --from 2018-12-01 --to 2025-12-01
-  ```
-
-  It refuses when a planned raw file is missing or `<out>` is not empty, and the manifest then carries
-  `fetch.converted_only: true` beside the original fetch time and cost. Deleting `<out>.raw` is the only action that
-  makes a rerun bill again.
-- The quote and the download use the same dataset, symbols, schema, `stype_in` and dates; the download only adds the
-  output format (CSV, integer prices and timestamps). The quote doc says CSV and JSON are billed at the smaller binary
-  size ([docs/research/cme-futures-data-quote.md](research/cme-futures-data-quote.md), section 3); a failed or retried
-  request may still be billed, which is why the ledger counts them. The ceiling is a cap on the quotes, not a promise
-  about the bill.
+statistics entry counts toward the cap, so the cap is the total across both runs ($0.3858 counted here). Lowering a
+`cost_usd` or deleting an entry by hand weakens the cap; edit the ledger only to seed or to remove a `pending`
+entry you know was never sent.
 
 ## 3. Output format
 

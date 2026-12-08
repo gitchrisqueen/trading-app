@@ -343,13 +343,15 @@ function convertRaw(settings, requests, rawDir, fetchInfo) {
 const FETCH_INFO_FILE = 'fetch.json';
 
 const SPEND_FILE = 'spend.json';
-const BILLED = new Set(['finished', 'failed']);
-const STATUSES = new Set(['finished', 'failed', 'refused']);
+const BILLED = new Set(['pending', 'finished', 'failed']);
+const STATUSES = new Set(['pending', 'finished', 'failed', 'refused']);
 
 /**
  * The spend ledger in <rawDir>/spend.json: one entry per request that was sent ({ key, cost_usd, at, status }).
- * 'finished' and 'failed' are billed (a failed request counts, as the bill may include it); 'refused' (a 4xx answer
- * before any body) is not. It carries over every run, so --max-cost-usd caps the total. Written after each entry.
+ * An entry is written as 'pending' before the request goes out and updated when the attempt ends, so a run killed
+ * mid-download leaves a 'pending' entry that still counts. 'finished', 'failed' and 'pending' are billed (a failed
+ * request counts, as the bill may include it); 'refused' (a 4xx answer before any body) is not. It carries over
+ * every run, so --max-cost-usd caps the total. Written at every change.
  */
 function openLedger(rawDir) {
   const file = path.join(rawDir, SPEND_FILE);
@@ -374,6 +376,11 @@ function openLedger(rawDir) {
     },
     add(entry) {
       entries.push(entry);
+      save();
+      return entry;
+    },
+    settle(entry, status) {
+      entry.status = status;
       save();
     },
   };
@@ -473,18 +480,20 @@ async function run(options, deps = {}) {
   if (settings.resume) removePartFiles(rawDir);
   try {
     for (const r of todo) {
+      let open = null;
       const hooks = {
         before() {
           if (ledger.total() + r.cost > settings.maxCost) {
             throw new Error(`Another request for ${keyOf(r)} would take the spend ledger over --max-cost-usd ` +
               `${settings.maxCost}; stopped`);
           }
+          open = ledger.add({
+            key: keyOf(r), root: r.root, schema: r.schema, start: dayString(r.start), end: dayString(r.end),
+            cost_usd: r.cost, at: new Date(nowMs()).toISOString(), status: 'pending',
+          });
         },
         record(status) {
-          ledger.add({
-            key: keyOf(r), root: r.root, schema: r.schema, start: dayString(r.start), end: dayString(r.end),
-            cost_usd: r.cost, at: new Date(nowMs()).toISOString(), status,
-          });
+          ledger.settle(open, status);
         },
       };
       await client.download(r, finalPath(r), hooks);
