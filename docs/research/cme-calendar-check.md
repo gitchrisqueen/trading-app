@@ -36,9 +36,9 @@ close (`toleranceMinutes`), so a halt less than 30 minutes early would not show.
 
 | Root | Trade dates found | Table holidays with bars | Early closes the table listed but the data ran full | Short sessions not in the table | Specification mismatches |
 |---|---|---|---|---|---|
-| ES | 1807 | 48 | 0 | 2 (2018-12-05, 2025-01-09, last bar 08:30 CT) | 0 |
+| ES | 1807 | 48 | 0 | 2 (2018-12-05, 2025-01-09, closing at 08:30 CT per the CME notices cited below) | 0 |
 | NQ | 1807 | 48 | 0 | 2 (same dates) | 0 |
-| GC | 1805 | 46 | 4 (3 July 2019, 2023, 2024, 2025: full 16:00 CT sessions) | 1 (2020-06-30, last bar 09:11 CT) | 84 of 84 rows: unit `TRYOZ`, code expected `OZT` |
+| GC | 1805 | 46 | 4 (3 July 2019, 2023, 2024, 2025: full 16:00 CT sessions) | 1 (2020-06-30, intraday halt (time from data, withheld: licence)) | 84 of 84 rows: unit `TRYOZ`, code expected `OZT` |
 
 No weekday was missing without a table entry for any root. Three consequences:
 
@@ -57,15 +57,15 @@ before and ends at the time below.
 
 | Day | ES and NQ, last bar ends (CT) | GC, last bar ends (CT) |
 |---|---|---|
-| Martin Luther King Jr., Presidents, Memorial, Labor, Independence Day, Thanksgiving Day | 12:00 | 12:00 up to and including 2021-11-25; 13:30 from 2022-01-17 to 2025-11-27, except Independence Day 2025 (12:00) |
-| Juneteenth (observed 2022 to 2025) | 12:00 | 13:30 |
-| Good Friday | closed, except 2021-04-02 and 2023-04-07 (08:15) | closed in every year |
+| Martin Luther King Jr., Presidents, Memorial, Labor, Independence Day, Thanksgiving Day | time from data, withheld: licence | time from data, withheld: licence (it changes on 2022-01-17; Independence Day 2025 keeps the earlier one) |
+| Juneteenth (observed 2022 to 2025) | time from data, withheld: licence | time from data, withheld: licence |
+| Good Friday | closed, except 2021-04-02 and 2023-04-07 (time from data, withheld: licence) | closed in every year |
 | New Year's Day, Christmas Day | closed | closed |
-| Day after Thanksgiving | 12:15 | 12:45 (2019 to 2023), 13:45 (2024-11-29 and 2025-11-28) |
-| Christmas Eve (2018, 2019, 2020, 2024) | 12:15 | 12:45 |
-| 3 July when 4 July is a Tuesday to Friday (2019, 2023, 2024, 2025) | 12:15 | full session, 16:00 |
-| 2018-12-05 and 2025-01-09 | 08:30 | full session |
-| 2020-06-30 | full session | 09:11 |
+| Day after Thanksgiving | time from data, withheld: licence | time from data, withheld: licence (it changes for 2024-11-29 and 2025-11-28) |
+| Christmas Eve (2018, 2019, 2020, 2024) | time from data, withheld: licence | time from data, withheld: licence |
+| 3 July when 4 July is a Tuesday to Friday (2019, 2023, 2024, 2025) | time from data, withheld: licence | full session, 16:00 |
+| 2018-12-05 and 2025-01-09 | 08:30 (CME notices cited below) | full session |
+| 2020-06-30 | full session | intraday halt (time from data, withheld: licence) |
 
 A 1-minute bar prints only when a trade happened, so "last bar ends" can be a minute or two before the real halt. The
 same time repeats in every year, which is why the table reads as the halt time. The Good Friday jobs-report dates are
@@ -89,9 +89,8 @@ relying on them:
 - Specification and unit codes: Databento's worked example for its definition schema shows `ESU6 IPNT 50.0 ... 12.500`
   and `GCZ6 TRYOZ 100.0 ... 10.000` (tick value, unit, size),
   <https://databento.com/docs/examples/instrument-definitions/contract-notional>.
-- Broker notices for the day after Thanksgiving 2024 give 12:15 CT for equity index and 13:45 CT for metals in one
-  source and 12:45 in another, so they cannot settle the GC time; the data gives both (12:45 to 2023, 13:45 from
-  2024).
+- Broker notices for the day after Thanksgiving 2024 give different times for metals (times not cited here), so they
+  cannot settle the GC time; the data gives it (time from data, withheld: licence).
 
 The flat-fold daily points (`futuresdaily.js`) now count an abbreviated holiday as a trade date, as the bars do, and
 skip only days closed on every root; they used to skip every holiday of the table.
@@ -127,7 +126,7 @@ last bar, and prints dates, names and counts only. The same command prints this 
 specification check.
 
 **ES and NQ, last trading day.** The rule: the third Friday of the contract month, or the business day before it when
-that Friday is a day the root is closed all day. All 28 ES and all 28 NQ definitions expired on that date, at 08:30 CT
+that Friday is a day the root is closed all day. All 28 ES and all 28 NQ definitions expired on that date, at a time from data, withheld: licence
 (0 mismatches). For each of the 56 contracts the trade date of its last bar is the expiration date (0 early, 0 late).
 `PRODUCTS.ES` and `PRODUCTS.NQ` now have `rollAnchorVerified: true`.
 
@@ -164,8 +163,8 @@ secondary-sourced, and that a CME calendar page read later may replace it.
 
 ## Days of mourning and the gold halt (issue #497)
 
-The data shows all three short sessions (table above): ES and NQ end at 08:30 CT on 2018-12-05 and 2025-01-09, and gold
-ends at 09:11 CT on 2020-06-30. The two notices are cited as **secondary**: CME's pages did not answer a direct fetch
+The data shows all three short sessions (table above): ES and NQ end at 08:30 CT (the time in the CME notices below) on 2018-12-05 and 2025-01-09, and gold has an
+intraday halt (time from data, withheld: licence) on 2020-06-30. The two notices are cited as **secondary**: CME's pages did not answer a direct fetch
 from the build host, so what follows was read through web search on 2026-12-08, as excerpts and press and broker
 summaries of the notices:
 
@@ -219,7 +218,7 @@ rule's smallest value is **0 for ES, 0 for NQ and 0 for GC**. No root needs more
 so no gap setup changes except through the prior-close-bar guard. In this window the guard drops no ES or NQ day: 0
 of the 1642 full-calendar days, and 0 of the 58 abbreviated days that still have RTH (counted against their own last
 RTH minute), lack the bar. The 58 are in addition to the 1642; the other abbreviated or closed weekdays have no RTH
-(a closed day, or a session that ends at 08:30 CT).
+(a closed day, or a session that ends at 08:30 CT, CME SER-8289 and S-9499R below).
 
 GC has no verified RTH (P14), so no gap setup is ever built for it and its count does not decide anything today. Its
 window is a stand-in so that the table has a gold row: it ends at the 12:30 CT settlement time named in
@@ -315,7 +314,7 @@ node scripts/data/check-cme-calendar.js --data data/cme --roll-settle
 - Pass: every roll's absolute difference is at most 10 ticks for GC and at most 4 ticks for ES and NQ. A roll with no
   final settlement for either contract on that trade date is "no settlement" and does not pass; no other date was
   substituted.
-- Settlement time differs from the reference minute: GC settles at 12:30 CT (1:30 pm ET) and ES and NQ at 15:00 CT,
+- Settlement time differs from the reference minute: GC settles at 12:30 CT (1:30 pm ET, as named in `docs/research/futures-session-model.md`) and ES and NQ at 15:00 CT (the RTH close),
   while the reference minute is the last minute of the session, about 3.5 hours later for GC and about 1 hour later for
   ES and NQ. Some difference is expected and none is adjusted for.
 - Printed per roll: root, roll date, trade date, the gap, the settlement spread, their difference and the result, all
@@ -373,13 +372,13 @@ only (records received and dated before 2025-12-01), for every roll of the three
 
 | Root | Rolls | Rolls with both final settlements | Legs whose price was first published before the fill | Time of that first record (CT) | Rolls whose final-flag record came after the fill |
 |---|---|---|---|---|---|
-| ES | 28 | 28 | 56 of 56 | 15:00 to 15:22 | 0 |
-| NQ | 28 | 28 | 56 of 56 | 15:00 to 15:15 | 0 |
-| GC | 35 | 34 | 68 of 68 | 12:30 to 12:35 | 18 |
+| ES | 28 | 28 | 56 of 56 | time from data, withheld: licence | 0 |
+| NQ | 28 | 28 | 56 of 56 | time from data, withheld: licence | 0 |
+| GC | 35 | 34 | 68 of 68 | time from data, withheld: licence | 18 |
 
 - On every leg (180 of 180) an earlier, not-final record with the SAME price as the final settlement was published
   before the fill, at the times above. Each fixed time is at or after the latest of those first records: GC 12:35 CT
-  (latest 12:35), ES and NQ 15:30 CT (latest 15:22 and 15:15).
+  and ES and NQ 15:30 CT (the latest first records: time from data, withheld: licence).
 - The final flag itself comes later. Every ES and NQ roll is decided on a Friday, and its final-flag records came on
   the Sunday morning, before the Sunday 17:00 CT open. For GC, on the 18 rolls decided Monday to Thursday (36 legs)
   the final-flag record came 44 to 132 minutes after the 17:00 CT fill; the 16 rolls decided on a Friday had it before.
@@ -439,7 +438,7 @@ code was corrected from `OZT` to `TRYOZ`.
 
 ## Left open
 
-- 2020-06-30: gold stopped trading at 09:11 CT, and the next session opened later than the normal 17:00 CT open. No
+- 2020-06-30: gold stopped trading at its intraday halt (time from data, withheld: licence), and the next session opened later than the normal 17:00 CT open. No
   CME notice was found, so the table entry stays unverified.
 - Gold first notice day: no definition field carries it and no CME page could be read, so it is checked against its
   own rule and one secondary source that states the same rule (section "Roll anchors"); `rollAnchorVerified` stays

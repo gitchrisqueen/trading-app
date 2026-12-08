@@ -138,8 +138,9 @@ market order of rule 5.6 stay there.
   close. A session that closes at or before 08:30 CT leaves no RTH; a close between 08:30 and 09:30 CT would keep the
   gap and give no first-hour range (`firstHourFlag` `'early-close'`), but no ES or NQ entry of the table closes then, so
   that case is checked only on `firstHourOf` directly. The closes are the clock times in [research/cme-calendar-check.md](research/cme-calendar-check.md)
-  (the last bar's end in the research-window data): for example 12:15 CT for ES and NQ on the day after Thanksgiving,
-  Christmas Eve and 3 July, 12:00 CT on the other holidays, 08:30 CT on the two days of mourning. Outside the checked
+  (the last bar's end in the research-window data): for example the closes of the day after Thanksgiving,
+  Christmas Eve, 3 July and the other holidays (time from data, withheld: licence), and 08:30 CT on the two days of mourning (CME
+  SER-8289 and S-9499R, cited there). Outside the checked
   window the entry carries the time of the same day in it and stays `verified: false`; each record says so in
   `calendarVerified`.
 - **The prior close is the true RTH close.** Each record carries `priorCloseTime` (the start of the bar the prior close
