@@ -131,7 +131,7 @@ The first attempt (`n` is the `lines` the first check prints):
 ```bash
 git fetch origin
 npm run eval:futures-log -- --against origin/master        # post `lines` (n) and `log head` on #441
-timeout --signal=TERM 4h npm run eval:futures-holdout -- --sets <sets file> --score <score file>
+timeout --signal=TERM 4h env NODE_OPTIONS=--max-old-space-size=12000 npm run eval:futures-holdout -- --sets <sets file> --score <score file>
 npm run eval:futures-log -- --expect-lines <n + 1>          # post the new `lines` and `log head` on #441
 ```
 
@@ -142,16 +142,16 @@ the first attempt's read line):
 git fetch origin
 npm run eval:futures-log -- --against origin/master        # post `lines` (n) and `log head` on #441
 npm run eval:futures-holdout -- --log-rerun-cause "<cause>"   # then record the cause in the Decision-Log
-timeout --signal=TERM 4h npm run eval:futures-holdout -- --sets <same sets file> --score <same score file>
+timeout --signal=TERM 4h env NODE_OPTIONS=--max-old-space-size=12000 npm run eval:futures-holdout -- --sets <same sets file> --score <same score file>
 npm run eval:futures-log -- --expect-lines <n + 2>          # the cause line and the read line; post both values
 ```
 
 The recompute of gate item 9 runs inside this command, before the guard call, so it counts against the timeout;
 it takes about as long as the score command did. A timeout or kill during it leaves only
 `eval/futures-holdout/.holdout.lock` (no record, no access-log line): nothing was read; confirm that no holdout
-command runs, `trash` the lock and start again. The score command ran with `node --max-old-space-size=12000`; give
-this one the same heap (`NODE_OPTIONS=--max-old-space-size=12000` before `npm run`), or the recompute may run out
-of memory, which ends the process like a kill (only the lock is left).
+command runs, `trash` the lock and start again. The score command ran with `node --max-old-space-size=12000`; both
+blocks above give this one the same heap (`env NODE_OPTIONS=--max-old-space-size=12000`). Without it the recompute
+may run out of memory, which ends the process like a kill (only the lock is left).
 
 The 4-hour cap is the one of section 6 ("Runs, ids and caps"). The before and after checks are those of
 [futures-read-guard.md](futures-read-guard.md), "The access log". Exit codes: 0 the read finished and its result is
@@ -230,11 +230,11 @@ writes the run folders, the figures, the result and the printout.
 | `TREE_DIRTY` | A modified or untracked file other than `eval/futures-access.jsonl` and `eval/futures-holdout/` |
 | `NOT_AT_FREEZE`, `CODE_CHANGED` | HEAD does not descend from the frozen commit, or a path outside the allowed ones changed since it |
 | `BAD_SETS`, `CONFIG_NOT_FROZEN`, `MANIFEST_NOT_FROZEN`, `DATA_TOO_SHORT` | The sets file, a config or the dataset manifest is not the frozen one, or the data starts after a cell's warm-up |
-| `SCORE_MISSING`, `SCORE_NOT_COMMITTED`, `SCORE_INVALID` | No `--score`, a file that cannot be read, one git does not track (or under `eval/futures-holdout/` or outside the repository), or one that is not a futures score with `verdicts` and `provenance` (written before #525) |
+| `SCORE_MISSING`, `SCORE_NOT_COMMITTED`, `SCORE_INVALID` | No `--score`, a file that cannot be read, one git does not track (or under `eval/futures-holdout/` or outside the repository), or one that is not a futures score with `verdicts` and `provenance` (written before #525); also a record whose `provenance.cells` is missing (written before #529), does not name each of the six cells once, names a path that is absolute or contains `..`, or a `config12` that is not 12 hex digits |
 | `SCORE_FAILED`, `SCORE_A8_FAILED` | The pooled out-of-sample result, or A8 for an instrument, did not pass: the holdout stays unread (section 7 item 1) |
 | `SCORE_COMMIT_MISMATCH`, `SCORE_MANIFEST_MISMATCH`, `SCORE_CONFIG_MISMATCH` | The score record names another frozen commit, a dirty tree or a commit whose code differs from HEAD (for the score or for any trial it read, or a trial on a dirty tree); another dataset manifest; or another config sha256, or a walk-forward not run from its config |
 | `SCORE_LEDGER_CHANGED` | The trial ledger at HEAD does not verify, or is not the ledger the score read: score again |
-| `SCORE_RECOMPUTE_FAILED`, `SCORE_RECOMPUTE_MISMATCH` | The cells the record names cannot be scored again (a folder, log or trial missing or changed), or scored again they differ from the committed record (the message names each field): the record is not the score command's unedited output for those inputs and the ledger at HEAD (gate item 9) |
+| `SCORE_RECOMPUTE_FAILED`, `SCORE_RECOMPUTE_MISMATCH` | The cells the record names cannot be scored again (a folder, log or trial missing or changed), or scored again they differ from the committed record (the message names each field): the record is not the score command's unedited output for those inputs and the ledger at HEAD (gate item 9). `SCORE_RECOMPUTE_MISMATCH` also when the record file changed between the gate's checks and the recompute |
 | `READ_SPENT`, `CAUSE_NOT_LOGGED`, `THIRD_READ`, `RECORD_MISMATCH`, `LOG_INCONSISTENT`, `INPUTS_CHANGED` | The re-run rule above |
 | `LOG_BROKEN`, `LOG_LOCKED` | The access log does not verify, or its lock is held ([futures-read-guard.md](futures-read-guard.md)) |
 | `LOCKED` | `eval/futures-holdout/.holdout.lock` exists: another holdout command (a read or a re-run cause) runs, or one was killed. Confirm none runs (and that `npm run eval:futures-log` still verifies), then `trash` it; never commit it |

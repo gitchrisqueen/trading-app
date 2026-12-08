@@ -61,7 +61,8 @@ function scoreRecord({frozen = FROZEN, commit = HEAD, manifest, configs, change 
             config_matches_walk_forward: Object.fromEntries(KEYS.map((k) => [k, true])),
             trial_code: [{commit, dirty: false, trials: 48}], ledger_sha256: EMPTY_LEDGER, ledger_n: 0,
             cells: KEYS.map((cell) => ({cell, walk_forward: `walkforward/fsd-${cell}-a1`,
-                costs2x: `walkforward/fsd-${cell}-a1/costs2x/c2x`, log: `fsd-logs/${cell}-a1.log`, config12: null}))}};
+                costs2x: `walkforward/fsd-${cell}-a1/costs2x/c2x`, log: `fsd-logs/${cell}-a1.log`,
+                config12: cell === 'es-daily' ? 'abcdef012345' : null}))}};
     const {provenance, verdicts, ...top} = change;
     return Object.assign(doc, top, {provenance: Object.assign(doc.provenance, provenance),
         verdicts: Object.assign(doc.verdicts, verdicts)});

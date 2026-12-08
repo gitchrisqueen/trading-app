@@ -381,13 +381,24 @@ describe('the recompute (issue #529): the score again from its inputs, refused o
         const [{specs, scoreOptions, env}] = s.rescoreCalls;
         expect(specs[0]).toEqual({cell: 'es-daily', walkForward: path.join(s.dir, 'walkforward', 'fsd-es-daily-a1'),
             costs2x: path.join(s.dir, 'walkforward', 'fsd-es-daily-a1', 'costs2x', 'c2x'),
-            log: path.join(s.dir, 'fsd-logs', 'es-daily-a1.log')});
+            log: path.join(s.dir, 'fsd-logs', 'es-daily-a1.log'), config12: 'abcdef012345'});
+        expect(specs[1].config12).toBeUndefined();                  // a cell run without --config
         expect(specs.map((x) => x.cell)).toEqual(['es-daily', 'es-hourly', 'nq-daily', 'nq-hourly', 'gc-daily',
             'gc-hourly']);
         expect(scoreOptions).toEqual({trialsDir: s.paths.trialsDir, seeds: 20});
         expect(env).toMatchObject({repoRoot: s.dir, docText: fs.readFileSync(s.paths.docPath, 'utf8'),
             git: s.git, parseFreeze: holdout.parseHoldoutFreeze});
     }, 120000);
+
+    test('a committed field edited out of shape differs from the recomputed one; it does not throw', async () => {
+        const s = setup();
+        s.writeScore({pooled: {failed: [], criteria: null}});
+        s.state.rescore = (r) => Object.assign(r, {pooled: Object.assign(r.pooled, {criteria: [{id: 'A1',
+            pass: true}]})});
+        expect((await refusedCleanly(s, 'SCORE_RECOMPUTE_MISMATCH')).message).toMatch(new RegExp(
+            String.raw`differs: pooled\.criteria \(committed \{"unreadable":"TypeError: .*\}, recomputed ` +
+            String.raw`\[\{"id":"A1","pass":true\}\]\)$`));
+    });
 
     test('inputs that cannot be scored again are refused cleanly', async () => {
         const s = setup();

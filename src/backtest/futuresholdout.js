@@ -333,19 +333,26 @@ function checkScore({file, repoRoot, freeze, head, git, trialsDir}) {
  */
 const RECOMPUTED = Object.freeze([
     ['status', (r) => r.status], ['passes', (r) => r.passes], ['failed', (r) => r.failed],
-    ['verdicts', (r) => r.verdicts], ['a8', (r) => (Array.isArray(r.a8) ? r.a8.map((x) => x && ({instrument:
-        x.instrument, pass: x.pass, value: x.value, detail: x.detail})) : r.a8)],
-    ['pooled.failed', (r) => r.pooled && r.pooled.failed], ['pooled.trades', (r) => r.pooled && r.pooled.trades],
-    ['pooled.total_r', (r) => r.pooled && r.pooled.total_r],
-    ['pooled.criteria', (r) => r.pooled && (Array.isArray(r.pooled.criteria) ? r.pooled.criteria.map((c) => c &&
-        ({id: c.id, pass: c.pass, value: c.value})) : r.pooled.criteria)],
-    ['instruments', (r) => (Array.isArray(r.instruments) ? r.instruments.map((g) => g && ({label: g.label,
-        trades: g.trades, total_r: g.total_r, failed: g.failed})) : r.instruments)],
+    ['verdicts', (r) => r.verdicts], ['a8', (r) => r.a8.map((x) => ({instrument: x.instrument, pass: x.pass,
+        value: x.value, detail: x.detail}))],
+    ['pooled.failed', (r) => r.pooled.failed], ['pooled.trades', (r) => r.pooled.trades],
+    ['pooled.total_r', (r) => r.pooled.total_r],
+    ['pooled.criteria', (r) => r.pooled.criteria.map((c) => ({id: c.id, pass: c.pass, value: c.value}))],
+    ['instruments', (r) => r.instruments.map((g) => ({label: g.label, trades: g.trades, total_r: g.total_r,
+        failed: g.failed}))],
     ['inputs', (r) => r.inputs],
     ...['trial_code', 'ledger_sha256', 'ledger_n', 'dataset_manifest_sha256', 'config_sha256',
-        'config_matches_walk_forward', 'frozen_commit'].map((k) => [`provenance.${k}`, (r) => r.provenance &&
-        r.provenance[k]]),
+        'config_matches_walk_forward', 'frozen_commit'].map((k) => [`provenance.${k}`, (r) => r.provenance[k]]),
 ]);
+
+/** A field of a record, or why it cannot be read (a record edited out of shape then differs, never throws). */
+function pickField(pick, r) {
+    try {
+        return pick(r);
+    } catch (error) {
+        return {unreadable: messageOf(error)};
+    }
+}
 
 /** JSON with sorted keys, after a JSON round trip (so a parsed record and a computed one compare alike). */
 function canonical(value) {
@@ -403,15 +410,14 @@ function recomputeScore({score, repoRoot, docText, git, trialsDir, rescore, scor
         fail('SCORE_RECOMPUTE_FAILED', `The recorded inputs cannot be scored again (${messageOf(error)}): the ` +
             'holdout stays unread');
     }
-    const differ = RECOMPUTED.filter(([, pick]) => canonical(pick(r)) !== canonical(pick(again)));
+    const pairs = RECOMPUTED.map(([name, pick]) => [name, canonical(pickField(pick, r)),
+        canonical(pickField(pick, again))]);
+    const differ = pairs.filter(([, committed, recomputed]) => committed !== recomputed);
     if (differ.length) {
-        const brief = (x) => {
-            const t = canonical(x);
-            return t.length > 160 ? `${t.slice(0, 157)}...` : t;
-        };
+        const brief = (t) => (t.length > 160 ? `${t.slice(0, 157)}...` : t);
         fail('SCORE_RECOMPUTE_MISMATCH', `The committed score record ${score.file} is not what the score command ` +
-            `computes from its inputs and the ledger at HEAD; differs: ` + differ.map(([name, pick]) =>
-            `${name} (committed ${brief(pick(r))}, recomputed ${brief(pick(again))})`).join('; '));
+            `computes from its inputs and the ledger at HEAD; differs: ` + differ.map(([name, committed, recomputed]) =>
+            `${name} (committed ${brief(committed)}, recomputed ${brief(recomputed)})`).join('; '));
     }
     return {fields: RECOMPUTED.length};
 }
@@ -841,8 +847,7 @@ function prepare(o, deps) {
     const configSha256 = Object.fromEntries(cells.map((c) => [c.key, c.sha256]));
     // Last, as it is the slow one: the score again from its inputs and the ledger at HEAD (issue #529)
     recomputeScore({score, repoRoot: o.repoRoot, docText, git: deps.git, trialsDir: o.trialsDir,
-        rescore: deps.rescore, scoreOptions: Object.assign(o.seeds === undefined ? {} : {seeds: o.seeds},
-            o.scoreOptions)});
+        rescore: deps.rescore, scoreOptions: Object.assign({seeds: o.seeds}, o.scoreOptions)});
     return {freeze, head, docSha256, score, sets, cells, ready, ranges, configSha256};
 }
 
@@ -861,14 +866,15 @@ function resolveOptions(options) {
         dataStartMs: futuresRun.dataStartMs, runTrades: require('./score').runTrades,
         loadRunBars: require('./baselines').loadRunBars, costSettings: require('./baselines').costSettings,
         randomEntryPerRun: stitched.randomEntryPerRun, stitchRuns: stitched.stitchRuns,
-        readRun: require('./riskbar-read').readRun, rescore: futuresScore.scoreWithRecord, process,
-        exit: (code) => process.exit(code)}, s.deps);
+        rescore: futuresScore.scoreWithRecord,
+        readRun: require('./riskbar-read').readRun, process, exit: (code) => process.exit(code)}, s.deps);
     return {repoRoot, window, deps, sets: options.sets === undefined ? undefined : path.resolve(options.sets),
         score: options.score === undefined ? undefined : path.resolve(options.score),
         docPath: s.docPath || path.join(repoRoot, DOC_PATH), evalDir: s.evalDir || DEFAULT_EVAL_DIR,
         recordDir: s.recordDir || path.join(repoRoot, RECORD_DIR), configDir: s.configDir || path.join(repoRoot,
             CONFIG_DIR), out: s.out || path.join(repoRoot, 'runs'), now: s.now || (() => new Date()),
-        seeds: s.seeds, trialsDir: s.trialsDir || path.join(repoRoot, 'eval', 'trials'), scoreOptions: s.scoreOptions,
+        seeds: s.seeds, trialsDir: s.trialsDir || path.join(repoRoot, 'eval', 'trials'),
+        scoreOptions: s.scoreOptions,
         print: options.print || ((m) => process.stdout.write(`${m}\n`))};
 }
 
