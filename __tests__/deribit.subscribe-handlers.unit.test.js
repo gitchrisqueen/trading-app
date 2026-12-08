@@ -158,20 +158,26 @@ describe('a repeated order or bar subscribe hands messages to the newest callbac
 });
 
 describe('what counts as a failed subscribe (issue #305)', () => {
-    test('a resolved error without a message is logged as the whole error; an empty reply counts as working',
+    // Issue #331 moved this: an empty reply was counted as working. It is now a failure, like any reply whose
+    // result does not list the channel.
+    test('a resolved error without a message is logged as the whole error; an empty reply is a failure',
         async () => {
             const api = makeApi();
+            const channel = `user.orders.${INSTRUMENT}.100ms`;
             api.subscribe = jest.fn()
                 .mockResolvedValueOnce({error: {code: 10028}})
-                .mockResolvedValueOnce(undefined);
+                .mockResolvedValueOnce(undefined)
+                .mockResolvedValueOnce({result: [channel]});
             const dbit = new Deribit(api, false);
             const logSpy = jest.spyOn(dbit, 'log');
-            const channel = `user.orders.${INSTRUMENT}.100ms`;
             await dbit.subscribeOrderUpdates(INSTRUMENT, () => {});
             await dbit.subscribeOrderUpdates(INSTRUMENT, () => {});
 
             expect(logSpy.mock.calls[0][0]).toBe(`Could Not Subscribe to Channel: ${channel}`);
             expect(logSpy.mock.calls[0][1].message).toBe('{"code":10028}');
+            expect(logSpy).toHaveBeenLastCalledWith(`Could Not Subscribe to Channel: ${channel}`, expect.any(Error));
+            expect(logSpy.mock.calls[1][1].message).toBe('the subscribe reply does not list the channel');
+            await dbit.subscribeOrderUpdates(INSTRUMENT, () => {});
             expect(logSpy).toHaveBeenLastCalledWith(`Subscribed To Channel: ${channel}`);
         });
 });

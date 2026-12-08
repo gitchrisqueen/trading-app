@@ -92,7 +92,10 @@ describe('a failed subscribe always prints one ALERT line, with debug off (issue
         expect(alerts()).toHaveLength(2);
         await dbit.subscribeOrderUpdates(INSTRUMENT, () => {});
         await api.deliver(ORDERS, [{order_id: 'A1'}]);
-        expect(alerts()).toHaveLength(2);
+        await api.deliver(ORDERS, [{order_id: 'A2'}]);
+        // Issue #331: the first message after the failures adds one recovery line, later messages none
+        expect(alerts()).toHaveLength(3);
+        expect(alerts()[2]).toMatch(/ALERT \| Recovered /);
     });
 });
 
@@ -133,14 +136,15 @@ describe('trackAccountCurrency registers its handler whatever the subscribe resu
     }
 
     test.each([['rejects', 'reject'], ['resolves with an error', 'error']])(
-        'a first subscribe that %s: total NaN, error line stays, a later message is handled', async (l, mode) => {
+        'a first subscribe that %s: total NaN, ALERT line, a later message is handled', async (l, mode) => {
             const api = ethApi([mode]);
             const dbit = new Deribit(api, false);
             await dbit.trackAccountCurrency('ETH');
 
             expect(dbit.getAccountTotal('ETH')).toBeNaN();
             expect(errorSpy).toHaveBeenCalledTimes(1);
-            expect(errorSpy.mock.calls[0][0]).toMatch(/Could Not Subscribe Channel: user\.portfolio\.eth.*ETH account/);
+            // Issue #331: the same ALERT form as the other channels
+            expect(errorSpy.mock.calls[0][0]).toMatch(/ALERT \| Could not subscribe to user\.portfolio\.eth: .*ETH/);
             expect(api.listeners(CHANNEL)).toHaveLength(1);
 
             await api.deliver(CHANNEL, equity(29));

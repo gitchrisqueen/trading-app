@@ -119,11 +119,12 @@ class Deribit extends iDataConnector {
         this._positionReadFailures = 0;
         this._positionReadFailedAt = 0;
         this._positionRead = null;
-        // Issue #289: position channels whose handler is registered, so a repeated subscribe never adds a second one
-        this._positionChannels = new Set();
         // Issue #305: channel -> the callback its one registered handler calls; channels subscribed without an error
+        // (issue #289: the position channel too, so a repeated subscribe never adds a second handler)
         this._channelHandlers = new Map();
         this._subscribedChannels = new Set();
+        // Issue #331: channels whose last subscribe failed and that have not delivered since (one recovery line each)
+        this._failedChannels = new Set();
         // Issue #155: daily channel -> (timeframe -> listener). 1D, 1W and 1M all read Deribit's daily channel
         this._dayListeners = new Map();
 
@@ -279,53 +280,47 @@ class Deribit extends iDataConnector {
 
     /**
      * Fetch one currency's account summary, then subscribe to its portfolio channel (issue #154). The client resolves
-     * an exchange error as `{error}` instead of rejecting, so a rejection, an `{error}` reply, a summary without a
-     * finite equity and a subscribe reply that does not list the channel all count as failures. Each is printed with
-     * console.error, even when debug is off, and leaves the currency NaN; this never rejects. The portfolio handler
-     * is registered whatever the subscribe result (issue #317); after a failed subscribe the currency stays out of
-     * `_trackedCurrencies` until the channel delivers.
+     * an exchange error as `{error}` instead of rejecting, so a rejection, an `{error}` reply and a summary without a
+     * finite equity count as failures; the subscribe follows `_subscribeChannel`'s one reply rule (issue #331). Each
+     * failure prints one `ALERT |` line, even when debug is off, and leaves the currency NaN; this never rejects. The
+     * portfolio handler is registered whatever the subscribe result (issue #317); after a failed subscribe the
+     * currency stays out of `_trackedCurrencies` until the channel delivers.
      * @param {string} currency  upper case, not BTC
      * @returns {Promise<void>}
      */
     async trackAccountCurrency(currency) {
-        const alert = (what, reason) => console.error(`[Deribit.js] ERROR ${what}: ${currency} account total is ` +
-            `unknown until it reports: ${reason}`);
         const why = (value) => (value && value.message ? value.message : JSON.stringify(value));
+        let summaryFailure = null;
         try {
             const data = await this._deribitApi.get_account_summary(currency, true);
             if (data && data['result'] && Number.isFinite(data['result'].equity)) {
                 this._storePortfolio(currency, data['result']);
             } else {
-                alert(`Could not get ${currency} account summary`, why(data && data.error ? data.error : data));
+                summaryFailure = why(data && data.error ? data.error : data);
             }
         } catch (error) {
-            alert(`Could not get ${currency} account summary`, why(error));
+            summaryFailure = why(error);
+        }
+        if (summaryFailure !== null) {
+            // Issue #331: the same `ALERT |` prefix as every failed subscribe, so one grep sees every failure
+            console.error(`[Deribit.js] ALERT | Could not get ${currency} account summary: ${currency} account total ` +
+                `is unknown until it reports: ${summaryFailure}`);
         }
         const channel = 'user.portfolio.' + currency.toLowerCase();
-        // Issue #317: the handler is registered before the subscribe and whatever its result, one per channel, as
-        // _subscribeChannel does: the client subscribes a failed channel again after a reconnect. A message that
-        // arrives then also proves the channel works, so the currency joins the age refresh at that point.
-        this._registerChannelHandler(channel, (data) => {
+        // Issue #317: the handler is registered whatever the subscribe result, one per channel: the client subscribes a
+        // failed channel again after a reconnect. A message that arrives then also proves the channel works, so the
+        // currency joins the age refresh at that point.
+        const subscribed = await this._subscribeChannel(channel, (data) => {
             this._storePortfolio(currency, data);
             this._trackedCurrencies.add(currency);
         });
-        let failure = null;
-        try {
-            const reply = await this._deribitApi.subscribe('private', channel);
-            if (reply && reply.error) {
-                failure = reply.error;
-            } else if (reply && Array.isArray(reply.result) && !reply.result.includes(channel)) {
-                failure = 'the channel is not in the subscribe reply';
-            }
-        } catch (error) {
-            failure = error;
-        }
-        if (failure) {
-            // Fail closed: the total is NaN and the currency is not in _trackedCurrencies, so the #284 age refresh does
-            // not re-read it; it is known again only when its channel delivers a portfolio.
+        if (!subscribed) {
+            // Fail closed, on a first subscribe and on a re-subscribe of a currency that was delivering (issue #331):
+            // the total is NaN and the currency leaves _trackedCurrencies, so the #284 age refresh does not re-read
+            // it; it is known again only when its channel delivers a portfolio.
             this._portfolios.delete(currency);
             this._portfolioTimes.delete(currency);
-            alert(`Could Not Subscribe Channel: ${channel}`, why(failure));
+            this._trackedCurrencies.delete(currency);
             return;
         }
         this._trackedCurrencies.add(currency);
@@ -717,28 +712,9 @@ class Deribit extends iDataConnector {
 
         // Issue #289: the handler is registered before the subscribe, whatever its result, and once per channel. The
         // client keeps a failed channel in its list and subscribes it again after a reconnect, so messages can arrive.
-        if (!this._positionChannels.has(channel)) {
-            this._positionChannels.add(channel);
-            this._deribitApi.on(channel, (data) => this._onPositionChange(instrument, channel, data));
-        }
-
-        await this._deribitApi.subscribe('private', channel)
-            .then((data) => {
-                    // The client resolves JSON-RPC errors instead of rejecting them
-                    if (data && data['error']) {
-                        throw new Error(data['error']['message'] || JSON.stringify(data['error']));
-                    }
-                    this.log(`Subscribed To Channel: ${channel}`);
-                }
-            )
-            .catch(async (error) => {
-                await this.log(`Could Not Subscribe to Channel: ${channel}`, error);
-                // Issue #169: always printed, whatever the debug setting. Until the client subscribes the channel again
-                // (after a reconnect), the cache is kept current only by the engine's age refresh
-                // (refreshPositionIfOlderThan).
-                console.error(`[Deribit.js] ALERT | Could not subscribe to ${channel}: ` +
-                    `${(error && error.message) || error}. The position is re-read when older than the age limit.`);
-            });
+        // Issue #331: through _subscribeChannel, so the position channel has the same reply rule, ALERT line (issue
+        // #169) and recovery line as the others. Until it delivers, the engine's age refresh keeps the cache current.
+        await this._subscribeChannel(channel, (data) => this._onPositionChange(instrument, channel, data));
     }
 
     async _onPositionChange(instrument, channel, data) {
@@ -877,7 +853,15 @@ class Deribit extends iDataConnector {
         const registered = this._channelHandlers.has(channel);
         this._channelHandlers.set(channel, onMessage);
         if (!registered) {
-            this._deribitApi.on(channel, (data) => this._channelHandlers.get(channel)(data));
+            this._deribitApi.on(channel, (data) => {
+                // Issue #331: the first message after a failed subscribe prints one recovery line, before the handler
+                // runs, so a handler that throws cannot hide it
+                if (this._failedChannels.delete(channel)) {
+                    console.error(`[Deribit.js] ALERT | Recovered ${channel}: its first message arrived after a ` +
+                        'failed subscribe.');
+                }
+                return this._channelHandlers.get(channel)(data);
+            });
         }
     }
 
@@ -886,8 +870,15 @@ class Deribit extends iDataConnector {
         if (channel.startsWith('user.orders.')) {
             return 'Fills and cancels reach the engine only by polling until the channel comes back.';
         }
-        if (channel.startsWith('user.portfolio.')) {
+        if (channel === 'user.portfolio.btc') {
             return 'The account total is re-read when older than the age limit.';
+        }
+        if (channel.startsWith('user.portfolio.')) {
+            const currency = channel.slice('user.portfolio.'.length).toUpperCase();
+            return `The ${currency} account total is unknown and not re-read until the channel delivers.`;
+        }
+        if (channel.startsWith('user.changes.')) {
+            return 'The position is re-read when older than the age limit.';
         }
         if (channel.startsWith('ticker.')) {
             return 'The stored price is not updated until the channel comes back.';
@@ -898,9 +889,11 @@ class Deribit extends iDataConnector {
     /**
      * Issue #305: register one handler for `channel`, whatever the subscribe result, then subscribe. The client keeps a
      * failed channel in its list and subscribes it again after a reconnect, so its messages can still arrive. A later
-     * call points the handler at its own `onMessage` and never adds a second handler. The client resolves JSON-RPC
-     * errors instead of rejecting them, so a resolved error counts as a failure, like a rejection: one log line and
-     * one always-printed ALERT line (issue #317) name the channel. Never rejects.
+     * call points the handler at its own `onMessage` and never adds a second handler. The subscribe works only when
+     * the reply's `result` lists the channel (issue #331, one rule for every channel): a rejection, a resolved
+     * JSON-RPC error, and a reply that is empty or omits the channel are failures. Each failure gives one log line and
+     * one always-printed ALERT line (issue #317) that name the channel. The first message after it prints one
+     * recovery line. Never rejects.
      * @param {string} channel
      * @param {function} onMessage
      * @returns {Promise<boolean>} whether the subscribe worked
@@ -912,7 +905,12 @@ class Deribit extends iDataConnector {
             if (data && data['error']) {
                 throw new Error(data['error']['message'] || JSON.stringify(data['error']));
             }
+            if (!data || !Array.isArray(data['result']) || !data['result'].includes(channel)) {
+                throw new Error('the subscribe reply does not list the channel');
+            }
         } catch (error) {
+            this._subscribedChannels.delete(channel);
+            this._failedChannels.add(channel);
             await this.log(`Could Not Subscribe to Channel: ${channel}`, error);
             // Issue #317: always printed, whatever the debug setting, once per failed call (never per poll), like the
             // position channel (issue #169)
