@@ -636,7 +636,8 @@ describe('the record the holdout gate reads: verdicts and provenance (issue #525
                 ledger_sha256: null, ledger_n: null, cells: []});
         });
 
-    test('the cells\' inputs are named relative to the repository root, so the gate can score them again (#529)', () => {
+    test('the cells\' inputs are named relative to the repository root, so the gate can score them again (#529)',
+        () => {
         const specs = [{cell: 'es-daily', walkForward: path.join(repo, 'walkforward', 'wf-es'),
             costs2x: path.join(repo, 'walkforward', 'wf-es', 'costs2x', 'c'), log: path.join(repo, 'logs', 'es.log'),
             config12: 'abcdef012345'}, {cell: 'nq-daily', walkForward: path.join(repo, '..', 'elsewhere'),
