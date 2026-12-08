@@ -399,6 +399,28 @@ const datasetHashes = (runs) => Array.from(new Set(runs.map(r => (r.manifest.dat
     typeof r.manifest.data.manifest_sha256 === 'string' ? r.manifest.data.manifest_sha256 : null))));
 
 /**
+ * The code each trial of a cell ran on: the distinct (commit, dirty) pairs the ledger records for the walk-forward's
+ * train and test trials and its doubled-cost trials, with how many trials each covers.
+ */
+function trialCode(read) {
+    const ids = new Set(read.c2.folds.map(f => f.trial_id).filter(Boolean));
+    const rows = read.wf.rows.concat(read.rows.filter(r => ids.has(r.trial_id)));
+    // summaryTable gives every row a commit and a dirty flag (null for an amended trial, which the gate refuses)
+    return mergeCode(rows.map(r => ({commit: r.commit, dirty: r.dirty, trials: 1})));
+}
+
+/** Add up (commit, dirty) entries that are the same, in a fixed order. */
+function mergeCode(entries) {
+    const byKey = new Map();
+    for (const e of entries) {
+        const key = `${e.commit}|${e.dirty}`;
+        if (byKey.has(key)) byKey.get(key).trials += e.trials;
+        else byKey.set(key, {commit: e.commit, dirty: e.dirty, trials: e.trials});
+    }
+    return Array.from(byKey.keys()).sort().map(k => byKey.get(k));
+}
+
+/**
  * Read one cell: its walk-forward folder, doubled-cost output and log, as `readWalkForwardCell` does for one
  * walk-forward, and what the pooled criteria need besides: the random entry of each test run, the weekly series, the
  * training columns, the joined USD daily series and the same for the doubled-cost runs. Reads only.
@@ -434,8 +456,17 @@ function readCell(cell, spec, options) {
             costs2x_writer: read.c2.writer, costs2x_sha256: stitched.sha256(read.c2Text),
             log_sha256: stitched.sha256(logText), test_halts: read.halts,
             test_trials: read.foldInputs.map(f => f.trial_id), walk_forward_config_sha256: source.config_sha256,
-            dataset_manifest_sha256: datasetHashes(source.runs)},
+            dataset_manifest_sha256: datasetHashes(source.runs), trial_code: trialCode(read)},
     };
+}
+
+/**
+ * What identifies a ledger as a whole: the sha256 of each file's name, line count and chain head, in file order. Two
+ * ledgers with the same fingerprint hold the same trials, so the same N and V.
+ */
+function ledgerFingerprint(view) {
+    const files = view.files.map(f => [f.file, f.count, f.head]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    return stitched.sha256(JSON.stringify(files));
 }
 
 /** N, and the Sharpe ratios behind V, from the ledger: the same pool every walk-forward's B1 reads. */
@@ -449,7 +480,7 @@ function ledgerContext(trialsDir) {
     const rows = table.map((row, i) => Object.assign({}, row, {configurationKey: keys[i]}));
     const pool = stats.dispersionPool(rows, wft.groupWalkForwards(rows));
     return {n: counts.overall.distinct_configurations, trialSharpes: pool.sharpes, dispersion: {used: pool.used,
-        all_windows: pool.all_windows, one_per_set: pool.one_per_set}};
+        all_windows: pool.all_windows, one_per_set: pool.one_per_set}, sha256: ledgerFingerprint(view)};
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -494,7 +525,8 @@ function scoreCells(cells, ledger) {
         decides: 'the pooled result of the six cells, with A8 (each instrument); every other figure is information',
         status: inputError ? 'input_error' : (pooled.passes ? 'pass' : 'fail'), passes: pooled.passes,
         failed: pooled.failed, a8, pooled, instruments, cells: perCell, days_per_year: DAYS_PER_YEAR,
-        ledger: {n: ledger.n, dispersion: ledger.dispersion},
+        ledger: {n: ledger.n, dispersion: ledger.dispersion,
+            sha256: ledger.sha256 === undefined ? null : ledger.sha256},
         inputs: Object.fromEntries(cells.map(c => [c.key, c.inputs])),
     };
 }
@@ -584,6 +616,10 @@ function gitState(git) {
  *  - `config_sha256`: the sha256 of each cell's config file under `backtests/futures-sd/` at that commit;
  *    `config_matches_walk_forward`: that config, normalised as the walk-forward command does, hashes to the cell's
  *    walk-forward config (so the walk-forward was run from it).
+ *  - `trial_code`: the distinct (commit, dirty) pairs the ledger records for every train, test and doubled-cost trial
+ *    the six cells read, so the gate can check that the out-of-sample runs ran on the frozen code.
+ *  - `ledger_sha256`, `ledger_n`: the fingerprint of the ledger the score read (ledgerFingerprint) and its N, so the
+ *    gate can check that N and V have not changed since.
  * @param {Object} result  as scoreCells, with `inputs` from readCell
  * @param {Object} env
  * @param {Array<{commit, clean, dirty_count}>} env.git  `gitState` before and after the score
@@ -641,6 +677,9 @@ function recordFields(result, {git, repoRoot, docText, parseFreeze}) {
             `values (${hashes.map(h => h || 'none').join(', ')}), not one`,
         config_sha256: configs,
         config_matches_walk_forward: matches,
+        trial_code: mergeCode(CELLS.flatMap(c => ((result.inputs || {})[c.key] || {}).trial_code || [])),
+        ledger_sha256: result.ledger && typeof result.ledger.sha256 === 'string' ? result.ledger.sha256 : null,
+        ledger_n: result.ledger && Number.isInteger(result.ledger.n) ? result.ledger.n : null,
     };
     return {verdicts: {pooled: pooled ? 'pass' : 'fail', a8: a8 ? 'pass' : 'fail', decides: result.status},
         provenance};
@@ -649,6 +688,7 @@ function recordFields(result, {git, repoRoot, docText, parseFreeze}) {
 module.exports = {
     scoreFuturesCells, scoreCells, scoreGroup, readCell, ledgerContext, combineAccounts, sumWeekly, pooledTrades,
     criterionA8, checkStartingEquity, criterionB1, criterionB2, criterionB3, criteriaC, renderLines, benchmarkReader,
-    trainingOf, gitState, recordFields, FuturesScoreError, CELLS, ROOTS, PRESETS, DAYS_PER_YEAR, START_EQUITY_USD,
+    trainingOf, gitState, recordFields, ledgerFingerprint, FuturesScoreError, CELLS, ROOTS, PRESETS, DAYS_PER_YEAR,
+    START_EQUITY_USD,
     FUTURES_SCORE_VERSION, PREREGISTRATION, CONFIG_DIR,
 };

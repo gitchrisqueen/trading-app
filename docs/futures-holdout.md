@@ -72,22 +72,35 @@ information; they decide nothing.
 The holdout is read only if the pooled out-of-sample result passes. The command enforces this from the committed
 score record, before the guard call, so a refusal leaves no access-log line and no record. It refuses unless:
 
-1. `--score` names a file inside the repository, outside `eval/futures-holdout/`, that git tracks. The tree check
-   makes a tracked file the committed one. `fsd-scores/`, the score command's usual output folder, is ignored, so the
+1. `--score` names a file inside the repository, outside `eval/futures-holdout/` and not a symbolic link, that git
+   tracks. The tree check makes a tracked file the committed one. `fsd-scores/`, the score command's usual output folder, is ignored, so the
    results PR copies the file under `docs/reports/`.
 2. The record shows the pooled result passed: `verdicts.pooled` is `pass`, no pooled criterion other than A8 failed,
    and the inputs verified.
 3. A8 passed for each of ES, NQ and GC: `verdicts.a8` is `pass` and the three `a8` rows pass.
 4. The record says `pass` overall (`status`, `passes`, `failed`, `verdicts.decides` agree).
 5. Its `provenance` names the freeze block's frozen commit; the score ran at one commit with a clean tree; that
-   commit is an ancestor of HEAD and only the allowed paths (see "Refusals") differ between them.
+   commit is an ancestor of HEAD and only the allowed paths (see "Refusals") differ between them. The same holds for
+   every commit in `provenance.trial_code`, the commits the ledger records for the train, test and doubled-cost trials
+   the score read, and each of those trials ran on a clean tree (`dirty: false`). So the out-of-sample runs ran on the
+   frozen code, not only the score.
 6. Its `provenance.dataset_manifest_sha256` is the freeze block's. The score command writes a value there only when
    every test run of every cell names the same dataset manifest.
 7. Its `provenance.config_sha256` names the freeze block's sha256 for each of the six configs, and
    `provenance.config_matches_walk_forward` is true for each: the cell's walk-forward was run from that config.
 
+8. Its `provenance.ledger_sha256` is the fingerprint of the trial ledger (`eval/trials/`) at HEAD, which must verify:
+   the ledger the score read, so N and V of B1 have not changed since. A trial added after the score refuses the
+   read until the score is run again.
+
 The holdout record keeps the score record's path and sha256 (`score`, `score_sha256`), and a re-run must name the
-same file content.
+same file content. A gate refusal reads nothing and writes nothing, so running the command again to see the message
+is safe.
+
+The order that satisfies the gate: the freeze PR merges; the six walk-forwards run at the run commit; the score runs
+at that commit with a clean tree (`eval/trials/` aside) after them; the results PR commits the ledger, the score
+record (under `docs/reports/`) and the sets file, and merges; then the holdout command runs at a clean tree. A score
+run before the freeze merged names no frozen commit and is refused.
 
 ## Running it
 
@@ -190,7 +203,8 @@ writes the run folders, the figures, the result and the printout.
 | `BAD_SETS`, `CONFIG_NOT_FROZEN`, `MANIFEST_NOT_FROZEN`, `DATA_TOO_SHORT` | The sets file, a config or the dataset manifest is not the frozen one, or the data starts after a cell's warm-up |
 | `SCORE_MISSING`, `SCORE_NOT_COMMITTED`, `SCORE_INVALID` | No `--score`, a file that cannot be read, one git does not track (or under `eval/futures-holdout/` or outside the repository), or one that is not a futures score with `verdicts` and `provenance` (written before #525) |
 | `SCORE_FAILED`, `SCORE_A8_FAILED` | The pooled out-of-sample result, or A8 for an instrument, did not pass: the holdout stays unread (section 7 item 1) |
-| `SCORE_COMMIT_MISMATCH`, `SCORE_MANIFEST_MISMATCH`, `SCORE_CONFIG_MISMATCH` | The score record names another frozen commit, a dirty tree or a commit whose code differs from HEAD; another dataset manifest; or another config sha256, or a walk-forward not run from its config |
+| `SCORE_COMMIT_MISMATCH`, `SCORE_MANIFEST_MISMATCH`, `SCORE_CONFIG_MISMATCH` | The score record names another frozen commit, a dirty tree or a commit whose code differs from HEAD (for the score or for any trial it read, or a trial on a dirty tree); another dataset manifest; or another config sha256, or a walk-forward not run from its config |
+| `SCORE_LEDGER_CHANGED` | The trial ledger at HEAD does not verify, or is not the ledger the score read: score again |
 | `READ_SPENT`, `CAUSE_NOT_LOGGED`, `THIRD_READ`, `RECORD_MISMATCH`, `LOG_INCONSISTENT`, `INPUTS_CHANGED` | The re-run rule above |
 | `LOG_BROKEN`, `LOG_LOCKED` | The access log does not verify, or its lock is held ([futures-read-guard.md](futures-read-guard.md)) |
 | `LOCKED` | `eval/futures-holdout/.holdout.lock` exists: another holdout command (a read or a re-run cause) runs, or one was killed. Confirm none runs (and that `npm run eval:futures-log` still verifies), then `trash` it; never commit it |

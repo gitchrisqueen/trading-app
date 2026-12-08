@@ -78,6 +78,8 @@ describe('the freeze block the holdout needs', () => {
 describe('the out-of-sample gate: each way a score record is refused (issue #525)', () => {
     const freeze = () => h.parseHoldoutFreeze(DOC);
     const HEAD = 'a'.repeat(40);
+    /** An empty trial ledger folder (the fixture's record names its fingerprint). */
+    const trials = () => path.join(dir, 'eval', 'trials');
     const git = ({tracked = true, ancestor = true, diff = ''} = {}) => (args) => {
         if (args[0] === 'ls-files' && !tracked) throw new Error('not tracked');
         if (args[0] === 'merge-base' && !ancestor) throw new Error('no');
@@ -92,7 +94,7 @@ describe('the out-of-sample gate: each way a score record is refused (issue #525
     const passing = (change) => scoreRecord({manifest: HEX('d'), configs: CONFIGS, change});
     const why = (file, g = git()) => {
         try {
-            h.checkScore({file, repoRoot: dir, freeze: freeze(), head: HEAD, git: g});
+            h.checkScore({file, repoRoot: dir, freeze: freeze(), head: HEAD, git: g, trialsDir: trials()});
         } catch (error) {
             return `${error.code} ${error.message}`;
         }
@@ -101,11 +103,11 @@ describe('the out-of-sample gate: each way a score record is refused (issue #525
 
     test('a passing record for the frozen inputs opens the gate and is identified by its sha256', () => {
         const file = write(passing());
-        const out = h.checkScore({file, repoRoot: dir, freeze: freeze(), head: HEAD, git: git()});
+        const out = h.checkScore({file, repoRoot: dir, freeze: freeze(), head: HEAD, git: git(), trialsDir: trials()});
         expect(out).toEqual({file: 'docs/reports/score.json', sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
             id: 'fsd-score-a1'});
         expect(h.checkScore({file: write(passing({id: 7})), repoRoot: dir, freeze: freeze(), head: HEAD,
-            git: git()}).id).toBeNull();
+            git: git(), trialsDir: trials()}).id).toBeNull();
     });
 
     test('where the file is: missing, outside the repository, among the command\'s outputs, untracked', () => {
@@ -120,6 +122,9 @@ describe('the out-of-sample gate: each way a score record is refused (issue #525
             fs.rmSync(outside, {recursive: true, force: true});
         }
         expect(why(write(passing(), 'eval/futures-holdout/score.json'))).toMatch(/^SCORE_NOT_COMMITTED/);
+        const target = write(passing(), 'docs/reports/real.json');
+        fs.symlinkSync(target, path.join(dir, 'docs', 'reports', 'link.json'));
+        expect(why(path.join(dir, 'docs', 'reports', 'link.json'))).toMatch(/^SCORE_NOT_COMMITTED .*symbolic link/);
         expect(why(write(passing()), git({tracked: false}))).toMatch(/^SCORE_NOT_COMMITTED .*not committed/);
     });
 
@@ -150,7 +155,11 @@ describe('the out-of-sample gate: each way a score record is refused (issue #525
         });
 
     test('the commit: another frozen commit, a dirty tree, a commit whose code differs from HEAD', () => {
-        expect(why(write(passing({provenance: {frozen_commit: null}})))).toMatch(/^SCORE_COMMIT_MISMATCH .*frozen/);
+        expect(why(write(passing({provenance: {frozen_commit: null}}))))
+            .toMatch(/^SCORE_COMMIT_MISMATCH .*frozen.*\(no freeze block\): run the score after the freeze PR merges/);
+        expect(why(write(passing({provenance: {frozen_commit: null, freeze_error: 'not yet filled'}}))))
+            .toMatch(/\(not yet filled\): run the score/);
+        expect(why(write(passing({provenance: {frozen_commit: 'e'.repeat(40)}})))).not.toMatch(/run the score/);
         expect(why(write(passing({provenance: {tree_clean: false}})))).toMatch(/^SCORE_COMMIT_MISMATCH .*clean tree/);
         expect(why(write(passing({provenance: {commit: null}})))).toMatch(/^SCORE_COMMIT_MISMATCH/);
         expect(why(write(passing({provenance: {commit: 'A'.repeat(40)}})))).toMatch(/^SCORE_COMMIT_MISMATCH/);
@@ -158,6 +167,37 @@ describe('the out-of-sample gate: each way a score record is refused (issue #525
         expect(why(write(passing()), git({diff: 'src/backtest/futuresscore.js\n'})))
             .toMatch(/^SCORE_COMMIT_MISMATCH .*since the score commit .*futuresscore\.js/);
         expect(why(write(passing()), git({diff: 'docs/reports/x.md\neval/futures-holdout/a.json\n'}))).toBe('ok');
+    });
+
+    test('the trials: a dirty or unnamed trial commit, one whose code differs from HEAD, none named', () => {
+        const code = (trialCode) => passing({provenance: {trial_code: trialCode}});
+        const clean = {commit: HEAD, dirty: false, trials: 40};
+        expect(why(write(code([clean, {commit: 'b'.repeat(40), dirty: false, trials: 8}])))).toBe('ok');
+        expect(why(write(code([clean, {commit: HEAD, dirty: true, trials: 2}]))))
+            .toMatch(/^SCORE_COMMIT_MISMATCH .*"dirty":true,"trials":2\} is not a clean commit: every trial/);
+        expect(why(write(code([{commit: null, dirty: false, trials: 1}])))).toMatch(/"commit":null.* not a clean/);
+        expect(why(write(code([null])))).toMatch(/^SCORE_COMMIT_MISMATCH The score's trial_code entry null is not/);
+        expect(why(write(code([])))).toMatch(/^SCORE_COMMIT_MISMATCH .*does not name the commits its trials ran on/);
+        expect(why(write(code(undefined)))).toMatch(/trial_code/);
+        // The score commit passes, the trial commit's code differs from HEAD
+        const byCommit = (args) => (args[0] === 'diff' && args[2] === 'b'.repeat(40) ? 'src/engine/x.js\n' : '');
+        expect(why(write(code([{commit: 'b'.repeat(40), dirty: false, trials: 3}])), byCommit))
+            .toMatch(/^SCORE_COMMIT_MISMATCH Code, configs or data changed since the trial commit \(3 trials\) b{40}/);
+        const notAncestor = (args) => {
+            if (args[0] === 'merge-base' && args[2] === 'b'.repeat(40)) throw new Error('no');
+            return '';
+        };
+        expect(why(write(code([{commit: 'b'.repeat(40), dirty: false, trials: 3}])), notAncestor))
+            .toMatch(/^SCORE_COMMIT_MISMATCH the trial commit \(3 trials\) b{40} is not an ancestor/);
+    });
+
+    test('the ledger: another ledger at HEAD than the one the score read, or one that does not verify', () => {
+        expect(why(write(passing({provenance: {ledger_sha256: HEX('9'), ledger_n: 12}}))))
+            .toMatch(new RegExp('^SCORE_LEDGER_CHANGED The score read the ledger 9{64} \\(N 12\\); the ledger at ' +
+                'HEAD is [0-9a-f]{64}: N and V may differ'));
+        fs.mkdirSync(trials(), {recursive: true});
+        fs.writeFileSync(path.join(trials(), 'not-a-ledger.txt'), 'x');
+        expect(why(write(passing()))).toMatch(/^SCORE_LEDGER_CHANGED The trial ledger does not verify/);
     });
 
     test('the data and the configs: another manifest, none, another config hash, a walk-forward not run from it',

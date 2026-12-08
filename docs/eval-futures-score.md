@@ -73,9 +73,11 @@ Besides the figures, `futures-score.json` holds two blocks for the holdout comma
 | `provenance.dataset_manifest_sha256`, `dataset_manifest_note` | The one dataset manifest sha256 that every test run of every cell names (`data.manifest_sha256` in its manifest), or null and why |
 | `provenance.config_sha256` | The sha256 of each cell's `backtests/futures-sd/fsd-<cell>.walkforward.json` at that commit |
 | `provenance.config_matches_walk_forward` | For each cell, whether that config, normalised as the walk-forward command does, hashes to the cell's walk-forward `config.json` |
+| `provenance.trial_code` | The distinct (commit, dirty) pairs the ledger records for every train, test and doubled-cost trial the six cells read, with how many trials each covers |
+| `provenance.ledger_sha256`, `ledger_n` | The fingerprint of the ledger the score read (each file's name, line count and chain head) and its N; also in `ledger.sha256` |
 
-Each cell's `inputs` also gains `walk_forward_config_sha256` and `dataset_manifest_sha256` (the distinct values its
-test runs name). The command prints one more line, `For the holdout gate: ...`, before the last one. Run it at the
+Each cell's `inputs` also gains `walk_forward_config_sha256`, `dataset_manifest_sha256` (the distinct values its
+test runs name) and `trial_code` (its trials' commits). The command prints one more line, `For the holdout gate: ...`, before the last one. Run it at the
 run commit with a clean tree (pre-registration section 10), then copy `futures-score.json` under `docs/reports/` and
 commit it with the results PR: `fsd-scores/` is ignored, and the gate refuses a file git does not track.
 

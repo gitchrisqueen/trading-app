@@ -255,7 +255,12 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
             expect(written.provenance).toEqual({commit: 'c'.repeat(40), tree_clean: true, dirty_count: 0,
                 frozen_commit: 'f'.repeat(40), freeze_error: null, dataset_manifest_sha256: data,
                 dataset_manifest_note: null, config_sha256: configs,
-                config_matches_walk_forward: Object.fromEntries(KEYS.map(k => [k, false]))});
+                config_matches_walk_forward: Object.fromEntries(KEYS.map(k => [k, false])),
+                // the fixture's trials ran at commit a...a on a clean tree: 2 walk-forward and 1 doubled-cost, x 6
+                trial_code: [{commit: 'a'.repeat(40), dirty: false, trials: 18}],
+                ledger_sha256: F.ledgerFingerprint(trials.loadLedgers(trialsDir)), ledger_n: written.ledger.n});
+            expect(written.ledger.sha256).toBe(written.provenance.ledger_sha256);
+            expect(written.inputs['es-daily'].trial_code).toEqual([{commit: 'a'.repeat(40), dirty: false, trials: 3}]);
             expect(lines[lines.length - 2]).toBe(`[futures-score] For the holdout gate: pooled fail, A8 ${a8}; ` +
                 `commit ${'c'.repeat(40)} (clean tree), frozen commit ${'f'.repeat(40)}, dataset manifest ${data}, ` +
                 '0 of 6 configs match their walk-forward');

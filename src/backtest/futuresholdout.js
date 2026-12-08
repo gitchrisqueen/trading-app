@@ -45,6 +45,7 @@ const {execFileSync} = require('child_process');
 const guard = require('./futuresguard');
 const futuresRun = require('./futuresrun');
 const futuresScore = require('./futuresscore');
+const trialsLib = require('./trials');
 const HistoricalDataConnector = require('./historicalconnector');
 const RB = require('./riskbar');
 const wf = require('./walkforward');
@@ -84,7 +85,7 @@ const MANIFEST_LINE = /^- Dataset manifest\.json sha256 `([0-9a-f]{64})`$/;
 const COMMIT_LINE = /^- Futures frozen commit: `?([0-9a-f]{40})`?$/;
 const CANDIDATE_RE = /^c\d{2}$/;
 const SEAMS = ['repoRoot', 'docPath', 'evalDir', 'recordDir', 'configDir', 'out', 'window', 'git', 'now', 'deps',
-    'seeds'];
+    'seeds', 'trialsDir'];
 
 class FuturesHoldoutError extends Error {
     constructor(message, code) {
@@ -191,25 +192,42 @@ function assertFrozen({docText, git}) {
 
 const HEX40 = /^[0-9a-f]{40}$/;
 
+/** Refuse unless `commit` is an ancestor of HEAD and only ALLOWED_CHANGES differ between them (the same code). */
+function sameCodeAsHead(git, commit, head, what) {
+    try {
+        git(['merge-base', '--is-ancestor', commit, head]);
+    } catch (error) {
+        fail('SCORE_COMMIT_MISMATCH', `${what} ${commit} is not an ancestor of HEAD ${head}`);
+    }
+    const code = codeChanges(git, commit, head);
+    if (code.length) {
+        fail('SCORE_COMMIT_MISMATCH', `Code, configs or data changed since ${what} ${commit} (${code.length} ` +
+            `paths): ${code.slice(0, 10).join(', ')}`);
+    }
+}
+
 /**
  * Refuse unless the committed futures-score.json of the `fsd-score` run shows the pooled out-of-sample result and A8
  * passed, and names the freeze block's frozen commit, dataset manifest sha256 and config sha256s. Reads no bar and
  * writes nothing; it runs before the guard call. Checks, in order:
  *   SCORE_MISSING        no file named, or it cannot be read;
- *   SCORE_NOT_COMMITTED  outside the repository, under the command's own outputs, or not tracked by git (the score
- *                        command's default output folder, fsd-scores/, is ignored); the tree check makes a tracked
- *                        file the committed one;
+ *   SCORE_NOT_COMMITTED  outside the repository, a symbolic link, under the command's own outputs, or not tracked
+ *                        by git (the score command's default output folder, fsd-scores/, is ignored); the tree
+ *                        check makes a tracked file the committed one;
  *   SCORE_INVALID        not a futures score, or written before the score command recorded verdicts and provenance;
  *   SCORE_FAILED         a pooled criterion other than A8 failed, or the inputs did not verify;
  *   SCORE_A8_FAILED      A8 failed for an instrument;
  *   SCORE_FAILED         the record's overall status is not `pass` (a record that contradicts itself);
  *   SCORE_COMMIT_MISMATCH  another frozen commit, a dirty tree at the score, or a score commit whose code differs from
- *                        HEAD's (not an ancestor, or a path outside ALLOWED_CHANGES differs);
+ *                        HEAD's (not an ancestor, or a path outside ALLOWED_CHANGES differs); the same for every
+ *                        commit the ledger records for the trials the score read, each of which must be clean;
  *   SCORE_MANIFEST_MISMATCH  another dataset manifest sha256 (or none: the test runs named more than one);
- *   SCORE_CONFIG_MISMATCH  another config sha256 for a cell, or a cell's walk-forward not run from its config.
+ *   SCORE_CONFIG_MISMATCH  another config sha256 for a cell, or a cell's walk-forward not run from its config;
+ *   SCORE_LEDGER_CHANGED  the trial ledger at HEAD does not verify, or is not the ledger the score read (its N and V
+ *                        could differ).
  * @returns {{file: string, sha256: string, id: ?string}}
  */
-function checkScore({file, repoRoot, freeze, head, git}) {
+function checkScore({file, repoRoot, freeze, head, git, trialsDir}) {
     if (file === undefined) {
         fail('SCORE_MISSING', 'Name the committed futures-score.json of the fsd-score run: --score <file> ' +
             '(section 7 item 1: the holdout is read only if the pooled out-of-sample result passed)');
@@ -221,9 +239,10 @@ function checkScore({file, repoRoot, freeze, head, git}) {
     } catch (error) {
         fail('SCORE_MISSING', `Cannot read the score record ${rel} (${error.code || error.message})`);
     }
-    if (rel === '' || rel.startsWith('../') || path.isAbsolute(rel) || isAllowed(OWN_OUTPUTS, rel)) {
-        fail('SCORE_NOT_COMMITTED', `The score record ${rel} must be a committed file of the repository, outside ` +
-            `${OWN_OUTPUTS.join(' and ')}`);
+    if (rel === '' || rel.startsWith('../') || path.isAbsolute(rel) || isAllowed(OWN_OUTPUTS, rel) ||
+        fs.lstatSync(file).isSymbolicLink()) {
+        fail('SCORE_NOT_COMMITTED', `The score record ${rel} must be a committed file of the repository (not a ` +
+            `symbolic link), outside ${OWN_OUTPUTS.join(' and ')}`);
     }
     try {
         git(['ls-files', '--error-unmatch', '--', rel]);
@@ -260,25 +279,34 @@ function checkScore({file, repoRoot, freeze, head, git}) {
     const p = r.provenance;
     if (p.frozen_commit !== freeze.frozenCommit) {
         fail('SCORE_COMMIT_MISMATCH', `The score names frozen commit ${p.frozen_commit}, the freeze block ` +
-            `${freeze.frozenCommit}`);
+            `${freeze.frozenCommit}` + (p.frozen_commit === null ? ` (${p.freeze_error || 'no freeze block'}): ` +
+            'run the score after the freeze PR merges' : ''));
     }
     if (typeof p.commit !== 'string' || !HEX40.test(p.commit) || p.tree_clean !== true) {
         fail('SCORE_COMMIT_MISMATCH', 'The score was not computed at one commit with a clean tree (commit ' +
             `${p.commit}, tree_clean ${p.tree_clean})`);
     }
-    try {
-        git(['merge-base', '--is-ancestor', p.commit, head]);
-    } catch (error) {
-        fail('SCORE_COMMIT_MISMATCH', `The score commit ${p.commit} is not an ancestor of HEAD ${head}`);
+    sameCodeAsHead(git, p.commit, head, 'the score commit');
+    if (!Array.isArray(p.trial_code) || p.trial_code.length === 0) {
+        fail('SCORE_COMMIT_MISMATCH', 'The score does not name the commits its trials ran on (trial_code)');
     }
-    const code = codeChanges(git, p.commit, head);
-    if (code.length) {
-        fail('SCORE_COMMIT_MISMATCH', `Code, configs or data changed since the score commit ${p.commit} (` +
-            `${code.length} paths): ${code.slice(0, 10).join(', ')}`);
+    for (const t of p.trial_code) {
+        if (!t || t.dirty !== false || typeof t.commit !== 'string' || !HEX40.test(t.commit)) {
+            fail('SCORE_COMMIT_MISMATCH', `The score's trial_code entry ${JSON.stringify(t)} is not a clean ` +
+                'commit: every trial the score read must run on a clean tree');
+        }
+        sameCodeAsHead(git, t.commit, head, `the trial commit (${t.trials} trials)`);
     }
     if (p.dataset_manifest_sha256 !== freeze.manifestSha256) {
         fail('SCORE_MANIFEST_MISMATCH', `The score names dataset manifest sha256 ${p.dataset_manifest_sha256}, the ` +
             `freeze block ${freeze.manifestSha256}`);
+    }
+    const ledger = trialsLib.loadLedgers(trialsDir);
+    if (!ledger.ok) fail('SCORE_LEDGER_CHANGED', `The trial ledger does not verify: ${ledger.error}`);
+    const now = futuresScore.ledgerFingerprint(ledger);
+    if (p.ledger_sha256 !== now) {
+        fail('SCORE_LEDGER_CHANGED', `The score read the ledger ${p.ledger_sha256} (N ${p.ledger_n}); the ledger at ` +
+            `HEAD is ${now}: N and V may differ, so score again`);
     }
     for (const cell of futuresScore.CELLS) {
         const listed = freeze.configs.get(configFile(cell.key));
@@ -711,7 +739,8 @@ function prepare(o, deps) {
     const docText = fs.readFileSync(o.docPath, 'utf8');
     const docSha256 = sha256(docText);
     const {freeze, head} = assertFrozen({docText, git: deps.git});
-    const score = checkScore({file: o.score, repoRoot: o.repoRoot, freeze, head, git: deps.git});
+    const score = checkScore({file: o.score, repoRoot: o.repoRoot, freeze, head, git: deps.git,
+        trialsDir: o.trialsDir});
     const sets = readSets(o.sets);
     const cells = resolveCells({freeze, sets: sets.sets, configDir: o.configDir, window: o.window, run: deps.run});
     const ready = cells.filter((c) => c.candidate !== null);
@@ -741,7 +770,8 @@ function resolveOptions(options) {
         docPath: s.docPath || path.join(repoRoot, DOC_PATH), evalDir: s.evalDir || DEFAULT_EVAL_DIR,
         recordDir: s.recordDir || path.join(repoRoot, RECORD_DIR), configDir: s.configDir || path.join(repoRoot,
             CONFIG_DIR), out: s.out || path.join(repoRoot, 'runs'), now: s.now || (() => new Date()),
-        seeds: s.seeds, print: options.print || ((m) => process.stdout.write(`${m}\n`))};
+        seeds: s.seeds, trialsDir: s.trialsDir || path.join(repoRoot, 'eval', 'trials'),
+        print: options.print || ((m) => process.stdout.write(`${m}\n`))};
 }
 
 /**

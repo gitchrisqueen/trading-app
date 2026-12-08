@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const {EventEmitter} = require('events');
 
 const holdout = require('../../src/backtest/futuresholdout');
+const futuresScore = require('../../src/backtest/futuresscore');
 const {TIMEFRAMES} = require('./backtest-scenario');
 
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
@@ -21,6 +22,8 @@ const HEAD = 'a'.repeat(40);
 const FROZEN = 'f'.repeat(40);
 const KEYS = ['es-daily', 'es-hourly', 'nq-daily', 'nq-hourly', 'gc-daily', 'gc-hourly'];
 const PROSE = '# Futures pre-registration (test fixture)\n\nSection 7 names the approval id.\n';
+/** The fingerprint of an empty trial ledger (a folder with no ledger file, as each scratch layout has). */
+const EMPTY_LEDGER = futuresScore.ledgerFingerprint({files: []});
 
 /** A walk-forward config of the shape of backtests/futures-sd, on the synthetic dataset. */
 function wfConfig(key, dataset) {
@@ -55,7 +58,8 @@ function scoreRecord({frozen = FROZEN, commit = HEAD, manifest, configs, change 
         verdicts: {pooled: 'pass', a8: 'pass', decides: 'pass'},
         provenance: {commit, tree_clean: true, dirty_count: 0, frozen_commit: frozen, freeze_error: null,
             dataset_manifest_sha256: manifest, dataset_manifest_note: null, config_sha256: Object.assign({}, configs),
-            config_matches_walk_forward: Object.fromEntries(KEYS.map((k) => [k, true]))}};
+            config_matches_walk_forward: Object.fromEntries(KEYS.map((k) => [k, true])),
+            trial_code: [{commit, dirty: false, trials: 48}], ledger_sha256: EMPTY_LEDGER, ledger_n: 0}};
     const {provenance, verdicts, ...top} = change;
     return Object.assign(doc, top, {provenance: Object.assign(doc.provenance, provenance),
         verdicts: Object.assign(doc.verdicts, verdicts)});
@@ -69,7 +73,8 @@ function makeSetup(dataset, window, {sets} = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'futures-holdout-'));
     const paths = {evalDir: path.join(dir, 'eval'), recordDir: path.join(dir, 'eval', 'futures-holdout'),
         configDir: path.join(dir, 'configs'), out: path.join(dir, 'runs'), docPath: path.join(dir, 'prereg.md'),
-        sets: path.join(dir, 'sets.json'), score: path.join(dir, 'docs', 'reports', 'fsd-score-a1.json')};
+        sets: path.join(dir, 'sets.json'), score: path.join(dir, 'docs', 'reports', 'fsd-score-a1.json'),
+        trialsDir: path.join(dir, 'eval', 'trials')};
     fs.mkdirSync(paths.evalDir);
     fs.mkdirSync(paths.configDir);
     const configs = {};
@@ -116,7 +121,8 @@ function makeSetup(dataset, window, {sets} = {}) {
     let tick = 0;
     const options = {sets: paths.sets, score: paths.score, repoRoot: dir, docPath: paths.docPath,
         evalDir: paths.evalDir,
-        recordDir: paths.recordDir, configDir: paths.configDir, out: paths.out, window, git, seeds: 20,
+        recordDir: paths.recordDir, configDir: paths.configDir, out: paths.out, trialsDir: paths.trialsDir, window, git,
+        seeds: 20,
         now: () => new Date(Date.UTC(2026, 11, 9, 12, 0, tick++)), print: (m) => printed.push(m),
         deps: {process: proc, exit: (code) => exits.push(code)}};
     return {dir, options, paths, git, gitCalls, state, proc, exits, printed, rewriteDoc, writeSets, writeScore, configs,
@@ -140,4 +146,4 @@ async function codeOf(promise) {
 }
 
 module.exports = {makeSetup, wfConfig, freezeBlock, scoreRecord, logLines, readJson, recordOf, codeOf, sha256, HEAD,
-    FROZEN, KEYS, PROSE};
+    FROZEN, KEYS, PROSE, EMPTY_LEDGER};

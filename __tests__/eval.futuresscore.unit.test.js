@@ -632,8 +632,30 @@ describe('the record the holdout gate reads: verdicts and provenance (issue #525
             expect(out.provenance).toEqual({commit: HEAD, tree_clean: true, dirty_count: 0,
                 frozen_commit: 'f'.repeat(40), freeze_error: null, dataset_manifest_sha256: DATA,
                 dataset_manifest_note: null, config_sha256: configs,
-                config_matches_walk_forward: Object.fromEntries(KEYS.map(k => [k, true]))});
+                config_matches_walk_forward: Object.fromEntries(KEYS.map(k => [k, true])), trial_code: [],
+                ledger_sha256: null, ledger_n: null});
         });
+
+    test('the trials\' code is merged over the cells, and the ledger the score read is named', () => {
+        const r = result();
+        r.inputs['es-daily'].trial_code = [{commit: HEAD, dirty: false, trials: 10}];
+        r.inputs['gc-hourly'].trial_code = [{commit: HEAD, dirty: false, trials: 6},
+            {commit: 'b'.repeat(40), dirty: true, trials: 1}];
+        r.ledger = {n: 52, sha256: 'e'.repeat(64)};
+        expect(fields(r).provenance).toMatchObject({trial_code: [{commit: HEAD, dirty: false, trials: 16},
+            {commit: 'b'.repeat(40), dirty: true, trials: 1}], ledger_sha256: 'e'.repeat(64), ledger_n: 52});
+        r.ledger = {n: 1.5};
+        expect(fields(r).provenance).toMatchObject({ledger_sha256: null, ledger_n: null});
+    });
+
+    test('the ledger fingerprint names each file by name, line count and chain head, in file order', () => {
+        const a = {file: 'a.jsonl', count: 2, head: 'h1'};
+        const b = {file: 'b.jsonl', count: 5, head: 'h2'};
+        expect(F.ledgerFingerprint({files: [b, a]})).toBe(F.ledgerFingerprint({files: [a, b]}));
+        expect(F.ledgerFingerprint({files: [a, Object.assign({}, b, {count: 6})]}))
+            .not.toBe(F.ledgerFingerprint({files: [a, b]}));
+        expect(F.ledgerFingerprint({files: []})).toBe(sha('[]'));
+    });
 
     test('the verdicts: A8 apart from the pooled criteria, and an input error fails the pooled verdict', () => {
         expect(fields(result({status: 'fail', pooledFailed: ['A8'], a8: [true, false, true]})).verdicts)

@@ -259,6 +259,10 @@ describe('the out-of-sample gate (issue #525): refused before the guard call, no
         ['another dataset manifest', 'SCORE_MANIFEST_MISMATCH',
             {provenance: {dataset_manifest_sha256: 'e'.repeat(64)}}],
         ['another config hash (gc-hourly)', 'SCORE_CONFIG_MISMATCH', {provenance: {config_sha256: {'es-daily': 'x'}}}],
+        ['a trial of the score ran on a dirty tree', 'SCORE_COMMIT_MISMATCH',
+            {provenance: {trial_code: [{commit: 'a'.repeat(40), dirty: true, trials: 1}]}}],
+        ['the ledger at HEAD is not the one the score read', 'SCORE_LEDGER_CHANGED',
+            {provenance: {ledger_sha256: 'e'.repeat(64)}}],
     ];
 
     const refusedCleanly = async (s, code) => {
