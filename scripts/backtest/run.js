@@ -207,8 +207,8 @@ function normaliseConfig(raw) {
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
-    // `scoreMode: 'ota'` (issue #421) needs the spec scoring, freshness and exit rules and refuses Plan #2 (P21): refuse
-    // it here, at the config, rather than when the replay builds its engine
+    // `scoreMode: 'ota'` (issue #421) needs the spec scoring, freshness and exit rules and refuses Plan #2 (P21):
+    // refuse it here, at the config, rather than when the replay builds its engine
     try {
         assertScoringRules(createParams({scoringRules: scoringRules, scoreMode: scoreMode,
             freshnessRules: freshnessRules, ...exitParams}), true);

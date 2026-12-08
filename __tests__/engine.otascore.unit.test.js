@@ -185,7 +185,7 @@ describe('rule 1.8 score to action', () => {
         expect([9, 8, 7].map((s) => oe.decide(s, p).entryMode)).toEqual(['limit', 'confirmation', null]);
     });
 
-    test('rule 1.8: entryParams (the interface #422 reads) gives an 8 the confirmation mode, whatever entryMode says', () => {
+    test('rule 1.8: entryParams (what #422 reads) gives an 8 the confirmation mode, whatever entryMode says', () => {
         const p = createParams({scoreMode: 'ota', entryMode: 'limit'});
         expect(oe.entryParams(p, 8).entryMode).toBe('confirmation');
         expect(oe.entryParams(p, 9).entryMode).toBe('limit');
