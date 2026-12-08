@@ -569,10 +569,16 @@ function warnings(config, folds, metrics, fundingFlags) {
 
 // ------------------------------------------------------------------ writing
 
-/** The stitched trade log as CSV: the trade log's columns, then fold and candidate, then the trade's id in its run. */
-function tradesToCsv(trades) {
+/**
+ * The stitched trade log as CSV: the trade log's columns, then fold and candidate, then the trade's id in its run.
+ * @param {Array<Object>} trades
+ * @param {{firstHour?: boolean}} [options]  `firstHour`: the walk-forward is over a CME futures config, so the column
+ *        `first_hour` (T28a rule 5.7) is written even when no trade carries it, and the six cells' files share one
+ *        schema (issue #482)
+ */
+function tradesToCsv(trades, options = {}) {
     // A CME futures walk-forward's trades carry `first_hour` (T28a rule 5.7); no other run's do
-    const extra = trades.some(t => t.first_hour !== undefined) ? ['first_hour'] : [];
+    const extra = options.firstHour || trades.some(t => t.first_hour !== undefined) ? ['first_hour'] : [];
     const columns = CSV_COLUMNS.concat(extra, ['fold', 'candidate_id', 'run_trade_id']);
     const lines = [columns.join(',')];
     for (const t of trades) lines.push(columns.map(c => csvCell(t[c])).join(','));
