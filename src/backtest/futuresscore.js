@@ -612,6 +612,7 @@ function gitState(git) {
  *    each of the three instruments; `verdicts.decides`: the result's status (both together).
  *  - `provenance.commit`: HEAD when the score began, if HEAD was the same when it ended; `tree_clean`: the tree was
  *    clean at both moments. `frozen_commit`: the freeze block's, or null (and `freeze_error`) when it cannot be read.
+ *  - `node_version`: the Node version the score ran on (`process.version`); the holdout gate refuses a run on another.
  *  - `dataset_manifest_sha256`: the one dataset manifest sha256 every test run of every cell names, else null.
  *  - `config_sha256`: the sha256 of each cell's config file under `backtests/futures-sd/` at that commit;
  *    `config_matches_walk_forward`: that config, normalised as the walk-forward command does, hashes to the cell's
@@ -675,6 +676,7 @@ function recordFields(result, {git, repoRoot, docText, parseFreeze, specs = []})
         dirty_count: before.dirty_count,
         frozen_commit: frozen,
         freeze_error: freezeError,
+        node_version: process.version,
         dataset_manifest_sha256: oneDataset ? hashes[0] : null,
         dataset_manifest_note: oneDataset ? null : `the test runs name ${hashes.length} dataset manifest sha256 ` +
             `values (${hashes.map(h => h || 'none').join(', ')}), not one`,

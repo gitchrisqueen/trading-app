@@ -70,6 +70,7 @@ Besides the figures, `futures-score.json` holds two blocks for the holdout comma
 | `verdicts.decides` | The result's `status`: `pass` only when both pass |
 | `provenance.commit`, `tree_clean`, `dirty_count` | HEAD when the score began (null when HEAD moved before it ended), and whether `git status` listed nothing at both moments (ignored files and the trial ledger `eval/trials/` aside, as the ledger's own check does) |
 | `provenance.frozen_commit`, `freeze_error` | The frozen commit of the pre-registration's freeze block, or null and why (no block yet, or one the holdout command cannot read) |
+| `provenance.node_version` | The Node version the score ran on (`process.version`); the holdout gate refuses a read on another (`SCORE_NODE_MISMATCH`, #537) |
 | `provenance.dataset_manifest_sha256`, `dataset_manifest_note` | The one dataset manifest sha256 that every test run of every cell names (`data.manifest_sha256` in its manifest), or null and why |
 | `provenance.config_sha256` | The sha256 of each cell's `backtests/futures-sd/fsd-<cell>.walkforward.json` at that commit |
 | `provenance.config_matches_walk_forward` | For each cell, whether that config, normalised as the walk-forward command does, hashes to the cell's walk-forward `config.json` |

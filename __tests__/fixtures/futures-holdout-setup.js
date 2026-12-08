@@ -57,6 +57,7 @@ function scoreRecord({frozen = FROZEN, commit = HEAD, manifest, configs, change 
         pooled: {label: 'pooled (six cells)', kind: 'pooled', failed: [], passes: true, criteria: pooledCriteria},
         verdicts: {pooled: 'pass', a8: 'pass', decides: 'pass'},
         provenance: {commit, tree_clean: true, dirty_count: 0, frozen_commit: frozen, freeze_error: null,
+            node_version: process.version,
             dataset_manifest_sha256: manifest, dataset_manifest_note: null, config_sha256: Object.assign({}, configs),
             config_matches_walk_forward: Object.fromEntries(KEYS.map((k) => [k, true])),
             trial_code: [{commit, dirty: false, trials: 48}], ledger_sha256: EMPTY_LEDGER, ledger_n: 0,

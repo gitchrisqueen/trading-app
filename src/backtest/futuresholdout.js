@@ -217,6 +217,8 @@ function sameCodeAsHead(git, commit, head, what) {
  *                        by git (the score command's default output folder, fsd-scores/, is ignored); the tree
  *                        check makes a tracked file the committed one;
  *   SCORE_INVALID        not a futures score, or written before the score command recorded verdicts and provenance;
+ *   SCORE_INVALID        also a record that names no Node version (`provenance.node_version`, issue #537);
+ *   SCORE_NODE_MISMATCH  the score ran on another Node version than this run (`process.version`); both are named;
  *   SCORE_FAILED         a pooled criterion other than A8 failed, or the inputs did not verify;
  *   SCORE_A8_FAILED      A8 failed for an instrument;
  *   SCORE_FAILED         the record's overall status is not `pass` (a record that contradicts itself);
@@ -263,6 +265,15 @@ function checkScore({file, repoRoot, freeze, head, git, trialsDir}) {
     if (!shaped) {
         fail('SCORE_INVALID', `The score record ${rel} is not a futures score with verdicts and provenance ` +
             '(scripts/eval/futures-score.js, issue #525)');
+    }
+    const nodeVersion = r.provenance.node_version;
+    if (typeof nodeVersion !== 'string' || nodeVersion === '') {
+        fail('SCORE_INVALID', `The score record ${rel} records no Node version (provenance.node_version, ` +
+            'issue #537): score again');
+    }
+    if (nodeVersion !== process.version) {
+        fail('SCORE_NODE_MISMATCH', `The score ran on Node ${nodeVersion}, this run is on Node ` +
+            `${process.version}: the score and the holdout read run on the same Node (issue #537)`);
     }
     const pooledFailed = r.pooled.failed.filter((id) => id !== 'A8');
     if (r.status === 'input_error' || r.verdicts.pooled !== 'pass' || pooledFailed.length) {

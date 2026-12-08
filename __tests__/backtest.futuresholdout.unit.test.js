@@ -138,6 +138,22 @@ describe('the out-of-sample gate: each way a score record is refused (issue #525
         expect(why(write(passing({pooled: {}})))).toMatch(/^SCORE_INVALID/);
     });
 
+    test('the Node version: a different one is refused naming both, a missing one is invalid (#537)', () => {
+        const other = 'v0.0.1';
+        expect(why(write(passing({provenance: {node_version: process.version}})))).toBe('ok');
+        const message = why(write(passing({provenance: {node_version: other}})));
+        expect(message).toMatch(/^SCORE_NODE_MISMATCH /);
+        expect(message).toContain(`Node ${other}`);
+        expect(message).toContain(`Node ${process.version}`);
+        for (const missing of [undefined, null, '', 20]) {
+            expect(why(write(passing({provenance: {node_version: missing}}))))
+                .toMatch(/^SCORE_INVALID .*no Node version/);
+        }
+        const old = passing();
+        delete old.provenance.node_version;
+        expect(why(write(old))).toMatch(/^SCORE_INVALID .*no Node version/);
+    });
+
     test('the verdicts: an input error, a pooled fail, a short or failing A8 list, a record that contradicts itself',
         () => {
             expect(why(write(passing({status: 'input_error'})))).toMatch(/^SCORE_FAILED .*status input_error/);
