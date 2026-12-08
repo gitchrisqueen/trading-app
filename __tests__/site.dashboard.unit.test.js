@@ -59,7 +59,7 @@ describe('render with the sample', () => {
         expect(p).toContain('12 daily points from 9 Dec 2026 to 20 Dec 2026.');
         expect(p).toContain('Date (UTC)');
         expect(p).toContain('Judged once at the end; no early stop for success.');
-        expect(p).toContain('The runner is active.');
+        expect(p).toContain("The test's process is active.");
     });
 
     test('carry testnet: unjudged flag, status in plain words, orders newest first', () => {
@@ -72,7 +72,8 @@ describe('render with the sample', () => {
 
     test('futures: checklist progress and no result numbers', () => {
         expect(out['futures-body']).toContain('0 of 5 steps done.');
-        expect(out['futures-body']).toContain('No result numbers are shown here until the results PR merges.');
+        expect(out['futures-body'])
+            .toContain('No result numbers are shown here until the results are published on GitHub.');
         expect(out['futures-body']).toContain('issues/418');
     });
 
@@ -86,7 +87,7 @@ describe('empty states explain themselves', () => {
 
     test('every section of an empty file', () => {
         const out = D.render(blank);
-        expect(out.freshness).toBe('Updated unknown. Next update about unknown.');
+        expect(out.freshness).toBe('Updated unknown. No next update is scheduled.');
         expect(out['overview-body']).toContain('No test has reported yet.');
         expect(out['paper-body']).toContain('No data from the carry paper test yet.');
         expect(out['testnet-body']).toContain('No data from the carry testnet account yet.');
@@ -113,7 +114,8 @@ describe('empty states explain themselves', () => {
         const p = (w) => D.renderPaper({point0: '2026-12-09T08:00:00Z', cap: '2027-06-09', position: {state: 'flat'},
             equity: [{t: '2026-12-09T08:00:00Z', btc: 1, usd: 47000}], watcher: w}, null);
         expect(p({stopped: 'risk limit'})).toContain('The test stopped: risk limit');
-        expect(p({unit_active: false, inactive_reason: null})).toContain('The runner is not active: no reason given.');
+        expect(p({unit_active: false, inactive_reason: null}))
+            .toContain("The test's process is not active: no reason given.");
         expect(p(null)).toContain('glossary.html#flat');
         expect(p(null)).toContain('Day 0 of at least unknown');
     });
@@ -187,6 +189,62 @@ describe('load and boot', () => {
         const d2 = doc();
         await D.boot(d2, async () => res({schema: 'other'}));
         expect(d2.els['load-error'].textContent).toContain('"other"');
+    });
+});
+
+describe('round 1 review fixes', () => {
+    const base = () => ({...sample()});
+
+    test('a schema-valid file with null items gives an error result, not a throw', () => {
+        const d = base();
+        d.futures_t28 = {checklist: [null], results_published: false};
+        d.carry_paper = {...d.carry_paper, equity: [null]};
+        d.past_results = [null];
+        let out;
+        expect(() => { out = D.render(d); }).not.toThrow();
+        expect(out.error).toContain('could not be read');
+    });
+
+    test('boot shows the error line when rendering throws or boot rejects', async () => {
+        const els = {'sample-banner': {hidden: true}, 'load-error': {hidden: true, textContent: ''},
+            freshness: {textContent: '', innerHTML: ''}};
+        const doc = {getElementById: (id) => (els[id] = els[id] || {hidden: true, innerHTML: ''})};
+        const d = base();
+        d.past_results = [null];
+        await D.boot(doc, async () => ({ok: true, json: async () => d}));
+        expect(els['load-error'].hidden).toBe(false);
+        expect(els['load-error'].textContent).toContain('could not be read');
+        expect(els.freshness.textContent).toContain('could not be read');
+    });
+
+    test('freshness says when the data is late', () => {
+        const d = base();
+        const at = (iso) => D.render(d, new Date(iso)).freshness;
+        expect(at('2026-12-20T09:00:00Z')).not.toContain('out of date');
+        expect(at('2026-12-21T03:00:00Z')).toContain('This data is out of date: the update due 20 Dec 2026, 20:35 UTC');
+        expect(D.render({...d, next_update: null}, new Date('2027-01-01T00:00:00Z')).freshness)
+            .toContain('No next update is scheduled.');
+    });
+
+    test('positions, longs and the watcher use defined words', () => {
+        const t = D.renderTestnet({last_status: {at: null, outcome: 'hold', position_usd: 50, target_usd: 0}});
+        expect(t).toContain('glossary.html#long');
+        expect(t).toContain('glossary.html#position');
+        const p = D.renderPaper({point0: '2026-12-09T08:00:00Z', cap: '2027-06-09', watcher: {unit_active: true}});
+        expect(p).toContain('glossary.html#position');
+        expect(p).not.toContain('runner');
+        expect(D.renderPaper({watcher: {unit_active: false}})).not.toContain('runner');
+    });
+
+    test('the futures text needs no developer words', () => {
+        const f = D.renderFutures({issue: 418, checklist: [], results_published: false});
+        expect(f).not.toMatch(/\bPR\b|tracking issue/);
+        expect(f).toContain('until the results are published on GitHub');
+    });
+
+    test('inherited keys are not statuses or outcomes', () => {
+        expect(D.renderOverview([{id: 'x', status: 'constructor'}])).toContain('Unknown');
+        expect(D.renderTestnet({last_status: {outcome: 'constructor'}})).toContain('see the order log');
     });
 });
 

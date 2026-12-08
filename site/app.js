@@ -13,7 +13,7 @@
         module.exports = api;
     } else {
         root.Dashboard = api;
-        api.boot(root.document, root.fetch.bind(root));
+        api.boot(root.document, root.fetch.bind(root)).catch(() => api.showError(root.document, api.READ_ERROR));
     }
 })(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
@@ -22,6 +22,11 @@
     const DAY_MS = 86400000;
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const LINK_PREFIXES = ['https://github.com/gitchrisqueen/', 'https://gitchrisqueen.github.io/'];
+    const STALE_MS = 6 * 3600000;
+    const READ_ERROR = 'The data file could not be read. Try again later.';
+    // Own keys only, so a value such as "constructor" never picks up an inherited property.
+    const own = (obj, key) => (typeof key === 'string' && Object.prototype.hasOwnProperty.call(obj, key)
+        ? obj[key] : null);
 
     const STATUS = {
         running: {cls: 'ok', icon: 'run', label: 'Running'},
@@ -76,7 +81,7 @@
     const row = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
 
     function pill(status) {
-        const s = STATUS[status] || STATUS.unknown;
+        const s = own(STATUS, status) || STATUS.unknown;
         return `<span class="pill pill-${s.cls}">${icon(s.icon)}${s.label}</span>`;
     }
 
@@ -84,8 +89,16 @@
         return typeof url === 'string' && LINK_PREFIXES.some((p) => url.startsWith(p)) ? url : null;
     }
 
-    function renderFreshness(d) {
-        return `Updated ${esc(fmtTime(d.generated_at))}. Next update about ${esc(fmtTime(d.next_update))}.`;
+    // "now" is passed in so the function stays pure; the data is stale when the next update is over 6 hours late.
+    function renderFreshness(d, now) {
+        const text = `Updated ${esc(fmtTime(d.generated_at))}. `;
+        const next = parse(d.next_update);
+        if (!next) return `${text}No next update is scheduled.`;
+        if (now && now - next > STALE_MS) {
+            return `${text}<span class="stale">${icon('alert')}This data is out of date: the update due `
+                + `${esc(fmtTime(d.next_update))} did not arrive.</span>`;
+        }
+        return `${text}Next update about ${esc(fmtTime(d.next_update))}.`;
     }
 
     function renderOverview(tests) {
@@ -148,7 +161,7 @@
         if (pts.length === 0) {
             return empty(`No ${unit} equity point yet. The first one is logged at the first daily decision.`);
         }
-        const W = 360; const H = 210; const L = 64; const R = 12; const T = 30; const B = 40;
+        const W = 360; const H = 224; const L = 64; const R = 12; const T = 36; const B = 52;
         const vals = pts.map((q) => q[key]);
         let lo = Math.min(...vals); let hi = Math.max(...vals);
         if (lo === hi) { const padBy = Math.abs(lo) * 0.01 || 1; lo -= padBy; hi += padBy; }
@@ -159,7 +172,8 @@
         const id = `chart-${key}`;
         const from = fmtDate(pts[0].t); const to = fmtDate(pts[pts.length - 1].t);
         const n = (v) => fmtNum(v, digits);
-        const desc = `${pts.length} daily points from ${from} to ${to}. First ${n(vals[0])}, `
+        const count = `${pts.length} daily ${pts.length === 1 ? 'point' : 'points'}`;
+        const desc = `${count} from ${from} to ${to}. First ${n(vals[0])}, `
             + `last ${n(vals[vals.length - 1])}, low ${n(Math.min(...vals))}, high ${n(Math.max(...vals))} ${unit}.`;
         const text = (cls, tx, ty, anchor, body) => `<text class="${cls}" x="${tx}" y="${ty}" text-anchor="${anchor}">`
             + `${esc(body)}</text>`;
@@ -172,9 +186,9 @@
             + `${ytick(hi)}${ytick(lo)}<line class="axis" x1="${L}" x2="${L}" y1="${T}" y2="${H - B}"/>`
             + `<line class="axis" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>`
             + `<path class="series" d="${line}"/>`
-            + text('ax', L, H - B + 18, 'start', from) + text('ax', W - R, H - B + 18, 'end', to)
+            + text('ax', L, H - B + 22, 'start', from) + text('ax', W - R, H - B + 22, 'end', to)
             + text('ax ax-title', (L + W - R) / 2, H - 4, 'middle', 'Date (UTC)')
-            + text('ax ax-title', L - 6, 14, 'end', unit) + '</svg>'
+            + text('ax ax-title', L - 6, 16, 'end', unit) + '</svg>'
             + `<details><summary>Show the numbers</summary><table><thead><tr><th scope="col">Day (UTC)</th>`
             + `<th scope="col">Equity (${unit})</th></tr></thead><tbody>${rows.join('')}</tbody></table></details>`
             + '</figure>';
@@ -184,10 +198,12 @@
         if (!w) return empty('No report from the watcher yet.');
         if (w.stopped) return `<p>${pill('stopped')} The test stopped: ${esc(w.stopped)}</p>`;
         if (w.unit_active === false) {
-            return `<p>${pill('unknown')} The runner is not active: ${esc(w.inactive_reason || 'no reason given')}. `
+            const why = esc(w.inactive_reason || 'no reason given');
+            return `<p>${pill('unknown')} The test's process is not active: ${why}. `
                 + `Last heartbeat ${esc(fmtTime(w.last_heartbeat))}.</p>`;
         }
-        return `<p>${pill('running')} The runner is active. Last heartbeat ${esc(fmtTime(w.last_heartbeat))}.</p>`;
+        const beat = esc(fmtTime(w.last_heartbeat));
+        return `<p>${pill('running')} The test's process is active. Last heartbeat ${beat}.</p>`;
     }
 
     function renderPaper(p, now) {
@@ -197,10 +213,12 @@
         return `<div class="block block-lead"><h3>Timeline</h3>${timeline(p, now)}</div>`
             + `<div class="block"><h3>Today's ${term('funding-signal', 'funding signal')}</h3>`
             + `<p class="big">${signalText(s)}</p>`
-            + `<dl class="facts">${row('Position', positionText(p.position))}`
+            + `<dl class="facts">${row(term('position', 'Position'), positionText(p.position))}`
             + `${row(term('coverage', 'Coverage'), esc(fmtPct(s.coverage)))}</dl></div>`
             + `<div class="block"><h3>${term('watcher', 'Watcher')}</h3>${watcherText(p.watcher)}</div>`
-            + `<div class="block block-wide"><h3>${term('equity', 'Paper equity')}</h3><div class="charts">`
+            + `<div class="block block-wide"><h3>${term('equity', 'Paper equity')}</h3>`
+            + '<p class="chart-note">While the account is short, its USD value stays about flat by design, and its BTC '
+            + 'value moves with the bitcoin price.</p><div class="charts">'
             + `${chart(p.equity, 'btc', 'BTC', 4)}${chart(p.equity, 'usd', 'USD', 0)}</div>`
             + `<dl class="facts facts-row">${row(term('fill', 'Fills'), esc(fmtNum(t.fills, 0)))}`
             + `${row(term('funding', 'Funding earned'), esc(fmtBtc(t.funding_btc, 5)))}`
@@ -214,7 +232,7 @@
     function signedPosition(usd) {
         if (!isNum(usd)) return 'unknown';
         if (usd === 0) return term('flat', 'Flat');
-        return `${usd < 0 ? term('short', 'Short') : 'Long'} ${esc(fmtUsd(Math.abs(usd)))}`;
+        return `${usd < 0 ? term('short', 'Short') : term('long', 'Long')} ${esc(fmtUsd(Math.abs(usd)))}`;
     }
 
     function ordersTable(orders) {
@@ -233,8 +251,8 @@
         const s = c.last_status;
         const status = s
             ? `<p class="big">${esc(fmtTime(s.at))}: ${esc(s.outcome || 'unknown')}, `
-                + `${esc(OUTCOMES[s.outcome] || 'see the order log')}.</p>`
-                + `<dl class="facts">${row('Position', signedPosition(s.position_usd))}`
+                + `${esc(own(OUTCOMES, s.outcome) || 'see the order log')}.</p>`
+                + `<dl class="facts">${row(term('position', 'Position'), signedPosition(s.position_usd))}`
                 + `${row('Target', signedPosition(s.target_usd))}`
                 + `${row(term('equity', 'Testnet equity'), esc(fmtBtc(s.equity_btc, 4)))}`
                 + `${row(term('alert', 'Alerts, last 24 hours'), esc(fmtNum(c.alerts_24h, 0)))}</dl>`
@@ -254,14 +272,14 @@
             + `<span>${esc(i.item)}</span><span class="visually-hidden">${i.done ? ', done' : ', not done'}</span>`
             + '</li>';
         const steps = list.length === 0
-            ? empty('The checklist could not be read from the tracking issue.')
+            ? empty('The checklist could not be read from GitHub.')
             : `<p class="big">${done} of ${list.length} steps done.</p>`
                 + `<ol class="steps">${list.map(item).join('')}</ol>`;
         const url = `https://github.com/gitchrisqueen/trading-app/issues/${f.issue}`;
-        const issue = isNum(f.issue) ? ` Tracked in <a href="${url}">issue #${f.issue}</a>.` : '';
+        const issue = isNum(f.issue) ? ` Tracked on GitHub in <a href="${url}">issue #${f.issue}</a>.` : '';
         const results = f.results_published
             ? 'The results are published: see past results below.'
-            : 'No result numbers are shown here until the results PR merges.';
+            : 'No result numbers are shown here until the results are published on GitHub.';
         return `${steps}<p class="fixed-note">${results}${issue}</p>`;
     }
 
@@ -274,21 +292,31 @@
         }).join('')}</ul>`;
     }
 
-    // Data in, HTML strings out, keyed by the element id they fill.
-    function render(d) {
+    // Data in, HTML strings out, keyed by the element id they fill. A file that breaks a renderer gives an error.
+    function render(d, now) {
         if (!d || d.schema !== SCHEMA) {
             const got = d && d.schema ? `"${esc(d.schema)}"` : 'no schema';
             return {error: `This page reads ${SCHEMA} data, but the file says ${got}. Nothing is shown.`};
         }
-        const now = parse(d.generated_at);
-        return {
-            freshness: renderFreshness(d),
-            'overview-body': renderOverview(d.tests),
-            'paper-body': renderPaper(d.carry_paper, now),
-            'testnet-body': renderTestnet(d.carry_testnet),
-            'futures-body': renderFutures(d.futures_t28),
-            'past-body': renderPast(d.past_results),
-        };
+        try {
+            return {
+                freshness: renderFreshness(d, now),
+                'overview-body': renderOverview(d.tests),
+                'paper-body': renderPaper(d.carry_paper, parse(d.generated_at)),
+                'testnet-body': renderTestnet(d.carry_testnet),
+                'futures-body': renderFutures(d.futures_t28),
+                'past-body': renderPast(d.past_results),
+            };
+        } catch (e) {
+            return {error: READ_ERROR};
+        }
+    }
+
+    function showError(doc, text) {
+        const el = doc.getElementById('load-error');
+        el.textContent = text;
+        el.hidden = false;
+        doc.getElementById('freshness').textContent = READ_ERROR;
     }
 
     // Live data first; the committed sample only when the live file is missing or unreadable.
@@ -304,18 +332,16 @@
 
     async function boot(doc, fetchFn) {
         const {data, sample} = await load(fetchFn);
-        const out = data ? render(data) : {error: 'The data file could not be loaded. Try again later.'};
+        const out = data ? render(data, new Date()) : {error: 'The data file could not be loaded. Try again later.'};
         if (sample || (data && data.sample === true)) doc.getElementById('sample-banner').hidden = false;
         if (out.error) {
-            const el = doc.getElementById('load-error');
-            el.textContent = out.error;
-            el.hidden = false;
+            showError(doc, out.error);
             return out;
         }
         Object.keys(out).forEach((id) => { doc.getElementById(id).innerHTML = out[id]; });
         return out;
     }
 
-    return {SCHEMA, render, load, boot, esc, fmtTime, fmtDate, fmtPct, safeLink, signalText, chart, renderOverview,
-        renderPaper, renderTestnet, renderFutures, renderPast};
+    return {SCHEMA, READ_ERROR, render, load, boot, showError, esc, fmtTime, fmtDate, fmtPct, safeLink, signalText,
+        chart, renderOverview, renderPaper, renderTestnet, renderFutures, renderPast};
 });

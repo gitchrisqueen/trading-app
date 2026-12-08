@@ -23,7 +23,7 @@
 <main id="main" class="wrap">
   <dl class="glossary">
     <div id="alert"><dt>Alert</dt><dd>A message the test raises when something needs a person: a failed data read, a
-      risk limit, a stopped process, or an order the exchange refused.</dd></div>
+      <a href="#risk-limit">risk limit</a> reached, a stopped process, or an order the exchange refused.</dd></div>
     <div id="annualised"><dt>Annualised</dt><dd>A rate scaled up to a full year, so rates measured over different
       lengths of time can be compared. A funding signal of 5% a year is about 0.014% a day.</dd></div>
     <div id="backtest"><dt>Backtest</dt><dd>Running a strategy's rules over past market data to see what it would have
@@ -36,14 +36,15 @@
       strategy.</dd></div>
     <div id="coverage"><dt>Coverage</dt><dd>The share of the last 7 days' 168 hourly funding rates that were known
       when the rule decided. Under 90%, the rule skips the day and keeps its position.</dd></div>
-    <div id="decided-days"><dt>Days decided and days missed</dt><dd>A decided day is one where the rule made its
-      08:00 UTC decision and logged it. A missed day is one where it could not, for example because the data could not
-      be read in time.</dd></div>
     <div id="dated-future"><dt>Dated future</dt><dd>A futures contract that ends on a fixed date. Before that date a
       trader closes it and opens the next one: a <a href="#roll">roll</a>. Exchange-traded futures such as the stock
       index and gold contracts in the futures test are dated.</dd></div>
+    <div id="decided-days"><dt>Days decided and days missed</dt><dd>A decided day is one where the rule made its
+      08:00 UTC decision and logged it. A missed day is one where it could not, for example because the data could not
+      be read in time.</dd></div>
     <div id="distal-line"><dt>Distal line</dt><dd>The edge of a supply or demand zone farthest from the current price.
-      The stop usually sits just beyond it. See also <a href="#proximal-line">proximal line</a>.</dd></div>
+      The <a href="#stop">stop</a> usually sits just beyond it. See also <a href="#proximal-line">proximal
+      line</a>.</dd></div>
     <div id="entry-and-exit-lines"><dt>Entry line and exit line</dt><dd>The two signal levels of the carry rule, fixed
       before the test. When flat, the rule goes short only if the <a href="#funding-signal">funding signal</a> is above
       the entry line (5% a year). When short, it stays short while the signal is above the exit line (0%) and goes
@@ -59,7 +60,7 @@
     <div id="freeze"><dt>Freeze</dt><dd>The moment a test's rules, settings and code are fixed by a merged change.
       Nothing in them may change after it, so no result can steer them.</dd></div>
     <div id="funding"><dt>Funding</dt><dd>A small payment made every hour between the long and short holders of a
-      <a href="#perpetual">perpetual</a>, which keeps its price close to the BTC index price. When the rate is
+      <a href="#perpetual">perpetual</a>, which keeps its price close to the bitcoin spot price. When the rate is
       positive, longs pay shorts.</dd></div>
     <div id="funding-signal"><dt>Funding signal</dt><dd>The average hourly funding rate over the last 7 days,
       <a href="#annualised">annualised</a>. The carry rule compares it with its
@@ -70,6 +71,11 @@
       end, to check the result on data the research never touched.</dd></div>
     <div id="judged"><dt>Judged</dt><dd>A test whose result counts toward a verdict, under rules written before it
       started. The carry paper test is judged once, at the end.</dd></div>
+    <div id="long"><dt>Long</dt><dd>A position that gains when the price rises. The carry rule is never long; a long
+      position would show here only if something went wrong.</dd></div>
+    <div id="main-market"><dt>Main market</dt><dd>The exchange's real market, where real money trades. The paper
+      test reads its
+      public prices and funding but sends it no order.</dd></div>
     <div id="odds-enhancers"><dt>Odds enhancers</dt><dd>The supply-and-demand strategy's score for how good a zone
       is: how fresh it is, how strongly price left it, how long price spent there, and how much room there is to the
       next zone. The score filters trades; it does not choose the direction.</dd></div>
@@ -84,12 +90,20 @@
       Deribit exchange: its size is counted in USD contracts of 10 USD, and it is settled in BTC.</dd></div>
     <div id="point-0"><dt>Point 0</dt><dd>The first 08:00 UTC daily decision of the carry paper test. Its days are
       counted from it.</dd></div>
+    <div id="position"><dt>Position</dt><dd>What an account holds in the contract right now: short, flat or long,
+      and its size
+      in USD.</dd></div>
     <div id="pre-registration"><dt>Pre-registration</dt><dd>Writing down a test's data, rules and pass bar before
       seeing any result, so the bar cannot be moved afterwards.</dd></div>
     <div id="proximal-line"><dt>Proximal line</dt><dd>The edge of a supply or demand zone closest to the current price.
-      The strategy usually enters there. See also <a href="#distal-line">distal line</a>.</dd></div>
-    <div id="r-multiple"><dt>R</dt><dd>The amount risked on one trade: the distance from the entry to the stop, times
+      The strategy usually enters there, with its <a href="#stop">stop</a> beyond the distal line. See also <a
+      href="#distal-line">distal line</a>.</dd></div>
+    <div id="r-multiple"><dt>R</dt><dd>The amount risked on one trade: the distance from the entry to the <a
+      href="#stop">stop</a>, times
       the size. A trade that makes 2R won twice what it risked; one that loses 1R lost what it risked.</dd></div>
+    <div id="risk-limit"><dt>Risk limit</dt><dd>A cap fixed before the test, such as the largest allowed fall from
+      a peak.
+      Crossing one stops the test early, and the stop counts as a fail.</dd></div>
     <div id="roll"><dt>Roll</dt><dd>Closing a <a href="#dated-future">dated future</a> shortly before it ends and
       opening the same position in the next contract.</dd></div>
     <div id="round-trip"><dt>Round trip</dt><dd>A position opened and later closed. After its 8-week minimum, the
@@ -97,11 +111,13 @@
     <div id="sample"><dt>Sample data</dt><dd>Made-up data the page shows, under a SAMPLE banner, when no live data
       exists. None of its numbers is a real result.</dd></div>
     <div id="short"><dt>Short</dt><dd>A position that gains when the price falls. Carry holds a short perpetual the
-      same size as its BTC, so price moves roughly cancel out in USD and the funding is what remains.</dd></div>
+      same size as its BTC, so price moves roughly cancel out in USD and the funding, less costs, is what
+      remains.</dd></div>
     <div id="status"><dt>Status</dt><dd><strong>Running</strong>: the test is live and reporting.
       <strong>Waiting</strong>: it has not started, or waits for a step before it can.
       <strong>Stopped</strong>: it stopped early; the note says why. <strong>Ended</strong>: it finished.
       <strong>Unknown</strong>: the page could not read its state.</dd></div>
+    <div id="stop"><dt>Stop</dt><dd>The price at which a losing trade is closed, to cap the loss.</dd></div>
     <div id="supply-and-demand-zones"><dt>Supply and demand zones</dt><dd>Price areas where a strong move started.
       The strategy expects price to react when it comes back to one: to fall from a supply zone and rise from a
       demand zone.</dd></div>
@@ -113,8 +129,8 @@
       daily point after a finished <a href="#round-trip">round trip</a>. The cap is the last possible day: 182 days
       (26 weeks).</dd></div>
     <div id="testnet"><dt>Testnet</dt><dd>The exchange's test network: a copy of the exchange that trades test funds
-      with no value. Its prices and funding differ from the main market's, so it can check orders but not judge
-      a strategy.</dd></div>
+      with no value. Its funding and fees differ from the
+      <a href="#main-market">main market</a>'s, so it can check orders but not judge a strategy.</dd></div>
     <div id="unjudged"><dt>Unjudged</dt><dd>A test that runs as a check only. Nothing it shows changes a
       verdict.</dd></div>
     <div id="utc"><dt>UTC</dt><dd>Coordinated Universal Time, the time zone every time on this page uses. 08:00 UTC
