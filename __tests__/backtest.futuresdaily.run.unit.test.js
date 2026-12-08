@@ -130,6 +130,10 @@ describe('a futures walk-forward folder read for its daily series', () => {
             const bare = copyRun('no-hash');
             edit(path.join(bare, 'manifest.json'), (m) => { delete m.requests_sha256; });
             expect(() => R.readRun(bare, none)).toThrow(/manifest has no requests_sha256/);
+            const bare2 = copyRun('no-decisions');                            // a run that predates the record
+            fs.rmSync(path.join(bare2, 'decisions.json'));
+            edit(path.join(bare2, 'manifest.json'), (m) => { delete m.decisions_sha256; });
+            expect(R.readRun(bare2, none).run_id).toBe(wf.runs[0].run_id);
             const file = path.join(fixture.dataset, 'manifest.json');
             fs.renameSync(file, `${file}.away`);
             try {
