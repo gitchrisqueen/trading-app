@@ -620,15 +620,18 @@ function gitState(git) {
  *    the six cells read, so the gate can check that the out-of-sample runs ran on the frozen code.
  *  - `ledger_sha256`, `ledger_n`: the fingerprint of the ledger the score read (ledgerFingerprint) and its N, so the
  *    gate can check that N and V have not changed since.
+ *  - `cells`: the six cells' input paths (walk-forward folder, doubled-cost output, log) relative to the repository
+ *    root, and `config12`, so the gate can score the same inputs again with this code (issue #529).
  * @param {Object} result  as scoreCells, with `inputs` from readCell
  * @param {Object} env
  * @param {Array<{commit, clean, dirty_count}>} env.git  `gitState` before and after the score
  * @param {string} env.repoRoot
  * @param {?string} env.docText  the pre-registration's text (null when it cannot be read)
  * @param {function(string): {frozenCommit: string}} env.parseFreeze  throws when the block cannot be read
+ * @param {Array<{cell, walkForward, costs2x, log, config12?}>} [env.specs]  the cells as the command was given them
  * @returns {{verdicts: Object, provenance: Object}}
  */
-function recordFields(result, {git, repoRoot, docText, parseFreeze}) {
+function recordFields(result, {git, repoRoot, docText, parseFreeze, specs = []}) {
     const [before, after] = git;
     let frozen = null;
     let freezeError = null;
@@ -680,15 +683,36 @@ function recordFields(result, {git, repoRoot, docText, parseFreeze}) {
         trial_code: mergeCode(CELLS.flatMap(c => ((result.inputs || {})[c.key] || {}).trial_code || [])),
         ledger_sha256: result.ledger && typeof result.ledger.sha256 === 'string' ? result.ledger.sha256 : null,
         ledger_n: result.ledger && Number.isInteger(result.ledger.n) ? result.ledger.n : null,
+        cells: specs.map(s => ({cell: s.cell, walk_forward: repoPath(repoRoot, s.walkForward),
+            costs2x: repoPath(repoRoot, s.costs2x), log: repoPath(repoRoot, s.log),
+            config12: s.config12 === undefined ? null : s.config12})),
     };
     return {verdicts: {pooled: pooled ? 'pass' : 'fail', a8: a8 ? 'pass' : 'fail', decides: result.status},
         provenance};
 }
 
+/** A path as the command was given it, relative to the repository root, with `/` separators. */
+const repoPath = (repoRoot, p) => path.relative(repoRoot, path.resolve(p)).split(path.sep).join('/');
+
+/**
+ * Score the six cells and add the record fields: the one code path of `npm run eval:futures-score` and of the holdout
+ * gate's recompute (futuresholdout.js `recomputeScore`, issue #529). The tree is read before the score and after it.
+ * @param {Array<Object>} specs  as scoreFuturesCells
+ * @param {Object} options       as scoreFuturesCells
+ * @param {{git: function, repoRoot: string, docText: ?string, parseFreeze: function}} env  as recordFields
+ * @returns {Object} the contents of futures-score.json, without the id and writer
+ */
+function scoreWithRecord(specs, options, {git, repoRoot, docText, parseFreeze}) {
+    const before = gitState(git);
+    const result = scoreFuturesCells(specs, options);
+    return Object.assign(result, recordFields(result, {git: [before, gitState(git)], repoRoot, docText, parseFreeze,
+        specs}));
+}
+
 module.exports = {
     scoreFuturesCells, scoreCells, scoreGroup, readCell, ledgerContext, combineAccounts, sumWeekly, pooledTrades,
     criterionA8, checkStartingEquity, criterionB1, criterionB2, criterionB3, criteriaC, renderLines, benchmarkReader,
-    trainingOf, gitState, recordFields, ledgerFingerprint, FuturesScoreError, CELLS, ROOTS, PRESETS, DAYS_PER_YEAR,
-    START_EQUITY_USD,
+    trainingOf, gitState, recordFields, scoreWithRecord, ledgerFingerprint, FuturesScoreError, CELLS, ROOTS, PRESETS,
+    DAYS_PER_YEAR, START_EQUITY_USD,
     FUTURES_SCORE_VERSION, PREREGISTRATION, CONFIG_DIR,
 };

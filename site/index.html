@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self';
+  connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Trading app tests</title>
+<meta name="description"
+  content="Where each running test of the trading app stands. Paper and test funds only.">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the dashboard</a>
+<header class="topbar">
+  <div class="wrap">
+    <h1>Trading app tests</h1>
+    <p class="tagline">Where each running test stands. A <a class="term" href="glossary.html#paper-test">paper test</a>
+      and a <a class="term" href="glossary.html#testnet">testnet</a> account only: no real money is traded, and
+      nothing here is financial advice.</p>
+    <p class="freshness" id="freshness" role="status">Loading the latest data…</p>
+    <nav aria-label="Sections">
+      <a href="#overview">Overview</a><a href="#carry-paper">Carry paper</a><a href="#carry-testnet">Carry testnet</a>
+      <a href="#futures">Futures</a><a href="#past-results">Past results</a><a href="#how-to-read">How to read</a>
+      <a href="glossary.html">Glossary</a>
+    </nav>
+  </div>
+</header>
+<main id="main" class="wrap">
+  <p class="sample-banner" id="sample-banner" role="note" hidden>
+    <svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#i-alert"/></svg>
+    <span><strong>SAMPLE.</strong> No live data was found, so this page shows made-up
+      <a class="term" href="glossary.html#sample">sample data</a>. None of these numbers is a real result.</span>
+  </p>
+  <p class="load-error" id="load-error" role="alert" hidden></p>
+
+  <section id="overview" aria-labelledby="overview-h">
+    <h2 id="overview-h">Overview</h2>
+    <p class="section-sub">One row per test: its state, when it last reported and what happens next.</p>
+    <div id="overview-body"><p class="empty">Loading…</p></div>
+  </section>
+
+  <section id="carry-paper" aria-labelledby="carry-paper-h">
+    <h2 id="carry-paper-h">Carry paper test</h2>
+    <p class="section-sub">The <a class="term" href="glossary.html#carry">carry</a> rule runs each day at 08:00
+      <a class="term" href="glossary.html#utc">UTC</a> on the
+      <a class="term" href="glossary.html#main-market">main market</a>'s public data for the
+      <a class="term" href="glossary.html#perpetual">perpetual</a>, and books each trade in a paper account that starts
+      with 1 <a class="term" href="glossary.html#btc">BTC</a>. When flat, it goes short if the signal is above the
+      <a class="term" href="glossary.html#entry-and-exit-lines">entry line</a>; when short, it stays short while the
+      signal is above the exit line. It is never long.</p>
+    <div class="grid" id="paper-body"><p class="empty">Loading…</p></div>
+  </section>
+
+  <section id="carry-testnet" aria-labelledby="carry-testnet-h">
+    <h2 id="carry-testnet-h">Carry testnet account</h2>
+    <p class="section-sub">The same rule places orders with test funds (no real money) on the exchange's test
+      network. It checks
+      the <a class="term" href="glossary.html#order-path">order path</a>; its funding differs from the main market, so
+      its result decides nothing.</p>
+    <div class="grid" id="testnet-body"><p class="empty">Loading…</p></div>
+  </section>
+
+  <section id="futures" aria-labelledby="futures-h">
+    <h2 id="futures-h">Futures supply-and-demand test (<a class="term" href="glossary.html#t28">T28</a>)</h2>
+    <p class="section-sub">The documented <a class="term" href="glossary.html#supply-and-demand-zones">supply-and-demand
+      zone</a> strategy, with its <a class="term" href="glossary.html#odds-enhancers">odds enhancers</a>, tested on
+      <a class="term" href="glossary.html#dated-future">futures</a>. Its rules are fixed at a
+      <a class="term" href="glossary.html#freeze">freeze</a> under a
+      <a class="term" href="glossary.html#pre-registration">pre-registration</a>, then the
+      <a class="term" href="glossary.html#holdout">holdout</a> is read once.</p>
+    <div id="futures-body"><p class="empty">Loading…</p></div>
+  </section>
+
+  <section id="past-results" aria-labelledby="past-results-h">
+    <h2 id="past-results-h">Past results</h2>
+    <p class="section-sub">Finished tests, in plain words, with links to the full reports. The
+      <a class="term" href="glossary.html#go-no-go">go/no-go</a> verdict is the
+      <a class="term" href="glossary.html#backtest">backtest</a> that chose which strategy to test forward.</p>
+    <div id="past-body"><p class="empty">Loading…</p></div>
+  </section>
+
+  <section id="how-to-read" aria-labelledby="how-to-read-h">
+    <h2 id="how-to-read-h">How to read this page</h2>
+    <ul class="howto">
+      <li>Start with the overview. Each test's pill says its state in one word: Running, Waiting, Stopped, Ended or
+        Unknown (<a class="term" href="glossary.html#status">what each means</a>).</li>
+      <li>Only <a class="term" href="glossary.html#judged">judged</a> tests count toward a verdict, and the carry paper
+        test is judged once, at the end. A good or bad week in the middle decides nothing.</li>
+      <li>Every time is in UTC. Once live, the page updates about twice a day, after the 08:00 UTC decision and in the
+        evening.</li>
+      <li>Underlined words link to the <a href="glossary.html">glossary</a>, which explains each one in plain
+        words.</li>
+    </ul>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <p>Built from the public repository
+      <a href="https://github.com/gitchrisqueen/trading-app">gitchrisqueen/trading-app</a>. Paper and test funds only;
+      not financial advice.</p>
+  </div>
+</footer>
+<noscript><p class="wrap">This page needs JavaScript to read its data file.</p></noscript>
+<script src="app.js"></script>
+</body>
+</html>

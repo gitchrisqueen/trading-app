@@ -633,8 +633,21 @@ describe('the record the holdout gate reads: verdicts and provenance (issue #525
                 frozen_commit: 'f'.repeat(40), freeze_error: null, dataset_manifest_sha256: DATA,
                 dataset_manifest_note: null, config_sha256: configs,
                 config_matches_walk_forward: Object.fromEntries(KEYS.map(k => [k, true])), trial_code: [],
-                ledger_sha256: null, ledger_n: null});
+                ledger_sha256: null, ledger_n: null, cells: []});
         });
+
+    test('the cells\' inputs are named relative to the repository root, so the gate can score them again (#529)',
+        () => {
+        const specs = [{cell: 'es-daily', walkForward: path.join(repo, 'walkforward', 'wf-es'),
+            costs2x: path.join(repo, 'walkforward', 'wf-es', 'costs2x', 'c'), log: path.join(repo, 'logs', 'es.log'),
+            config12: 'abcdef012345'}, {cell: 'nq-daily', walkForward: path.join(repo, '..', 'elsewhere'),
+            costs2x: path.join(repo, 'c2'), log: path.join(repo, 'l')}];
+        expect(fields(result(), {specs}).provenance.cells).toEqual([
+            {cell: 'es-daily', walk_forward: 'walkforward/wf-es', costs2x: 'walkforward/wf-es/costs2x/c',
+                log: 'logs/es.log', config12: 'abcdef012345'},
+            // a folder outside the repository is named as it is; the gate refuses it
+            {cell: 'nq-daily', walk_forward: '../elsewhere', costs2x: 'c2', log: 'l', config12: null}]);
+    });
 
     test('the trials\' code is merged over the cells, and the ledger the score read is named', () => {
         const r = result();

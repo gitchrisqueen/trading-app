@@ -38,6 +38,7 @@ module.exports = {
         "**/scripts/testnet/*.js",
         "**/src/dashboard/*.js",
         "**/scripts/dashboard/*.js",
+        "**/site/app.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/.stryker-tmp/**",
@@ -73,6 +74,14 @@ module.exports = {
     // threshold: Jest drops files matched below from it, and the remaining files have few tests.
     // Add a global floor as tests land.
     coverageThreshold: {
+        // Test dashboard page logic (issue #532): measured 98.52 / 94.41 / 98.24 / 98.63; the uncovered lines 15-16 are
+        // the browser-only start-up.
+        "**/site/app.js": {
+            "statements": 98,
+            "branches": 94,
+            "functions": 98,
+            "lines": 98
+        },
         // Chart rate-limit store: measured 100 / 100 / 100 / 100.
         "**/src/rate-limit-store.js": {
             "statements": 99,

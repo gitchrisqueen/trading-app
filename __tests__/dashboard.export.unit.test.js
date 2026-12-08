@@ -93,13 +93,23 @@ describe('the dashboard exporter (#531)', () => {
             .toBe(true);
     });
 
-    test('the committed sample is the exporter output for the synthetic inputs, marked as a sample', () => {
-        const files = fx.writeInputs(tmp(), {days: 12});
-        const {doc} = exportOf(files);
+    test('the committed sample (shared with the site, #532) passes the schema check and is marked as a sample', () => {
         const sample = JSON.parse(fs.readFileSync(SAMPLE, 'utf8'));
         expect(validateDashboard(sample)).toEqual([]);
         expect(sample.sample).toBe(true);
-        expect(Object.assign({sample: true}, doc)).toEqual(sample);
+    });
+
+    test('the site renders the exporter output: full, before point 0 and with every input missing', () => {
+        const site = require('../site/app.js');
+        const full = exportOf(fx.writeInputs(tmp(), {days: 12})).doc;
+        const empty = buildDashboard({nowMs: P0 - DAY, paperLedger: {missing: true}, watchStatus: {missing: true},
+            testnetLog: {missing: true}, issue418: {missing: true}});
+        for (const doc of [full, empty]) {
+            const out = site.render(doc);
+            expect(Object.keys(out).sort()).toEqual(['freshness', 'futures-body', 'overview-body', 'paper-body',
+                'past-body', 'testnet-body']);
+        }
+        expect(site.render(full)['paper-body']).toContain('Judged once at the end; no early stop for success.');
     });
 
     test('the output is deterministic for a given --now', () => {

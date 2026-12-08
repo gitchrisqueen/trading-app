@@ -59,7 +59,10 @@ function scoreRecord({frozen = FROZEN, commit = HEAD, manifest, configs, change 
         provenance: {commit, tree_clean: true, dirty_count: 0, frozen_commit: frozen, freeze_error: null,
             dataset_manifest_sha256: manifest, dataset_manifest_note: null, config_sha256: Object.assign({}, configs),
             config_matches_walk_forward: Object.fromEntries(KEYS.map((k) => [k, true])),
-            trial_code: [{commit, dirty: false, trials: 48}], ledger_sha256: EMPTY_LEDGER, ledger_n: 0}};
+            trial_code: [{commit, dirty: false, trials: 48}], ledger_sha256: EMPTY_LEDGER, ledger_n: 0,
+            cells: KEYS.map((cell) => ({cell, walk_forward: `walkforward/fsd-${cell}-a1`,
+                costs2x: `walkforward/fsd-${cell}-a1/costs2x/c2x`, log: `fsd-logs/${cell}-a1.log`,
+                config12: cell === 'es-daily' ? 'abcdef012345' : null}))}};
     const {provenance, verdicts, ...top} = change;
     return Object.assign(doc, top, {provenance: Object.assign(doc.provenance, provenance),
         verdicts: Object.assign(doc.verdicts, verdicts)});
@@ -119,14 +122,22 @@ function makeSetup(dataset, window, {sets} = {}) {
     const exits = [];
     const printed = [];
     let tick = 0;
+    // The recompute (issue #529) scores the recorded cells again; here it returns the committed record unchanged,
+    // unless a test sets `state.rescore`. The real recompute runs in eval.futuresscore.run.unit.test.js
+    const rescoreCalls = [];
+    const rescore = (specs, scoreOptions, env) => {
+        rescoreCalls.push({specs, scoreOptions, env});
+        const committed = JSON.parse(fs.readFileSync(paths.score, 'utf8'));
+        return state.rescore ? state.rescore(committed) : committed;
+    };
     const options = {sets: paths.sets, score: paths.score, repoRoot: dir, docPath: paths.docPath,
         evalDir: paths.evalDir,
         recordDir: paths.recordDir, configDir: paths.configDir, out: paths.out, trialsDir: paths.trialsDir, window, git,
         seeds: 20,
         now: () => new Date(Date.UTC(2026, 11, 9, 12, 0, tick++)), print: (m) => printed.push(m),
-        deps: {process: proc, exit: (code) => exits.push(code)}};
+        deps: {process: proc, exit: (code) => exits.push(code), rescore}};
     return {dir, options, paths, git, gitCalls, state, proc, exits, printed, rewriteDoc, writeSets, writeScore, configs,
-        manifest};
+        manifest, rescoreCalls};
 }
 
 const logLines = (evalDir) => {

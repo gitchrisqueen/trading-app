@@ -21,7 +21,9 @@
  *
  * The file also holds `verdicts` (pooled, A8) and `provenance` (the commit and tree state, the freeze block's frozen
  * commit, the dataset manifest sha256 the test runs name, the six config sha256s): the record the holdout command's
- * gate reads once it is committed (issue #525, docs/futures-holdout.md). No figure depends on them.
+ * gate reads once it is committed (issue #525, docs/futures-holdout.md). No figure depends on them. `provenance.cells`
+ * names each cell's inputs relative to the repository root: the gate scores them again through the same function
+ * (`scoreWithRecord`) and refuses on any difference (issue #529).
  *
  * Exit code 0: the pooled result and A8 all pass and every input verified. 1: verified, but a criterion failed.
  * 2: an input did not verify, or a cell cannot be scored at all (nothing is written then, as for the single score).
@@ -112,13 +114,11 @@ function main(argv, log = console.log, overrides = {}) {
     const repoRoot = overrides.repoRoot || REPO_ROOT;
     const git = overrides.git || ((a) => execFileSync('git', a, {cwd: repoRoot, encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore']}));
-    // The tree is read before the score and again after it, before the output folder exists
-    const before = futures.gitState(git);
-    const result = Object.assign({id: args.id, writer: args.writer},
-        futures.scoreFuturesCells(args.cells, overrides));
-    Object.assign(result, futures.recordFields(result, {git: [before, futures.gitState(git)], repoRoot,
-        docText: readDoc(overrides.docPath || path.join(repoRoot, holdout.DOC_PATH)),
-        parseFreeze: holdout.parseHoldoutFreeze}));
+    // The tree is read before the score and again after it, before the output folder exists. The holdout gate scores
+    // the recorded cells again through the same function (issue #529)
+    const result = Object.assign({id: args.id, writer: args.writer}, futures.scoreWithRecord(args.cells, overrides,
+        {git, repoRoot, docText: readDoc(overrides.docPath || path.join(repoRoot, holdout.DOC_PATH)),
+            parseFreeze: holdout.parseHoldoutFreeze}));
     fs.mkdirSync(dir, {recursive: true});
     fs.writeFileSync(path.join(dir, OUT_FILE), JSON.stringify(result, null, 2) + '\n');
     for (const line of futures.renderLines(result)) log(`[futures-score] ${line}`);

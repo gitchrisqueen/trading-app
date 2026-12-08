@@ -65,6 +65,6 @@ repository and passed with `--denylist`; the export refuses to run without it, a
 
 ## Sample data
 
-`site/data/dashboard.sample.json` is the exporter's output for the synthetic inputs of
-`__tests__/fixtures/dashboard/inputs.js`, with `"sample": true` added. A test checks that the two stay equal, that the
-sample passes the schema check and that it passes the leak rule.
+`site/data/dashboard.sample.json` is the hand-made synthetic example the site (#532) is tested and captured with. A
+test checks that it passes the schema check and the leak rule; another renders the exporter's own output for the
+synthetic inputs of `__tests__/fixtures/dashboard/inputs.js` with `site/app.js`.
