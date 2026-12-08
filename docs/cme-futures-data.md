@@ -165,11 +165,13 @@ Per `ohlcv-1m` request the script does this, and each step is safe to run again:
    cap needs room for the second charge as well as the first, which stays in the ledger. Jobs run one after another,
    each up to about 25 minutes, so a full pull is many such waits: run it in a session with no 30-minute kill, and
    expect to `--resume` after any stop.
-3. **List files** (`batch.list_files`) and take the one `.csv` (the others are support files such as `metadata.json`).
-   Any other count stops the run.
-4. **Download** the file from the URL the list gives, to `<file>.part`, check its size against the list (a missing
-   size is an error, and a body longer than the size is cut off) and, when the list gives `sha256:<hex>`, its hash,
-   then rename. A bad download is retried up to 3 times at no charge. The URL must
+3. **List files** (`batch.list_files`) and take the one file whose name ends `.<schema>.csv`, here `.ohlcv-1m.csv`.
+   Any other count, none or two or more, stops the run before a download. The other files in the list are ignored and
+   not saved (the script keeps no `symbology.csv` or `metadata.json`). What the real list holds is under "What the
+   first real run showed" below.
+4. **Download** the data file from the URL the list gives, to `<file>.part`, check its size against the list (a
+   missing size is an error, and a body longer than the size is cut off) and, when the list gives `sha256:<hex>`, its
+   hash (a mismatch is retried, then refused), then rename. A bad download is retried up to 3 times at no charge. The URL must
    be `https` on a Databento host under `/v0/batch/download/`; anything else is refused before any request, so the key
    is never sent elsewhere.
 
@@ -183,11 +185,20 @@ Taken from the Python reference pages, which do not show the HTTP form:
 <https://databento.com/docs/api-reference-historical/batch/batch-list-files> (response `filename`, `size`, `hash` as
 `sha256:<hex>`, `urls.https`) and
 <https://databento.com/docs/api-reference-historical/batch/batch-download> (files saved under the job id).
+**What the first real run showed (2026-12-08).** A finished `ohlcv-1m` job (CSV, `compression=none`,
+`split_duration=none`) listed six files in `batch.list_files`, not one `.csv` plus support files: `manifest.json`,
+`condition.json`, `metadata.json`, `<prefix>.ohlcv-1m.csv` (the data), `<prefix>.symbology.json` and
+`<prefix>.symbology.csv`, where `<prefix>` is like `glbx-mdp3-20181201-20181231` (dataset, start, end). Each entry has
+`filename`, `size`, `hash` (`sha256:` and 64 hex digits) and `urls` with `https` and `ftp`. The `https` URL has the
+shape `https://api.databento.com/v0/batch/download/<account segment>/<job id>/<filename>`. A rule of "the one `.csv`"
+counted `symbology.csv` as well and stopped with "lists 2 CSV files, expected 1"; the script now selects by the
+`.<schema>.csv` ending. In that run the data file's own listed size and hash were the ones to match.
+
 **Verify at the first real run** (the pages do not confirm them): the REST paths `batch.submit_job` (POST, form body),
 `batch.list_jobs` and `batch.list_files` (GET; `job_id` as a query field) under the same base URL and Basic-auth scheme
 as the other calls; that `states` takes the comma list the script sends; that a job with `split_duration=none` has one
-`.csv`; that the download host is `hist.databento.com` or `api.databento.com` (the docs example shows
-`api.databento.com`); that the download takes the same Basic-auth header; and that the batch CSV has the same columns
+data file (confirmed 2026-12-08, see above); that the download host is `hist.databento.com` or
+`api.databento.com` (the docs example and the first real run show `api.databento.com`); that the download takes the same Basic-auth header; and that the batch CSV has the same columns
 as the `get_range` CSV (the converter refuses it loudly if not); and that `batch.list_jobs` returns an old saved
 job without a `since` filter or paging (a job missing from the list stops the run). A wrong guess fails closed with a named error, and
 the first real batch run should be one small `ohlcv-1m` year with `--price-only` first and a low `--max-cost-usd`.

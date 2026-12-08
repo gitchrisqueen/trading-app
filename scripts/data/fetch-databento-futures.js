@@ -566,6 +566,23 @@ async function streamToFile(stream, part, limit) {
 }
 
 /**
+ * The data file of a finished batch job. The real file list (2026-12-08) holds six files for one `ohlcv-1m` job:
+ * `manifest.json`, `condition.json`, `metadata.json`, `<prefix>.ohlcv-1m.csv` (the data), `<prefix>.symbology.json`
+ * and `<prefix>.symbology.csv`. So a bare `.csv` test is wrong (it also counts the symbology file): the data file is
+ * the one whose name ends `.<schema>.csv`. Any other count stops the run before a download. The other files are
+ * ignored and not saved.
+ */
+function selectBatchDataFile(list, schema, jobId) {
+  const suffix = `.${schema}.csv`.toLowerCase();
+  const files = (Array.isArray(list) ? list : [])
+    .filter((f) => f && typeof f.filename === 'string' && f.filename.toLowerCase().endsWith(suffix));
+  if (files.length !== 1) {
+    throw new Error(`batch job ${jobId} lists ${files.length} files ending ${suffix}, expected 1; nothing downloaded`);
+  }
+  return files[0];
+}
+
+/**
  * Runs the whole job and returns { total, requests, manifest }. `deps` (tests) can set client, apiKey, now, log.
  * With --convert-only it makes no request and needs no key: it rebuilds <out> from a complete <out>.raw.
  */
@@ -674,11 +691,8 @@ async function run(options, deps = {}) {
         log(`submitted batch job ${r.jobId} for ${keyOf(r)} (saved in ${JOBS_FILE})`);
       }
       await waitForJob(client, r.jobId, { sleep, log, pollMs: deps.pollMs, maxPolls: deps.maxPolls });
-      const files = (await client.listFiles(r.jobId)).filter((f) => f && /\.csv$/i.test(f.filename));
-      if (files.length !== 1) {
-        throw new Error(`batch job ${r.jobId} lists ${files.length} CSV files, expected 1; nothing downloaded`);
-      }
-      const got = await client.downloadFile(files[0], finalPath(r));
+      const dataFile = selectBatchDataFile(await client.listFiles(r.jobId), r.schema, r.jobId);
+      const got = await client.downloadFile(dataFile, finalPath(r));
       log(`downloaded ${keyOf(r)} from job ${r.jobId}: ${got.bytes} bytes, ` +
         `${got.hashChecked ? 'sha256 checked' : 'no sha256 in the file list'}`);
     }
@@ -717,5 +731,5 @@ if (require.main === module) {
 
 module.exports = {
   parseArgs, resolveOptions, planRequests, requestParams, createClient, run, redactor, httpsFetch, openLedger,
-  openJobs, waitForJob, checkAvailable, MAX_COST_CEILING_USD,
+  openJobs, waitForJob, checkAvailable, selectBatchDataFile, MAX_COST_CEILING_USD,
 };

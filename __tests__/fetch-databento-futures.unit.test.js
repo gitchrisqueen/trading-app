@@ -750,7 +750,10 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
   const noSleep = async () => {};
   const csvText = csvFor({ root: 'ES', schema: 'ohlcv-1m' });
   const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
-  const FILE_URL = 'https://hist.databento.com/v0/batch/download/KEY1/GLBX-TEST-1/ohlcv.csv';
+  const PREFIX = 'glbx-mdp3-20181201-20181231';
+  const DATA_NAME = `${PREFIX}.ohlcv-1m.csv`;
+  const DOWNLOAD_DIR = 'https://hist.databento.com/v0/batch/download/KEY1/GLBX-TEST-1';
+  const FILE_URL = `${DOWNLOAD_DIR}/${DATA_NAME}`;
   const opts = (out, extra = {}) => base({ out, roots: 'ES', noBatch: false, ...extra });
   const ledgerOf = (out) => JSON.parse(fs.readFileSync(path.join(`${out}.raw`, 'spend.json'), 'utf8')).entries;
   const jobsOf = (out) => JSON.parse(fs.readFileSync(path.join(`${out}.raw`, 'jobs.json'), 'utf8')).jobs;
@@ -780,15 +783,20 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
       if (name === 'batch.list_files') {
         log.push({ url: String(url), init });
         const text = cfg.csv || csvText;
+        const entry = (filename, body) => ({
+          filename, size: Buffer.byteLength(body), hash: `sha256:${sha(body)}`,
+          urls: { https: `${DOWNLOAD_DIR}/${filename}` },
+        });
         const file = {
-          filename: 'ohlcv.csv', size: cfg.size === undefined ? sizeOf(text) : cfg.size,
+          ...entry(DATA_NAME, text), size: cfg.size === undefined ? sizeOf(text) : cfg.size,
           hash: cfg.hash === undefined ? `sha256:${sha(text)}` : cfg.hash, urls: { https: cfg.url || FILE_URL },
         };
-        const meta = {
-          filename: 'metadata.json', size: 2, hash: 'sha256:x',
-          urls: { https: FILE_URL.replace('ohlcv.csv', 'metadata.json') },
-        };
-        return json(cfg.files ? cfg.files : [meta, file]);
+        // The real listing of a finished ohlcv-1m job (2026-12-08): six files, in this order, one of them the data.
+        const six = [
+          entry('manifest.json', '{"jobs":1}'), entry('condition.json', '[]'), entry('metadata.json', '{"q":1}'),
+          file, entry(`${PREFIX}.symbology.json`, '{"result":{}}'), entry(`${PREFIX}.symbology.csv`, 'a,b\n1,2\n'),
+        ];
+        return json(cfg.files ? cfg.files : six);
       }
       if (parsed.pathname.startsWith('/v0/batch/download/')) {
         log.push({ url: String(url), init });
@@ -912,6 +920,39 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
     expect(calls).toEqual([]);
   });
 
+  test('the data file is the one ending .<schema>.csv of the six real files; symbology.csv is ignored', async () => {
+    const { dataRoot, out } = setup();
+    const calls = [];
+    const result = await fetchScript.run(opts(out), deps(clientFor(batchMock(calls)), dataRoot));
+    expect(result.manifest.summary.bar_rows).toBeGreaterThan(0);
+    const downloaded = calls.map((c) => c.url).filter((u) => u.startsWith(DOWNLOAD_DIR));
+    expect(downloaded).toEqual([FILE_URL]);
+    const saved = fs.readdirSync(path.join(`${out}.raw`, 'ES'));
+    expect(saved.filter((n) => /symbology|metadata|manifest|condition/.test(n))).toEqual([]);
+    expect(saved.filter((n) => n.startsWith('ohlcv-1m-'))).toHaveLength(1);
+    expect(saved.filter((n) => n.endsWith('.part'))).toEqual([]);
+  });
+
+  test('two files ending .ohlcv-1m.csv are refused before any download', async () => {
+    const { dataRoot, out } = setup();
+    const calls = [];
+    const entry = (filename) => ({ filename, size: 1, hash: `sha256:${'0'.repeat(64)}`, urls: { https: FILE_URL } });
+    const two = [entry(DATA_NAME), entry('other.ohlcv-1m.csv')];
+    await expect(fetchScript.run(opts(out), deps(clientFor(batchMock(calls, { files: two })), dataRoot)))
+      .rejects.toThrow(/lists 2 files ending \.ohlcv-1m\.csv, expected 1; nothing downloaded/);
+    expect(calls.some((c) => c.url.startsWith(DOWNLOAD_DIR))).toBe(false);
+  });
+
+  test('selectBatchDataFile: only the schema csv counts; symbology.csv alone is not a data file', () => {
+    const pick = fetchScript.selectBatchDataFile;
+    const sym = { filename: `${PREFIX}.symbology.csv` };
+    const data = { filename: DATA_NAME };
+    expect(pick([sym, data, { filename: 'metadata.json' }], 'ohlcv-1m', 'j')).toBe(data);
+    expect(() => pick([sym], 'ohlcv-1m', 'j')).toThrow(/lists 0 files/);
+    expect(() => pick(null, 'ohlcv-1m', 'j')).toThrow(/lists 0 files/);
+    expect(() => pick([data, { filename: `x.ohlcv-1m.CSV` }], 'ohlcv-1m', 'j')).toThrow(/lists 2 files/);
+  });
+
   test('a hash the list does not give is not checked, and the log says so', async () => {
     const { dataRoot, out } = setup();
     const lines = [];
@@ -923,7 +964,7 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
   test('a file list without exactly one CSV, or with a URL off the batch path, downloads nothing', async () => {
     const { dataRoot, out } = setup();
     await expect(fetchScript.run(opts(out), deps(clientFor(batchMock([], { files: [] })), dataRoot)))
-      .rejects.toThrow(/lists 0 CSV files, expected 1/);
+      .rejects.toThrow(/lists 0 files ending \.ohlcv-1m\.csv, expected 1/);
     const odd = ['https://evil.example/v0/batch/download/x.csv', 'https://hist.databento.com/v0/other/x.csv',
       'http://hist.databento.com/v0/batch/download/x.csv'];
     for (const url of odd) {
