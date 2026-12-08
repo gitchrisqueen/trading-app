@@ -23,8 +23,8 @@ Backtest only: nothing places an order or talks to an exchange.
 ```
 
 This shows the config's keys over the whole research window. The pre-registered runs are the walk-forward's windows,
-each at most 12 months (below): do not run one `ota` replay over the six years. Measured on synthetic data (see "Cost
-of an `ota` run"), a single year replays in about two minutes, while the six-year window did not finish in 50 minutes.
+each at most 12 months (below): do not run one `ota` replay over the six years. What a run and a whole walk-forward cost
+is under "Cost of an `ota` run".
 
 ## The config
 
@@ -100,6 +100,12 @@ is a column of the report (`isFirstHourFill`), not an order, so it has no price 
 On GC, a whole number of 0.10 ticks is given as its decimal (99.6, not 99.60000000000001), in the engine
 (`exits.ticksToPrice`) and in the connector's conversion between the two price spaces (`onGrid`). ES and NQ ticks are
 binary fractions and multiply exactly.
+
+The run counts the orders whose price the connector moved to the grid, by part of the bracket (`summary.rounded`,
+issue #528): `limit` (a resting entry), `stop`, `target`, `stop_edit` (a stop moved after it was placed, which is where
+a confirmation or gap entry shows, as its own order is a market order) and `other` (a partial target). A price already
+on the grid is not counted, so a run whose prices all start on the grid reports zeros. The counts are in the run
+manifest only: the trades, the ledger and the order requests are unchanged.
 
 The run counts the orders the broker refused (`summary.refusals`, [backtest.md](backtest.md), "Refused orders"), and
 **fails** (`OFF_GRID`) when any order price was refused as off the grid, an entry or any other order, or a stop edit
@@ -303,9 +309,10 @@ exists (#473); [eval-futures-score.md](eval-futures-score.md) says the same.
 On a generated random-walk ES dataset of 2,427,480 held 1-minute bars (2018-12-01 to 2025-12-01), on a loaded
 shared host: loading the series took 23.9 s without the setups and 39.8 s with them (1,759 records; the setups add about
 400 MB of live heap, peak resident memory 1.67 GB either way). A replay of 345,060 bars (one year) took 127 s and
-660 MB. The six-year replay did not finish in 50 minutes. Real data will differ. When a timer starts an `ota`
-run, give it a wall-clock limit. An `ota` run is a window of 12 months or less, as the walk-forward folds are, so
-about two minutes on that host; Node's default heap limit is enough for such a window but not tested for more.
+660 MB, the figure before issue #514 (the six-year replay did not finish in 50 minutes); the current figures are the
+tables below. Real data will differ. When a timer starts an `ota` run, give it a wall-clock limit. An `ota` run is a
+window of 12 months or less, as the walk-forward folds are; Node's default heap limit is enough for such a window but
+not tested for more.
 
 **After issue #514 (measured once on 2026-12-08, not reproduced by CI).** The cost per replayed bar grew with the
 length of the run: an `ota` run keeps every bar (the #134 bound is off under `ota`), and on every new bar the engine
