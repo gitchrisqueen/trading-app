@@ -192,7 +192,7 @@ describe('the key never leaks', () => {
     });
     error = null;
     try {
-      await fetchScript.createClient({ apiKey: KEY, fetchImpl: down }).getCost(REQ);
+      await fetchScript.createClient({ apiKey: KEY, fetchImpl: down, sleep: async () => {} }).getCost(REQ);
     } catch (err) {
       error = err;
     }
@@ -211,5 +211,150 @@ describe('the key never leaks', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'fetch-databento-futures.js'), 'utf8');
     expect(src).not.toMatch(/console\.\w+\([^)]*apiKey/);
     expect(src).not.toMatch(/writeFile\w*\([^)]*apiKey/);
+  });
+});
+
+describe('failure handling', () => {
+  const noSleep = async () => {};
+  const costOf = (value) => jest.fn(async () => ({ ok: true, status: 200, json: async () => value }));
+
+  const BAD_COSTS = [[null], [''], [[]], [true], [{}], ['1e3'], [-1], [undefined]];
+  test.each(BAD_COSTS)('a cost of %p stops before any download', async (v) => {
+    const fetchImpl = costOf(v);
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl, sleep: noSleep });
+    await expect(client.getCost(REQ)).rejects.toThrow(/not a number/);
+  });
+
+  test('a decimal string cost is accepted; a body that is not JSON is refused', async () => {
+    expect(await fetchScript.createClient({ apiKey: KEY, fetchImpl: costOf('2.5') }).getCost(REQ)).toBe(2.5);
+    const bad = jest.fn(async () => ({ ok: true, status: 200, json: async () => { throw new Error(`oops ${KEY}`); } }));
+    await expect(fetchScript.createClient({ apiKey: KEY, fetchImpl: bad }).getCost(REQ)).rejects.toThrow(/not JSON/);
+  });
+
+  test('a null cost in a full run never reaches the download', async () => {
+    const { dataRoot, out } = setup();
+    const calls = [];
+    const fetchImpl = mockFetch(() => null, calls);
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
+    await expect(fetchScript.run(base({ out }), { client, apiKey: KEY, now: NOW, dataRoot })).rejects.toThrow(
+      /not a number/
+    );
+    expect(calls.some((c) => c.url.endsWith('timeseries.get_range'))).toBe(false);
+  });
+
+  test('429 then 200 succeeds; a 400 is not retried; three 503s give up', async () => {
+    const ok = { ok: true, status: 200, json: async () => 1 };
+    const busy = { ok: false, status: 429, text: async () => 'slow down' };
+    const seq = jest.fn().mockResolvedValueOnce(busy).mockResolvedValueOnce(ok);
+    expect(await fetchScript.createClient({ apiKey: KEY, fetchImpl: seq, sleep: noSleep }).getCost(REQ)).toBe(1);
+    expect(seq).toHaveBeenCalledTimes(2);
+    const bad = jest.fn(async () => ({ ok: false, status: 400, text: async () => 'bad request' }));
+    const badClient = fetchScript.createClient({ apiKey: KEY, fetchImpl: bad, sleep: noSleep });
+    await expect(badClient.getCost(REQ)).rejects.toThrow(/400/);
+    expect(bad).toHaveBeenCalledTimes(1);
+    const down = jest.fn(async () => ({ ok: false, status: 503, text: async () => 'down' }));
+    const downClient = fetchScript.createClient({ apiKey: KEY, fetchImpl: down, sleep: noSleep });
+    await expect(downClient.getCost(REQ)).rejects.toThrow(/after 3 attempts/);
+    expect(down).toHaveBeenCalledTimes(3);
+  });
+
+  test('a stalled request is aborted by the timeout and does not hang', async () => {
+    const hang = jest.fn((url, init) => new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(new Error(`timed out ${KEY}`)));
+    }));
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl: hang, sleep: noSleep, timeoutMs: 10 });
+    const error = await client.getCost(REQ).catch((err) => err);
+    expect(error.message).toMatch(/request failed/);
+    expect(error.message).not.toContain(KEY);
+    expect(hang.mock.calls[0][1].redirect).toBe('error');
+  });
+
+  test('a download cut mid-body leaves neither the file nor a .part file', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dbn-cut-'));
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('ts_event,instrument_id\n1,2\n'));
+        controller.error(new Error(`cut ${KEY}`));
+      },
+    });
+    const fetchImpl = jest.fn(async () => ({ ok: true, status: 200, body }));
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
+    const dest = path.join(dir, 'raw', 'ES', 'x.csv');
+    const error = await client.download({ ...REQ, schema: 'ohlcv-1m' }, dest).catch((err) => err);
+    expect(error.message).toMatch(/download failed/);
+    expect(error.message).not.toContain(KEY);
+    expect(fs.existsSync(dest)).toBe(false);
+    expect(fs.existsSync(`${dest}.part`)).toBe(false);
+  });
+
+  test('a non-empty output or raw folder is refused before any download', async () => {
+    const { dataRoot, out } = setup();
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, 'old.txt'), 'x');
+    const calls = [];
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl: mockFetch(() => 1, calls) });
+    await expect(fetchScript.run(base({ out }), { client, apiKey: KEY, now: NOW, dataRoot })).rejects.toThrow(
+      /not empty/
+    );
+    expect(calls.every((c) => c.url.includes('get_cost'))).toBe(true);
+    fs.rmSync(out, { recursive: true });
+    fs.mkdirSync(`${out}.raw`);
+    fs.writeFileSync(path.join(`${out}.raw`, 'old.csv'), 'x');
+    await expect(fetchScript.run(base({ out }), { client, apiKey: KEY, now: NOW, dataRoot })).rejects.toThrow(
+      /\.raw is not empty/
+    );
+  });
+});
+
+describe('what is priced is what is downloaded', () => {
+  test('the quote and the download share every field that sets the price', async () => {
+    const { dataRoot, out } = setup();
+    const calls = [];
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl: mockFetch(() => 1, calls) });
+    await fetchScript.run(base({ out, roots: 'ES' }), { client, apiKey: KEY, now: NOW, dataRoot });
+    const quotes = calls.filter((c) => c.url.includes('get_cost'))
+      .map((c) => Object.fromEntries(new URL(c.url).searchParams));
+    const loads = calls.filter((c) => c.url.endsWith('get_range'))
+      .map((c) => Object.fromEntries(new URLSearchParams(String(c.init.body))));
+    expect(quotes.length).toBe(loads.length);
+    quotes.forEach((q, i) => {
+      const { encoding, pretty_px: px1, pretty_ts: ts1, map_symbols: map, ...rest } = loads[i];
+      expect(rest).toEqual(q);
+      expect([encoding, px1, ts1, map]).toEqual(['csv', 'false', 'false', 'false']);
+    });
+  });
+
+  test('the manifest records when, what and how much', async () => {
+    const { dataRoot, out } = setup();
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl: mockFetch(() => 2) });
+    const { manifest } = await fetchScript.run(base({ out, roots: 'ES' }), { client, apiKey: KEY, now: NOW, dataRoot });
+    expect(manifest.fetch.fetched_at).toBe('2026-12-08T12:00:00.000Z');
+    expect(manifest.fetch.total_cost_usd).toBe(2 * manifest.fetch.requests.length);
+    expect(manifest.fetch.requests[0]).toEqual({
+      root: 'ES', schema: 'definition', start: '2025-11-27', end: '2025-12-01', cost_usd: 2,
+    });
+    expect(fs.existsSync(`${out}.raw`)).toBe(true);
+    expect(fs.readdirSync(path.dirname(out)).filter((n) => n.includes('.tmp-'))).toEqual([]);
+  });
+
+  test('a --to after 2025-12-01 logs the holdout warning; 2025-12-01 does not', async () => {
+    const lines = [];
+    const run = (to) => {
+      const { dataRoot, out } = setup();
+      const client = fetchScript.createClient({ apiKey: KEY, fetchImpl: mockFetch(() => 1) });
+      return fetchScript.run(base({ out, roots: 'ES', to }), {
+        client, apiKey: KEY, now: NOW, dataRoot, log: (l) => lines.push(l),
+      });
+    };
+    await run('2025-12-01');
+    expect(lines.some((l) => l.startsWith('warning'))).toBe(false);
+    await run('2025-12-02');
+    expect(lines.some((l) => l.startsWith('warning') && l.includes('holdout'))).toBe(true);
+  });
+
+  test('duplicate roots are priced once, and --out may not be the data folder itself', () => {
+    const o = { maxCostUsd: '5', to: '2026-01-01', out: 'data/cme' };
+    expect(fetchScript.resolveOptions({ ...o, roots: 'ES,ES,GC' }, NOW).roots).toEqual(['ES', 'GC']);
+    expect(() => fetchScript.resolveOptions({ ...o, out: 'data' }, NOW)).toThrow(/inside the data/);
   });
 });

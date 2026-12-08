@@ -16,8 +16,12 @@ real fetch is run later by the owner's coordinator, never by CI. What to buy and
 
 ```bash
 export DATABENTO_API_KEY=...   # the key stays in the environment; the script never prints or writes it
-node scripts/data/fetch-databento-futures.js --to 2026-12-04 --max-cost-usd 50 --price-only
+node scripts/data/fetch-databento-futures.js --to 2025-12-01 --max-cost-usd 50 --price-only
 ```
+
+Run every command from the repository root: a relative `--out` resolves against the current folder. `--to 2025-12-01`
+buys the research window only. A later `--to` is allowed (the quote plans a fetch to the purchase day), and the script
+prints a warning, because bars from 2025-12-01 on are the futures holdout: stored, never read.
 
 - `--to` (exclusive, UTC) and `--max-cost-usd` are required. `--to` after today is refused. `--max-cost-usd` above 199
   is refused (the Standard plan month is the ceiling in the quote).
@@ -26,15 +30,30 @@ node scripts/data/fetch-databento-futures.js --to 2026-12-04 --max-cost-usd 50 -
 - The script calls `metadata.get_cost` for every request it will make, prints each cost and the total, and stops
   before any download when the total is over `--max-cost-usd`. `--price-only` stops after printing.
 - The key is sent as the HTTP Basic-auth user name to `https://hist.databento.com/v0`. It is removed from every error
-  message. The Databento docs pages read for this change show the Python client; the base URL and Basic-auth scheme
-  are Databento's documented HTTP API and need one live check by the coordinator at the first real run.
+  message. The Databento docs pages read for this change show the Python client only, so the base URL and the
+  Basic-auth scheme are not confirmed by them. The coordinator checks both at the first real run with `--price-only`:
+  stop if the call is refused, and never send the key to any other host. Requests time out after 60 seconds and are
+  tried up to 3 times on a network error, a 429 or a 5xx; a 4xx other than 429 stops at once. A cost answer that is not
+  a number stops the run before any download.
 
 ## 2. Fetch
 
 Run the same command without `--price-only`. Each request asks for `encoding=csv`, `pretty_px=false`,
 `pretty_ts=false`, `stype_in=parent` and symbols `ES.FUT` (and `NQ.FUT`, `GC.FUT`), so no DBN decoder is needed.
-Raw files go to `<out>/raw/<root>/`, with `ohlcv-1m` cut into calendar-year requests. The converter refuses any price or
+Raw files go to `<out>.raw/<root>/`, with `ohlcv-1m` cut into calendar-year requests. The converter refuses any price or
 timestamp that is not a plain integer, so a request made with pretty values fails loudly.
+
+## Failure and rerun
+
+- A download is written to `<file>.part` and renamed only when the whole body arrived, so a cut download leaves no
+  raw file under its real name.
+- The dataset is written to `<out>.tmp-<pid>` and renamed to `<out>` last. A failure removes the staging folder.
+- The script refuses to start a download when `<out>` or `<out>.raw` is not empty. After a failure, delete both and
+  run again. There is no resume: **a rerun prices and downloads everything again and Databento bills the new
+  requests again**, so check `--price-only` first and keep `--max-cost-usd` at what you can pay twice.
+- The top-level manifest records `fetch.fetched_at`, `fetch.total_cost_usd` and each request with its quoted cost.
+  The quote and the download use the same dataset, symbols, schema, `stype_in` and dates; the download only adds the
+  output format (CSV, integer prices and timestamps), which Databento bills at the binary size.
 
 ## 3. Output format
 
@@ -56,7 +75,7 @@ timestamp that is not a plain integer, so a request made with pretty values fail
   these three products it is the dollars per index point or per troy ounce only when `unit_of_measure` says so; the
   roll and fill code (#424) must check the first real file before it relies on it.
 - Settlements come from the `statistics` schema ([docs](https://databento.com/docs/schemas-and-data-formats/statistics)),
-  `stat_type` 3. The last record per instrument and session date counts, and only if `stat_flags` bit 1 is set (final;
+  `stat_type` 3. The last record per instrument and session date counts, and only if `stat_flags` bit 0 (value 1) is set (final;
   [GLBX.MDP3 notes](https://databento.com/docs/venues-and-datasets/glbx-mdp3)). `session_date` is the UTC date of
   `ts_ref`, which is a date, never a local time.
 

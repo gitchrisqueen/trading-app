@@ -22,6 +22,7 @@ const DEFAULT_FROM = '2018-12-01';
 const MAX_COST_CEILING_USD = 199;
 const DATA_ROOT = path.resolve(__dirname, '..', '..', 'data');
 const DAY_MS = 86400000;
+const HOLDOUT_START_MS = Date.UTC(2025, 11, 1);
 
 const HELP = `Usage: node scripts/data/fetch-databento-futures.js --to <YYYY-MM-DD> --max-cost-usd <n> [options]
 
@@ -81,13 +82,16 @@ function resolveOptions(o, now = Date.now(), dataRoot = DATA_ROOT) {
   const from = parseDay(o.from, '--from');
   if (to > Math.floor(now / DAY_MS) * DAY_MS) throw new Error('--to is after the fetch date');
   if (from >= to) throw new Error('--from must be before --to');
-  const roots = typeof o.roots === 'string' ? o.roots.split(',') : o.roots;
-  if (roots.length === 0 || roots.some((r) => !ROOTS.includes(r))) {
+  const listed = typeof o.roots === 'string' ? o.roots.split(',') : o.roots;
+  if (listed.length === 0 || listed.some((r) => !ROOTS.includes(r))) {
     throw new Error(`--roots must be from ${ROOTS.join(',')}`);
   }
+  const roots = [...new Set(listed)];
   const out = path.resolve(o.out);
   const rel = path.relative(dataRoot, out);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('--out must be inside the data/ folder');
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error('--out must be a folder inside the data/ folder');
+  }
   return { from, to, maxCost, roots, out, priceOnly: Boolean(o.priceOnly) };
 }
 
@@ -106,40 +110,79 @@ function planRequests(root, from, to) {
   return requests.map((r) => ({ ...r, name: `${r.schema}-${dayString(r.start)}-${dayString(r.end)}.csv` }));
 }
 
-function createClient({ apiKey, fetchImpl = fetch }) {
-  const redact = redactor([apiKey]);
-  const auth = `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`;
-  const params = (r) => ({
+const MAX_ATTEMPTS = 3;
+const REQUEST_TIMEOUT_MS = 60000;
+const DOWNLOAD_TIMEOUT_MS = 30 * 60000;
+
+/** Cost and download requests share every field that sets the price; the download adds only output format. */
+function requestParams(r) {
+  return {
     dataset: DATASET, symbols: `${r.root}.FUT`, schema: r.schema, stype_in: 'parent',
     start: dayString(r.start), end: dayString(r.end),
-  });
-  async function call(url, init) {
-    let res;
-    try {
-      res = await fetchImpl(url, { ...init, headers: { Authorization: auth } });
-    } catch (err) {
-      throw new Error(`Databento request failed: ${redact(err.message)}`);
+  };
+}
+
+const DOWNLOAD_FORMAT = { encoding: 'csv', pretty_px: 'false', pretty_ts: 'false', map_symbols: 'false' };
+const retryable = (status) => status === 429 || status >= 500;
+
+function createClient({
+  apiKey, fetchImpl = fetch, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), timeoutMs,
+}) {
+  const redact = redactor([apiKey]);
+  const auth = `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`;
+  // Up to MAX_ATTEMPTS tries on a network error, a timeout, a 429 or a 5xx; anything else fails at once.
+  async function call(url, init, defaultMs = REQUEST_TIMEOUT_MS) {
+    let last = 'no attempt made';
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      let res = null;
+      try {
+        res = await fetchImpl(url, {
+          ...init,
+          headers: { Authorization: auth },
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs || defaultMs),
+        });
+      } catch (err) {
+        last = `request failed: ${redact(err.message)}`;
+      }
+      if (res !== null && res.ok) return res;
+      if (res !== null) {
+        const body = redact(await res.text().catch(() => '')).slice(0, 200);
+        last = `answered ${res.status}: ${body}`;
+        if (!retryable(res.status)) throw new Error(`Databento ${last}`);
+      }
+      if (attempt < MAX_ATTEMPTS) await sleep(1000 * attempt);
     }
-    if (!res.ok) {
-      const body = redact(await res.text().catch(() => '')).slice(0, 200);
-      throw new Error(`Databento answered ${res.status}: ${body}`);
-    }
-    return res;
+    throw new Error(`Databento ${last} (after ${MAX_ATTEMPTS} attempts)`);
   }
   return {
     async getCost(r) {
-      const qs = new URLSearchParams(params(r)).toString();
-      const cost = Number(await (await call(`${BASE_URL}/metadata.get_cost?${qs}`, { method: 'GET' })).json());
+      const qs = new URLSearchParams(requestParams(r)).toString();
+      const res = await call(`${BASE_URL}/metadata.get_cost?${qs}`, { method: 'GET' });
+      let raw;
+      try {
+        raw = await res.json();
+      } catch (err) {
+        throw new Error('Databento returned a cost that is not JSON');
+      }
+      const decimal = typeof raw === 'string' && /^\d+(\.\d+)?$/.test(raw);
+      const cost = typeof raw === 'number' || decimal ? Number(raw) : NaN;
       if (!Number.isFinite(cost) || cost < 0) throw new Error('Databento returned a cost that is not a number');
       return cost;
     },
+    /** Streams to `dest.part` and renames it only when the whole body arrived, so a cut download leaves no `dest`. */
     async download(r, dest) {
-      const body = new URLSearchParams({
-        ...params(r), encoding: 'csv', pretty_px: 'false', pretty_ts: 'false', map_symbols: 'false',
-      });
-      const res = await call(`${BASE_URL}/timeseries.get_range`, { method: 'POST', body });
+      const body = new URLSearchParams({ ...requestParams(r), ...DOWNLOAD_FORMAT });
+      const res = await call(`${BASE_URL}/timeseries.get_range`, { method: 'POST', body }, DOWNLOAD_TIMEOUT_MS);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest));
+      const part = `${dest}.part`;
+      try {
+        await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(part));
+        fs.renameSync(part, dest);
+      } catch (err) {
+        fs.rmSync(part, { force: true });
+        throw new Error(`Databento download failed: ${redact(err.message)}`);
+      }
     },
     redact,
   };
@@ -165,7 +208,17 @@ async function run(options, deps = {}) {
   }
   if (settings.priceOnly) return { total, requests, manifest: null };
 
-  const raw = (r) => path.join(settings.out, 'raw', r.root, r.name);
+  const rawDir = `${settings.out}.raw`;
+  for (const dir of [settings.out, rawDir]) {
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length > 0) {
+      const name = path.relative(process.cwd(), dir);
+      throw new Error(`${name} is not empty; move or delete it first (a rerun is billed again)`);
+    }
+  }
+  if (settings.to > HOLDOUT_START_MS) {
+    log('warning: --to is after 2025-12-01; bars from that day are the futures holdout: stored, never read');
+  }
+  const raw = (r) => path.join(rawDir, r.root, r.name);
   for (const r of requests) await client.download(r, raw(r));
   const defs = new Map();
   const settlements = [];
@@ -187,6 +240,13 @@ async function run(options, deps = {}) {
     bars,
     settlements,
     source: `Databento ${DATASET} ohlcv-1m, definition, statistics (CSV); fetched to ${dayString(settings.to)}`,
+    fetch: {
+      fetched_at: new Date(deps.now === undefined ? Date.now() : deps.now).toISOString(),
+      total_cost_usd: total,
+      requests: requests.map((x) => ({
+        root: x.root, schema: x.schema, start: dayString(x.start), end: dayString(x.end), cost_usd: x.cost,
+      })),
+    },
   });
   const { contracts, bar_rows: barRows } = manifest.summary;
   log(`wrote ${contracts} contracts, ${barRows} bar rows to ${path.relative(process.cwd(), settings.out)}`);
@@ -207,4 +267,6 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, resolveOptions, planRequests, createClient, run, redactor, MAX_COST_CEILING_USD };
+module.exports = {
+  parseArgs, resolveOptions, planRequests, requestParams, createClient, run, redactor, MAX_COST_CEILING_USD,
+};

@@ -192,7 +192,7 @@ function addBars(lines, defs, acc) {
 /**
  * Final settlement prices from a statistics CSV: an array of { symbol, instrumentId, sessionDate, price, flags },
  * sorted by symbol and date. For each instrument and session date the LAST settlement record counts (earlier ones are
- * preliminary); it is kept only if its final flag (stat_flags bit 1) is set. Counts the rest in `.notFinal`.
+ * preliminary); it is kept only if its final flag (stat_flags bit 0, value 1) is set. Counts the rest in `.notFinal`.
  */
 function loadSettlements(lines, defs) {
   const what = 'statistics';
@@ -248,9 +248,29 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
  * Writes the dataset under outDir:
  *   <root>/<symbol>/bars.csv and manifest.json (the format loadBars reads, resolution "1"),
  *   definitions.csv, settlements.csv, and a top-level manifest.json with the sha256 of every file above.
- * The caller makes sure outDir is under the gitignored data/ folder (the fetch script does).
+ * The caller makes sure outDir is under the gitignored data/ folder (the fetch script does). Files are written to a
+ * staging folder beside outDir and renamed into place last, so a failure leaves no outDir that looks complete. A
+ * non-empty outDir is refused (OUT_EXISTS). `fetch` (optional) is recorded in the manifest as provenance.
  */
-function writeDataset({ outDir, defs, bars, settlements, source }) {
+function writeDataset({ outDir, defs, bars, settlements, source, fetch }) {
+  if (fs.existsSync(outDir) && fs.readdirSync(outDir).length > 0) {
+    fail('OUT_EXISTS', `${path.basename(outDir)} is not empty; move or delete it first`);
+  }
+  const staging = `${outDir}.tmp-${process.pid}`;
+  fs.rmSync(staging, { recursive: true, force: true });
+  try {
+    const top = writeInto(staging, { defs, bars, settlements, source, fetch });
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.renameSync(staging, outDir);
+    return top;
+  } catch (err) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+function writeInto(dir, { defs, bars, settlements, source, fetch }) {
+  const outDir = dir;
   const files = {};
   const put = (rel, text, extra = {}) => {
     const target = path.join(outDir, rel);
@@ -301,6 +321,7 @@ function writeDataset({ outDir, defs, bars, settlements, source }) {
       settlements: settlements.length,
       settlements_not_final: settlements.notFinal || 0,
     },
+    ...(fetch === undefined ? {} : { fetch }),
     files,
   };
   fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(top, null, 2)}\n`);

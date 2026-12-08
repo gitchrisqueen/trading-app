@@ -191,6 +191,29 @@ describe('writeDataset and the loader', () => {
     expect(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).format).toBe('cme-futures-1');
   });
 
+  test('a non-empty outDir is refused and an empty one is replaced', () => {
+    const dir = tmp();
+    const defs = data.loadDefinitions(DEFS, ['ES']);
+    const out = path.join(dir, 'ds');
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, 'old.txt'), 'x');
+    const args = { outDir: out, defs, bars: new Map(), settlements: [], source: 's' };
+    expect(() => data.writeDataset(args)).toThrow(/not empty/);
+    fs.rmSync(path.join(out, 'old.txt'));
+    const top = data.writeDataset({ ...args, fetch: { fetched_at: 'x' } });
+    expect(top.fetch).toEqual({ fetched_at: 'x' });
+    expect(fs.existsSync(path.join(out, 'manifest.json'))).toBe(true);
+  });
+
+  test('a failure while writing leaves no outDir and no staging folder', () => {
+    const dir = tmp();
+    const defs = data.loadDefinitions(DEFS, ['ES']);
+    const bars = new Map([['NOPE', { rows: ['1,1,1,1,1,1'], fromMs: 1, toMs: 1 }]]);
+    const out = path.join(dir, 'ds');
+    expect(() => data.writeDataset({ outDir: out, defs, bars, settlements: [], source: 's' })).toThrow();
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
   test('readLines streams a file by lines across chunk edges', () => {
     const dir = tmp();
     const file = path.join(dir, 'x.csv');
