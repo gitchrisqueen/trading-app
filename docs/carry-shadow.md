@@ -3,15 +3,16 @@
 Issues #405 and #406, part of #401. The carry shadow runs the frozen carry rule on the main market's public funding
 and places its orders on one Deribit **test-network** sub-account. It is unjudged: the carry paper test (#72) stays
 the only verdict for carry. It tests the order path (placement, fills, refusals, restarts), not the strategy's edge.
-It uses test funds only, makes a few dozen HTTP requests a day, and cannot reach any host but `test.deribit.com` with
-its key. The unit templates come with #407.
+It uses test funds only. It makes a few HTTP requests for each decision try (at most 12 tries a day) and for each
+order, and its key can reach no host but `test.deribit.com`. The unit templates come with #407.
 
 Code: `scripts/testnet/carry-shadow.js`, `src/testnet/`, and the order log `src/orderlog.js`
 ([order-log.md](order-log.md)).
 
 ## Commands
 
-The script runs from the source tree with plain Node; no build is needed.
+The script runs from the repository root with plain Node 18 or later (CI uses Node 22; it needs the global `fetch`).
+It loads only Node's built-in modules and files under `src/`, so it needs no build and no `npm ci`.
 
 ```bash
 node scripts/testnet/carry-shadow.js --preflight   # start checks only: no order, no log
@@ -26,7 +27,12 @@ cannot order. The kill switch is read only by `--orders`.
 |---|---|
 | 0 | `--preflight` passed; or the kill switch closed the position (`--orders`); `--dry-run` and `--orders` otherwise run until stopped |
 | 1 | A start check refused or failed; or the kill switch could not read the position or did not end flat |
-| 2 | Bad arguments or setup: a wrong flag, a bad `CARRY_SHADOW_LOG` or log directory, a missing or relative `CARRY_SHADOW_KILL_FILE` |
+| 2 | Bad arguments or setup: a wrong flag, a bad `CARRY_SHADOW_LOG` or log directory, a missing or relative `CARRY_SHADOW_KILL_FILE`; or any uncaught error while running (printed as `carry-shadow: <message>` on stderr) |
+
+Under a unit, use `Restart=on-failure` with `RestartSec=60`, and a start limit such as `StartLimitIntervalSec=3600`
+with `StartLimitBurst=5`. Exits 1 and 2 restart the process: a test network that stays down, or a kill switch that
+cannot close, restarts up to the limit and then the unit stays failed. It shows in `systemctl --user --failed` and its
+journal says why. Fix the cause, then `systemctl --user reset-failed <unit>` and start it again.
 
 ## Settings
 
@@ -66,9 +72,18 @@ At 08:00 UTC the shadow decides (tries from 08:00:05 to 08:01:50). A healthy day
 | `halted` | Orders are halted (see below); the shadow still decides and logs |
 | `missed` | No try succeeded (clock, data or exchange error); `detail` says why. It prints no ALERT line |
 
-**Watch for:** lines starting `ALERT carry-shadow |` (the script) or `[OrderLog] ALERT |` (the log), any
-`outcome=` other than `filled`, `hold` or `skip`, and a day with no STATUS line by 08:05 UTC, which means the process
-is not running. The person who runs the test-network accounts (#401) owns these alerts.
+**Watch for:**
+- lines starting `ALERT carry-shadow |` (the script) or `[OrderLog] ALERT |` (the log);
+- any `outcome=` other than `filled`, `hold` or `skip` (`halted` and `missed` print no ALERT line);
+- a day with no STATUS line by 08:05 UTC. Its causes: the process is not running (check the unit is `active` and
+  its newest journal line); it restarted on a day already decided (a `... already has a decision line ...` line);
+  the kill switch stopped it (exit 0); or it started after 08:01:50, so its first decision is the next day.
+
+An `[OrderLog] ALERT | Could not write an order event (<kind>) ...` line means that event is not in the log. When
+the kind is `order_sent`, `order_accepted`, `fill` or `position`, the next reconcile compares against an incomplete
+log: check the exchange position against the last `position` line, and reset with the kill switch if they differ.
+
+The person who runs the test-network accounts (#401) owns these alerts.
 
 ## Orders, in short
 
@@ -83,15 +98,19 @@ is not running. The person who runs the test-network accounts (#401) owns these 
 
 ## ALERT lines and what to do
 
-| ALERT text (after `ALERT carry-shadow \| `) | Cause | Orders | Action |
+| ALERT text (after `ALERT carry-shadow \| `) | Cause | Orders halted? Last `position` line | Action |
 |---|---|---|---|
-| `the exchange position <p> USD differs from the order log's <l> USD by more than 10 USD: no order until a person checks it ...` | At start or before the day's order, the exchange position is not the log's last `position` line (0 for a new log) | Halted for the life of the process | Find out why (a crash mid-order, a manual trade). Then reset with the kill switch (below) |
-| `the position could not be read: <reason>` | `private/get_position` failed | At start: no change, the daily check still runs. After an order: halted (`unconfirmed`). In the kill switch: exit 1 | Check the exchange and the key, then restart. After `unconfirmed`, reset with the kill switch |
-| `carry-shadow\|rebalance: sell <n> USD was refused (<reason>); no retry` (or `buy`, `complete`, `close`) | The exchange or the client refused, or the request failed | Not halted; tomorrow trades again | Read the reason (exchange error code). Fix funds or limits on the test site |
-| `<label>: the fills could not be read (<reason>); the order's filled amount is used` | `private/get_user_trades_by_order` failed | Not halted | None; the position read decides |
-| `the position <p> USD is not within 10 USD of the target <t> USD` | Fills fell short even after the completion | Not halted; the `position` line records the real position | None; tomorrow's order covers the gap |
-| `the kill switch did not close the position (now <p> USD)` | The close was refused or partly filled | Exits 1 | Close on the test site, then run the kill switch again so a flat `position` line is written |
-| `API shape: <method> has no "<field>"` | The exchange's reply lacks a field the shadow reads | That try fails; a start check exits 1 | The API changed or a field name is wrong: fix the code, do not work around it |
+| `the exchange position <p> USD differs from the order log's <l> USD by more than 10 USD: no order until a person checks it ...` | At start or before the day's order, the exchange position is not the log's last `position` line (0 for a new log) | Halted for the life of the process (STATUS `halted`). Last `position` line unchanged | Find out why (a crash mid-order, a manual trade). Then reset with the kill switch (below) |
+| `the position could not be read: <reason>` | `private/get_position` failed | At start: not halted, the daily check still runs. After an order: halted, STATUS `unconfirmed` with detail `the position after the order could not be read`, and **no** `position` line is written. In the kill switch: exit 1 | Check the exchange and the key, then restart. After `unconfirmed`, reset with the kill switch |
+| `carry-shadow\|rebalance: sell <n> USD was refused (<reason>); no retry` (or `buy`, `complete`, `close`) | The exchange or the client refused, or the request failed | Not halted; tomorrow trades again. A `position` line is written, and an off-target ALERT usually follows (STATUS `refused`) | Read the reason (exchange error code). Fix funds or limits on the test site |
+| `<label>: the fills could not be read (<reason>); the order's filled amount is used` | `private/get_user_trades_by_order` failed | Not halted. The `position` line is written as usual | None; the position read decides |
+| `the position <p> USD is not within 10 USD of the target <t> USD` | After the order (and its completion, if any) the position is more than 10 USD from the target: a short fill, a zero fill or a refusal | Not halted. A `position` line with reason `off target` records the real position | None; tomorrow's order covers the gap |
+| `the kill switch did not close the position (now <p> USD)` | The close was refused or partly filled | Exits 1. A `position` line with reason `kill switch` records the real position | Close on the test site, then run the kill switch again so a flat `position` line is written |
+| `API shape: <method> has no "<field>"` | The exchange's reply lacks a field the shadow reads | That try fails; a start check exits 1. No `position` line | The API changed or a field name is wrong: fix the code, do not work around it |
+
+A position within 10 USD of the target counts as reached (`filled`, reason `confirmed`). After a partial fill the
+completion is sent for any residual, even one contract; only when the completion itself fills short can a residual
+of 10 USD or less be recorded as `confirmed`.
 
 `halt` never clears inside a running process. A test-site flatten by hand followed by a restart does **not** clear it
 either: the log still holds the old position. Reset with the kill switch, which records the flat position.
@@ -111,12 +130,15 @@ on the test site by hand, and run the kill switch once it is back so the flat po
 
 ## Restarts and crashes
 
-- **Killed after `order_sent`, before the `position` line.** If the order filled, the exchange no longer matches the
-  log, so the next start prints the drift ALERT and halts. Reset with the kill switch. If it did not fill, the next
-  start matches and goes on.
+- **Killed after `order_sent`, before the `position` line.** If more than 10 USD filled, the exchange no longer
+  matches the log, so the next start prints the drift ALERT and halts: reset with the kill switch. If 10 USD or less
+  filled, the difference is within the tolerance, so there is no ALERT and no halt, and the log is 10 USD stale until
+  the next `position` line. If nothing filled, the next start matches and goes on. Step: after any crash or kill,
+  compare the exchange position with the last `position` line by hand, and reset with the kill switch if they
+  differ.
 - **Killed after the `decision` line, before the order.** A restart on the same day sees the decision line and
   places no order that day, and that day has no `status` line. The position stays off target until the next day's
-  decision.
+  decision. Step: none; expect no `status` line for that day, and the next day trades.
 - **Killed mid-line.** The next start ends the partial line; reading prints one `[OrderLog] ALERT | Line <n> of the
   order log is not JSON ...` line and skips it.
 
