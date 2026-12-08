@@ -1,0 +1,126 @@
+# Deploys the public test dashboard (issues #530 and #533) to GitHub Pages: the static site under site/, with the
+# newest dashboard.json of the dashboard-data branch laid over site/data/. site/README.md (added by #543, the publish
+# pull request) has the data contract, the leak check, the publisher's runbook and the rollback.
+#
+# Pages stays off until the owner turns it on (Settings, Pages, Source: GitHub Actions). Until then the
+# configure-pages step fails and nothing is deployed; this workflow never turns Pages on.
+#
+# Triggers. GitHub reads a push-triggered workflow from the pushed commit. The dashboard-data branch holds only
+# dashboard.json, so a push to it starts this workflow only if that commit also carries this file. For that reason
+# the publish script (scripts/dashboard/publish.sh, added by #543) starts a run with workflow_dispatch on the default
+# branch after each data push. The push trigger stays as the issue's contract names it.
+#
+# Operator runbook. Look at the run's log in Actions, Pages, and at the deployment history of the github-pages
+# environment. Each run deploys the whole site afresh; GitHub offers no redeploy of an older artifact.
+#   - Run it again: Actions, Pages, Run workflow on master, or `gh workflow run pages.yml --ref master`.
+#   - Roll back the data: push the last good dashboard.json, as the only file of a commit, to dashboard-data, then run
+#     the workflow again. Roll back the site: revert the bad commit on master, then run the workflow again. A leak:
+#     turn Pages off first (Settings, Pages), then delete dashboard-data, then fix.
+#   - "No dashboard-data branch" (a warning and a line in the run summary): the SAMPLE was deployed. Expected before
+#     the first publish; afterwards the branch was deleted. Restore it by running the publisher, then run again.
+#   - "could not list the branches of origin", or a failed git fetch: a GitHub or network fault. Nothing was deployed
+#     and the last deploy stays live. Run again later.
+#   - "dashboard-data has no regular file dashboard.json at its root" or "dashboard.json is larger than 2 MiB": the
+#     data branch is malformed. Nothing was deployed. Publish again, or push a good one-file commit, then run again.
+#   - "<file> is not valid JSON", "<file> fails the schema" or a leak-check error (it names the field and the kind,
+#     never the text): nothing was deployed and the last deploy stays live. Fix the export or the sample, then run.
+#   - configure-pages fails: Pages is off, or its source is not GitHub Actions. Nothing was deployed.
+#
+# Security. The job checks out the default branch, never the data branch, and runs no code from the data branch:
+# dashboard.json is copied as a file and read as data. No `${{ }}` expression takes a value from it. The job uses no
+# secret. The fetch is unauthenticated (persist-credentials: false), which works while the repository is public.
+# The leak check below is the public part of the rule in src/dashboard/leak.js. The private denylist is applied
+# when the file is exported, not here.
+
+name: Pages
+
+on:
+  push:
+    branches: [ dashboard-data ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time, never cancelled: a run in flight finishes, and of the runs waiting only the newest is kept.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Lay dashboard.json from the dashboard-data branch over site/data/
+        # A missing branch is not an error: the site then ships with its SAMPLE fallback. Any other failure stops
+        # the run, so a fetch problem never silently publishes the sample in place of live data.
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc=0
+          git ls-remote --exit-code --heads origin dashboard-data > /dev/null || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::No dashboard-data branch: the site ships with its SAMPLE fallback."
+            echo "No dashboard-data branch: this deploy publishes the SAMPLE." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          elif [ "$rc" -ne 0 ]; then
+            echo "::error::could not list the branches of origin (git ls-remote exit $rc)"
+            exit 1
+          fi
+          git fetch --no-tags --depth 1 origin dashboard-data
+          # A regular file only (mode 100644): never a link, a folder or a submodule.
+          entry="$(git ls-tree FETCH_HEAD -- dashboard.json)"
+          case "$entry" in
+            "100644 blob "*) ;;
+            *) echo "::error::dashboard-data has no regular file dashboard.json at its root"; exit 1 ;;
+          esac
+          size="$(git cat-file -s FETCH_HEAD:dashboard.json)"
+          if [ "$size" -gt 2097152 ]; then
+            echo "::error::dashboard.json is larger than 2 MiB ($size bytes)"
+            exit 1
+          fi
+          git show FETCH_HEAD:dashboard.json > site/data/dashboard.json
+          echo "Laid dashboard.json ($size bytes) from dashboard-data@$(git rev-parse --short FETCH_HEAD)."
+
+      - name: Leak check of the data the site publishes
+        # The schema check and assertPublicSafe on the live file (when there is one) and on the committed sample.
+        # A failure names the file, the field path and the kind of leak, never the text.
+        run: |
+          node -e '
+            const fs = require("fs");
+            const {assertPublicSafe} = require("./src/dashboard/leak");
+            const {validateDashboard} = require("./src/dashboard/schema");
+            for (const file of ["site/data/dashboard.json", "site/data/dashboard.sample.json"]) {
+              if (file.endsWith("/dashboard.json") && !fs.existsSync(file)) continue;
+              let doc;
+              try {
+                doc = JSON.parse(fs.readFileSync(file, "utf8"));
+              } catch (err) {
+                throw new Error(`${file} is not valid JSON`);
+              }
+              const problems = validateDashboard(doc);
+              if (problems.length) throw new Error(`${file} fails the schema: ${problems.join("; ")}`);
+              assertPublicSafe(doc);
+              console.log(`${file}: schema and leak check pass`);
+            }'
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/
+
+      - id: deployment
+        uses: actions/deploy-pages@v5
