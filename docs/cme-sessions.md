@@ -62,10 +62,12 @@ they read no data. The read guard belongs to the data part (#423).
 
 A session close that no CME document states is not in the code. It is an entry of a private overlay file stored
 **with the dataset**, outside the repository: `<dataset>/calendar-overlay.json`. The file is not one of the dataset
-manifest's files, so adding it does not change the manifest or its sha256. Its sha256 is recorded with the other
-private records, in the public records hash file `eval/futures-records.sha256`, as the line
-`<sha256>  calendar-overlay.json`. A hash discloses no value; the overlay's dates, closes and reasons never enter the
-repository, its PRs or its issues.
+manifest's files, so adding it does not change the manifest or its sha256. The same file is also a record of the
+private records store ([futures-holdout.md](futures-holdout.md), "Where the T28 records live"), committed there as
+`calendar-overlay.json`, so the public records hash file `eval/futures-records.sha256` lists it like every other
+record: the line `<salted sha256>  calendar-overlay.json`, where the digest is `sha256(<salt> "\n" <file bytes>)` with
+the store's `records.salt`. Without the salt the line discloses no value; the overlay's dates, closes and reasons never
+enter the repository, its PRs or its issues.
 
 Schema (`cme-calendar-overlay/1`):
 
@@ -80,31 +82,40 @@ an `early` entry for its root (`verified: false`); on a table date it sets that 
 the entry left it out. It may replace a rule close only on a date no listed CME document covers; on a covered date, or
 for a root a holiday closes, it is refused (`OVERLAY_CONFLICT`).
 
-`loadCalendarOverlay(dataset)` reads the file, checks its sha256 against the recorded one before it parses it, then
-checks the schema. Refusals, each with its own `code` (a `CalendarOverlayError`), naming the file and never a value:
+`loadCalendarOverlay(dataset, {recordsDir})` finds the store (`recordsDir`, else `FUTURES_RECORDS_DIR`), checks its
+shape as every records command does (`checkShape` in `recordsstore.js`: mode 0700, a git repository with no remote,
+outside this repository) and reads its salt. It then reads the dataset's copy of the overlay, computes its salted digest
+with the records code (`saltedDigest`) and compares it with the line for `calendar-overlay.json` in
+`eval/futures-records.sha256`, before it parses the file; then it checks the schema. Refusals, each with its own `code`
+(a `CalendarOverlayError`), naming the file and never a value:
 
 | Code | Cause |
 |---|---|
-| `OVERLAY_UNRECORDED` | The records hash file cannot be read, or has no line (or two lines) for `calendar-overlay.json` |
+| `OVERLAY_NO_STORE` | No store is named, or it fails the shape check, or it has no valid `records.salt` |
+| `OVERLAY_UNRECORDED` | The records hash file cannot be read, is not in the records format, or lists no `calendar-overlay.json` |
 | `OVERLAY_MISSING` | The dataset has no readable `calendar-overlay.json` |
-| `OVERLAY_HASH` | The file's sha256 differs from the recorded one |
+| `OVERLAY_HASH` | The salted digest of the dataset's copy differs from the one the hash file lists |
 | `OVERLAY_INVALID` | Not the schema above |
 | `OVERLAY_CONFLICT` | An entry replaces a close a CME document states for that date, or opens a root a holiday closes |
 
 Who loads it: the futures run (`loadSeries` in `futuresrun.js`, before any bar is read), the holdout command (before
-the read opens, so a refusal spends nothing), and `scripts/data/check-cme-calendar.js`. All take the dataset directory
-they already have; the holdout uses the frozen dataset's overlay. The table functions take only a
+the read opens, so a refusal spends nothing), and `scripts/data/check-cme-calendar.js` (`--records-dir`). All take the
+dataset directory they already have; the holdout uses the frozen dataset's overlay, checked against the store the read
+is logged to (its `--records-dir`; inside the read, `loadSeries` takes that store from the open grant). The table functions take only a
 `loadCalendarOverlay` result. A direct call of `reconciledCalendar` on real data must pass `{overlay}`; without it a
 short session only the overlay lists is refused as an unlisted short session.
 
-The records hash file is `eval/futures-records.sha256`, or the file the `FUTURES_RECORDS_HASH_FILE` environment
-variable names. Tests set that variable to a test-only hash file (`setupTests.js`), and every synthetic dataset
-carries the synthetic overlay `__tests__/fixtures/calendar-overlay.synthetic.json`, whose dates and closes are
-invented. No test, synthetic set or fixture needs the real overlay.
+Tests: inside a Jest run only, `FUTURES_RECORDS_DIR` is ignored and the folder `FUTURES_OVERLAY_TEST_RECORDS` names
+(`setupTests.js` sets it to `__tests__/fixtures/overlay-records/`: a synthetic salt and hash file) gives the salt when
+no store is named, and the default hash file. Every synthetic dataset carries the synthetic overlay
+`__tests__/fixtures/calendar-overlay.synthetic.json`, whose dates and closes are invented. No test, synthetic set or
+fixture needs the real overlay or a real store. Outside Jest the variable is ignored.
 
-To change the overlay: edit the file in the dataset directory, then record its new sha256 in the records hash file in
-a public PR (the hash only). A run refuses (`OVERLAY_HASH`) until both match. Roll back by restoring the previous file
-(its hash is the one recorded).
+To change the overlay: edit the file in the dataset directory, copy it into the store as `calendar-overlay.json` and
+commit it there, then publish the hashes (`npm run eval:futures-records -- --records-dir <records-dir> --write`) in a
+public PR (the hash file only). A run refuses (`OVERLAY_HASH`) until the dataset's copy matches the published line.
+Roll back by restoring the previous file in both places (the store keeps it in its history; never rewrite that
+history) and publishing again.
 - `reconcile(sessions, table)` reports weekdays with no bars and no table entry (`missingUnexplained`), table holidays
   that have bars (`holidaysWithBars`), and short sessions the table does (`shortListed`) or does not
   (`shortUnlisted`) list. `assertReconciled` throws on the first and the last kind, so a missing holiday is never read

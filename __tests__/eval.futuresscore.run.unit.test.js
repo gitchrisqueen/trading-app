@@ -25,6 +25,7 @@ const {normaliseConfig, runFromConfig} = require('../scripts/backtest/run');
 const costsCommand = require('../scripts/backtest/walkforward-costs2x');
 const command = require('../scripts/eval/futures-score');
 const {ZONE_LINE_EXITS} = require('./fixtures/harness');
+const {makeStore} = require('./fixtures/records-store');
 const {scenario, warmupSentinel, TIMEFRAMES, INSTRUMENT} = require('./fixtures/backtest-scenario');
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
@@ -35,7 +36,9 @@ const MINUTE = 60000;
 const KEYS = F.CELLS.map(c => c.key);
 
 describe('six cells read from a walk-forward folder and its doubled-cost re-run', () => {
+    // `dir` is the private records store (issue #572): every input and output of the score is inside it
     let dir;
+    let publicRepo;
     let trialsDir;
     let wfDir;
     let logFile;
@@ -58,7 +61,8 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
     beforeAll(async () => {
         // The engine logs once per run that it refuses to repeat a finished bracket (docs/testing.md); not under test
         jest.spyOn(console, 'warn').mockImplementation(() => {});
-        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'futures-run-'));
+        dir = makeStore(fs.mkdtempSync(path.join(os.tmpdir(), 'futures-run-')));
+        publicRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'futures-run-public-'));
         trialsDir = path.join(dir, 'trials');
         s = scenario();
         const bars = [warmupSentinel(s.replayFrom)].concat(s.bars);
@@ -91,15 +95,16 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
         }
         logFile = path.join(dir, 'walkforward.log');
         fs.writeFileSync(logFile, '[walkforward] fold 1/1 train c01\n[walkforward] fold 1/1 test with c01\n');
-        expect(await costsCommand.main([wfDir, '--id', 'c2x', '--writer', 'w2'],
+        expect(await costsCommand.main([wfDir, '--id', 'c2x', '--writer', 'w2', '--records-dir', dir],
             {trial: {trialsDir, git: GIT}, print: () => {}})).toBe(0);
-        cellArgs = KEYS.flatMap(cell => ['--cell', cell.replace('-', ':'), '--walkforward', wfDir, '--costs2x', dbl(),
-            '--log', logFile]);
+        cellArgs = ['--records-dir', dir].concat(KEYS.flatMap(cell => ['--cell', cell.replace('-', ':'),
+            '--walkforward', wfDir, '--costs2x', dbl(), '--log', logFile]));
     }, 120000);
 
     afterAll(() => {
         console.warn.mockRestore();
         fs.rmSync(dir, {recursive: true, force: true});
+        fs.rmSync(publicRepo, {recursive: true, force: true});
     });
 
     test('each cell is read through the checks of the single score, and the pool is not a pass', () => {
@@ -218,7 +223,8 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
             expect(lines.some(l => /FAIL A2 min_trades: value 6\.000, needs >= 100\.000/.test(l))).toBe(true);
             expect(lines.filter(l => /\] CELL /.test(l))).toHaveLength(6);
             expect(lines[lines.length - 1])
-                .toBe(`[futures-score] Wrote futures-score.json in ${path.join(out, 'fs1')}`);
+                .toBe(`[futures-score] Wrote futures-score.json in ${path.join(out, 'fs1')} (the records store: ` +
+                    'commit it there)');
             const written = readJson(path.join(out, 'fs1', 'futures-score.json'));
             expect(written).toMatchObject({id: 'fs1', writer: 'w3', kind: 'futures_score', status: 'fail',
                 days_per_year: 252, version: 1});
@@ -230,7 +236,7 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
         test('the file also holds the verdicts and the provenance the holdout gate reads (#525)', () => {
             const holdout = require('../src/backtest/futuresholdout');
             const {freezeBlock, PROSE} = require('./fixtures/futures-holdout-setup');
-            const repo = path.join(dir, 'repo');
+            const repo = path.join(publicRepo, 'repo-525');
             const configs = {};
             fs.mkdirSync(path.join(repo, F.CONFIG_DIR), {recursive: true});
             for (const key of KEYS) {
@@ -260,9 +266,9 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
                 // the fixture's trials ran at commit a...a on a clean tree: 2 walk-forward and 1 doubled-cost, x 6
                 trial_code: [{commit: 'a'.repeat(40), dirty: false, trials: 18}],
                 ledger_sha256: F.ledgerFingerprint(trials.loadLedgers(trialsDir)), ledger_n: written.ledger.n,
-                // the inputs relative to the repository root (#529); this fixture keeps them outside it
-                cells: KEYS.map(cell => ({cell, walk_forward: '../walkforward/wf-int',
-                    costs2x: '../walkforward/wf-int/costs2x/c2x', log: '../walkforward.log', config12: null}))});
+                // the inputs relative to the records store (#529, #572)
+                cells: KEYS.map(cell => ({cell, walk_forward: 'walkforward/wf-int',
+                    costs2x: 'walkforward/wf-int/costs2x/c2x', log: 'walkforward.log', config12: null}))});
             expect(written.ledger.sha256).toBe(written.provenance.ledger_sha256);
             expect(written.inputs['es-daily'].trial_code).toEqual([{commit: 'a'.repeat(40), dirty: false, trials: 3}]);
             expect(lines[lines.length - 2]).toBe(`[futures-score] For the holdout gate: pooled fail, A8 ${a8}; ` +
@@ -270,8 +276,9 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
                 '0 of 6 configs match their walk-forward');
             // The holdout command's gate reads this file and refuses it: the pooled result failed
             const freeze = holdout.parseHoldoutFreeze(fs.readFileSync(docPath, 'utf8'));
-            expect(() => holdout.checkScore({file: path.join(out, 'fs-rec', 'futures-score.json'), repoRoot: dir,
-                freeze, head: 'c'.repeat(40), git: () => ''})).toThrow(expect.objectContaining({code: 'SCORE_FAILED'}));
+            expect(() => holdout.checkScore({file: path.join(out, 'fs-rec', 'futures-score.json'), repoRoot: repo,
+                recordsRoot: dir, freeze, head: 'c'.repeat(40), git: () => ''}))
+                .toThrow(expect.objectContaining({code: 'SCORE_FAILED'}));
 
             // Without a freeze block and with a dirty tree, the file says so and the line too
             const dirty = (args) => (args[0] === 'rev-parse' ? `${'c'.repeat(40)}\n` : ' M src/app.js\n');
@@ -288,21 +295,22 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
             const {FUTURES_BOUNDARY_MS} = require('../src/backtest/futuresguard');
             const {loadHistory} = require('../src/backtest/historicalconnector');
             const {freezeBlock, PROSE} = require('./fixtures/futures-holdout-setup');
-            // The scratch folder is the repository root here, so the walk-forward folder and its log are inside it
+            // The walk-forward folder and its log are inside the records store; the configs are the public repo's
+            const repo = path.join(publicRepo, 'repo-529');
             const configs = {};
-            fs.mkdirSync(path.join(dir, F.CONFIG_DIR), {recursive: true});
+            fs.mkdirSync(path.join(repo, F.CONFIG_DIR), {recursive: true});
             for (const key of KEYS) {
                 const text = `{"family": "fsd-${key}"}\n`;
-                fs.writeFileSync(path.join(dir, F.CONFIG_DIR, `fsd-${key}.walkforward.json`), text);
+                fs.writeFileSync(path.join(repo, F.CONFIG_DIR, `fsd-${key}.walkforward.json`), text);
                 configs[key] = sha256(text);
             }
-            const docPath = path.join(dir, 'prereg-529.md');
+            const docPath = path.join(repo, 'prereg-529.md');
             const docText = PROSE + freezeBlock({configs, manifest: sha256(fs.readFileSync(path.join(dir,
                 'manifest.json')))});
             fs.writeFileSync(docPath, docText);
             const git = (args) => (args[0] === 'rev-parse' ? `${'c'.repeat(40)}\n` : '');
             expect(run(['--id', 'fs-529', '--writer', 'w3', '--out', path.join(dir, 'reports'), ...cellArgs],
-                options({repoRoot: dir, docPath, git})).code).toBe(1);
+                options({repoRoot: repo, docPath, git})).code).toBe(1);
             const written = fs.readFileSync(path.join(dir, 'reports', 'fs-529', 'futures-score.json'), 'utf8');
             expect(JSON.parse(written).provenance.cells[0]).toEqual({cell: 'es-daily',
                 walk_forward: 'walkforward/wf-int', costs2x: 'walkforward/wf-int/costs2x/c2x', log: 'walkforward.log',
@@ -313,7 +321,8 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
             const gate = (text) => {
                 const file = `reports/edited-${++n}.json`;
                 fs.writeFileSync(path.join(dir, file), text);
-                return holdout.recomputeScore({score: {file, sha256: sha256(text)}, repoRoot: dir, docText, git,
+                return holdout.recomputeScore({score: {file, sha256: sha256(text)}, repoRoot: repo, recordsRoot: dir,
+                    docText, git,
                     trialsDir, rescore: F.scoreWithRecord, scoreOptions: {reference: null, seeds: 20,
                         loadHistory: (o) => {
                             loads.push(o);
@@ -390,10 +399,12 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
             try {
                 scored.mockReturnValueOnce(Object.assign({status: 'pass', passes: true, failed: [], pooled: block,
                     instruments: [], cells: []}, record));
-                expect(run(['--id', 'fs-pass', '--writer', 'w', '--out', path.join(dir, 'o2')], {}).code).toBe(0);
+                expect(run(['--id', 'fs-pass', '--writer', 'w', '--records-dir', dir, '--out', path.join(dir, 'o2')],
+                    {}).code).toBe(0);
                 scored.mockReturnValueOnce(Object.assign({status: 'input_error', passes: false, failed: [],
                     pooled: block, instruments: [], cells: []}, record));
-                const bad = run(['--id', 'fs-bad', '--writer', 'w', '--out', path.join(dir, 'o2')], {});
+                const bad = run(['--id', 'fs-bad', '--writer', 'w', '--records-dir', dir, '--out',
+                    path.join(dir, 'o2')], {});
                 expect(bad.code).toBe(2);
                 expect(bad.lines[0]).toBe('[futures-score] POOLED OUT-OF-SAMPLE RESULT (decides, with A8): ' +
                     'INPUT ERROR');
@@ -414,9 +425,9 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
                 .toThrow(/Cell es-daily needs --walkforward, --costs2x and --log/);
             expect(() => run(['--id', 'x', '--writer', 'w', '--cell', 'es:daily', '--walkforward', 'w',
                 '--costs2x', 'c', '--log', 'l', '--config', 'zz'], {})).toThrow(/--config takes the first 12 hex/);
-            expect(() => run(['--id', 'x', '--writer', 'w', '--out', path.join(dir, 'o3'), '--cell', 'es:daily',
-                '--walkforward', 'w', '--costs2x', 'c', '--log', 'l', '--config', 'abcdef012345'], {}))
-                .toThrow(/exactly six cells/);
+            expect(() => run(['--id', 'x', '--writer', 'w', '--records-dir', dir, '--out', path.join(dir, 'o3'),
+                '--cell', 'es:daily', '--walkforward', path.join(dir, 'w'), '--costs2x', path.join(dir, 'c'), '--log',
+                path.join(dir, 'l'), '--config', 'abcdef012345'], {})).toThrow(/exactly six cells/);
             expect(command.parseArgs(['--cell', 'NQ:Hourly', '--walkforward', 'w']).cells).toEqual([
                 {cell: 'nq-hourly', walkForward: 'w'}]);
         });

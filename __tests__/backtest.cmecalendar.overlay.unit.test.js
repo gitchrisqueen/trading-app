@@ -1,23 +1,21 @@
-/*
- * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
- */
-
 /**
  * The private calendar overlay of src/backtest/cmecalendar.js (issue #571): loaded from the dataset directory, checked
- * against the sha256 the records hash file records, and refused with its own code when missing or changed. Every
- * overlay here is SYNTHETIC: its dates, close minutes and reasons are invented and are no real CME session close.
+ * against its salted digest in the records hash file (the salt of the private records store), and refused with its own
+ * code when missing or changed, or when there is no store or hash file. Every overlay, store, salt and hash file here
+ * is SYNTHETIC: the dates, close minutes and reasons are invented and are no real CME session close.
  */
 'use strict';
 
-const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const calendar = require('../src/backtest/cmecalendar');
+const records = require('../src/backtest/recordsstore');
 const {sessionBounds} = require('../src/backtest/cmesessions');
-const {SYNTHETIC_OVERLAY, SYNTHETIC_HASH_FILE, writeSyntheticOverlay} = require('./fixtures/calendar-overlay');
+const {SYNTHETIC_OVERLAY, SYNTHETIC_RECORDS, writeSyntheticOverlay, syntheticStore, recordOverlay} =
+    require('./fixtures/calendar-overlay');
+const {SALT} = require('./fixtures/records-store');
 
-const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const codeOf = (fn) => {
     try {
         fn();
@@ -28,16 +26,22 @@ const codeOf = (fn) => {
 };
 
 let dir;
+let store;
+beforeAll(() => {
+    store = syntheticStore();
+});
+afterAll(() => fs.rmSync(store, {recursive: true, force: true}));
 beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cme-overlay-'));
 });
 afterEach(() => fs.rmSync(dir, {recursive: true, force: true}));
 
-/** Write an overlay document into the dataset dir and return its sha256. */
+const hashFile = () => path.join(dir, 'futures-records.sha256');
+/** Write an overlay document into the dataset dir, record its salted digest, and return the loader options. */
 function put(doc) {
     const text = typeof doc === 'string' ? doc : JSON.stringify(doc);
     fs.writeFileSync(path.join(dir, calendar.OVERLAY_FILE), text);
-    return sha256(text);
+    return recordOverlay(store, hashFile(), Buffer.from(text));
 }
 
 const entry = (over = {}) => Object.assign({root: 'GC', date: '2019-03-13', closeMinuteCt: 600,
@@ -45,31 +49,116 @@ const entry = (over = {}) => Object.assign({root: 'GC', date: '2019-03-13', clos
 const doc = (entries) => ({format: calendar.OVERLAY_FORMAT, entries});
 
 describe('loading the overlay', () => {
-    test('the synthetic overlay loads against the test records hash file the jest setup names', () => {
-        expect(process.env[calendar.RECORDS_HASH_ENV]).toBe(SYNTHETIC_HASH_FILE);
+    test('the synthetic overlay loads against the test records folder the jest setup names', () => {
+        expect(process.env[calendar.OVERLAY_TEST_ENV]).toBe(SYNTHETIC_RECORDS);
         writeSyntheticOverlay(dir);
         const overlay = calendar.loadCalendarOverlay(dir);
-        expect(overlay.sha256).toBe(sha256(fs.readFileSync(SYNTHETIC_OVERLAY)));
+        const salt = fs.readFileSync(path.join(SYNTHETIC_RECORDS, 'records.salt'), 'utf8').slice(0, 64);
+        expect(overlay.digest).toBe(records.saltedDigest(salt, fs.readFileSync(SYNTHETIC_OVERLAY)));
         expect(overlay.entries).toEqual([entry({reason: 'synthetic test entry: an intraday halt'})]);
         expect(Object.isFrozen(overlay.entries[0])).toBe(true);
+    });
+
+    test('with a store named, the digest is salted with its salt and checked against the named hash file', () => {
+        const options = put(doc([entry()]));
+        const overlay = calendar.loadCalendarOverlay(dir, options);
+        const bytes = fs.readFileSync(path.join(dir, calendar.OVERLAY_FILE));
+        expect(overlay.digest).toBe(records.saltedDigest(SALT, bytes));
+        // The digest is salted: a plain sha256 of the bytes is not what is recorded
+        expect(overlay.digest).not.toBe(require('crypto').createHash('sha256').update(bytes).digest('hex'));
     });
 
     test('a missing overlay is refused (OVERLAY_MISSING)', () => {
         expect(codeOf(() => calendar.loadCalendarOverlay(dir))).toBe('OVERLAY_MISSING');
         expect(() => calendar.loadCalendarOverlay(dir)).toThrow(calendar.CalendarOverlayError);
+        const options = put(doc([]));
+        fs.rmSync(path.join(dir, calendar.OVERLAY_FILE));
+        expect(codeOf(() => calendar.loadCalendarOverlay(dir, options))).toBe('OVERLAY_MISSING');
     });
 
-    test('an overlay whose sha256 differs from the recorded one is refused (OVERLAY_HASH), before it is parsed', () => {
+    test('an overlay whose salted digest differs is refused (OVERLAY_HASH), before it is parsed', () => {
         put(doc([entry()]));
         expect(codeOf(() => calendar.loadCalendarOverlay(dir))).toBe('OVERLAY_HASH');
-        put('not json at all');
-        expect(codeOf(() => calendar.loadCalendarOverlay(dir))).toBe('OVERLAY_HASH');
+        const options = put(doc([entry()]));
+        fs.writeFileSync(path.join(dir, calendar.OVERLAY_FILE), 'not json at all');
+        expect(codeOf(() => calendar.loadCalendarOverlay(dir, options))).toBe('OVERLAY_HASH');
+        // The same bytes under another salt are refused too
+        const other = syntheticStore();
+        try {
+            fs.writeFileSync(path.join(other, 'records.salt'), `${'c3'.repeat(32)}\n`);
+            const again = put(doc([]));
+            expect(codeOf(() => calendar.loadCalendarOverlay(dir, again))).toBeNull();
+            expect(codeOf(() => calendar.loadCalendarOverlay(dir, Object.assign({}, again, {recordsDir: other}))))
+                .toBe('OVERLAY_HASH');
+        } finally {
+            fs.rmSync(other, {recursive: true, force: true});
+        }
+    });
+
+    test('no store, or a store that fails the shape check or has no salt, is refused (OVERLAY_NO_STORE)', () => {
+        const options = put(doc([]));
+        const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'not-a-store-'));
+        const unsalted = require('./fixtures/records-store').makeStore();
+        try {
+            fs.chmodSync(plain, 0o700);
+            for (const recordsDir of [path.join(dir, 'none'), plain, unsalted, path.join(__dirname, '..')]) {
+                expect(codeOf(() => calendar.loadCalendarOverlay(dir, Object.assign({}, options, {recordsDir}))))
+                    .toBe('OVERLAY_NO_STORE');
+            }
+            fs.writeFileSync(path.join(unsalted, 'records.salt'), 'short\n');
+            expect(codeOf(() => calendar.loadCalendarOverlay(dir, Object.assign({}, options,
+                {recordsDir: unsalted})))).toBe('OVERLAY_NO_STORE');
+        } finally {
+            fs.rmSync(plain, {recursive: true, force: true});
+            fs.rmSync(unsalted, {recursive: true, force: true});
+        }
+    });
+
+    test('in a Jest run, without the test folder and a named store, FUTURES_RECORDS_DIR is ignored', () => {
+        put(doc([]));
+        const saved = {test: process.env[calendar.OVERLAY_TEST_ENV], dir: process.env[records.RECORDS_ENV]};
+        try {
+            delete process.env[calendar.OVERLAY_TEST_ENV];
+            process.env[records.RECORDS_ENV] = store;
+            expect(codeOf(() => calendar.loadCalendarOverlay(dir))).toBe('OVERLAY_NO_STORE');
+        } finally {
+            process.env[calendar.OVERLAY_TEST_ENV] = saved.test;
+            if (saved.dir === undefined) delete process.env[records.RECORDS_ENV];
+            else process.env[records.RECORDS_ENV] = saved.dir;
+        }
+    });
+
+    test('no hash file, an invalid one, or one with no overlay line is refused (OVERLAY_UNRECORDED)', () => {
+        const options = put(doc([]));
+        const load = () => calendar.loadCalendarOverlay(dir, options);
+        fs.rmSync(hashFile());
+        expect(codeOf(load)).toBe('OVERLAY_UNRECORDED');
+        fs.writeFileSync(hashFile(), `${'a'.repeat(64)}  calendar-overlay.json\n`);
+        expect(codeOf(load)).toBe('OVERLAY_UNRECORDED');
+        fs.writeFileSync(hashFile(), records.renderHashFile({head: '1'.repeat(40),
+            entries: new Map([['fsd-scores/x.json', 'a'.repeat(64)]])}));
+        expect(codeOf(load)).toBe('OVERLAY_UNRECORDED');
+    });
+
+    test('the default hash file is the repository\'s eval/futures-records.sha256, never the synthetic one', () => {
+        const options = put(doc([]));
+        const saved = process.env[calendar.OVERLAY_TEST_ENV];
+        try {
+            delete process.env[calendar.OVERLAY_TEST_ENV];
+            const code = codeOf(() => calendar.loadCalendarOverlay(dir, {recordsDir: options.recordsDir}));
+            // The public file lists the real overlay's digest under the real salt, never this synthetic overlay's
+            expect(['OVERLAY_HASH', 'OVERLAY_UNRECORDED']).toContain(code);
+        } finally {
+            process.env[calendar.OVERLAY_TEST_ENV] = saved;
+        }
     });
 
     test('the message names the file and never an entry value', () => {
-        const sha = put(doc([entry({closeMinuteCt: 1234, reason: 'SECRET-REASON'})]));
-        for (const fn of [() => calendar.loadCalendarOverlay(dir, {expectedSha256: 'f'.repeat(64)}),
-            () => calendar.loadCalendarOverlay(dir, {expectedSha256: sha})]) {
+        const options = put(doc([entry({closeMinuteCt: 1234, reason: 'SECRET-REASON'})]));
+        const bad = Object.assign({}, options, {hashFile: path.join(dir, 'other.sha256')});
+        recordOverlay(store, bad.hashFile, Buffer.from('other'));
+        for (const o of [bad, options]) {
+            const fn = () => calendar.loadCalendarOverlay(dir, o);
             let message = '';
             try {
                 fn();
@@ -77,33 +166,6 @@ describe('loading the overlay', () => {
                 message = error.message;
             }
             expect(message).not.toMatch(/1234|SECRET-REASON|2019-03-13/);
-        }
-    });
-
-    test('the recorded sha256 must exist once in the records hash file (OVERLAY_UNRECORDED)', () => {
-        const file = path.join(dir, 'records.sha256');
-        expect(codeOf(() => calendar.recordedOverlaySha256(file))).toBe('OVERLAY_UNRECORDED');
-        fs.writeFileSync(file, `${'a'.repeat(64)}  futures-score.json\n`);
-        expect(codeOf(() => calendar.recordedOverlaySha256(file))).toBe('OVERLAY_UNRECORDED');
-        fs.writeFileSync(file, `${'a'.repeat(64)}  calendar-overlay.json\n${'b'.repeat(64)}  calendar-overlay.json\n`);
-        expect(codeOf(() => calendar.recordedOverlaySha256(file))).toBe('OVERLAY_UNRECORDED');
-        fs.writeFileSync(file, `# hashes\n${'c'.repeat(64)}  futures-score.json\n` +
-            `${'d'.repeat(64)} *calendar-overlay.json\n`);
-        expect(calendar.recordedOverlaySha256(file)).toBe('d'.repeat(64));
-        expect(codeOf(() => calendar.loadCalendarOverlay(dir, {expectedSha256: 'xyz'}))).toBe('OVERLAY_UNRECORDED');
-    });
-
-    test('the default records hash file is the environment variable, else eval/futures-records.sha256', () => {
-        const saved = process.env[calendar.RECORDS_HASH_ENV];
-        try {
-            delete process.env[calendar.RECORDS_HASH_ENV];
-            const sha = put(doc([]));
-            // The public records hash file holds the real overlay's sha256, never this synthetic one
-            const code = codeOf(() => calendar.loadCalendarOverlay(dir));
-            expect(['OVERLAY_HASH', 'OVERLAY_UNRECORDED']).toContain(code);
-            expect(sha).not.toBe(calendar.recordedOverlaySha256(SYNTHETIC_HASH_FILE));
-        } finally {
-            process.env[calendar.RECORDS_HASH_ENV] = saved;
         }
     });
 
@@ -117,16 +179,16 @@ describe('loading the overlay', () => {
             doc([null]), doc([entry(), entry({closeMinuteCt: 610})]),
         ];
         for (const d of bad) {
-            const sha = put(d);
-            expect(codeOf(() => calendar.loadCalendarOverlay(dir, {expectedSha256: sha}))).toBe('OVERLAY_INVALID');
+            const options = put(d);
+            expect(codeOf(() => calendar.loadCalendarOverlay(dir, options))).toBe('OVERLAY_INVALID');
         }
-        const sha = put(doc([entry(), entry({root: 'ES', reason: 'SECRET'})]));
-        expect(() => calendar.loadCalendarOverlay(dir, {expectedSha256: sha})).not.toThrow();
+        const options = put(doc([entry(), entry({root: 'ES', reason: 'SECRET'})]));
+        expect(() => calendar.loadCalendarOverlay(dir, options)).not.toThrow();
     });
 });
 
 describe('the table with an overlay', () => {
-    const load = (entries) => calendar.loadCalendarOverlay(dir, {expectedSha256: put(doc(entries))});
+    const load = (entries) => calendar.loadCalendarOverlay(dir, put(doc(entries)));
 
     test('an entry on a date with no rule adds an unverified early close for its root only', () => {
         const overlay = load([entry()]);
@@ -158,13 +220,13 @@ describe('the table with an overlay', () => {
     });
 
     test('a table function takes only an overlay loadCalendarOverlay returned', () => {
-        expect(() => calendar.expectedDays(2019, {sha256: 'x', entries: [entry()]})).toThrow(/loadCalendarOverlay/);
+        expect(() => calendar.expectedDays(2019, {digest: 'x', entries: [entry()]})).toThrow(/loadCalendarOverlay/);
         expect(() => calendar.expectedDayTable(2019, 2019, 'GC', {entries: []})).toThrow(TypeError);
     });
 });
 
 describe('the reconciled calendar with an overlay', () => {
-    const load = (entries) => calendar.loadCalendarOverlay(dir, {expectedSha256: put(doc(entries))});
+    const load = (entries) => calendar.loadCalendarOverlay(dir, put(doc(entries)));
     const day = (date, closeMinuteCt = 960) => {
         const b = sessionBounds(date, closeMinuteCt);
         return {tradeDate: date, firstMs: b.openMs, lastEndMs: b.closeMs, minutes: 1000};

@@ -15,16 +15,16 @@
  * window stay `verified: false`. Each entry also carries `closes`, the session close of each root it applies to, as a
  * CT minute of the day (issue #456). Every close in this file is one a published CME holiday schedule or Special
  * Executive Report states (CLOSE_RULES, CME_SCHEDULES; issue #571). A close no CME document states lives in a private
- * calendar overlay kept with the dataset, outside the repo, and checked against its recorded sha256
- * (`loadCalendarOverlay`, docs/cme-sessions.md). A trade date with no entry runs to the regular 16:00 CT close.
+ * calendar overlay kept with the dataset, outside the repo, and checked against its salted digest in the records hash
+ * file (`loadCalendarOverlay`, docs/cme-sessions.md). A trade date with no entry runs to the regular 16:00 CT close.
  * `reconciledCalendar` is what setup detection takes: the table checked against the data's own trade dates.
  */
 'use strict';
 
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const {tradeDate, isoDate, parseTradeDate, sessionBounds, CLOSE_MINUTE_CT} = require('./cmesessions');
+const records = require('./recordsstore');
 
 const DAY_MS = 86400000;
 const MINUTE_MS = 60000;
@@ -44,13 +44,16 @@ const NOTICE_SER_8289 = 'https://www.cmegroup.com/notices/ser/2018/12/SER-8289.h
 const NOTICE_SER_9499R = 'https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf';
 
 // The private calendar overlay (issue #571, docs/cme-sessions.md "Private calendar overlay"): the closes no CME notice
-// gives, kept with the dataset (outside the repo) and checked against the sha256 recorded in the records hash file.
+// gives, kept with the dataset (outside the repo). The same file is a record of the private records store
+// (recordsstore.js), so its salted digest is a line of the public records hash file; the copy with the dataset is
+// checked against that line.
 const OVERLAY_FILE = 'calendar-overlay.json';
 const OVERLAY_FORMAT = 'cme-calendar-overlay/1';
-const RECORDS_HASH_FILE = path.join(__dirname, '..', '..', 'eval', 'futures-records.sha256');
-const RECORDS_HASH_ENV = 'FUTURES_RECORDS_HASH_FILE';
+const REPO_ROOT = path.join(__dirname, '..', '..');
+// Test only (a Jest run): a folder with a synthetic `records.salt` and `futures-records.sha256`; ignored elsewhere
+const OVERLAY_TEST_ENV = 'FUTURES_OVERLAY_TEST_RECORDS';
 const OVERLAY_NAME = 'Close from the private overlay (no CME notice)';
-const OVERLAY_SOURCE = 'private calendar overlay (sha256 checked)';
+const OVERLAY_SOURCE = 'private calendar overlay (salted sha256 checked)';
 const OVERLAY_NOTE = 'a close no CME notice gives, from the private overlay stored with the dataset (to verify)';
 // A close on a date no listed CME document covers: the rule (CLOSE_RULES), stated by the listed ones in other years
 const RULE_SOURCE = 'rule (CLOSE_RULES); no CME schedule of this date read';
@@ -65,28 +68,73 @@ class CalendarOverlayError extends Error {
     }
 }
 
-const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+const overlayFail = (code, message) => {
+    throw new CalendarOverlayError(message, code);
+};
+const inTestRun = () => process.env.NODE_ENV === 'test' && process.env.JEST_WORKER_ID !== undefined;
 
 /**
- * The overlay's sha256 as the records hash file records it: a line `<sha256>  calendar-overlay.json`. The file is
- * `eval/futures-records.sha256`, or the one the FUTURES_RECORDS_HASH_FILE environment variable names (synthetic
- * datasets in tests). Refuses (OVERLAY_UNRECORDED) when the file or the line is missing.
+ * The store's salt and the public hash file the overlay is checked against. The store is `recordsDir`, else (outside
+ * a Jest run) the one FUTURES_RECORDS_DIR names; it must pass the records store's shape check (recordsstore.js
+ * checkShape) and hold a valid `records.salt`. The hash file is `hashFile`, else this repository's
+ * `eval/futures-records.sha256`. Test seam, inside a Jest run only: the folder FUTURES_OVERLAY_TEST_RECORDS names
+ * (a synthetic `records.salt` and `futures-records.sha256`) gives the salt when no `recordsDir` is named, and the
+ * default hash file. Refuses OVERLAY_NO_STORE (no store, or one that fails the shape check or has no valid salt).
+ * @returns {{salt: string, hashFile: string}}
  */
-function recordedOverlaySha256(hashFile = process.env[RECORDS_HASH_ENV] || RECORDS_HASH_FILE) {
+function overlayRecords({recordsDir, hashFile} = {}) {
+    const testDir = inTestRun() ? process.env[OVERLAY_TEST_ENV] : undefined;
+    const file = hashFile || (testDir ? path.join(testDir, path.basename(records.HASH_FILE)) :
+        path.join(REPO_ROOT, records.HASH_FILE));
+    if (testDir && !recordsDir) return {salt: readSalt(testDir), hashFile: file};
+    let root;
+    try {
+        const dir = records.resolveRecordsDir(recordsDir, inTestRun() ? {} : process.env);
+        root = records.checkShape(dir, {repoRoot: REPO_ROOT}).root;
+    } catch (error) {
+        if (!(error instanceof records.RecordsStoreError)) throw error;
+        overlayFail('OVERLAY_NO_STORE', `The calendar overlay is checked against the private records store, and ` +
+            `it is not usable (${error.code}): name it with --records-dir or ${records.RECORDS_ENV} ` +
+            '(docs/futures-holdout.md, "Where the T28 records live")');
+    }
+    return {salt: readSalt(root), hashFile: file};
+}
+
+/** The salt of a store folder (recordsstore.parseSalt), or OVERLAY_NO_STORE. */
+function readSalt(dir) {
+    try {
+        return records.parseSalt(fs.readFileSync(path.join(dir, records.SALT_FILE), 'utf8'));
+    } catch (error) {
+        return overlayFail('OVERLAY_NO_STORE', `The records store has no valid ${records.SALT_FILE}, so the ` +
+            'calendar overlay cannot be checked');
+    }
+}
+
+/**
+ * The overlay's salted digest as the public records hash file lists it (the line for `calendar-overlay.json`, a
+ * record of the store; parsed with recordsstore.parseHashFile). Refuses OVERLAY_UNRECORDED when the file is missing,
+ * is not a records hash file, or has no line for the overlay.
+ */
+function recordedOverlayDigest(hashFile) {
     let text;
     try {
         text = fs.readFileSync(hashFile, 'utf8');
     } catch (error) {
-        throw new CalendarOverlayError(`Cannot read the records hash file (${error.code || error.message}): the ` +
-            `calendar overlay's sha256 is not recorded`, 'OVERLAY_UNRECORDED');
+        overlayFail('OVERLAY_UNRECORDED', `Cannot read the records hash file (${error.code || error.message}): the ` +
+            'calendar overlay\'s digest is not recorded');
     }
-    const found = text.split('\n').map((l) => /^([0-9a-f]{64}) [ *]?(\S+)\s*$/.exec(l))
-        .filter((m) => m && m[2] === OVERLAY_FILE);
-    if (found.length !== 1) {
-        throw new CalendarOverlayError(`The records hash file has ${found.length} lines for ${OVERLAY_FILE}, not one`,
-            'OVERLAY_UNRECORDED');
+    let entries;
+    try {
+        entries = records.parseHashFile(text).entries;
+    } catch (error) {
+        if (!(error instanceof records.RecordsStoreError)) throw error;
+        overlayFail('OVERLAY_UNRECORDED', `The records hash file is not valid (${error.code})`);
     }
-    return found[0][1];
+    if (!entries.has(OVERLAY_FILE)) {
+        overlayFail('OVERLAY_UNRECORDED', `The records hash file lists no ${OVERLAY_FILE}: commit the overlay ` +
+            'into the records store and publish the hashes (npm run eval:futures-records -- --write)');
+    }
+    return entries.get(OVERLAY_FILE);
 }
 
 /** The overlay's entries, checked; a bad entry is named by its index only, never by its content. */
@@ -125,31 +173,30 @@ function parseOverlay(buf) {
 }
 
 /**
- * Load the dataset's private calendar overlay (`<dataset>/calendar-overlay.json`) and check it. The sha256 is checked
- * before the file is parsed. Refusals, each with its code: OVERLAY_UNRECORDED (no recorded sha256), OVERLAY_MISSING
- * (no file), OVERLAY_HASH (the file's sha256 differs from the recorded one), OVERLAY_INVALID (not the documented
- * schema). Only a result of this function is taken as an overlay by the table functions.
+ * Load the dataset's private calendar overlay (`<dataset>/calendar-overlay.json`) and check it: its salted digest
+ * (recordsstore.saltedDigest, with the store's salt) must equal the line for `calendar-overlay.json` in the public
+ * records hash file. The digest is checked before the file is parsed. Refusals, each with its code: OVERLAY_NO_STORE
+ * (no usable store or salt), OVERLAY_UNRECORDED (no hash file, or no line for the overlay), OVERLAY_MISSING (no file
+ * with the dataset), OVERLAY_HASH (its digest differs), OVERLAY_INVALID (not the documented schema). Only a result of
+ * this function is taken as an overlay by the table functions.
  * @param {string} dataset the dataset directory
- * @param {{expectedSha256?: string}} [options] default: `recordedOverlaySha256()`
- * @returns {{sha256: string, entries: Array<{root: string, date: string, closeMinuteCt: number, reason: string}>}}
+ * @param {{recordsDir?: string, hashFile?: string}} [options] see `overlayRecords`
+ * @returns {{digest: string, entries: Array<{root: string, date: string, closeMinuteCt: number, reason: string}>}}
  */
-function loadCalendarOverlay(dataset, {expectedSha256} = {}) {
-    const expected = expectedSha256 === undefined ? recordedOverlaySha256() : expectedSha256;
-    if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) {
-        throw new CalendarOverlayError('The recorded overlay sha256 is not 64 hex digits', 'OVERLAY_UNRECORDED');
-    }
+function loadCalendarOverlay(dataset, options = {}) {
+    const {salt, hashFile} = overlayRecords(options);
+    const expected = recordedOverlayDigest(hashFile);
     let buf;
     try {
         buf = fs.readFileSync(path.join(dataset, OVERLAY_FILE));
     } catch (error) {
-        throw new CalendarOverlayError(`The dataset has no readable ${OVERLAY_FILE} (${error.code || error.message})`,
-            'OVERLAY_MISSING');
+        overlayFail('OVERLAY_MISSING', `The dataset has no readable ${OVERLAY_FILE} (${error.code || error.message})`);
     }
-    const actual = sha256(buf);
-    if (actual !== expected) {
-        throw new CalendarOverlayError(`sha256 of ${OVERLAY_FILE} differs from the recorded one`, 'OVERLAY_HASH');
+    if (records.saltedDigest(salt, buf) !== expected) {
+        overlayFail('OVERLAY_HASH', `The salted sha256 of ${OVERLAY_FILE} differs from the one the records hash file ` +
+            'lists');
     }
-    const overlay = Object.freeze({sha256: actual, entries: parseOverlay(buf)});
+    const overlay = Object.freeze({digest: expected, entries: parseOverlay(buf)});
     LOADED_OVERLAYS.add(overlay);
     return overlay;
 }
@@ -518,6 +565,6 @@ function isReconciledCalendar(calendar) {
     return RECONCILED.has(calendar);
 }
 
-module.exports = {CALENDAR_SOURCE, OVERLAY_FILE, OVERLAY_FORMAT, RECORDS_HASH_ENV, CalendarOverlayError,
-    recordedOverlaySha256, loadCalendarOverlay, expectedDays, expectedDayTable, observedSessions, reconcile,
+module.exports = {CALENDAR_SOURCE, OVERLAY_FILE, OVERLAY_FORMAT, OVERLAY_TEST_ENV, CalendarOverlayError,
+    loadCalendarOverlay, expectedDays, expectedDayTable, observedSessions, reconcile,
     assertReconciled, reconciledCalendar, isReconciledCalendar};

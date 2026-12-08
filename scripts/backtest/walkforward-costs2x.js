@@ -9,7 +9,10 @@
  * run", and the go/no-go pre-registration (section 4A).
  *
  *   node scripts/backtest/walkforward-costs2x.js <walk-forward folder> --id <name> --writer <name>
- *       [--config <12 hex>] [--quiet] [--allow-dirty]
+ *       [--config <12 hex>] [--quiet] [--allow-dirty] [--records-dir <records-dir>]
+ *
+ * For the futures test (an `fsd-` writer, or a walk-forward folder of an `fsd-` family) the folder, the ledger and the
+ * output are in the private records store (`--records-dir`, or FUTURES_RECORDS_DIR; issue #572).
  *
  * Reads the finished walk-forward folder, the trial ledger and each test run's manifest. Writes to
  * `<walk-forward folder>/costs2x/<id>/`: one ledger trial of family `<walk-forward family>-costs2x` per traded fold
@@ -31,12 +34,16 @@ const wft = require('../../src/backtest/walkforward-trials');
 const costs2x = require('../../src/backtest/costs2x');
 const {readWalkForwardFolder, COSTS2X_FOLDER} = require('../../src/backtest/riskbar-read');
 const {hashJson} = require('../../src/backtest/runner');
+const records = require('../../src/backtest/recordsstore');
+
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
 const NAME_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 
 function usage() {
     return 'Usage: node scripts/backtest/walkforward-costs2x.js <walk-forward folder> --id <name> --writer <name> ' +
-        '[--config <12 hex>] [--quiet] [--allow-dirty]\nWrites to <walk-forward folder>/costs2x/<id>/';
+        '[--config <12 hex>] [--quiet] [--allow-dirty] [--records-dir <records-dir>]\nWrites to ' +
+        '<walk-forward folder>/costs2x/<id>/';
 }
 
 function parseArgs(argv) {
@@ -48,6 +55,7 @@ function parseArgs(argv) {
         else if (a === '--config') args.config12 = argv[++i];
         else if (a === '--quiet') args.quiet = true;
         else if (a === '--allow-dirty') args.allowDirty = true;
+        else if (a === '--records-dir') args.recordsDir = argv[++i];
         else if (a === '--help' || a === '-h') args.help = true;
         else if (a.startsWith('--')) throw new Error(`Unknown argument ${a}. ${usage()}`);
         else if (args.walkForward === undefined) args.walkForward = a;
@@ -58,6 +66,15 @@ function parseArgs(argv) {
 
 function writeJson(file, value) {
     fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
+}
+
+/** A walk-forward folder's config.json, or null when it cannot be read. */
+function folderConfig(folder) {
+    try {
+        return JSON.parse(fs.readFileSync(path.join(folder, 'config.json'), 'utf8'));
+    } catch (error) {
+        return null;
+    }
 }
 
 /** The complete walk-forward of the ledger that the folder is, and its test windows. */
@@ -115,8 +132,22 @@ async function main(argv, overrides = {}) {
     if (args.config12 !== undefined && !/^[0-9a-f]{12}$/.test(String(args.config12))) {
         throw new Error(`--config takes the first 12 hex digits of the config hash. ${usage()}`);
     }
-    const trialSettings = Object.assign({writer: args.writer, allowDirty: args.allowDirty}, overrides.trial);
+    // The store of the futures test's records (issue #572): named by --records-dir, or by the variable for a private
+    // writer or a folder whose config names a private family. The ledger's family decides once it is read
+    const repoRoot = overrides.repoRoot || REPO_ROOT;
+    const folder = folderConfig(args.walkForward);
+    const hinted = args.recordsDir !== undefined || records.isPrivateName(args.writer) ||
+        records.isPrivateName(folder && folder.family) || records.isFuturesConfig(folder);
+    const store = records.storeForRun({isPrivate: hinted, recordsDir: args.recordsDir,
+        env: overrides.env || process.env, repoRoot});
+    if (store) records.assertInStore(store.root, args.walkForward, 'The walk-forward folder');
+    const trialSettings = Object.assign({writer: args.writer, allowDirty: args.allowDirty},
+        store ? {trialsDir: store.paths.trialsDir} : {}, overrides.trial);
     const {wf, windows, rows} = findWalkForward(trialSettings.trialsDir, args.walkForward, args.config12);
+    const isPrivate = records.isPrivateName(wf.family) || records.isPrivateName(args.writer) ||
+        records.isFuturesConfig(folder);
+    // A private walk-forward with no store, or a store named for one that is not private: refused before any write
+    if (Boolean(store) !== isPrivate) records.storeForRun({isPrivate, recordsDir: args.recordsDir, env: {}, repoRoot});
     const family = costs2x.costs2xFamily(wf.family);
     // At most one finished doubled-cost run per fold: a second finished run would be a second look at the same fold.
     // A failed or abandoned one does not count, so the re-run the pre-registration allows (`-a2`) is not blocked.

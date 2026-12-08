@@ -114,6 +114,8 @@ function makeSetup(dataset, window, {sets} = {}) {
         }
         if (args[0] === 'diff') return ofScore ? state.scoreDiff : state.diff;
         if (args[0] === 'ls-files') {
+            // A plain listing (no --error-unmatch): the record paths the public repository tracks (issue #572)
+            if (args[1] !== '--error-unmatch') return state.publicRecords || '';
             if (!state.tracked) throw new Error('error: pathspec did not match any file(s) known to git');
             return `${args[args.length - 1]}\n`;
         }

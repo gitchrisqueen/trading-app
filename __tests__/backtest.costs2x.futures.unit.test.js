@@ -22,6 +22,7 @@ const {configHash, windowPurpose} = require('../src/backtest/walkforward');
 const {normaliseConfig, runFromConfig} = require('../scripts/backtest/run');
 const costsCommand = require('../scripts/backtest/walkforward-costs2x');
 const {TIMEFRAMES} = require('./fixtures/backtest-scenario');
+const {makeStore} = require('./fixtures/records-store');
 const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 const {writeCmeScenario} = require('./fixtures/cme-scenario');
 
@@ -137,7 +138,8 @@ describe('a futures walk-forward through the doubled-cost command and the future
 
     beforeAll(async () => {
         jest.spyOn(console, 'warn').mockImplementation(() => {});
-        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'costs2x-futures-'));
+        // A synthetic private records store (issue #572): the fsd- trials and outputs live there
+        dir = makeStore(fs.mkdtempSync(path.join(os.tmpdir(), 'costs2x-futures-')));
         trialsDir = path.join(dir, 'trials');
         fixture = writeCmeScenario(path.join(dir, 'cme'), {closeDates: ['2024-01-10']});
         const replayFrom = fixture.scenario.replayFrom;
@@ -163,7 +165,7 @@ describe('a futures walk-forward through the doubled-cost command and the future
         logFile = path.join(dir, 'walkforward.log');
         fs.writeFileSync(logFile, '[walkforward] fold 1/1 train c01\n[walkforward] fold 1/1 test with c01\n');
         printed = [];
-        expect(await costsCommand.main([wfDir, '--id', 'c2x', '--writer', 'w2'],
+        expect(await costsCommand.main([wfDir, '--id', 'c2x', '--writer', 'w2', '--records-dir', dir],
             {trial: {trialsDir, git: CLEAN_GIT}, print: (m) => printed.push(m)})).toBe(0);
     }, 180000);
 

@@ -256,12 +256,15 @@ function missingWeekdays(sessions, table, from, to) {
  * after the roll, and the old contract's open in that minute or before it (its reference close when it has none).
  * The opening-gap setups (`gapSetups`, a bar object per 1-minute bar of the range, and a pass over the daily bars)
  * are built only when `setups` is true: a replay that is not `scoreMode: 'ota'` never asks for one, and neither does
- * the report's second load (issue #481).
+ * the report's second load (issue #481). `recordsDir` names the private records store the calendar overlay is checked
+ * against (issue #571); without it, the store of an open holdout read, else FUTURES_RECORDS_DIR.
  */
-function loadSeries({dataset, root, from, to, setups = false}) {
+function loadSeries({dataset, root, from, to, setups = false, recordsDir}) {
     const {top, contracts} = contractsFor({dataset, root, from, to});
-    // The closes no CME notice gives, from the dataset's private overlay, sha256 checked before any bar is read (#571)
-    const overlay = loadCalendarOverlay(dataset);
+    // The closes no CME notice gives, from the dataset's private overlay, checked against its salted digest before any
+    // bar is read (#571). Inside the holdout read, the store is the one the read was logged to.
+    const grant = activeFuturesGrant();
+    const overlay = loadCalendarOverlay(dataset, {recordsDir: recordsDir || (grant ? grant.recordsDir : undefined)});
     const minuteBars = {};
     const all = [];
     for (const c of contracts) {

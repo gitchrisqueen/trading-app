@@ -60,8 +60,12 @@ is under "Cost of an `ota` run".
    [research/cme-calendar-check.md](research/cme-calendar-check.md); results kept privately, Databento licence); an
    entry outside that window is `verified: false`, and each setup record says so in `calendarVerified`. Its session
    closes are the ones CME holiday schedules and notices state; a close no CME document states comes from the
-   dataset's private calendar overlay, loaded and sha256-checked before any bar is read (`OVERLAY_MISSING`,
-   `OVERLAY_HASH` and the other codes in [cme-sessions.md](cme-sessions.md#private-calendar-overlay-issue-571)).
+   dataset's private calendar overlay, loaded and checked against its salted digest in the records hash file (the
+   store's salt, so the run needs the private records store, named by `FUTURES_RECORDS_DIR`; inside the holdout read,
+   the store of its `--records-dir`) before any bar is read. A walk-forward's `--records-dir` names where its records
+   go and does not reach this check: set `FUTURES_RECORDS_DIR` to the same store. Refusals: `OVERLAY_NO_STORE`,
+   `OVERLAY_MISSING`, `OVERLAY_HASH` and the other codes in
+   [cme-sessions.md](cme-sessions.md#private-calendar-overlay-issue-571).
 4. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
    `definitions.csv`, each checked by `definitionToContract`. `frontMonthSchedule` rolls on volume at a session's close,
    effective at the next open, never back, and never holds a contract on its last 5 trade dates, counted from the last
@@ -231,6 +235,10 @@ relative path `data/cme`. Stop, and do not run, if any check below differs from 
 
 ### Before the first run
 
+0. Create the private records store, outside the repository, once ([futures-holdout.md](futures-holdout.md), "Where
+   the T28 records live"): `mkdir <records-dir> && chmod 700 <records-dir> && git -C <records-dir> init`, and add no
+   remote. Every output below goes there; nothing data-derived is written in the repository.
+
 1. Fetch the dataset ([cme-futures-data.md](cme-futures-data.md); the key comes from the environment variable
    `DATABENTO_API_KEY`, never from a file in the repo; `data/` is gitignored). Price it first, then fetch the freeze
    block's window, 2018-12-01 (the default `--from`) to 2026-12-07 exclusive. The spend limit is the owner's:
@@ -259,55 +267,63 @@ relative path `data/cme`. Stop, and do not run, if any check below differs from 
 In this order, one at a time, with the ids, writers and log names of the pre-registration (section 6, "Runs, ids and
 caps"; the same names as the score command in [eval-futures-score.md](eval-futures-score.md)). Each runs under a
 24 h `timeout`. Do not pass `--quiet`: the scoring reads the log. The trial ledger refuses a dirty working tree, so
-check first that `git status --porcelain` prints nothing (`fsd-logs/` and `fsd-scores/` are gitignored, like
-`walkforward/`).
+check first that `git status --porcelain` prints nothing. The walk-forward, its trials and its log go to the records
+store (issue #572): `FUTURES_RECORDS_DIR` names it, the walk-forward writes `<records-dir>/walkforward/<id>/` and
+`<records-dir>/eval/trials/fsd-*.jsonl`, and the log is tee'd to `<records-dir>/fsd-logs/`. An `fsd-` walk-forward
+with no store is refused before it writes anything (`RECORDS_DIR_MISSING`), and so is a trial of an `fsd-` family or
+writer into the repository's ledger (`PRIVATE_LEDGER`). Commit the store after each cell.
 `set -o pipefail` makes the pipeline fail when the walk-forward fails, not only when `tee` does. **Run one cell at a
 time and read its exit code (`echo $?`) before starting the next**; do not paste the six as one block unattended.
 
 ```bash
 set -o pipefail
-mkdir -p fsd-logs
+export FUTURES_RECORDS_DIR=<records-dir>
+mkdir -p "$FUTURES_RECORDS_DIR/fsd-logs"
 timeout --signal=TERM 24h \
   npm run backtest:walkforward -- backtests/futures-sd/fsd-es-daily.walkforward.json --id fsd-es-daily-a1 \
-  --writer fsd-es-daily --out walkforward 2>&1 | tee fsd-logs/es-daily-a1.log
+  --writer fsd-es-daily 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/es-daily-a1.log"
 timeout --signal=TERM 24h \
   npm run backtest:walkforward -- backtests/futures-sd/fsd-es-hourly.walkforward.json --id fsd-es-hourly-a1 \
-  --writer fsd-es-hourly --out walkforward 2>&1 | tee fsd-logs/es-hourly-a1.log
+  --writer fsd-es-hourly 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/es-hourly-a1.log"
 timeout --signal=TERM 24h \
   npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-daily.walkforward.json --id fsd-nq-daily-a1 \
-  --writer fsd-nq-daily --out walkforward 2>&1 | tee fsd-logs/nq-daily-a1.log
+  --writer fsd-nq-daily 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/nq-daily-a1.log"
 timeout --signal=TERM 24h \
   npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-hourly.walkforward.json --id fsd-nq-hourly-a1 \
-  --writer fsd-nq-hourly --out walkforward 2>&1 | tee fsd-logs/nq-hourly-a1.log
+  --writer fsd-nq-hourly 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/nq-hourly-a1.log"
 timeout --signal=TERM 24h \
   npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-daily.walkforward.json --id fsd-gc-daily-a1 \
-  --writer fsd-gc-daily --out walkforward 2>&1 | tee fsd-logs/gc-daily-a1.log
+  --writer fsd-gc-daily 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/gc-daily-a1.log"
 timeout --signal=TERM 24h \
   npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-hourly.walkforward.json --id fsd-gc-hourly-a1 \
-  --writer fsd-gc-hourly --out walkforward 2>&1 | tee fsd-logs/gc-hourly-a1.log
+  --writer fsd-gc-hourly 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/gc-hourly-a1.log"
 ```
+
+The doubled-cost run of each cell (`npm run backtest:walkforward-costs2x -- <records-dir>/walkforward/<id> ...`)
+reads and writes in the store the same way.
 
 ### If a cell stops partway
 
-- The stopped cell is abandoned, never resumed (there is no resume). Its `walkforward/<id>/progress.json` says `failed`
+- The stopped cell is abandoned, never resumed (there is no resume). Its `<records-dir>/walkforward/<id>/progress.json` says `failed`
   (`DATA_CHANGED`, `OFF_GRID`, an engine error) or `running` (a kill, including the `timeout` kill: the last window
   listed is the last one that finished). A `done` status with a `metrics.json` is a finished cell. The exit code of the
   pipeline above is non-zero for a failure.
 - `OFF_GRID` (see "Tick grid"): the window's replay finished, then failed because the broker refused an order price off
-  the root's tick grid. `progress.json` names the window's run id. Open `walkforward/<id>/runs/<run id>/error.json`
+  the root's tick grid. `progress.json` names the window's run id. Open `<records-dir>/walkforward/<id>/runs/<run id>/error.json`
   (its message gives the counts: entry orders, other orders, stop edits), then `rejections.json` (each refused order,
   its label and the broker's reason) and `requests.json` (every price sent) in the same folder. A refused price that
   is a bar price of the data (a limit entry at a zone line) points at raw bars off the grid, a data problem; any other
   refused price points at the engine or the connector, which is the code. Either way `OFF_GRID` is **not** a cause
-  outside the strategy and the code: do not use the cell's one re-run on it. Stop, file an issue with the counts and
-  the run id, and leave the decision to the repository owner. The failed window's trial stays in the ledger and counts
+  outside the strategy and the code: do not use the cell's one re-run on it. Stop, file an issue that says which kind
+  it is (a data problem or the code) with no count, price or run id from the data (those stay in the store), and leave
+  the decision to the repository owner. The failed window's trial stays in the ledger and counts
   toward N, like any other failure.
 - After a `timeout` kill, check with `ps` that no node process of that run is left before starting anything else. This
   document does not verify that the ledger is consistent after a kill: run `npm run eval:trials` (it verifies the
   chain and lists abandoned trials) before any re-run.
 - Every trial the stopped attempt wrote stays in the ledger and counts toward N (the deflated Sharpe ratio reads it).
 - The pre-registration allows one re-run, only for a cause outside the strategy and the code. It uses a new id and log
-  name, for example `--id fsd-es-daily-a2` and `fsd-logs/es-daily-a2.log`; the `a1` folder stays where it is
+  name, for example `--id fsd-es-daily-a2` and `<records-dir>/fsd-logs/es-daily-a2.log`; the `a1` folder stays where it is
   ([backtest-walkforward.md](backtest-walkforward.md), "If a run stops partway").
 
 ### Status
@@ -424,7 +440,8 @@ folder is `walkforward/<id>/runs/<run id>/`, and its `error.json` holds that mes
 replayed; the gap counts are not kept on a failure. The message's "engine log" is the line starting
 `[TradingLogic.js] ERROR` (the engine prints a handler failure with its stack on its error output, whatever the debug
 setting). The `2>&1 | tee` of the commands in "Run the six cells" above writes it to the cell's log, for example
-`fsd-logs/es-daily-a1.log`: search that file for `[TradingLogic.js] ERROR`. The trial is recorded as failed in the
+`<records-dir>/fsd-logs/es-daily-a1.log`: search that file for `[TradingLogic.js] ERROR`. For an `fsd-` cell the run
+folder is `<records-dir>/walkforward/<id>/runs/<run id>/`. The trial is recorded as failed in the
 ledger.
 
 ## Daily points (issue #465)

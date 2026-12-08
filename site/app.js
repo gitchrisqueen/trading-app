@@ -270,15 +270,18 @@
 
     const foldLabel = (expanded, total) => (expanded ? 'Show fewer steps' : `Show all ${total} steps`);
 
-    // The checklist: a progress bar, then open steps before done ones (each group in issue order). Folded (the phone
-    // default), it shows only the first FOLD_OPEN open steps; the toggle appears only when folding hides something.
+    // The checklist: a progress bar, then every step in issue order (the test's sequence), each marked done or not
+    // done. Folded (the phone default), only the first FOLD_OPEN open steps show; the toggle appears only when
+    // folding hides something.
     function checklist(list, folded) {
         const open = list.filter((i) => !i.done);
         const done = list.length - open.length;
         const more = open.length - FOLD_OPEN;
         const folds = done > 0 || more > 0;
-        const item = (i, n) => {
-            const fold = folds && (i.done || n >= FOLD_OPEN) ? ` data-fold${folded ? ' hidden' : ''}` : '';
+        // The position of each open step among the open steps, so folding keeps the first FOLD_OPEN of them.
+        const openAt = new Map(open.map((i, n) => [i, n]));
+        const item = (i) => {
+            const fold = folds && (i.done || openAt.get(i) >= FOLD_OPEN) ? ` data-fold${folded ? ' hidden' : ''}` : '';
             return `<li class="${i.done ? 'is-done' : ''}"${fold}>${icon(i.done ? 'done' : 'todo')}`
                 + `<span>${esc(i.item)}</span><span class="visually-hidden">${i.done ? ', done' : ', not done'}</span>`
                 + '</li>';
@@ -291,7 +294,7 @@
         return `<p class="big" id="t28-progress-label">${label}.</p>`
             + `<progress class="progress" id="t28-progress" max="${list.length}" value="${done}" `
             + `aria-labelledby="t28-progress-label">${label}</progress>`
-            + `<ol class="steps" id="t28-steps">${open.concat(list.filter((i) => i.done)).map(item).join('')}</ol>`
+            + `<ol class="steps" id="t28-steps">${list.map(item).join('')}</ol>`
             + `${moreLine}${button}`;
     }
 
@@ -318,8 +321,9 @@
         const url = `https://github.com/gitchrisqueen/trading-app/issues/${f.issue}`;
         const issue = isNum(f.issue) ? ` Tracked on GitHub in <a href="${url}">issue #${f.issue}</a>.` : '';
         const results = f.results_published
-            ? 'The results are published: see past results below.'
-            : 'No result numbers are shown here until the results are published on GitHub.';
+            ? 'The verdict is published: see past results below.'
+            : 'This test uses licensed market data, so its numbers stay private. When it ends, this page shows only '
+                + 'the verdict: passed or failed.';
         return `${steps}<p class="fixed-note">${results}${issue}</p>`;
     }
 
