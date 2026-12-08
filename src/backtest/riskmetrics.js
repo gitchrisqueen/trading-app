@@ -78,16 +78,18 @@ function notional(spec, amount, price) {
  * @param {{inverse: boolean, settlementCurrency: string}} input.spec
  * @param {{from_ms: number, to_ms: number}} input.window
  * @param {number} [input.dayOffsetMs]
+ * @param {Array<number>} [input.times]  the daily points, oldest first, when they are not the 24-hour grid: the
+ *        trade-date closes of a futures run (futuresdaily.js), the first at the window's start
  * @returns {Array<{time: number, equity: number, position: number, mark: (number|null)}>}
  */
-function equityPoints({ledger, bars, spec, window, dayOffsetMs = 0}) {
+function equityPoints({ledger, bars, spec, window, dayOffsetMs = 0, times}) {
     const rows = ledger.filter(e => !e.currency || e.currency === spec.settlementCurrency);
     const out = [];
     let i = 0;
     let realised = 0;
     let size = 0;
     let avg = 0;
-    for (const t of dailyPoints(window.from_ms, window.to_ms, dayOffsetMs)) {
+    for (const t of times || dailyPoints(window.from_ms, window.to_ms, dayOffsetMs)) {
         while (i < rows.length && (rows[i].time === null || rows[i].time < t)) {
             const e = rows[i++];
             realised = e.equity;
@@ -151,9 +153,10 @@ function dailyReturns(points) {
 
 /**
  * Return metrics of an equity series (any unit, the series only has to be positive at its start). `daysPerYear`
- * annualises the Sharpe ratio, its standard error, the volatility and the annualised return: 365 for the daily
- * points of a coin that trades every day, 252 for the trade-date points of the futures scoring (go/no-go futures
- * pre-registration, section 6).
+ * annualises the Sharpe ratio, its standard error and the volatility: 365 for the daily points of a coin that trades
+ * every day, 252 for the trade-date points of the futures scoring (go/no-go futures pre-registration, section 6). The
+ * annualised return compounds over the calendar days between the first and last point, so it always uses 365 days a
+ * year (`days` is a calendar span, whatever the spacing of the points).
  * @param {Array<{time: number, equity: number}>} points  oldest first
  */
 function seriesMetrics(points, daysPerYear = YEAR_DAYS) {
@@ -166,8 +169,7 @@ function seriesMetrics(points, daysPerYear = YEAR_DAYS) {
     const out = {sample: {daily_returns: n, days: days, start_equity: start, end_equity: end}};
     out.total_return = {value: start > 0 ? Math.max(end, 0) / start - 1 : null, n: n};
     out.annualised_return = days > 0 && start > 0 ?
-        {value: (Math.max(end, 0) / start) ** (daysPerYear / days) - 1, n: n,
-            days_per_year: daysPerYear} :
+        {value: (Math.max(end, 0) / start) ** (YEAR_DAYS / days) - 1, n: n, days_per_year: daysPerYear} :
         undef('the window is empty or starts without equity', {n: n});
     const sd = stdev(rs);
     out.annualised_volatility = sd === null ? undef('fewer than 2 daily returns', {n: n}) :
@@ -208,12 +210,13 @@ function seriesMetrics(points, daysPerYear = YEAR_DAYS) {
 
 /**
  * Every risk-based metric of a run.
- * @param {Object} input  as for equityPoints
+ * @param {Object} input  as for equityPoints; `daysPerYear` (default 365) annualises the return metrics, 252 for the
+ *        trade-date points of a futures run
  */
 function computeRiskMetrics(input) {
     const {ledger, spec, window} = input;
     const points = equityPoints(input);
-    const out = seriesMetrics(points);
+    const out = seriesMetrics(points, input.daysPerYear);
     const rows = ledger.filter(e => !e.currency || e.currency === spec.settlementCurrency);
     const fills = rows.filter(e => e.type === 'fill' && e.time !== null && e.time >= window.from_ms &&
         e.time < window.to_ms);

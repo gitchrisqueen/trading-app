@@ -324,7 +324,7 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // CME futures converter (issue #423): measured 100 / 98.87 / 100 / 100.
+        // CME futures converter (issues #423, #483): measured 100 / 98.98 / 100 / 100.
         "**/src/backtest/futuresdata.js": {
             "statements": 99,
             "branches": 97,
@@ -733,6 +733,13 @@ module.exports = {
             "branches": 88,
             "functions": 99,
             "lines": 99
+        },
+        // Trade-date daily points of a futures run (issue #465). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/futuresdaily.js": {
+            "statements": 100,
+            "branches": 100,
+            "functions": 100,
+            "lines": 100
         },
         // CME futures run (issue #458). Measured 97.39 / 85.71 / 100 / 100 (its two test files).
         "**/src/backtest/futuresrun.js": {

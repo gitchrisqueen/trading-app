@@ -22,7 +22,11 @@ const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
 const {resolveSpec} = require('./report');
 const {equityPoints, usdView} = require('./riskmetrics');
-const {verifyRunHashes, costSettings, dayOffsetMs, loadHoldFunding, constantLong} = require('./baselines');
+const futuresRun = require('./futuresrun');
+const FD = require('./futuresdaily');
+const {verifyRunHashes, readLedger, BaselineError, costSettings, dayOffsetMs, loadHoldFunding, constantLong} =
+    require('./baselines');
+const {hashJson} = require('./runner');
 const {configHash} = require('./walkforward');
 const RB = require('./riskbar');
 
@@ -62,6 +66,51 @@ const slowTrendOn = (config) => !!(config && config.slowTrendGate && config.slow
 // ---------------------------------------------------------------------------------------------------------
 
 /**
+ * `baselines.verifyRunHashes` for a futures run, whose data is a dataset folder (`config.cmeFutures.dataset`), not a
+ * `data.manifest` file: every hash of the run manifest is checked, and the dataset's top-level manifest against the
+ * sha256 the run recorded.
+ * @returns {{manifest: Object, ledger: Array}}
+ */
+function verifyFuturesRun(runDir) {
+    const manifest = readJson(path.join(runDir, 'manifest.json'), 'the run manifest');
+    if (!manifest.config || !manifest.summary || !manifest.data) {
+        throw new BaselineError(`${runDir} is not a finished run: the manifest has no config, summary or data`);
+    }
+    const {ledger, sha256: ledgerHash} = readLedger(path.join(runDir, 'ledger.json'));
+    const requests = readJson(path.join(runDir, 'requests.json'), 'the order record');
+    const decisionsFile = path.join(runDir, 'decisions.json');
+    const hasDecisions = fs.existsSync(decisionsFile);
+    const checks = [['config', () => hashJson(manifest.config), manifest.config_sha256, 'config_sha256'],
+        ['ledger.json', () => ledgerHash, manifest.ledger_sha256, 'ledger_sha256'],
+        ['requests.json', () => hashJson(requests), manifest.requests_sha256, 'requests_sha256']];
+    if (hasDecisions || manifest.decisions_sha256 !== undefined) {
+        checks.push(['decisions.json', () => hashJson(readJson(decisionsFile, 'the decision record')),
+            manifest.decisions_sha256, 'decisions_sha256']);
+    }
+    for (const [name, hashOf, expected, key] of checks) {
+        if (typeof expected !== 'string') {
+            throw new BaselineError(`The manifest has no ${key}: ${name} cannot be verified`);
+        }
+        const actual = hashOf();
+        if (actual !== expected) {
+            throw new BaselineError(`${name} does not match the manifest: sha256 ${actual}, manifest ${expected}`);
+        }
+    }
+    let dataHash;
+    try {
+        const file = path.join(manifest.config.cmeFutures.dataset, 'manifest.json');
+        dataHash = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    } catch (error) {
+        throw new BaselineError(`Cannot read the dataset manifest to verify it (${error.message})`);
+    }
+    if (dataHash !== manifest.data.manifest_sha256) {
+        throw new BaselineError(`The dataset manifest does not match the run: sha256 ${dataHash}, run ` +
+            `${manifest.data.manifest_sha256}`);
+    }
+    return {manifest, ledger};
+}
+
+/**
  * A run folder's daily points, its BTC daily returns and, for the carry benchmark, its judged series and USD view.
  * @param {string} runDir
  * @param {{loadHistory: function(Object): Object}} options  the bar loader (evaluate passes the guarded one)
@@ -70,7 +119,8 @@ const slowTrendOn = (config) => !!(config && config.slowTrendGate && config.slow
 function readRun(runDir, options) {
     let checked;
     try {
-        checked = verifyRunHashes(runDir);
+        const first = readJson(path.join(runDir, 'manifest.json'), 'the run manifest');
+        checked = first.config && first.config.cmeFutures ? verifyFuturesRun(runDir) : verifyRunHashes(runDir);
     } catch (error) {
         throw new RiskBarError(`run ${runDir}: ${error.message}`, 'RUN_UNVERIFIED');
     }
@@ -79,10 +129,21 @@ function readRun(runDir, options) {
     const spec = resolveSpec(config);
     const window = {from_ms: Date.parse(config.from), to_ms: Date.parse(config.to)};
     const offset = dayOffsetMs(config);
-    const bars = options.loadHistory({manifestPath: config.data.manifest, from: window.from_ms, to: window.to_ms,
-        holdout: {purpose: 'research'}});
-    const points = equityPoints({ledger, bars, spec, window, dayOffsetMs: offset});
+    let bars;
+    let times;
+    if (config.cmeFutures) {
+        // A futures run: the held contract's raw bars (the report's marks), and the trade-date closes as daily points
+        bars = futuresRun.rawBars({dataset: config.cmeFutures.dataset, root: config.cmeFutures.root,
+            loadFrom: Date.parse(manifest.data.loaded_from), from: window.from_ms, to: window.to_ms});
+        times = FD.tradeDatePoints(window.from_ms, window.to_ms,
+            FD.closesFromBars(bars.time, window.from_ms, window.to_ms));
+    } else {
+        bars = options.loadHistory({manifestPath: config.data.manifest, from: window.from_ms, to: window.to_ms,
+            holdout: {purpose: 'research'}});
+    }
+    const points = equityPoints({ledger, bars, spec, window, dayOffsetMs: offset, times});
     const segment = {from_ms: window.from_ms, to_ms: window.to_ms, returns: RB.dailyReturns(points)};
+    if (times) segment.last_ms = times[times.length - 1];
     const out = {run_id: manifest.run_id, dir: runDir, manifest, config, strategy: strategyOf(config), spec, window,
         offset, bars, points, segment};
     if (out.strategy === 'carry') {
@@ -207,15 +268,17 @@ function joinFolds(folds, runOf, check, options) {
         check(f, run);
         runs.push(run);
         btc.push({fold: f.fold, flat: false, run_id: run.run_id, from_ms: from, to_ms: to,
-            returns: run.segment.returns});
+            returns: run.segment.returns, last_ms: run.segment.last_ms});
         judged.push(run.carry ? run.carry.segment.returns : null);
     }
     if (offset === null) {
         // Every fold was flat: no run to take the venue's daily boundary from, so take it from the venue of the config
         offset = options.offsetWhenFlat;
     }
-    const filled = btc.map(s => (s.flat ? Object.assign({}, s, {returns: RB.flatReturns(s.from_ms, s.to_ms, offset)}) :
-        s));
+    // A flat fold adds zeros at the points a run would have: the venue's daily grid, or a futures window's trade dates
+    const flat = (s) => Object.assign({}, s, options.futures ? FD.flatSegment(s.from_ms, s.to_ms) :
+        {returns: RB.flatReturns(s.from_ms, s.to_ms, offset)});
+    const filled = btc.map(s => (s.flat ? flat(s) : s));
     const series = RB.joinSegments(filled);
     let judgedSeries = null;
     if (runs.length && runs.every(r => r.carry)) {
@@ -240,8 +303,9 @@ function readWalkForward(wfDir, options) {
             throw new RiskBarError(`fold ${f.fold} traded but names no usable test run id`, 'BAD_FOLDS');
         }
         return path.join(wfDir, 'runs', f.test.run_id);
-    }, () => {}, Object.assign({}, options, {offsetWhenFlat: dayOffsetMs(venueConfig)}));
-    return Object.assign(wf, joined);
+    }, () => {}, Object.assign({}, options, {offsetWhenFlat: dayOffsetMs(venueConfig),
+        futures: !!wf.config.base.cmeFutures}));
+    return Object.assign(wf, joined, {futures: !!wf.config.base.cmeFutures});
 }
 
 /**
@@ -318,7 +382,7 @@ function readWalkForwardCosts2x(wf, explicit, options) {
             }
             const wrong = twinMismatch(sources.get(f.test.run_id).config, run.config);
             if (wrong) bad(`fold ${f.fold}: run ${run.run_id} is not its test run at doubled costs: ${wrong}`);
-        }, Object.assign({}, options, {offsetWhenFlat: wf.offset}));
+        }, Object.assign({}, options, {offsetWhenFlat: wf.offset, futures: wf.futures}));
         return {btc: joined.series, judged: joined.judged, missing: null, file: where.file, id: doc.id};
     } catch (error) {
         return {btc: null, judged: null, missing: `the doubled-cost result cannot be used: ${error.message}`,
