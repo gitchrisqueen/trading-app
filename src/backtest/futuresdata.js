@@ -599,6 +599,7 @@ function writeInto(dir, { defs, bars, settlements, source, fetch }) {
       outright_bars_checked: bars.crossChecked || 0,
       outside_life_bars_the_symbology_calls_outright: bars.outsideLifeInSymbology || 0,
       files: bars.symbologyFiles,
+      file_status: bars.symbologyStatuses || {},
     },
     ...(fetch === undefined ? {} : { fetch }),
     files,
