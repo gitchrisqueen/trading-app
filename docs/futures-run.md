@@ -86,6 +86,17 @@ differ. A limit entry is the zone's line, a bar price of the adjusted series; th
 of ticks, so the entry is on the grid whenever the raw bars are. Stops, targets, partial targets and trailing stops
 are rounded to the tick. A confirmation or gap entry is a market order, at no price.
 
+**Every order passes one more rounding before the broker (issue #521).** The engine does not round a limit entry
+(`exits.limitEntry` adds `entryOffsetTicks`, which need not be whole ticks), and a breakeven stop sits on the planned
+entry, which a confirmation or gap entry takes from a bar close or the RTH open. So the futures connector
+(`FuturesConnector._onTick`, the one door every `placeOrder` and `editStopOrder` goes through) rounds the price to the
+root's tick the trader's conservative way, by order type: a buy limit down, a sell limit up, a buy stop up, a sell stop
+down (a stop moves away from the market). A price already on the grid, a market order and a price that is not a number
+pass unchanged. The order's label keeps the price the engine planned. A BTC run never reaches this code: it is the
+futures connector's, and its prices and results are unchanged. `__tests__/backtest.futuresrun.rounding.unit.test.js`
+pins the limit entry, the stop, the target, the confirmation entry and the gap entry on ES, NQ and GC. The first hour
+is a column of the report (`isFirstHourFill`), not an order, so it has no price to round.
+
 On GC, a whole number of 0.10 ticks is given as its decimal (99.6, not 99.60000000000001), in the engine
 (`exits.ticksToPrice`) and in the connector's conversion between the two price spaces (`onGrid`). ES and NQ ticks are
 binary fractions and multiply exactly.

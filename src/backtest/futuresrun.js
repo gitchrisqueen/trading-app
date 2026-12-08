@@ -36,9 +36,12 @@ const {observedSessions, reconcile, assertReconciled, expectedDayTable, expected
     require('./cmecalendar');
 const {hasGapSetups, buildSetups, dailyAtrBefore} = require('./cmesetups');
 const {validateSpec} = require('./instruments');
-const {ticksToPrice} = require('../engine/exits');
+const {ticksToPrice, roundToTick} = require('../engine/exits');
 
 const DAY_MS = 86400000;
+// The way each priced order type is rounded to the tick (FuturesConnector._onTick): away from the market for a stop,
+// the trader's way for a limit (a buy limit down, a sell limit up). Market orders carry no price.
+const ROUND_WAY = Object.freeze({buy_limit: 'down', sell_limit: 'up', buy_stop_market: 'up', sell_stop_market: 'down'});
 const ROOTS = Object.freeze(['ES', 'NQ', 'GC']);
 /** The contract months held (docs/go-no-go/preregistration-futures.md section 2). */
 const CYCLES = Object.freeze({ES: 'HMUZ', NQ: 'HMUZ', GC: 'GJMQZ'});
@@ -418,6 +421,34 @@ class FuturesConnector extends DatedConnector {
 
     _createBroker(options) {
         return new FuturesBroker(options);
+    }
+
+    /**
+     * An order price on the root's tick grid, the trader's conservative way (issue #521): a buy limit down, a sell
+     * limit up, a buy stop up, a sell stop down (a stop moves away from the market). The engine rounds its stops and
+     * targets itself but not a limit entry (`entryOffsetTicks` need not be whole ticks) or the price a stop is
+     * moved to (a breakeven stop sits on the planned entry), so every order passes here, the one door to the broker.
+     * A price on the grid, a market order and a price that is not a number are returned as they are. The offset
+     * between the engine's prices and the broker's is a whole number of ticks, so the engine's grid is the broker's.
+     * @param {string} orderType
+     * @param {number} price - the engine's price
+     * @returns {number}
+     */
+    _onTick(orderType, price) {
+        const way = ROUND_WAY[orderType];
+        const n = Number(price);
+        return way && Number.isFinite(n) && n > 0 ? roundToTick(n, this.series.tick, way) : price;
+    }
+
+    async placeOrder(instrument, orderType, orderSizeUSD, price, label = 'tradingapp', reduceOnly = false) {
+        return super.placeOrder(instrument, orderType, orderSizeUSD, this._onTick(orderType, price), label,
+            reduceOnly);
+    }
+
+    async editStopOrder(orderId, orderSizeUSD, stopPrice) {
+        const order = this.broker._orders.get(orderId);
+        const type = order ? (order.direction === 'buy' ? 'buy_stop_market' : 'sell_stop_market') : null;
+        return super.editStopOrder(orderId, orderSizeUSD, type ? this._onTick(type, stopPrice) : stopPrice);
     }
 
     _rollPrices(roll) {
