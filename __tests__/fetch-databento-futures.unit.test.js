@@ -882,9 +882,12 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
 
   test('a file with the wrong size or hash is retried, then refused; a good retry succeeds', async () => {
     const { dataRoot, out } = setup();
-    const bad = batchMock([], { size: 5 });
+    const bad = batchMock([], { size: 5000 });
     await expect(fetchScript.run(opts(out), deps(clientFor(bad), dataRoot)))
-      .rejects.toThrow(/size \d+ bytes, the file list says 5.*after 3 attempts; the job stays saved/);
+      .rejects.toThrow(/size \d+ bytes, the file list says 5000.*after 3 attempts; the job stays saved/);
+    const over = setup();
+    await expect(fetchScript.run(opts(over.out), deps(clientFor(batchMock([], { size: 5 })), over.dataRoot)))
+      .rejects.toThrow(/more than the 5 bytes the file list says/);
     expect(fs.readdirSync(path.join(`${out}.raw`, 'ES')).filter((n) => n.endsWith('.part'))).toEqual([]);
     const dir = setup();
     const wrongHash = batchMock([], { hash: `sha256:${'0'.repeat(64)}` });
@@ -894,6 +897,19 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
     const flaky = batchMock([], { bodies: [new Error(`cut ${KEY}`)] });
     const result = await fetchScript.run(opts(retry.out), deps(clientFor(flaky), retry.dataRoot));
     expect(result.manifest.summary.bar_rows).toBeGreaterThan(0);
+  });
+
+  test('a file entry with no usable size or URL is refused by name, and nothing is requested', async () => {
+    const calls = [];
+    const client = clientFor(batchMock(calls));
+    const dest = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dbn-file-')), 'x.csv');
+    const url = { https: FILE_URL };
+    await expect(client.downloadFile({ filename: 'a.csv', size: '12', urls: url }, dest))
+      .rejects.toThrow(/no usable size for a\.csv/);
+    await expect(client.downloadFile({ filename: 'a.csv', urls: { https: 'not a url' }, size: 1 }, dest))
+      .rejects.toThrow(/no usable https URL for a\.csv/);
+    await expect(client.downloadFile({ filename: 'a.csv', size: 1 }, dest)).rejects.toThrow(/no usable https URL/);
+    expect(calls).toEqual([]);
   });
 
   test('a hash the list does not give is not checked, and the log says so', async () => {

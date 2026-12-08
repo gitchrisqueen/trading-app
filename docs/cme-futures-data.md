@@ -1,8 +1,8 @@
 # CME futures data: price, fetch, convert, verify (issue #423)
 
 Code for getting ES, NQ and GC history from Databento dataset GLBX.MDP3 into the repo's 1-minute CSV format. It is
-built and tested on small synthetic fixtures only. No data was fetched and no account or key exists in this change; the
-real fetch is run later by the owner's coordinator, never by CI. What to buy and why is in
+built and tested on small synthetic fixtures only. CI and the unit tests never make a request and never see a key;
+the real fetch is run by the owner's coordinator. What to buy and why is in
 [research/cme-futures-data-quote.md](research/cme-futures-data-quote.md).
 
 ## Files
@@ -65,8 +65,11 @@ timestamp that is not a plain integer, so a request made with pretty values fail
 - Downloads use Node's `https` module, not the built-in `fetch`, whose body timeout of 300 seconds between chunks
   ended a 58 MB download with `terminated` while the server was still preparing the next file. Now only the script's
   own `DOWNLOAD_TIMEOUT_MS` applies: 30 minutes in total per attempt, not an idle limit, so three attempts can take
-  90 minutes. The request still goes to `hist.databento.com` only, with the same Basic-auth header, and the script
-  refuses any other host. A body that fails is retried up to 3 times in total, and the error shows its cause. **A retried request may be billed again**; every attempt counts in the ledger.
+  90 minutes. Requests go to `hist.databento.com` with the Basic-auth header. The only other host the script will
+  send it to is `api.databento.com`, and only for a batch file URL under `/v0/batch/download/` over https (see
+  "Batch jobs"); any other host, scheme or path is refused before the request. A body that fails is retried up to 3
+  times in total, and the error shows its cause. **A retried request may be billed again**; every attempt counts in
+  the ledger.
 - Without `--resume` the script refuses to start a download when `<out>` or `<out>.raw` is not empty.
 - **The download failed or was cut** (no `<out>.raw/fetch.json`): run the same command again with `--resume`. It keeps
   each raw file that exists under its real name (the `.part` rename means it arrived whole), deletes leftover `.part`
@@ -101,7 +104,11 @@ timestamp that is not a plain integer, so a request made with pretty values fail
 
 - `pending`: written before the request goes out. Counted. A `pending` entry that is left behind means a run was
   killed while the request was in flight (a kill, a power loss, the 30-minute run limit). It stays counted, because
-  the request may have been billed; `--resume` buys that file again and the ledger then holds both entries.
+  the request may have been billed; `--resume` buys that file again and the ledger then holds both entries. For an
+  `ohlcv-1m` batch request, do not run `--resume` first: a `pending` entry with no id in `<out>.raw/jobs.json` can mean
+  the job exists and is billed, and `--resume` would submit and bill a second one. The same holds after a submit that
+  timed out or got a 5xx. Look the job up in the Databento portal and add its id to `jobs.json` (see "Batch jobs",
+  step 1) before resuming.
 - `finished`: the whole body arrived. Counted.
 - `failed`: a body was cut, a 5xx came back or nothing came back. Counted, because Databento may have billed it.
   This is deliberately cautious: repeated connection failures that were never billed still use up the cap.
@@ -151,11 +158,15 @@ Per `ohlcv-1m` request the script does this, and each step is safe to run again:
 2. **Poll** (`batch.list_jobs`), bounded: up to 100 polls, 15 seconds apart (about 25 minutes), printing
    `batch job <id>: <state> (poll n of 100)`. States are `queued`, `processing`, `done` and `expired`. Past the bound it
    stops and says to run `--resume`, which polls the saved job and never submits again. An `expired` job (files are kept
-   for 30 days) needs its entry removed from `jobs.json`; the next run submits a new job and is billed again.
+   for 30 days) needs its entry removed from `jobs.json`; the next run submits a new job and is billed again, so the
+   cap needs room for the second charge as well as the first, which stays in the ledger. Jobs run one after another,
+   each up to about 25 minutes, so a full pull is many such waits: run it in a session with no 30-minute kill, and
+   expect to `--resume` after any stop.
 3. **List files** (`batch.list_files`) and take the one `.csv` (the others are support files such as `metadata.json`).
    Any other count stops the run.
-4. **Download** the file from the URL the list gives, to `<file>.part`, check its size against the list and, when the
-   list gives `sha256:<hex>`, its hash, then rename. A bad download is retried up to 3 times at no charge. The URL must
+4. **Download** the file from the URL the list gives, to `<file>.part`, check its size against the list (a missing
+   size is an error, and a body longer than the size is cut off) and, when the list gives `sha256:<hex>`, its hash,
+   then rename. A bad download is retried up to 3 times at no charge. The URL must
    be `https` on a Databento host under `/v0/batch/download/`; anything else is refused before any request, so the key
    is never sent elsewhere.
 
@@ -174,7 +185,8 @@ Taken from the Python reference pages, which do not show the HTTP form:
 as the other calls; that `states` takes the comma list the script sends; that a job with `split_duration=none` has one
 `.csv`; that the download host is `hist.databento.com` or `api.databento.com` (the docs example shows
 `api.databento.com`); that the download takes the same Basic-auth header; and that the batch CSV has the same columns
-as the `get_range` CSV (the converter refuses it loudly if not). A wrong guess fails closed with a named error, and
+as the `get_range` CSV (the converter refuses it loudly if not); and that `batch.list_jobs` returns an old saved
+job without a `since` filter or paging (a job missing from the list stops the run). A wrong guess fails closed with a named error, and
 the first real batch run should be one small `ohlcv-1m` year with `--price-only` first and a low `--max-cost-usd`.
 
 ## 3. Output format

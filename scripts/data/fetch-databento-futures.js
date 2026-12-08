@@ -355,7 +355,16 @@ function createClient({
      * renames it. Re-downloading a batch file is free for 30 days, so a failure is retried up to MAX_ATTEMPTS times.
      */
     async downloadFile(file, dest) {
-      const url = new URL(file && file.urls && file.urls.https);
+      const name = redact(String(file && file.filename));
+      let url;
+      try {
+        url = new URL(file.urls.https);
+      } catch (err) {
+        throw new Error(`Databento's file list gives no usable https URL for ${name}; not downloaded`);
+      }
+      if (!Number.isInteger(file.size) || file.size < 0) {
+        throw new Error(`Databento's file list gives no usable size for ${name}; not downloaded`);
+      }
       if (url.protocol !== 'https:' || !DOWNLOAD_HOSTS.has(url.hostname) || !url.pathname.startsWith(BATCH_PATH)) {
         throw new Error(`Databento gave a batch file URL that is not under ${BATCH_PATH} on a Databento host ` +
           `(${redact(url.hostname)}); not downloaded`);
@@ -372,8 +381,8 @@ function createClient({
         } else {
           try {
             const stream = got.res.body instanceof Readable ? got.res.body : Readable.fromWeb(got.res.body);
-            const got2 = await streamToFile(stream, part);
-            if (Number.isFinite(file.size) && got2.bytes !== file.size) {
+            const got2 = await streamToFile(stream, part, file.size);
+            if (got2.bytes !== file.size) {
               throw new Error(`size ${got2.bytes} bytes, the file list says ${file.size}`);
             }
             if (wanted && got2.sha256 !== wanted[1].toLowerCase()) throw new Error('sha256 differs from the file list');
@@ -542,14 +551,14 @@ async function waitForJob(client, id, { sleep, log, pollMs = BATCH_POLL_MS, maxP
   }
 }
 
-async function streamToFile(stream, part) {
+async function streamToFile(stream, part, limit) {
   const hash = crypto.createHash('sha256');
   let bytes = 0;
   const counter = new Transform({
     transform(chunk, enc, done) {
       hash.update(chunk);
       bytes += chunk.length;
-      done(null, chunk);
+      done(bytes > limit ? new Error(`more than the ${limit} bytes the file list says`) : null, chunk);
     },
   });
   await pipeline(stream, counter, fs.createWriteStream(part));
