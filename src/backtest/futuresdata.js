@@ -23,10 +23,14 @@ const STAT_SETTLEMENT = '3';
 // Marker the generic bar loader refuses (barstore.js, issue #442); the top-level manifest's `format` carries it too.
 const DATASET_ID = 'cme-futures-1';
 const BAR_HEADER = 'time_ms,open,high,low,close,volume';
-const DEFINITIONS_HEADER = 'symbol,instrument_id,root,expiration_ms,tick_size,point_value,unit_of_measure,currency';
+const DEFINITIONS_HEADER =
+  'symbol,instrument_id,root,expiration_ms,tick_size,point_value,unit_of_measure,currency,raw_symbol';
 const SETTLEMENTS_HEADER = 'symbol,instrument_id,session_date,settlement_price,stat_flags';
 const SYMBOL_PATTERN = /^[A-Z0-9]{2,12}$/;
 const ROOT_PATTERN = /^[A-Z]{1,4}$/;
+const MONTH_CODES = 'FGHJKMNQUVXZ';
+// The exchange's raw symbol: root, month code, then the year digit or digits CME reuses every ten years.
+const RAW_CONTRACT_PATTERN = /^([A-Z]{1,4})([FGHJKMNQUVXZ])(\d{1,2})$/;
 
 class FuturesDataError extends Error {
   constructor(code, message) {
@@ -111,9 +115,32 @@ function formatFixed(big) {
 }
 
 /**
+ * The unique contract name (issue #475): root, month code and the four-digit expiration year, such as ESZ2018. CME
+ * reuses a raw symbol every ten years (ESZ8 is December 2018 and December 2028), so the raw symbol alone is not a key.
+ * The raw symbol must be root + month code + 1 or 2 year digits, and its last year digit must be the last digit of the
+ * expiration year, or the record is refused rather than named by a guess.
+ */
+function contractName(rawSymbol, root, expirationMs, what) {
+  const m = RAW_CONTRACT_PATTERN.exec(rawSymbol);
+  if (m === null || m[1] !== root) {
+    fail('FORMAT', `${what}: ${rawSymbol} is not ${root}, a month code (${MONTH_CODES}) and a 1 or 2 digit year`);
+  }
+  const year = new Date(expirationMs).getUTCFullYear();
+  if (year < 1000 || year > 9999 || String(year).slice(-m[3].length) !== m[3]) {
+    fail('FORMAT', `${what}: ${rawSymbol} does not agree with its expiration ${new Date(expirationMs).toISOString()}`);
+  }
+  return `${root}${m[2]}${year}`;
+}
+
+const describeDef = (d) => `${d.instrumentId} (${d.rawSymbol}, expires ${new Date(d.expirationMs).toISOString()})`;
+
+/**
  * Outright futures from a definition CSV: Map of instrument_id to
- * { symbol, instrumentId, root, expirationMs, tickSize, pointValue, unitOfMeasure, currency }.
- * Spreads and every class other than F are left out. A later record for the same id replaces an earlier one.
+ * { symbol, rawSymbol, instrumentId, root, expirationMs, tickSize, pointValue, unitOfMeasure, currency }, where
+ * `symbol` is the unique contract name (contractName) and `rawSymbol` the exchange's own.
+ * Spreads and every class other than F are left out. A later record for the same id replaces an earlier one, but
+ * only with the same expiration: one id with two expirations, or two ids with one contract name (same raw symbol and
+ * year, so a real ambiguity), is refused with both ids and expirations in the message.
  * point_value is unit_of_measure_qty / 1e9 as Databento names it (docs/cme-futures-data.md says how to read it).
  */
 function loadDefinitions(lines, roots) {
@@ -135,11 +162,18 @@ function loadDefinitions(lines, roots) {
     if (!SYMBOL_PATTERN.test(symbol) || !ROOT_PATTERN.test(root)) fail('FORMAT', `${what}: unsafe symbol or root`);
     const expiration = bigIntField(f[col.expiration], what, 'expiration');
     if (expiration >= UNDEFINED_TS) fail('FORMAT', `${what}: ${symbol} has no expiration`);
+    const expirationMs = Number(expiration / NS_PER_MS);
+    const earlier = out.get(f[col.instrument_id]);
+    if (earlier !== undefined && earlier.expirationMs !== expirationMs) {
+      fail('FORMAT', `${what}: instrument id ${f[col.instrument_id]} has two expirations, ` +
+        `${new Date(earlier.expirationMs).toISOString()} and ${new Date(expirationMs).toISOString()}`);
+    }
     out.set(f[col.instrument_id], {
-      symbol,
+      symbol: contractName(symbol, root, expirationMs, what),
+      rawSymbol: symbol,
       instrumentId: f[col.instrument_id],
       root,
-      expirationMs: Number(expiration / NS_PER_MS),
+      expirationMs,
       tickSize: formatFixed(bigIntField(f[col.min_price_increment], what, 'min_price_increment')),
       pointValue: formatFixed(bigIntField(f[col.unit_of_measure_qty], what, 'unit_of_measure_qty')),
       unitOfMeasure: col.unit_of_measure === undefined ? '' : f[col.unit_of_measure],
@@ -148,18 +182,21 @@ function loadDefinitions(lines, roots) {
   }
   const seen = new Map();
   for (const d of out.values()) {
-    if (seen.has(d.symbol) && seen.get(d.symbol) !== d.instrumentId) {
-      fail('FORMAT', `${what}: symbol ${d.symbol} maps to two instrument ids`);
+    const other = seen.get(d.symbol);
+    if (other !== undefined) {
+      fail('FORMAT', `${what}: contract ${d.symbol} maps to two instrument ids: ${describeDef(other)} and ` +
+        `${describeDef(d)}`);
     }
-    seen.set(d.symbol, d.instrumentId);
+    seen.set(d.symbol, d);
   }
   return out;
 }
 
 /**
- * Adds the bars of one ohlcv-1m CSV to `acc` (a Map of symbol to { rows, fromMs, toMs }). Call it once per chunk, in
- * time order. A bar whose instrument is not an outright in `defs` is dropped and counted in acc.dropped. ts_event is
- * taken as the bar START, which is the repo's time_ms (verifyBarStart checks that on a sample).
+ * Adds the bars of one ohlcv-1m CSV to `acc` (a Map of contract name to { rows, fromMs, toMs }). Each bar goes to the
+ * contract of its instrument_id, never of a raw symbol. Call it once per chunk, in time order. A bar whose
+ * instrument is not an outright in `defs` is dropped and counted in acc.dropped. ts_event is taken as the bar START,
+ * which is the repo's time_ms (verifyBarStart checks that on a sample).
  */
 function addBars(lines, defs, acc) {
   const what = 'ohlcv-1m';
@@ -208,7 +245,7 @@ function loadSettlements(lines, defs) {
     if (col.update_action !== undefined && f[col.update_action] === '2') continue;
     const ref = bigIntField(f[col.ts_ref], what, 'ts_ref');
     const day = new Date(Number(ref / NS_PER_DAY) * 86400000).toISOString().slice(0, 10);
-    last.set(`${def.symbol}|${day}`, {
+    last.set(`${def.instrumentId}|${day}`, {
       symbol: def.symbol,
       instrumentId: def.instrumentId,
       sessionDate: day,
@@ -248,7 +285,7 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
 /**
  * Writes the dataset under outDir:
- *   <root>/<symbol>/bars.csv and manifest.json (the format loadBars reads, resolution "1"),
+ *   <root>/<contract name>/bars.csv and manifest.json (the format loadBars reads, resolution "1"),
  *   definitions.csv, settlements.csv, and a top-level manifest.json with the sha256 of every file above.
  * The caller makes sure outDir is under the gitignored data/ folder (the fetch script does). Files are written to a
  * staging folder beside outDir and renamed into place last, so a failure leaves no outDir that looks complete. A
@@ -293,6 +330,8 @@ function writeInto(dir, { defs, bars, settlements, source, fetch }) {
       root: def.root,
       source,
       symbol,
+      raw_symbol: def.rawSymbol,
+      instrument_id: def.instrumentId,
       resolution: '1',
       files: {
         'bars.csv': {
@@ -309,7 +348,8 @@ function writeInto(dir, { defs, bars, settlements, source, fetch }) {
     (a, b) => a.root.localeCompare(b.root) || a.expirationMs - b.expirationMs || a.symbol.localeCompare(b.symbol)
   );
   const defLines = sorted.map((d) =>
-    [d.symbol, d.instrumentId, d.root, d.expirationMs, d.tickSize, d.pointValue, d.unitOfMeasure, d.currency].join(',')
+    [d.symbol, d.instrumentId, d.root, d.expirationMs, d.tickSize, d.pointValue, d.unitOfMeasure, d.currency,
+      d.rawSymbol].join(',')
   );
   put('definitions.csv', `${DEFINITIONS_HEADER}\n${defLines.map((l) => `${l}\n`).join('')}`, { rows: defLines.length });
   const setLines = settlements.map((s) => [s.symbol, s.instrumentId, s.sessionDate, s.price, s.flags].join(','));

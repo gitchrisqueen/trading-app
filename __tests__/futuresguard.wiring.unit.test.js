@@ -53,6 +53,7 @@ describe('a futures manifest read outside the guard is refused', () => {
     'the format field of the top-level manifest': [{ format: 'cme-futures-1' }, 'x'],
     'a root field': [{ root: 'NQ' }, 'x'],
     'a contract symbol': [{ symbol: 'GCZ5' }, 'x'],
+    'a unique contract name (issue #475)': [{ symbol: 'ESZ2018' }, 'x'],
     'an ES folder in the path, with no field at all': [{}, 'ES'],
   };
 

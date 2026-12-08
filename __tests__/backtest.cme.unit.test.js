@@ -292,7 +292,9 @@ describe('contract facts', () => {
         expect(contracts.parseSymbol('ESH4')).toEqual({symbol: 'ESH4', root: 'ES', monthCode: 'H', month: 3,
             yearText: '4'});
         expect(contracts.parseSymbol('GCZ25')).toMatchObject({root: 'GC', month: 12, yearText: '25'});
-        for (const bad of ['ESH', 'CLH4', 'ESA4', 'ES H4', '', undefined]) {
+        // the converter's unique name (issue #475): root, month code, four-digit expiration year
+        expect(contracts.parseSymbol('ESZ2018')).toMatchObject({root: 'ES', month: 12, yearText: '2018'});
+        for (const bad of ['ESH', 'CLH4', 'ESA4', 'ES H4', 'ESZ201', 'ESZ20188', '', undefined]) {
             expect(() => contracts.parseSymbol(bad)).toThrow(/must look like ESH5/);
         }
     });

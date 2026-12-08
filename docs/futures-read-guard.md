@@ -112,8 +112,8 @@ A manifest counts as futures when any one of these holds, so a missing field alo
 | `dataset` starts with `cme-futures` | written by the converter in each contract's manifest |
 | `format` starts with `cme-futures` | the converter's top-level manifest |
 | `root` is `ES`, `NQ` or `GC` | written by the converter |
-| `symbol` looks like `ESZ5`, `NQH6`, `GCG26` | the contract name, for a manifest written by hand |
-| an `ES`, `NQ` or `GC` folder in the manifest's path | the converter's layout, `<out>/<ROOT>/<SYMBOL>/manifest.json` |
+| `symbol` looks like `ESZ5`, `NQH6`, `GCG26` or `ESZ2018` | the contract name, for a manifest written by hand |
+| an `ES`, `NQ` or `GC` folder in the manifest's path | the converter's layout, `<out>/<ROOT>/<CONTRACT>/manifest.json` |
 
 Why five marks: the converter's `dataset` field is the clean signal, but a manifest copied or rebuilt without it keeps
 its contract name and its folder. The BTC manifests (`BTC-PERPETUAL`, `BTC-29MAR24`) carry none of these, so the BTC
