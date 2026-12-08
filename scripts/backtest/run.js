@@ -832,17 +832,30 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
  * clean tree, the ledger verifies and extends the committed copy), a free run folder, an instrument the venue lists
  * or a spec, the holdout guard over the whole load range (warm-up included) and the data manifest reaching back to
  * the warm-up start. The portfolio command runs it for every leg before the first replay, so a bad later leg cannot
- * leave the earlier ones run and the rest missing. runFromConfig repeats its own checks when it runs.
+ * leave the earlier ones run and the rest missing. runFromConfig repeats its own checks when it runs. A CME futures
+ * run is refused (it is not part of a portfolio) unless `allowFutures` is set, which the doubled-cost command does:
+ * its futures check is the trial, the free run folder and the dataset manifests (see below).
  * @returns {{configHash: string, runId: string}}
  */
-function checkRun(config, {out = 'runs', runId, evalDir, trial} = {}) {
+function checkRun(config, {out = 'runs', runId, evalDir, trial, allowFutures = false} = {}) {
     const configHash = hashJson(config);
     const id = checkRunId(runId || defaultRunId(configHash));
     if (!trial) {
         throw new trials.TrialError('A backtest needs a trial for the trial ledger (family, purpose)', 'NO_TRIAL');
     }
-    if (config.datedFutures || config.cmeFutures) {
+    if (config.datedFutures || (config.cmeFutures && !allowFutures)) {
         throw new Error('A dated-futures or CME futures run is not part of a portfolio: run it with npm run backtest');
+    }
+    if (config.cmeFutures) {
+        // The doubled-cost command re-runs a futures walk-forward's test windows. `trialInput` reads the dataset
+        // manifests the range needs (a missing one is refused) and refuses a range that reaches the futures holdout
+        // before it opens any of them; the replay repeats the calendar and warm-up checks on the bars.
+        trials.preflight(trialInput(config, configHash, id, trial), {trialsDir: trial.trialsDir, writer: trial.writer,
+            git: trial.git, allowDirty: trial.allowDirty, reference: committedReference(trial)});
+        if (fs.existsSync(path.join(out, id))) {
+            throw new Error(`Run directory ${path.join(out, id)} already exists; pick another --run-id`);
+        }
+        return {configHash, runId: id};
     }
     const venue = HistoricalDataConnector.VENUES[config.venue];
     if (!config.instrumentSpec && !venue.instruments.some(i => i.name === config.instrument)) {

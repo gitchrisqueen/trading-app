@@ -72,8 +72,12 @@ function parseCosts2xPurpose(text) {
  * The config of a doubled-cost run: the base run's normalised config with the maker fee, the taker fee and the
  * slippage doubled, and every other setting, funding included, unchanged. The fees are resolved first (a fee the
  * config leaves to the instrument is written out), so the doubled config states the numbers it ran with.
+ *
+ * A CME futures run (`cmeFutures`, docs/futures-run.md) states its fee as `cmeFutures.feePerSideUsd` (USD per
+ * contract per side) and its slippage as `broker.slippageTicks`: the doubled run doubles those two and nothing else
+ * (pre-registration section 5: ES and NQ 4.60 and 4 ticks, GC 5.10 and 4 ticks). It has no rate fee and no funding.
  * @param {Object} config  a run's normalised config (the manifest's)
- * @returns {{config: Object, costs: {makerFee, takerFee, slippageTicks}}}
+ * @returns {{config: Object, costs: {makerFee, takerFee, slippageTicks}|{feePerSideUsd, slippageTicks}}}
  */
 function doubledConfig(config) {
     let settings;
@@ -81,6 +85,14 @@ function doubledConfig(config) {
         settings = baselines.costSettings(config);
     } catch (error) {
         throw new Costs2xError(`The cost settings of the run cannot be resolved: ${error.message}`, 'BAD_CONFIG');
+    }
+    if (settings.linear) {
+        const costs = {feePerSideUsd: settings.feePerSideUsd * MULTIPLIER,
+            slippageTicks: settings.slippageTicks * MULTIPLIER};
+        return {config: Object.assign({}, config, {
+            cmeFutures: Object.assign({}, config.cmeFutures, {feePerSideUsd: costs.feePerSideUsd}),
+            broker: Object.assign({}, config.broker, {slippageTicks: costs.slippageTicks}),
+        }), costs};
     }
     const costs = {makerFee: settings.makerFee * MULTIPLIER, takerFee: settings.takerFee * MULTIPLIER,
         slippageTicks: settings.slippageTicks * MULTIPLIER};
@@ -105,16 +117,18 @@ const sameJson = (a, b) => hashJson(a) === hashJson(b);
  * @param {string} input.id         the command's --id
  * @param {string} input.writer     the command's --writer
  * @param {Object} input.walkForward  {id, config_sha256, folds_sha256} from the finished walk-forward folder
- * @param {Object} input.costs      {makerFee, takerFee, slippageTicks} of the first doubled run
+ * @param {Object} input.costs      {makerFee, takerFee, slippageTicks} of the first doubled run, or for a futures
+ *                                  run {feePerSideUsd, slippageTicks}
  * @param {Array} input.folds       one entry per fold, in order (see below)
  */
 function buildFile({id, writer, walkForward, costs, folds}) {
     const {id: sourceId, config_sha256, folds_sha256} = walkForward;
-    const {makerFee, takerFee, slippageTicks} = costs;
+    const {makerFee, takerFee, slippageTicks, feePerSideUsd} = costs;
     return {
         kind: COSTS2X_KIND, version: COSTS2X_VERSION, id, writer, status: 'done',
         walkforward: {id: sourceId, config_sha256, folds_sha256},
-        costs: {makerFee, takerFee, slippageTicks, funding_doubled: false},
+        costs: feePerSideUsd === undefined ? {makerFee, takerFee, slippageTicks, funding_doubled: false} :
+            {feePerSideUsd, slippageTicks, funding_doubled: false},
         folds,
     };
 }
@@ -153,8 +167,11 @@ function parseFile(text) {
         matches(SHA256_RE, w.folds_sha256), 'costs2x.json does not name its walk-forward (id and hashes)');
     need(isObject(doc.costs) && doc.costs.funding_doubled === false,
         'costs2x.json costs.funding_doubled must be false');
-    need([doc.costs.makerFee, doc.costs.takerFee, doc.costs.slippageTicks].every(Number.isFinite),
-        'costs2x.json needs numeric makerFee, takerFee and slippageTicks');
+    const futures = doc.costs.feePerSideUsd !== undefined;
+    need((futures ? [doc.costs.feePerSideUsd, doc.costs.slippageTicks] :
+        [doc.costs.makerFee, doc.costs.takerFee, doc.costs.slippageTicks]).every(Number.isFinite),
+    'costs2x.json needs numeric makerFee, takerFee and slippageTicks, or for a futures run feePerSideUsd and ' +
+        'slippageTicks');
     need(Array.isArray(doc.folds) && doc.folds.length > 0, 'costs2x.json must list folds');
     doc.folds.forEach((f, i) => {
         need(isObject(f) && f.fold === i + 1 && matches(ISO_RE, f.test_from) &&

@@ -122,8 +122,10 @@ parses the pre-registration and checks every config against it.
 - `metrics.json` adds `futures` (the root, the instrument and the dataset manifest sha256 every window read). A
   window that reads a different dataset from the windows before it stops the walk-forward there (`DATA_CHANGED`):
   `progress.json` says `failed` and no result file is written. There is no funding, so no funding warning.
-- The doubled-cost re-run (`npm run backtest:walkforward-costs2x`) still resolves rate fees, so it refuses a futures
-  walk-forward (#473).
+- The doubled-cost re-run (`npm run backtest:walkforward-costs2x`) takes a futures walk-forward: it doubles
+  `cmeFutures.feePerSideUsd` and `broker.slippageTicks` (ES and NQ 4.60 and 4 ticks, GC 5.10 and 4 ticks) and changes
+  nothing else; `costs2x.json` records them ([backtest-walkforward.md](backtest-walkforward.md), "The doubled-cost
+  run").
 
 ## Opening-gap and first-hour setups (T28a section 5)
 
