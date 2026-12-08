@@ -87,6 +87,10 @@ Run the tests with `npx jest __tests__/backtest.cme.unit.test.js`.
   with 5, the fifth-from-last trade date is the first one refused),
   counted back from the last trading day (ES, NQ) or the first notice day (GC; to verify). If the volume rule has not
   rolled by then the roll is forced. A refusal throws `ExpiryError` from `datedfutures.js`.
+- With no `initial`, the first held contract is the volume leader of the first trade date among the contracts with at
+  least `refuseDays` trade dates left after that date (an expiring leader is skipped; issue #560). It reads that
+  date's own session volume, known only at the close: a one-session look-ahead on the start contract alone, as no
+  earlier session is loaded. With none left, it refuses with `CONTRACT_EXPIRING`.
 - `contracts` must hold only the cycle to be held (ES and NQ: H, M, U, Z; GC: G, J, M, Q, Z). The next contract is
   the next one listed, so an illiquid month left in is rolled into and then out of, which doubles the roll cost 424b
   counts.

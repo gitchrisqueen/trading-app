@@ -38,6 +38,14 @@ const bar = heldBar(series, 10);   // {time, contract, offset, raw: {...}, adjus
   test changes every bar at and after a roll and checks the earlier bars and the gap do not move.
 - The last 5 trade dates of a contract are never held (`cmerolls.js`; GC counts from first notice day). A forced roll
   into a contract that is itself that close refuses with `ExpiryError`.
+- The start (no `initial`): the first held contract is the volume leader of the first loaded trade date among the
+  contracts with at least 5 trade dates left, so a leader in its last days is skipped and the series starts on the next
+  listed contract (issue #560). It reads that one date's volume, known only at that session's close: a one-session
+  look-ahead on the choice of the start contract alone (no earlier session is loaded), and every later roll uses
+  prior-close volume only. "Trade dates left" counts the dates after the start date. It agrees with the roll
+  rule: the series can then hold the start contract until the first roll. If no contract with volume qualifies, the
+  start refuses with `CONTRACT_EXPIRING`. Research-window check: run through the guard (before 2025-12-01, no approval
+  id); the result is kept privately (Databento licence).
 - The futures holdout (outside the holdout command's one open read, issue #441, which may reach the end of its
   logged range): `toMs` defaults to and may not pass 2025-12-01 00:00 UTC, and any input bar at or after it
   refuses (`HOLDOUT`). The read guard for the data files is the data part's (#423).
@@ -139,7 +147,7 @@ npx jest __tests__/backtest.cmecontinuous.unit.test.js __tests__/backtest.cme.un
 | `SETTLEMENT_AFTER_FILL` (`SettleRefError`) | a settlement used is assumed published at or after its roll | Do not move the time to pass; stop and raise it on #555 (the rule needs a new ruling) |
 | `HOLDOUT` (`SettleRefError`) | a settlement row is dated on or after the series' ceiling | Read settlements through `loadFuturesSettlements` |
 | `BAD_SETTLEMENTS`, `BAD_ROOT` (`SettleRefError`) | a malformed settlement row, a final settlement that is not a positive number, two final settlements for one contract and date, or no root (or no publication time for it) | Fix the input |
-| `ExpiryError` (`CONTRACT_EXPIRING`, `NO_NEXT_CONTRACT`, `NO_EXPIRY_DATE`) | from the schedule: the next contract is in its last 5 trade dates, or none is listed | Fix the contract list or dates |
+| `ExpiryError` (`CONTRACT_EXPIRING`, `NO_NEXT_CONTRACT`, `NO_EXPIRY_DATE`) | from the schedule: the next contract, or every contract with volume on the first date, is in its last 5 trade dates, or none is listed | Fix the contract list or dates |
 | `FactsError` (`NO_FEE`, `BAD_FEE`, `MISMATCH`) | a fee entry is missing, null or not a number of 0 or more; a definition disagrees with the specification | Fix the table or the definition |
 
 ## Fees
