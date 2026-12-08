@@ -22,8 +22,11 @@ order goes.
 
 - One JSON object per line, appended. The file is created with mode 0600 and opened with `O_NOFOLLOW`.
 - Each line is written and fsynced before the call that records it returns; the first line also fsyncs the directory.
+  A short write is continued until the whole line, newline included, is written, so two lines never join.
 - A failed write prints one line, `[OrderLog] ALERT | Could not write an order event (<kind>): <reason>. ...`, on
-  stderr and returns. Trading goes on; that event is not on disk.
+  stderr and returns. Trading goes on; that event is not on disk. When the line is written but the first directory
+  fsync fails, the line is instead `[OrderLog] ALERT | Order event (<kind>): the line is written and the directory
+  sync failed: <reason>. Trading continues.`
 
 ## Lines
 
@@ -38,6 +41,9 @@ for the asynchronous one.
 | `fill` | A `user.orders` message shows a larger `filled_amount` than the last one for that order. |
 | `cancel` | A `user.orders` message reports the order `cancelled` (with the exchange's `cancel_reason` as `reason`). |
 | `order_update` | Any other `user.orders` message that differs from the order's last one (for example `open`, `untriggered`). |
+| `decision` | The carry shadow's daily decision (issue #406, `scripts/testnet/carry-shadow.js`). |
+| `status` | The carry shadow's daily STATUS line. |
+| `position` | The position the carry shadow read after an order or the kill switch; its restart reconcile compares against the last one. |
 
 Order states are those of the Deribit API: `open`, `filled`, `rejected`, `cancelled`, `untriggered`. A message
 identical to the order's last one is dropped, so a repeated message is recorded once; the last 2000 orders are
@@ -47,7 +53,9 @@ remembered for this.
 
 Each `kind` has a field allowlist (`FIELDS` in `src/orderlog.js`): `source`, `action`, `instrument`, `label`,
 `order_id`, `side`, `type`, `amount`, `price`, and for every kind except `order_sent`, `state`, `filled_amount`,
-`average_price`, `reason`. Any other key is dropped, so no account id, user id or request reaches the file. Text is
+`average_price`, `reason`. The carry shadow's kinds carry `source`, `mode` and `point_ms`, plus the decision record's
+fields (`decision`), the outcome, position, target, equity and detail (`status`), or the instrument, position, target
+and reason (`position`). Any other key is dropped, so no account id, user id or request reaches the file. Text is
 cut to one line of at most 200 characters; e-mail addresses, any run of 32 or more token characters, and the
 connection's own key and secret are replaced by `[redacted]`. A `reason` keeps only an exchange error's `code`,
 `message`, `data.reason` and `data.param`.
@@ -68,6 +76,8 @@ in-memory `getRejections()` list is unchanged.
   is stopped (move the file away; the next start creates a new one). A full disk makes every write fail with an ALERT
   line; trading goes on.
 - **Reading.** Parse line by line. A process killed in the middle of a write can leave a last line that is not
-  complete JSON; skip it.
+  complete JSON; skip it. `readOrderLog(file)` in `src/orderlog.js` does this and prints one ALERT for each line it
+  skips; `endPartialLine()` ends such a line at start, so the next line starts on its own.
 - **Turning it off (rollback).** Unset `ORDER_LOG_FILE` and restart. Nothing else changes: no other code path reads
-  the file, and there is nothing to migrate. Reverting the change removes the variable's effect the same way.
+  the file (the carry shadow reads only its own log, at `CARRY_SHADOW_LOG`), and there is nothing to migrate.
+  Reverting the change removes the variable's effect the same way.
