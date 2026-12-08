@@ -338,8 +338,12 @@ The holdout read has its own re-run rule (section 7 item 2).
 - **Serial.** One walk-forward at a time, never two at once, and no concurrency test. Each cell's doubled-cost re-run
   also runs alone. Read each command's exit code before starting the next.
 - **The wrapper.** Every walk-forward and doubled-cost run starts as
-  `systemd-run --user --scope --collect -p MemoryMax=8G -p CPUWeight=20 nice -n 10 timeout --signal=TERM 24h <command>`.
-  The 24 h cap per walk-forward is unchanged, and the grid is never trimmed to fit it.
+
+  ```
+  systemd-run --user --scope --collect -p MemoryMax=8G -p CPUWeight=20 nice -n 10 timeout --signal=TERM <cap> <command>
+  ```
+
+  with the cap above (24 h for a walk-forward). The caps are unchanged, and the grid is never trimmed to fit one.
 - **A quiet window.** No cell runs from 07:50 to 08:15 UTC, when the host's scheduled forward-test jobs run. A cell
   that cannot finish by 07:50 UTC waits until 08:15 UTC to start.
 - **Free disk space** is checked before each cell, and before the score and the holdout read.
@@ -355,24 +359,25 @@ The holdout read has its own re-run rule (section 7 item 2).
   and its emission-begin line), `n + 3` after the re-run (cause, read and emission-begin lines), `n + 1` after a
   failure before emission began (the read line only). A kill between the emission-begin line and the emission marker
   leaves the attempt spent, by design: the begin line makes it final (`READ_SPENT`).
-- **What the run is expected to cost, a projection from synthetic data, not a measurement on real data** (#528,
-  PR #567): the full synthetic `fsd-es-hourly` walk-forward took 3:17:58 under this wrapper, peak resident memory
-  1.41 GB, on a shared 8-CPU host with load average 8.85, 3.77, 1.41 at its start. Scaled by one-fold timings of the
-  other cells, the six walk-forwards come to about 3.3 h (ES hourly), 3.5 h (NQ hourly), 2.8 h (GC hourly), 1.8 h (ES
-  daily), 2.0 h (NQ daily) and 1.6 h (GC daily), about 15 h serial, each far under its 24 h cap. The test runs and the
-  doubled-cost re-runs come on top: no synthetic fold traded, so none was timed. Real data will differ.
+- **What the run is expected to cost, a projection from synthetic data, not a measurement on real data** (#528, PR
+  #567): the full synthetic `fsd-es-hourly` walk-forward took 3:17:58 under this wrapper (its `MemoryMax` was not
+  recorded), peak resident memory 1.41 GB, on a shared 8-CPU host with load average 8.85, 3.77, 1.41 at its start.
+  Scaled by one-fold timings of the other cells, the six walk-forwards come to about 3.3 h (ES hourly), 3.5 h (NQ
+  hourly), 2.8 h (GC hourly), 1.8 h (ES daily), 2.0 h (NQ daily) and 1.6 h (GC daily), about 15 h serial, each far under
+  its 24 h cap. The test runs and the doubled-cost re-runs come on top: no synthetic fold traded, so none was timed.
+  Real data will differ.
 
 ## 7. The holdout protocol
 
 **Where the records live** (rulings 292 and 293, 2026-12-08; #572, PR #576). Databento's written answer of 2026-12-08
-allows no external display of raw or derived data, so every record derived from the futures data lives outside this
-public repository, in a private records store: a local git repository with no remote, mode 0700, outside this
-repository's working tree. It holds the access log, the holdout records and run folders, the `fsd-` trial ledger lines,
-the walk-forwards and their doubled-cost runs, the logs, the score record, the calendar overlay, the holdout sets file
-and the results report. This repository commits only `eval/futures-records.sha256`: the store's HEAD commit and a
-salted sha256 of each record (the salt is a store file the public file never lists). Every command finds the store
-through `--records-dir` or `FUTURES_RECORDS_DIR` and refuses without it; the holdout command and the store check refuse
-a store that is not clean or does not match the published hashes. Design and refusal codes:
+allows no external display of raw or derived data without a separate CME licence (#568), so every record derived from
+the futures data lives outside this public repository, in a private records store: a local git repository with no
+remote, mode 0700, outside this repository's working tree. It holds the access log, the holdout records and run folders,
+the `fsd-` trial ledger lines, the walk-forwards and their doubled-cost runs, the logs, the score record, the calendar
+overlay, the holdout sets file and the results report. This repository commits only `eval/futures-records.sha256`: the
+store's HEAD commit and a salted sha256 of each record (the salt is a store file the public file never lists). Every
+command finds the store through `--records-dir` or `FUTURES_RECORDS_DIR` and refuses without it; the holdout command and
+the store check refuse a store that is not clean or does not match the published hashes. Design and refusal codes:
 [futures-holdout.md](../futures-holdout.md), "Where the T28 records live". In public, only the verdict word (passed or
 failed) appears, with no number (section 8).
 
