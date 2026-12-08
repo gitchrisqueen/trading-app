@@ -325,9 +325,10 @@ describe('contract facts', () => {
         for (const root of ['ES', 'NQ', 'GC']) {
             expect(contracts.PRODUCTS[root]).toMatchObject({verified: false, root});
             expect(contracts.PRODUCTS[root].source).toMatch(/^https:\/\/www\.cmegroup\.com\//);
-            expect(contracts.FEES[root]).toMatchObject({usdPerSide: null, verified: false});
-            expect(() => contracts.perSideFee(root)).toThrow(/not filled in/);
+            expect(contracts.FEES[root]).toMatchObject({verified: false});
+            expect(contracts.perSideFee(root)).toBeGreaterThan(0);
         }
+        expect(() => contracts.perSideFee('ES', {ES: {usdPerSide: null, source: 'x'}})).toThrow(/not filled in/);
         expect(contracts.PRODUCTS.GC.rollAnchor).toBe('firstNoticeDate');
         expect(contracts.PRODUCTS.ES.rollAnchor).toBe('lastTradeDate');
         expect(() => contracts.perSideFee('CL')).toThrow(/no fee entry/);
