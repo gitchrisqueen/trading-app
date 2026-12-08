@@ -159,6 +159,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // otazones: measured 100 / 100 / 100 / 100 (T28d)
+        "**/src/engine/otazones.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // matrix: measured 100 / 100 / 100 / 100
         "**/src/engine/matrix.js": {
             "statements": 99,

@@ -331,7 +331,20 @@ function assertFreshnessRules(params, isBacktest) {
 /** Scoring rules (`scoringRules`, task T21). 'legacy' is the pre-T21 scoring, kept for backtests only. */
 const SCORING_RULES = Object.freeze(['spec', 'legacy']);
 /** How the minimum score decides the entry (`scoreMode`, task T21). */
-const SCORE_MODES = Object.freeze(['threshold', 'seiden']);
+const SCORE_MODES = Object.freeze(['threshold', 'seiden', 'ota']);
+
+/**
+ * The parameters of `scoreMode: 'ota'` (T28d, docs/plans/ota-core-alignment.md). They are NOT in DEFAULT_PARAMS: a new
+ * default there would change the parameter hash of every recorded run. A run overrides them by name. The score map is
+ * the spec's rule 1.8 (9 or more a limit entry, 8 a confirmation entry, 7 or less no trade; parameters P1 and P2);
+ * `otaStackGapFraction` is P7 (rule 3.3). Research defaults, untested.
+ */
+const OTA_DEFAULTS = Object.freeze({otaLimitMinScore: 9, otaConfirmMinScore: 8, otaStackGapFraction: 0.5});
+
+/** An `ota` parameter: the run's value, else the default of OTA_DEFAULTS. */
+function otaParam(params, name) {
+    return params[name] !== undefined ? params[name] : OTA_DEFAULTS[name];
+}
 
 /**
  * Throws unless the scoring setting may run here: a known `scoringRules` and `scoreMode`, a minimum score of 0 to 10,
@@ -352,6 +365,10 @@ function assertScoringRules(params, isBacktest) {
             'strengthBestAtr must be above strengthGoodAtr, which must be above 0'],
         [params.seidenLimitMinScore > params.seidenConfirmMinScore,
             'seidenLimitMinScore must be above seidenConfirmMinScore'],
+        [otaParam(params, 'otaLimitMinScore') > otaParam(params, 'otaConfirmMinScore'),
+            'otaLimitMinScore must be above otaConfirmMinScore'],
+        [Number.isFinite(otaParam(params, 'otaStackGapFraction')) && otaParam(params, 'otaStackGapFraction') >= 0,
+            'otaStackGapFraction must be 0 or more'],
         [params.scoringRules !== 'legacy' || isBacktest,
             "scoringRules 'legacy' is for backtest comparison only: refused outside a backtest"]
     ];
@@ -362,4 +379,5 @@ function assertScoringRules(params, isBacktest) {
 }
 
 module.exports = {DEFAULT_PARAMS, CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, FRESHNESS_TOUCHES, SCORING_RULES,
-    SCORE_MODES, createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules};
+    SCORE_MODES, OTA_DEFAULTS, otaParam, createParams, assertContextRules, assertZoneDetection, assertFreshnessRules,
+    assertScoringRules};
