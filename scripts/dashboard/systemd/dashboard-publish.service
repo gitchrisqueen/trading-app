@@ -1,0 +1,49 @@
+# Template of the dashboard publisher's systemd user unit (issue #533; site/README.md). Copy it, replace every
+# <PLACEHOLDER>, and install the copy as a user unit beside dashboard-publish.timer. It runs
+# scripts/dashboard/publish.sh once: export, then push dashboard.json to the dashboard-data branch.
+#
+#   <CHECKOUT>          a dedicated plain clone of this repository (its .git is a folder), used for nothing else. The
+#                       script fetches and checks out the reviewed commit, so the unit may write here and only here
+#   <PAPER_STATE_DIR>   the carry paper test's state folder (the ledger); read only
+#   <WATCH_STATE_DIR>   the folder of the carry watcher's status file; read only
+#   <SHADOW_STATE_DIR>  the carry testnet account's state folder (the order log); read only
+#   <DENY_DIR>          the folder of the private denylist file; read only
+#   <ENV_FILE>          the EnvironmentFile, mode 0600, outside the checkout: DASHBOARD_REVIEWED_COMMIT,
+#                       DASHBOARD_PAPER_LEDGER, DASHBOARD_WATCH_STATUS, DASHBOARD_TESTNET_LOG, DASHBOARD_DENYLIST,
+#                       DASHBOARD_NODE and GH_TOKEN. The push credential is written there and nowhere else
+#
+# The state folders are bound read-only: a bug in the exporter cannot change a running test's state. The script
+# keeps the credential away from git hooks and from the exporter (publish.sh). Each run checks the commit out
+# afresh, so only the reviewed commit named in <ENV_FILE> ever runs. No CapabilityBoundingSet= (in a user manager
+# it fails the start with 218/CAPABILITIES; see scripts/forward/systemd/README.md); NoNewPrivileges=yes leaves the
+# process nothing to drop. gh and git must be on the user manager's PATH and outside the home folder, which the
+# sandbox hides; node is started by DASHBOARD_NODE.
+
+[Unit]
+Description=Publish the test dashboard's data to the dashboard-data branch (no orders, no test state written)
+
+[Service]
+Type=oneshot
+TimeoutStartSec=600
+WorkingDirectory=<CHECKOUT>
+EnvironmentFile=<ENV_FILE>
+Environment=GH_CONFIG_DIR=/tmp/gh-config
+Environment=GH_NO_UPDATE_NOTIFIER=1
+Environment=GH_PROMPT_DISABLED=1
+ExecStart=/usr/bin/env bash <CHECKOUT>/scripts/dashboard/publish.sh
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=<CHECKOUT>
+BindReadOnlyPaths=<PAPER_STATE_DIR>
+BindReadOnlyPaths=<WATCH_STATE_DIR>
+BindReadOnlyPaths=<SHADOW_STATE_DIR>
+BindReadOnlyPaths=<DENY_DIR>
+PrivateTmp=yes
+ReadWritePaths=<CHECKOUT>
+ReadOnlyPaths=<PAPER_STATE_DIR> <WATCH_STATE_DIR> <SHADOW_STATE_DIR> <DENY_DIR>
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+UnsetEnvironment=NODE_OPTIONS NODE_TLS_REJECT_UNAUTHORIZED NODE_EXTRA_CA_CERTS
+UnsetEnvironment=GIT_SSL_NO_VERIFY GIT_CONFIG_GLOBAL GIT_CONFIG_PARAMETERS GITHUB_TOKEN

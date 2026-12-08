@@ -1,0 +1,17 @@
+# Template of the dashboard publisher's timer (issue #533): 08:35 and 20:35 UTC. The carry tests decide between
+# 07:50 and 08:15 UTC, and no run may start in that window (a test checks it). Persistent=false: a run missed while
+# the host was down is not made up at boot, which could fall inside the window; the next scheduled run publishes.
+# No RandomizedDelaySec=, so the start time is the one written here (within AccuracySec=).
+
+[Unit]
+Description=Publish the test dashboard's data at 08:35 and 20:35 UTC
+
+[Timer]
+OnCalendar=*-*-* 08:35:00 UTC
+OnCalendar=*-*-* 20:35:00 UTC
+Persistent=false
+AccuracySec=1min
+Unit=dashboard-publish.service
+
+[Install]
+WantedBy=timers.target

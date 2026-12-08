@@ -1,0 +1,210 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+'use strict';
+
+/**
+ * The dashboard publisher (issue #533): scripts/dashboard/publish.sh, run with --dry-run only, in a temporary plain
+ * clone of a temporary repository with a local bare origin, on the synthetic exporter inputs. `gh` is a stand-in on
+ * PATH that records its arguments, so nothing reaches the network. Also the unit templates and the timer windows.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const {spawnSync} = require('child_process');
+const fx = require('./fixtures/dashboard/inputs');
+const {sha256, assertPublicSafe} = require('../src/dashboard/leak');
+const {validateDashboard} = require('../src/dashboard/schema');
+
+const ROOT = path.resolve(__dirname, '..');
+const PUBLISH = path.join(ROOT, 'scripts', 'dashboard', 'publish.sh');
+const EXPORT = path.join(ROOT, 'scripts', 'dashboard', 'export.js');
+const SAMPLE = path.join(ROOT, 'site', 'data', 'dashboard.sample.json');
+const UNITS = path.join(ROOT, 'scripts', 'dashboard', 'systemd');
+const ID = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid'];
+
+const scratch = [];
+afterAll(() => scratch.forEach((dir) => fs.rmSync(dir, {recursive: true, force: true})));
+
+function git(cwd, ...args) {
+    const r = spawnSync('git', ID.concat(args), {cwd, encoding: 'utf8'});
+    if (r.status !== 0) {
+        throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+    }
+    return r.stdout.trim();
+}
+
+/**
+ * A bare origin holding one commit on master: publish.sh, and an export.js stand-in (`exporter`, the body of a node
+ * script; by default it runs the real exporter), and a plain clone of it. Returns the folders and the commit.
+ */
+function setUp(exporter = `process.exitCode = require(${JSON.stringify(EXPORT)}).run(process.argv.slice(2));`) {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dashboard-publish-'));
+    scratch.push(base);
+    const origin = path.join(base, 'origin.git');
+    const seed = path.join(base, 'seed');
+    git(base, 'init', '--quiet', '--bare', '--initial-branch=master', origin);
+    git(base, 'init', '--quiet', '--initial-branch=master', seed);
+    fs.mkdirSync(path.join(seed, 'scripts', 'dashboard'), {recursive: true});
+    fs.copyFileSync(PUBLISH, path.join(seed, 'scripts', 'dashboard', 'publish.sh'));
+    fs.writeFileSync(path.join(seed, 'scripts', 'dashboard', 'export.js'), `'use strict';\n${exporter}\n`);
+    git(seed, 'add', '-A');
+    git(seed, 'commit', '--quiet', '-m', 'seed');
+    git(seed, 'push', '--quiet', origin, 'master');
+    const checkout = path.join(base, 'checkout');
+    git(base, 'clone', '--quiet', origin, checkout);
+    const bin = path.join(base, 'bin');
+    fs.mkdirSync(bin);
+    const ghLog = path.join(base, 'gh.log');
+    fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho "$*" >> '${ghLog}'\n` +
+        `printf '%s' '${JSON.stringify({body: fx.ISSUE_BODY})}'\n`, {mode: 0o755});
+    const inputs = path.join(base, 'inputs');
+    fs.mkdirSync(inputs, {mode: 0o700});
+    const files = fx.writeInputs(inputs, {days: 12});
+    return {base, origin, checkout, bin, ghLog, files, commit: git(seed, 'rev-parse', 'HEAD')};
+}
+
+/** Run publish.sh from the clone; `env` overrides the configuration. */
+function publish(t, env = {}, args = ['--dry-run']) {
+    const r = spawnSync('bash', [path.join(t.checkout, 'scripts', 'dashboard', 'publish.sh')].concat(args), {
+        encoding: 'utf8',
+        env: Object.assign({}, process.env, {
+            PATH: `${t.bin}${path.delimiter}${process.env.PATH}`,
+            DASHBOARD_REVIEWED_COMMIT: t.commit, DASHBOARD_NODE: process.execPath,
+            DASHBOARD_PAPER_LEDGER: t.files.paperLedger, DASHBOARD_WATCH_STATUS: t.files.watchStatus,
+            DASHBOARD_TESTNET_LOG: t.files.testnetLog, DASHBOARD_DENYLIST: t.files.denylist,
+            DASHBOARD_NOW: new Date(t.files.nowMs).toISOString(), GH_TOKEN: '',
+        }, env),
+    });
+    return {code: r.status, err: r.stderr, alerts: r.stderr.split('\n').filter((l) => l.startsWith('ALERT'))};
+}
+
+const remoteHeads = (t) => git(t.base, 'ls-remote', '--heads', t.origin);
+const localData = (t) => spawnSync('git', ['-C', t.checkout, 'rev-parse', '--verify', '--quiet',
+    'refs/heads/dashboard-data'], {encoding: 'utf8'}).stdout.trim();
+
+describe('publish.sh --dry-run (#533)', () => {
+    test('builds the one-file, parentless dashboard-data branch locally and pushes nothing', () => {
+        const t = setUp();
+        const r = publish(t);
+        expect(r.alerts).toEqual([]);
+        expect(r.code).toBe(0);
+        expect(r.err).toMatch(/dry run, dashboard-data built locally at [0-9a-f]{40} .*nothing pushed/);
+        const data = localData(t);
+        expect(data).toMatch(/^[0-9a-f]{40}$/);
+        expect(git(t.checkout, 'ls-tree', '--name-only', data)).toBe('dashboard.json');
+        expect(git(t.checkout, 'rev-list', '--count', data)).toBe('1');
+        expect(git(t.checkout, 'log', '-1', '--format=%P', data)).toBe('');
+        const doc = JSON.parse(git(t.checkout, 'cat-file', 'blob', `${data}:dashboard.json`));
+        expect(validateDashboard(doc)).toEqual([]);
+        expect(() => assertPublicSafe(doc)).not.toThrow();
+        expect(doc.generated_at).toBe(new Date(t.files.nowMs).toISOString().replace('.000', ''));
+        expect(doc.futures_t28.checklist.length).toBeGreaterThan(0);
+        // Nothing reached the origin, gh was asked only for the issue, and the checkout is clean, at the commit.
+        expect(remoteHeads(t)).not.toMatch(/dashboard-data/);
+        expect(fs.readFileSync(t.ghLog, 'utf8')).toBe('issue view 418 -R gitchrisqueen/trading-app --json body\n');
+        expect(git(t.checkout, 'status', '--porcelain')).toBe('');
+        expect(git(t.checkout, 'rev-parse', 'HEAD')).toBe(t.commit);
+        // A second run replaces the branch: still one commit, never a history of old data.
+        expect(publish(t).code).toBe(0);
+        expect(git(t.checkout, 'rev-list', '--count', localData(t))).toBe('1');
+    });
+
+    test('refuses a dirty checkout, before it fetches or exports anything', () => {
+        const t = setUp();
+        fs.writeFileSync(path.join(t.checkout, 'stray.txt'), 'x');
+        const r = publish(t);
+        expect(r.code).toBe(1);
+        expect(r.alerts).toEqual(['ALERT dashboard | the checkout has a modified or untracked file | clean it, then ' +
+            'run scripts/dashboard/publish.sh --dry-run']);
+        expect(fs.existsSync(t.ghLog)).toBe(false);
+        expect(localData(t)).toBe('');
+    });
+
+    test('a refused export gives one ALERT line, exit 1, and no branch', () => {
+        const t = setUp();
+        // "carry" is in every export, so a denylist that holds it refuses the export.
+        fs.writeFileSync(t.files.denylist, `${sha256('carry')}\n`);
+        const r = publish(t);
+        expect(r.code).toBe(1);
+        expect(r.alerts).toEqual(['ALERT dashboard | export refused (exit 1), nothing published | read the ' +
+            'dashboard export line above, fix the input or the denylist, then run ' +
+            'scripts/dashboard/publish.sh --dry-run']);
+        expect(r.err).toMatch(/dashboard export: refused, nothing written: not public-safe: denied at/);
+        expect(localData(t)).toBe('');
+        // An empty denylist is a usage error of the exporter (exit 2): refused the same way.
+        fs.writeFileSync(t.files.denylist, '# no terms\n');
+        expect(publish(t).alerts).toEqual([expect.stringMatching(/^ALERT dashboard \| export refused \(exit 2\)/)]);
+    });
+
+    test('refuses data older than 13 hours, and publishes nothing', () => {
+        const generatedAt = JSON.parse(fs.readFileSync(SAMPLE, 'utf8')).generated_at;
+        const t = setUp(`require('fs').copyFileSync(${JSON.stringify(SAMPLE)}, ` +
+            'process.argv[process.argv.indexOf("--out") + 1]);');
+        const at = (hours) => new Date(Date.parse(generatedAt) + hours * 3600e3).toISOString();
+        expect(publish(t, {DASHBOARD_NOW: at(13)}).code).toBe(0);
+        const r = publish(t, {DASHBOARD_NOW: at(13 + 1 / 60)});
+        expect(r.code).toBe(1);
+        expect(r.alerts).toEqual([expect.stringMatching(
+            /^ALERT dashboard \| the export's generated_at is older than 13 hours \(46860 s\), nothing published \|/)]);
+    });
+
+    test('runs only a commit on origin/master', () => {
+        const t = setUp();
+        const r = publish(t, {DASHBOARD_REVIEWED_COMMIT: 'f'.repeat(40)});
+        expect(r.code).toBe(1);
+        expect(r.alerts).toEqual(['ALERT dashboard | DASHBOARD_REVIEWED_COMMIT is not on origin/master | set a ' +
+            'merged, reviewed commit']);
+        expect(publish(t, {DASHBOARD_REVIEWED_COMMIT: 'HEAD'}).alerts).toEqual(
+            [expect.stringMatching(/^ALERT dashboard \| DASHBOARD_REVIEWED_COMMIT is not a 40-hex commit/)]);
+        expect(publish(t, {DASHBOARD_DENYLIST: ''}).alerts).toEqual(
+            [expect.stringMatching(/^ALERT dashboard \| DASHBOARD_DENYLIST is not set/)]);
+        expect(publish(t, {}, ['--dry-run', '--now']).code).toBe(2);
+    });
+});
+
+describe('the unit templates (#533)', () => {
+    const read = (name) => fs.readFileSync(path.join(UNITS, name), 'utf8');
+    const values = (text, key) => text.split('\n').filter((l) => l.startsWith(`${key}=`))
+        .map((l) => l.slice(key.length + 1));
+
+    test('the timer runs at 08:35 and 20:35 UTC, never in the 07:50-08:15 UTC decision window', () => {
+        const timer = read('dashboard-publish.timer');
+        const times = values(timer, 'OnCalendar').map((v) => {
+            const m = /^\*-\*-\* (\d\d):(\d\d):00 UTC$/.exec(v);
+            expect(m).not.toBeNull();
+            return Number(m[1]) * 60 + Number(m[2]);
+        });
+        expect(times).toEqual([8 * 60 + 35, 20 * 60 + 35]);
+        // A run lasts at most TimeoutStartSec= after a start that is at most AccuracySec= late.
+        const service = read('dashboard-publish.service');
+        const longest = Math.ceil(Number(values(service, 'TimeoutStartSec')[0]) / 60) + 1;
+        expect(values(timer, 'AccuracySec')).toEqual(['1min']);
+        const inWindow = (m) => m % 1440 >= 7 * 60 + 50 && m % 1440 <= 8 * 60 + 15;
+        times.forEach((start) => {
+            for (let m = start; m <= start + longest; m++) {
+                expect(inWindow(m)).toBe(false);
+            }
+        });
+        expect([7 * 60 + 50, 8 * 60, 8 * 60 + 15].every(inWindow)).toBe(true);
+        expect(values(timer, 'Persistent')).toEqual(['false']);
+        expect(values(timer, 'RandomizedDelaySec')).toEqual([]);
+    });
+
+    test('the service is sandboxed, reads the state folders read-only and holds no credential itself', () => {
+        const service = read('dashboard-publish.service');
+        expect(values(service, 'EnvironmentFile')).toEqual(['<ENV_FILE>']);
+        expect(service).not.toMatch(/^Environment=.*(TOKEN|SECRET|KEY)/m);
+        ['NoNewPrivileges=yes', 'ProtectSystem=strict', 'ProtectHome=tmpfs', 'PrivateTmp=yes',
+            'SystemCallFilter=@system-service', 'Type=oneshot'].forEach((line) => expect(service).toContain(line));
+        const readOnly = ['<PAPER_STATE_DIR>', '<WATCH_STATE_DIR>', '<SHADOW_STATE_DIR>', '<DENY_DIR>'];
+        expect(values(service, 'BindReadOnlyPaths')).toEqual(readOnly);
+        expect(values(service, 'ReadOnlyPaths')).toEqual([readOnly.join(' ')]);
+        expect(values(service, 'ReadWritePaths')).toEqual(['<CHECKOUT>']);
+        expect(values(service, 'ExecStart')).toEqual(['/usr/bin/env bash <CHECKOUT>/scripts/dashboard/publish.sh']);
+        const settings = service.split('\n').filter((l) => !l.startsWith('#')).join('\n');
+        expect(settings).not.toMatch(/CapabilityBoundingSet|--dry-run/);
+    });
+});
