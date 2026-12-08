@@ -249,6 +249,14 @@ describe('whole-contract sizing of a random futures trade', () => {
             .toThrow(/belongs to a futures run/);
     });
 
+    test('a deposit that is missing or not above 0, or a risk share of 0, is refused, not sized as NaN', () => {
+        for (const sizing of [{equityUsd: undefined, riskPct: 0.01}, {equityUsd: 0, riskPct: 0.01},
+            {equityUsd: 1e6, riskPct: 0}]) {
+            expect(() => B.buildContext({bars: bars(), settings: ES, sizing}))
+                .toThrow(/needs the run's startingEquity/);
+        }
+    });
+
     const profile = {longs: 6, shorts: 6, pools: {long: [{stopFrac: 0.001, targetR: 2}, {stopFrac: 0.01, targetR: 2}],
         short: [{stopFrac: 0.001, targetR: 2}, {stopFrac: 0.01, targetR: 2}]}};
     const market = () => futuresBars({n: 6000, seed: 21, start: 4000, tick: 0.25, vol: 0.0003, rollAt: [2000, 4000]});

@@ -15,7 +15,8 @@
  * The exits are simulated by a direct bar scan (`simulateTrade`) that implements the SimBroker rules for a market
  * entry with a protective stop and a take-profit; the test file proves it equals the broker on random trades.
  * R is independent of position size (the planned risk scales with the amount entered), so trades are simulated per
- * unit of size and no sizing is applied.
+ * unit of size and no sizing is applied, except for a futures run, whose draws are sized in whole contracts (the
+ * run's rounding) so that one the run could not size is skipped (`contractsOf`).
  *
  * Buy-and-hold is measured over the same range, net of the same fees and funding setting.
  *
@@ -324,6 +325,11 @@ function buildContext({bars, settings, maxHoldMinutes = null, entryFill = 'marke
     }
     if (sizing && !settings.linear) {
         throw new BaselineError('Whole-contract sizing belongs to a futures run: an inverse contract has none');
+    }
+    if (sizing && !(Number.isFinite(sizing.equityUsd) && sizing.equityUsd > 0 && Number.isFinite(sizing.riskPct) &&
+        sizing.riskPct > 0)) {
+        throw new BaselineError('Whole-contract sizing needs the run\'s startingEquity (USD, above 0) and a risk ' +
+            'share above 0: the draws are sized on them');
     }
     const rollIndexes = new Set(rolls.map(r => r.index));
     const eligible = [];
