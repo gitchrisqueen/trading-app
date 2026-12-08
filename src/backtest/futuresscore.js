@@ -45,7 +45,7 @@ const RB = require('./riskbar');
 const R = require('./riskbar-read');
 const HistoricalDataConnector = require('./historicalconnector');
 const {seededRandom} = require('./metrics');
-const {buildFolds, configHash} = require('./walkforward');
+const {buildFolds, configHash, normaliseConfig} = require('./walkforward');
 const {trainingMatrix, B2_BLOCKS, MAX_B2_FOLDS} = require('./walkforward-pbo');
 
 const FUTURES_SCORE_VERSION = 1;
@@ -394,6 +394,32 @@ function checkStartingEquity(cell, wfConfig, foldInputs) {
     }
 }
 
+/** The distinct dataset manifest sha256s a cell's test runs name (`data.manifest_sha256`; null for one naming none). */
+const datasetHashes = (runs) => Array.from(new Set(runs.map(r => (r.manifest.data &&
+    typeof r.manifest.data.manifest_sha256 === 'string' ? r.manifest.data.manifest_sha256 : null))));
+
+/**
+ * The code each trial of a cell ran on: the distinct (commit, dirty) pairs the ledger records for the walk-forward's
+ * train and test trials and its doubled-cost trials, with how many trials each covers.
+ */
+function trialCode(read) {
+    const ids = new Set(read.c2.folds.map(f => f.trial_id).filter(Boolean));
+    const rows = read.wf.rows.concat(read.rows.filter(r => ids.has(r.trial_id)));
+    // summaryTable gives every row a commit and a dirty flag (null for an amended trial, which the gate refuses)
+    return mergeCode(rows.map(r => ({commit: r.commit, dirty: r.dirty, trials: 1})));
+}
+
+/** Add up (commit, dirty) entries that are the same, in a fixed order. */
+function mergeCode(entries) {
+    const byKey = new Map();
+    for (const e of entries) {
+        const key = `${e.commit}|${e.dirty}`;
+        if (byKey.has(key)) byKey.get(key).trials += e.trials;
+        else byKey.set(key, {commit: e.commit, dirty: e.dirty, trials: e.trials});
+    }
+    return Array.from(byKey.keys()).sort().map(k => byKey.get(k));
+}
+
 /**
  * Read one cell: its walk-forward folder, doubled-cost output and log, as `readWalkForwardCell` does for one
  * walk-forward, and what the pooled criteria need besides: the random entry of each test run, the weekly series, the
@@ -429,8 +455,18 @@ function readCell(cell, spec, options) {
         inputs: {walk_forward_id: wf.id, walk_forward_config12: wf.config12, costs2x_id: read.c2.id,
             costs2x_writer: read.c2.writer, costs2x_sha256: stitched.sha256(read.c2Text),
             log_sha256: stitched.sha256(logText), test_halts: read.halts,
-            test_trials: read.foldInputs.map(f => f.trial_id)},
+            test_trials: read.foldInputs.map(f => f.trial_id), walk_forward_config_sha256: source.config_sha256,
+            dataset_manifest_sha256: datasetHashes(source.runs), trial_code: trialCode(read)},
     };
+}
+
+/**
+ * What identifies a ledger as a whole: the sha256 of each file's name, line count and chain head, in file order. Two
+ * ledgers with the same fingerprint hold the same trials, so the same N and V.
+ */
+function ledgerFingerprint(view) {
+    const files = view.files.map(f => [f.file, f.count, f.head]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    return stitched.sha256(JSON.stringify(files));
 }
 
 /** N, and the Sharpe ratios behind V, from the ledger: the same pool every walk-forward's B1 reads. */
@@ -444,7 +480,7 @@ function ledgerContext(trialsDir) {
     const rows = table.map((row, i) => Object.assign({}, row, {configurationKey: keys[i]}));
     const pool = stats.dispersionPool(rows, wft.groupWalkForwards(rows));
     return {n: counts.overall.distinct_configurations, trialSharpes: pool.sharpes, dispersion: {used: pool.used,
-        all_windows: pool.all_windows, one_per_set: pool.one_per_set}};
+        all_windows: pool.all_windows, one_per_set: pool.one_per_set}, sha256: ledgerFingerprint(view)};
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -489,7 +525,8 @@ function scoreCells(cells, ledger) {
         decides: 'the pooled result of the six cells, with A8 (each instrument); every other figure is information',
         status: inputError ? 'input_error' : (pooled.passes ? 'pass' : 'fail'), passes: pooled.passes,
         failed: pooled.failed, a8, pooled, instruments, cells: perCell, days_per_year: DAYS_PER_YEAR,
-        ledger: {n: ledger.n, dispersion: ledger.dispersion},
+        ledger: {n: ledger.n, dispersion: ledger.dispersion,
+            sha256: ledger.sha256 === undefined ? null : ledger.sha256},
         inputs: Object.fromEntries(cells.map(c => [c.key, c.inputs])),
     };
 }
@@ -540,9 +577,144 @@ function renderLines(result) {
     return lines;
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// What the holdout gate reads (issue #525)
+// ---------------------------------------------------------------------------------------------------------
+
+/** The six configs the freeze block lists, relative to the repository root. */
+const CONFIG_DIR = 'backtests/futures-sd';
+/** The trial ledger folder, which the walk-forwards append to before the score (trials.js). */
+const TRIALS_REL = 'eval/trials';
+const configPath = (key) => `${CONFIG_DIR}/fsd-${key}.walkforward.json`;
+
+/**
+ * The commit and the state of the tree. `clean` is true only when `git status` lists nothing outside the trial ledger
+ * (eval/trials, which the walk-forwards append to; the ledger's own check leaves it out the same way) and ignored
+ * files; both are null when git fails.
+ * @param {function(string[]): string} git  runs git at the repository root
+ */
+function gitState(git) {
+    try {
+        const commit = git(['rev-parse', 'HEAD']).trim();
+        const dirty = git(['status', '--porcelain', '--untracked-files=all', '--', '.', `:(exclude)${TRIALS_REL}`])
+            .split('\n').filter(Boolean).length;
+        return {commit, clean: dirty === 0, dirty_count: dirty};
+    } catch (error) {
+        return {commit: null, clean: null, dirty_count: null};
+    }
+}
+
+/**
+ * The two verdicts that decide (section 6) and what the score was computed from, for the holdout gate
+ * (futuresholdout.js `checkScore`; pre-registration section 7 item 1). Adds fields only: no figure of `result` changes.
+ *
+ *  - `verdicts.pooled`: every pooled criterion except A8 passed and the inputs verified; `verdicts.a8`: A8 passed for
+ *    each of the three instruments; `verdicts.decides`: the result's status (both together).
+ *  - `provenance.commit`: HEAD when the score began, if HEAD was the same when it ended; `tree_clean`: the tree was
+ *    clean at both moments. `frozen_commit`: the freeze block's, or null (and `freeze_error`) when it cannot be read.
+ *  - `node_version`: the Node version the score ran on (`process.version`); the holdout gate refuses a run on another.
+ *  - `dataset_manifest_sha256`: the one dataset manifest sha256 every test run of every cell names, else null.
+ *  - `config_sha256`: the sha256 of each cell's config file under `backtests/futures-sd/` at that commit;
+ *    `config_matches_walk_forward`: that config, normalised as the walk-forward command does, hashes to the cell's
+ *    walk-forward config (so the walk-forward was run from it).
+ *  - `trial_code`: the distinct (commit, dirty) pairs the ledger records for every train, test and doubled-cost trial
+ *    the six cells read, so the gate can check that the out-of-sample runs ran on the frozen code.
+ *  - `ledger_sha256`, `ledger_n`: the fingerprint of the ledger the score read (ledgerFingerprint) and its N, so the
+ *    gate can check that N and V have not changed since.
+ *  - `cells`: the six cells' input paths (walk-forward folder, doubled-cost output, log) relative to the repository
+ *    root, and `config12`, so the gate can score the same inputs again with this code (issue #529).
+ * @param {Object} result  as scoreCells, with `inputs` from readCell
+ * @param {Object} env
+ * @param {Array<{commit, clean, dirty_count}>} env.git  `gitState` before and after the score
+ * @param {string} env.repoRoot
+ * @param {?string} env.docText  the pre-registration's text (null when it cannot be read)
+ * @param {function(string): {frozenCommit: string}} env.parseFreeze  throws when the block cannot be read
+ * @param {Array<{cell, walkForward, costs2x, log, config12?}>} [env.specs]  the cells as the command was given them
+ * @returns {{verdicts: Object, provenance: Object}}
+ */
+function recordFields(result, {git, repoRoot, docText, parseFreeze, specs = []}) {
+    const [before, after] = git;
+    let frozen = null;
+    let freezeError = null;
+    try {
+        frozen = parseFreeze(docText).frozenCommit;
+    } catch (error) {
+        freezeError = error.message;
+    }
+    const configs = {};
+    const matches = {};
+    for (const cell of CELLS) {
+        let bytes = null;
+        try {
+            bytes = fs.readFileSync(path.join(repoRoot, configPath(cell.key)));
+        } catch (error) {
+            bytes = null;
+        }
+        configs[cell.key] = bytes === null ? null : stitched.sha256(bytes);
+        const own = (result.inputs || {})[cell.key] || {};
+        let match = false;
+        try {
+            match = bytes !== null && configHash(normaliseConfig(JSON.parse(bytes.toString('utf8')))) ===
+                own.walk_forward_config_sha256;
+        } catch (error) {
+            match = false;
+        }
+        matches[cell.key] = match;
+    }
+    const hashes = Array.from(new Set(CELLS.flatMap(c => {
+        const list = ((result.inputs || {})[c.key] || {}).dataset_manifest_sha256;
+        return Array.isArray(list) && list.length ? list : [null];
+    })));
+    const oneDataset = hashes.length === 1 && hashes[0] !== null;
+    const sameCommit = before.commit !== null && before.commit === after.commit;
+    const pooled = result.status !== 'input_error' && Array.isArray(result.pooled.failed) &&
+        result.pooled.failed.every(id => id === 'A8');
+    const a8 = Array.isArray(result.a8) && result.a8.length === ROOTS.length && result.a8.every(x => x.pass === true);
+    const provenance = {
+        commit: sameCommit ? before.commit : null,
+        tree_clean: sameCommit && before.clean === true && after.clean === true,
+        dirty_count: before.dirty_count,
+        frozen_commit: frozen,
+        freeze_error: freezeError,
+        node_version: process.version,
+        dataset_manifest_sha256: oneDataset ? hashes[0] : null,
+        dataset_manifest_note: oneDataset ? null : `the test runs name ${hashes.length} dataset manifest sha256 ` +
+            `values (${hashes.map(h => h || 'none').join(', ')}), not one`,
+        config_sha256: configs,
+        config_matches_walk_forward: matches,
+        trial_code: mergeCode(CELLS.flatMap(c => ((result.inputs || {})[c.key] || {}).trial_code || [])),
+        ledger_sha256: result.ledger && typeof result.ledger.sha256 === 'string' ? result.ledger.sha256 : null,
+        ledger_n: result.ledger && Number.isInteger(result.ledger.n) ? result.ledger.n : null,
+        cells: specs.map(s => ({cell: s.cell, walk_forward: repoPath(repoRoot, s.walkForward),
+            costs2x: repoPath(repoRoot, s.costs2x), log: repoPath(repoRoot, s.log),
+            config12: s.config12 === undefined ? null : s.config12})),
+    };
+    return {verdicts: {pooled: pooled ? 'pass' : 'fail', a8: a8 ? 'pass' : 'fail', decides: result.status},
+        provenance};
+}
+
+/** A path as the command was given it, relative to the repository root, with `/` separators. */
+const repoPath = (repoRoot, p) => path.relative(repoRoot, path.resolve(p)).split(path.sep).join('/');
+
+/**
+ * Score the six cells and add the record fields: the one code path of `npm run eval:futures-score` and of the holdout
+ * gate's recompute (futuresholdout.js `recomputeScore`, issue #529). The tree is read before the score and after it.
+ * @param {Array<Object>} specs  as scoreFuturesCells
+ * @param {Object} options       as scoreFuturesCells
+ * @param {{git: function, repoRoot: string, docText: ?string, parseFreeze: function}} env  as recordFields
+ * @returns {Object} the contents of futures-score.json, without the id and writer
+ */
+function scoreWithRecord(specs, options, {git, repoRoot, docText, parseFreeze}) {
+    const before = gitState(git);
+    const result = scoreFuturesCells(specs, options);
+    return Object.assign(result, recordFields(result, {git: [before, gitState(git)], repoRoot, docText, parseFreeze,
+        specs}));
+}
+
 module.exports = {
     scoreFuturesCells, scoreCells, scoreGroup, readCell, ledgerContext, combineAccounts, sumWeekly, pooledTrades,
     criterionA8, checkStartingEquity, criterionB1, criterionB2, criterionB3, criteriaC, renderLines, benchmarkReader,
-    trainingOf, FuturesScoreError, CELLS, ROOTS, PRESETS, DAYS_PER_YEAR, START_EQUITY_USD, FUTURES_SCORE_VERSION,
-    PREREGISTRATION,
+    trainingOf, gitState, recordFields, scoreWithRecord, ledgerFingerprint, FuturesScoreError, CELLS, ROOTS, PRESETS,
+    DAYS_PER_YEAR, START_EQUITY_USD,
+    FUTURES_SCORE_VERSION, PREREGISTRATION, CONFIG_DIR,
 };

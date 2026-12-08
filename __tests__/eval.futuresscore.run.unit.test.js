@@ -227,15 +227,172 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
                 .toThrow(/already exists; pick another --id/);
         }, 180000);
 
+        test('the file also holds the verdicts and the provenance the holdout gate reads (#525)', () => {
+            const holdout = require('../src/backtest/futuresholdout');
+            const {freezeBlock, PROSE} = require('./fixtures/futures-holdout-setup');
+            const repo = path.join(dir, 'repo');
+            const configs = {};
+            fs.mkdirSync(path.join(repo, F.CONFIG_DIR), {recursive: true});
+            for (const key of KEYS) {
+                const text = `{"family": "fsd-${key}"}\n`;
+                fs.writeFileSync(path.join(repo, F.CONFIG_DIR, `fsd-${key}.walkforward.json`), text);
+                configs[key] = sha256(text);
+            }
+            const data = sha256(fs.readFileSync(path.join(dir, 'manifest.json')));
+            const docPath = path.join(repo, 'prereg.md');
+            fs.writeFileSync(docPath, PROSE + freezeBlock({configs, manifest: data}));
+            const git = (args) => (args[0] === 'rev-parse' ? `${'c'.repeat(40)}\n` : '');
+            const out = path.join(dir, 'out-record');
+            const {code, lines} = run(['--id', 'fs-rec', '--writer', 'w3', '--out', out, ...cellArgs],
+                options({repoRoot: repo, docPath, git}));
+            expect(code).toBe(1);
+            const written = readJson(path.join(out, 'fs-rec', 'futures-score.json'));
+            expect(written.inputs['es-daily']).toMatchObject({dataset_manifest_sha256: [data],
+                walk_forward_config_sha256: configHash(readJson(path.join(wfDir, 'config.json')))});
+            const a8 = written.a8.every(x => x.pass) ? 'pass' : 'fail';
+            expect(written.verdicts).toEqual({pooled: 'fail', a8, decides: 'fail'});
+            // The fixture's walk-forward config is not one of these six files, so none is bound to it
+            expect(written.provenance).toEqual({commit: 'c'.repeat(40), tree_clean: true, dirty_count: 0,
+                frozen_commit: 'f'.repeat(40), freeze_error: null, node_version: process.version,
+                dataset_manifest_sha256: data,
+                dataset_manifest_note: null, config_sha256: configs,
+                config_matches_walk_forward: Object.fromEntries(KEYS.map(k => [k, false])),
+                // the fixture's trials ran at commit a...a on a clean tree: 2 walk-forward and 1 doubled-cost, x 6
+                trial_code: [{commit: 'a'.repeat(40), dirty: false, trials: 18}],
+                ledger_sha256: F.ledgerFingerprint(trials.loadLedgers(trialsDir)), ledger_n: written.ledger.n,
+                // the inputs relative to the repository root (#529); this fixture keeps them outside it
+                cells: KEYS.map(cell => ({cell, walk_forward: '../walkforward/wf-int',
+                    costs2x: '../walkforward/wf-int/costs2x/c2x', log: '../walkforward.log', config12: null}))});
+            expect(written.ledger.sha256).toBe(written.provenance.ledger_sha256);
+            expect(written.inputs['es-daily'].trial_code).toEqual([{commit: 'a'.repeat(40), dirty: false, trials: 3}]);
+            expect(lines[lines.length - 2]).toBe(`[futures-score] For the holdout gate: pooled fail, A8 ${a8}; ` +
+                `commit ${'c'.repeat(40)} (clean tree), frozen commit ${'f'.repeat(40)}, dataset manifest ${data}, ` +
+                '0 of 6 configs match their walk-forward');
+            // The holdout command's gate reads this file and refuses it: the pooled result failed
+            const freeze = holdout.parseHoldoutFreeze(fs.readFileSync(docPath, 'utf8'));
+            expect(() => holdout.checkScore({file: path.join(out, 'fs-rec', 'futures-score.json'), repoRoot: dir,
+                freeze, head: 'c'.repeat(40), git: () => ''})).toThrow(expect.objectContaining({code: 'SCORE_FAILED'}));
+
+            // Without a freeze block and with a dirty tree, the file says so and the line too
+            const dirty = (args) => (args[0] === 'rev-parse' ? `${'c'.repeat(40)}\n` : ' M src/app.js\n');
+            const other = run(['--id', 'fs-rec2', '--writer', 'w3', '--out', out, ...cellArgs],
+                options({repoRoot: repo, docPath: path.join(repo, 'none.md'), git: dirty}));
+            expect(readJson(path.join(out, 'fs-rec2', 'futures-score.json')).provenance).toMatchObject({
+                tree_clean: false, dirty_count: 1, frozen_commit: null});
+            expect(other.lines[other.lines.length - 2]).toMatch(/NOT a clean tree\), frozen commit none \(/);
+        }, 180000);
+
+        test('the holdout gate scores the recorded inputs again: the record as written passes, a hand edit is ' +
+            'refused (#529)', () => {
+            const holdout = require('../src/backtest/futuresholdout');
+            const {FUTURES_BOUNDARY_MS} = require('../src/backtest/futuresguard');
+            const {loadHistory} = require('../src/backtest/historicalconnector');
+            const {freezeBlock, PROSE} = require('./fixtures/futures-holdout-setup');
+            // The scratch folder is the repository root here, so the walk-forward folder and its log are inside it
+            const configs = {};
+            fs.mkdirSync(path.join(dir, F.CONFIG_DIR), {recursive: true});
+            for (const key of KEYS) {
+                const text = `{"family": "fsd-${key}"}\n`;
+                fs.writeFileSync(path.join(dir, F.CONFIG_DIR, `fsd-${key}.walkforward.json`), text);
+                configs[key] = sha256(text);
+            }
+            const docPath = path.join(dir, 'prereg-529.md');
+            const docText = PROSE + freezeBlock({configs, manifest: sha256(fs.readFileSync(path.join(dir,
+                'manifest.json')))});
+            fs.writeFileSync(docPath, docText);
+            const git = (args) => (args[0] === 'rev-parse' ? `${'c'.repeat(40)}\n` : '');
+            expect(run(['--id', 'fs-529', '--writer', 'w3', '--out', path.join(dir, 'reports'), ...cellArgs],
+                options({repoRoot: dir, docPath, git})).code).toBe(1);
+            const written = fs.readFileSync(path.join(dir, 'reports', 'fs-529', 'futures-score.json'), 'utf8');
+            expect(JSON.parse(written).provenance.cells[0]).toEqual({cell: 'es-daily',
+                walk_forward: 'walkforward/wf-int', costs2x: 'walkforward/wf-int/costs2x/c2x', log: 'walkforward.log',
+                config12: null});
+
+            const loads = [];
+            let n = 0;
+            const gate = (text) => {
+                const file = `reports/edited-${++n}.json`;
+                fs.writeFileSync(path.join(dir, file), text);
+                return holdout.recomputeScore({score: {file, sha256: sha256(text)}, repoRoot: dir, docText, git,
+                    trialsDir, rescore: F.scoreWithRecord, scoreOptions: {reference: null, seeds: 20,
+                        loadHistory: (o) => {
+                            loads.push(o);
+                            return loadHistory(o);
+                        }}});
+            };
+            const edited = (change) => {
+                const r = JSON.parse(written);
+                change(r);
+                return JSON.stringify(r, null, 2) + '\n';
+            };
+            const why = (text) => {
+                try {
+                    gate(text);
+                } catch (error) {
+                    return `${error.code} ${error.message}`;
+                }
+                return 'passed';
+            };
+
+            // As written, and as written with its keys in another order: the same figures
+            expect(gate(written)).toEqual({fields: 18});
+            const reordered = (x) => (Array.isArray(x) ? x.map(reordered) : x !== null && typeof x === 'object' ?
+                Object.fromEntries(Object.keys(x).reverse().map(k => [k, reordered(x[k])])) : x);
+            expect(gate(JSON.stringify(reordered(JSON.parse(written))))).toEqual({fields: 18});
+            // Every bar it read was a research bar of the test windows: none at or after the futures boundary
+            expect(loads.length).toBeGreaterThan(0);
+            expect(loads.every(o => o.to <= FUTURES_BOUNDARY_MS && (o.holdout === undefined ||
+                (o.holdout.purpose === 'research' && o.holdout.approvalId === undefined)))).toBe(true);
+
+            // Hand edits: a verdict, A8, trial_code, a pooled figure, the whole record turned into a pass
+            const a8 = JSON.parse(written).verdicts.a8;
+            expect(why(edited(r => {
+                r.verdicts.pooled = 'pass';
+            }))).toMatch(/^SCORE_RECOMPUTE_MISMATCH .*differs: verdicts \(committed \{"a8":"\w+","decides":"fail",/);
+            expect(why(edited(r => {
+                r.verdicts.a8 = a8 === 'pass' ? 'fail' : 'pass';
+            }))).toMatch(/^SCORE_RECOMPUTE_MISMATCH .*differs: verdicts \(/);
+            expect(why(edited(r => {
+                r.a8[0].pass = !r.a8[0].pass;
+            }))).toMatch(/^SCORE_RECOMPUTE_MISMATCH .*differs: a8 \(committed \[\{"detail":"\d+ trades","instrument"/);
+            expect(why(edited(r => {
+                r.provenance.trial_code[0].trials = 17;
+            }))).toMatch(new RegExp('^SCORE_RECOMPUTE_MISMATCH .*differs: provenance\\.trial_code \\(committed ' +
+                '\\[\\{"commit":"a{40}","dirty":false,"trials":17\\}\\], recomputed \\[\\{"commit":"a{40}",' +
+                '"dirty":false,"trials":18\\}\\]\\)$'));
+            expect(why(edited(r => {
+                r.pooled.criteria.find(c => c.id === 'A2').value = 600;
+            }))).toMatch(/differs: pooled\.criteria \(/);
+            expect(why(edited(r => {
+                r.inputs['gc-hourly'].log_sha256 = 'e'.repeat(64);
+            }))).toMatch(/differs: inputs \(/);
+            expect(why(edited(r => Object.assign(r, {status: 'pass', passes: true, failed: [],
+                verdicts: {pooled: 'pass', a8: 'pass', decides: 'pass'}, pooled: Object.assign(r.pooled,
+                    {failed: []})})))).toMatch(/differs: status .*; passes .*; failed .*; verdicts .*; pooled\.failed/);
+            // What the gate does not compare: the run's own id and writer
+            expect(why(edited(r => {
+                r.writer = 'someone else';
+            }))).toBe('passed');
+
+            // Inputs that cannot be scored again
+            expect(why(edited(r => {
+                r.provenance.cells[2].log = 'nope.log';
+            }))).toMatch(/^SCORE_RECOMPUTE_FAILED The recorded inputs cannot be scored again \(FuturesScoreError: The/);
+            expect(why(edited(r => {
+                delete r.provenance.cells;
+            }))).toMatch(/^SCORE_INVALID .*provenance\.cells, issue #529/);
+        }, 180000);
+
         test('exit 0 when the pooled result and A8 pass, exit 2 for an input error', () => {
-            const scored = jest.spyOn(F, 'scoreFuturesCells');
+            const scored = jest.spyOn(F, 'scoreWithRecord');
             const block = {trades: 0, total_r: 0, expectancy_r: 0, criteria: [], checks: []};
+            const record = {verdicts: {}, provenance: {config_matches_walk_forward: {}}};
             try {
-                scored.mockReturnValueOnce({status: 'pass', passes: true, failed: [], pooled: block, instruments: [],
-                    cells: []});
+                scored.mockReturnValueOnce(Object.assign({status: 'pass', passes: true, failed: [], pooled: block,
+                    instruments: [], cells: []}, record));
                 expect(run(['--id', 'fs-pass', '--writer', 'w', '--out', path.join(dir, 'o2')], {}).code).toBe(0);
-                scored.mockReturnValueOnce({status: 'input_error', passes: false, failed: [], pooled: block,
-                    instruments: [], cells: []});
+                scored.mockReturnValueOnce(Object.assign({status: 'input_error', passes: false, failed: [],
+                    pooled: block, instruments: [], cells: []}, record));
                 const bad = run(['--id', 'fs-bad', '--writer', 'w', '--out', path.join(dir, 'o2')], {});
                 expect(bad.code).toBe(2);
                 expect(bad.lines[0]).toBe('[futures-score] POOLED OUT-OF-SAMPLE RESULT (decides, with A8): ' +

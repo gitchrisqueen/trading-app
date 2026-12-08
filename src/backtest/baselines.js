@@ -376,8 +376,8 @@ function contractsOf(ctx, entry, stop, mark) {
  *     `slippageTicks` ticks, at the taker rate. `maker_open` (a bound, not a broker rule): the open itself at the
  *     maker rate, no slippage; it gives the random trade a better entry than any broker fill.
  *   - The stop and target are placed once the entry fills. On the entry bar only the stop can fill: when the bar traded
- *     at or through it, at the stop price less (long) or plus (short) the slippage. A target never fills on the entry
- *     bar.
+ *     at or through it, at the stop price less (long) or plus (short) the slippage; when the bar opened at or through
+ *     it, at the open less or plus the slippage (issue #197). A target never fills on the entry bar.
  *   - On a later bar the stop comes before the target. A stop fills at the worse of the stop and the open (when the
  *     bar opens through it), then the slippage, at the taker rate. The target is a resting limit and fills when the
  *     bar trades through it by the fill rule's depth, at its own price, at the maker rate; when the bar opens
@@ -448,8 +448,12 @@ function simulateTrade(ctx, d, long, stopFrac, targetR) {
         exitMaker = makerFill;
         reason = why;
     };
-    // The protective stop is placed after the entry fills and is checked against the entry bar itself
-    if (long ? low[e] <= S + EPS : high[e] >= S - EPS) {
+    // The protective stop is placed after the entry fills and is checked against the entry bar itself. When the entry
+    // bar opened at or through the stop (a gap), the stop triggers at once at the open, never at its own price beyond
+    // the market, which would book the gap as profit (issue #197)
+    if (long ? open[e] <= S : open[e] >= S) {
+        leave(e, long ? open[e] - slip : open[e] + slip, false, 'stop');
+    } else if (long ? low[e] <= S + EPS : high[e] >= S - EPS) {
         leave(e, long ? S - slip : S + slip, false, 'stop');
     }
     let fundingBase = 0;                     // sum of 1 / open over the bars the position was held at the open

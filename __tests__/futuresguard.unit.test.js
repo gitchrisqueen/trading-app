@@ -497,6 +497,82 @@ describe('futures read guard', () => {
       expect(lines(evalDir)).toHaveLength(2);
     });
 
+    test('a cause line may pin a record hash (issue #524); a malformed pin is refused and breaks the chain', () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
+      const pin = 'ab'.repeat(32);
+      const req = { approvalId: ID, attempt: 'fsd-holdout-a2', cause: 'x', recordSha256: pin };
+      const line = guard.logRerunCause(req, opts);
+      expect(line.record_sha256).toBe(pin);
+      expect(guard.checkFuturesLog({ evalDir })).toMatchObject({ ok: true, count: 1 });
+      for (const bad of ['ab', 'AB'.repeat(32), 7, null]) {
+        const badReq = { ...req, recordSha256: bad };
+        expect(code(() => guard.logRerunCause(badReq, opts))).toBe('BAD_CAUSE');
+      }
+      const good = JSON.parse(lines(evalDir)[0]);
+      fs.writeFileSync(logFile(evalDir), `${JSON.stringify({ ...good, record_sha256: 'nope' })}\n`);
+      expect(guard.checkFuturesLog({ evalDir }).ok).toBe(false);
+    });
+
+    test('logEmissionBegin appends an emission-begin line that the chain accepts; a bad request is refused', () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
+      guard.assertFuturesRead(range, opts);
+      const pin = 'cd'.repeat(32);
+      const line = guard.logEmissionBegin({ approvalId: ID, attempt: 'fsd-holdout-a1', recordSha256: pin }, opts);
+      expect(line).toEqual({
+        seq: 2,
+        time: NOW,
+        event: 'emission-begin',
+        attempt: 'fsd-holdout-a1',
+        record_sha256: pin,
+        approvalId: ID,
+        from: null,
+        to: null,
+        boundary: '2025-12-01T00:00:00.000Z',
+        commit: COMMIT,
+        prev: crypto.createHash('sha256').update(lines(evalDir)[0]).digest('hex'),
+      });
+      expect(guard.checkFuturesLog({ evalDir })).toMatchObject({ ok: true, count: 2 });
+      const good = { approvalId: ID, attempt: 'fsd-holdout-a1', recordSha256: pin };
+      const bad = [
+        [{ ...good, approvalId: '' }, 'BAD_APPROVAL'],
+        [{ ...good, approvalId: 'other' }, 'BAD_APPROVAL'],
+        [{ ...good, attempt: '-a1' }, 'BAD_ATTEMPT'],
+        [{ ...good, attempt: 7 }, 'BAD_ATTEMPT'],
+        [{ ...good, recordSha256: undefined }, 'BAD_RECORD_HASH'],
+        [{ ...good, recordSha256: 'ab' }, 'BAD_RECORD_HASH'],
+        [{ ...good, recordSha256: 'AB'.repeat(32) }, 'BAD_RECORD_HASH'],
+      ];
+      for (const [req, expected] of bad) expect(code(() => guard.logEmissionBegin(req, opts))).toBe(expected);
+      expect(code(() => guard.logEmissionBegin(undefined, opts))).toBe('BAD_APPROVAL');
+      fs.writeFileSync(docPath, FREEZE('Not yet filled'));
+      expect(code(() => guard.logEmissionBegin(good, opts))).toBe('FREEZE_UNREADY');
+      expect(lines(evalDir)).toHaveLength(2);
+    });
+
+    test('a malformed emission-begin line breaks the chain', () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
+      const pin = 'cd'.repeat(32);
+      guard.logEmissionBegin({ approvalId: ID, attempt: 'fsd-holdout-a1', recordSha256: pin }, opts);
+      const good = JSON.parse(lines(evalDir)[0]);
+      const changes = [
+        { attempt: '' },
+        { attempt: 5 },
+        { record_sha256: undefined },
+        { record_sha256: 'nope' },
+        { cause: 'a cause' },
+        { from: '2025-12-01T00:00:00.000Z' },
+        { to: '2025-12-01T00:00:00.000Z' },
+      ];
+      for (const change of changes) {
+        fs.writeFileSync(logFile(evalDir), `${JSON.stringify({ ...good, ...change })}\n`);
+        const check = guard.checkFuturesLog({ evalDir });
+        expect(check).toMatchObject({ ok: false, error: 'line 1 is malformed or out of sequence' });
+      }
+    });
+
     test('a malformed cause line breaks the chain', () => {
       const { docPath, evalDir } = setup(GOOD);
       const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };

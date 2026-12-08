@@ -45,6 +45,10 @@
  * and target 726), so the three hashes moved; the counts of entries, fills and order calls did not. They were
  * regenerated on master 426a942 plus the #193 change only. PRE_T23 runs under `exitRules: 'legacy'` and did not move.
  *
+ * Issue #197 changed the simulated broker: a stop placed for an entry that filled on the current bar, already at or
+ * through the price that entry filled at, fills at the worse of the stop and that price, not at the stop. Only PRE_T23
+ * reaches it (a legacy-rules entry filled through its stop); the three sets above did not move.
+ *
  * If a later task changes a trading rule on purpose, these values move. Regenerate them on the new master with
  * the rule change and no other change, and say so in that PR.
  */
@@ -68,11 +72,14 @@ const LEGACY = Object.freeze({
     fills: {entry: 4, stop: 3},
 });
 // Before T23, computed on unmodified master 5bfeecc: what `exitRules: 'legacy'` with `freshnessRules: 'legacy'` and
-// `scoringRules: 'legacy'` (T21) must still give
+// `scoringRules: 'legacy'` (T21) must still give. Regenerated on master 77a8275 plus the #197 change only (2026-12-08):
+// a long entry filled below its 801.5 stop, and the stop filled on the same bar at 800.5, above the market; it now
+// fills at 798 (the open less the slippage), and the next entry, sized from the lower equity, is 430 not 440. The
+// ledger still has 27 entries and the run 47 order calls. Was ledgerHash f688c6ee…, requestsHash 0080ebc7….
 const PRE_T23 = Object.freeze({
     ledgerEntries: 27,
-    ledgerHash: 'f688c6ee257b745663c26126f373eff07b38e24a42e683a6cbef9dd54aa98c0f',
-    requestsHash: '0080ebc78461b40bb25c9e1e70effeea33b71139736374a2f9d80c88a86585fd',
+    ledgerHash: 'a1e90cea386bed82876c66a1a3065c9c98a97922e997eabb818eed62d2226238',
+    requestsHash: '4201b5aadcac80379f494e92ee49c254311396539b86968c0c0c8d948bc60321',
 });
 
 // Computed on master 426a942 with the #193 change (2026-12-03). Run under freshnessRules 'spec' and scoringRules

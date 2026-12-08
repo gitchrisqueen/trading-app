@@ -17,7 +17,8 @@
  * The holdout command (futuresholdout.js, issue #441) makes one logged call for its whole range with
  * `withFuturesHoldoutRead`, which then opens a grant: inside it, a call with the same approval id for a range wholly
  * inside the logged one is allowed without a new line. `logRerunCause` appends the cause of the one re-run the
- * ruling allows, as a line of its own (`event: 'rerun-cause'`).
+ * ruling allows, as a line of its own (`event: 'rerun-cause'`). `logEmissionBegin` appends the start of emission
+ * (`event: 'emission-begin'`, issue #541) before the holdout command creates its emission marker.
  *
  * Time bounds are epoch milliseconds (finite numbers) or ISO 8601 strings that end in `Z`, such as
  * 2025-11-30T00:00:00Z. Anything else (a date with no time, an offset, a Date object) is refused with RANGE, so the
@@ -55,6 +56,7 @@ const FREEZE_COMMIT_LINE = /^- Futures frozen commit: `?[0-9a-f]{40}`?$/;
 /** A re-run cause line (issue #441): the attempt it opens and one line of text. */
 const ATTEMPT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const CAUSE_MAX_LENGTH = 500;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 const validCause = (cause) =>
   typeof cause === 'string' && cause.trim() !== '' && cause.length <= CAUSE_MAX_LENGTH && !/[\r\n]/.test(cause);
 
@@ -149,14 +151,30 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const toIso = (ms) => new Date(ms).toISOString();
 const isIsoOrNull = (v) => v === null || (typeof v === 'string' && Number.isFinite(Date.parse(v)));
 
-/** A read line has no `event`; a re-run cause line has `event: 'rerun-cause'`, an attempt, a cause and no range. */
+/**
+ * A read line has no `event`. A re-run cause line has `event: 'rerun-cause'`, an attempt, a cause and no range. An
+ * emission-begin line (issue #541) has `event: 'emission-begin'`, an attempt, the sha256 of the attempt's record
+ * (required), no cause and no range.
+ */
 function validEvent(entry) {
   if (entry.event === undefined) return true;
+  if (entry.event === 'emission-begin') {
+    return (
+      typeof entry.attempt === 'string' &&
+      ATTEMPT_ID.test(entry.attempt) &&
+      entry.cause === undefined &&
+      typeof entry.record_sha256 === 'string' &&
+      SHA256_HEX.test(entry.record_sha256) &&
+      entry.from === null &&
+      entry.to === null
+    );
+  }
   return (
     entry.event === 'rerun-cause' &&
     typeof entry.attempt === 'string' &&
     ATTEMPT_ID.test(entry.attempt) &&
     validCause(entry.cause) &&
+    (entry.record_sha256 === undefined || SHA256_HEX.test(entry.record_sha256)) &&
     entry.from === null &&
     entry.to === null
   );
@@ -304,10 +322,11 @@ function appendLine(fields, options) {
         throw new FuturesGuardError('LOG_BROKEN', `The futures access log does not verify: ${check.error}`);
       }
       const now = options.now === undefined || options.now === null ? Date.now() : boundMs(options.now, 'now');
-      const { event, attempt, cause, approvalId, from, to } = fields;
+      const { event, attempt, cause, recordSha256, approvalId, from, to } = fields;
       const record = Object.assign(
         { seq: check.count + 1, time: toIso(now) },
         event === undefined ? {} : { event, attempt, cause },
+        recordSha256 === undefined ? {} : { record_sha256: recordSha256 },
         { approvalId, from, to, boundary: toIso(FUTURES_BOUNDARY_MS), commit: resolveCommit(options.commitSha) },
         { prev: check.head }
       );
@@ -385,9 +404,10 @@ async function withFuturesHoldoutRead(request = {}, rawOptions = {}, work) {
  * Append the cause of a re-run (issue #441, the ruling of 2026-12-08): one line with `event: 'rerun-cause'`, the
  * attempt it opens, the cause (one line, at most 500 characters), the approval id and no range. The id must be listed
  * in the freeze block. Whether a re-run is allowed at all is futuresholdout.js's decision, not this function's.
- * Returns the record.
+ * `recordSha256` (optional, 64 hex digits) is the sha256 of a file the line pins into the chain; the holdout command
+ * passes the first attempt's record, so a later edit of that record no longer matches. Returns the record.
  */
-function logRerunCause({ approvalId, attempt, cause } = {}, rawOptions = {}) {
+function logRerunCause({ approvalId, attempt, cause, recordSha256 } = {}, rawOptions = {}) {
   const options = testOptions(rawOptions);
   if (typeof approvalId !== 'string' || approvalId === '' || approvalId.length > ID_MAX_LENGTH) {
     throw new FuturesGuardError('BAD_APPROVAL', 'The approval id is not a valid id');
@@ -396,12 +416,44 @@ function logRerunCause({ approvalId, attempt, cause } = {}, rawOptions = {}) {
     const why = `A re-run cause names its attempt and is one line of 1 to ${CAUSE_MAX_LENGTH} characters`;
     throw new FuturesGuardError('BAD_CAUSE', why);
   }
+  if (recordSha256 !== undefined && !(typeof recordSha256 === 'string' && SHA256_HEX.test(recordSha256))) {
+    throw new FuturesGuardError('BAD_CAUSE', 'The pinned record hash is not 64 hex digits');
+  }
   const freeze = loadFuturesFreeze(options.docPath);
   if (freeze.status !== 'ok') throw new FuturesGuardError('FREEZE_UNREADY', `${freeze.message}. ${WHERE_TO_LOOK}`);
   if (!freeze.ids.includes(approvalId)) {
     throw new FuturesGuardError('BAD_APPROVAL', `The approval id is not listed in the freeze block. ${WHERE_TO_LOOK}`);
   }
-  return appendLine({ event: 'rerun-cause', attempt, cause, approvalId, from: null, to: null }, options);
+  return appendLine({ event: 'rerun-cause', attempt, cause, recordSha256, approvalId, from: null, to: null }, options);
+}
+
+/**
+ * Append the start of emission (issue #541): one line with `event: 'emission-begin'`, the attempt, the sha256 of that
+ * attempt's record as it stands (64 lowercase hex digits, required), the approval id and no range. The holdout command
+ * calls it before it creates the emission marker, so a chain that holds the line for an attempt shows that its output
+ * began, whatever the marker, record, result file and run folders say later. The id must be listed in the freeze
+ * block. Whether the attempt may begin is futuresholdout.js's decision, not this function's. Returns the record.
+ */
+function logEmissionBegin({ approvalId, attempt, recordSha256 } = {}, rawOptions = {}) {
+  const options = testOptions(rawOptions);
+  if (typeof approvalId !== 'string' || approvalId === '' || approvalId.length > ID_MAX_LENGTH) {
+    throw new FuturesGuardError('BAD_APPROVAL', 'The approval id is not a valid id');
+  }
+  if (typeof attempt !== 'string' || !ATTEMPT_ID.test(attempt)) {
+    throw new FuturesGuardError('BAD_ATTEMPT', 'An emission-begin line names its attempt');
+  }
+  if (typeof recordSha256 !== 'string' || !SHA256_HEX.test(recordSha256)) {
+    throw new FuturesGuardError('BAD_RECORD_HASH', 'An emission-begin line carries the record hash: 64 hex digits');
+  }
+  const freeze = loadFuturesFreeze(options.docPath);
+  if (freeze.status !== 'ok') throw new FuturesGuardError('FREEZE_UNREADY', `${freeze.message}. ${WHERE_TO_LOOK}`);
+  if (!freeze.ids.includes(approvalId)) {
+    throw new FuturesGuardError('BAD_APPROVAL', `The approval id is not listed in the freeze block. ${WHERE_TO_LOOK}`);
+  }
+  return appendLine(
+    { event: 'emission-begin', attempt, recordSha256, approvalId, from: null, to: null },
+    options
+  );
 }
 
 /**
@@ -458,8 +510,63 @@ function loadFuturesBars({ approvalId, docPath, evalDir, now, commitSha, ...rest
   return loadBarsBehindFuturesGuard({ ...rest, ...bounds });
 }
 
+/**
+ * The final-settlements reader behind the same boundary (issue #547). Settlements are not bars, but a row whose
+ * session date is at or after 2025-12-01 is holdout data all the same, so this reader filters while it reads: such a
+ * row is counted and dropped before it is parsed further, and never reaches the caller. It refuses an approval id
+ * outright (no settlement read past the boundary exists), checks settlements.csv against the sha256 the dataset's
+ * top-level manifest lists, and logs nothing, because nothing past the boundary is ever returned.
+ * Returns an array of `{symbol, sessionDate, price, flags}`, with `.heldBack` (the count of rows dropped by date).
+ */
+const SETTLEMENTS_FILE = 'settlements.csv';
+const SETTLEMENTS_COLUMNS = 'symbol,instrument_id,session_date,settlement_price,stat_flags';
+const SESSION_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const BOUNDARY_DAY = toIso(FUTURES_BOUNDARY_MS).slice(0, 10);
+
+function loadFuturesSettlements({ dataset, approvalId } = {}) {
+  if (approvalId !== undefined && approvalId !== null) {
+    throw new FuturesGuardError(
+      'PAST_BOUNDARY',
+      `Settlements at or after ${BOUNDARY_DAY} are never read by this reader: it takes no approval id`
+    );
+  }
+  if (typeof dataset !== 'string' || dataset === '') throw new FuturesGuardError('MANIFEST', 'dataset is required');
+  let top;
+  let text;
+  try {
+    top = JSON.parse(fs.readFileSync(path.join(dataset, 'manifest.json'), 'utf8'));
+    text = fs.readFileSync(path.join(dataset, SETTLEMENTS_FILE));
+  } catch (err) {
+    throw new FuturesGuardError('MANIFEST', `Cannot read the dataset manifest or ${SETTLEMENTS_FILE}`);
+  }
+  const entry = top && top.files ? top.files[SETTLEMENTS_FILE] : undefined;
+  if (!entry || entry.sha256 !== sha256(text)) {
+    throw new FuturesGuardError('SHA_MISMATCH', `${SETTLEMENTS_FILE} does not match the dataset manifest`);
+  }
+  const lines = text.toString('utf8').split('\n').filter((l) => l !== '');
+  if (lines[0] !== SETTLEMENTS_COLUMNS) {
+    throw new FuturesGuardError('MANIFEST', `${SETTLEMENTS_FILE} has an unknown header`);
+  }
+  const rows = [];
+  let heldBack = 0;
+  for (const line of lines.slice(1)) {
+    const f = line.split(',');
+    if (f.length !== 5 || !SESSION_DATE.test(f[2]) || (f[2] < BOUNDARY_DAY && !(Number(f[3]) > 0))) {
+      throw new FuturesGuardError('MANIFEST', `${SETTLEMENTS_FILE} has a malformed row`);
+    }
+    if (f[2] >= BOUNDARY_DAY) {
+      heldBack++;
+      continue;
+    }
+    rows.push({ symbol: f[0], sessionDate: f[2], price: Number(f[3]), flags: Number(f[4]) });
+  }
+  rows.heldBack = heldBack;
+  return rows;
+}
+
 module.exports = {
   FuturesGuardError,
+  loadFuturesSettlements,
   FUTURES_BOUNDARY_MS,
   parseFuturesFreeze,
   loadFuturesFreeze,
@@ -470,6 +577,7 @@ module.exports = {
   withFuturesHoldoutRead,
   activeFuturesGrant,
   logRerunCause,
+  logEmissionBegin,
   testOptions,
   DEFAULT_PREREG_DOC,
   LOG_FILE,

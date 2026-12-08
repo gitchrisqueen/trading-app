@@ -36,6 +36,9 @@ module.exports = {
         "**/scripts/forward/*.js",
         "**/src/testnet/*.js",
         "**/scripts/testnet/*.js",
+        "**/src/dashboard/*.js",
+        "**/scripts/dashboard/*.js",
+        "**/site/app.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/.stryker-tmp/**",
@@ -71,6 +74,14 @@ module.exports = {
     // threshold: Jest drops files matched below from it, and the remaining files have few tests.
     // Add a global floor as tests land.
     coverageThreshold: {
+        // Test dashboard page logic (issue #532): measured 98.52 / 94.41 / 98.24 / 98.63; the uncovered lines 15-16 are
+        // the browser-only start-up.
+        "**/site/app.js": {
+            "statements": 98,
+            "branches": 94,
+            "functions": 98,
+            "lines": 98
+        },
         // Chart rate-limit store: measured 100 / 100 / 100 / 100.
         "**/src/rate-limit-store.js": {
             "statements": 99,
@@ -412,6 +423,40 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Dashboard exporter (issue #531). Floors just under measured in CI 2026-12-08 (statements / branches /
+        // functions / lines): build 100 / 98.85 / 100 / 100, leak 100 / 96.55 / 100 / 100, schema 100 / 97.67 / 100 /
+        // 100, t28titles 100 / 100 / 100 / 100, export 100 / 90.24 / 100 / 100 (the uncovered branches are the
+        // default `log` and two `||` fallbacks).
+        "**/src/dashboard/build.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/dashboard/leak.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/dashboard/t28titles.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/dashboard/schema.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/scripts/dashboard/export.js": {
+            "statements": 99,
+            "branches": 89,
+            "functions": 99,
+            "lines": 99
+        },
         // Carry paper test liveness watcher (issue #340, journal archive #376). Floors just under measured 2026-12-05
         // (99.54 / 94.87 / 96.29 / 99.75); the uncovered code is the default parameters in the runOnce() signature.
         "**/scripts/forward/carry-watch.js": {
@@ -717,6 +762,20 @@ module.exports = {
             "statements": 99,
             "branches": 99,
             "functions": 96,
+            "lines": 99
+        },
+        // Roll-gap report of the CME continuous series (issue #539). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/cmerollgap.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        // Roll gap against final settlement spread (issue #547). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/cmerollsettle.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
             "lines": 99
         },
         "**/src/backtest/cmerolls.js": {

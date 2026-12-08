@@ -185,6 +185,13 @@ just processed is checked against that bar:
 - `pessimistic`: a stop fills if the bar traded at or through it, at the stop price minus (sell) or
   plus (buy) the slippage. A take-profit leg never fills on its entry bar.
 - `ohlc_path`: both legs are checked on the rest of the path after the entry's fill point.
+- Both modes (issue #197): a stop that is already at or through the price its entry filled at (a sell
+  stop at or above it, a buy stop at or below it) triggers at once and fills at that price minus (sell)
+  or plus (buy) the slippage, the worse of the stop and the market. The entry's price here is the market
+  price at the fill without slippage: the open for a market order or a limit that was marketable on
+  arrival, the booked price for a resting limit (its limit, or the open under `restingGapFill: 'open'`).
+  This happens when a market entry, or a limit entry, fills far from its plan after a gap. Filling such
+  a stop at its own price, beyond where the market traded, would book the gap as profit.
 
 Fills found this way are returned by `flushUpdates()` and their updates are delivered in the same call.
 

@@ -6,27 +6,39 @@
  * expirations and the date of each contract's last bar (issue #499). With `--missing-minutes` it also counts, per root,
  * the full-calendar days by their missing RTH minutes and the days without the prior-close bar, and prints the
  * `maxMissingMinutes` the rule picks (issue #513). That count reads the held contracts' bar times through `loadSeries`
- * (which reads through the guard, before the boundary) and keeps only times.
+ * (which reads through the guard, before the boundary) and keeps only times. With `--roll-gaps` it reports, per roll,
+ * the reference minute the back-adjustment takes its gap from: its time, its distance from the roll, the gap in
+ * ticks and the two reference bars' volumes (issue #539). With `--roll-settle` it compares each roll's gap with the
+ * final settlement spread of the trade date the roll was decided in and prints ticks only (issue #547): settlements
+ * come through `loadFuturesSettlements`, which drops every row dated 2025-12-01 or later while it reads.
  *
- *   node scripts/data/check-cme-calendar.js --data data/cme [--roots ES,NQ,GC] [--missing-minutes]
+ *   node scripts/data/check-cme-calendar.js --data data/cme [--roots ES,NQ,GC] [--missing-minutes] [--roll-gaps]
+ *     [--roll-settle]
  *
- * It reads bars only through loadFuturesBars, only before 2025-12-01 00:00 UTC, never with an approval id, and uses
- * them only for the time a bar starts. It reads definitions.csv rows of contracts that expired before the boundary
+ * It reads bars only through loadFuturesBars, only before 2025-12-01 00:00 UTC, never with an approval id. Without
+ * `--roll-gaps` it uses them only for the time a bar starts; with it, it also reads the volume of the two reference
+ * bars of each roll (below), and the close of each reference bar only to take the gap in ticks. It reads
+ * definitions.csv rows of contracts that expired before the boundary
  * and uses only tick size, point value, unit, currency and the expiration. A contract's last bar is used only for
  * the trade date it falls on. It prints dates, clock times, names and counts: no price,
- * return, range, volume or setup count, and not the path of the data. See docs/research/cme-calendar-check.md.
+ * return, range or setup count, and not the path of the data. Volume is printed only for the two reference bars of a
+ * roll (`--roll-gaps`). See docs/research/cme-calendar-check.md.
  */
 'use strict';
 
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const {loadFuturesBars, FUTURES_BOUNDARY_MS} = require('../../src/backtest/futuresguard');
+const {loadFuturesBars, loadFuturesSettlements, FUTURES_BOUNDARY_MS} = require('../../src/backtest/futuresguard');
 const {expectedDayTable} = require('../../src/backtest/cmecalendar');
 const check = require('../../src/backtest/cmecalendarcheck');
 const rolls = require('../../src/backtest/cmerollcheck');
 const {firstNoticeDate, loadSeries} = require('../../src/backtest/futuresrun');
 const {reconciledCalendar} = require('../../src/backtest/cmecalendar');
+const {PRODUCTS} = require('../../src/backtest/cmecontracts');
+const rollGap = require('../../src/backtest/cmerollgap');
+const settle = require('../../src/backtest/cmerollsettle');
+const {sessionBounds} = require('../../src/backtest/cmesessions');
 
 const ROOTS = ['ES', 'NQ', 'GC'];
 const BOUNDARY_ISO = new Date(FUTURES_BOUNDARY_MS).toISOString().replace('.000Z', 'Z');
@@ -36,19 +48,25 @@ const LAST_TRADE_DATE = '2025-11-30'; // trade date 2025-12-01 starts on Sunday 
 const WARMUP_FROM = '2018-12-01T00:00:00Z'; // the research window's warm-up start; the counts start at WINDOW_FROM
 const WINDOW_FROM = '2019-05-01';
 const LAST_TRADE_DATE_RTH = '2025-11-28'; // the last whole trade date before the boundary
-const HELP = `Usage: node scripts/data/check-cme-calendar.js --data <dir> [--roots ES,NQ,GC] [--missing-minutes]
+const HELP = `Usage: node scripts/data/check-cme-calendar.js --data <dir> [--roots ES,NQ,GC]
+  [--missing-minutes] [--roll-gaps] [--roll-settle]
   --data <dir>         a converted CME dataset (manifest.json, definitions.csv, <ROOT>/<CONTRACT>/)
   --roots <list>       default ${ROOTS.join(',')}
   --missing-minutes    also count, per root, the days by missing RTH minutes and pick maxMissingMinutes
-Reads bars before ${BOUNDARY_ISO} only; prints dates, times, names and counts only.
+  --roll-gaps          also report, per roll, the reference minute, the gap in ticks and the two reference volumes
+  --roll-settle        also compare, per roll, the gap with the final settlement spread (ticks only)
+Reads bars before ${BOUNDARY_ISO} only; prints dates, times, names and counts only (and, with --roll-gaps,
+each roll's gap in ticks and its two reference volumes).
 `;
 
 function parseArgs(argv) {
-    const out = {data: null, roots: ROOTS, missingMinutes: false};
+    const out = {data: null, roots: ROOTS, missingMinutes: false, rollGaps: false, rollSettle: false};
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--help') out.help = true;
         else if (a === '--missing-minutes') out.missingMinutes = true;
+        else if (a === '--roll-gaps') out.rollGaps = true;
+        else if (a === '--roll-settle') out.rollSettle = true;
         else if (a === '--data' || a === '--roots') {
             const v = argv[++i];
             if (v === undefined || v.startsWith('--')) throw new Error(`${a} needs a value`);
@@ -79,7 +97,62 @@ function missingMinutes({dataset, roots, load}) {
     return check.formatMissingReport(reports);
 }
 
-function run(argv, write = (s) => process.stdout.write(`${s}\n`), now = () => new Date(), load = loadSeries) {
+/** The volume of the bar that starts at `timeMs` in a store (binary search on its times), or null when it has none. */
+function volumeIn(store, timeMs) {
+    let lo = 0;
+    let hi = store.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (store.time[mid] < timeMs) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < store.length && store.time[lo] === timeMs ? store.volume[lo] : null;
+}
+
+/**
+ * Roll gaps per root over the research window (issue #539). The series is the one a run sees (`loadSeries`, through
+ * the read guard, before 2025-12-01 00:00 UTC, from the warm-up start: a warm-up roll shifts every later price too).
+ * Only each roll's gap in ticks, its reference time and the volumes of its two reference bars are kept: the series'
+ * prices are not printed. The volumes are read from the two contracts' stores through `readStore` (the same guard).
+ */
+function rollGaps({dataset, roots, load, readStore}) {
+    const reports = [];
+    for (const root of roots) {
+        const range = {from: Date.parse(WARMUP_FROM), to: FUTURES_BOUNDARY_MS};
+        const series = load({dataset, root, ...range});
+        const calendar = reconciledCalendar(check.sessionsOfTimes(Float64Array.from(series.time)), root, range);
+        const stores = new Map();
+        const volumeAt = (name, timeMs) => {
+            if (!stores.has(name)) {
+                stores.set(name, readStore({manifestPath: path.join(dataset, root, name, 'manifest.json'),
+                    to: BOUNDARY_ISO}));
+            }
+            return volumeIn(stores.get(name), timeMs);
+        };
+        reports.push({root, rows: rollGap.rollGapRows({root, rolls: series.rolls, scheduleRolls: series.schedule.rolls,
+            tickSize: PRODUCTS[root].tickSize, volumeAt, closeMinuteCt: calendar.closeMinuteCt})});
+    }
+    return rollGap.formatRollGapReport(reports);
+}
+
+/**
+ * Roll gap against final settlement spread per root over the research window (issue #547). The series is the one a
+ * run sees (`loadSeries`, through the read guard, before 2025-12-01 00:00 UTC). The settlements come from
+ * `readSettlements`, which keeps no row dated 2025-12-01 or later. Only ticks reach the report.
+ */
+function rollSettle({dataset, roots, load, readSettlements}) {
+    const settlements = settle.finalSettlementIndex(readSettlements({dataset}));
+    const reports = roots.map((root) => {
+        const series = load({dataset, root, from: Date.parse(WARMUP_FROM), to: FUTURES_BOUNDARY_MS});
+        return {root, rows: settle.rollSettleRows({root, rolls: series.rolls,
+            scheduleRolls: series.schedule.rolls, tickSize: PRODUCTS[root].tickSize,
+            openMsOf: (date) => sessionBounds(date).openMs, settlements})};
+    });
+    return settle.formatRollSettleReport(reports);
+}
+
+function run(argv, write = (s) => process.stdout.write(`${s}\n`), now = () => new Date(), load = loadSeries,
+    readStore = loadFuturesBars, readSettlements = loadFuturesSettlements) {
     const args = parseArgs(argv);
     if (args.help) return write(HELP);
     if (!args.data) throw new Error('--data is required');
@@ -114,6 +187,8 @@ function run(argv, write = (s) => process.stdout.write(`${s}\n`), now = () => ne
     const sections = [check.formatReport({calendars, specs, datasetSha256: sha256(manifest),
         ranOn: now().toISOString().slice(0, 10)}), '', rolls.formatRollReport({equities, gold})];
     if (args.missingMinutes) sections.push('', missingMinutes({dataset: dir, roots: args.roots, load}));
+    if (args.rollGaps) sections.push('', rollGaps({dataset: dir, roots: args.roots, load, readStore}));
+    if (args.rollSettle) sections.push('', rollSettle({dataset: dir, roots: args.roots, load, readSettlements}));
     return write(sections.join('\n'));
 }
 
@@ -126,4 +201,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = {run, parseArgs, missingMinutes, LAST_TRADE_DATE};
+module.exports = {run, parseArgs, missingMinutes, rollGaps, rollSettle, volumeIn, LAST_TRADE_DATE};

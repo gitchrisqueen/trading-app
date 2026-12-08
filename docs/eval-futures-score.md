@@ -58,6 +58,37 @@ other set is refused by name. There is no option for the seeds, the resamples, S
 It prints the verdict line, then every criterion of the pooled result, of each instrument and of each cell, with its
 value, threshold and detail, and writes `<out>/<id>/futures-score.json`. Output folders are never overwritten.
 
+## What the holdout gate reads (issue #525)
+
+Besides the figures, `futures-score.json` holds two blocks for the holdout command's out-of-sample gate
+([futures-holdout.md](futures-holdout.md), "The out-of-sample gate"). No figure depends on them.
+
+| Field | What it holds |
+|---|---|
+| `verdicts.pooled` | `pass` when every pooled criterion except A8 passed and the inputs verified |
+| `verdicts.a8` | `pass` when A8 passed for each of ES, NQ and GC |
+| `verdicts.decides` | The result's `status`: `pass` only when both pass |
+| `provenance.commit`, `tree_clean`, `dirty_count` | HEAD when the score began (null when HEAD moved before it ended), and whether `git status` listed nothing at both moments (ignored files and the trial ledger `eval/trials/` aside, as the ledger's own check does) |
+| `provenance.frozen_commit`, `freeze_error` | The frozen commit of the pre-registration's freeze block, or null and why (no block yet, or one the holdout command cannot read) |
+| `provenance.node_version` | The Node version the score ran on (`process.version`); the holdout gate refuses a read on another (`SCORE_NODE_MISMATCH`, #537) |
+| `provenance.dataset_manifest_sha256`, `dataset_manifest_note` | The one dataset manifest sha256 that every test run of every cell names (`data.manifest_sha256` in its manifest), or null and why |
+| `provenance.config_sha256` | The sha256 of each cell's `backtests/futures-sd/fsd-<cell>.walkforward.json` at that commit |
+| `provenance.config_matches_walk_forward` | For each cell, whether that config, normalised as the walk-forward command does, hashes to the cell's walk-forward `config.json` |
+| `provenance.trial_code` | The distinct (commit, dirty) pairs the ledger records for every train, test and doubled-cost trial the six cells read, with how many trials each covers |
+| `provenance.ledger_sha256`, `ledger_n` | The fingerprint of the ledger the score read (each file's name, line count and chain head) and its N; also in `ledger.sha256` |
+| `provenance.cells` | Each cell's `--walkforward`, `--costs2x` and `--log` relative to the repository root (`/` separators), and its `--config` (or null): the inputs the holdout gate scores again (#529) |
+
+The holdout gate does not trust these figures as written: it scores the cells of `provenance.cells` again with the
+same function this command uses (`scoreWithRecord` in `src/backtest/futuresscore.js`) and the ledger at HEAD, and
+refuses on any difference ([futures-holdout.md](futures-holdout.md), gate item 9). So keep the walk-forward folders,
+doubled-cost outputs and logs under the repository (`walkforward/`, `fsd-logs/`), unchanged, until the holdout read;
+a path outside the repository is recorded with `../` and the gate refuses it.
+
+Each cell's `inputs` also gains `walk_forward_config_sha256`, `dataset_manifest_sha256` (the distinct values its
+test runs name) and `trial_code` (its trials' commits). The command prints one more line, `For the holdout gate: ...`, before the last one. Run it at the
+run commit with a clean tree (pre-registration section 10), then copy `futures-score.json` under `docs/reports/` and
+commit it with the results PR: `fsd-scores/` is ignored, and the gate refuses a file git does not track.
+
 ## How each criterion is pooled
 
 | Criterion | What is computed |
