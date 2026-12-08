@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const Deribit = require('../src/deribit');
-const {OrderLog, FIELDS} = require('../src/orderlog');
+const {OrderLog, FIELDS, readOrderLog} = require('../src/orderlog');
 
 const INSTRUMENT = 'BTC-PERPETUAL';
 const CHANNEL = `user.orders.${INSTRUMENT}.100ms`;
@@ -237,11 +237,11 @@ describe('safety of the log', () => {
         expect(seen).toHaveLength(1);
         expect(alert).toHaveBeenCalledTimes(5);
         expect(alert.mock.calls.every((c) => /^\[OrderLog\] ALERT \| .*ENOSPC/.test(c[0]))).toBe(true);
-        // A short write is a failed write too
-        const short = new OrderLog({file: file, account: 'hourly', fs: {openSync: () => 3,
-            fchmodSync: () => {}, writeSync: () => 1, closeSync: () => {}}});
-        short.record('order_sent', {});
-        expect(alert.mock.calls[5][0]).toContain('short write');
+        // A write that makes no progress is a failed write too (issue #406)
+        const stuck = new OrderLog({file: file, account: 'hourly', fs: {openSync: () => 3,
+            fchmodSync: () => {}, writeSync: () => 0, closeSync: () => {}}});
+        stuck.record('order_sent', {});
+        expect(alert.mock.calls[5][0]).toContain('no progress');
     });
 
     test('unset: inert, nothing opened; the engine still gets every message', async () => {
@@ -293,5 +293,108 @@ describe('safety of the log', () => {
         const dotted = Object.assign({}, fs, {realpathSync: () => path.join(__dirname, '..', '..x')});
         expect(() => OrderLog.fromEnv(env(file), {fs: dotted})).toThrow(/outside/);
         expect(fs.existsSync(path.join(__dirname, 'orders.jsonl'))).toBe(false);
+    });
+});
+
+// Issue #406: the carry shadow is this log's first user (scope from the review of #313)
+describe('the carry shadow\'s needs', () => {
+    test('a short write is continued until the whole line, newline included, is written', () => {
+        const out = [];
+        const log = new OrderLog({file: file, account: 'carry', fs: {openSync: () => 3, fchmodSync: () => {},
+            fsyncSync: () => {}, closeSync: () => {},
+            // At most 5 bytes a call, from the offset asked for
+            writeSync: (fd, b, off = 0, len = b.length - off) => out.push(b.subarray(off, off + Math.min(5, len))) &&
+                Math.min(5, len)}});
+        log.record('order_sent', {label: 'carry-shadow|rebalance'});
+        log.record('order_sent', {label: 'carry-shadow|complete'});
+        const text = Buffer.concat(out).toString();
+        expect(text.split('\n')).toHaveLength(3);
+        expect(text.endsWith('\n')).toBe(true);
+        expect(text.split('\n').slice(0, 2).map((l) => JSON.parse(l).label)).toEqual(['carry-shadow|rebalance',
+            'carry-shadow|complete']);
+    });
+
+    test('a failed directory sync after a written line says the line is written', () => {
+        const alert = jest.spyOn(console, 'error').mockImplementation(() => {});
+        let opens = 0;
+        const log = new OrderLog({file: file, account: 'carry', fs: {fchmodSync: () => {}, closeSync: () => {},
+            fsyncSync: () => {}, writeSync: (fd, b) => b.length, openSync: () => {
+                if (++opens === 2) {
+                    throw new Error('EIO: i/o error');
+                }
+                return 3;
+            }}});
+        log.record('order_sent', {label: 'carry-shadow|rebalance'});
+        expect(alert).toHaveBeenCalledTimes(1);
+        expect(alert.mock.calls[0][0]).toMatch(/^\[OrderLog\] ALERT \| .*the line is written.*directory sync failed/);
+        expect(alert.mock.calls[0][0]).not.toMatch(/not on disk/);
+    });
+
+    test('the shadow\'s labels are never redacted; its decision, status and position lines keep their numbers', () => {
+        const log = new OrderLog({file: file, account: 'carry'});
+        for (const label of ['carry-shadow|rebalance', 'carry-shadow|complete', 'carry-shadow|close']) {
+            log.record('order_sent', {source: 'carry-shadow', label: label});
+        }
+        log.record('decision', {source: 'carry-shadow', mode: 'orders', point_ms: 5, last_row_ms: 5, close: 50010,
+            funding_rows: 168, coverage: 1, annualised_funding: 0.175, equity: 2, current_position: 0, direction: -1,
+            target_position: -100020, order_amount: 100020, side: 'sell', action: 'trade', reason: 'outside band',
+            strategy: 'carry'});
+        log.record('status', {source: 'carry-shadow', mode: 'orders', point_ms: 5, outcome: 'filled', position: -10,
+            target: -10, equity_btc: 2, detail: 'outside band'});
+        log.record('position', {source: 'carry-shadow', mode: 'orders', point_ms: 5, instrument: INSTRUMENT,
+            position: -100020, target: -100020, reason: 'confirmed'});
+        const l = lines();
+        expect(l.slice(0, 3).map((x) => x.label)).toEqual(['carry-shadow|rebalance', 'carry-shadow|complete',
+            'carry-shadow|close']);
+        expect(l[3]).toMatchObject({kind: 'decision', point_ms: 5, current_position: 0, target_position: -100020,
+            direction: -1, annualised_funding: 0.175});
+        expect(l[4]).toMatchObject({kind: 'status', outcome: 'filled', position: -10, equity_btc: 2});
+        expect(l[5]).toMatchObject({kind: 'position', position: -100020, reason: 'confirmed'});
+    });
+
+    test('reading: every complete line, a final partial line skipped with one ALERT; no file is no line', () => {
+        const alert = jest.fn();
+        expect(readOrderLog(file, {alert})).toEqual([]);
+        fs.writeFileSync(file, '{"kind":"decision","point_ms":1}\nnot json\n{"kind":"position","position":-1');
+        expect(readOrderLog(file, {alert})).toEqual([{kind: 'decision', point_ms: 1}]);
+        expect(alert.mock.calls.map((c) => c[0])).toEqual([
+            '[OrderLog] ALERT | The last line of the order log has no newline (the writer stopped mid-line); ' +
+            'it is skipped.',
+            '[OrderLog] ALERT | Line 2 of the order log is not JSON (a writer killed mid-line leaves such a line); ' +
+            'it is skipped.']);
+        expect(() => readOrderLog(dir, {alert})).toThrow(/EISDIR/);
+        fs.writeFileSync(file, '');
+    });
+
+    test('endPartialLine ends a partial last line, so the next line starts on its own', () => {
+        const alert = jest.fn();
+        fs.writeFileSync(file, '{"kind":"decision","point_ms":1}\n{"kind":"posi');
+        const log = new OrderLog({file: file, account: 'carry'});
+        log.endPartialLine();
+        log.endPartialLine();
+        log.record('position', {source: 'carry-shadow', position: -10});
+        expect(readOrderLog(file, {alert}).map((x) => x.kind)).toEqual(['decision', 'position']);
+        expect(alert).toHaveBeenCalledTimes(1);
+        fs.writeFileSync(file, '');
+    });
+
+    test('endPartialLine leaves an empty or whole file as it is, and does nothing on an inert log', () => {
+        fs.writeFileSync(file, '');
+        new OrderLog({file: file, account: 'carry'}).endPartialLine();
+        expect(fs.readFileSync(file, 'utf8')).toBe('');
+        fs.writeFileSync(file, '{"kind":"status"}\n');
+        new OrderLog({file: file, account: 'carry'}).endPartialLine();
+        expect(fs.readFileSync(file, 'utf8')).toBe('{"kind":"status"}\n');
+        const open = jest.spyOn(fs, 'openSync');
+        new OrderLog({}).endPartialLine();
+        expect(open).not.toHaveBeenCalled();
+    });
+
+    test('reading: a JSON line that is not an object is skipped too; the default alert is stderr', () => {
+        const alert = jest.spyOn(console, 'error').mockImplementation(() => {});
+        fs.writeFileSync(file, '5\n[1]\nnull\n{"kind":"status"}\n');
+        expect(readOrderLog(file)).toEqual([{kind: 'status'}]);
+        expect(alert).toHaveBeenCalledTimes(3);
+        fs.writeFileSync(file, '');
     });
 });
