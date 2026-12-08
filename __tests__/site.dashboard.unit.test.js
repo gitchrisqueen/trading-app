@@ -74,8 +74,9 @@ describe('render with the sample', () => {
         expect(out['futures-body']).toContain('1 of 5 steps done.');
         // The sample's one done step sorts after the open ones.
         expect(out['futures-body'].indexOf('research runs')).toBeLessThan(out['futures-body'].indexOf('prerequisites'));
-        expect(out['futures-body'])
-            .toContain('No result numbers are shown here until the results are published on GitHub.');
+        expect(out['futures-body']).toContain('This test uses licensed market data, so its numbers stay private. ' +
+            'When it ends, this page shows only the verdict: passed or failed.');
+        expect(out['futures-body']).not.toMatch(/until the results are published/);
         expect(out['futures-body']).toContain('issues/418');
     });
 
@@ -131,7 +132,7 @@ describe('empty states explain themselves', () => {
         expect(D.renderFutures({checklist: [], results_published: true}))
             .toContain('The checklist could not be read');
         expect(D.renderFutures({checklist: [{item: 'freeze', done: true}], results_published: true}))
-            .toContain('The results are published');
+            .toContain('The verdict is published: see past results below.');
         const o = D.renderOverview([{id: 'x', status: 'nonsense', next_event: null}]);
         expect(o).toContain('Unknown');
         expect(o).toContain('none scheduled');
@@ -241,7 +242,7 @@ describe('round 1 review fixes', () => {
     test('the futures text needs no developer words', () => {
         const f = D.renderFutures({issue: 418, checklist: [], results_published: false});
         expect(f).not.toMatch(/\bPR\b|tracking issue/);
-        expect(f).toContain('until the results are published on GitHub');
+        expect(f).toContain('its numbers stay private');
     });
 
     test('inherited keys are not statuses or outcomes', () => {

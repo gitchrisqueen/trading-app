@@ -318,8 +318,9 @@
         const url = `https://github.com/gitchrisqueen/trading-app/issues/${f.issue}`;
         const issue = isNum(f.issue) ? ` Tracked on GitHub in <a href="${url}">issue #${f.issue}</a>.` : '';
         const results = f.results_published
-            ? 'The results are published: see past results below.'
-            : 'No result numbers are shown here until the results are published on GitHub.';
+            ? 'The verdict is published: see past results below.'
+            : 'This test uses licensed market data, so its numbers stay private. When it ends, this page shows only '
+                + 'the verdict: passed or failed.';
         return `${steps}<p class="fixed-note">${results}${issue}</p>`;
     }
 

@@ -29,6 +29,7 @@ const {assertStatusSchema} = require('../forward/carry-watch');
 const {buildDashboard} = require('../../src/dashboard/build');
 const {assertPublicSafe, parseDenylist} = require('../../src/dashboard/leak');
 const {validateDashboard} = require('../../src/dashboard/schema');
+const {PENDING_LABEL} = require('../../src/dashboard/t28titles');
 
 const FLAGS = ['paper-ledger', 'watch-status', 'testnet-log', 'issue418-json', 'denylist', 'out', 'now'];
 const REQUIRED = FLAGS.filter((f) => f !== 'now');
@@ -136,6 +137,11 @@ function run(argv, {log = console.error} = {}) {
     } catch (err) {
         log(`dashboard export: refused, nothing written: ${err.message}`);
         return 1;
+    }
+    // A #418 step with no curated label shows as pending: the count (never the text) goes to the journal.
+    const unlabelled = doc.futures_t28.checklist.filter((c) => c.item === PENDING_LABEL).length;
+    if (unlabelled) {
+        log(`dashboard export: ${unlabelled} of the #418 steps have no label; add them to src/dashboard/t28titles.js`);
     }
     const tmp = path.join(path.dirname(opts.out), `.${path.basename(opts.out)}.${process.pid}.tmp`);
     try {
