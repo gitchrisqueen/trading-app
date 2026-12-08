@@ -153,8 +153,8 @@ of the held contract's bars, builds none (issue #481).
   (P16).
 - **First hour (rule 5.7, P15 `record`).** `tradelog.csv` of a futures run, and the walk-forward's `trades.csv`, add
   `first_hour`: true when the entry filled from 08:30 to before 09:30 CT on its trade date. It decides nothing. GC has
-  no RTH, so it is empty there. A futures walk-forward writes the column in `trades.csv` even when no out-of-sample trade
-  exists, so the six cells' files share one header (issue #482).
+  no RTH, so it is empty there. A futures walk-forward writes the column in `trades.csv` even when no out-of-sample
+  trade exists, so the six cells' files share one header (issue #482).
 - Early closes are not passed to the setups: on a short day the prior close is the last printed bar, which is what rule
   5.3 asks for; the calendar check stops a run on an unlisted short session (#456 tracks the rest).
 
