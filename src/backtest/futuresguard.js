@@ -7,7 +7,8 @@
  * read is refused (fail closed). An open-ended range (no `to`) reaches the boundary, so it is refused too.
  *
  * Like the BTC guard this is for honest automation inside the repo, not a security boundary. It does not change
- * holdout.js (it reads three constants from it); the BTC windows stay as holdout.js defines them.
+ * holdout.js (it reads four constants from it: the id cap, the genesis hash, the lock suffix and the eval folder);
+ * the BTC windows stay as holdout.js defines them.
  *
  * Every allowed read past the boundary appends one line to eval/futures-access.jsonl before the bars are read, in a
  * hash chain like the BTC log (docs/futures-read-guard.md). A log that does not verify, a held lock or a write
@@ -39,6 +40,7 @@ const { loadBars } = require('./barstore');
 
 const FUTURES_BOUNDARY_MS = Date.UTC(2025, 11, 1);
 const LOG_FILE = 'futures-access.jsonl';
+const MAX_TIME_MS = 8.64e15;
 const ISO_Z = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,3})?)?Z$/;
 const DEFAULT_PREREG_DOC = path.resolve(__dirname, '..', '..', 'docs', 'go-no-go', 'preregistration-futures.md');
 const FREEZE_START = '<!-- futures-freeze:start -->';
@@ -117,7 +119,8 @@ function boundMs(value, label) {
   const bad = () =>
     new FuturesGuardError('RANGE', `Invalid ${label}: ${String(value)}. Use epoch ms or ISO 8601 with Z`);
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw bad();
+    // Beyond +/-8.64e15 ms a Date is invalid, so such a bound could not be logged.
+    if (!Number.isFinite(value) || Math.abs(value) > MAX_TIME_MS) throw bad();
     return value;
   }
   const m = typeof value === 'string' ? ISO_Z.exec(value) : null;
@@ -265,7 +268,7 @@ function logAllowedRead({ fromMs, toMs, approvalId }, options) {
     });
   } catch (err) {
     if (err instanceof FuturesGuardError) throw err;
-    throw new FuturesGuardError('LOG_IO', `The futures access log cannot be written (${err.code})`);
+    throw new FuturesGuardError('LOG_IO', `The futures access log cannot be written (${err.code || err.message})`);
   }
 }
 

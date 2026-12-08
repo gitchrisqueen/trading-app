@@ -273,6 +273,26 @@ describe('futures read guard', () => {
       expect(fs.existsSync(logFile(evalDir))).toBe(false);
     });
 
+    test('a write error with no code is named in the LOG_IO message, and the lock is released', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const opts = { manifestPath, docPath, evalDir, commitSha: COMMIT, approvalId: 'fut-go-1' };
+      const spy = jest.spyOn(fs, 'appendFileSync').mockImplementation(() => {
+        throw new Error('disk on fire');
+      });
+      let message = '';
+      try {
+        guard.loadFuturesBars(opts);
+      } catch (err) {
+        message = err.message;
+        expect(err.code).toBe('LOG_IO');
+      }
+      spy.mockRestore();
+      expect(message).toContain('disk on fire');
+      expect(message).not.toContain('undefined');
+      expect(fs.existsSync(`${logFile(evalDir)}${guard.LOCK_SUFFIX}`)).toBe(false);
+      expect(fs.existsSync(logFile(evalDir))).toBe(false);
+    });
+
     test('checkFuturesLog with no options reads the committed eval folder, which has no futures log yet', () => {
       expect(guard.checkFuturesLog()).toMatchObject({ ok: true, count: 0 });
       expect(code(() => guard.loadFuturesBars())).toBe('PAST_BOUNDARY');
@@ -337,6 +357,9 @@ describe('futures read guard', () => {
       new Date(B),
       NaN,
       Infinity,
+      8.64e15 + 1,
+      -8.64e15 - 1,
+      1e20,
       true,
       {},
     ];
@@ -352,6 +375,14 @@ describe('futures read guard', () => {
         expect(code(() => guard.assertFuturesRead({ from: value, to: value }))).toBe('allowed');
       }
     );
+
+    test('the largest and smallest bounds a Date can hold are accepted; one more is a RANGE, not a LOG_IO', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const opts = { manifestPath, docPath, evalDir, commitSha: 'c'.repeat(40), approvalId: 'fut-go-1' };
+      expect(code(() => guard.assertFuturesRead({ from: -8.64e15, to: 8.64e15 }, { docPath }))).toBe('PAST_BOUNDARY');
+      expect(code(() => guard.loadFuturesBars({ ...opts, from: 1e20 }))).toBe('RANGE');
+      expect(fs.readdirSync(evalDir)).toEqual([]);
+    });
 
     test('a refused bound reads nothing and logs nothing, even with a listed id', () => {
       const { manifestPath, docPath, evalDir } = setup(GOOD);
