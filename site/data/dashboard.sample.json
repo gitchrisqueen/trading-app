@@ -172,7 +172,7 @@
     "checklist": [
       {
         "item": "freeze prerequisites",
-        "done": false
+        "done": true
       },
       {
         "item": "freeze",

@@ -13,7 +13,8 @@
         module.exports = api;
     } else {
         root.Dashboard = api;
-        api.boot(root.document, root.fetch.bind(root)).catch(() => api.showError(root.document, api.READ_ERROR));
+        api.boot(root.document, root.fetch.bind(root), api.isPhone(root)).catch(() => api.showError(root.document,
+            api.READ_ERROR));
     }
 })(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
@@ -24,6 +25,9 @@
     const LINK_PREFIXES = ['https://github.com/gitchrisqueen/', 'https://gitchrisqueen.github.io/'];
     const STALE_MS = 6 * 3600000;
     const READ_ERROR = 'The data file could not be read. Try again later.';
+    // Phones get the folded checklist by default; at most FOLD_OPEN open steps show while it is folded.
+    const PHONE_QUERY = '(max-width: 640px)';
+    const FOLD_OPEN = 8;
     // Own keys only, so a value such as "constructor" never picks up an inherited property.
     const own = (obj, key) => (typeof key === 'string' && Object.prototype.hasOwnProperty.call(obj, key)
         ? obj[key] : null);
@@ -264,17 +268,53 @@
             + `<div class="block block-wide"><h3>Orders</h3>${ordersTable(orders)}</div>`;
     }
 
-    function renderFutures(f) {
+    const foldLabel = (expanded, total) => (expanded ? 'Show fewer steps' : `Show all ${total} steps`);
+
+    // The checklist: a progress bar, then open steps before done ones (each group in issue order). Folded (the phone
+    // default), it shows only the first FOLD_OPEN open steps; the toggle appears only when folding hides something.
+    function checklist(list, folded) {
+        const open = list.filter((i) => !i.done);
+        const done = list.length - open.length;
+        const more = open.length - FOLD_OPEN;
+        const folds = done > 0 || more > 0;
+        const item = (i, n) => {
+            const fold = folds && (i.done || n >= FOLD_OPEN) ? ` data-fold${folded ? ' hidden' : ''}` : '';
+            return `<li class="${i.done ? 'is-done' : ''}"${fold}>${icon(i.done ? 'done' : 'todo')}`
+                + `<span>${esc(i.item)}</span><span class="visually-hidden">${i.done ? ', done' : ', not done'}</span>`
+                + '</li>';
+        };
+        const label = `${done} of ${list.length} steps done`;
+        const moreLine = more > 0 ? `<p class="steps-more" data-fold-more${folded ? '' : ' hidden'}>and ${more} more `
+            + `open ${more === 1 ? 'step' : 'steps'}</p>` : '';
+        const button = folds ? `<button type="button" class="fold" id="t28-fold" aria-expanded="${!folded}" `
+            + `aria-controls="t28-steps" data-total="${list.length}">${foldLabel(!folded, list.length)}</button>` : '';
+        return `<p class="big" id="t28-progress-label">${label}.</p>`
+            + `<progress class="progress" id="t28-progress" max="${list.length}" value="${done}" `
+            + `aria-labelledby="t28-progress-label">${label}</progress>`
+            + `<ol class="steps" id="t28-steps">${open.concat(list.filter((i) => i.done)).map(item).join('')}</ol>`
+            + `${moreLine}${button}`;
+    }
+
+    // True at phone widths (PHONE_QUERY), where the futures checklist starts folded.
+    const isPhone = (win) => typeof win.matchMedia === 'function' && win.matchMedia(PHONE_QUERY).matches;
+
+    // Opens or folds the checklist in the page; false when the page has no toggle.
+    function setFold(doc, expanded) {
+        const btn = doc.getElementById('t28-fold');
+        if (!btn) return false;
+        btn.setAttribute('aria-expanded', String(expanded));
+        btn.textContent = foldLabel(expanded, btn.getAttribute('data-total'));
+        doc.querySelectorAll('[data-fold]').forEach((el) => { el.hidden = !expanded; });
+        doc.querySelectorAll('[data-fold-more]').forEach((el) => { el.hidden = expanded; });
+        return true;
+    }
+
+    function renderFutures(f, folded) {
         if (!f) return empty('No data on the futures test yet. It appears after the first export.');
         const list = Array.isArray(f.checklist) ? f.checklist : [];
-        const done = list.filter((i) => i.done).length;
-        const item = (i) => `<li class="${i.done ? 'is-done' : ''}">${icon(i.done ? 'done' : 'todo')}`
-            + `<span>${esc(i.item)}</span><span class="visually-hidden">${i.done ? ', done' : ', not done'}</span>`
-            + '</li>';
         const steps = list.length === 0
             ? empty('The checklist could not be read from GitHub.')
-            : `<p class="big">${done} of ${list.length} steps done.</p>`
-                + `<ol class="steps">${list.map(item).join('')}</ol>`;
+            : checklist(list, folded === true);
         const url = `https://github.com/gitchrisqueen/trading-app/issues/${f.issue}`;
         const issue = isNum(f.issue) ? ` Tracked on GitHub in <a href="${url}">issue #${f.issue}</a>.` : '';
         const results = f.results_published
@@ -293,7 +333,8 @@
     }
 
     // Data in, HTML strings out, keyed by the element id they fill. A file that breaks a renderer gives an error.
-    function render(d, now) {
+    // opts.foldSteps folds the futures checklist (the phone default).
+    function render(d, now, opts) {
         if (!d || d.schema !== SCHEMA) {
             const got = d && d.schema ? `"${esc(d.schema)}"` : 'no schema';
             return {error: `This page reads ${SCHEMA} data, but the file says ${got}. Nothing is shown.`};
@@ -304,7 +345,7 @@
                 'overview-body': renderOverview(d.tests),
                 'paper-body': renderPaper(d.carry_paper, parse(d.generated_at)),
                 'testnet-body': renderTestnet(d.carry_testnet),
-                'futures-body': renderFutures(d.futures_t28),
+                'futures-body': renderFutures(d.futures_t28, Boolean(opts && opts.foldSteps)),
                 'past-body': renderPast(d.past_results),
             };
         } catch (e) {
@@ -330,18 +371,24 @@
         return {data: null, sample: false};
     }
 
-    async function boot(doc, fetchFn) {
+    // `narrow` is true at phone widths (PHONE_QUERY), where the futures checklist starts folded.
+    async function boot(doc, fetchFn, narrow) {
         const {data, sample} = await load(fetchFn);
-        const out = data ? render(data, new Date()) : {error: 'The data file could not be loaded. Try again later.'};
+        const out = data ? render(data, new Date(), {foldSteps: narrow === true})
+            : {error: 'The data file could not be loaded. Try again later.'};
         if (sample || (data && data.sample === true)) doc.getElementById('sample-banner').hidden = false;
         if (out.error) {
             showError(doc, out.error);
             return out;
         }
         Object.keys(out).forEach((id) => { doc.getElementById(id).innerHTML = out[id]; });
+        const fold = doc.getElementById('t28-fold');
+        if (fold && typeof fold.addEventListener === 'function') {
+            fold.addEventListener('click', () => setFold(doc, fold.getAttribute('aria-expanded') !== 'true'));
+        }
         return out;
     }
 
-    return {SCHEMA, READ_ERROR, render, load, boot, showError, esc, fmtTime, fmtDate, fmtPct, safeLink, signalText,
-        chart, renderOverview, renderPaper, renderTestnet, renderFutures, renderPast};
+    return {SCHEMA, READ_ERROR, PHONE_QUERY, render, load, boot, showError, setFold, isPhone, esc, fmtTime, fmtDate,
+        fmtPct, safeLink, signalText, chart, renderOverview, renderPaper, renderTestnet, renderFutures, renderPast};
 });
