@@ -428,8 +428,9 @@ node scripts/data/check-cme-calendar.js --data data/cme --roll-settle
 - Pass: every roll's absolute difference is at most 10 ticks for GC and at most 4 ticks for ES and NQ. A roll with no
   final settlement for either contract on that trade date is "no settlement" and does not pass; no other date was
   substituted.
-- Settlement time differs from the reference minute: GC settles in the mid-afternoon CT and ES and NQ at 15:00 CT,
-  while the reference minute is the last minute of the session. Some difference is expected and none is adjusted for.
+- Settlement time differs from the reference minute: GC settles at 12:30 CT (1:30 pm ET) and ES and NQ at 15:00 CT,
+  while the reference minute is the last minute of the session, about 3.5 hours later for GC and about 1 hour later for
+  ES and NQ. Some difference is expected and none is adjusted for.
 - Printed per roll: root, roll date, trade date, the gap, the settlement spread, their difference and the result, all
   in ticks. Counts, and the maximum and the median of the absolute difference, per root. No settlement price, no other
   price, return, zone, setup or strategy statistic was printed or is here.

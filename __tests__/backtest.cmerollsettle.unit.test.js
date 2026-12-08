@@ -239,6 +239,12 @@ describe('loadFuturesSettlements', () => {
         expect(code(() => guard.loadFuturesSettlements({dataset: dir}))).toBe('MANIFEST');
         write(['ESZ2025,1,2025-11-28,100']);
         expect(code(() => guard.loadFuturesSettlements({dataset: dir}))).toBe('MANIFEST');
+        for (const price of ['', 'abc', '0', '-1', 'NaN']) {
+            write([`ESZ2025,1,2025-11-28,${price},7`]);
+            expect(code(() => guard.loadFuturesSettlements({dataset: dir}))).toBe('MANIFEST');
+        }
+        write(['ESZ2025,1,2025-12-01,,7']);
+        expect(guard.loadFuturesSettlements({dataset: dir}).heldBack).toBe(1);
         write(['ESZ2025,1,28/11/2025,100,7']);
         expect(code(() => guard.loadFuturesSettlements({dataset: dir}))).toBe('MANIFEST');
     });

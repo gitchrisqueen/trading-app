@@ -14,8 +14,9 @@
  *   - the settlement spread in ticks is on the same side: OLD final settlement minus NEW final settlement, over the
  *     tick size (the coordinator's "new minus old" was aligned to the gap's sign);
  *   - the difference is gap minus spread, and a roll passes when its absolute value is at most the root's tolerance.
- * Settlement time differs from the reference minute (GC settles mid-afternoon CT, ES and NQ at 15:00 CT, the reference
- * minute is the session's last minute), so some difference is expected and none is adjusted for.
+ * Settlement time differs from the reference minute (GC settles at 12:30 CT, 1:30 pm ET, ES and NQ at 15:00 CT; the
+ * reference minute is the session's last minute, about 3.5 hours later for GC and about 1 hour later for ES and NQ),
+ * so some difference is expected and none is adjusted for.
  * A roll with no final settlement for either contract on that trade date is "no settlement" and does not pass.
  * A trade date at or after 2025-12-01 is refused. The rows hold ticks only: no settlement price, no other price.
  */

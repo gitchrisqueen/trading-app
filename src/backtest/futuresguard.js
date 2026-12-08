@@ -506,7 +506,7 @@ function loadFuturesSettlements({ dataset, approvalId } = {}) {
   let heldBack = 0;
   for (const line of lines.slice(1)) {
     const f = line.split(',');
-    if (f.length !== 5 || !SESSION_DATE.test(f[2])) {
+    if (f.length !== 5 || !SESSION_DATE.test(f[2]) || (f[2] < BOUNDARY_DAY && !(Number(f[3]) > 0))) {
       throw new FuturesGuardError('MANIFEST', `${SETTLEMENTS_FILE} has a malformed row`);
     }
     if (f[2] >= BOUNDARY_DAY) {
