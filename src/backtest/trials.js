@@ -19,6 +19,11 @@
  * This is a guard for honest automation inside this repo. It is not a security boundary: anyone can run the
  * engine without the command, or rewrite a file and its git history.
  *
+ * The trials of an `fsd-` writer or family (the futures test) carry metrics from the futures data, so they live in
+ * the private records store's `eval/trials/` (issue #572, recordsstore.js), never in this repository's: a write into
+ * a ledger folder inside the repository is refused (PRIVATE_LEDGER). `loadLedgers` reads several folders as one
+ * ledger (the public one and the store's), so N and V still count every trial.
+ *
  * The clock is never read here: the time is passed in. File access is confined to a few helpers, and the git
  * lookups to readGitState and readRefFiles.
  */
@@ -32,6 +37,7 @@ const {GENESIS_PREV} = require('./holdout');
 const {findLocalPaths, redactLocalPaths} = require('./localpaths');
 const {parsePurpose} = require('./walkforward-trials');
 const {csvCell} = require('./csvcell');
+const records = require('./recordsstore');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const TRIALS_REL = 'eval/trials';
@@ -499,18 +505,24 @@ function checkAmendsAgainstRuns(byFile) {
  * records by (time, writer, seq), so it is the same whatever order the files were merged in.
  * Returns {ok, error, files, records, texts, trialsDir}; `files` has one entry per file (writer, count, head,
  * ok, error). A missing folder is an empty ledger. A file that is not `<writer>.jsonl` is an error, so a renamed
- * copy cannot hide trials.
+ * copy cannot hide trials. `trialsDir` may be an array of folders (the public ledger and the records store's, issue
+ * #572): their files are read as one ledger, and a file name in two of them is an error.
  */
 function loadLedgers(trialsDir) {
-    const dir = trialsDir || DEFAULT_TRIALS_DIR;
+    const dirs = Array.isArray(trialsDir) ? trialsDir : [trialsDir || DEFAULT_TRIALS_DIR];
     const files = [];
     const texts = {};
     const byFile = [];
     const errors = [];
-    for (const name of listDir(dir)) {
+    const entries = dirs.flatMap(dir => listDir(dir).map(name => ({dir, name})));
+    for (const {dir, name} of entries) {
         if (IGNORED_FILES.includes(name) || name.endsWith(LOCK_EXT)) continue;
         if (!name.endsWith(FILE_EXT) || !WRITER_RE.test(name.slice(0, -FILE_EXT.length))) {
             errors.push(`${TRIALS_REL}/${name}: not a ledger file name (expected <writer>${FILE_EXT})`);
+            continue;
+        }
+        if (Object.prototype.hasOwnProperty.call(texts, name)) {
+            errors.push(`${TRIALS_REL}/${name}: in two ledger folders (the public one and the records store's)`);
             continue;
         }
         const writer = name.slice(0, -FILE_EXT.length);
@@ -529,7 +541,7 @@ function loadLedgers(trialsDir) {
     for (const f of byFile) records.push(...f.records);
     records.sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || compareText(a.writer, b.writer) || a.seq - b.seq);
     return {ok: errors.length === 0, error: errors.length ? errors[0] : null, errors, files, records, texts, byFile,
-        trialsDir: dir};
+        trialsDir: Array.isArray(trialsDir) ? dirs : dirs[0]};
 }
 
 /**
@@ -987,6 +999,15 @@ function preflight(input, options = {}) {
             `pass --allow-dirty, which is recorded in the trial`, 'DIRTY_TREE');
     }
     const trialsDir = options.trialsDir || DEFAULT_TRIALS_DIR;
+    // The futures test's trials carry metrics from the futures data: never into a ledger inside the repository. A run
+    // on the CME futures data (`cmeFutures` in its config) counts whatever its family or writer is named
+    const futuresRun = records.isPrivateName(input.family) || records.isPrivateName(writer) ||
+        records.isFuturesConfig(input.config);
+    if (futuresRun && records.isInside(REPO_ROOT, trialsDir)) {
+        throw new TrialError(`A trial of a CME futures run, or of an ${records.PRIVATE_PREFIX} writer or family, ` +
+            'carries results from the futures data and lives in the private records store: pass --records-dir ' +
+            '<records-dir> (issue #572; docs/futures-holdout.md, "Where the T28 records live")', 'PRIVATE_LEDGER');
+    }
     const view = loadLedgers(trialsDir);
     if (!view.ok) throw new TrialError(`Trial ledger does not verify: ${view.error}`, 'LEDGER_BROKEN');
     // A run id an amend record already names would make the merged ledger stop verifying (checkAmendsAgainstRuns)
