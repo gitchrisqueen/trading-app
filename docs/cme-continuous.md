@@ -45,10 +45,12 @@ const bar = heldBar(series, 10);   // {time, contract, offset, raw: {...}, adjus
 `definitionToContract(row)` takes a row of #423's `definitions.csv` (`symbol`, `tickSize`, `pointValue`,
 `unitOfMeasure`, `currency`) and returns `{symbol, tickSize, tickValue}` for `cmecontracts.js`, with
 `tickValue = tickSize * pointValue`. `pointValue` is Databento's `unit_of_measure_qty`, which means dollars per point
-only for the unit that goes with the product, so the row refuses unless `unitOfMeasure` is `IPNT` (ES, NQ) or `OZT`
-(GC) and the currency is USD. Both unit codes are the expected Databento values and are **to verify** against the
-first real `definitions.csv`; a different code refuses until someone changes `UNIT_OF_MEASURE` on evidence. The result
-then passes `assertFacts`, so a tick or point value that disagrees with the specification refuses too.
+only for the unit that goes with the product, so the row refuses unless `unitOfMeasure` is `IPNT` (ES, NQ) or `TRYOZ`
+(GC) and the currency is USD. The codes were read from the real `definitions.csv` (issue #435,
+[research/cme-calendar-check.md](research/cme-calendar-check.md)): ES and NQ rows say `IPNT`, GC rows say `TRYOZ`, not
+the `OZT` first assumed, which would have refused every gold row. A different code refuses until someone changes
+`UNIT_OF_MEASURE` on evidence. The result then passes `assertFacts`, so a tick or point value that disagrees with the
+specification refuses too.
 
 ## Roll cost
 
@@ -91,7 +93,7 @@ npx jest __tests__/backtest.cmecontinuous.unit.test.js __tests__/backtest.cme.un
 | `HOLDOUT` | `toMs` or an input bar is at or after 2025-12-01 00:00 UTC | Cut the range; the holdout is never read here |
 | `BAD_BARS` | a bar has no finite `time` | Fix the converter output |
 | `BAD_SCHEDULE` | the schedule is not a `frontMonthSchedule` result, or a bars entry is not an array | Pass the real inputs |
-| `UNIT_REFUSED` | `unitOfMeasure` is not `IPNT` (ES, NQ) or `OZT` (GC) | Check the first real `definitions.csv`; change `UNIT_OF_MEASURE` only on that evidence |
+| `UNIT_REFUSED` | `unitOfMeasure` is not `IPNT` (ES, NQ) or `TRYOZ` (GC) | Check the real `definitions.csv`; change `UNIT_OF_MEASURE` only on that evidence |
 | `CURRENCY_REFUSED` | the definition's currency is not USD | Check the definition |
 | `BAD_DEFINITION` | a tick or point value is not a positive decimal | Check the definition |
 | `NO_REFERENCE` (`BackAdjustError`) | the two contracts share no minute within `maxLookbackBars` before a roll | Fetch the missing bars; raise `maxLookbackBars` only on evidence of a long closure |

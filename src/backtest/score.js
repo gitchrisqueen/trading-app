@@ -681,6 +681,10 @@ function costsDoubledCheck(base, second, multiplier, fundingMultiplier = multipl
     const strip = (c) => {
         const rest = Object.assign({}, c);
         delete rest.broker;
+        if (rest.cmeFutures) {                      // a futures run's fee is a setting of its own (cmeFutures)
+            rest.cmeFutures = Object.assign({}, rest.cmeFutures);
+            delete rest.cmeFutures.feePerSideUsd;
+        }
         return rest;
     };
     if (hashJson(strip(base)) !== hashJson(strip(second))) {
@@ -696,7 +700,9 @@ function costsDoubledCheck(base, second, multiplier, fundingMultiplier = multipl
         return check('costs_doubled_config', false, `the cost settings cannot be resolved: ${error.message}`);
     }
     const problems = [];
-    for (const key of ['makerFee', 'takerFee', 'slippageTicks', 'fundingRate8h']) {
+    const costKeys = a.linear ? ['feePerSideUsd', 'slippageTicks', 'fundingRate8h'] :
+        ['makerFee', 'takerFee', 'slippageTicks', 'fundingRate8h'];
+    for (const key of costKeys) {
         const times = key === 'fundingRate8h' ? fundingMultiplier : multiplier;
         if (!closeTo(b[key], a[key] * times)) {
             problems.push(`${key} is ${b[key]}, expected ${a[key] * times} (${times} x ${a[key]})`);

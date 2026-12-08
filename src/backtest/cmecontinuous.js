@@ -30,8 +30,8 @@ const FUTURES_HOLDOUT_MS = FUTURES_BOUNDARY_MS;
  */
 const CME_MAX_LOOKBACK_BARS = 7200;
 
-/** Unit of measure the definition record must carry for `pointValue` to mean dollars per point (to verify). */
-const UNIT_OF_MEASURE = Object.freeze({ES: 'IPNT', NQ: 'IPNT', GC: 'OZT'});
+/** Unit the definition record must carry for `pointValue` to mean dollars per point (real definitions, #435). */
+const UNIT_OF_MEASURE = Object.freeze({ES: 'IPNT', NQ: 'IPNT', GC: 'TRYOZ'});
 
 class ContinuousError extends Error {
     constructor(code, message) {

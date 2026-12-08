@@ -3,13 +3,16 @@
  */
 
 /**
- * CME trading days, holidays and early closes (issue #424, docs/cme-sessions.md).
+ * CME trading days, holidays and early closes (issue #424, #435, docs/cme-sessions.md).
  *
  * The trading days come from the DATA: a trade date exists when the contract has bars. A small table of expected
- * US exchange holidays and early closes is the CHECK on that, not the source. The table is rule-derived and every
- * entry carries `verified: false`: CME's calendar page (https://www.cmegroup.com/trading-hours.html) answered
- * HTTP 403 and timed out on 2026-12-08, so no date here was read from CME. Whether a listed holiday is closed or an
- * abbreviated session, and the early-close time, are to verify and are never guessed here.
+ * US exchange holidays and early closes is the CHECK on that, not the source. The dates are rule-derived, then
+ * checked against the real 1-minute bars of ES, NQ and GC for trade dates 2018-12-03 to 2025-11-28 (issue #435,
+ * `scripts/data/check-cme-calendar.js`, results in docs/research/cme-calendar-check.md). `verified` is true for an
+ * entry in that window whose behaviour the data shows: no bars (closed), an abbreviated session (`open`), or a
+ * short session (an early close). CME's calendar page (https://www.cmegroup.com/trading-hours.html) answered
+ * HTTP 403 and timed out on 2026-12-08, so entries outside the window stay `verified: false`, and so does an entry
+ * whose cause no CME notice explains. Clock times of early closes are in the results document, not in this table.
  */
 'use strict';
 
@@ -18,7 +21,19 @@ const {tradeDate, isoDate, parseTradeDate, sessionBounds} = require('./cmesessio
 const DAY_MS = 86400000;
 const MINUTE_MS = 60000;
 const CALENDAR_SOURCE = 'https://www.cmegroup.com/trading-hours.html';
-const SOURCE_NOTE = 'rule-derived from the US exchange holiday pattern; not read from CME (to verify)';
+const ALL_ROOTS = Object.freeze(['ES', 'NQ', 'GC']);
+const EQUITY_ROOTS = Object.freeze(['ES', 'NQ']);
+const CHECKED_FROM = '2018-12-03';
+const CHECKED_TO = '2025-11-28';
+const SOURCE_NOTE = 'rule-derived from the US exchange holiday pattern; outside the checked window, not read ' +
+    'from CME (to verify)';
+const CHECKED_NOTE = 'rule-derived and matches the research-window data (docs/research/cme-calendar-check.md)';
+const UNEXPLAINED_NOTE = 'the data shows a short session; no CME notice found, so the cause is unverified (to verify)';
+// Good Friday is a closed day, except when the US jobs report fell on it and CME equity ran an abbreviated session.
+const GOOD_FRIDAY_JOBS_REPORT = Object.freeze(['2021-04-02', '2023-04-07']);
+// The two CME notices below were found by web search and read as excerpts; cmegroup.com timed out on a direct fetch.
+const NOTICE_SER_8289 = 'https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html';
+const NOTICE_SER_9499R = 'https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf';
 
 /** Day of month of the n-th weekday `dow` (0 = Sunday) of a month, 0-based month. `n` of -1 is the last one. */
 function nthWeekday(year, month, dow, n) {
@@ -67,9 +82,29 @@ function julyThirdEarly(year) {
     return dow >= 2 && dow <= 5 ? isoDate(Date.UTC(year, 6, 3)) : null;
 }
 
+/** Roots that trade an abbreviated session on a holiday (the data shows which); the others are closed. */
+function openRoots(name, date) {
+    if (name === 'New Year\'s Day' || name === 'Christmas Day') return [];
+    if (name === 'Good Friday') return GOOD_FRIDAY_JOBS_REPORT.includes(date) ? EQUITY_ROOTS : [];
+    return ALL_ROOTS;
+}
+
 /**
- * The expected holidays and early closes of one year, ascending by date. `kind` is 'holiday' (closed or an
- * abbreviated session: to verify which) or 'early' (a short session that ends before 16:00 CT).
+ * Days not on a rule: two national days of mourning, each with its CME notice, and one gold halt the data shows
+ * that no CME notice was found for. Entries are `[name, 'early', date, roots, notice URL or null, unexplained]`.
+ */
+function adHocDays(year) {
+    return [
+        ['National Day of Mourning (George H. W. Bush)', 'early', '2018-12-05', EQUITY_ROOTS, NOTICE_SER_8289],
+        ['Gold session halt (no CME notice found)', 'early', '2020-06-30', ['GC'], null, true],
+        ['National Day of Mourning (Jimmy Carter)', 'early', '2025-01-09', EQUITY_ROOTS, NOTICE_SER_9499R],
+    ].filter((e) => e[2].startsWith(`${year}-`));
+}
+
+/**
+ * The expected holidays and early closes of one year, ascending by date. `kind` is 'holiday' (no regular session:
+ * closed, or an abbreviated session for the roots in `open`) or 'early' (a short session that ends before 16:00 CT,
+ * for the roots in `roots`). `verified` is explained in the file header.
  */
 function expectedDays(year) {
     const [em, ed] = easter(year);
@@ -81,7 +116,8 @@ function expectedDays(year) {
         ['Good Friday', 'holiday', isoDate(Date.UTC(year, em, ed - 2))],
         ['Memorial Day', 'holiday', isoDate(Date.UTC(year, 4, nthWeekday(year, 4, 1, -1)))],
         ...(year >= 2022 ? [['Juneteenth', 'holiday', observed(year, 5, 19)]] : []),
-        ...(julyThirdEarly(year) ? [['Day before Independence Day', 'early', julyThirdEarly(year)]] : []),
+        ...(julyThirdEarly(year) ? [['Day before Independence Day', 'early', julyThirdEarly(year), EQUITY_ROOTS]] :
+            []),
         ['Independence Day', 'holiday', observed(year, 6, 4)],
         ['Labor Day', 'holiday', isoDate(Date.UTC(year, 8, nthWeekday(year, 8, 1, 1)))],
         ['Thanksgiving Day', 'holiday', isoDate(Date.UTC(year, 10, thanksgiving))],
@@ -89,19 +125,28 @@ function expectedDays(year) {
         ...(observed(year, 11, 25) === isoDate(Date.UTC(year, 11, 24)) ? [] :
             [['Christmas Eve', 'early', isoDate(Date.UTC(year, 11, 24))]]),
         ['Christmas Day', 'holiday', observed(year, 11, 25)],
+        ...adHocDays(year),
     ];
     return list.filter(([, , date]) => {
         const dow = new Date(parseTradeDate(date)).getUTCDay();
         return dow !== 0 && dow !== 6;
-    }).map(([name, kind, date]) => Object.freeze({date, name, kind, verified: false, source: CALENDAR_SOURCE,
-        note: SOURCE_NOTE})).sort((a, b) => a.date.localeCompare(b.date));
+    }).map(([name, kind, date, roots = ALL_ROOTS, notice = null, unexplained = false]) => {
+        const inWindow = date >= CHECKED_FROM && date <= CHECKED_TO;
+        const out = {date, name, kind, roots, verified: inWindow && !unexplained, source: notice || CALENDAR_SOURCE,
+            note: unexplained ? UNEXPLAINED_NOTE : (inWindow ? CHECKED_NOTE : SOURCE_NOTE)};
+        if (kind === 'holiday') out.open = openRoots(name, date);
+        return Object.freeze(out);
+    }).sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** The expected-days table for the years `fromYear` to `toYear`, inclusive. */
-function expectedDayTable(fromYear, toYear) {
+/**
+ * The expected-days table for the years `fromYear` to `toYear`, inclusive. With a `root` (ES, NQ or GC) it keeps only
+ * the entries that apply to that root: 3 July is a short day for ES and NQ, not for gold, so it drops out for GC.
+ */
+function expectedDayTable(fromYear, toYear, root) {
     const out = [];
     for (let y = fromYear; y <= toYear; y++) out.push(...expectedDays(y));
-    return out;
+    return root === undefined ? out : out.filter((e) => e.roots.includes(root));
 }
 
 /**

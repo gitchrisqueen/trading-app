@@ -38,6 +38,7 @@ const COSTS2X_FOLDER = 'costs2x';
 const COSTS2X_FILE = 'costs2x.json';
 const JUDGED_DAILY_FILE = 'judged-daily.json';
 const COST_KEYS = ['makerFee', 'takerFee', 'slippageTicks'];
+const FUTURES_COST_KEYS = ['feePerSideUsd', 'slippageTicks'];
 const SAFE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 // A run id or folder name read from a file names one folder: no separator, never "." or ".."
 const safeName = (name) => typeof name === 'string' && SAFE_NAME.test(name);
@@ -164,7 +165,8 @@ function readRun(runDir, options) {
 function twinMismatch(original, twin) {
     const a = costSettings(original);
     const b = costSettings(twin);
-    for (const key of COST_KEYS) {
+    const keys = a.linear ? FUTURES_COST_KEYS : COST_KEYS;
+    for (const key of keys) {
         if (b[key] !== 2 * a[key]) {
             return `${key} is ${b[key]}, not twice ${a[key]}`;
         }
@@ -175,6 +177,9 @@ function twinMismatch(original, twin) {
         delete copy.purpose;
         for (const key of COST_KEYS) {
             delete copy.broker[key];
+        }
+        if (copy.cmeFutures) {                      // a futures run's fee is a setting of its own (cmeFutures)
+            delete copy.cmeFutures.feePerSideUsd;
         }
         return JSON.stringify(copy);
     };

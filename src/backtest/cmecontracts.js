@@ -9,8 +9,13 @@
  * The authority is the contract's `definition` record. `readContractFacts` reads the minimal shape this module needs
  * (below); `checkFacts` compares it with the specification values kept here and names every mismatch, so a run can
  * stop on one (docs/research/futures-session-model.md, "Tick check"). The specification values are the ones the
- * issue's design lists; CME's pages answered HTTP 403 and timed out on 2026-12-08 so they were not re-read:
- * `verified: false` until someone compares them with CME's page and the definition records.
+ * issue's design lists. Issue #435 checked them against the real definition records of the research window (every
+ * row of an ES, NQ or GC contract that expired before 2025-12-01: tick size, point value, unit, currency;
+ * docs/research/cme-calendar-check.md) and found no
+ * mismatch, and Databento's worked example for its definition schema shows the same ES and GC tick values. CME's own
+ * pages answered HTTP 403 and timed out on 2026-12-08, so `source` is the page to compare, not one that was read.
+ * `verified` covers tick size, tick value and point value only; `rollAnchorVerified` is false because roll anchors
+ * (last trading day, first notice day) are not in the definition fields this check reads.
  */
 'use strict';
 
@@ -29,11 +34,11 @@ const SPEC_PAGES = Object.freeze({
  */
 const PRODUCTS = Object.freeze({
     ES: Object.freeze({root: 'ES', name: 'E-mini S&P 500', tickSize: 0.25, tickValue: 12.5, pointValue: 50,
-        rollAnchor: 'lastTradeDate', verified: false, source: SPEC_PAGES.ES}),
+        rollAnchor: 'lastTradeDate', verified: true, rollAnchorVerified: false, source: SPEC_PAGES.ES}),
     NQ: Object.freeze({root: 'NQ', name: 'E-mini Nasdaq-100', tickSize: 0.25, tickValue: 5, pointValue: 20,
-        rollAnchor: 'lastTradeDate', verified: false, source: SPEC_PAGES.NQ}),
+        rollAnchor: 'lastTradeDate', verified: true, rollAnchorVerified: false, source: SPEC_PAGES.NQ}),
     GC: Object.freeze({root: 'GC', name: 'Gold (100 troy ounces)', tickSize: 0.1, tickValue: 10, pointValue: 100,
-        rollAnchor: 'firstNoticeDate', verified: false, source: SPEC_PAGES.GC}),
+        rollAnchor: 'firstNoticeDate', verified: true, rollAnchorVerified: false, source: SPEC_PAGES.GC}),
 });
 
 const FEE_SOURCES = Object.freeze({

@@ -275,6 +275,14 @@ that names the walk-forward, the fold and the candidate (it is not a walk-forwar
 node scripts/backtest/walkforward-costs2x.js walkforward/<id> --id <name> --writer <name>
 ```
 
+**A futures walk-forward** (`base` with `cmeFutures`, [futures-run.md](futures-run.md)) is doubled the same way, with
+the costs its config states: `cmeFutures.feePerSideUsd` (USD per contract per side) and `broker.slippageTicks` are
+doubled, and nothing else changes (the pre-registration, section 5: ES and NQ 2.30 and 2 ticks become 4.60 and 4 ticks,
+GC 2.55 and 2 ticks become 5.10 and 4 ticks). A futures run has no rate fee and no funding. The command's check before
+any trial is the trial settings, a free run folder and the dataset manifests of the range (a range at the futures
+holdout is refused); the replay repeats the calendar and data checks. The score's check that a doubled run is exactly
+that compares `feePerSideUsd` and `slippageTicks` instead of the rate fees.
+
 It reads the finished walk-forward folder, the trial ledger and the test run manifests. It writes
 `<walk-forward folder>/costs2x/<costs2x id>/` with `runs/<test run id>-costs2x/` and `progress.json`. When every fold
 finishes, it writes `costs2x.json` beside them. A failed run stops the command before it writes `costs2x.json`.
@@ -314,6 +322,8 @@ The stitched score, walk-forward score card and risk-based bar read
   ]
 }
 ```
+
+For a futures walk-forward `costs` is `{"feePerSideUsd": 4.6, "slippageTicks": 4, "funding_doubled": false}`.
 
 Each doubled run lives in `runs/<run_id>/` beside the file. Its manifest records `trial_id` and `ledger_sha256`.
 A flat fold adds a zero return for each daily point of `test_from` to `test_to` in the risk-based series.

@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { outrightRootOf, isoDay } = require('./futuressymbology');
 
 const MINUTE_MS = 60000;
 const NS_PER_MS = 1000000n;
@@ -286,6 +287,7 @@ function loadDefinitions(lines, roots) {
   }
   const out = new Map();
   out.expirationChanges = [];
+  out.roots = roots;
   out.versions = new Map();
   out.reused = { count: 0, everOutright: [] };
   for (const [id, versions] of byId) {
@@ -334,6 +336,35 @@ function versionAt(timeline, at) {
  */
 const alive = (v, from, to) => (v.activation === null || v.activation <= to) && from <= v.expirationNs;
 
+/** True when the symbology names the id an outright of a wanted root on the UTC day of `ts` (ns). */
+function symbologyOutright(symbology, roots, id, ts) {
+  const raw = symbology.lookup(id, Number(ts / NS_PER_MS));
+  return raw !== undefined && roots.includes(outrightRootOf(raw));
+}
+
+/** One bar against the symbology (see addBars): true when an outright bar agrees, false for a dropped bar. */
+function crossCheck(symbology, roots, id, ms, def, reason) {
+  const day = isoDay(ms);
+  const raw = symbology.lookup(id, ms);
+  if (def !== null) {
+    if (raw === undefined) {
+      fail('FORMAT', `ohlcv-1m: instrument id ${id} on ${day}: definitions say ${def.rawSymbol}, ` +
+        'the symbology has no mapping for that day');
+    }
+    if (raw !== def.rawSymbol) {
+      fail('FORMAT', `ohlcv-1m: instrument id ${id} on ${day}: definitions say ${def.rawSymbol}, ` +
+        `symbology says ${raw}`);
+    }
+    return true;
+  }
+  const root = raw === undefined ? null : outrightRootOf(raw);
+  if (root !== null && roots.includes(root)) {
+    fail('FORMAT', `ohlcv-1m: instrument id ${id} on ${day}: symbology says ${raw}, an outright, but the ` +
+      `definitions drop the bar as ${reason}`);
+  }
+  return false;
+}
+
 /**
  * Adds the bars of one ohlcv-1m CSV to `acc` (a Map of contract name to { rows, fromMs, toMs }). Call it once per
  * chunk, in time order. Each bar goes to the version of its instrument_id active at its ts_event (issue #483), never
@@ -341,8 +372,17 @@ const alive = (v, from, to) => (v.activation === null || v.activation <= to) && 
  * definition (unknown_instrument), the version is not an outright of a wanted root (not_outright), or the bar's minute
  * does not overlap the outright's life (outside_life). ts_event is taken as the bar START, which is the repo's time_ms
  * (verifyBarStart checks that on a sample).
+ *
+ * `symbology` (optional, from parseSymbology, issue #484) is a second source for the id to raw symbol mapping. With it,
+ * every bar kept as an outright must have the same raw symbol in the symbology on its UTC day, or the conversion is
+ * refused naming the id, the day and both symbols (also when the symbology has no entry for that day). A bar dropped
+ * as unknown_instrument or not_outright is refused when the symbology names its id an outright of a wanted root on
+ * that day, because the bar would be lost. A bar dropped as outside_life is not refused (the definitions' expiration
+ * and activation are the rule for a life, issue #483), but it is counted in acc.outsideLifeInSymbology when the
+ * symbology says its id is an outright of a wanted root that day, so a reader can see both sides. Bars checked are
+ * counted in acc.crossChecked.
  */
-function addBars(lines, defs, acc) {
+function addBars(lines, defs, acc, symbology) {
   const what = 'ohlcv-1m';
   const { headerLine, rest } = splitHeader(lines);
   const header = readHeader(headerLine, ['ts_event', 'instrument_id', 'open', 'high', 'low', 'close', 'volume'], what);
@@ -356,11 +396,21 @@ function addBars(lines, defs, acc) {
     const reason = v === undefined ? 'unknown_instrument' : v.def === null ? 'not_outright' :
       alive(v, ts, ts + NS_PER_MINUTE - 1n) ? null : 'outside_life';
     if (reason !== null) {
+      if (symbology && (reason === 'unknown_instrument' || reason === 'not_outright')) {
+        crossCheck(symbology, defs.roots, f[col.instrument_id], Number(ts / NS_PER_MS), null, reason);
+      }
+      const lifeCheck = symbology && reason === 'outside_life';
+      if (lifeCheck && symbologyOutright(symbology, defs.roots, f[col.instrument_id], ts)) {
+        acc.outsideLifeInSymbology = (acc.outsideLifeInSymbology || 0) + 1;
+      }
       acc.dropped++;
       acc.droppedBy[reason]++;
       continue;
     }
     const def = v.def;
+    if (symbology && crossCheck(symbology, defs.roots, f[col.instrument_id], Number(ts / NS_PER_MS), def, null)) {
+      acc.crossChecked = (acc.crossChecked || 0) + 1;
+    }
     if (ts % NS_PER_MINUTE !== 0n) fail('FORMAT', `${what}: ${def.symbol} has a bar that is not on a minute`);
     const timeMs = Number(ts / NS_PER_MS);
     let entry = acc.get(def.symbol);
@@ -543,6 +593,13 @@ function writeInto(dir, { defs, bars, settlements, source, fetch }) {
     expiration_changes: [...(defs.expirationChanges || [])].sort(
       (a, b) => a.changed_at.localeCompare(b.changed_at) || a.instrument_id.localeCompare(b.instrument_id)
     ),
+    symbology_cross_check: bars.symbologyFiles === undefined ? { status: 'not-run' } : {
+      status: 'passed',
+      source: 'batch symbology.json, mapping instrument_id to raw_symbol by date, independent of the definitions',
+      outright_bars_checked: bars.crossChecked || 0,
+      outside_life_bars_the_symbology_calls_outright: bars.outsideLifeInSymbology || 0,
+      files: bars.symbologyFiles,
+    },
     ...(fetch === undefined ? {} : { fetch }),
     files,
   };
