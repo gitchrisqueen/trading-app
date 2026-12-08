@@ -309,6 +309,13 @@ module.exports = {
             "functions": 100,
             "lines": 98
         },
+        // Order-event log (issue #313): measured 100 / 97.14 / 100 / 100.
+        "**/src/orderlog.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/deribit.js": {
             "statements": 61,
             "branches": 66,
