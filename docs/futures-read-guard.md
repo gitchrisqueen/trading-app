@@ -7,7 +7,8 @@ guarded. Use `loadFuturesBars` from `src/backtest/futuresguard.js` instead of `l
 - A range that reaches the boundary, or has no `to`, is refused unless `approvalId` is listed in the freeze block of
   `docs/go-no-go/preregistration-futures.md`. Codes: `PAST_BOUNDARY` (no id), `BAD_APPROVAL` (wrong or too long),
   `FREEZE_UNREADY` (the file is missing, the block says "not yet filled", or the block is malformed).
-- That file does not exist yet (#420 writes it), so every read past the boundary is refused today.
+- That file exists but has no freeze block yet (the freeze PR adds it), so every read past the boundary is refused
+  today (`FREEZE_UNREADY`).
 - Every allowed read past the boundary is written to `eval/futures-access.jsonl` before the bars are read (see
   "The access log" below).
 - `from` and `to` must be epoch milliseconds or an ISO 8601 string that ends in `Z` (see "Time bounds").
@@ -47,7 +48,7 @@ Every refusal names this page and the pre-registration file in its message.
 |---|---|---|
 | `PAST_BOUNDARY` | The range reaches 2025-12-01 00:00 UTC (or has no `to`) and no `approvalId` was given | Read only up to the boundary, or pass the id that the pre-registration lists |
 | `BAD_APPROVAL` | The id is not a string, is longer than 64 characters, or is not listed in the freeze block | Use an id from the block; ids are issued only through the pre-registration |
-| `FREEZE_UNREADY` | `docs/go-no-go/preregistration-futures.md` is missing, its block says `not yet filled`, or the block breaks a rule above | Open that file and fix the block; until #420 writes it every read past the boundary stays refused |
+| `FREEZE_UNREADY` | `docs/go-no-go/preregistration-futures.md` is missing, its block says `not yet filled`, or the block breaks a rule above | Open that file and fix the block; until the freeze PR adds the block every read past the boundary stays refused |
 | `RANGE` | `from` or `to` is not epoch ms or ISO 8601 with `Z`, or `to` is not after `from` | Pass epoch milliseconds or an ISO string with `Z` |
 | `LOG_BROKEN` | `eval/futures-access.jsonl` does not verify (an edited, reordered or malformed line, or a missing newline) | Restore the log from git; never edit a line |
 | `LOG_LOCKED` | `eval/futures-access.jsonl.lock` exists: another read is running, or a crash left it | Confirm no read is active, then `trash` the lock file by hand. It is never removed automatically |

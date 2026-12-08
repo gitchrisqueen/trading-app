@@ -82,7 +82,7 @@ describe('futures read guard', () => {
     expect(code(() => guard.loadFuturesBars({ manifestPath, docPath, approvalId: 'fut-go-1' }))).toBe('FREEZE_UNREADY');
   });
 
-  test('the default document path does not exist yet, so the default read is refused', () => {
+  test('the default document has no freeze block yet, so the default read is refused', () => {
     expect(code(() => guard.assertFuturesRead({ to: B + 1, approvalId: 'fut-go-1' }))).toBe('FREEZE_UNREADY');
   });
 
