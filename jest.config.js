@@ -324,7 +324,7 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Futures holdout command (issue #441): measured 98.59 / 92.55 / 96.11 / 98.77.
+        // Futures holdout command (issue #441): measured 98.63 / 92.35 / 96.22 / 98.82.
         "**/src/backtest/futuresholdout.js": {
             "statements": 98,
             "branches": 92,
