@@ -131,6 +131,52 @@ statistics entry counts toward the cap, so the cap is the total across both runs
 `cost_usd` or deleting an entry by hand weakens the cap; edit the ledger only to seed or to remove a `pending`
 entry you know was never sent.
 
+## Batch jobs for ohlcv-1m
+
+`ohlcv-1m`, the large pull, goes through a Databento batch job by default. `definition` and `statistics` are one small
+file each and keep streaming with `timeseries.get_range`; `--no-batch` streams `ohlcv-1m` too. Why: Databento bills a
+batch request once and lets its files be downloaded again for 30 days at no charge
+(<https://databento.com/docs/faqs/usage-pricing-and-data-credits>; the page does not say whether the charge falls at
+submit or at completion, so the script counts it at submit, the cautious choice).
+
+Per `ohlcv-1m` request the script does this, and each step is safe to run again:
+
+1. **Submit** (`batch.submit_job`), once. It asks for `encoding=csv`, `compression=none`, `split_duration=none`,
+   `delivery=download`, the same dataset, symbols, schema, `stype_in` and dates as the quote, and no pretty values.
+   It is not retried: a second submit could create and bill a second job. Before the call the ledger gets a `pending` entry
+   with the quote; after the id arrives the script writes it to `<out>.raw/jobs.json`, and only then settles the entry
+   as `finished`. A kill between the answer and that write leaves a `pending` entry and no id: look the job up in the
+   Databento portal, add `{ "jobs": { "<root>/<file name>": { "id": "...", "cost_usd": <quote> } } }` to `jobs.json`,
+   and run with `--resume`. A refused submit (4xx) is not counted; any other failure is.
+2. **Poll** (`batch.list_jobs`), bounded: up to 100 polls, 15 seconds apart (about 25 minutes), printing
+   `batch job <id>: <state> (poll n of 100)`. States are `queued`, `processing`, `done` and `expired`. Past the bound it
+   stops and says to run `--resume`, which polls the saved job and never submits again. An `expired` job (files are kept
+   for 30 days) needs its entry removed from `jobs.json`; the next run submits a new job and is billed again.
+3. **List files** (`batch.list_files`) and take the one `.csv` (the others are support files such as `metadata.json`).
+   Any other count stops the run.
+4. **Download** the file from the URL the list gives, to `<file>.part`, check its size against the list and, when the
+   list gives `sha256:<hex>`, its hash, then rename. A bad download is retried up to 3 times at no charge. The URL must
+   be `https` on a Databento host under `/v0/batch/download/`; anything else is refused before any request, so the key
+   is never sent elsewhere.
+
+`--resume` never submits a job twice: a request whose job is in `jobs.json` is not priced, not counted again and not
+submitted; it is polled and downloaded again.
+
+Taken from the Python reference pages, which do not show the HTTP form:
+<https://databento.com/docs/api-reference-historical/batch/batch-submit-job> (parameters `encoding`, `compression`,
+`split_duration` with `none`, `delivery` with `download`; response `id` and `state`),
+<https://databento.com/docs/api-reference-historical/batch/batch-list-jobs> (`states`; response `id`, `state`),
+<https://databento.com/docs/api-reference-historical/batch/batch-list-files> (response `filename`, `size`, `hash` as
+`sha256:<hex>`, `urls.https`) and
+<https://databento.com/docs/api-reference-historical/batch/batch-download> (files saved under the job id).
+**Verify at the first real run** (the pages do not confirm them): the REST paths `batch.submit_job` (POST, form body),
+`batch.list_jobs` and `batch.list_files` (GET; `job_id` as a query field) under the same base URL and Basic-auth scheme
+as the other calls; that `states` takes the comma list the script sends; that a job with `split_duration=none` has one
+`.csv`; that the download host is `hist.databento.com` or `api.databento.com` (the docs example shows
+`api.databento.com`); that the download takes the same Basic-auth header; and that the batch CSV has the same columns
+as the `get_range` CSV (the converter refuses it loudly if not). A wrong guess fails closed with a named error, and
+the first real batch run should be one small `ohlcv-1m` year with `--price-only` first and a low `--max-cost-usd`.
+
 ## 3. Output format
 
 ```

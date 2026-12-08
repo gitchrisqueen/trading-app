@@ -55,7 +55,9 @@ function setup() {
   return { dataRoot: root, out: path.join(root, 'cme') };
 }
 
-const base = (extra = {}) => ({ from: '2025-11-27', to: '2025-12-01', maxCostUsd: '50', roots: 'ES,GC', ...extra });
+const base = (extra = {}) => ({
+  from: '2025-11-27', to: '2025-12-01', maxCostUsd: '50', roots: 'ES,GC', noBatch: true, ...extra,
+});
 
 describe('options', () => {
   test('--max-cost-usd is required and capped at 199', () => {
@@ -740,5 +742,229 @@ describe('a run killed mid-request (#437)', () => {
     );
     await fetchScript.run({ ...opts, resume: true, maxCostUsd: '4' }, again);
     expect(fetchScript.openLedger(`${out}.raw`).total()).toBe(4);
+  });
+});
+
+describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
+  const crypto = require('crypto');
+  const noSleep = async () => {};
+  const csvText = csvFor({ root: 'ES', schema: 'ohlcv-1m' });
+  const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
+  const FILE_URL = 'https://hist.databento.com/v0/batch/download/KEY1/GLBX-TEST-1/ohlcv.csv';
+  const opts = (out, extra = {}) => base({ out, roots: 'ES', noBatch: false, ...extra });
+  const ledgerOf = (out) => JSON.parse(fs.readFileSync(path.join(`${out}.raw`, 'spend.json'), 'utf8')).entries;
+  const jobsOf = (out) => JSON.parse(fs.readFileSync(path.join(`${out}.raw`, 'jobs.json'), 'utf8')).jobs;
+
+  /** A mock Databento: streaming for definition and statistics, batch endpoints for ohlcv-1m. */
+  function batchMock(log, cfg = {}) {
+    const states = cfg.states || ['queued', 'processing', 'done'];
+    const sizeOf = (t) => Buffer.byteLength(t);
+    let polls = 0;
+    const base1 = mockFetch(() => 1, log);
+    const json = (value) => ({ ok: true, status: 200, json: async () => value });
+    const fail = (status, text) => ({ ok: false, status, text: async () => text });
+    return jest.fn(async (url, init) => {
+      const parsed = new URL(url);
+      const name = parsed.pathname.split('/').pop();
+      if (name === 'batch.submit_job') {
+        log.push({ url: String(url), init });
+        if (cfg.submit) return cfg.submit();
+        return json({ id: 'GLBX-TEST-1', state: 'queued' });
+      }
+      if (name === 'batch.list_jobs') {
+        log.push({ url: String(url), init });
+        if (cfg.list) return cfg.list();
+        const state = states[Math.min(polls++, states.length - 1)];
+        return json([{ id: 'other', state: 'done' }, { id: 'GLBX-TEST-1', state }]);
+      }
+      if (name === 'batch.list_files') {
+        log.push({ url: String(url), init });
+        const text = cfg.csv || csvText;
+        const file = {
+          filename: 'ohlcv.csv', size: cfg.size === undefined ? sizeOf(text) : cfg.size,
+          hash: cfg.hash === undefined ? `sha256:${sha(text)}` : cfg.hash, urls: { https: cfg.url || FILE_URL },
+        };
+        const meta = {
+          filename: 'metadata.json', size: 2, hash: 'sha256:x',
+          urls: { https: FILE_URL.replace('ohlcv.csv', 'metadata.json') },
+        };
+        return json(cfg.files ? cfg.files : [meta, file]);
+      }
+      if (parsed.pathname.startsWith('/v0/batch/download/')) {
+        log.push({ url: String(url), init });
+        const bodies = cfg.bodies || [];
+        const text = bodies.length > 0 ? bodies.shift() : cfg.csv || csvText;
+        if (text instanceof Error) {
+          const stream = new Readable({ read() {} });
+          setImmediate(() => stream.destroy(text));
+          return { ok: true, status: 200, body: stream };
+        }
+        return { ok: true, status: 200, body: Readable.from([Buffer.from(text)]) };
+      }
+      return base1(url, init);
+    });
+  }
+  const names = (calls) => calls.map((c) => new URL(c.url).pathname.split('/').pop());
+  const clientFor = (fetchImpl) => fetchScript.createClient({ apiKey: KEY, fetchImpl, sleep: noSleep });
+  const deps = (client, dataRoot, extra = {}) => ({
+    client, apiKey: KEY, now: NOW, dataRoot, sleep: noSleep, ...extra,
+  });
+
+  test('ohlcv-1m goes through one batch job; the others stream; the job id is saved before polling', async () => {
+    const { dataRoot, out } = setup();
+    const calls = [];
+    const lines = [];
+    const fetchImpl = batchMock(calls);
+    const client = clientFor(fetchImpl);
+    const result = await fetchScript.run(opts(out), deps(client, dataRoot, { log: (l) => lines.push(l) }));
+    expect(names(calls).filter((n) => n === 'batch.submit_job').length).toBe(1);
+    expect(names(calls).filter((n) => n === 'timeseries.get_range').length).toBe(2);
+    const submit = calls.find((c) => c.url.endsWith('batch.submit_job'));
+    expect(Object.fromEntries(new URLSearchParams(String(submit.init.body)))).toMatchObject({
+      dataset: 'GLBX.MDP3', schema: 'ohlcv-1m', symbols: 'ES.FUT', stype_in: 'parent', encoding: 'csv',
+      compression: 'none', split_duration: 'none', delivery: 'download', pretty_px: 'false', pretty_ts: 'false',
+    });
+    const file = calls.find((c) => c.url === FILE_URL);
+    expect(file.init.headers.Authorization).toBe(`Basic ${Buffer.from(`${KEY}:`).toString('base64')}`);
+    expect(lines.filter((l) => l.startsWith('batch job GLBX-TEST-1:'))).toEqual([
+      'batch job GLBX-TEST-1: queued (poll 1 of 100)',
+      'batch job GLBX-TEST-1: processing (poll 2 of 100)',
+      'batch job GLBX-TEST-1: done (poll 3 of 100)',
+    ]);
+    expect(lines.some((l) => /downloaded ES\/ohlcv-1m.* from job GLBX-TEST-1: \d+ bytes, sha256 checked/.test(l)))
+      .toBe(true);
+    expect(jobsOf(out)['ES/ohlcv-1m-2025-11-27-2025-12-01.csv']).toMatchObject({ id: 'GLBX-TEST-1', cost_usd: 1 });
+    expect(ledgerOf(out).map((e) => [e.schema, e.status])).toEqual([
+      ['definition', 'finished'], ['statistics', 'finished'], ['ohlcv-1m', 'finished'],
+    ]);
+    expect(result.manifest.fetch.requests[2]).toMatchObject({ schema: 'ohlcv-1m', job_id: 'GLBX-TEST-1' });
+    expect(JSON.stringify(calls.map((c) => c.url))).not.toContain(KEY);
+  });
+
+  test('a run that dies after the submit is resumed from the saved job: no second submit, no second bill', async () => {
+    const { dataRoot, out } = setup();
+    const calls = [];
+    const dead = jest.fn(async () => ({ ok: false, status: 503, text: async () => 'busy' }));
+    await expect(fetchScript.run(opts(out), deps(clientFor(batchMock(calls, { list: dead })), dataRoot)))
+      .rejects.toThrow(/after 3 attempts/);
+    expect(Object.keys(jobsOf(out)).length).toBe(1);
+    const billed = fetchScript.openLedger(`${out}.raw`).total();
+    expect(billed).toBe(3);
+
+    const again = [];
+    const lines = [];
+    await fetchScript.run(opts(out, { resume: true }), deps(clientFor(batchMock(again)), dataRoot, {
+      log: (l) => lines.push(l),
+    }));
+    expect(names(again)).not.toContain('batch.submit_job');
+    expect(names(again).filter((n) => n === 'metadata.get_cost').length).toBe(0);
+    expect(lines.some((l) => l.includes('already submitted') && l.includes('not billed again'))).toBe(true);
+    expect(fetchScript.openLedger(`${out}.raw`).total()).toBe(3);
+    expect(fs.existsSync(path.join(out, 'ES', 'ESZ5', 'bars.csv'))).toBe(true);
+  });
+
+  test('the poll is bounded and says how to go on; expired, missing and odd states are refused', async () => {
+    const { dataRoot, out } = setup();
+    const lines = [];
+    const slept = [];
+    const sleep = async (ms) => { slept.push(ms); };
+    const stuck = batchMock([], { states: ['processing'] });
+    await expect(fetchScript.run(opts(out), deps(clientFor(stuck), dataRoot, {
+      sleep, pollMs: 7, maxPolls: 3, log: (l) => lines.push(l),
+    }))).rejects.toThrow(/still processing after 3 polls; run again with --resume \(the job is saved/);
+    expect(slept.filter((ms) => ms === 7).length).toBe(2);
+    const wait = (list) => fetchScript.waitForJob({ listJobs: async () => list }, 'J1', { sleep, log: () => {} });
+    await expect(wait([{ id: 'J1', state: 'expired' }])).rejects.toThrow(/expired.*billed again/);
+    await expect(wait([{ id: 'J2', state: 'done' }])).rejects.toThrow(/not in the job list/);
+    await expect(wait([{ id: 'J1', state: 'weird' }])).rejects.toThrow(/unexpected state "weird"/);
+    await expect(wait('nope')).rejects.toThrow(/not in the job list/);
+  });
+
+  test('a file with the wrong size or hash is retried, then refused; a good retry succeeds', async () => {
+    const { dataRoot, out } = setup();
+    const bad = batchMock([], { size: 5 });
+    await expect(fetchScript.run(opts(out), deps(clientFor(bad), dataRoot)))
+      .rejects.toThrow(/size \d+ bytes, the file list says 5.*after 3 attempts; the job stays saved/);
+    expect(fs.readdirSync(path.join(`${out}.raw`, 'ES')).filter((n) => n.endsWith('.part'))).toEqual([]);
+    const dir = setup();
+    const wrongHash = batchMock([], { hash: `sha256:${'0'.repeat(64)}` });
+    await expect(fetchScript.run(opts(dir.out), deps(clientFor(wrongHash), dir.dataRoot)))
+      .rejects.toThrow(/sha256 differs from the file list/);
+    const retry = setup();
+    const flaky = batchMock([], { bodies: [new Error(`cut ${KEY}`)] });
+    const result = await fetchScript.run(opts(retry.out), deps(clientFor(flaky), retry.dataRoot));
+    expect(result.manifest.summary.bar_rows).toBeGreaterThan(0);
+  });
+
+  test('a hash the list does not give is not checked, and the log says so', async () => {
+    const { dataRoot, out } = setup();
+    const lines = [];
+    const client = clientFor(batchMock([], { hash: null }));
+    await fetchScript.run(opts(out), deps(client, dataRoot, { log: (l) => lines.push(l) }));
+    expect(lines.some((l) => l.includes('no sha256 in the file list'))).toBe(true);
+  });
+
+  test('a file list without exactly one CSV, or with a URL off the batch path, downloads nothing', async () => {
+    const { dataRoot, out } = setup();
+    await expect(fetchScript.run(opts(out), deps(clientFor(batchMock([], { files: [] })), dataRoot)))
+      .rejects.toThrow(/lists 0 CSV files, expected 1/);
+    const odd = ['https://evil.example/v0/batch/download/x.csv', 'https://hist.databento.com/v0/other/x.csv',
+      'http://hist.databento.com/v0/batch/download/x.csv'];
+    for (const url of odd) {
+      const calls = [];
+      const s = setup();
+      await expect(fetchScript.run(opts(s.out), deps(clientFor(batchMock(calls, { url })), s.dataRoot)))
+        .rejects.toThrow(/not under \/v0\/batch\/download\//);
+      expect(calls.some((c) => c.url === url)).toBe(false);
+    }
+  });
+
+  test('a refused submit is not billed; a failed one is counted and not retried; a bad answer is counted', async () => {
+    const run = async (submit) => {
+      const { dataRoot, out } = setup();
+      const calls = [];
+      const error = await fetchScript.run(opts(out), deps(clientFor(batchMock(calls, { submit })), dataRoot))
+        .catch((err) => err);
+      return { error, calls, out };
+    };
+    const refused = await run(async () => ({ ok: false, status: 422, text: async () => 'bad dates' }));
+    expect(refused.error.message).toMatch(/answered 422: bad dates/);
+    expect(ledgerOf(refused.out).map((e) => e.status)).toEqual(['finished', 'finished', 'refused']);
+    expect(fs.existsSync(path.join(`${refused.out}.raw`, 'jobs.json'))).toBe(false);
+    const down = await run(async () => ({ ok: false, status: 503, text: async () => `busy ${KEY}` }));
+    expect(down.error.message).toMatch(/answered 503: busy \[redacted\].*check the account's batch jobs/);
+    expect(down.error.message).not.toContain(KEY);
+    expect(names(down.calls).filter((n) => n === 'batch.submit_job').length).toBe(1);
+    expect(ledgerOf(down.out).map((e) => e.status)).toEqual(['finished', 'finished', 'failed']);
+    const noId = await run(async () => ({ ok: true, status: 200, json: async () => ({ id: '../x' }) }));
+    expect(noId.error.message).toMatch(/without a usable job id/);
+    expect(ledgerOf(noId.out)[2].status).toBe('failed');
+  });
+
+  test('the cap counts the job at submit time, and --no-batch streams ohlcv-1m', async () => {
+    const { dataRoot, out } = setup();
+    const calls = [];
+    await expect(fetchScript.run(opts(out, { maxCostUsd: '2.5' }), deps(clientFor(batchMock(calls)), dataRoot)))
+      .rejects.toThrow(/over --max-cost-usd 2\.5; nothing downloaded/);
+    expect(names(calls)).not.toContain('batch.submit_job');
+    const streamed = setup();
+    const more = [];
+    await fetchScript.run(opts(streamed.out, { noBatch: true }), deps(clientFor(batchMock(more)), streamed.dataRoot));
+    expect(names(more)).not.toContain('batch.submit_job');
+    expect(fetchScript.parseArgs(['--no-batch']).noBatch).toBe(true);
+    expect(fetchScript.resolveOptions({ to: '2026-01-01', maxCostUsd: '5' }, NOW).batch).toBe(true);
+  });
+
+  test('a job list that is not valid is refused, and an error from the job list carries no key', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dbn-jobs-'));
+    fs.writeFileSync(path.join(dir, 'jobs.json'), JSON.stringify({ jobs: { a: { id: '../x', cost_usd: 1 } } }));
+    expect(() => fetchScript.openJobs(dir)).toThrow(/not a valid job list/);
+    fs.writeFileSync(path.join(dir, 'jobs.json'), '{}');
+    expect(() => fetchScript.openJobs(dir)).toThrow(/not a valid job list/);
+    const { dataRoot, out } = setup();
+    const list = async () => ({ ok: false, status: 400, text: async () => `bad ${KEY}` });
+    const error = await fetchScript.run(opts(out), deps(clientFor(batchMock([], { list })), dataRoot)).catch((e) => e);
+    expect(error.message).toMatch(/answered 400: bad \[redacted\]/);
+    expect(error.message).not.toContain(KEY);
   });
 });
