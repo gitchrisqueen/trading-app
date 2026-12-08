@@ -31,6 +31,9 @@ const FREEZE_END = '<!-- futures-freeze:end -->';
 const FREEZE_ID_LINE = /^- Futures-read approval id: `([A-Za-z0-9][A-Za-z0-9._-]{0,63})`$/;
 const FREEZE_COMMIT_LINE = /^- Futures frozen commit: `?[0-9a-f]{40}`?$/;
 
+const WHERE_TO_LOOK =
+  'The approval id is listed in docs/go-no-go/preregistration-futures.md; see docs/futures-read-guard.md.';
+
 class FuturesGuardError extends Error {
   constructor(code, message) {
     super(message);
@@ -100,7 +103,10 @@ function assertFuturesRead({ from, to, approvalId } = {}, options = {}) {
   const toMs = to === undefined || to === null ? Infinity : boundMs(to, 'to');
   if (toMs <= FUTURES_BOUNDARY_MS) return;
   const refuse = (code, why) => {
-    throw new FuturesGuardError(code, `Futures bars at or after 2025-12-01T00:00:00Z are locked: ${why}`);
+    throw new FuturesGuardError(
+      code,
+      `Futures bars at or after 2025-12-01T00:00:00Z are locked: ${why}. ${WHERE_TO_LOOK}`
+    );
   };
   if (approvalId === undefined || approvalId === null || approvalId === '') {
     refuse('PAST_BOUNDARY', 'this read needs the futures approval id');

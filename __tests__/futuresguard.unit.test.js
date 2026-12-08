@@ -104,6 +104,37 @@ describe('futures read guard', () => {
     }
   });
 
+  test('prose saying "not yet filled" makes a block unfilled; a stray id label makes it invalid', () => {
+    const ok = `- Futures-read approval id: \`a\`\n- Futures frozen commit: ${SHA}`;
+    expect(guard.parseFuturesFreeze(FREEZE(`${ok}\nThis was NOT YET FILLED before.`)).status).toBe('unfilled');
+    const stray = guard.parseFuturesFreeze(FREEZE(`${ok}\nThe Futures-read approval id is chosen later.`));
+    expect(stray.status).toBe('invalid');
+    expect(guard.parseFuturesFreeze(FREEZE(ok.replace(SHA, 'A'.repeat(40)))).status).toBe('invalid');
+    expect(guard.parseFuturesFreeze(FREEZE(` ${ok}`)).status).toBe('invalid');
+  });
+
+  test('every refusal names the doc and the pre-registration file; the id cap matches the regex', () => {
+    const { ID_MAX_LENGTH } = require('../src/backtest/holdout');
+    expect(ID_MAX_LENGTH).toBe(64);
+    const { docPath } = setup(GOOD);
+    const message = (fn) => {
+      try {
+        fn();
+      } catch (err) {
+        return err.message;
+      }
+      return '';
+    };
+    const none = message(() => guard.assertFuturesRead({ to: B + 1 }, { docPath }));
+    const wrong = message(() => guard.assertFuturesRead({ to: B + 1, approvalId: 'nope' }, { docPath }));
+    const gone = { docPath: `${docPath}.gone` };
+    const missing = message(() => guard.assertFuturesRead({ to: B + 1, approvalId: 'a' }, gone));
+    for (const text of [none, wrong, missing]) {
+      expect(text).toContain('docs/go-no-go/preregistration-futures.md');
+      expect(text).toContain('docs/futures-read-guard.md');
+    }
+  });
+
   test('a CRLF document and two listed ids parse', () => {
     const id = (x) => `- Futures-read approval id: \`${x}\``;
     const body = `${id('a')}\n${id('b')}\n- Futures frozen commit: ${SHA}`;
