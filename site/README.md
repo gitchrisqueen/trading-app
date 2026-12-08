@@ -80,12 +80,15 @@ three stages, one unit each, so that no JavaScript from the repository ever runs
   (`OnSuccess=`), so a failed stage stops the run and stays failed.
 - Fetch and push hold the credential, and run no node. They have no `AF_UNIX` socket, so nothing in them can reach
   the user or system bus (and through it start a unit outside the sandbox) or any other local socket.
-- Export has no credential, no gh, no gh login file and no network. The checkout and `in/` are read only to it, so it
-  cannot change `publish.sh`, `.git/config`, hooks, refs or objects that the push stage uses next. `out/` is the only
-  folder it writes.
-- The push stage pushes only `out/dashboard.json` written after this run's fetch (at most an hour ago), as the only file
-  of a new commit with no parent, to `dashboard-data` only, with `--force-with-lease`. It fetches the branch back and
-  checks with git that it holds exactly the pushed file, then starts `pages.yml` on `master`.
+- Export has no credential, no gh and no network. Where its sandbox is in force ("Check that the sandbox is in
+  force" below), the checkout and `in/` are read only to it, so it cannot change `publish.sh`, `.git/config`, hooks,
+  refs or objects that the push stage uses next, and `out/` is the only folder it writes. Its own process can still
+  see other processes of the same user: in a user manager it is not isolated from the owner's other files and
+  processes, and it refuses to run there.
+- The push stage pushes only `out/dashboard.json` written after this run's fetch (at most an hour ago), and only a
+  regular file (never a symlink, nor one in a symlinked `out/`), as the only file of a new commit with no parent,
+  to `dashboard-data` only, with `--force-with-lease`. It fetches the branch back and checks with git that it holds
+  exactly the pushed file, then starts `pages.yml` on `master`.
 - Every stage runs git with no system or global git configuration, no hook, no fsmonitor program and no redirect, and
   refuses a checkout whose `.git/config` holds any key beyond what a plain clone writes (`core` format keys,
   `remote.origin.url`, `remote.origin.fetch`, `branch.<name>.remote` and `.merge`): a filter, include, URL rewrite,
@@ -137,8 +140,11 @@ classic rule, if there is one, must show `true`. If an administrator may bypass 
    `--single-branch`): `git clone https://github.com/gitchrisqueen/trading-app.git <CHECKOUT>`.
 2. Create the state folder outside the clone, mode 0700, with an `out/` folder in it: `install -d -m 700
    <STATE_DIR> <STATE_DIR>/out`.
-3. Create the EnvironmentFile outside the clone with mode 0600 (`install -m 600 /dev/null <ENV_FILE>`) and write the
-   variables the script's header lists, one `NAME=value` per line. It holds no credential: all three stages read it.
+3. Create the EnvironmentFile outside the clone with mode 0600 (`install -m 600 /dev/null <ENV_FILE>`) and write
+   these seven variables, one `NAME=value` per line: `DASHBOARD_REVIEWED_COMMIT`, `DASHBOARD_STATE_DIR`,
+   `DASHBOARD_PAPER_LEDGER`, `DASHBOARD_WATCH_STATUS`, `DASHBOARD_TESTNET_LOG`, `DASHBOARD_DENYLIST` and
+   `DASHBOARD_NODE` (the absolute path of node). It holds no credential: all three stages read it. `GH_TOKEN`,
+   `DASHBOARD_NOW` and `DASHBOARD_TEST_ORIGIN` never go in it.
 4. Choose the token source (next section).
 5. Dry run, as the unit's user and outside the decision window, one stage after another:
 
@@ -149,11 +155,37 @@ classic rule, if there is one, must show `true`. If an administrator may bypass 
 
    It must print no `ALERT` line and end with `dashboard: dry run, dashboard-data built locally at <commit> ...`.
 6. Copy the three service templates and the timer into `~/.config/systemd/user/`, replace every `<PLACEHOLDER>` in
-   the copies, then `systemctl --user daemon-reload` and `systemd-analyze --user verify` on each copy.
-7. Check that the sandbox is in force (next section but one). Do not go on until it is.
+   the copies as the table below says, then `systemctl --user daemon-reload` and `systemd-analyze --user verify` on
+   each copy. No `<` may be left outside a comment line: `grep -n '^[^#]*<' <copies>` prints nothing.
+7. Run both probes in "Check that the sandbox is in force" below. Go on only when they show what that section
+   expects. Otherwise follow its remedy; if the remedy is not possible, stop here and leave the timer disabled.
 8. A user timer runs only while the user's manager runs: if the user is not always logged in, enable lingering
    (`loginctl enable-linger <user>`).
-9. `systemctl --user enable --now dashboard-publish.timer`.
+9. Run once by hand, outside the decision window: `systemctl --user start dashboard-publish-fetch.service`, then read
+   the three journals (Operate, below). Go on only when the push stage's last line is `dashboard: published ...`.
+10. `systemctl --user enable --now dashboard-publish.timer`.
+
+#### Placeholders
+
+| Placeholder | What to put there | Units |
+|---|---|---|
+| `<CHECKOUT>` | the dedicated clone (step 1) | all three |
+| `<STATE_DIR>` | the state folder (step 2) | all three |
+| `<ENV_FILE>` | the EnvironmentFile (step 3) | all three |
+| `<FAILURE_UNIT>` | a unit the host starts when a stage fails, for example one that runs the host's own alert command; if the host has none, delete the `OnFailure=` line and rely on the staleness check (Operate) | all three |
+| `<TOKEN_SOURCE>` | one line, `BindReadOnlyPaths=<GH_HOSTS>` or `EnvironmentFile=<TOKEN_FILE>` (The credential, below) | fetch, push |
+| `<GH_HOSTS>` | the gh login's `hosts.yml`; with the token-file source, `/dev/null` (the wrapper reads a token from it only when it is a regular file) | fetch, push |
+| `<TOKEN_FILE>` | the owner's token file, only with the token-file source | fetch, push |
+| `<GH_PATH>` | the absolute path of gh (`command -v gh`) | fetch, push |
+| `<GH_PREFIX>` | the folder that holds gh and its libraries, bound read-only; when gh is under `/usr`, put `/usr` | fetch, push |
+| `<PAPER_STATE_DIR>` | the carry paper test's state folder (the ledger) | export |
+| `<WATCH_STATE_DIR>` | the folder of the carry watcher's status file | export |
+| `<SHADOW_STATE_DIR>` | the carry testnet account's state folder (the order log) | export |
+| `<DENY_DIR>` | the folder of the private denylist file | export |
+| `<NODE_PREFIX>` | the folder that holds `DASHBOARD_NODE`, bound read-only; when node is under `/usr`, put `/usr` | export |
+
+The chain needs `OnSuccess=` and `OnFailure=` (systemd 249 or newer); `systemd-analyze --user verify` in step 6 shows
+an older manager.
 
 ### The credential
 
@@ -176,28 +208,71 @@ included, which is why `master` must stay protected against this credential.
 
 ### Check that the sandbox is in force
 
-The mount settings of the units (`ProtectHome=`, `ProtectSystem=`, the binds, `InaccessiblePaths=`, `ProtectProc=`)
-need user namespaces. A user manager that cannot create them skips those settings without failing the unit; it logs
-`... proceeding without` for `PrivateNetwork=`. The socket settings (`RestrictAddressFamilies=`) use seccomp and hold
-either way. So:
+What a user manager enforces:
 
-- The export stage checks it itself: a real run refuses with `ALERT dashboard | the export can write the checkout or
-  in/, or see the home .config: no sandbox, nothing run | ...` when its sandbox is not in force. The whole run then
-  stops before the push.
-- Before you enable the timer, run a probe with the fetch unit's settings and look for `home-hidden` and `no-bus`:
+- **Always:** the seccomp settings, `RestrictAddressFamilies=` and `SystemCallFilter=`, and `NoNewPrivileges=`. So the
+  token stages can never open an `AF_UNIX` socket (no bus, no other local socket), and the export can open no socket
+  at all.
+- **Only with user namespaces:** the mount settings, `ProtectHome=`, `ProtectSystem=`, the binds,
+  `InaccessiblePaths=` and `PrivateNetwork=`. A user manager that cannot create user namespaces skips them without
+  failing the unit (it logs `... proceeding without` for `PrivateNetwork=`).
+- **Never:** `ProtectProc=` and `ProcSubset=` are not supported in a user manager (systemd.exec). Even under a system
+  manager, `ProtectProc=invisible` hides only other users' processes. The templates carry both for a system manager.
 
-  ```bash
-  systemd-run --user --collect --wait --pipe -p ProtectHome=tmpfs -p 'RestrictAddressFamilies=AF_INET AF_INET6' \
-      -p "InaccessiblePaths=-$XDG_RUNTIME_DIR/bus" /bin/sh -c '[ -e "$HOME/.config" ] && echo home-visible ||
-      echo home-hidden; [ -e "$XDG_RUNTIME_DIR/bus" ] && echo bus-visible || echo no-bus'
-  ```
+So in a user manager the export runs as the owner, and it can see the owner's other processes, and through
+`/proc/<pid>/environ` their environments. It is then isolated from the checkout, the bus and the network only, not
+from the owner's other files and processes. The export stage checks this itself. A real run refuses with
+`ALERT dashboard | the export can write the checkout or in/, or reach the home .config or its manager, nothing run |
+...` when the checkout or `in/` is writable, the home `.config` is visible, or its manager's environment
+(`MANAGERPID`) is readable. The whole run then stops before the push.
 
-  With `AF_UNIX` denied, a visible bus path cannot be connected to, so the token stages stay closed to the bus even
-  where the mount settings are skipped. They do not then hide other files of the user from git and gh. If the probe
-  shows `home-visible`, run the units under a manager that has user namespaces before you rely on that.
-- The token stages need name resolution without `AF_UNIX`. A host whose `/etc/nsswitch.conf` resolves names through
-  `resolve` (systemd-resolved's socket) fails the fetch with a `git fetch failed` ALERT; use `dns` there.
-- A probe must use `--collect`, so that a failed probe does not stay in `systemctl --user --failed`.
+Before you enable the timer, run both probes (each with `--collect`, so a failed probe does not stay in
+`systemctl --user --failed`):
+
+1. **The token stages' settings.** Expected: `no-unix-socket`. On a host where the mount settings hold, also
+   `home-hidden` and `no-bus`.
+
+   ```bash
+   systemd-run --user --collect --wait --pipe -p ProtectHome=tmpfs -p 'RestrictAddressFamilies=AF_INET AF_INET6' \
+       -p "InaccessiblePaths=-$XDG_RUNTIME_DIR/bus" /bin/sh -c '[ -e "$HOME/.config" ] && echo home-visible ||
+       echo home-hidden; [ -e "$XDG_RUNTIME_DIR/bus" ] && echo bus-visible || echo no-bus;
+       python3 -c "import socket; socket.socket(socket.AF_UNIX)" 2>/dev/null && echo unix-socket || echo no-unix-socket'
+   ```
+
+2. **The export's settings, run the way the export unit will run** (in the manager and as the account it will use).
+   Expected: `manager-environ-hidden`, `gh-login-hidden` and `home-hidden`, with `other processes` counting only the
+   probe's own few.
+
+   ```bash
+   systemd-run --user --collect --wait --pipe -p ProtectHome=tmpfs -p ProtectProc=invisible -p ProcSubset=pid \
+       -p PrivateNetwork=yes -p NoNewPrivileges=yes /bin/sh -c 'echo "other processes: $(ls -d /proc/[0-9]* | wc -l)";
+       [ -r "/proc/$MANAGERPID/environ" ] && echo manager-environ-readable || echo manager-environ-hidden;
+       [ -r "/proc/$MANAGERPID/root$HOME/.config/gh/hosts.yml" ] && echo gh-login-readable || echo gh-login-hidden;
+       [ -e "$HOME/.config" ] && echo home-visible || echo home-hidden'
+   ```
+
+   In a user manager this prints `manager-environ-readable` whatever else holds, because the manager runs as the same
+   user. On one host checked on 2026-12-08 it printed 350 other processes, `manager-environ-readable`,
+   `gh-login-hidden` and `home-visible`.
+
+**Remedy when probe 2 is not as expected.** In order:
+
+1. Find out why the mount settings are skipped. On Ubuntu 24.04,
+   `cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns` prints `1` when AppArmor stops unprivileged user
+   namespaces, which includes the user manager's. Changing that is a host-wide security decision for the machine's
+   owner, and it does not fix the same-user `/proc` reach.
+2. Run the publisher under the system manager instead, with the export under an account of its own. Install the three
+   services and the timer in `/etc/systemd/system/` (this needs root). Give the two token stages `User=<owner>` and
+   the export stage a dedicated account that can read the checkout, the state folders and the denylist, and write
+   only `<STATE_DIR>/out`. Use `User=<that account>`, or `DynamicUser=yes` with `ReadWritePaths=<STATE_DIR>/out`
+   (the state folders must then be readable by others). There `ProtectProc=invisible` hides the owner's processes
+   from the export. Run probe 2 with `systemd-run` (no `--user`) and `-p User=<that account>`, and expect the output
+   above.
+3. If neither is possible, stop: leave the timer disabled and run no real stage. The dry run (Install, step 5) stays
+   available to check the data.
+
+The token stages need name resolution without `AF_UNIX`. A host whose `/etc/nsswitch.conf` resolves names through
+`resolve` (systemd-resolved's socket) fails the fetch with a `git fetch failed` ALERT; use `dns` there.
 
 ### Operate
 
@@ -211,10 +286,18 @@ either way. So:
   dashboard-publish-push.service --since today`. A healthy run's last three lines are `dashboard: fetched, the
   checkout is at <commit>`, `dashboard: exported out/dashboard.json, <N> s old` and `dashboard: published
   dashboard.json (blob <hash>) on dashboard-data at <commit>`.
-- **Who sees a failure:** a failed stage stays failed and shows in `systemctl --user --failed`; its `ALERT` line is in
-  that unit's journal. Nothing in this repository sends the alert further. The operator reads the journals after each
-  scheduled run (08:35 and 20:35 UTC), or connects failed units to the host's own alerting. `systemctl --user
-  reset-failed <unit>` clears a failure once it is understood.
+- **Who sees a failure:** a failed stage stays failed, shows in `systemctl --user --failed`, and starts
+  `<FAILURE_UNIT>` (`OnFailure=`), the host's own alert. Its `ALERT` line is in that unit's journal. Nothing in this
+  repository sends the alert further. `systemctl --user reset-failed <unit>` clears a failure once it is understood.
+- **A run that never happened** (the timer did not fire: lingering off, the manager down, the host off) leaves no
+  failed unit. Check from the host's monitoring, not from the timer, that the newest data is at most 26 hours old (two
+  missed runs and two hours). The repository is public, so this reads public data only:
+
+  ```bash
+  last="$(gh api repos/gitchrisqueen/trading-app/commits/dashboard-data --jq .commit.committer.date)" &&
+      [ $(( $(date -u +%s) - $(date -u -d "$last" +%s) )) -le $((26 * 3600)) ] ||
+      echo 'ALERT dashboard | dashboard-data is older than 26 hours, or unreadable | read the three journals'
+  ```
 - **A new reviewed commit:** only `DASHBOARD_REVIEWED_COMMIT` runs. After a change to the dashboard code merges, the
   operator sets it to the merge commit in the EnvironmentFile and repeats the dry run (Install, step 5); the next timer
   run then uses it. Until then the publisher keeps running the older commit.

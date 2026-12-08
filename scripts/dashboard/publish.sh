@@ -15,13 +15,16 @@
 #           pull); writes in/fetched (the commit) and the #418 body to in/issue418.json.
 #   export  (no credential, no network, the checkout and in/ read-only) runs scripts/dashboard/export.js on the
 #           read-only state files, in/issue418.json and the private denylist, checks the result's sources (below)
-#           and only then moves it to out/dashboard.json. A real run first refuses when it can write the checkout
-#           or in/, or see the home folder's .config: then the unit's sandbox is not in force.
-#   push    (credential, network, no node) refuses unless out/dashboard.json is newer than this run's in/fetched,
-#           which is at most an hour old; commits the file as the only file of a new parentless commit, so the
-#           public branch never keeps old data; pushes that commit to dashboard-data only, with --force-with-lease;
-#           fetches the branch back and checks that it holds exactly the pushed blob; then starts the Pages
-#           workflow on master. --dry-run builds the commit on the local dashboard-data branch and stops there.
+#           and only then moves it to out/dashboard.json, which must be a regular file. A real run first refuses
+#           when it can write the checkout or in/, see the home folder's .config, or read its manager's environment
+#           (MANAGERPID): the export is then isolated from the checkout, the bus and the network only, not from the
+#           owner's other files and processes, and must run under its own account (site/README.md).
+#   push    (credential, network, no node) refuses unless out/dashboard.json is a regular file (not a symlink, nor
+#           in a symlinked out/) newer than this run's in/fetched, which is at most an hour old; commits the file
+#           as the only file of a new parentless commit, so the public branch never keeps old data; pushes that
+#           commit to dashboard-data only, with --force-with-lease; fetches the branch back and checks that it
+#           holds exactly the pushed blob; then starts the Pages workflow on master. --dry-run builds the commit on
+#           the local dashboard-data branch and stops there.
 #
 # Every stage refuses to start inside 07:50-08:15 UTC, when the carry tests decide (read with date -u; a clock that
 # cannot be read counts as inside). The source check: generated_at is the export's own clock, so its 13-hour limit
@@ -193,10 +196,10 @@ stage_export() {
     local candidate="$out/candidate.json" rc=0
     rm -f -- "$out/dashboard.json" "$candidate" ||
         { alert 'out/ could not be cleared' "check DASHBOARD_STATE_DIR, $again"; return 1; }
-    if [ "$dry" -eq 0 ] &&
-        { [ -w "$root" ] || [ -w "$root/.git" ] || [ -w "$in" ] || [ -e "${HOME:-/}/.config" ]; }; then
-        alert 'the export can write the checkout or in/, or see the home .config: no sandbox, nothing run' \
-            'install the export unit as site/README.md says and run its sandbox check'
+    if [ "$dry" -eq 0 ] && { [ -w "$root" ] || [ -w "$root/.git" ] || [ -w "$in" ] ||
+        [ -e "${HOME:-/}/.config" ] || [ -r "/proc/${MANAGERPID:-0}/environ" ]; }; then
+        alert 'the export can write the checkout or in/, or reach the home .config or its manager, nothing run' \
+            'run the export under its own account as site/README.md says (Check that the sandbox is in force)'
         return 1
     fi
     [ -d "$root/.git" ] || { alert 'the checkout is not a plain clone' 'clone the repository afresh'; return 1; }
@@ -209,6 +212,8 @@ stage_export() {
         --denylist "$DASHBOARD_DENYLIST" --out "$candidate" ${now:+--now "$now"}) || rc=$?
     [ "$rc" -eq 0 ] || { rm -f -- "$candidate"; alert "export refused (exit $rc), nothing published" \
         "read the dashboard export line above, fix the input or the denylist, $again"; return 1; }
+    [ ! -L "$out" ] && [ ! -L "$candidate" ] && [ -f "$candidate" ] || { rm -f -- "$candidate"
+        alert 'the export wrote a symlink or not a regular file, nothing published' "check out/, $again"; return 1; }
 
     # For the dashboard.json on standard input, one line: the seconds since generated_at ("bad" when it has none),
     # then "ok" or the stale sources (the header's source check).
@@ -258,7 +263,8 @@ stage_export() {
 stage_push() {
     clone_ok || return 1
     fetched_ok || return 1
-    [ -f "$out/dashboard.json" ] && [ "$out/dashboard.json" -nt "$in/fetched" ] ||
+    [ ! -L "$out" ] && [ ! -L "$out/dashboard.json" ] && [ -f "$out/dashboard.json" ] &&
+        [ "$out/dashboard.json" -nt "$in/fetched" ] ||
         { alert "out/dashboard.json is missing or older than this run's fetch, nothing pushed" \
             "run the fetch and export stages, $again"; return 1; }
     [ -n "$(find "$in/fetched" -mmin -60)" ] ||

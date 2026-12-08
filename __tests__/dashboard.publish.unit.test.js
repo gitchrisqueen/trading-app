@@ -75,6 +75,7 @@ function setUp(exporter = `process.exitCode = require(${JSON.stringify(EXPORT)})
 function stage(t, name, env = {}, args = ['--dry-run']) {
     const inherited = Object.assign({}, process.env);
     delete inherited.INVOCATION_ID;
+    delete inherited.MANAGERPID;
     const full = Object.assign(inherited, {
         PATH: `${t.bin}${path.delimiter}${process.env.PATH}`,
         DASHBOARD_REVIEWED_COMMIT: t.commit, DASHBOARD_NODE: process.execPath, DASHBOARD_STATE_DIR: t.state,
@@ -408,10 +409,11 @@ describe('a real (non-dry) run, against a temporary origin only (#533, #557)', (
         const t = setUp();
         clockAt(t, '1200');
         expect(stage(t, 'fetch', real(t), []).code).toBe(0);
-        const noSandbox = alertOf('the export can write the checkout or in/, or see the home .config: no sandbox, ' +
-            'nothing run', 'install the export unit as site/README.md says and run its sandbox check');
+        const noSandbox = alertOf('the export can write the checkout or in/, or reach the home .config or its ' +
+            'manager, nothing run', 'run the export under its own account as site/README.md says (Check that the ' +
+            'sandbox is in force)');
         // Each sign alone refuses: only the checkout, only its .git or only in/ writable (with a home that has no
-        // .config), and a visible home .config (with all three read only).
+        // .config), a visible home .config, and a readable manager environment (with all three read only).
         const home = path.join(t.base, 'home');
         fs.mkdirSync(home);
         const readOnly = [t.checkout, path.join(t.checkout, '.git'), path.join(t.state, 'in')];
@@ -423,6 +425,9 @@ describe('a real (non-dry) run, against a temporary origin only (#533, #557)', (
                 expect([r.code, r.alerts]).toEqual([1, [noSandbox]]);
             });
             lock(readOnly);
+            // A process of the same user stands in for the manager: this test's own process.
+            expect(stage(t, 'export', real(t, {GH_TOKEN: '', HOME: home, MANAGERPID: String(process.pid)}), [])
+                .alerts).toEqual([noSandbox]);
             fs.mkdirSync(path.join(home, '.config'));
             expect(stage(t, 'export', real(t, {GH_TOKEN: '', HOME: home}), []).alerts).toEqual([noSandbox]);
         } finally {
@@ -432,6 +437,49 @@ describe('a real (non-dry) run, against a temporary origin only (#533, #557)', (
         // A token in the export stage's environment is refused too.
         expect(stage(t, 'export', {GITHUB_TOKEN: 'x'}).alerts).toEqual([alertOf(
             'a GitHub token is set in the export stage, nothing run', 'remove the token source from the export unit')]);
+    });
+
+    test('a symlink for out/dashboard.json or out/ is never pushed, and the export never leaves one', () => {
+        const t = setUp();
+        clockAt(t, '1200');
+        const refused = alertOf("out/dashboard.json is missing or older than this run's fetch, nothing pushed",
+            `run the fetch and export stages, ${again('push')}`);
+        const out = path.join(t.state, 'out');
+        // The file a hostile export would point at: newer than this run's fetch, readable by the push stage.
+        const target = path.join(t.state, 'in', 'issue418.json');
+        [() => {
+            fs.rmSync(outFile(t));
+            fs.symlinkSync(target, outFile(t));
+        }, () => {
+            const elsewhere = path.join(t.base, 'elsewhere');
+            fs.mkdirSync(elsewhere);
+            fs.copyFileSync(target, path.join(elsewhere, 'dashboard.json'));
+            fs.rmSync(out, {recursive: true});
+            fs.symlinkSync(elsewhere, out);
+        }].forEach((plant) => {
+            expect(stage(t, 'fetch', real(t), []).code).toBe(0);
+            expect(stage(t, 'export').code).toBe(0);
+            plant();
+            const later = new Date(Date.now() + 5000);
+            fs.utimesSync(target, later, later);
+            fs.rmSync(t.ghLog, {force: true});
+            const r = stage(t, 'push', real(t), []);
+            expect([r.code, r.alerts]).toEqual([1, [refused]]);
+            expect(remoteRefs(t)).not.toMatch(/dashboard-data/);
+            expect(ghCalls(t)).toBe('');
+            if (fs.lstatSync(out).isSymbolicLink()) {
+                fs.rmSync(out);
+                fs.rmSync(path.join(t.base, 'elsewhere'), {recursive: true});
+            }
+        });
+        // An exporter that writes a symlink at --out: the export refuses and leaves nothing in out/.
+        const s = setUp(`require('fs').symlinkSync(${JSON.stringify(SAMPLE)}, ` +
+            "process.argv[process.argv.indexOf('--out') + 1]);");
+        expect(stage(s, 'fetch').code).toBe(0);
+        const r = stage(s, 'export');
+        expect([r.code, r.alerts]).toEqual([1, [alertOf('the export wrote a symlink or not a regular file, nothing ' +
+            'published', `check out/, ${again('export')}`)]]);
+        expect(fs.readdirSync(path.join(s.state, 'out'))).toEqual([]);
     });
 
     test('refuses another origin, the test seam inside systemd, a separate push URL, or no token', () => {
@@ -657,6 +705,16 @@ describe('what a real run may write to, and where the credential and node may be
         // The pushed blob is checked by git against the fetched branch, before the workflow starts.
         const t = shell.map((l) => l.trim());
         expect(t).toContain('[ "$(g rev-parse --verify --quiet "$published:dashboard.json")" = "$blob" ] ||');
+        // Only a regular file, not reached through a symlink, is pushed or left by the export.
+        const regular = t.indexOf('[ ! -L "$out" ] && [ ! -L "$out/dashboard.json" ] && ' +
+            '[ -f "$out/dashboard.json" ] &&');
+        expect(regular).toBeGreaterThan(0);
+        expect(t[regular + 1]).toBe('[ "$out/dashboard.json" -nt "$in/fetched" ] ||');
+        const candidateLine = '[ ! -L "$out" ] && [ ! -L "$candidate" ] && [ -f "$candidate" ] || ' +
+            '{ rm -f -- "$candidate"';
+        expect(t).toContain(candidateLine);
+        expect(t.indexOf(candidateLine)).toBeLessThan(t.indexOf('mv -f -- "$candidate" "$out/dashboard.json" ||'));
+        expect(t).toContain('[ -e "${HOME:-/}/.config" ] || [ -r "/proc/${MANAGERPID:-0}/environ" ]; }; then');
         expect(t.indexOf('published=FETCH_HEAD')).toBeLessThan(
             t.indexOf('gh workflow run pages.yml -R "$repo" --ref master > /dev/null ||'));
     });
@@ -809,7 +867,7 @@ describe('the unit templates (#533)', () => {
         expect(values(PUSH, 'OnSuccess')).toEqual([]);
         STAGES.forEach((s) => {
             expect(values(s, 'Type')).toEqual(['oneshot']);
-            expect(values(s, 'OnFailure')).toEqual([]);
+            expect(values(s, 'OnFailure')).toEqual(['<FAILURE_UNIT>']);
             expect(settings(s)).not.toMatch(/--dry-run|DASHBOARD_NODE|DASHBOARD_TEST_ORIGIN/);
         });
         expect(values(EXPORT_UNIT, 'ExecStart')).toEqual(

@@ -13,12 +13,16 @@
 # address family at all, every IP address denied), so it can reach no socket and no bus. The checkout and in/ are
 # read only, so the export cannot change publish.sh, .git/config, hooks, refs or objects that the push stage uses
 # next; out/ is the only folder it may write. The state folders are read only, so it cannot change a running test.
-# A real run refuses when the checkout or in/ is writable or the home folder's .config is visible: a user manager
-# that cannot create user namespaces skips the mount settings, and the export must then not run (site/README.md).
+# A real run refuses when the checkout or in/ is writable, the home folder's .config is visible, or its manager's
+# environment is readable: a user manager that cannot create user namespaces skips the mount settings, and in a user
+# manager ProtectProc= and ProcSubset= are not supported (systemd.exec), so the export can then reach the owner's
+# other files and processes. It must then run under its own account (site/README.md); until then it refuses.
+#   <FAILURE_UNIT>      the unit to start when this stage fails (site/README.md, "Placeholders")
 
 [Unit]
 Description=Dashboard publish, stage 2 of 3: export dashboard.json (no credential, no network, no test state written)
 OnSuccess=dashboard-publish-push.service
+OnFailure=<FAILURE_UNIT>
 
 [Service]
 Type=oneshot

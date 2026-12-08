@@ -20,11 +20,16 @@
 # the user or system bus (to start an unsandboxed unit) or another local socket; both buses are also made
 # inaccessible. No CapabilityBoundingSet=, PrivateDevices=, ProtectKernelModules=, ProtectKernelLogs= or ProtectClock=:
 # in a user manager each fails the start with 218/CAPABILITIES (scripts/forward/systemd/README.md).
-# The mount settings (ProtectSystem=, ProtectHome=, the binds, InaccessiblePaths=, ProtectProc=) need user namespaces;
-# a user manager that cannot create them skips them, so check them on the host first (site/README.md).
+# The mount settings (ProtectSystem=, ProtectHome=, the binds, InaccessiblePaths=) need user namespaces; a user
+# manager that cannot create them skips them, so check them on the host first (site/README.md). ProtectProc= and
+# ProcSubset= are not supported in a user manager (systemd.exec); under a system manager `invisible` hides only other
+# users' processes, never those of the unit's own user.
+#   <FAILURE_UNIT>    the unit to start when this stage fails, for example one that sends the host's alert
+#                     (site/README.md, "Placeholders")
 
 [Unit]
 Description=Dashboard publish, stage 3 of 3: push dashboard.json to dashboard-data, start Pages (no node, no test state)
+OnFailure=<FAILURE_UNIT>
 
 [Service]
 Type=oneshot
