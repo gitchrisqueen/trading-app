@@ -40,9 +40,10 @@ function parseBound(value, label, fallback) {
 }
 
 /**
- * Why a manifest is a CME futures one, or null. Four independent marks, any one is enough: the `dataset` or `format`
- * field the converter writes (futuresdata.js), a `root` or `symbol` field naming ES, NQ or GC, or an ES, NQ or GC
- * folder in the manifest's path (the converter's layout is `<out>/<ROOT>/<SYMBOL>/manifest.json`).
+ * Why a manifest is a CME futures one, or null. Five independent marks, any one is enough: a `dataset` field or a
+ * `format` field the converter writes (futuresdata.js), a `root` field naming ES, NQ or GC, a contract `symbol`
+ * field, or an ES, NQ or GC folder anywhere in the manifest's path (the converter's layout is
+ * `<out>/<ROOT>/<SYMBOL>/manifest.json`).
  */
 function futuresMark(manifest, manifestPath) {
     const startsCme = (v) => typeof v === 'string' && v.startsWith(FUTURES_DATASET_PREFIX);

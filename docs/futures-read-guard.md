@@ -67,9 +67,11 @@ A manifest counts as futures when any one of these holds, so a missing field alo
 | `symbol` looks like `ESZ5`, `NQH6`, `GCG26` | the contract name, for a manifest written by hand |
 | an `ES`, `NQ` or `GC` folder in the manifest's path | the converter's layout, `<out>/<ROOT>/<SYMBOL>/manifest.json` |
 
-Why four marks: the converter's `dataset` field is the clean signal, but a manifest copied or rebuilt without it keeps
+Why five marks: the converter's `dataset` field is the clean signal, but a manifest copied or rebuilt without it keeps
 its contract name and its folder. The BTC manifests (`BTC-PERPETUAL`, `BTC-29MAR24`) carry none of these, so the BTC
-paths read as before. `holdout.js` is untouched.
+paths read as before. The folder mark looks at every folder in the absolute path, so a BTC manifest kept under a parent
+folder named `ES`, `NQ` or `GC` is refused too; the error names the mark, and the fix is to move the data. `holdout.js`
+is untouched.
 
 Limits: the guard is for honest automation, not a security boundary. A manifest renamed to a path and symbol that match
 no mark, and with the `dataset`, `format` and `root` fields removed, reads through `loadBars`. A bars store that was
