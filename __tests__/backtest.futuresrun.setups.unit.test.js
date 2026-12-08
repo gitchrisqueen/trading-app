@@ -28,8 +28,9 @@ function day(date, minutes, price) {
 }
 
 /**
- * Fifteen trade dates from 2024-01-02 (2024-01-15 is a holiday) with bars at 08:30, 08:31 and 14:59 CT at 100, then 2024-01-24 opening at 110: a
- * gap of 10 over a daily ATR of 4, so a gap up (0.25 x ATR is 1). One contract, no roll.
+ * Fifteen trade dates from 2024-01-02 (2024-01-15 is a holiday) with bars at 08:30, 08:31 and 14:59 CT at 100,
+ * then 2024-01-24 opening at 110: a gap of 10 over a daily ATR of 4, so a gap up (0.25 x ATR is 1). One contract, no
+ * roll.
  */
 function series() {
     const bars = [];
