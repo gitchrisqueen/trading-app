@@ -39,7 +39,7 @@ they read no data. The read guard belongs to the data part (#423).
   (`node scripts/data/check-cme-calendar.js --data data/cme`). `verified` is true for an entry the data shows in
   trade dates 2018-12-03 to 2025-11-28 and false outside it; 2020-06-30 stays false because no CME notice explains it.
   CME's calendar page (https://www.cmegroup.com/trading-hours.html) still answers HTTP 403 and times out, so no date
-  was read from it. The early-close clock times are in the results document; the table holds none.
+  was read from it. The early-close clock times were findings of the results document, which now withholds them (licence hold); issue #456 later put them in the table as `closes`.
 - `reconcile(sessions, table)` reports weekdays with no bars and no table entry (`missingUnexplained`), table holidays
   that have bars (`holidaysWithBars`), and short sessions the table does (`shortListed`) or does not
   (`shortUnlisted`) list. `assertReconciled` throws on the first and the last kind, so a missing holiday is never read
@@ -137,7 +137,7 @@ market order of rule 5.6 stay there.
   bars has no record. An abbreviated session moves the RTH close (and so the next date's prior close) to its table
   close. A session that closes at or before 08:30 CT leaves no RTH; a close between 08:30 and 09:30 CT would keep the
   gap and give no first-hour range (`firstHourFlag` `'early-close'`), but no ES or NQ entry of the table closes then, so
-  that case is checked only on `firstHourOf` directly. The closes are the clock times in [research/cme-calendar-check.md](research/cme-calendar-check.md)
+  that case is checked only on `firstHourOf` directly. The closes are the `closes` of the calendar table; [research/cme-calendar-check.md](research/cme-calendar-check.md) withholds the times (licence hold)
   (the last bar's end in the research-window data): for example the closes of the day after Thanksgiving,
   Christmas Eve, 3 July and the other holidays (time from data, withheld: licence), and 08:30 CT on the two days of mourning (CME
   SER-8289 and S-9499R, cited there). Outside the checked

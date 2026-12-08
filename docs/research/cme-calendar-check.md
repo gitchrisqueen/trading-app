@@ -4,6 +4,8 @@ Part of #424. Question: are the holiday and early-close table (`src/backtest/cme
 specification values (`src/backtest/cmecontracts.js`, `UNIT_OF_MEASURE` in `src/backtest/cmecontinuous.js`) right?
 They were rule-derived and `verified: false`, because CME's pages answered HTTP 403 and timed out on 2026-12-08.
 
+**Licence hold.** The Databento User Agreement treats derived information furnished to others as redistribution (#558, #568). Until Databento approves in writing, this document withholds every session clock time read from the bars, marked "time from data, withheld: licence", and any per-roll value. Times a CME notice gives (cited next to them) and the session-model definitions stay. The command below prints the withheld times locally; do not paste them back. The owner keeps a private copy of what was removed.
+
 ## What was read, and what was not
 
 - Dataset: Databento GLBX.MDP3 `ohlcv-1m` and `definition`, converted to the repo's format (196 contracts), fetched
@@ -68,7 +70,7 @@ before and ends at the time below.
 | 2020-06-30 | full session | intraday halt (time from data, withheld: licence) |
 
 A 1-minute bar prints only when a trade happened, so "last bar ends" can be a minute or two before the real halt. The
-same time repeats in every year, which is why the table reads as the halt time. The Good Friday jobs-report dates are
+same time repeats in every year, which is why the last bar's end reads as the halt time. The Good Friday jobs-report dates are
 the two Fridays the US jobs report fell on Good Friday.
 
 **Specifications.** In all 28 ES, 28 NQ and 84 GC rows: ES tick size 0.25, point value 50, unit `IPNT`, USD; NQ tick
@@ -82,7 +84,7 @@ pages that agree. The two CME notices were found through a web search on 2026-12
 excerpts only: a direct fetch of cmegroup.com timed out from the machine that ran this check, so open them before
 relying on them:
 
-- 2018-12-05: CME Special Executive Report S-8289 (equity products, abbreviated session closing 8:30 a.m. CT,
+- 2018-12-05: CME Special Executive Report SER-8289 (equity products, abbreviated session closing 8:30 a.m. CT,
   reopening 5:00 p.m. CT for trade date 6 December), <https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>.
 - 2025-01-09: CME Special Executive Report S-9499R (same hours),
   <https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf>.
@@ -105,7 +107,7 @@ and any notice for the gold halt on 2020-06-30.
   applies to ES and NQ only. `expectedDayTable(from, to, root)` keeps the entries of one root, and `futuresrun.js`
   passes the root. `verified: true` for an entry whose date is in the window above and whose behaviour the data shows
   for every root it names; false outside the window, and false for 2020-06-30, whose cause no CME notice explains.
-  The early-close clock times above are findings in this document. Issue #456 later put them in the table as
+  The early-close clock times were findings in this document and are now withheld (licence hold, note at the top). Issue #456 later put them in the table as
   `closes` (a CT minute per root), so setup detection reads them there.
 - `cmecontracts.js`: `PRODUCTS[root].verified` is true for tick size, tick value and point value. New
   `rollAnchorVerified: false` when this check was first written; #499 (below) sets it true for ES and NQ.
@@ -168,7 +170,7 @@ intraday halt (time from data, withheld: licence) on 2020-06-30. The two notices
 from the build host, so what follows was read through web search on 2026-12-08, as excerpts and press and broker
 summaries of the notices:
 
-- 2018-12-05: CME Special Executive Report S-8289, dated 2018-12-03 (<https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>).
+- 2018-12-05: CME Special Executive Report SER-8289, dated 2018-12-03 (<https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>).
   The search excerpt names the 2018-12-05 day of mourning; the 08:30 CT close of equity products and the reopening for
   trade date 6 December come from CME's press release of 2018-12-02 as quoted in the search result, and agree with the
   data.
@@ -381,7 +383,7 @@ only (records received and dated before 2025-12-01), for every roll of the three
   and ES and NQ 15:30 CT (the latest first records: time from data, withheld: licence).
 - The final flag itself comes later. Every ES and NQ roll is decided on a Friday, and its final-flag records came on
   the Sunday morning, before the Sunday 17:00 CT open. For GC, on the 18 rolls decided Monday to Thursday (36 legs)
-  the final-flag record came 44 to 132 minutes after the 17:00 CT fill; the 16 rolls decided on a Friday had it before.
+  the final-flag record came after the 17:00 CT fill (the delay is withheld: licence); the 16 rolls decided on a Friday had it before.
   So the rule uses the final-flag value, on the evidence that the same value was public at the fixed time.
 - One GC roll (decided 2023-11-23, Thanksgiving) has no final settlement for either leg: it is the one fallback.
 - This cannot be checked for holdout rolls before they are read. [futures-holdout.md](../futures-holdout.md) plans the
