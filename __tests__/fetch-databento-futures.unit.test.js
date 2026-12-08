@@ -410,12 +410,18 @@ describe('recovery and warnings', () => {
       const res = await mockFetch(() => 1)(url, init);
       if (!String(url).includes('get_range')) return res;
       const form = new URLSearchParams(String(init.body));
+      const reply = (text) => ({ ok: true, status: 200, body: Readable.toWeb(Readable.from([Buffer.from(text)])) });
+      if (form.get('schema') === 'ohlcv-1m') {
+        // one bar per id in November 2018, when both contracts were listed (a bar after ESZ2018 expired is dropped)
+        const t = BigInt(Date.UTC(2018, 10, 28, 14, 30)) * 1000000n;
+        const b = (id) => `${t},${id},${px(1)},${px(2)},${px(1)},${px(2)},5`;
+        return reply(['ts_event,instrument_id,open,high,low,close,volume', b(10), b(11)].join('\n'));
+      }
       if (form.get('schema') !== 'definition') return res;
       const head = 'ts_recv,raw_symbol,instrument_id,asset,instrument_class,expiration,min_price_increment,' +
         'unit_of_measure_qty,unit_of_measure,currency';
       const row = (id, year) => `0,ESZ8,${id},ES,F,${exp(year, 11, 21)},${px(0.25)},${px(50)},USD,USD`;
-      const text = [head, row(10, 2018), row(11, 2028)].join('\n');
-      return { ok: true, status: 200, body: Readable.toWeb(Readable.from([Buffer.from(text)])) };
+      return reply([head, row(10, 2018), row(11, 2028)].join('\n'));
     });
     const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
     const opts = base({ out, roots: 'ES' });
@@ -464,6 +470,52 @@ describe('recovery and warnings', () => {
     expect(noted).toEqual([expect.stringContaining('ESZ2018 (id 10) 2018-12-21T14:30:00.000Z to 2018-12-21T13:30')]);
     const defsCsv = fs.readFileSync(path.join(out, 'definitions.csv'), 'utf8');
     expect(defsCsv).toContain(`,${Date.UTC(2018, 11, 21, 13, 30)},`);
+  });
+
+  test('an id reused as a spread after its outright expired: versions by time, manifest and log (#483)', async () => {
+    const { dataRoot, out } = setup();
+    const ns = (y, m, d, h = 0) => BigInt(Date.UTC(y, m, d, h)) * 1000000n;
+    const fetchImpl = jest.fn(async (url, init) => {
+      const res = await mockFetch(() => 1)(url, init);
+      if (!String(url).includes('get_range')) return res;
+      const form = new URLSearchParams(String(init.body));
+      const reply = (text) => ({ ok: true, status: 200, body: Readable.toWeb(Readable.from([Buffer.from(text)])) });
+      const schema = form.get('schema');
+      if (schema === 'definition') {
+        const head = 'ts_recv,raw_symbol,instrument_id,asset,instrument_class,expiration,min_price_increment,' +
+          'unit_of_measure_qty,unit_of_measure,currency';
+        const row = (t, raw, cls, e) => `${t},${raw},10,ES,${cls},${e},${px(0.25)},${px(50)},USD,USD`;
+        return reply([head, row(ns(2025, 8, 1), 'ESZ5', 'F', exp(2025, 10, 10)),
+          row(ns(2025, 10, 20), 'ESZ5-ESH6', 'S', exp(2025, 11, 19))].join('\n'));
+      }
+      if (schema === 'statistics') {
+        return reply(['ts_ref,instrument_id,stat_type,price,stat_flags', `${ns(2025, 10, 5)},10,3,${px(100)},1`,
+          `${ns(2025, 10, 25)},10,3,${px(1)},1`].join('\n'));
+      }
+      const b = (t) => `${t},10,${px(1)},${px(2)},${px(1)},${px(2)},5`;
+      return reply(['ts_event,instrument_id,open,high,low,close,volume', b(ns(2025, 10, 5, 15)),
+        b(ns(2025, 10, 12, 15)), b(ns(2025, 10, 27, 15))].join('\n'));
+    });
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
+    const lines = [];
+    const run = await fetchScript.run(base({ out, roots: 'ES' }), {
+      client, apiKey: KEY, now: NOW, dataRoot, log: (m) => lines.push(m),
+    });
+    expect(run.manifest.summary).toMatchObject({
+      bar_rows: 1,
+      dropped_bar_rows: 2,
+      dropped_bar_rows_by_reason: { unknown_instrument: 0, not_outright: 1, outside_life: 1 },
+      settlements: 1,
+      settlements_dropped: { unknown_instrument: 0, not_outright: 1, outside_life: 0, other_version: 0 },
+    });
+    expect(run.manifest.reused_instrument_ids).toEqual({ count: 1, ever_outright: [{ instrument_id: '10', versions: [
+      { raw_symbol: 'ESZ5', instrument_class: 'F', asset: 'ES', start: '2025-09-01T00:00:00.000Z',
+        contract: 'ESZ2025' },
+      { raw_symbol: 'ESZ5-ESH6', instrument_class: 'S', asset: 'ES', start: '2025-11-20T00:00:00.000Z',
+        contract: null },
+    ] }] });
+    expect(lines).toContain('ES: 1 instrument ids reused over time, 1 of them an outright at some time (listed in ' +
+      'the manifest)');
   });
 
   test('--convert-only refuses a missing or incomplete raw folder, a used output and --price-only', async () => {
