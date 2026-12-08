@@ -642,6 +642,33 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // CME sessions, calendar, contract facts and roll schedule (issue #424, part 424a).
+        // Measured 100 / 100 / 100 / 100 (sessions, contracts), 98.93 / 98 / 100 / 100 (calendar) and
+        // 100 / 98.18 / 100 / 100 (rolls).
+        "**/src/backtest/cmesessions.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/cmecontracts.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/cmecalendar.js": {
+            "statements": 97,
+            "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/backtest/cmerolls.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
         // Instrument-agnostic back-adjustment (issue #409). Measured 98.33 / 97.56 / 100 / 100.
         "**/src/backtest/backadjust.js": {
             "statements": 97,
