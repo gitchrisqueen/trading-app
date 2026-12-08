@@ -612,7 +612,9 @@ node scripts/data/check-cme-calendar.js --data data/cme --roll-settle
   same command run at the previous master commit. They read bar times and definitions only, which this rule does not
   touch.
 - **`--roll-settle`:** the series' gap now equals the settlement spread on every roll that has one, so the difference
-  is 0 ticks on all of them. No tolerance was changed.
+  is 0 ticks on all of them. Since #555 the roll's gap is the settlement spread, so these 0-tick differences hold by
+  construction and show only that the wiring and the fallback count are right; the independent minute-against-spread
+  agreement is the #547 table above, made under the minute rule, and the count lines below. No tolerance was changed.
 
 | Root | Rolls | From the settlement spread | Fallbacks (minute rule) | Rolls with difference 0 | Rolls with any other difference |
 |---|---|---|---|---|---|
@@ -622,6 +624,19 @@ node scripts/data/check-cme-calendar.js --data data/cme --roll-settle
 
 The report still shows GC as "not passed", because a roll with no settlement does not pass that check; it is the
 fallback counted above. The per-roll rows of this re-run are not published here (licence hold); only counts are.
+
+The same command also prints the independent check, which the rule does not make true by construction: on the rolls
+that took their gap from the settlement spread, how many reference-minute gaps are within the root's tolerance of it.
+
+| Root | Rolls with a settlement spread | Reference-minute gap within tolerance | Beyond tolerance | Tolerance (ticks) |
+|---|---|---|---|---|
+| ES | 28 | 28 | 0 | 4 |
+| NQ | 28 | 16 | 12 | 4 |
+| GC | 34 | 33 | 1 | 10 |
+
+These are the pass and fail counts of the #547 table above, as expected: the reference minute and the settlements did
+not change, only which of them sets the gap. Under the new rule the 12 NQ rolls and the 1 GC roll beyond tolerance no
+longer carry the minute gap into the series.
 
 ## For the freeze PR (calendar and specifications)
 

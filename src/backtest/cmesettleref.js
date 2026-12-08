@@ -38,7 +38,8 @@ class SettleRefError extends Error {
 
 /**
  * Index of the FINAL settlements (stat_flags bit 0): `symbol|date` to price. A row without the flag is ignored. A row
- * dated on or after `lastDay` ('YYYY-MM-DD', the reader's last day) is refused: the reader never returns one.
+ * dated on or after `lastDay` ('YYYY-MM-DD', the reader's last day) is refused: the reader never returns one. Two final
+ * rows for one contract and date are refused (the converter keeps one; none would silently win).
  * @param {Array<{symbol, sessionDate, price, flags}>} rows  from futuresguard.js `loadFuturesSettlements`
  * @param {string} lastDay
  * @returns {Map<string, number>}
@@ -61,7 +62,11 @@ function finalSettlements(rows, lastDay) {
             throw new SettleRefError('BAD_SETTLEMENTS', `the final settlement of ${r.symbol} on ${r.sessionDate} ` +
                 'is not a positive number');
         }
-        index.set(`${r.symbol}|${r.sessionDate}`, r.price);
+        const key = `${r.symbol}|${r.sessionDate}`;
+        if (index.has(key)) {
+            throw new SettleRefError('BAD_SETTLEMENTS', `two final settlements for ${r.symbol} on ${r.sessionDate}`);
+        }
+        index.set(key, r.price);
     }
     return index;
 }
@@ -91,6 +96,10 @@ function assumedPublishedMs(root, date, publishedAtCt = PUBLISHED_AT_CT) {
  */
 function settlementRolls({root, schedule, settlements, publishedAtCt = PUBLISHED_AT_CT}) {
     if (!(settlements instanceof Map)) throw new SettleRefError('BAD_SETTLEMENTS', 'settlements must be a Map');
+    const minute = publishedAtCt[root];
+    if (!Number.isInteger(minute) || minute < 0 || minute >= 24 * 60) {
+        throw new SettleRefError('BAD_ROOT', `no publication time for root ${root}`);
+    }
     const rolls = [];
     const fallbacks = [];
     for (const s of schedule.rolls) {
@@ -113,8 +122,7 @@ function settlementRolls({root, schedule, settlements, publishedAtCt = PUBLISHED
         }
         rolls.push({atMs, from: s.from, to: s.to, gap: oldPrice - newPrice});
     }
-    const minute = publishedAtCt[root];
-    const clock = `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')} CT`;
+    const clock =`${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')} CT`;
     return {rolls, reference: {rule: RULE, root, published_at_ct: clock, rolls: rolls.length,
         from_settlement: rolls.length - fallbacks.length, fallbacks: fallbacks.length, fallback_rolls: fallbacks}};
 }

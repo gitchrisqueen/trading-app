@@ -172,6 +172,28 @@ describe('check script', () => {
         expect(text).toContain('ES: every roll uses the minute rule (no settlement reference)');
     });
 
+    test('minuteVsSpreadCounts: the reference-minute gap against the spread, on settled rolls only (#555)', () => {
+        const given = (minuteGap, gapPoints) => ({gap: gapPoints, minuteGap, gapSource: 'given'});
+        // 4 ticks off is within ES's tolerance, 4.25 ticks is beyond; a fallback roll is not counted
+        const rolls = [given(2.5, 2.5), given(3.5, 2.5), given(-1, 0.0625), {gap: 1}, given(NaN, 1)];
+        expect(settle.minuteVsSpreadCounts(rolls, 'ES', 0.25)).toEqual({root: 'ES', tolerance: 4, settled: 3,
+            within: 2, beyond: 1});
+        expect(settle.minuteVsSpreadCounts([], 'GC', 0.1)).toEqual({root: 'GC', tolerance: 10, settled: 0, within: 0,
+            beyond: 0});
+        expect(() => settle.minuteVsSpreadCounts(rolls, 'ES', 0)).toThrow(/tickSize/);
+        expect(() => settle.minuteVsSpreadCounts(rolls, 'CL', 0.01)).toThrow(/no tolerance/);
+    });
+
+    test('--roll-settle says its differences are 0 by construction and prints the independent counts (#555)', () => {
+        const rolls = ROLLS.map((r) => Object.assign({}, r, {minuteGap: r.gap + 0.25, gapSource: 'given'}));
+        const load = () => ({rolls, schedule: {rolls: SCHEDULE}});
+        const text = script.rollSettle({dataset: 'set', roots: ['ES'], load, readSettlements: () => SETTLEMENTS});
+        expect(text).toContain('are 0 by construction');
+        expect(text).toContain('ES: 2 rolls with a settlement spread, 2 with the reference-minute gap within 4 ticks ' +
+            'of it, 0 beyond');
+        expect(text).not.toContain(String(SECRET_PRICE));
+    });
+
     test('--roll-settle prints the roll reference counts of each series, counts only (#555)', () => {
         const reference = {rule: 'final-settlement-spread', root: 'GC', published_at_ct: '12:35 CT', rolls: 35,
             from_settlement: 34, fallbacks: 1, fallback_rolls: [{decision_date: '2023-11-23'}]};

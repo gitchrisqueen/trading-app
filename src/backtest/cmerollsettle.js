@@ -8,8 +8,10 @@
  * `scripts/data/check-cme-calendar.js --roll-settle`; the results are in docs/research/cme-calendar-check.md.
  *
  * Under #547 each roll of `cmecontinuous.js` took its gap from ONE 1-minute close on each contract (the reference
- * minute); since #555 the series takes it from the final settlement spread below, and this check then shows 0 on every
- * roll that has both settlements. The exchange publishes one final settlement per contract and trade date. For the
+ * minute); since #555 the series takes it from the final settlement spread below, so this check shows 0 on every roll
+ * that has both settlements BY CONSTRUCTION: it then proves only the wiring and the fallback count. The independent
+ * minute-against-spread agreement is `minuteVsSpreadCounts` (and the #547 table, made under the minute rule).
+ * The exchange publishes one final settlement per contract and trade date. For the
  * trade date of the session the roll was decided in, this module compares the two:
  *   - the minute gap in ticks is the report of #539: OLD close minus NEW close, over the tick size;
  *   - the settlement spread in ticks is on the same side: OLD final settlement minus NEW final settlement, over the
@@ -102,6 +104,22 @@ function rollSettleCounts(rows, root) {
         pass: rows.length > 0 && count(STATUS.PASS) === rows.length};
 }
 
+/**
+ * Since #555 a roll that has both settlements takes its gap from them, so `rollSettleRows` compares the spread with
+ * itself (0 by construction). The independent check of #547 lives on here: over the rolls whose gap came from the
+ * settlements (`gapSource: 'given'`, `minuteGap` kept), how many reference-minute gaps are within the root's tolerance
+ * of the spread. Counts only.
+ * @returns {{root, tolerance, settled: number, within: number, beyond: number}}
+ */
+function minuteVsSpreadCounts(rolls, root, tickSize) {
+    if (!(tickSize > 0)) throw new RangeError('tickSize must be above 0');
+    const tolerance = TOLERANCE_TICKS[root];
+    if (tolerance === undefined) throw new RangeError(`no tolerance for root ${root}`);
+    const settled = rolls.filter((r) => r.gapSource === 'given' && Number.isFinite(r.minuteGap));
+    const within = settled.filter((r) => Math.abs(round6((r.minuteGap - r.gap) / tickSize)) <= tolerance).length;
+    return {root, tolerance, settled: settled.length, within, beyond: settled.length - within};
+}
+
 const num = (v) => (v === null ? 'none' : String(v));
 
 /** Markdown for the rows of several roots: one count line and one table per root. */
@@ -126,4 +144,4 @@ function formatRollSettleReport(reports) {
 }
 
 module.exports = {TOLERANCE_TICKS, BOUNDARY_DAY, STATUS, finalSettlementIndex, rollSettleRows, rollSettleCounts,
-    formatRollSettleReport};
+    minuteVsSpreadCounts, formatRollSettleReport};

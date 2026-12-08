@@ -194,6 +194,12 @@ describe('inputs and the holdout', () => {
         expect(ref.finalSettlements([final('ESH4', '2024-03-05', 0, 6)], '2025-12-01').size).toBe(0);
         expect(code(() => ref.settlementRolls({root: 'ES', schedule: {rolls: []}, settlements: {}})))
             .toBe('BAD_SETTLEMENTS');
+        // two final rows for one contract and date refuse; a non-final duplicate is ignored
+        expect(bad([final('ESH4', '2024-03-05', 1), final('ESH4', '2024-03-05', 1)])).toBe('BAD_SETTLEMENTS');
+        expect(bad([final('ESH4', '2024-03-05', 1), final('ESH4', '2024-03-05', 2, 6)])).toBe('allowed');
+        // a publication-time table without the root refuses before any roll, even when every roll would fall back
+        expect(code(() => ref.settlementRolls({root: 'ES', schedule: {rolls: []}, settlements: new Map(),
+            publishedAtCt: {GC: 755}}))).toBe('BAD_ROOT');
         const {schedule, minuteBars} = fixture();
         expect(code(() => cont.continuousSeries({minuteBars, schedule, settlements: SETTLED}))).toBe('BAD_SCHEDULE');
     });

@@ -57,6 +57,10 @@ new contract. `continuousSeries({..., settlements, root})` applies it (`src/back
 - **What else changes.** Only the gap, so only the offset and the adjusted prices after the roll. The applied roll
   keeps its reference minute and both reference closes, and also records `minuteGap` and `gapSource: 'given'`. Fills
   at a roll are unchanged: the run fills at the next open (`rollOpens`), and `rollFills` prices on the reference closes.
+- **The join.** The spread is taken at settlement time, not on the last minute before the roll. Whatever the two
+  contracts' basis moved between the settlement and that last minute now shows as a small step in the adjusted series
+  at the join (the minute rule left only the new contract's own move there). The series stays causal; the step is a
+  known limitation of a settlement-based reference.
 - **Publication time: an assumption.** The converted `settlements.csv` has no publication time, and the dataset does
   not change, so a settlement is taken as published at a fixed US Central time on its trade date: **GC 12:35 CT, ES and
   NQ 15:30 CT** (`PUBLISHED_AT_CT`, daylight-saving aware). The value used is the dataset's final-flag settlement; the
@@ -132,9 +136,9 @@ npx jest __tests__/backtest.cmecontinuous.unit.test.js __tests__/backtest.cme.un
 | `BAD_DEFINITION` | a tick or point value is not a positive decimal | Check the definition |
 | `NO_REFERENCE` (`BackAdjustError`) | the two contracts share no minute within `maxLookbackBars` before a roll | Fetch the missing bars; raise `maxLookbackBars` only on evidence of a long closure |
 | `NO_DATA_AFTER_ROLL` (`BackAdjustError`) | the new contract has no bar at or after its roll | Fetch the missing bars |
-| `SETTLEMENT_AFTER_FILL` (`SettleRefError`) | a settlement used is assumed published at or after its roll | Do not move the time to pass; the rule needs a new ruling |
+| `SETTLEMENT_AFTER_FILL` (`SettleRefError`) | a settlement used is assumed published at or after its roll | Do not move the time to pass; stop and raise it on #555 (the rule needs a new ruling) |
 | `HOLDOUT` (`SettleRefError`) | a settlement row is dated on or after the series' ceiling | Read settlements through `loadFuturesSettlements` |
-| `BAD_SETTLEMENTS`, `BAD_ROOT` (`SettleRefError`) | a malformed settlement row, a final settlement that is not a positive number, or no root | Fix the input |
+| `BAD_SETTLEMENTS`, `BAD_ROOT` (`SettleRefError`) | a malformed settlement row, a final settlement that is not a positive number, two final settlements for one contract and date, or no root (or no publication time for it) | Fix the input |
 | `ExpiryError` (`CONTRACT_EXPIRING`, `NO_NEXT_CONTRACT`, `NO_EXPIRY_DATE`) | from the schedule: the next contract is in its last 5 trade dates, or none is listed | Fix the contract list or dates |
 | `FactsError` (`NO_FEE`, `BAD_FEE`, `MISMATCH`) | a fee entry is missing, null or not a number of 0 or more; a definition disagrees with the specification | Fix the table or the definition |
 
