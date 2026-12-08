@@ -214,16 +214,20 @@ describe('README.md', () => {
         expect(text).toMatch(/systemd-run --user --collect/);
     });
 
-    test('says who reads ALERT and STATUS, and that the journal keeps 7 days', () => {
+    test('says who reads ALERT and STATUS, where it is recorded, and how to check journal retention', () => {
         expect(text).toMatch(/ALERT/);
         expect(text).toMatch(/STATUS/);
-        expect(text).toMatch(/coordinator'?s daily pass/);
-        expect(text).toMatch(/7 days/);
+        expect(text).toMatch(/operator's daily read/);
+        expect(text).toMatch(/the operator's own log/);
+        expect(text).toMatch(/MaxRetentionSec=/);
+        expect(text).toMatch(/journalctl --user --disk-usage/);
+        expect(text).toContain("journalctl --user -u carry-shadow.service --since '-25h' --no-pager | grep -E " +
+            "'ALERT carry-shadow|STATUS carry-shadow|\\[OrderLog\\] ALERT'");
     });
 
     test('has the leaked-key plan and the rotation rule', () => {
-        expect(text).toMatch(/rotates the key in 1Password and on Deribit/);
-        expect(text).toMatch(/agent-secret run/);
+        expect(text).toMatch(/secret manager writes the new EnvironmentFile \(mode 0600\) without printing a value/);
+        expect(text).not.toMatch(/coordinator|1Password|agent-secret|7 days/);
         expect(text).toMatch(/only while the unit is stopped/);
         expect(text).toMatch(/partial last line/);
     });

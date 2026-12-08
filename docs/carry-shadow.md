@@ -83,7 +83,7 @@ An `[OrderLog] ALERT | Could not write an order event (<kind>) ...` line means t
 the kind is `order_sent`, `order_accepted`, `fill` or `position`, the next reconcile compares against an incomplete
 log: check the exchange position against the last `position` line, and reset with the kill switch if they differ.
 
-The person who runs the test-network accounts (#401) owns these alerts and reads the unit journal every day (see the unit README, "Who reads it, and when").
+The operator (the person who holds the test sub-account's key) owns these alerts and reads the unit journal every day, and records the result in the operator's own log (see the unit README, "Who reads it, and when").
 
 ## Orders, in short
 

@@ -57,8 +57,8 @@ Use the key of the dedicated carry sub-account only. Never put a main-account ke
 1. Make the dedicated clone at a reviewed commit, and check that `git status --porcelain` prints nothing.
 2. Create the state folder owner-only, for example `install -d -m 0700 <STATE_DIR>`. A missing log folder stops the
    shadow with exit code 2 and a raw `ENOENT`, so create it first.
-3. Write `<ENV_FILE>` with `umask 077`, so it is mode 0600, without printing any value. Put the key in through a
-   secret manager, never by typing it into a shell history.
+3. Write `<ENV_FILE>` with `umask 077`, so it is mode 0600. Your secret manager writes the EnvironmentFile (mode 0600)
+   without printing a value: never type the key into a shell history.
 4. Copy `carry-shadow.service` into the user unit folder, replace the placeholders in the copy, and run
    `systemctl --user daemon-reload`. Check the copy with `systemd-analyze --user verify` on the installed file.
 5. Lingering lets the unit run with no login session: `loginctl enable-linger <user>` (usually needs root); check it with
@@ -128,13 +128,18 @@ Enable the unit for boot (`systemctl --user enable carry-shadow.service`) only a
 
 ## Who reads it, and when
 
-The `ALERT` and `STATUS` lines go to the unit's journal, and nothing pages anyone. The operator reads that journal
-every day; in our setup that is the coordinator's daily pass. The journal keeps only what journald's `MaxRetentionSec=`
-and `SystemMaxUse=` allow (assumed 7 days here, not guaranteed: check yours with `journalctl --user --disk-usage` and
-`journald.conf`), so a day not read can be lost.
+The `ALERT` and `STATUS` lines go to the unit's journal, and nothing pages anyone. The operator is the person who
+holds the test sub-account's key. The operator's daily read is the command below, and the result of each day's read is
+recorded in the operator's own log.
+
+The journal keeps only what journald's `MaxRetentionSec=` and `SystemMaxUse=` allow, so a day not read can be lost.
+Check the retention on your host (`journalctl --user --disk-usage`, and `MaxRetentionSec=` in `journald.conf` or its
+drop-ins), and read the journal at least once inside that window.
+
+The daily read, run by the operator:
 
 ```bash
-journalctl --user -u carry-shadow.service --since "24 hours ago" | grep -E 'ALERT|STATUS'
+journalctl --user -u carry-shadow.service --since '-25h' --no-pager | grep -E 'ALERT carry-shadow|STATUS carry-shadow|\[OrderLog\] ALERT'
 ```
 
 A healthy day leaves one `STATUS carry-shadow <date> mode=orders outcome=<outcome> ...` line by about 08:02 UTC. Read
@@ -183,9 +188,10 @@ If the key may have leaked, in this order. Flatten first: once the key is revoke
 3. Wait for the journal line `the kill switch closed the position; exiting`. If a `did not close` ALERT shows,
    close the position on the test site by hand.
 4. Stop the unit if it is still running, and delete the kill-switch file.
-5. The owner rotates the key in 1Password and on Deribit (the test network's own site).
-6. The EnvironmentFile is rewritten through `agent-secret run`, or any secret manager that never prints the value:
-   write it with `umask 077`, and check `stat -c %a <ENV_FILE>` prints 600.
+5. The operator revokes and recreates the key on the test site (Deribit's test network) and in whatever secret store
+   holds it.
+6. Your secret manager writes the new EnvironmentFile (mode 0600) without printing a value: run `umask 077` first,
+   then redirect from the store's read command into `<ENV_FILE>`, and check `stat -c %a <ENV_FILE>` prints 600.
 7. Run `--preflight` again, then start the unit.
 
 ## Order log
@@ -202,5 +208,5 @@ A reader of the log skips a partial last line: a kill mid-write can leave one, a
 2. To keep deciding without orders, run `--dry-run` against a new log (see "Rehearsal"), not the real one.
 3. To remove it: `systemctl --user disable carry-shadow.service`, delete the installed copy, run
    `systemctl --user daemon-reload`, and revert the change that added the order mode (#406). Nothing else in the
-   repository reads `CARRY_SHADOW_*` or the carry log. Delete the key at the owner's discretion, in 1Password and on
+   repository reads `CARRY_SHADOW_*` or the carry log. Delete the key at the operator's discretion, in your secret manager and on
    the test site.
