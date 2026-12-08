@@ -52,7 +52,9 @@ Backtest only: nothing places an order or talks to an exchange.
    `assertReconciled` against the calendar table of `cmecalendar.js`: a weekday with no bars and no table entry, or an
    unlisted short session, stops the run (pre-registration section 2). Weekdays before the first or after the last
    trade date with bars count too, so data that starts late or ends early inside the range is refused (`CALENDAR`).
-   The table is still rule-derived and unverified (#435, #456).
+   The table's dates and early-close times are checked against the research-window data
+   ([research/cme-calendar-check.md](research/cme-calendar-check.md)); an entry outside that window is
+   `verified: false`, and each setup record says so in `calendarVerified`.
 4. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
    `definitions.csv`, each checked by `definitionToContract`. `frontMonthSchedule` rolls on volume at a session's close,
    effective at the next open, never back, and never holds a contract on its last 5 trade dates, counted from the last
@@ -151,8 +153,10 @@ range (`gapSkipped`, `firstHourFlag`; [cme-sessions.md](cme-sessions.md)).
 - **First hour (rule 5.7, P15 `record`).** `tradelog.csv` of a futures run, and the walk-forward's `trades.csv`, add
   `first_hour`: true when the entry filled from 08:30 to before 09:30 CT on its trade date. It decides nothing. GC has
   no RTH, so it is empty there.
-- Early closes are not passed to the setups: on a short day the prior close is the last printed bar, which is what rule
-  5.3 asks for; the calendar check stops a run on an unlisted short session (#456 tracks the rest).
+- The reconciled calendar gives the setups each date's session close (an abbreviated day ends at its table close, not
+  16:00 CT). The record carries the prior-close bar time and the prior RTH minute count; a truncated or holed prior RTH
+  gives no gap (`gapSkipped`), and a partial first hour gives no first-hour range (`firstHourFlag`). See
+  [cme-sessions.md](cme-sessions.md).
 
 ## Running the six configs
 

@@ -107,8 +107,10 @@ market order of rule 5.6 stay there.
   the session calendar, so it is 14:30 to 21:00 UTC in winter and 13:30 to 20:00 UTC in summer. **GC has no verified
   RTH, so no gap setup is ever produced for it** (P14): `buildSetups` returns an empty list.
 - **Prior close and open (rule 5.3).** The prior close is the close of the last 1-minute bar that ends at or before
-  the RTH close of the previous trade date that has RTH bars. A date with no bars (a holiday) or with no RTH bars is
-  skipped, so the Tuesday after a Monday holiday gaps from Friday. An early close uses its own last bar. The open is
+  the RTH close of the previous trade date that has RTH bars. A date the calendar lists closed for the root, or a
+  date whose session ends at or before 08:30 CT, is skipped, so the Tuesday after a closed Monday gaps from Friday. A
+  weekday the calendar says has RTH but the data does not (a hole) is not skipped: the next date has no gap
+  (`gapSkipped` `'prior-day-missing'`, below). An early close uses its own last bar. The open is
   the open of the first 1-minute bar at or after 08:30 CT, so with no 08:30 bar it is the 08:31 bar's open.
 - **Gap (rule 5.4).** `gap = open - priorClose`; it is `UP` at `gap >= minGapAtr x ATR`, `DOWN` at the mirror, else
   none (`minGapAtr` is 0.25, P12, an assumption). With no ATR (null, 0) there is no direction. `dailyAtrBefore(daily,
@@ -133,8 +135,9 @@ market order of rule 5.6 stay there.
   from the trade dates it loaded.
 - **Holidays and early closes.** Section 5 gives a holiday no behaviour, so none is added: a trade date with no RTH
   bars has no record. An abbreviated session moves the RTH close (and so the next date's prior close) to its table
-  close. A session that closes at or before 08:30 CT leaves no RTH; one before 09:30 CT keeps the gap but gives no
-  first-hour range. The closes are the clock times in [research/cme-calendar-check.md](research/cme-calendar-check.md)
+  close. A session that closes at or before 08:30 CT leaves no RTH; a close between 08:30 and 09:30 CT would keep the
+  gap and give no first-hour range (`firstHourFlag` `'early-close'`), but no ES or NQ entry of the table closes then, so
+  that case is checked only on `firstHourOf` directly. The closes are the clock times in [research/cme-calendar-check.md](research/cme-calendar-check.md)
   (the last bar's end in the research-window data): for example 12:15 CT for ES and NQ on the day after Thanksgiving,
   Christmas Eve and 3 July, 12:00 CT on the other holidays, 08:30 CT on the two days of mourning. Outside the checked
   window the entry carries the time of the same day in it and stays `verified: false`; each record says so in

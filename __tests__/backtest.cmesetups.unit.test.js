@@ -231,7 +231,7 @@ describe('first hour (rules 5.7 and no look-ahead)', () => {
         expect(setups.firstHourAt({firstHour: null}, Date.now())).toBeNull();
     });
 
-    test('an early close before 09:30 CT leaves no first-hour range, and the gap still stands', () => {
+    test('an RTH that closes before 09:30 CT leaves no first-hour range (flag early-close)', () => {
         const rth = setups.rthWindow('ES', '2024-11-29', 9 * 60); // a close the table has no ES day for: direct
         const day = flat('2024-11-29T14:30:00Z', '2024-11-29T15:00:00Z', 250); // 08:30 to 09:00 CT
         expect(setups.firstHourOf({rth, bars: day}, 0)).toMatchObject({firstHour: null, flag: 'early-close',
