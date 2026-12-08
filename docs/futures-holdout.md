@@ -138,7 +138,7 @@ The first attempt (`n` is the `lines` the first check prints):
 git fetch origin
 npm run eval:futures-log -- --against origin/master        # post `lines` (n) and `log head` on #441
 timeout --signal=TERM 4h env NODE_OPTIONS=--max-old-space-size=12000 npm run eval:futures-holdout -- --sets <sets file> --score <score file>
-npm run eval:futures-log -- --expect-lines <n + 1>          # post the new `lines` and `log head` on #441
+npm run eval:futures-log -- --expect-lines <n + 2>          # the read line and the emission-begin line; post the new `lines` and `log head` on #441
 ```
 
 The one re-run, only when the rule below allows it (`n` is again the `lines` the first check prints, now including
@@ -149,7 +149,7 @@ git fetch origin
 npm run eval:futures-log -- --against origin/master        # post `lines` (n) and `log head` on #441
 npm run eval:futures-holdout -- --log-rerun-cause "<cause>"   # then record the cause in the Decision-Log
 timeout --signal=TERM 4h env NODE_OPTIONS=--max-old-space-size=12000 npm run eval:futures-holdout -- --sets <same sets file> --score <same score file>
-npm run eval:futures-log -- --expect-lines <n + 2>          # the cause line and the read line; post both values
+npm run eval:futures-log -- --expect-lines <n + 3>          # the cause, read and emission-begin lines; post both values
 ```
 
 The recompute of gate item 9 runs inside this command, before the guard call, so it counts against the timeout;
@@ -169,14 +169,15 @@ Before starting, check free disk space and memory: a replay that fails for lack 
 
 | Path | What | Committed |
 |---|---|---|
-| `eval/futures-access.jsonl` | One line for the read (and one for a re-run's cause) | Yes, with the report |
+| `eval/futures-access.jsonl` | One line for the read, one for the start of emission (and one for a re-run's cause) | Yes, with the report |
 | `eval/futures-holdout/<attempt>.record.json` | The record of the read: attempt id, approval id, commit, frozen commit, the pre-registration's sha256, dataset manifest sha256, the six config sha256s, the sets file and its sha256, the score record's path and sha256, the window and the logged range, the access-log line hashes (the read line, the head before it, a re-run's cause line), start, end of reads and end times, status, and the result file's sha256 | Yes, with the report |
 | `eval/futures-holdout/<attempt>.emitted` | The emission marker | Yes |
 | `eval/futures-holdout/<attempt>.result.json` | The classification, H1 to H5 and every figure | Yes |
 | `runs/<attempt>/<cell>/` | Each cell's run folder (ledger, orders, manifest); `runs/<attempt>/replay-output.log` holds the console lines held during the replays | No (`runs/` is ignored) |
 
-The record is written as `pending` before the guard call, `reading` after it, `replayed` when the replays end,
-`emitting` once the marker exists and `finished` with the result. It may also say `interrupted`, `failed`,
+The record is written as `pending` before the guard call, `reading` after it, `replayed` when the replays end. Then
+the `emission-begin` line goes into the access log, the marker is created, and the record says `emitting`, then
+`finished` with the result. It may also say `interrupted`, `failed`,
 `interrupted-after-emission` or `failed-after-emission`, with the error. Attempt ids are `fsd-holdout-a1` and, for
 the one re-run, `fsd-holdout-a2`. No trial is written to the ledger: the read is in the access log.
 
@@ -213,10 +214,18 @@ The command enforces the rule from the access log and the records, never from a 
   record all refuse before any read. Restoring the exact bytes reopens the one re-run. The marker, result file and run
   folders need no pin of their own: the cause is logged only while none of them exists, and a marker or folder that
   appears afterwards blocks the re-run. The re-run's record keeps the pin as `rerun_of.first_record_sha256`.
-  Limit: the pin starts when the cause is logged. It closes the window after the cause only. A record and marker
-  rewritten before the cause is logged (an edited record, a deleted marker, result and run folders) are accepted and
-  then pinned as they stand: the access log's chain covers only the read line and the cause line, so nothing in it
-  shows that emission began. That window is open until issue #541 lands.
+- Before the marker exists, the command appends a chained `emission-begin` line to the access log (issue #541). It
+  names the attempt and carries the sha256 of the attempt's record as it stands. A chain that holds that line for the
+  first attempt makes the attempt final, whatever its record, marker, result file and run folders say: the cause is
+  refused, and so is a re-run, with `READ_SPENT`, even when the files were edited or deleted to look like an
+  interruption. An attempt that failed before emission began has no such line and still logs a cause and re-runs once.
+  The line is written after the replays end and before any output, so a refusal at that step leaves no marker and
+  no output. If the line is written and a later step fails, the attempt is spent. A begin line with no read line
+  before it, or for an attempt that has no read line, makes the log inconsistent (`LOG_INCONSISTENT`).
+  Threat model: the host operator is trusted. These controls catch accidents, stale state and silent edits; they do
+  not stop a deliberate forger with write access to the log, who can rewrite the whole unkeyed chain. That case is
+  covered by comparing the log with the values posted on the issue (`--expect-lines`, `--expect-head`) and by
+  committing the records with the report.
 - Any attempt that emitted a result is final, pass or fail.
 
 ### When an attempt is final

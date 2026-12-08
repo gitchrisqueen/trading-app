@@ -23,11 +23,18 @@
  *
  * How "emitted" is detected. While the cells replay, the trades stay in memory and every console line (the engine's
  * risk-limit lines among them) is held in a buffer, so nothing about a result is printed or saved. When the replays
- * end, the record is written (status `replayed`), then the emission marker `<attempt>.emitted` (created with O_EXCL),
- * then the record again (`emitting`). Only after that are run folders, figures, the result file and the printout
- * written. An attempt with a marker, a result file, run folders or a record past `replayed` is final. An exception
- * in a cell's replay (a data gap, an engine error) is a result too: it is written as "not run" and is final. Only an
- * exit with nothing emitted (a signal, a kill, a failure to write the record) leaves a re-run possible.
+ * end, the record is written (status `replayed`), then the chained `emission-begin` line goes into the access log
+ * (issue #541; it carries the attempt and the record's sha256), then the emission marker `<attempt>.emitted`
+ * (created with O_EXCL), then the record again (`emitting`). Only after that are run folders, figures, the result
+ * file and the printout written. An attempt with a marker, a result file, run folders or a record past `replayed`
+ * is final. An exception in a cell's replay (a data gap, an engine error) is a result too: it is written as "not
+ * run" and is final. Only an exit with nothing emitted (a signal, a kill, a failure to write the record) leaves a
+ * re-run possible.
+ * A chain that holds `emission-begin` for an attempt's read makes that attempt final, whatever the marker, record,
+ * result file and run folders say: those files can be edited or deleted, the chain cannot be, unnoticed. Threat
+ * model: the host operator is trusted. This catches accidents, stale state and silent edits; a deliberate forger who
+ * can rewrite the whole log is caught only by comparing it with the values posted outside the repo (--expect-lines,
+ * --expect-head of `npm run eval:futures-log`).
  *
  * The out-of-sample gate (section 7 item 1; the coordinator's ruling of 2026-12-08 on #525): the read is refused
  * unless the committed score record of the `fsd-score` run shows the pooled result and A8 passed, and names the
@@ -60,6 +67,8 @@ const APPROVAL_ID = 't28-futures-sd-holdout-2026-12-08';
 /** The first attempt and the one re-run the ruling allows. There is no third. */
 const ATTEMPTS = Object.freeze(['fsd-holdout-a1', 'fsd-holdout-a2']);
 const WRITER = 'fsd-holdout';
+/** The access-log event that says an attempt's output is about to begin (issue #541). */
+const EMISSION_BEGIN = 'emission-begin';
 /** Section 1 and section 7 item 2: the holdout, `to` exclusive. */
 const HOLDOUT_WINDOW = Object.freeze({from: guard.FUTURES_BOUNDARY_MS, to: Date.UTC(2026, 11, 7)});
 const DOC_PATH = 'docs/go-no-go/preregistration-futures.md';
@@ -545,7 +554,10 @@ function attemptFiles(recordDir, out, attempt) {
         runs: fs.existsSync(f.runs)};
 }
 
-/** The access log's lines under the approval id: reads (allowed guard calls) and re-run causes, with their hashes. */
+/**
+ * The access log's lines under the approval id, with their hashes: reads (allowed guard calls), re-run causes and
+ * emission-begin lines (issue #541: the attempt is about to create its marker, so its output has begun).
+ */
 function logState(evalDir) {
     const file = path.join(evalDir, guard.LOG_FILE);
     const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
@@ -554,23 +566,46 @@ function logState(evalDir) {
     const lines = text === '' ? [] : text.slice(0, -1).split('\n');
     const entries = lines.map((line) => Object.assign(JSON.parse(line), {sha256: sha256(line)}))
         .filter((e) => e.approvalId === APPROVAL_ID);
-    return {reads: entries.filter((e) => e.event === undefined), causes: entries.filter((e) => e.event !== undefined),
-        head: check.head, count: check.count};
+    return {reads: entries.filter((e) => e.event === undefined),
+        causes: entries.filter((e) => e.event !== undefined && e.event !== EMISSION_BEGIN),
+        begins: entries.filter((e) => e.event === EMISSION_BEGIN), head: check.head, count: check.count};
 }
 
 /** What exists of both attempts. */
 const bothAttempts = (o) => ({a1: attemptFiles(o.recordDir, o.out, ATTEMPTS[0]),
     a2: attemptFiles(o.recordDir, o.out, ATTEMPTS[1])});
 
+/**
+ * Refuse a chain whose emission-begin lines make no sense: one for an attempt that is not ours, one whose attempt has
+ * no read line, or one that comes before its attempt's read line.
+ */
+function assertBeginsConsistent(log) {
+    for (const begin of log.begins || []) {
+        const read = log.reads[ATTEMPTS.indexOf(begin.attempt)];
+        if (read === undefined || begin.seq < read.seq) {
+            fail('LOG_INCONSISTENT', `The access log holds an emission-begin line (log line ${begin.seq}) for ` +
+                `${begin.attempt}, which has no read line before it`);
+        }
+    }
+}
+
 /** True when an attempt left anything beyond a `pending` record (written before its guard call). */
 const started = (f) => (f.record !== null && f.record.status !== 'pending') || f.emitted || f.result || f.runs;
 
 /**
  * Whether the first attempt may be followed by the one re-run: it read (its record names the log's read line) and
- * emitted nothing (no marker, no result file, no run folder, and its record stopped before emission).
+ * emitted nothing (no emission-begin line in the access log, no marker, no result file, no run folder, and its record
+ * stopped before emission). The chain is checked first: a line there stands whatever the files say.
+ * @param {Object} a1      the first attempt's files (attemptFiles)
+ * @param {Object} read    the access log's read line of the first attempt
+ * @param {Object} [begin] the access log's emission-begin line for the first attempt, when it holds one
  * @returns {?string} null when it may, else why not
  */
-function rerunBlocker(a1, read) {
+function rerunBlocker(a1, read, begin) {
+    if (begin) {
+        return `the access log holds the emission-begin line of fsd-holdout-a1 (log line ${begin.seq}): its output ` +
+            'began, whatever its record, marker, result file and run folders say';
+    }
     if (a1.record === null) {
         return 'the access log holds a read under the approval id, but the record of fsd-holdout-a1 is missing, so ' +
             'nothing shows it emitted nothing';
@@ -599,14 +634,19 @@ function decideAttempt(log, files) {
         fail('THIRD_READ', 'The holdout was read and re-read (or a re-run started): a third read is always refused');
     }
     if (log.reads.length === 0) {
+        assertBeginsConsistent(log);
         if (log.causes.length) fail('LOG_INCONSISTENT', 'The access log holds a re-run cause but no read');
         if (started(files.a1)) {
             fail('RECORD_MISMATCH', `Files of ${a1} exist but the access log holds no read under the approval id`);
         }
         return {attempt: a1};
     }
+    assertBeginsConsistent(log);
     const read = log.reads[0];
-    const blocker = rerunBlocker(files.a1, read);
+    const begin = (log.begins || []).find((b) => b.attempt === a1);
+    const blocker = rerunBlocker(files.a1, read, begin);
+    // The chain outranks every file: once emission began, nothing else decides, and no cause or pin matters
+    if (begin) fail('READ_SPENT', `The holdout was read (log line ${read.seq}) and is final: ${blocker}`);
     if (log.causes.length === 0) {
         if (blocker) fail('READ_SPENT', `The holdout was read (log line ${read.seq}) and is final: ${blocker}`);
         fail('CAUSE_NOT_LOGGED', `The holdout was read once (log line ${read.seq}) and emitted nothing. A re-run ` +
@@ -935,7 +975,8 @@ function logCause(o, cause) {
         fail(log.reads.length === 0 ? 'NO_READ' : 'THIRD_READ', `A re-run cause needs exactly one earlier read ` +
             `(the access log holds ${log.reads.length}) and no started re-run`);
     }
-    const blocker = rerunBlocker(files.a1, log.reads[0]);
+    assertBeginsConsistent(log);
+    const blocker = rerunBlocker(files.a1, log.reads[0], log.begins.find((b) => b.attempt === ATTEMPTS[0]));
     if (blocker) fail('READ_SPENT', `No re-run is allowed: ${blocker}`);
     return guard.logRerunCause({approvalId: APPROVAL_ID, attempt: ATTEMPTS[1], cause,
         recordSha256: files.a1.recordSha256},
@@ -1008,8 +1049,16 @@ async function readOnce(o, release) {
     const saveRecord = (change) => writeJsonAtomic(paths.record, Object.assign(record, change));
     saveRecord({});
 
-    const emit = () => {
-        // The marker first, then the record: from here on the attempt is final
+    const emit = (read) => {
+        // The chain first (issue #541): the begin line pins the record as it stands, before the marker exists. A
+        // failure here leaves no marker; a failure after it leaves the line, and the attempt is spent. With no
+        // read (no cell has a set) there is nothing to spend, so no line.
+        if (read) {
+            const recordSha256 = sha256(fs.readFileSync(paths.record));
+            guard.logEmissionBegin({approvalId: APPROVAL_ID, attempt, recordSha256},
+                {docPath: o.docPath, evalDir: o.evalDir, now: o.now().toISOString(), commitSha: p.head});
+        }
+        // Then the marker, then the record: from here on the attempt is final
         fs.writeFileSync(paths.emitted, `${JSON.stringify({attempt, time: o.now().toISOString()})}\n`, {flag: 'wx'});
         saveRecord({status: 'emitting', emitted: true});
     };
@@ -1032,7 +1081,7 @@ async function readOnce(o, release) {
     if (!range) {
         log('No cell has a holdout set: nothing is read and the guard is not called');
         saveRecord({status: 'no-read'});
-        emit();
+        emit(false);
         return finish(null, null);
     }
 
@@ -1095,7 +1144,7 @@ async function readOnce(o, release) {
                 }
                 if (stopped !== null) fail('INTERRUPTED', `Interrupted by ${stopped} before any output`);
                 saveRecord({status: 'replayed', reads_ended_at: o.now().toISOString()});
-                emit();
+                emit(true);
                 emitted = true;
                 fs.mkdirSync(paths.runs, {recursive: true});
                 fs.writeFileSync(path.join(paths.runs, 'replay-output.log'), held.map((l) => `${l}\n`).join(''));
@@ -1141,6 +1190,7 @@ const exitCodeOf = (error) => (error && error.readSpent ? 2 : 1);
 module.exports = {
     runFuturesHoldout, logRerunCause, parseHoldoutFreeze, assertFrozen, checkScore, recomputeScore, readSets,
     resolveCells,
+    EMISSION_BEGIN,
     decideAttempt, rerunBlocker, assertSameInputs, logState, attemptFiles, countedTrades, evaluateChecks, classify,
     gatherFigures, perInstrument, renderResult, holdConsole, exitCodeOf, seams, checkData, checkFreeze, readLinesNow,
     FuturesHoldoutError,
