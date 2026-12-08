@@ -109,7 +109,10 @@ function run(argv, {log = console.error} = {}) {
             throw new Error('the denylist has no terms');
         }
     } catch (err) {
-        log(`dashboard export: ${err.code === 'ENOENT' ? 'the denylist file does not exist' : err.message}`);
+        // A file system error names the file in its message: only its code is logged.
+        const why = err.code === 'ENOENT' ? 'the denylist file does not exist' :
+            err.code ? `the denylist could not be read (${err.code})` : err.message;
+        log(`dashboard export: ${why}`);
         return 2;
     }
     let doc;

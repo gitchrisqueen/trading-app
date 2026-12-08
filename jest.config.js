@@ -424,8 +424,9 @@ module.exports = {
             "lines": 99
         },
         // Dashboard exporter (issue #531). Floors just under measured in CI 2026-12-08 (statements / branches /
-        // functions / lines): build 100 / 98.82 / 100 / 100, leak 100 / 96.55 / 100 / 100, schema 100 / 97.67 / 100 /
-        // 100, export 100 / 89.74 / 100 / 100 (the uncovered branches are the default `log` and two `||` fallbacks).
+        // functions / lines): build 100 / 98.85 / 100 / 100, leak 100 / 96.55 / 100 / 100, schema 100 / 97.67 / 100 /
+        // 100, t28titles 100 / 100 / 100 / 100, export 100 / 90.24 / 100 / 100 (the uncovered branches are the
+        // default `log` and two `||` fallbacks).
         "**/src/dashboard/build.js": {
             "statements": 99,
             "branches": 98,
@@ -435,6 +436,12 @@ module.exports = {
         "**/src/dashboard/leak.js": {
             "statements": 99,
             "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/dashboard/t28titles.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },

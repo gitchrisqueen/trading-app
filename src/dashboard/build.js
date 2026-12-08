@@ -19,6 +19,7 @@
 const pa = require('../forward/paperaccount');
 const carry = require('../strategies/carry');
 const {findLeaks} = require('./leak');
+const {T28_TITLES} = require('./t28titles');
 
 const SCHEMA = 'trading-app-dashboard/1';
 const DAY_MS = 86400000;
@@ -35,12 +36,6 @@ const TESTNET_NOTE = 'Tests the order path, not the strategy.';
 const QUIET_OUTCOMES = ['filled', 'hold', 'skip'];
 const ORDER_STATES = {fill: 'filled', order_refused: 'refused', cancel: 'cancelled'};
 const MAX_ORDERS = 50;
-/**
- * A #418 checklist line that could carry a T28 result is withheld: a percentage, an R multiple, a decimal figure, or a
- * result word. The page shows T28 progress only, never a result.
- */
-const RESULT_TEXT = new RegExp(['\\d\\s*%', '\\d(?:\\.\\d+)?R\\b', '\\d\\.\\d',
-    '\\b(?:results?|sharpe|pnl|p&l|returns?|drawdowns?|profits?|loss(?:es)?|verdict)\\b'].join('|'), 'i');
 const REPO = 'https://github.com/gitchrisqueen/trading-app';
 const PAST_RESULTS = Object.freeze([
     {title: 'Go/no-go verdict (backtest, 2026-12-05)',
@@ -196,6 +191,19 @@ function carryTestnet(log, nowMs, clean) {
     return {card, section};
 }
 
+/**
+ * A #418 checklist line as shown: its text when it is one of the frozen titles (src/dashboard/t28titles.js), else only
+ * the issue numbers it names, else `(withheld)`. Free text typed into the issue (a result, a verdict) never shows.
+ */
+function checklistItem(text, clean) {
+    const plain = String(text).replace(/`|\*\*/g, '').replace(/\s+/g, ' ').trim();
+    if (T28_TITLES.includes(plain)) {
+        return clean(plain, 400);
+    }
+    const refs = plain.match(/#\d{1,6}\b/g);
+    return refs ? refs.join(' ') : '(withheld)';
+}
+
 /** The #418 checklist (`- [ ]` and `- [x]` lines of the issue body). T28 results are never read. */
 function futuresT28(issue, clean) {
     const card = {id: 'futures-t28', title: 'Futures supply-and-demand test (T28)', judged: true, status: 'unknown',
@@ -207,8 +215,7 @@ function futuresT28(issue, clean) {
         return {card, section};
     }
     section.checklist = String(issue.value.body || '').split('\n').map((l) => /^\s*- \[([ xX])\] (.+)$/.exec(l))
-        .filter(Boolean).map((m) => ({item: RESULT_TEXT.test(m[2]) ? '(withheld)' : clean(m[2], 160),
-            done: m[1] !== ' '}));
+        .filter(Boolean).map((m) => ({item: checklistItem(m[2], clean), done: m[1] !== ' '}));
     const done = section.checklist.filter((c) => c.done).length;
     card.status = 'waiting';
     card.status_note = `${done} of ${section.checklist.length} checklist items done; the test runs after its freeze.`;

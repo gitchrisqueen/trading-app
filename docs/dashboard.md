@@ -33,8 +33,9 @@ node scripts/dashboard/export.js \
   POINT0 line, as section 3.1 of `docs/go-no-go/forward-test-carry-testnet.md` fixes them. `days_run` is whole days
   since point 0 (up to the stop, if any). `days_decided` counts daily points with a `decision` record (point 0
   included, so it can be one more than `days_run`). `days_missed` counts points with a `read-failed` alert and no
-  decision, as OF1 counts them. The signal is the newest decision's annualised 7-day funding and coverage, with that
-  decision's point (`signal.at`), beside the frozen thresholds read from `src/strategies/carry.js`.
+  decision, as OF1 counts them (section 3.3, "OF1 counts missed points"); a day with neither is not counted. The
+  signal is the newest decision's annualised 7-day funding and coverage, with that decision's point (`signal.at`),
+  beside the frozen thresholds read from `src/strategies/carry.js`.
 - **Paper equity.** Every `paperFill` is booked again with `applyFill` of `src/forward/paperaccount.js`, and every
   snapshot is valued again with `snapshotOf` at its own mark and funding. The series shown is that recomputed value.
   `ledger_check` says whether every snapshot agrees with what the runner logged. The public data are not read, so
@@ -42,9 +43,11 @@ node scripts/dashboard/export.js \
 - **Nothing is judged.** The page shows no pass or fail; the test is judged once, at the end, by the evaluation.
 - **Carry testnet account.** The newest `status` line, the fills, refusals and cancels (last 50), and `alerts_24h`:
   refusals plus STATUS lines whose outcome is not `filled`, `hold` or `skip`, in the last 24 hours. Unjudged.
-- **Futures test (T28).** Only the `- [ ]` / `- [x]` lines of the #418 body. It reads no T28 result, and
-  `results_published` is always false. A line that could carry a result (a percentage, an R multiple, a decimal
-  figure, or a word such as result, Sharpe, PnL, return, drawdown, profit, loss or verdict) shows as `(withheld)`.
+- **Futures test (T28).** Only the `- [ ]` / `- [x]` lines of the #418 body. A line is shown only when its text is one
+  of the titles frozen in `src/dashboard/t28titles.js` (copied from #418 on 2026-12-08, before any T28 result); any
+  other line shows only the issue numbers it names, or `(withheld)`, so a result or verdict typed into the issue never
+  reaches the page. When the owner adds a step to #418, add its title there by pull request. It reads no T28 result,
+  and `results_published` is always false.
 - **Missing or unreadable input.** The card says so in one sentence (`does not exist yet`, or `could not be read
   (<code>)`), and the file is still written.
 

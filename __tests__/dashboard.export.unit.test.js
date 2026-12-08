@@ -14,7 +14,8 @@ const pa = require('../src/forward/paperaccount');
 const {run, parseArgs, readInput} = require('../scripts/dashboard/export');
 const {buildDashboard, nextUpdate, safeText} = require('../src/dashboard/build');
 const {validateDashboard} = require('../src/dashboard/schema');
-const {sha256} = require('../src/dashboard/leak');
+const {sha256, findLeaks} = require('../src/dashboard/leak');
+const {T28_TITLES} = require('../src/dashboard/t28titles');
 
 const {P0, DAY, MIN} = fx;
 const ROOT = path.resolve(__dirname, '..');
@@ -83,10 +84,9 @@ describe('the dashboard exporter (#531)', () => {
             alerts_24h: 0});
         expect(card(doc, 'carry-testnet')).toMatchObject({judged: false, status: 'running'});
         // T28: the checklist only, markdown removed, and never a result.
+        // The fixture's lines are not the frozen titles, so only their issue numbers show.
         expect(doc.futures_t28).toMatchObject({issue: 418, results_published: false, checklist: [
-            {item: '#419 T28a: rules spec (docs)', done: true},
-            {item: '#420 T28b: pre-registration of the futures test', done: false},
-            {item: '#425 T28g: run the test', done: false}]});
+            {item: '#419', done: true}, {item: '#420', done: false}, {item: '#425', done: false}]});
         expect(card(doc, 'futures-t28').status_note)
             .toBe('1 of 3 checklist items done; the test runs after its freeze.');
         expect(doc.past_results.every((r) => r.link.startsWith('https://github.com/gitchrisqueen/trading-app/')))
@@ -252,7 +252,8 @@ describe('the dashboard exporter (#531)', () => {
             {at: iso(now - 3600000), side: 'buy', amount_usd: 10, state: 'refused', reason: '(withheld)'},
             {at: iso(now - 1800000), side: 'sell', amount_usd: 20, state: 'cancelled', reason: 'user_cancel'}]);
         expect(doc.carry_testnet.alerts_24h).toBe(2);
-        expect(doc.futures_t28.checklist).toEqual([{item: '(withheld)', done: false}, {item: 'done', done: true}]);
+        expect(doc.futures_t28.checklist)
+            .toEqual([{item: '(withheld)', done: false}, {item: '(withheld)', done: true}]);
         const stale = buildDashboard({nowMs: now + 3 * DAY, paperLedger: {missing: true}, watchStatus: {missing: true},
             testnetLog: {value: log}, issue418: {missing: true}});
         expect(card(stale, 'carry-testnet')).toMatchObject({status: 'unknown', next_event: null,
@@ -284,18 +285,30 @@ describe('the dashboard exporter (#531)', () => {
         });
     });
 
-    test('T28 checklist lines that carry a result figure or a result word are withheld', () => {
-        const body = ['- [x] T28 result: net +12.4%', '- [x] #425 T28g: write the results report',
-            '- [ ] Sharpe 1.3 on the holdout', '- [ ] holdout pnl', '- [ ] max drawdown',
-            '- [ ] 22,230 trades, -0.243R',
-            '- [ ] #441 futures holdout command with a committed record of the one read'].join('\n');
+    test('T28: only titles frozen in the repo are shown; any other line shows its issue numbers or nothing', () => {
+        const body = ['- [x] T28 result: net +12.4%', '- [x] #425 T28g: holdout failed', '- [x] net +12 bps',
+            '- [x] no-go', '- [ ] Sharpe 1.3 on the holdout', '- [x] passed the bar, profitable',
+            '- [ ] #441 futures holdout command with a committed record of the one read',
+            '- [x] #420 T28b: **pre-registration** of the futures test (docs; must merge before any data after the ' +
+                'boundary is read)'].join('\n');
         const doc = buildDashboard({nowMs: P0, paperLedger: {missing: true}, watchStatus: {missing: true},
             testnetLog: {missing: true}, issue418: {value: {body}}});
-        expect(doc.futures_t28.checklist.map((c) => c.item)).toEqual(['(withheld)', '(withheld)', '(withheld)',
-            '(withheld)', '(withheld)', '(withheld)',
-            '#441 futures holdout command with a committed record of the one read']);
+        expect(doc.futures_t28.checklist).toEqual([{item: '(withheld)', done: true}, {item: '#425', done: true},
+            {item: '(withheld)', done: true}, {item: '(withheld)', done: true}, {item: '(withheld)', done: false},
+            {item: '(withheld)', done: true},
+            {item: '#441 futures holdout command with a committed record of the one read', done: false},
+            {item: '#420 T28b: pre-registration of the futures test (docs; must merge before any data after the ' +
+                'boundary is read)', done: true}]);
         expect(doc.futures_t28.results_published).toBe(false);
-        expect(JSON.stringify(doc)).not.toMatch(/12\.4|1\.3|0\.243/);
+        expect(JSON.stringify([doc.futures_t28, doc.tests])).not.toMatch(/12\.4|1\.3|bps|no-go|fail|passed|profitable/);
+    });
+
+    test('every frozen T28 title is public-safe and holds no figure', () => {
+        expect(T28_TITLES.length).toBeGreaterThan(20);
+        T28_TITLES.forEach((t) => {
+            expect(findLeaks(t)).toEqual([]);
+            expect(t).not.toMatch(/\d\s*%|\d\.\d|\b(pass|passed|fail|failed|profit|sharpe|pnl)\b/i);
+        });
     });
 
     test('a schema problem refuses the export', () => {
@@ -322,6 +335,9 @@ describe('the dashboard exporter (#531)', () => {
         expect(code(fx.argsFor(files, out).slice(0, -1).concat('yesterday'))).toBe(2);
         expect(code(fx.argsFor(Object.assign({}, files, {denylist: path.join(tmp(), 'no')}), out))).toBe(2);
         expect(log[3]).toBe('dashboard export: the denylist file does not exist');
+        expect(code(fx.argsFor(Object.assign({}, files, {denylist: tmp()}), out))).toBe(2);
+        expect(log[4]).toBe('dashboard export: the denylist could not be read (EISDIR)');
+        log.splice(4, 1);
         fs.writeFileSync(files.denylist, 'carry\n');
         expect(code(fx.argsFor(files, out))).toBe(2);
         // A denylist with no term would switch off the only guard for account and system names: refused.
