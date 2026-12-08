@@ -18,6 +18,15 @@ function git(dir, ...args) {
         '-c', 'commit.gpgsign=false', ...args], {encoding: 'utf8', env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe']});
 }
 
+/** A fixed synthetic salt for tests (a real store's comes from `eval:futures-records -- --init`). */
+const SALT = 'a1'.repeat(32);
+
+/** Write the synthetic salt file into a store (not committed). */
+function addSalt(dir) {
+    fs.writeFileSync(path.join(dir, 'records.salt'), `${SALT}\n`);
+    return dir;
+}
+
 /** Turn `dir` (made if missing) into a store: git init, mode 0700. Returns `dir`. */
 function makeStore(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'records-store-'))) {
     fs.mkdirSync(dir, {recursive: true});
@@ -41,4 +50,4 @@ function makePublicRepo(dir = fs.mkdtempSync(path.join(os.tmpdir(), 'records-pub
     return dir;
 }
 
-module.exports = {git, makeStore, commitAll, makePublicRepo};
+module.exports = {git, makeStore, addSalt, commitAll, makePublicRepo, SALT};

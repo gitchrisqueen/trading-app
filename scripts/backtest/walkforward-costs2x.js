@@ -68,11 +68,10 @@ function writeJson(file, value) {
     fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
 }
 
-/** The family a walk-forward folder's config.json names, or null when it cannot be read. */
-function folderFamily(folder) {
+/** A walk-forward folder's config.json, or null when it cannot be read. */
+function folderConfig(folder) {
     try {
-        const config = JSON.parse(fs.readFileSync(path.join(folder, 'config.json'), 'utf8'));
-        return typeof config.family === 'string' ? config.family : null;
+        return JSON.parse(fs.readFileSync(path.join(folder, 'config.json'), 'utf8'));
     } catch (error) {
         return null;
     }
@@ -136,15 +135,17 @@ async function main(argv, overrides = {}) {
     // The store of the futures test's records (issue #572): named by --records-dir, or by the variable for a private
     // writer or a folder whose config names a private family. The ledger's family decides once it is read
     const repoRoot = overrides.repoRoot || REPO_ROOT;
+    const folder = folderConfig(args.walkForward);
     const hinted = args.recordsDir !== undefined || records.isPrivateName(args.writer) ||
-        records.isPrivateName(folderFamily(args.walkForward));
+        records.isPrivateName(folder && folder.family) || records.isFuturesConfig(folder);
     const store = records.storeForRun({isPrivate: hinted, recordsDir: args.recordsDir,
         env: overrides.env || process.env, repoRoot});
     if (store) records.assertInStore(store.root, args.walkForward, 'The walk-forward folder');
     const trialSettings = Object.assign({writer: args.writer, allowDirty: args.allowDirty},
         store ? {trialsDir: store.paths.trialsDir} : {}, overrides.trial);
     const {wf, windows, rows} = findWalkForward(trialSettings.trialsDir, args.walkForward, args.config12);
-    const isPrivate = records.isPrivateName(wf.family) || records.isPrivateName(args.writer);
+    const isPrivate = records.isPrivateName(wf.family) || records.isPrivateName(args.writer) ||
+        records.isFuturesConfig(folder);
     // A private walk-forward with no store, or a store named for one that is not private: refused before any write
     if (Boolean(store) !== isPrivate) records.storeForRun({isPrivate, recordsDir: args.recordsDir, env: {}, repoRoot});
     const family = costs2x.costs2xFamily(wf.family);

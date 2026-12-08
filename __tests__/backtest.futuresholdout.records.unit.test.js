@@ -19,7 +19,7 @@ const records = require('../src/backtest/recordsstore');
 const recordsCli = require('../scripts/eval/futures-records');
 const {writeHoldoutScenario} = require('./fixtures/cme-holdout-scenario');
 const {makeSetup, scoreRecord, codeOf} = require('./fixtures/futures-holdout-setup');
-const {git, makeStore, commitAll} = require('./fixtures/records-store');
+const {git, makeStore, addSalt, commitAll, SALT} = require('./fixtures/records-store');
 
 const [A1, A2] = holdout.ATTEMPTS;
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
@@ -59,7 +59,7 @@ function snapshot(dir) {
  */
 function storeSetup() {
     const s = makeSetup(fixture.dataset, fixture.window);
-    const store = makeStore();
+    const store = addSalt(makeStore());
     cleanup.push(s.dir, store);
     const write = (rel, text) => {
         fs.mkdirSync(path.dirname(path.join(store, rel)), {recursive: true});
@@ -100,7 +100,7 @@ describe('a read with the records store', () => {
     test('every record goes to the store; the public tree changes only by the hash file', async () => {
         const {s, store, options, rescoreCalls} = storeSetup();
         const hashFile = path.join(s.dir, records.HASH_FILE);
-        expect(fs.readFileSync(hashFile, 'utf8')).toMatch(/^# T28 futures records: sha256 only/);
+        expect(fs.readFileSync(hashFile, 'utf8')).toMatch(/^# T28 futures records: salted sha256 only/);
         const before = snapshot(s.dir);
         const out = await holdout.runFuturesHoldout(options);
         expect(out.doc.attempt_id).toBe(A1);
@@ -133,7 +133,27 @@ describe('a read with the records store', () => {
         expect(parsed.head).toBe(git(store, 'rev-parse', 'HEAD').trim());
         expect([...parsed.entries.keys()]).toEqual(['eval/futures-access.jsonl', `eval/futures-holdout/${A1}.emitted`,
             `eval/futures-holdout/${A1}.record.json`, `eval/futures-holdout/${A1}.result.json`, SCORE, SETS, 'runs/']);
-        expect(parsed.entries.get(SCORE)).toBe(sha256(fs.readFileSync(storeFile(store, SCORE))));
+        expect(parsed.entries.get(SCORE)).toBe(records.saltedDigest(SALT, fs.readFileSync(storeFile(store, SCORE))));
+        expect(parsed.entries.has(records.SALT_FILE)).toBe(false);
+        expect(text).not.toContain(SALT);
+        // The sets file has 5^6 possible contents: none of their plain sha256s is in the public file
+        const choices = ['c01', 'c02', 'c03', 'c04', null];
+        const keys = ['es-daily', 'es-hourly', 'nq-daily', 'nq-hourly', 'gc-daily', 'gc-hourly'];
+        let tried = 0;
+        const walk = (i, value) => {
+            if (i === keys.length) {
+                tried++;
+                for (const t of [JSON.stringify(value) + '\n', JSON.stringify(value), JSON.stringify(value, null, 2),
+                    JSON.stringify(value, null, 2) + '\n']) {
+                    expect(text.includes(sha256(t))).toBe(false);
+                }
+                return;
+            }
+            for (const o of choices) walk(i + 1, Object.assign({}, value, {[keys[i]]: o}));
+        };
+        walk(0, {});
+        expect(tried).toBe(15625);
+        expect(parsed.entries.get(SETS)).toBe(records.saltedDigest(SALT, fs.readFileSync(storeFile(store, SETS))));
         // No run folder, cell or window name is in the public file
         expect(text).not.toMatch(/es-daily|replay-output/);
         // The same check the gate makes, from the command line
@@ -193,6 +213,28 @@ describe('the gate refuses the store before the lock, with nothing read or writt
         x.s.state.publicRecords = '';
         x.s.state.tracked = false;
         await refuses(x, 'RECORDS_HASH_FILE_MISSING');
+    }, 120000);
+
+    test('a lock a killed command left in the store: RECORDS_DIRTY names it; nothing is read or written', async () => {
+        const x = storeSetup();
+        const lock = storeFile(x.store, 'eval/futures-holdout/.holdout.lock');
+        fs.mkdirSync(path.dirname(lock), {recursive: true});
+        fs.writeFileSync(lock, 'stale\n');
+        let error = null;
+        await holdout.runFuturesHoldout(x.options).catch((e) => {
+            error = e;
+        });
+        expect(error).toMatchObject({code: 'RECORDS_DIRTY'});
+        expect(error.message).toMatch(/eval\/futures-holdout\/\.holdout\.lock\)\. A lock file /);
+        expect(error.message).toMatch(/trash the lock; never commit it/);
+        expect(accessLog(x.store)).toHaveLength(0);
+        expect(fs.existsSync(storeFile(x.store, `eval/futures-holdout/${A1}.record.json`))).toBe(false);
+        expect(fs.readFileSync(lock, 'utf8')).toBe('stale\n');
+        expect(() => holdout.logRerunCause(Object.assign({}, x.options, {cause: 'x'})))
+            .toThrow(expect.objectContaining({code: 'RECORDS_DIRTY'}));
+        // The documented recovery: trash the lock, run again
+        fs.rmSync(lock);
+        expect((await holdout.runFuturesHoldout(x.options)).doc.attempt_id).toBe(A1);
     }, 120000);
 
     test('a score record or sets file the store does not track is refused', async () => {

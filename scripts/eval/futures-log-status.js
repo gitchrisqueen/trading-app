@@ -12,7 +12,7 @@
  *
  * A hash chain cannot see lines cut off the end, and a deleted file reads as an empty log. `--against <ref>` names a
  * ref of the PUBLIC repository: the copy it compares with is the log at the store commit that ref's
- * eval/futures-records.sha256 names (`store-head`), and that copy must have the sha256 the file lists for the log, so
+ * eval/futures-records.sha256 names (`store-head`), and that copy must have the salted digest the file lists, so
  * the public commit, not the store's own history, fixes the copy. It sees the loss or change of lines published that
  * way, and only those: against a ref whose hash file lists no log (or that has no hash file) it checks nothing beyond
  * the chain, and it cannot see an unpublished line (such as the holdout read's, before its hash PR) being removed.
@@ -23,7 +23,6 @@
 'use strict';
 
 const { execFileSync } = require('child_process');
-const crypto = require('crypto');
 const path = require('path');
 const guard = require('../../src/backtest/futuresguard');
 const records = require('../../src/backtest/recordsstore');
@@ -67,8 +66,15 @@ function readReference(ref, run = git, storeRun) {
     throw new Error(`The records store commit ${published.head} holds no ${LOG_PATH}`);
   }
   const text = storeRun(['show', `${published.head}:${LOG_PATH}`]);
-  if (crypto.createHash('sha256').update(text).digest('hex') !== listed) {
-    throw new Error(`The log at the records store commit ${published.head} does not have the sha256 ${ref} lists`);
+  // The listed digest is salted with the store's salt at that commit (recordsstore.js)
+  let saltText;
+  try {
+    saltText = storeRun(['show', `${published.head}:${records.SALT_FILE}`]);
+  } catch (err) {
+    saltText = null;
+  }
+  if (records.saltedDigest(records.parseSalt(saltText), text) !== listed) {
+    throw new Error(`The log at the records store commit ${published.head} does not have the digest ${ref} lists`);
   }
   return text;
 }

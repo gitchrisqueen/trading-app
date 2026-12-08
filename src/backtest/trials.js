@@ -999,12 +999,14 @@ function preflight(input, options = {}) {
             `pass --allow-dirty, which is recorded in the trial`, 'DIRTY_TREE');
     }
     const trialsDir = options.trialsDir || DEFAULT_TRIALS_DIR;
-    // The futures test's trials carry metrics from the futures data: never into a ledger inside the repository
-    if ((records.isPrivateName(input.family) || records.isPrivateName(writer)) && records.isInside(REPO_ROOT,
-        trialsDir)) {
-        throw new TrialError(`The trials of an ${records.PRIVATE_PREFIX} writer or family carry results from the ` +
-            'futures data and live in the private records store: pass --records-dir <records-dir> (issue #572; ' +
-            'docs/futures-holdout.md, "Where the T28 records live")', 'PRIVATE_LEDGER');
+    // The futures test's trials carry metrics from the futures data: never into a ledger inside the repository. A run
+    // on the CME futures data (`cmeFutures` in its config) counts whatever its family or writer is named
+    const futuresRun = records.isPrivateName(input.family) || records.isPrivateName(writer) ||
+        records.isFuturesConfig(input.config);
+    if (futuresRun && records.isInside(REPO_ROOT, trialsDir)) {
+        throw new TrialError(`A trial of a CME futures run, or of an ${records.PRIVATE_PREFIX} writer or family, ` +
+            'carries results from the futures data and lives in the private records store: pass --records-dir ' +
+            '<records-dir> (issue #572; docs/futures-holdout.md, "Where the T28 records live")', 'PRIVATE_LEDGER');
     }
     const view = loadLedgers(trialsDir);
     if (!view.ok) throw new TrialError(`Trial ledger does not verify: ${view.error}`, 'LEDGER_BROKEN');

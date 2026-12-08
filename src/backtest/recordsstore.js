@@ -12,17 +12,21 @@
  * `eval/trials/fsd-*.jsonl`, `walkforward/`, `fsd-logs/`, `fsd-scores/`, `runs/`). Commits there give the
  * immutability that "committed at HEAD" gave in the public repository.
  *
- * The public repository commits only `eval/futures-records.sha256`: the store's HEAD commit and the sha256 of each
- * record. The bulk output folders (BULK) are one digest each, so the public file names no run folder or window and
- * discloses no result: a hash discloses no value. Format, one entry per line, sorted by name:
+ * The public repository commits only `eval/futures-records.sha256`: the store's HEAD commit and a salted sha256 of
+ * each record. The bulk output folders (BULK) are one digest each, so the public file names no run folder or window.
+ * A plain sha256 of a record with few possible contents could be inverted by trying them all (a holdout sets file has
+ * 5^6 = 15,625), so every digest is salted: `sha256(<salt> "\n" <file bytes>)`, with the 256-bit random salt of
+ * `records.salt` (SALT_FILE), a file the store tracks and the public file never lists. Without the salt the public
+ * file discloses no value; given the store (salt included), an auditor can recompute every line. Format, one entry per
+ * line, sorted by name:
  *
  *   # <the header line, HASH_FILE_HEADER>
  *   store-head <40 hex>
  *   <64 hex>  <record path in the store>
  *   <64 hex>  <bulk folder>/
  *
- * A folder digest is the sha256 of the lines `<64 hex>  <path>\n` of every file git tracks under the folder, sorted by
- * path. `sha256sum -c` cannot read the folder lines; `npm run eval:futures-records -- --check` checks them all.
+ * A folder digest is the sha256 of the lines `<64 hex>  <path>\n` (salted digests) of every file git tracks under the
+ * folder, sorted by path. `npm run eval:futures-records -- --check` checks them all.
  *
  * Nothing here reads market data. Backtest records only: nothing places an order or talks to an exchange.
  */
@@ -37,8 +41,11 @@ const {execFileSync} = require('child_process');
 const RECORDS_ENV = 'FUTURES_RECORDS_DIR';
 /** The public file of hashes, relative to the public repository root. */
 const HASH_FILE = 'eval/futures-records.sha256';
-const HASH_FILE_HEADER = '# T28 futures records: sha256 only, no value (docs/futures-holdout.md, "Where the T28 ' +
-    'records live")';
+const HASH_FILE_HEADER = '# T28 futures records: salted sha256 only, no value (docs/futures-holdout.md, "Where the ' +
+    'T28 records live")';
+/** The store's secret salt (64 lowercase hex digits and a newline), tracked in the store, never listed in public. */
+const SALT_FILE = 'records.salt';
+const SALT_TEXT = /^[0-9a-f]{64}\n$/;
 /** Folders hashed as one digest each: their file names would show which windows and folds produced output. */
 const BULK = Object.freeze(['fsd-logs/', 'runs/', 'walkforward/']);
 /** The trial ledger writers and families whose records carry metrics from the futures data. */
@@ -84,7 +91,20 @@ function realish(p) {
 /** True when `child` is `parent` or inside it (both resolved through symbolic links). */
 function isInside(parent, child) {
     const rel = path.relative(realish(parent), realish(child));
-    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    // Only a first segment that is exactly `..` leaves the parent: `..records` is a folder inside it
+    return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/**
+ * True for a run config or walk-forward config of the CME futures test: its run reads the futures data, so its
+ * records are private whatever its family or writer is named (`cmeFutures` on the config, its `base`, or a candidate's
+ * overrides).
+ */
+function isFuturesConfig(config) {
+    if (!config || typeof config !== 'object') return false;
+    if (config.cmeFutures || (config.base && config.base.cmeFutures)) return true;
+    const candidates = Array.isArray(config.candidates) ? config.candidates : [];
+    return candidates.some((c) => Boolean(c && c.overrides && c.overrides.cmeFutures));
 }
 
 /** The store folder: `given` (a `--records-dir`), else the environment variable, else a refusal. */
@@ -170,29 +190,66 @@ function checkClean(dir, options) {
     const dirty = store.git(['status', '--porcelain', '--untracked-files=all', '--ignored']).split('\n')
         .filter(Boolean);
     if (dirty.length) {
-        fail('RECORDS_DIRTY', `The records store <records-dir> is not clean (${dirty.length} paths): commit the ` +
-            `records there first (${DOCS})`);
+        const paths = dirty.map((l) => l.slice(3));
+        const locks = paths.filter((p) => p.endsWith('.lock'));
+        const lockHint = locks.length ? ` A lock file (${locks.slice(0, 5).join(', ')}): a command runs, or one was ` +
+            'killed. Confirm none runs, then trash the lock; never commit it.' : ' Commit the records there first.';
+        fail('RECORDS_DIRTY', `The records store <records-dir> is not clean (${dirty.length} paths: ` +
+            `${paths.slice(0, 5).join(', ')}).${lockHint} (${DOCS})`);
     }
     return Object.assign(store, {head});
 }
 
+/** The salted digest of a record's bytes: sha256 of the salt, a newline, then the bytes. */
+const saltedDigest = (salt, bytes) => crypto.createHash('sha256').update(`${salt}\n`).update(bytes).digest('hex');
+
+/** The salt from its file's text, or RECORDS_NO_SALT. */
+function parseSalt(text) {
+    if (typeof text !== 'string' || !SALT_TEXT.test(text)) {
+        fail('RECORDS_NO_SALT', `The records store has no valid ${SALT_FILE} (64 lowercase hex digits and a ` +
+            `newline): run npm run eval:futures-records -- --init, then commit it in the store (${DOCS})`);
+    }
+    return text.slice(0, 64);
+}
+
 /**
- * The sha256 of every file the store's git tracks, at a clean HEAD: each record by its path, each bulk folder as one
- * digest. Refuses (RECORDS_BAD_FILE) a tracked symbolic link or a path outside SAFE_NAME.
+ * Write a new random salt (256 bits) to `<records-dir>/records.salt`, mode 0600, in a store that passes checkShape
+ * and has none (RECORDS_SALT_EXISTS otherwise: a salt is never replaced, as the published digests depend on it).
+ * @returns {string} the salt file's path
+ */
+function initSalt(dir, {repoRoot}) {
+    const store = checkShape(dir, {repoRoot});
+    const file = path.join(store.root, SALT_FILE);
+    if (fs.existsSync(file)) {
+        fail('RECORDS_SALT_EXISTS', `The records store already has ${SALT_FILE}: a salt is never replaced (${DOCS})`);
+    }
+    fs.writeFileSync(file, `${crypto.randomBytes(32).toString('hex')}\n`, {mode: 0o600, flag: 'wx'});
+    return file;
+}
+
+/**
+ * The salted digest of every file the store's git tracks, at a clean HEAD: each record by its path, each bulk folder
+ * as one digest; the salt file itself is never listed. Refuses RECORDS_NO_SALT (no tracked, valid salt file) and
+ * RECORDS_BAD_FILE (a tracked symbolic link, or a path outside SAFE_NAME: letters, digits and `._@+-/`, no leading
+ * `/`, no `.` or `..` segment).
  * @param {{root: string, git: function, head: string}} store  as checkClean
  * @returns {{head: string, entries: Map<string, string>}}
  */
 function computeHashes(store) {
     const names = store.git(['ls-files', '-z']).split('\0').filter(Boolean).sort();
+    if (!names.includes(SALT_FILE)) parseSalt(null);
+    const salt = parseSalt(fs.readFileSync(path.join(store.root, SALT_FILE), 'utf8'));
     const entries = new Map();
     const bulk = new Map(BULK.map((b) => [b, []]));
     for (const name of names) {
         const file = path.join(store.root, name);
         if (!SAFE_NAME.test(name) || fs.lstatSync(file).isSymbolicLink()) {
             fail('RECORDS_BAD_FILE', 'The records store tracks a symbolic link or a file whose name is not plain ' +
-                `letters, digits and ._@+-/ (${DOCS})`);
+                'letters, digits and ._@+-/ (no leading /, no . or .. segment): rename or remove it there, commit, ' +
+                `and try again (${DOCS})`);
         }
-        const line = `${sha256(fs.readFileSync(file))}  ${name}`;
+        if (name === SALT_FILE) continue;
+        const line = `${saltedDigest(salt, fs.readFileSync(file))}  ${name}`;
         const folder = BULK.find((b) => name.startsWith(b));
         if (folder) bulk.get(folder).push(`${line}\n`);
         else entries.set(name, line.slice(0, 64));
@@ -277,7 +334,7 @@ function verifyStore(dir, {repoRoot, git, storeGit: run}) {
     for (const [name, hex] of committed.entries) {
         if (!now.entries.has(name)) fail('RECORDS_HASH_MISMATCH', `${HASH_FILE} lists ${name}, the store has none`);
         if (now.entries.get(name) !== hex) {
-            fail('RECORDS_HASH_MISMATCH', `${name} in the records store does not have the sha256 ${HASH_FILE} lists`);
+            fail('RECORDS_HASH_MISMATCH', `${name} in the records store does not have the digest ${HASH_FILE} lists`);
         }
     }
     const extra = [...now.entries.keys()].filter((name) => !committed.entries.has(name));
@@ -339,5 +396,6 @@ module.exports = {
     RecordsStoreError, resolveRecordsDir, checkShape, checkClean, computeHashes, renderHashFile, parseHashFile,
     readCommittedHashes, verifyStore, assertNoPublicRecords, assertInStore, storeForRun, storePaths, storeGit,
     isInside, isPrivateName, realPath: realish,
-    RECORDS_ENV, HASH_FILE, HASH_FILE_HEADER, BULK, PRIVATE_PREFIX, STORE_PATHS, PUBLIC_FORBIDDEN,
+    isFuturesConfig, saltedDigest, parseSalt, initSalt,
+    RECORDS_ENV, HASH_FILE, HASH_FILE_HEADER, BULK, PRIVATE_PREFIX, STORE_PATHS, PUBLIC_FORBIDDEN, SALT_FILE,
 };

@@ -21,7 +21,7 @@ const recordsCli = require('../scripts/eval/futures-records');
 const scoreCli = require('../scripts/eval/futures-score');
 const wfCli = require('../scripts/backtest/walkforward');
 const costsCli = require('../scripts/backtest/walkforward-costs2x');
-const {git, makeStore, commitAll, makePublicRepo} = require('./fixtures/records-store');
+const {git, makeStore, addSalt, commitAll, makePublicRepo, SALT} = require('./fixtures/records-store');
 
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -91,6 +91,15 @@ describe('the shape of the store', () => {
         const outer = keep(makeStore());
         expect(codeOf(() => records.checkShape(outer, {repoRoot: path.join(outer, 'repo')})))
             .toBe('RECORDS_DIR_INSIDE_REPO');
+        // A folder whose name only starts with two dots is inside; a real sibling is not
+        const dotted = makeStore(path.join(pub, '..records'));
+        expect(codeOf(() => records.checkShape(dotted, {repoRoot: pub}))).toBe('RECORDS_DIR_INSIDE_REPO');
+        fs.rmSync(dotted, {recursive: true, force: true});
+        expect(records.isInside(pub, path.join(pub, '..x', 'y'))).toBe(true);
+        expect(records.isInside(pub, path.join(pub, '..', 'sibling'))).toBe(false);
+        const sibling = makeStore(path.join(path.dirname(pub), `${path.basename(pub)}-sibling`));
+        keep(sibling);
+        expect(records.checkShape(sibling, {repoRoot: pub}).root).toBe(fs.realpathSync(sibling));
         // Not git, or a folder inside a git repository rather than its top
         const plain = keep(fs.mkdtempSync(path.join(os.tmpdir(), 'records-plain-')));
         fs.chmodSync(plain, 0o700);
@@ -116,6 +125,17 @@ describe('the shape of the store', () => {
         commitAll(store);
         write(store, 'tmp/x', 'x\n');
         expect(codeOf(() => records.checkClean(store, {repoRoot: pub}))).toBe('RECORDS_DIRTY');
+        fs.rmSync(path.join(store, 'tmp'), {recursive: true});
+        // A lock a killed command left: the message names it and says to trash it, not to commit it
+        write(store, 'eval/futures-holdout/.holdout.lock', '');
+        let message = '';
+        try {
+            records.checkClean(store, {repoRoot: pub});
+        } catch (error) {
+            message = `${error.code} ${error.message}`;
+        }
+        expect(message).toMatch(/^RECORDS_DIRTY .*\(1 paths: eval\/futures-holdout\/\.holdout\.lock\)\. A lock file /);
+        expect(message).toMatch(/Confirm none runs, then trash the lock; never commit it\./);
     });
 });
 
@@ -126,7 +146,7 @@ describe('the public hash file', () => {
 
     beforeEach(() => {
         pub = keep(makePublicRepo());
-        store = keep(makeStore());
+        store = keep(addSalt(makeStore()));
         write(store, 'eval/futures-access.jsonl', 'line\n');
         write(store, 'fsd-scores/s/futures-score.json', '{"kind": "futures_score"}\n');
         write(store, 'walkforward/fsd-es-daily-a1/runs/f01-test-c01/manifest.json', '{}\n');
@@ -148,13 +168,17 @@ describe('the public hash file', () => {
         const text = fs.readFileSync(path.join(pub, records.HASH_FILE), 'utf8');
         const head = git(store, 'rev-parse', 'HEAD').trim();
         const lines = (dir) => git(store, 'ls-files', dir).trim().split('\n').sort()
-            .map((rel) => `${sha256(fs.readFileSync(path.join(store, rel)))}  ${rel}\n`).join('');
+            .map((rel) => `${records.saltedDigest(SALT, fs.readFileSync(path.join(store, rel)))}  ${rel}\n`).join('');
         expect(text).toBe([records.HASH_FILE_HEADER, `store-head ${head}`,
-            `${sha256('line\n')}  eval/futures-access.jsonl`,
+            `${records.saltedDigest(SALT, 'line\n')}  eval/futures-access.jsonl`,
             `${sha256(lines('fsd-logs/'))}  fsd-logs/`,
-            `${sha256('{"kind": "futures_score"}\n')}  fsd-scores/s/futures-score.json`,
+            `${records.saltedDigest(SALT, '{"kind": "futures_score"}\n')}  fsd-scores/s/futures-score.json`,
             `${sha256(lines('walkforward/'))}  walkforward/`].join('\n') + '\n');
-        expect(text).not.toMatch(/fsd-es-daily|f01-test|metrics/);
+        expect(text).not.toMatch(/fsd-es-daily|f01-test|metrics|records\.salt/);
+        expect(text).not.toContain(SALT);
+        // A salted digest is not the plain sha256 of the record
+        expect(text).not.toContain(sha256('line\n'));
+        expect(records.saltedDigest(SALT, 'line\n')).toBe(sha256(`${SALT}\nline\n`));
         expect(out[0]).toBe(`Wrote ${records.HASH_FILE}: store head ${head}, 4 entries. Commit it in a PR to publish ` +
             'the hashes.');
         expect(records.parseHashFile(text)).toEqual({head, entries: records.computeHashes(records.checkClean(store,
@@ -210,6 +234,36 @@ describe('the public hash file', () => {
         expect(bad(`${head}${'a'.repeat(64)} x\n`)).toBe('RECORDS_HASH_FILE_INVALID');
         expect(bad(`${head}value 1.5\n`)).toBe('RECORDS_HASH_FILE_INVALID');
         expect(records.parseHashFile(`# c\n${head}`).entries.size).toBe(0);
+    });
+
+    test('a store with no committed, valid salt cannot be published (RECORDS_NO_SALT)', () => {
+        const bare = keep(makeStore());
+        write(bare, 'a.json', '{}\n');
+        commitAll(bare);
+        const hashOf = (dir) => codeOf(() => records.computeHashes(records.checkClean(dir, {repoRoot: pub})));
+        expect(hashOf(bare)).toBe('RECORDS_NO_SALT');
+        write(bare, 'records.salt', 'short\n');
+        commitAll(bare);
+        expect(hashOf(bare)).toBe('RECORDS_NO_SALT');
+        expect(codeOf(() => records.parseSalt(null))).toBe('RECORDS_NO_SALT');
+    });
+
+    test('--init writes a random 256-bit salt, mode 0600, once', () => {
+        const fresh = keep(makeStore());
+        const out = [];
+        expect(recordsCli.run(['--records-dir', fresh, '--init'], (m) => out.push(m), {repoRoot: pub,
+            git: gitPub})).toBe(0);
+        const text = fs.readFileSync(path.join(fresh, 'records.salt'), 'utf8');
+        expect(text).toMatch(/^[0-9a-f]{64}\n$/);
+        expect(fs.statSync(path.join(fresh, 'records.salt')).mode & 0o777).toBe(0o600);
+        expect(out[0]).toMatch(/^Wrote records\.salt in the records store: commit it there/);
+        expect(recordsCli.run(['--records-dir', fresh, '--init'], (m) => out.push(m), {repoRoot: pub,
+            git: gitPub})).toBe(1);
+        expect(out[1]).toMatch(/^\[futures-records\] RECORDS_SALT_EXISTS: /);
+        expect(fs.readFileSync(path.join(fresh, 'records.salt'), 'utf8')).toBe(text);
+        const other = keep(makeStore());
+        recordsCli.run(['--records-dir', other, '--init'], () => {}, {repoRoot: pub, git: gitPub});
+        expect(fs.readFileSync(path.join(other, 'records.salt'), 'utf8')).not.toBe(text);
     });
 
     test('a tracked symbolic link, or a store that is not clean, cannot be published', () => {
@@ -319,6 +373,16 @@ describe('the read guard writes its access log only to the store', () => {
 describe('the trial ledger keeps fsd- trials out of the repository', () => {
     const GIT = {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
 
+    test('a CME futures run is private whatever its family or writer is named', () => {
+        const inRepo = path.join(REPO_ROOT, 'eval', 'trials');
+        expect(codeOf(() => trials.preflight({family: 'x', config: {cmeFutures: {root: 'ES'}}}, {trialsDir: inRepo,
+            writer: 'w', git: GIT}))).toBe('PRIVATE_LEDGER');
+        expect(records.isFuturesConfig({base: {cmeFutures: {}}})).toBe(true);
+        expect(records.isFuturesConfig({candidates: [{overrides: {cmeFutures: {}}}]})).toBe(true);
+        expect(records.isFuturesConfig({base: {data: {}}, candidates: [{}, null]})).toBe(false);
+        expect(records.isFuturesConfig(null)).toBe(false);
+    });
+
     test('an fsd- family or writer may not write into a ledger folder inside the repository (PRIVATE_LEDGER)', () => {
         const inRepo = path.join(REPO_ROOT, 'eval', 'trials');
         expect(codeOf(() => trials.preflight({family: 'fsd-es-daily'}, {trialsDir: inRepo, writer: 'w', git: GIT})))
@@ -384,6 +448,15 @@ describe('the commands that write the futures test\'s records need the store', (
             quiet)).rejects.toMatchObject({code: 'OUTSIDE_RECORDS'});
         expect(fs.existsSync(path.join(dir, 'out'))).toBe(false);
         expect(fs.readdirSync(store)).toEqual(['.git']);
+        // A CME futures config with another family and writer needs the store too
+        const futures = path.join(dir, 'futures.json');
+        fs.writeFileSync(futures, JSON.stringify({family: 'other', base: {cmeFutures: {dataset: 'data/cme',
+            root: 'ES', feePerSideUsd: 2.3}, timeframes: 'daily', broker: {slippageTicks: 2},
+        startingEquity: 1000000}, from: '2024-01-01', to: '2025-01-01', mode: 'rolling', trainMonths: 6, testMonths: 3,
+        candidates: [{}]}));
+        await expect(wfCli.main([futures, '--id', 'y', '--writer', 'w'], quiet)).rejects
+            .toMatchObject({code: 'RECORDS_DIR_MISSING'});
+        expect(fs.existsSync(path.join(dir, 'walkforward'))).toBe(false);
     });
 
     test('the doubled-cost run reads the store\'s ledger when named; a folder outside it is refused', async () => {
@@ -395,6 +468,11 @@ describe('the commands that write the futures test\'s records need the store', (
             {print: () => {}, env: {}})).rejects.toThrow('Walk-forward btc-wf is not in the ledger');
         await expect(costsCli.main([path.join(os.tmpdir(), 'wf'), '--id', 'c2x', '--writer', 'w', '--records-dir',
             store], {print: () => {}, env: {}})).rejects.toMatchObject({code: 'OUTSIDE_RECORDS'});
+        // A folder whose config is a CME futures walk-forward needs the store, whatever the writer
+        const futuresWf = keep(fs.mkdtempSync(path.join(os.tmpdir(), 'records-cmewf-')));
+        write(futuresWf, 'config.json', '{"family": "other", "base": {"cmeFutures": {"root": "ES"}}}\n');
+        await expect(costsCli.main([futuresWf, '--id', 'c2x', '--writer', 'w'], {print: () => {}, env: {}}))
+            .rejects.toMatchObject({code: 'RECORDS_DIR_MISSING'});
         await expect(costsCli.main([path.join(os.tmpdir(), 'nowhere'), '--id', 'c2x', '--writer', 'fsd-x'],
             {print: () => {}, env: {}})).rejects.toMatchObject({code: 'RECORDS_DIR_MISSING'});
     });

@@ -17,19 +17,28 @@ in this repository:
 | The futures access log (the same hash chain, only moved) | `eval/futures-access.jsonl` |
 | The holdout attempts: records, markers, results | `eval/futures-holdout/` |
 | The holdout run folders | `runs/<attempt>/` |
-| The trial ledger lines of the `fsd-` writers and families (they carry metrics from the data) | `eval/trials/fsd-*.jsonl` |
+| The trial ledger lines of the `fsd-` writers and families, and of any run whose config has `cmeFutures` (they carry metrics from the data) | `eval/trials/<writer>.jsonl` |
 | The six walk-forwards and their doubled-cost runs | `walkforward/` |
 | The walk-forward logs | `fsd-logs/` |
 | The score record | `fsd-scores/<id>/futures-score.json` |
 | The holdout sets file and the results report (and a tarball of `walkforward/` and `fsd-logs/`, if one is kept) | any other path, for example `results/` |
+| The store's secret salt (never listed in public, never replaced) | `records.salt` |
 
-This repository commits only **`eval/futures-records.sha256`**: the store's HEAD commit and the sha256 of each record
-the store's git tracks. `walkforward/`, `fsd-logs/` and `runs/` are one digest each (the sha256 of the lines
-`<sha256>  <path>` of every file under the folder, sorted by path), so the public file names no window, fold or cell
-and discloses no value. Format:
+Every tracked path in the store must be plain: letters, digits and `._@+-/`, no leading `/`, no `.` or `..` segment,
+and no symbolic link (`results/report-final.md`, not `results/Report (final).md`). Otherwise `--write`, `--check` and
+the holdout command refuse with `RECORDS_BAD_FILE`: rename or remove the file in the store, commit, and run again.
+
+This repository commits only **`eval/futures-records.sha256`**: the store's HEAD commit and a salted sha256 of each
+record the store's git tracks. A plain sha256 of a record with few possible contents could be inverted by trying them
+all (a six-cell holdout sets file has 5^6 = 15,625 possible contents), so every digest is
+`sha256(<salt> "\n" <file bytes>)`, with the 256-bit random salt of `records.salt`, a file the store tracks and the
+public file never lists. Without the salt the public file discloses no value; an auditor given the store (salt
+included) recomputes every line. `walkforward/`, `fsd-logs/` and `runs/` are one digest each (the sha256 of the lines
+`<salted digest>  <path>` of every file under the folder, sorted by path), so the public file names no window, fold or
+cell. Format:
 
 ```
-# T28 futures records: sha256 only, no value (docs/futures-holdout.md, "Where the T28 records live")
+# T28 futures records: salted sha256 only, no value (docs/futures-holdout.md, "Where the T28 records live")
 store-head <40 hex>
 <64 hex>  eval/futures-access.jsonl
 <64 hex>  fsd-logs/
@@ -39,31 +48,50 @@ store-head <40 hex>
 In public, only the T28 verdict word (passed or failed) may appear, with no number (ruling 293). The commands find the
 store through `--records-dir <records-dir>` or the environment variable `FUTURES_RECORDS_DIR`; without one, every
 command that would write a futures record refuses (`RECORDS_DIR_MISSING`, or `NO_RECORDS_DIR` from the read guard) and
-writes nothing here. Two commands publish and check the hashes:
+writes nothing here. A walk-forward, doubled-cost run or trial counts as a futures record when its family or writer
+starts with `fsd-`, or when its config has `cmeFutures` (whatever it is named). These commands set up, publish and
+check the hashes:
 
 ```bash
+npm run eval:futures-records -- --records-dir <records-dir> --init    # once: write records.salt (mode 0600)
 npm run eval:futures-records -- --records-dir <records-dir> --write   # rewrite eval/futures-records.sha256 here
 npm run eval:futures-records -- --records-dir <records-dir> --check   # the store against the committed file
 ```
 
-`--write` refuses a store that fails the checks below or is not clean, and changes no other file. Commit the file in a
-PR on its own. `--check` is the gate's own store check. Create the store once, outside this repository:
+`--write` refuses a store that fails the checks below, is not clean, or has no committed salt (`RECORDS_NO_SALT`), and
+changes no other file. Commit the file in a PR on its own. `--check` is the gate's own store check. `--init` refuses a
+store that already has a salt (`RECORDS_SALT_EXISTS`): the published digests depend on it, so it is never replaced.
+Create the store once, outside this repository, on a host whose git has a user name and email:
 
 ```bash
 mkdir <records-dir> && chmod 700 <records-dir> && git -C <records-dir> init
+npm run eval:futures-records -- --records-dir <records-dir> --init
+git -C <records-dir> add records.salt && git -C <records-dir> commit -m "records store salt"
 ```
+
+The store is the only copy of the records. Keep a backup the owner chooses (a copy that keeps mode 0700 and the
+`.git` folder); a backup is never a git remote of the store.
 
 **The checks.** Before anything is read or written, every command checks the store's shape and refuses with its own
 code: `RECORDS_DIR_MISSING` (not named, or no such folder), `RECORDS_DIR_MODE` (not 0700), `RECORDS_DIR_INSIDE_REPO`
 (inside this repository's working tree, or holding it), `RECORDS_NOT_GIT` (not the top folder of a git repository),
 `RECORDS_HAS_REMOTE` (it has a git remote: records are never pushed). The holdout command (the read and the re-run
 cause) and `--check` then also require: `RECORDS_NO_COMMIT`, `RECORDS_DIRTY` (anything modified, untracked or ignored:
-commit the records first), `RECORDS_HASH_FILE_MISSING` or `RECORDS_HASH_FILE_INVALID` (the public file is missing, not
+commit the records first; the message names up to five paths), `RECORDS_NO_SALT`, `RECORDS_BAD_FILE` (above),
+`RECORDS_HASH_FILE_MISSING` or `RECORDS_HASH_FILE_INVALID` (the public file is missing, not
 committed here, or not in the format), `RECORDS_HEAD_MISMATCH` (the store's HEAD is not the published `store-head`),
-`RECORDS_HASH_MISMATCH` (a listed record is missing or has another sha256), `RECORDS_UNLISTED` (the store tracks a
+`RECORDS_HASH_MISMATCH` (a listed record is missing or has another digest), `RECORDS_UNLISTED` (the store tracks a
 record the file does not list) and `PUBLIC_RECORD` (this repository tracks `eval/futures-access.jsonl` or
 `eval/futures-holdout/`). These run before the command's lock, so a refusal leaves no read, no log line, no record and
-no lock. The score command and the walk-forward commands check the shape, and refuse (`OUTSIDE_RECORDS`) a record
+no lock.
+
+**A lock left in the store.** A killed command can leave `<records-dir>/eval/futures-holdout/.holdout.lock` or
+`<records-dir>/eval/futures-access.jsonl.lock`. Both are untracked files of the store, so the next holdout command,
+`--log-rerun-cause` and `--check` refuse with `RECORDS_DIRTY` (its message names the lock) before they reach `LOCKED`
+or `LOG_LOCKED`. Recover in this order: confirm that no holdout command runs, `trash` the named lock file, then run
+the command again. Never commit a lock: a committed lock moves the store's HEAD off the published one.
+
+The score command and the walk-forward commands check the shape, and refuse (`OUTSIDE_RECORDS`) a record
 path outside the store: the output folder they write, and the walk-forward folders, doubled-cost outputs and logs the
 score and the doubled-cost run read.
 
@@ -244,8 +272,8 @@ attempt's records are pinned in public before the re-run reads.
 
 The recompute of gate item 9 runs inside this command, before the guard call, so it counts against the timeout;
 it takes about as long as the score command did. A timeout or kill during it leaves only
-`<records-dir>/eval/futures-holdout/.holdout.lock` (no record, no access-log line): nothing was read; confirm that no
-holdout command runs, `trash` the lock and start again. The score command ran with `node --max-old-space-size=12000`; both
+`<records-dir>/eval/futures-holdout/.holdout.lock` (no record, no access-log line): nothing was read. The next run
+refuses `RECORDS_DIRTY` naming that lock: confirm that no holdout command runs, `trash` the lock and start again. The score command ran with `node --max-old-space-size=12000`; both
 blocks above give this one the same heap (`env NODE_OPTIONS=--max-old-space-size=12000`). Without it the recompute
 may run out of memory, which ends the process like a kill (only the lock is left).
 
@@ -341,8 +369,11 @@ writes the run folders, the figures, the result and the printout.
 - SIGTERM, SIGINT or SIGHUP before the marker: the record says `interrupted`, the command removes its lock and exits
   2, and the one re-run is open once its cause is logged. After the marker: `interrupted-after-emission`, final.
 - A kill that leaves no chance to write (SIGKILL, out of memory, a host reboot) leaves the record at `reading`, and
-  leaves `<records-dir>/eval/futures-holdout/.holdout.lock`: a re-run is open. Confirm that no holdout command runs,
-  then `trash` the lock; never commit it. If the kill came between the marker and the record update, the marker makes it final.
+  leaves `<records-dir>/eval/futures-holdout/.holdout.lock`: a re-run is open. In this order: confirm that no holdout
+  command runs; `trash` the lock (never commit it); commit the store (the `reading` record and the read line); publish
+  the hashes in a merged PR; only then `--log-rerun-cause`, as "Running it" shows for the re-run. Every command before
+  that refuses `RECORDS_DIRTY` or `RECORDS_HEAD_MISMATCH`. If the kill came between the marker and the record update,
+  the marker makes it final.
 - A refusal at the guard call (`LOG_LOCKED`, for example) leaves only a `pending` record and no new access-log line:
   nothing was read, and the next invocation is still `fsd-holdout-a1`. If the access log did get the read line (a
   failure between the guard's write and the record's), the command exits 2 and the read is spent.
@@ -354,7 +385,7 @@ writes the run folders, the figures, the result and the printout.
 | Code | Cause |
 |---|---|
 | `FREEZE_UNREADY`, `APPROVAL_NOT_IN_FREEZE`, `FREEZE_INVALID`, `FREEZE_INCOMPLETE` | The freeze block is missing, unfilled, does not list the approval id, lists a line twice or lacks the manifest or a config line |
-| `RECORDS_DIR_MISSING`, `RECORDS_DIR_MODE`, `RECORDS_DIR_INSIDE_REPO`, `RECORDS_NOT_GIT`, `RECORDS_HAS_REMOTE`, `RECORDS_NO_COMMIT`, `RECORDS_DIRTY`, `RECORDS_HASH_FILE_MISSING`, `RECORDS_HASH_FILE_INVALID`, `RECORDS_HEAD_MISMATCH`, `RECORDS_HASH_MISMATCH`, `RECORDS_UNLISTED`, `PUBLIC_RECORD` | The records store is missing, not private, not clean or not the published one ("Where the T28 records live"); checked before the lock |
+| `RECORDS_DIR_MISSING`, `RECORDS_DIR_MODE`, `RECORDS_DIR_INSIDE_REPO`, `RECORDS_NOT_GIT`, `RECORDS_HAS_REMOTE`, `RECORDS_NO_COMMIT`, `RECORDS_DIRTY`, `RECORDS_NO_SALT`, `RECORDS_BAD_FILE`, `RECORDS_HASH_FILE_MISSING`, `RECORDS_HASH_FILE_INVALID`, `RECORDS_HEAD_MISMATCH`, `RECORDS_HASH_MISMATCH`, `RECORDS_UNLISTED`, `PUBLIC_RECORD` | The records store is missing, not private, not clean or not the published one ("Where the T28 records live"); checked before the lock |
 | `TREE_DIRTY` | Any modified or untracked file in this repository |
 | `SETS_NOT_COMMITTED` | The sets file is not a file the records store's git tracks (or is a symbolic link, or under `eval/futures-holdout/`) |
 | `NOT_AT_FREEZE`, `CODE_CHANGED` | HEAD does not descend from the frozen commit, or a path outside the allowed ones changed since it |
@@ -367,7 +398,7 @@ writes the run folders, the figures, the result and the printout.
 | `SCORE_RECOMPUTE_FAILED`, `SCORE_RECOMPUTE_MISMATCH` | The cells the record names cannot be scored again (a folder, log or trial missing or changed), or scored again they differ from the committed record (the message names each field): the record is not the score command's unedited output for those inputs and the ledger at HEAD (gate item 9). `SCORE_RECOMPUTE_MISMATCH` also when the record file changed between the gate's checks and the recompute |
 | `READ_SPENT`, `CAUSE_NOT_LOGGED`, `THIRD_READ`, `RECORD_MISMATCH`, `LOG_INCONSISTENT`, `RECORD_CHANGED`, `INPUTS_CHANGED` | The re-run rule above |
 | `LOG_BROKEN`, `LOG_LOCKED` | The access log does not verify, or its lock is held ([futures-read-guard.md](futures-read-guard.md)) |
-| `LOCKED` | `<records-dir>/eval/futures-holdout/.holdout.lock` exists: another holdout command (a read or a re-run cause) runs, or one was killed. Confirm none runs (and that `npm run eval:futures-log` still verifies), then `trash` it; never commit it |
+| `LOCKED` | (The holdout command meets an untracked lock as `RECORDS_DIRTY` first, naming it; see "A lock left in the store".) `<records-dir>/eval/futures-holdout/.holdout.lock` exists: another holdout command (a read or a re-run cause) runs, or one was killed. Confirm none runs (and that `npm run eval:futures-log` still verifies), then `trash` it; never commit it |
 
 The allowed paths between the frozen commit and HEAD are the pre-registration, `docs/go-no-go/`, `docs/reports/`,
 `eval/trials/`, `eval/futures-records.sha256`, and (from before #572, never written here now)

@@ -154,10 +154,11 @@ async function main(argv, overrides = {}) {
     if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(id)) {
         throw new Error('Walk-forward id may hold only letters, digits, ".", "_" and "-", and may not start with "."');
     }
-    // The store of the futures test's records (issue #572): checked before anything is written
+    // The store of the futures test's records (issue #572): checked before anything is written. A run on the CME
+    // futures data is private whatever its family or writer is named
     const store = records.storeForRun({isPrivate: records.isPrivateName(config.family) ||
-        records.isPrivateName(args.writer), recordsDir: args.recordsDir, env: overrides.env || process.env,
-    repoRoot: overrides.repoRoot || REPO_ROOT});
+        records.isPrivateName(args.writer) || records.isFuturesConfig(raw), recordsDir: args.recordsDir,
+    env: overrides.env || process.env, repoRoot: overrides.repoRoot || REPO_ROOT});
     const outDir = args.out !== undefined ? args.out : store ? store.paths.walkforward : 'walkforward';
     if (store) records.assertInStore(store.root, outDir, 'The output folder (--out)');
     preflight(config, folds);

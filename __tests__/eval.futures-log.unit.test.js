@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const cli = require('../scripts/eval/futures-log-status');
 const guard = require('../src/backtest/futuresguard');
 const records = require('../src/backtest/recordsstore');
-const {git, makeStore, commitAll, makePublicRepo} = require('./fixtures/records-store');
+const {git, makeStore, addSalt, commitAll, makePublicRepo} = require('./fixtures/records-store');
 
 const GENESIS = '0'.repeat(64);
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
@@ -202,7 +202,7 @@ describe('readReference', () => {
     }
 
     beforeEach(() => {
-        store = makeStore();
+        store = addSalt(makeStore());
         pub = makePublicRepo();
     });
 
@@ -243,7 +243,7 @@ describe('readReference', () => {
         fs.writeFileSync(path.join(pub, records.HASH_FILE), forged);
         commitAll(pub, 'forged');
         expect(() => cli.readReference('HEAD', pubGit(), storeGit()))
-            .toThrow(`The log at the records store commit ${hashes.head} does not have the sha256 HEAD lists`);
+            .toThrow(`The log at the records store commit ${hashes.head} does not have the digest HEAD lists`);
     });
 
     test('an unknown ref or a bad name throws; a git error while listing the tree throws', () => {
