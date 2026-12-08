@@ -47,9 +47,9 @@ function rthBar(date, minute, price) {
 
 /**
  * Write the dataset into `outDir` (must not exist or be empty) and return what a test needs. `skipDates` leaves
- * those trade dates without a bar (a data gap). `rth` adds regular-session bars with
- * opening gaps (issue #481). `start` (epoch ms) starts the bars earlier than 5 days before the scenario's warm-up; from before 2023-09-06 ESU3 is held first and rolls into ESZ3 by volume on that date, at the
- * same price (a gap of 0). `closeDates` adds the boring 15:59 CT bar of ESH4 on those trade dates after the scenario
+ * those trade dates without a bar (a data gap). `rth` adds regular-session bars with opening gaps (issue #481).
+ * `start` (epoch ms) starts the bars earlier than 5 days before the scenario's warm-up; from before 2023-09-06 ESU3
+ * is held first and rolls into ESZ3 by volume on that date, at the same price (a gap of 0). `closeDates` adds the boring 15:59 CT bar of ESH4 on those trade dates after the scenario
  * (the scenario's own trade date, 2024-01-10, then has its close, so a window can hold that day's daily point).
  * @returns {{dataset: string, scenario: Object, from: string, to: string, need: number}}
  */
