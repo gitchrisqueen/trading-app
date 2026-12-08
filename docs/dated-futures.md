@@ -71,7 +71,13 @@ What this does not give:
 npm run backtest -- --config my-dated-run.json
 ```
 
-A config with `datedFutures` replays the dated contracts through the ordinary backtest command. The contracts must be fetched first (`npm run fetch:deribit -- --dated`, above), from the warm-up start of the run to its end.
+A config with `datedFutures` replays the dated contracts through the ordinary backtest command. Run it from the repo root: the default `root` is relative to the current folder. The contracts must be fetched first (`npm run fetch:deribit -- --dated`, above), from the warm-up start of the run to its end. The engine reads about 93 days of history before the first replayed bar (93.7 days for the `daily` preset, 93 for `hourly`, measured with `warmupStart` of `src/backtest/runner.js` on 2026-12-08), so a run from 2019-05-01 needs the fetch from 2019-01-27 or earlier:
+
+```bash
+npm run fetch:deribit -- --dated --from 2018-12-01 --to 2025-12-01
+```
+
+If a contract is missing the run stops with `Cannot read the manifest of <contract>` and the fetch command for the range it needs.
 
 ```json
 {

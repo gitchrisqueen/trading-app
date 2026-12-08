@@ -200,6 +200,14 @@ describe('what a run reads, records and refuses', () => {
             .toThrow(/Cannot read the manifest of BTC-\d+[A-Z]{3}\d\d.*npm run fetch:deribit -- --dated --from/);
     });
 
+    test('a corrupt contract manifest is named, not a bare syntax error', () => {
+        const bad = path.join(dir, 'bad');
+        fs.mkdirSync(path.join(bad, fixture.names[0], '1'), {recursive: true});
+        fs.writeFileSync(path.join(bad, fixture.names[0], '1', 'manifest.json'), '{"files": ');
+        expect(() => trialInput(normaliseConfig(config({datedFutures: {root: bad}})), 'h'.repeat(64), 'r',
+            {family: 'f', purpose: 'p'})).toThrow(new RegExp(`manifest of ${fixture.names[0]} is not valid JSON`));
+    });
+
     test('the folder is stored relative to the repo, to the data root, or to its own parent', () => {
         const at = (folder, dataRoot) => portableConfig(normaliseConfig(config({datedFutures: {root: folder}})),
             dataRoot).datedFutures.root;

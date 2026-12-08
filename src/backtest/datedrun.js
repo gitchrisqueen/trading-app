@@ -388,7 +388,13 @@ function provenance({root, from, to}) {
                 `the range first, npm run fetch:deribit -- --dated --from ${new Date(from).toISOString()} --to ` +
                 `${new Date(to).toISOString()}`, 'NO_DATA');
         }
-        const manifest = JSON.parse(text.toString('utf8'));
+        let manifest;
+        try {
+            manifest = JSON.parse(text.toString('utf8'));
+        } catch (error) {
+            throw new DatedRunError(`The manifest of ${c.name} is not valid JSON (${error.message}): fetch it again`,
+                'BAD_MANIFEST');
+        }
         contracts[c.name] = sha256(text);
         for (const name of Object.keys(manifest.files || {})) {
             files[`${c.name}/${name}`] = manifest.files[name].sha256;
