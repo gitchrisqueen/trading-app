@@ -1,0 +1,62 @@
+# Template of the carry shadow's systemd user unit (issue #407; docs/carry-shadow.md). Copy it, replace every
+# <PLACEHOLDER>, and install the copy as a user unit. See README.md in this folder. The shadow places orders on the
+# Deribit TEST network only (test.deribit.com); live trading stays off.
+#
+#   <CHECKOUT>     a dedicated plain clone of this repository at a reviewed commit; the unit sees it read-only
+#   <STATE_DIR>    the folder for the order log and the kill-switch file; the only path the unit may write. Create it
+#                  first, owner-only (mode 0700): a missing folder fails the start, and the shadow refuses a log folder
+#                  that others can write
+#   <ENV_FILE>     the EnvironmentFile (mode 0600): the only place the key is written. It holds CARRY_SHADOW_ORDER_HOST,
+#                  CARRY_SHADOW_MARKET_HOST, CARRY_SHADOW_CLIENT_ID, CARRY_SHADOW_CLIENT_SECRET, CARRY_SHADOW_ACCOUNT,
+#                  CARRY_SHADOW_LOG and CARRY_SHADOW_KILL_FILE. CARRY_SHADOW_LOG and CARRY_SHADOW_KILL_FILE MUST lie
+#                  inside <STATE_DIR>: ProtectHome=tmpfs hides every other path under the home folder, so a kill-switch
+#                  file elsewhere would read as "no such file" and the stop would never be seen
+#   <NODE_PATH>    the absolute path of node (`command -v node` as the unit's user). systemd starts the program by this
+#                  path, so a changed PATH can never swap the binary. If node lives under the home folder, bind its
+#                  folder read-only too (BindReadOnlyPaths=)
+#
+# Restart=on-failure, never always: the kill switch closes the position and exits 0, and that must stay stopped. Exit
+# codes 1 and 2 (a start check refused, bad setup, a kill switch that did not end flat) restart after 60 s, at most
+# 5 starts an hour; then the unit stays failed until `systemctl --user reset-failed`.
+# While the kill-switch file exists, every start flattens the account and exits 0. Delete it before the next start.
+#
+# The checkout must be a plain clone: its .git is a folder. The one ExecStartPre= refuses a checkout that is not, or
+# that has a modified or untracked file (git status --porcelain must print nothing). --no-optional-locks keeps git
+# from writing the index of the read-only checkout.
+# UnsetEnvironment= is applied after the EnvironmentFile, so no proxy or TLS override can reach the process: the
+# test-network client refuses to run while one is set. The shadow reads no other variable.
+# No CapabilityBoundingSet=: a user manager is unprivileged, and with that line (even empty) the start fails with exit
+# status 218/CAPABILITIES. NoNewPrivileges=yes leaves the process no capability to drop.
+# After=network-online.target and Wants= have no effect in a user manager. A start at boot can race the network and
+# use up the start limit: README, "Recovery".
+
+[Unit]
+Description=Carry shadow (test network orders only, no live trading)
+# These two lines do nothing in a user manager (see above); they are kept so that a copy used as a system unit orders.
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=<CHECKOUT>
+EnvironmentFile=<ENV_FILE>
+ExecStartPre=/usr/bin/env sh -c 'test -d <CHECKOUT>/.git || { echo "ALERT carry-shadow | start condition: the checkout is not a plain clone (.git is not a folder)" >&2; exit 1; }; out=$$(git --no-optional-locks -C <CHECKOUT> status --porcelain) || { echo "ALERT carry-shadow | start condition: git status failed" >&2; exit 1; }; test -z "$$out" || { echo "ALERT carry-shadow | start condition: the checkout has a modified or untracked file" >&2; exit 1; }'
+ExecStart=<NODE_PATH> scripts/testnet/carry-shadow.js --orders
+Restart=on-failure
+RestartSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=<CHECKOUT>
+BindPaths=<STATE_DIR>
+PrivateTmp=yes
+ReadWritePaths=<STATE_DIR>
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+UnsetEnvironment=HTTPS_PROXY HTTP_PROXY ALL_PROXY NO_PROXY https_proxy http_proxy all_proxy no_proxy NODE_OPTIONS NODE_USE_ENV_PROXY NODE_TLS_REJECT_UNAUTHORIZED NODE_EXTRA_CA_CERTS SSL_CERT_FILE SSL_CERT_DIR
+
+[Install]
+WantedBy=default.target

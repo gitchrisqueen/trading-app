@@ -4,7 +4,7 @@ Issues #405 and #406, part of #401. The carry shadow runs the frozen carry rule 
 and places its orders on one Deribit **test-network** sub-account. It is unjudged: the carry paper test (#72) stays
 the only verdict for carry. It tests the order path (placement, fills, refusals, restarts), not the strategy's edge.
 It uses test funds only. It makes a few HTTP requests for each decision try (at most 12 tries a day) and for each
-order, and its key can reach no host but `test.deribit.com`. The unit templates come with #407.
+order, and its key can reach no host but `test.deribit.com`. The unit template and its README are in [`scripts/testnet/systemd/`](../scripts/testnet/systemd/README.md) (#407).
 
 Code: `scripts/testnet/carry-shadow.js`, `src/testnet/`, and the order log `src/orderlog.js`
 ([order-log.md](order-log.md)).
