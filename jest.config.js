@@ -669,6 +669,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Opening-gap and first-hour setups (issue #424, part 424c). Measured 100 / 98.83 / 100 / 100.
+        "**/src/backtest/cmesetups.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
         // Instrument-agnostic back-adjustment (issue #409). Measured 98.33 / 97.56 / 100 / 100.
         "**/src/backtest/backadjust.js": {
             "statements": 97,

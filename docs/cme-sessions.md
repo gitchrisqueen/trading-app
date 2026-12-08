@@ -84,3 +84,47 @@ Run the tests with `npx jest __tests__/backtest.cme.unit.test.js`.
   pass dates that reach past the last roll.
 - The schedule feeds 424b, which owns the back-adjustment (the generic difference adjustment of #409), fills on the
   held contract and roll costs.
+
+## Opening-gap and first-hour setups (`src/backtest/cmesetups.js`, part 424c)
+
+Implements rules 5.1 to 5.7 of `docs/plans/ota-core-alignment.md` at the defaults of its section 7 (P11 to P16, P20).
+Rule 5.8, the professional gap, is off (P16) and has no code. This module detects and exposes; it never scores, sizes
+or places an order. The `ota` mode (#421) reads it, and the 8-point score test, the resting-limit check and the
+market order of rule 5.6 stay there.
+
+- **RTH.** ES and NQ run 08:30 to 15:00 CT (coordinator ruling 2026-12-08: this matches the 16:00 ET cash-index
+  close; there is no 15:15 CT option). `rthWindow(root, date, closeMinuteCt)` gives the UTC window, converted with
+  the session calendar, so it is 14:30 to 21:00 UTC in winter and 13:30 to 20:00 UTC in summer. **GC has no verified
+  RTH, so no gap setup is ever produced for it** (P14): `buildSetups` returns an empty list.
+- **Prior close and open (rule 5.3).** The prior close is the close of the last 1-minute bar that ends at or before
+  the RTH close of the previous trade date that has RTH bars. A date with no bars (a holiday) or with no RTH bars is
+  skipped, so the Tuesday after a Monday holiday gaps from Friday. An early close uses its own last bar. The open is
+  the open of the first 1-minute bar at or after 08:30 CT, so with no 08:30 bar it is the 08:31 bar's open.
+- **Gap (rule 5.4).** `gap = open - priorClose`; it is `UP` at `gap >= minGapAtr x ATR`, `DOWN` at the mirror, else
+  none (`minGapAtr` is 0.25, P12, an assumption). With no ATR (null, 0) there is no direction. `dailyAtrBefore(daily,
+  date)` gives the simple ATR(14) of the `1440` bars of earlier trade dates, and null with fewer than 14; the caller
+  supplies it through `atrBefore`, so nothing here picks a bar the strategy has not seen.
+- **Fade candidate (rule 5.5).** `gapCandidate(setup, {zones, trend, allowed})` returns a sell for a gap up whose open
+  is inside a supply zone (lines inclusive, either order) and the mirror buy. `allowed.SELL` and `allowed.BUY` are the
+  trade-matrix answers (rule 4.3), passed in. A sell needs a DOWN, STRONGDOWN or SIDEWAYS trend, a buy UP, STRONGUP or
+  SIDEWAYS; any other value, an unknown trend included, gives none. The record carries `orderTime`, the start of the
+  bar after the open bar (08:31 CT with an 08:30 bar), which is the fill time of a market order in rule 5.6.
+- **First hour (rule 5.7).** `firstHour` holds the open, high, low and close of the 08:30 to 09:29 CT bars.
+  **No look-ahead:** `availableFromMs` is 09:30 CT, and `firstHourAt(setup, barTime)` returns null for any bar that
+  starts before it. Bars at or after 09:30 CT never enter the value. `isFirstHourFill(fillMs)` is true for a fill at
+  or after 08:30 and before 09:30 CT, which is how a trade records `firstHour`; the default mode only records it.
+- **Holidays and early closes.** Section 5 gives a holiday no behaviour, so none is added: a trade date with no RTH
+  bars has no record, and the gap on the next date is measured from the last date that has one. An early close
+  moves the RTH close (and so the next date's prior close) to the early minute through `earlyCloses`, the same map
+  `buildSessionBars` takes. An early close at or before 08:30 CT leaves no RTH; one before 09:30 CT keeps the gap
+  but gives no first-hour range. Section 5 says nothing more, and the calendar's early-close times are still
+  unverified (see above).
+- **Limits.** A first bar later than 08:31 CT is still taken as the open, and its order time follows it; section 5
+  sets no cap, so none is invented. Minutes with no trade print no record, so a quiet open can be late.
+
+```js
+const {buildSetups, dailyAtrBefore, gapCandidate, firstHourAt} = require('./src/backtest/cmesetups');
+const {bars} = buildSessionBars(minuteBars, {timeframes: [1440]});
+const list = buildSetups(minuteBars, {root: 'ES', atrBefore: (d) => dailyAtrBefore(bars[1440], d)});
+const gap = gapCandidate(list[5], {zones, trend: 'DOWN', allowed: {SELL: true, BUY: false}});
+```
