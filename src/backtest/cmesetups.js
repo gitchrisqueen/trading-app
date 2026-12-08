@@ -116,8 +116,9 @@ function firstHourOf(day) {
  * @param {{root: string, atrBefore: function(string): (number|null), earlyCloses?: Object<string, number>,
  *   minGapAtr?: number}} options `root` is 'ES' or 'NQ'; `earlyCloses` maps a trade date to its close as a CT minute
  * @returns {Array<Object>} `{tradeDate, openTime, open, orderTime, priorTradeDate, priorClose, gap, atr, gapDirection,
- *   lateOpen, firstHour}`; `lateOpen` is true when the first RTH bar starts after 08:35 CT, which leaves `gapDirection` null; `orderTime` is when a gap market order would fill (the bar after the open bar), `firstHour` is
- *   null on a day without a full first hour
+ *   lateOpen, firstHour}`; `lateOpen` is true when the first RTH bar starts after 08:35 CT, which leaves
+ *   `gapDirection` null; `orderTime` is when a gap market order would fill (the bar after the open bar), `firstHour`
+ *   is null on a day without a full first hour
  */
 function buildSetups(minuteBars, {root, atrBefore, earlyCloses = {}, minGapAtr = DEFAULT_MIN_GAP_ATR} = {}) {
     if (!hasGapSetups(root)) return [];
@@ -177,5 +178,6 @@ function gapCandidate(setup, {zones, trend, allowed}) {
     return zone ? {side, zone, orderTime: setup.orderTime} : null;
 }
 
-module.exports = {RTH_OPEN_MINUTE_CT, RTH_CLOSE_MINUTE_CT, FIRST_HOUR_END_MINUTE_CT, LATE_OPEN_MINUTE_CT, DEFAULT_MIN_GAP_ATR, GAP, SIDE,
+module.exports = {RTH_OPEN_MINUTE_CT, RTH_CLOSE_MINUTE_CT, FIRST_HOUR_END_MINUTE_CT, LATE_OPEN_MINUTE_CT,
+    DEFAULT_MIN_GAP_ATR, GAP, SIDE,
     hasGapSetups, rthWindow, dailyAtrBefore, buildSetups, firstHourAt, isFirstHourFill, gapCandidate};
