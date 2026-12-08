@@ -18,7 +18,8 @@
  *   - only when the first attempt exited before its result file was written and before any trade, R or metric was
  *     printed or saved anywhere;
  *   - the same frozen commit, dataset manifest sha256, config hashes and holdout sets;
- *   - the cause is logged in the hash-chained access log first (`logRerunCause`).
+ *   - the cause is logged in the hash-chained access log first (`logRerunCause`), and the cause line carries the
+ *     sha256 of the first attempt's record as it stands then: the re-run refuses unless the record still has it.
  *
  * How "emitted" is detected. While the cells replay, the trades stay in memory and every console line (the engine's
  * risk-limit lines among them) is held in a buffer, so nothing about a result is printed or saved. When the replays
@@ -529,15 +530,19 @@ const filesOf = (recordDir, out, attempt) => ({
 function attemptFiles(recordDir, out, attempt) {
     const f = filesOf(recordDir, out, attempt);
     let record = null;
+    let recordSha256 = null;
     if (fs.existsSync(f.record)) {
-        const text = fs.readFileSync(f.record, 'utf8');
+        const bytes = fs.readFileSync(f.record);
+        recordSha256 = sha256(bytes);
+        const text = bytes.toString('utf8');
         try {
             record = JSON.parse(text);
         } catch (error) {
             record = {status: 'unreadable'};
         }
     }
-    return {record, emitted: fs.existsSync(f.emitted), result: fs.existsSync(f.result), runs: fs.existsSync(f.runs)};
+    return {record, recordSha256, emitted: fs.existsSync(f.emitted), result: fs.existsSync(f.result),
+        runs: fs.existsSync(f.runs)};
 }
 
 /** The access log's lines under the approval id: reads (allowed guard calls) and re-run causes, with their hashes. */
@@ -610,6 +615,15 @@ function decideAttempt(log, files) {
     const cause = log.causes[0];
     if (cause.event !== 'rerun-cause' || cause.attempt !== a2 || cause.seq < read.seq) {
         fail('LOG_INCONSISTENT', `The re-run cause (log line ${cause.seq}) does not follow the read for ${a2}`);
+    }
+    // The cause line pinned the first attempt's record as it stood when the cause was logged. Any edit of it since
+    // (or a deleted marker that only an edited record explains) no longer matches, whatever the record now says.
+    if (typeof cause.record_sha256 !== 'string') {
+        fail('RECORD_CHANGED', `The re-run cause (log line ${cause.seq}) does not pin the record of ${a1}: no re-run`);
+    }
+    if (files.a1.recordSha256 !== cause.record_sha256) {
+        fail('RECORD_CHANGED', `The record of ${a1} is not the one the re-run cause pinned (log line ${cause.seq}, ` +
+            `sha256 ${cause.record_sha256}; now ${files.a1.recordSha256}): it changed after the cause was logged`);
     }
     if (blocker) fail('READ_SPENT', `The holdout was read (log line ${read.seq}) and is final: ${blocker}`);
     return {attempt: a2, previous: files.a1.record, cause};
@@ -923,7 +937,8 @@ function logCause(o, cause) {
     }
     const blocker = rerunBlocker(files.a1, log.reads[0]);
     if (blocker) fail('READ_SPENT', `No re-run is allowed: ${blocker}`);
-    return guard.logRerunCause({approvalId: APPROVAL_ID, attempt: ATTEMPTS[1], cause},
+    return guard.logRerunCause({approvalId: APPROVAL_ID, attempt: ATTEMPTS[1], cause,
+        recordSha256: files.a1.recordSha256},
         {docPath: o.docPath, evalDir: o.evalDir, now: o.now().toISOString(), commitSha: head});
 }
 
@@ -986,7 +1001,8 @@ async function readOnce(o, release) {
         window: {from: iso(o.window.from), to: iso(o.window.to)},
         range: range ? {from: iso(range.from), to: iso(range.to)} : null,
         rerun_of: decision.cause ? {attempt: ATTEMPTS[0], cause: decision.cause.cause, cause_seq: decision.cause.seq,
-            cause_line_sha256: decision.cause.sha256} : null,
+            cause_line_sha256: decision.cause.sha256,
+            first_record_sha256: decision.cause.record_sha256} : null,
         status: 'pending', emitted: false, started_at: o.now().toISOString(), reads_ended_at: null, ended_at: null,
         access_log: null, result_sha256: null, error: null};
     const saveRecord = (change) => writeJsonAtomic(paths.record, Object.assign(record, change));
