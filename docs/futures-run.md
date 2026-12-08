@@ -296,6 +296,27 @@ shared host: loading the series took 23.9 s without the setups and 39.8 s with t
 run, give it a wall-clock limit. An `ota` run is a window of 12 months or less, as the walk-forward folds are, so
 about two minutes on that host; Node's default heap limit is enough for such a window but not tested for more.
 
+**After issue #514 (measured once on 2026-12-08, not reproduced by CI).** The cost per replayed bar grew with the
+length of the run: an `ota` run keeps every bar (the #134 bound is off under `ota`), and on every new bar the engine
+copied every closed bar for the exit ATR, every ITF bar for the trend and every HTF bar for the curve, and the
+simulated broker looped over every order ever placed. Those reads now take only the bars and orders they use, with the
+same result: on synthetic ES, NQ, GC and BTC runs the ledger, order requests, decisions and trade log are
+byte-identical before and after, and so is the run manifest once the fields that name the run, its commit and its
+timing are left out (the PR of #514 lists the hashes). On the same generated ES dataset and host, each run under
+`nice -n 10` on a host loaded by other work (load average 4 to 12), the replay alone, without loading:
+
+| Replay, from 2019-05-01 | Daily preset, before | Daily, after | Hourly preset, before | Hourly, after |
+|---|---|---|---|---|
+| 1 year | 86 s | 16 s | 2,986 s | 48 s |
+| 2 years | 349 s | 27 s | not run | 119 s |
+| 4 years | 973 s | 66 s | not run | 292 s |
+| 6 years | not run | 125 s | not run | 553 s |
+
+On this random-walk data the risk limits halt entries on a drawdown (hourly on 2019-11-20, daily on 2022-06-03), so
+the later years of those runs replay bars and zones but place no orders. The bars held, and so the heap, still grow
+with the run (up to about 2.4 GB of heap in the four-year hourly run), and garbage collection takes a growing
+share: the hourly runs took 48 s for one year and 92 s a year over six.
+
 ### When the gap handler fails
 
 The run stops with an error whose message starts `The opening-gap handler failed at <minute>`. In a walk-forward the run
