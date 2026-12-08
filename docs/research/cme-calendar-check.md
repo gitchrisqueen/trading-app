@@ -134,8 +134,8 @@ that Friday is a day the root is closed all day. All 28 ES and all 28 NQ definit
 **GC, last trading day.** The rule: the third-last business day of the delivery month. All 84 gold definitions (35 in
 the held cycle G, J, M, Q, Z) match it (0 mismatches), using the code's holiday table for the business days. The last
 bar of 46 contracts is on that date; of 38, it is earlier (by one weekday for 35, two for 2, eight for 1); none is
-later and none has no bars. The one eight-weekday case is GCK2019 (expiration 2019-05-29), a month
-outside the held cycle. A 1-minute bar prints only when a trade happened, so a thin month can stop printing before its
+later and none has no bars. The one eight-weekday case is a month
+outside the held cycle (contract name removed, licence, #558). A 1-minute bar prints only when a trade happened, so a thin month can stop printing before its
 last day; this does not move an anchor, because the first notice day, which the run counts from, is earlier.
 
 **GC, first notice day.** No definition field carries it, so the data cannot confirm it. What was checked:
@@ -260,7 +260,7 @@ node scripts/data/check-cme-calendar.js --data data/cme --roll-gaps
 | GC | 35 | 0 | 0 | 0 |
 
 **Result.** No roll has a reference bar with zero volume and none is stale: every reference minute is the last minute
-of the session the roll was decided in (one GC roll is 1 minute before it). So the roll rule is not changed here. The
+of the session the roll was decided in, or within 1 minute of it. So the roll rule is not changed here. The
 reference bars are thin where the new contract is not yet the active month, and that is the open point: the new
 contract's reference volume is 1 or 2 contracts in 12 of 35 GC rolls and under 10 in 27 of 35; for NQ it is under 10
 in 1 of 28 rolls and for ES in none. A one-contract close can be a wicky price, so the gold gaps (not the equity
