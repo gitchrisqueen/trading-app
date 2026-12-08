@@ -1,14 +1,30 @@
 # Deploys the public test dashboard (issues #530 and #533) to GitHub Pages: the static site under site/, with the
-# newest dashboard.json of the dashboard-data branch laid over site/data/. site/README.md has the data contract,
-# the leak check and the rollback.
+# newest dashboard.json of the dashboard-data branch laid over site/data/. site/README.md (added by #543, the publish
+# pull request) has the data contract, the leak check, the publisher's runbook and the rollback.
 #
 # Pages stays off until the owner turns it on (Settings, Pages, Source: GitHub Actions). Until then the
 # configure-pages step fails and nothing is deployed; this workflow never turns Pages on.
 #
 # Triggers. GitHub reads a push-triggered workflow from the pushed commit. The dashboard-data branch holds only
 # dashboard.json, so a push to it starts this workflow only if that commit also carries this file. For that reason
-# the publish script (scripts/dashboard/publish.sh) starts a run with workflow_dispatch on the default branch after
-# each data push. The push trigger stays as the issue's contract names it.
+# the publish script (scripts/dashboard/publish.sh, added by #543) starts a run with workflow_dispatch on the default
+# branch after each data push. The push trigger stays as the issue's contract names it.
+#
+# Operator runbook. Look at the run's log in Actions, Pages, and at the deployment history of the github-pages
+# environment. Each run deploys the whole site afresh; GitHub offers no redeploy of an older artifact.
+#   - Run it again: Actions, Pages, Run workflow on master, or `gh workflow run pages.yml --ref master`.
+#   - Roll back the data: push the last good dashboard.json, as the only file of a commit, to dashboard-data, then run
+#     the workflow again. Roll back the site: revert the bad commit on master, then run the workflow again. A leak:
+#     turn Pages off first (Settings, Pages), then delete dashboard-data, then fix.
+#   - "No dashboard-data branch" (a warning and a line in the run summary): the SAMPLE was deployed. Expected before
+#     the first publish; afterwards the branch was deleted. Restore it by running the publisher, then run again.
+#   - "could not list the branches of origin", or a failed git fetch: a GitHub or network fault. Nothing was deployed
+#     and the last deploy stays live. Run again later.
+#   - "dashboard-data has no regular file dashboard.json at its root" or "dashboard.json is larger than 2 MiB": the
+#     data branch is malformed. Nothing was deployed. Publish again, or push a good one-file commit, then run again.
+#   - "<file> is not valid JSON", "<file> fails the schema" or a leak-check error (it names the field and the kind,
+#     never the text): nothing was deployed and the last deploy stays live. Fix the export or the sample, then run.
+#   - configure-pages fails: Pages is off, or its source is not GitHub Actions. Nothing was deployed.
 #
 # Security. The job checks out the default branch, never the data branch, and runs no code from the data branch:
 # dashboard.json is copied as a file and read as data. No `${{ }}` expression takes a value from it. The job uses no
@@ -56,7 +72,8 @@ jobs:
           rc=0
           git ls-remote --exit-code --heads origin dashboard-data > /dev/null || rc=$?
           if [ "$rc" -eq 2 ]; then
-            echo "No dashboard-data branch: the site ships with its SAMPLE fallback."
+            echo "::warning::No dashboard-data branch: the site ships with its SAMPLE fallback."
+            echo "No dashboard-data branch: this deploy publishes the SAMPLE." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           elif [ "$rc" -ne 0 ]; then
             echo "::error::could not list the branches of origin (git ls-remote exit $rc)"

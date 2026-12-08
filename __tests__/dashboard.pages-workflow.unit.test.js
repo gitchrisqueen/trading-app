@@ -44,10 +44,11 @@ function problemsOf(wf) {
     const runs = steps.filter((s) => s.run).map((s) => s.run);
     const overlay = runs.findIndex((r) => r.includes('git fetch --no-tags --depth 1 origin dashboard-data') &&
         r.includes('git show FETCH_HEAD:dashboard.json > site/data/dashboard.json') &&
-        /--exit-code --heads origin dashboard-data/.test(r) && /"\$rc" -eq 2/.test(r));
+        /--exit-code --heads origin dashboard-data/.test(r) && /"\$rc" -eq 2/.test(r) &&
+        /::warning::No dashboard-data branch/.test(r) && r.includes('>> "$GITHUB_STEP_SUMMARY"'));
     const leak = runs.findIndex((r) => r.includes('node -e') && r.includes('assertPublicSafe(doc)') &&
         r.includes('site/data/dashboard.json') && r.includes('site/data/dashboard.sample.json'));
-    need(overlay >= 0, 'overlays dashboard.json from the data branch, SAMPLE when the branch is missing');
+    need(overlay >= 0, 'overlays dashboard.json from the data branch, SAMPLE (with a warning) when it is missing');
     need(leak > overlay, 'runs the leak check after the overlay');
     const upload = steps.find((s) => s.uses === 'actions/upload-pages-artifact@v5') || {};
     need(upload.with && upload.with.path === 'site/', 'uploads site/');
