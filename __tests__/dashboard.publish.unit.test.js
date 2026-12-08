@@ -323,52 +323,154 @@ describe('publish.sh --dry-run (#533)', () => {
 
 describe('what a real run may write to (#533, ruling 292)', () => {
     // The publisher runs with a credential that can write to more than this repository, so what it can write is
-    // pinned here. The script takes no ref, repository or workflow from its input or environment: the only push and
-    // the only workflow start are the literal lines below, and any other git push or gh call fails this test.
-    const shell = fs.readFileSync(PUBLISH, 'utf8').split('\n')
-        .filter((l) => !/^\s*#/.test(l) && !/^(const |let |if \(|stale|console|try |\/\/)/.test(l.trim()));
-    // A line's words outside its quoted strings: alert texts that mention a push are not pushes.
-    const bare = (l) => l.replace(/'[^']*'|"[^"]*"/g, "''");
-    const text = shell.join('\n');
+    // pinned here, as text: the script takes no ref, repository or workflow from its input or environment. Update a
+    // pinned literal if you only reformat its line; never loosen a check to make a new write path pass.
+    const raw = fs.readFileSync(PUBLISH, 'utf8').split('\n');
 
-    test('the repository is the literal gitchrisqueen/trading-app, and origin must be exactly its GitHub URL', () => {
-        expect(text.match(/local repo=.*/g)).toEqual(["local repo='gitchrisqueen/trading-app'"]);
-        expect(text).toMatch(/^\s*"https:\/\/github\.com\/\$repo" \| "https:\/\/github\.com\/\$repo\.git"\) ;;$/m);
-        expect(text).toMatch(/^\s*\*\) alert "origin is not https:\/\/github\.com\/\$repo" /m);
-        expect(text).toMatch(/\[ "\$\(g remote get-url --push origin\)" = "\$\(g remote get-url origin\)" \]/);
+    // The shell lines: every line except comments and the JavaScript inside a `node -e '...'` argument. That
+    // argument opens at a line ending in -e ' and closes at the next single quote (JavaScript in a single-quoted
+    // shell word cannot contain one); the text after that quote is shell again.
+    const shell = [];
+    let inNode = false;
+    raw.forEach((line) => {
+        if (inNode) {
+            const close = line.indexOf("'");
+            if (close < 0) {
+                return;
+            }
+            inNode = false;
+            shell.push(line.slice(close + 1));
+            return;
+        }
+        if (/^\s*#/.test(line)) {
+            return;
+        }
+        if (/-e '$/.test(line)) {
+            inNode = true;
+        }
+        shell.push(line);
     });
 
-    test('the one push writes only refs/heads/dashboard-data, leased, and never another ref', () => {
-        const pushes = shell.filter((l) => /(^|\s)push(\s|$)/.test(bare(l)));
-        expect(pushes.map((l) => l.trim())).toEqual(
-            ['push --quiet --force-with-lease="refs/heads/dashboard-data:$lease" origin \\']);
-        const at = shell.indexOf(pushes[0]);
-        expect(shell[at + 1].trim()).toBe('"$data:refs/heads/dashboard-data" ||');
-        expect(text).not.toMatch(/--(all|mirror|tags|delete|follow-tags)\b|refs\/heads\/(master|main)\b|:refs\/tags\//);
-        // Every refspec the script names is the data branch.
-        const refs = text.match(/refs\/heads\/[A-Za-z0-9_./-]+/g);
-        expect(new Set(refs)).toEqual(new Set(['refs/heads/dashboard-data']));
+    // A line's code, with quoted literal text dropped but command substitutions inside double quotes kept: an
+    // alert text that mentions a push is not a push, while "$(g status ...)" is a git call.
+    const bare = (line) => {
+        let out = '';
+        const stack = ['code'];
+        for (let i = 0; i < line.length; i++) {
+            const c = line[i];
+            const top = stack[stack.length - 1];
+            if (top === 'dq') {
+                if (c === '\\') {
+                    i++;
+                } else if (c === '"') {
+                    stack.pop();
+                    out += '"';
+                } else if (c === '$' && line[i + 1] === '(') {
+                    stack.push(0);
+                    out += '$(';
+                    i++;
+                }
+                continue;
+            }
+            if (c === "'") {
+                const end = line.indexOf("'", i + 1);
+                out += "''";
+                i = end < 0 ? line.length : end;
+            } else if (c === '"') {
+                stack.push('dq');
+                out += '"';
+            } else if (typeof top === 'number' && c === '(') {
+                stack[stack.length - 1] = top + 1;
+                out += c;
+            } else if (typeof top === 'number' && c === ')') {
+                if (top === 0) {
+                    stack.pop();
+                } else {
+                    stack[stack.length - 1] = top - 1;
+                }
+                out += c;
+            } else {
+                out += c;
+            }
+        }
+        return out;
+    };
+    const code = shell.map(bare);
+    const hits = (re) => shell.filter((l, i) => re.test(code[i])).map((l) => l.trim());
+
+    test('the repository is the literal gitchrisqueen/trading-app, and origin must be exactly its GitHub URL', () => {
+        expect(hits(/(^|[\s;&|])(local\s+)?repo=/)).toEqual(["local repo='gitchrisqueen/trading-app'"]);
+        expect(shell).toContain('            "https://github.com/$repo" | "https://github.com/$repo.git") ;;');
+        const refusal = '*) alert "origin is not https://github.com/$repo" ';
+        expect(shell.some((l) => l.trim().startsWith(refusal))).toBe(true);
+        expect(shell.map((l) => l.trim())).toContain(
+            '[ "$(g remote get-url --push origin)" = "$(g remote get-url origin)" ] ||');
+    });
+
+    test('the one push writes only refs/heads/dashboard-data, leased, through the hardened wrapper', () => {
+        const pushLine = 'push --quiet --force-with-lease="refs/heads/dashboard-data:$lease" origin \\';
+        expect(hits(/(^|[^A-Za-z0-9_-])push(\s|$)/)).toEqual([pushLine]);
+        const at = shell.findIndex((l) => l.trim() === 'g -c credential.helper= \\');
+        expect(at).toBeGreaterThan(0);
+        expect(shell[at + 1].trim()).toBe(
+            "-c 'credential.helper=!f() { echo username=x-access-token; echo \"password=${GH_TOKEN}\"; }; f' \\");
+        expect(shell[at + 2].trim()).toBe(pushLine);
+        expect(shell[at + 3].trim()).toBe('"$data:refs/heads/dashboard-data" ||');
+        expect(hits(/--(all|mirror|tags|delete|follow-tags)\b|refs\/heads\/(master|main)\b|:refs\/tags\//)).toEqual([]);
+        const refs = new Set(shell.join('\n').match(/refs\/heads\/[A-Za-z0-9_./-]+/g));
+        expect(refs).toEqual(new Set(['refs/heads/dashboard-data']));
+    });
+
+    test('git runs only through the g wrapper, with hooks, fsmonitor and prompts off, and only these commands', () => {
+        const wrapper = shell.filter((l) => /^\s*g\(\) \{/.test(l));
+        expect(wrapper).toHaveLength(1);
+        ['GIT_TERMINAL_PROMPT=0', '-c core.hooksPath=/dev/null', '-c core.fsmonitor=false'].forEach((part) =>
+            expect(wrapper[0]).toContain(part));
+        const outside = shell.map((l, i) => ({l, c: code[i]})).filter(({l}) => l !== wrapper[0]);
+        expect(outside.filter(({c}) => /\b(curl|wget|nc|ncat|ssh|scp|socat)\b|\bgh\s+api\b|\bgit\s/.test(c))
+            .map(({l}) => l.trim())).toEqual([]);
+        const allowed = ['status', 'remote get-url', 'remote get-url --push', 'fetch', 'merge-base', 'checkout',
+            'hash-object', 'mktree', 'commit-tree', 'update-ref', 'rev-parse', 'ls-tree', 'cat-file'];
+        const used = [];
+        outside.forEach(({c}) => {
+            for (const m of c.matchAll(/(^|[^A-Za-z0-9_$-])g\s+(remote\s+get-url(\s+--push)?|-c|[a-z][a-z-]*)/g)) {
+                used.push(m[2].replace(/\s+/g, ' '));
+            }
+        });
+        // `g -c` is the one push (pinned in the test above); every other call is on the list.
+        expect(used.filter((u) => u === '-c')).toHaveLength(1);
+        used.filter((u) => u !== '-c').forEach((u) => expect(allowed).toContain(u));
+        expect(used.length).toBeGreaterThan(10);
     });
 
     test('gh is called only to read #418 and to start pages.yml on master in this repository', () => {
-        const calls = shell.filter((l) => /(^|[\s!(])gh\s/.test(bare(l))).map((l) => l.trim());
-        expect(calls).toEqual([
+        expect(hits(/(^|[^A-Za-z0-9_])gh(\s|$)/)).toEqual([
             'if ! gh issue view 418 -R "$repo" --json body > "$work/issue418.json"; then',
             'gh workflow run pages.yml -R "$repo" --ref master > /dev/null ||',
         ]);
     });
 
-    test('the credential reaches git only through the credential helper and gh only through its environment', () => {
-        expect(text.match(/GH_TOKEN/g).length).toBeGreaterThan(0);
-        // Every mention outside the alerts is the helper, the presence check or an env -u that hides it.
-        shell.filter((l) => l.includes('GH_TOKEN') && !/alert /.test(l)).forEach((l) => {
+    test('the credential never reaches node or a trace, and only the helper prints it, to git', () => {
+        const nodeCalls = shell.filter((l) => l.includes('"$node"'));
+        expect(nodeCalls.length).toBeGreaterThanOrEqual(3);
+        expect(nodeCalls.filter((l) => l.includes('env -u GH_TOKEN'))).toHaveLength(nodeCalls.length);
+        const exportCall = nodeCalls.filter((l) => l.includes('scripts/dashboard/export.js'));
+        expect(exportCall).toHaveLength(1);
+        expect(exportCall[0]).toContain('env -u GH_TOKEN -u GITHUB_TOKEN "$node"');
+        // Every other mention is the helper, the presence check, an env -u that hides it, or alert text.
+        shell.filter((l) => l.includes('GH_TOKEN') && !l.includes('"$node"')).forEach((l) => {
+            const c = bare(l);
+            if (!c.includes('GH_TOKEN')) {
+                return;
+            }
             expect(l).toMatch(/password=\$\{GH_TOKEN\}|\[ -n "\$\{GH_TOKEN:-\}" \]|env -u GH_TOKEN/);
         });
-        // The only line that prints the token is the helper's answer to git, which goes to git, not to a log.
-        const prints = shell.filter((l) => /\b(echo|printf)\b/.test(l) && /GH_TOKEN/.test(l) && !/alert /.test(l));
+        const prints = shell.filter((l) => /\b(echo|printf)\b/.test(l) && /GH_TOKEN/.test(l));
         expect(prints.map((l) => l.trim())).toEqual(
             ["-c 'credential.helper=!f() { echo username=x-access-token; echo \"password=${GH_TOKEN}\"; }; f' \\"]);
-        expect(text).not.toMatch(/set -x|xtrace/);
+        expect(raw[0]).toBe('#!/usr/bin/env bash');
+        expect(raw.filter((l) => /\bset\s+-[a-zA-Z]*x|set\s+-o\s+xtrace|BASH_XTRACEFD|PS4=|bash\s+-\S*x/.test(l)))
+            .toEqual([]);
     });
 });
 
