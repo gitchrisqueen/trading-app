@@ -155,8 +155,8 @@ function codeChanges(git, from, to) {
 /**
  * Refuse unless the freeze block is ready, the tree is clean (the command's own outputs aside), the frozen commit is
  * an ancestor of HEAD, and only ALLOWED_CHANGES differ between them. Reads no bar. The pre-registration itself is not
- * compared with the frozen commit's copy: the freeze PR adds the block and the re-run ruling to section 7 (the
- * coordinator's note on #441), so the two differ by design. Its sha256 is recorded instead, and a re-run must match it.
+ * compared with the frozen commit's copy: the freeze block (and the re-run ruling text, if the freeze PR adds it, per
+ * the coordinator's note on #441) differ by design. Its sha256 is recorded instead, and a re-run must match it.
  * @returns {{freeze: Object, head: string}}
  */
 function assertFrozen({docText, git}) {
@@ -553,8 +553,11 @@ function writeJsonAtomic(file, doc) {
     fs.renameSync(tmp, file);
 }
 
-/** Holds `<recordDir>/.holdout.lock` (O_EXCL) around `work()`, so two invocations cannot run at once. */
-async function withCommandLock(recordDir, work) {
+/**
+ * Take `<recordDir>/.holdout.lock` (O_EXCL), so two invocations (a read, a re-run cause) cannot run at once. Returns
+ * the release, which may be called more than once: the signal handler calls it before it exits.
+ */
+function takeCommandLock(recordDir) {
     fs.mkdirSync(recordDir, {recursive: true});
     const lock = path.join(recordDir, '.holdout.lock');
     let fd;
@@ -562,17 +565,18 @@ async function withCommandLock(recordDir, work) {
         fd = fs.openSync(lock, 'wx');
     } catch (error) {
         if (error.code === 'EEXIST') {
-            fail('LOCKED', `${lock} exists: another holdout command is running, or one crashed. Confirm none runs, ` +
-                'then remove the lock by hand (docs/futures-holdout.md)');
+            fail('LOCKED', `${lock} exists: another holdout command is running, or one was killed. Confirm none ` +
+                'runs, then trash the lock by hand and never commit it (docs/futures-holdout.md)');
         }
         throw error;
     }
-    try {
-        return await work();
-    } finally {
+    let held = true;
+    return () => {
+        if (!held) return;
+        held = false;
         fs.closeSync(fd);
         fs.unlinkSync(lock);
-    }
+    };
 }
 
 /** Route every console line into `buffer` until the returned function restores the console. */
@@ -635,6 +639,16 @@ function logRerunCause(options = {}) {
     if (typeof cause !== 'string' || cause.trim() === '' || cause.length > CAUSE_MAX_LENGTH || /[\r\n]/.test(cause)) {
         fail('BAD_CAUSE', `The cause must be one line of 1 to ${CAUSE_MAX_LENGTH} characters`);
     }
+    // Under the command lock: a cause cannot be logged while an attempt still runs
+    const release = takeCommandLock(o.recordDir);
+    try {
+        return logCause(o, cause);
+    } finally {
+        release();
+    }
+}
+
+function logCause(o, cause) {
     const docText = fs.readFileSync(o.docPath, 'utf8');
     parseHoldoutFreeze(docText);
     const head = o.deps.git(['rev-parse', 'HEAD']).trim();
@@ -663,16 +677,33 @@ function logRerunCause(options = {}) {
 async function runFuturesHoldout(options = {}) {
     const o = resolveOptions(options);
     if (o.sets === undefined) fail('BAD_SETS', 'Name the holdout sets file: --sets <file>');
-    return withCommandLock(o.recordDir, () => readOnce(o));
+    const release = takeCommandLock(o.recordDir);
+    try {
+        return await readOnce(o, release);
+    } finally {
+        release();
+    }
 }
 
-async function readOnce(o) {
+/**
+ * Check the freeze block the way the read will, without reading anything (for the freeze PR before it merges): the
+ * guard's rules plus the dataset manifest and config lines. Returns {frozenCommit, manifestSha256, configs}.
+ */
+function checkFreeze(options = {}) {
+    const o = resolveOptions(options);
+    const freeze = parseHoldoutFreeze(fs.readFileSync(o.docPath, 'utf8'));
+    return {frozenCommit: freeze.frozenCommit, manifestSha256: freeze.manifestSha256,
+        configs: Object.fromEntries(freeze.configs)};
+}
+
+async function readOnce(o, release) {
     const deps = o.deps;
     const log = (m) => o.print(`[futures-holdout] ${m}`);
     // Up to the guard call nothing is read and only a `pending` record is written: a refusal never spends the read.
     const p = prepare(o, deps);
     const files = bothAttempts(o);
-    const decision = decideAttempt(logState(o.evalDir), files);
+    const before = logState(o.evalDir);
+    const decision = decideAttempt(before, files);
     if (decision.previous) {
         assertSameInputs(decision.previous, {frozenCommit: p.freeze.frozenCommit, head: p.head,
             manifestSha256: p.freeze.manifestSha256, configSha256: p.configSha256, setsSha256: p.sets.sha256,
@@ -741,6 +772,7 @@ async function readOnce(o) {
         } finally {
             log(emitted ? 'READ SPENT: interrupted after output began; this attempt is final.' :
                 'Interrupted before any trade, R or metric was printed or saved. Log the cause before any re-run.');
+            release();
             deps.exit(2);
         }
     };
@@ -808,8 +840,18 @@ async function readOnce(o) {
                 log(`Could not update the record (${messageOf(writeError)})`);
             }
         }
-        error.readSpent = record.status !== 'pending';
+        // A read line written before the record could say so (a failure in between) still spends the read
+        error.readSpent = record.status !== 'pending' || readLinesNow(o.evalDir) > before.reads.length;
         throw error;
+    }
+}
+
+/** How many read lines under the approval id the access log holds now (an unreadable log counts as changed). */
+function readLinesNow(evalDir) {
+    try {
+        return logState(evalDir).reads.length;
+    } catch (error) {
+        return Infinity;
     }
 }
 
@@ -819,7 +861,9 @@ const exitCodeOf = (error) => (error && error.readSpent ? 2 : 1);
 module.exports = {
     runFuturesHoldout, logRerunCause, parseHoldoutFreeze, assertFrozen, readSets, resolveCells, decideAttempt,
     rerunBlocker, assertSameInputs, logState, attemptFiles, countedTrades, evaluateChecks, classify, gatherFigures,
-    perInstrument, renderResult, holdConsole, exitCodeOf, seams, checkData, FuturesHoldoutError, APPROVAL_ID,
+    perInstrument, renderResult, holdConsole, exitCodeOf, seams, checkData, checkFreeze, readLinesNow,
+    FuturesHoldoutError,
+    APPROVAL_ID,
     ATTEMPTS, WRITER,
     HOLDOUT_WINDOW, DOC_PATH, CONFIG_DIR, RECORD_DIR, MIN_TRADES, MAX_DRAWDOWN, ALLOWED_CHANGES, CAUSE_MAX_LENGTH,
 };

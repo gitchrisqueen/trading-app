@@ -5,6 +5,7 @@
  *
  *   npm run eval:futures-holdout -- --sets <file>                      # the one read (or the one allowed re-run)
  *   npm run eval:futures-holdout -- --log-rerun-cause "<one line>"     # log a re-run's cause first
+ *   npm run eval:futures-holdout -- --check-freeze                     # the freeze PR: is the block readable?
  *
  * Exit codes: 0 the read finished and its result is written; 1 refused before any bar was read; 2 the read was made
  * and did not finish (see the record under eval/futures-holdout/).
@@ -13,9 +14,10 @@
 
 const holdout = require('../../src/backtest/futuresholdout');
 
-const USAGE = 'usage: --sets <file> | --log-rerun-cause "<cause>"';
+const USAGE = 'usage: --sets <file> | --log-rerun-cause "<cause>" | --check-freeze';
 
 function parseArgs(argv) {
+    if (argv.length === 1 && argv[0] === '--check-freeze') return {checkFreeze: true};
     const args = {};
     for (let i = 0; i < argv.length; i += 2) {
         const value = argv[i + 1];
@@ -43,6 +45,12 @@ async function main(argv, options = {}) {
         return 1;
     }
     try {
+        if (args.checkFreeze) {
+            const f = holdout.checkFreeze(options);
+            print(`freeze block readable: approval id ${holdout.APPROVAL_ID}, frozen commit ${f.frozenCommit}, ` +
+                `dataset manifest.json sha256 ${f.manifestSha256}, ${Object.keys(f.configs).length} config lines`);
+            return 0;
+        }
         if (args.cause !== undefined) {
             const line = holdout.logRerunCause(Object.assign({}, options, {cause: args.cause}));
             print(`Logged the re-run cause for ${line.attempt}: access log line ${line.seq}. Record it in the ` +

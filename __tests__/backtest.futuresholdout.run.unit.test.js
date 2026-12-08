@@ -118,12 +118,19 @@ describe('the re-run rule', () => {
     test('a kill before any output: interrupted, then a re-run only after its cause is logged, then never again',
         async () => {
             const s = setup();
+            const lock = path.join(s.paths.recordDir, '.holdout.lock');
+            const lockAtExit = [];
             const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
-                {replayInMemory: killedReplay(s)})});
+                {replayInMemory: killedReplay(s), exit: (code) => {
+                    s.exits.push(code);
+                    lockAtExit.push(fs.existsSync(lock));
+                }})});
             const error = await holdout.runFuturesHoldout(killed).catch((e) => e);
             expect(error.code).toBe('INTERRUPTED');
             expect(holdout.exitCodeOf(error)).toBe(2);
             expect(s.exits).toEqual([2]);
+            // the lock is gone before the process exits, so the re-run is not refused with LOCKED
+            expect(lockAtExit).toEqual([false]);
             expect(recordOf(s, A1)).toMatchObject({status: 'interrupted', emitted: false,
                 error: 'interrupted by SIGTERM'});
             expect(exists(s, `${A1}.emitted`)).toBe(false);
@@ -132,6 +139,11 @@ describe('the re-run rule', () => {
             expect(s.proc.listenerCount('SIGTERM')).toBe(0);
 
             expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('CAUSE_NOT_LOGGED');
+            fs.writeFileSync(lock, '');
+            expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'while another runs'})))
+                .toThrow(/another holdout command is running/);
+            fs.unlinkSync(lock);
+            expect(logLines(s.paths.evalDir)).toHaveLength(1);
             expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'two\nlines'})))
                 .toThrow(/one line/);
             const cause = holdout.logRerunCause(Object.assign({}, s.options, {cause: 'the host rebooted'}));

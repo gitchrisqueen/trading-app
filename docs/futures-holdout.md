@@ -52,24 +52,45 @@ information; they decide nothing.
   ```
 
   (one `- Config` line for each of `es-daily`, `es-hourly`, `nq-daily`, `nq-hourly`, `gc-daily`, `gc-hourly`). The
-  freeze PR writes these lines.
+  freeze PR writes these lines. A block the command cannot read refuses the read for good once the document is
+  frozen, so the freeze PR runs this before it merges; it reads no data and must print `freeze block readable`:
+
+  ```bash
+  npm run eval:futures-holdout -- --check-freeze
+  ```
 - **The holdout sets file** the results PR commits: a JSON object with exactly the six cell keys, each the parameter
-  set the cell's fold 22 selected (section 4: `c01` to `c04`), or `null` for a cell with no holdout set. It must be in
-  the repo and committed (the tree must be clean).
+  set the cell's fold 22 selected (section 4: `c01` to `c04`), or `null` for a cell with no holdout set. It must be
+  committed under one of the paths allowed to change after the freeze (`docs/reports/` is the expected one; see
+  "Refusals"), and the tree must be clean.
 - **The dataset** each config names (`data/cme`): its `manifest.json` must have the sha256 the freeze block lists.
 
 ## Running it
 
+The first attempt (`n` is the `lines` the first check prints):
+
 ```bash
 git fetch origin
-npm run eval:futures-log -- --against origin/master        # post `lines` and `log head` on #441 first
+npm run eval:futures-log -- --against origin/master        # post `lines` (n) and `log head` on #441
 timeout --signal=TERM 4h npm run eval:futures-holdout -- --sets <sets file>
 npm run eval:futures-log -- --expect-lines <n + 1>          # post the new `lines` and `log head` on #441
 ```
 
-The 4-hour cap is the one of section 6 ("Runs, ids and caps"). The before and after steps are those of
+The one re-run, only when the rule below allows it (`n` is again the `lines` the first check prints, now including
+the first attempt's read line):
+
+```bash
+git fetch origin
+npm run eval:futures-log -- --against origin/master        # post `lines` (n) and `log head` on #441
+npm run eval:futures-holdout -- --log-rerun-cause "<cause>"   # then record the cause in the Decision-Log
+timeout --signal=TERM 4h npm run eval:futures-holdout -- --sets <same sets file>
+npm run eval:futures-log -- --expect-lines <n + 2>          # the cause line and the read line; post both values
+```
+
+The 4-hour cap is the one of section 6 ("Runs, ids and caps"). The before and after checks are those of
 [futures-read-guard.md](futures-read-guard.md), "The access log". Exit codes: 0 the read finished and its result is
-written; 1 refused before any bar was read; 2 the read was made and the command did not finish.
+written; 1 refused before any bar was read; 2 the read was made and the command did not finish. The command also
+exits 2 when it failed after the guard wrote the read line but before the record said so: the read is spent then too.
+Before starting, check free disk space and memory: a replay that fails for lack of either is a final "not run".
 
 ## What it writes
 
@@ -88,7 +109,13 @@ the one re-run, `fsd-holdout-a2`. No trial is written to the ledger: the read is
 
 ## The re-run rule (the coordinator's ruling of 2026-12-08, under ruling 269)
 
-The command enforces it from the access log and the records, never from a flag:
+Source: the coordinator's comment on #441 (https://github.com/gitchrisqueen/trading-app/issues/441), 2026-12-08,
+made under ruling 269. Section 7 items 2 and 4 of the pre-registration still read "never a second attempt" and "no
+second read, under any id". The same comment says the freeze PR writes the ruling into the pre-registration's text;
+until it does, the ruling on #441 governs a re-run, and this command enforces it. Whether the freeze PR may change
+those lines, when section 10 says it changes nothing but the block, is for the coordinator and the freeze PR to settle.
+
+The command enforces the rule from the access log and the records, never from a flag:
 
 - At most one re-run, `fsd-holdout-a2`. A third read is always refused: two read lines under the approval id, two
   cause lines, or any file of `fsd-holdout-a2` beyond a `pending` record.
@@ -117,12 +144,16 @@ writes the run folders, the figures, the result and the printout.
 
 - An exception in a cell's replay (a data gap, an engine error) is a result: it is written as "not run" with the
   error, and the attempt is final (section 2: a data gap is never re-run).
-- SIGTERM, SIGINT or SIGHUP before the marker: the record says `interrupted`, the command exits 2, and the one re-run
-  is open once its cause is logged. After the marker: `interrupted-after-emission`, final.
-- A kill that leaves no chance to write (SIGKILL, out of memory, a host reboot) leaves the record at `reading`: a
-  re-run is open. If it stops between the marker and the record update, the marker makes it final.
-- A refusal at the guard call (`LOG_LOCKED`, for example) leaves only a `pending` record: nothing was read, and the
-  next invocation is still `fsd-holdout-a1`.
+- SIGTERM, SIGINT or SIGHUP before the marker: the record says `interrupted`, the command removes its lock and exits
+  2, and the one re-run is open once its cause is logged. After the marker: `interrupted-after-emission`, final.
+- A kill that leaves no chance to write (SIGKILL, out of memory, a host reboot) leaves the record at `reading`, and
+  leaves `eval/futures-holdout/.holdout.lock`: a re-run is open. Confirm that no holdout command runs, then `trash` the
+  lock; never commit it. If the kill came between the marker and the record update, the marker makes it final.
+- A refusal at the guard call (`LOG_LOCKED`, for example) leaves only a `pending` record and no new access-log line:
+  nothing was read, and the next invocation is still `fsd-holdout-a1`. If the access log did get the read line (a
+  failure between the guard's write and the record's), the command exits 2 and the read is spent.
+- After the marker, a failure (a full disk while writing the run folders, for example) is `failed-after-emission`:
+  final, with no result file. Report it as "the holdout run did not finish" (section 8) with the record's error.
 
 ## Refusals (exit 1, nothing read)
 
@@ -134,7 +165,7 @@ writes the run folders, the figures, the result and the printout.
 | `BAD_SETS`, `CONFIG_NOT_FROZEN`, `MANIFEST_NOT_FROZEN`, `DATA_TOO_SHORT` | The sets file, a config or the dataset manifest is not the frozen one, or the data starts after a cell's warm-up |
 | `READ_SPENT`, `CAUSE_NOT_LOGGED`, `THIRD_READ`, `RECORD_MISMATCH`, `LOG_INCONSISTENT`, `INPUTS_CHANGED` | The re-run rule above |
 | `LOG_BROKEN`, `LOG_LOCKED` | The access log does not verify, or its lock is held ([futures-read-guard.md](futures-read-guard.md)) |
-| `LOCKED` | `eval/futures-holdout/.holdout.lock` exists: another holdout command runs, or one crashed. Confirm none runs, then `trash` it |
+| `LOCKED` | `eval/futures-holdout/.holdout.lock` exists: another holdout command (a read or a re-run cause) runs, or one was killed. Confirm none runs (and that `npm run eval:futures-log` still verifies), then `trash` it; never commit it |
 
 The allowed paths between the frozen commit and HEAD are the pre-registration, `docs/go-no-go/`, `docs/reports/`,
 `eval/trials/`, `eval/futures-access.jsonl` and `eval/futures-holdout/`. `CONCURRENT_READ` (exit 2) means another
@@ -144,9 +175,11 @@ read under the approval id reached the log between the checks and the guard call
 
 - The command does not check section 7 item 1 (the holdout is read only if the pooled out-of-sample result passed and
   the results PR merged): that is the procedure's, and the lane lead's.
-- The pre-registration is not compared with the frozen commit's copy. The freeze PR adds the freeze block and the
-  re-run ruling to section 7, so the two differ by design; the code check (`CODE_CHANGED`) and the recorded sha256
-  stand in for it, and the results PR shows `git diff <frozen commit> <run commit>`.
+- The pre-registration is not compared with the frozen commit's copy: the freeze block, and the ruling text if the
+  freeze PR adds it (see the re-run rule above), differ from it by design. The code check (`CODE_CHANGED`) and the
+  recorded sha256 stand in, and the results PR shows `git diff <frozen commit> <run commit>`.
+- The cell replays are not interruptible inside a long synchronous stretch; use `timeout -k 5m --signal=TERM 4h` if a
+  hard stop is wanted after the cap (a SIGKILL leaves the record at `reading`, as above).
 
 - Like the read guard, this is for honest automation, not a security boundary: anyone with the data can read it
   directly, and anyone who can rewrite the repo and its history can rewrite the log and the records. The defence is

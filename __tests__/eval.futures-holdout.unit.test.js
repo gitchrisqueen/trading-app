@@ -36,7 +36,21 @@ describe('arguments', () => {
         expect(() => cli.parseArgs(['--sets', 'a', '--log-rerun-cause', 'b'])).toThrow(/usage/);
         expect(() => cli.parseArgs(['--sets'])).toThrow('Missing value for --sets');
         expect(() => cli.parseArgs(['--approval-id', 'x'])).toThrow('Unexpected argument: --approval-id');
+        expect(cli.parseArgs(['--check-freeze'])).toEqual({checkFreeze: true});
+        expect(() => cli.parseArgs(['--check-freeze', '--sets', 'x'])).toThrow('Unexpected argument: --check-freeze');
     });
+
+    test('--check-freeze: 0 and a summary for a readable block; 1 and the code for one the read would refuse',
+        async () => {
+            expect(await cli.main(['--check-freeze'], s.options)).toBe(0);
+            expect(s.printed.pop()).toMatch(new RegExp(`^freeze block readable: approval id ${holdout.APPROVAL_ID}, ` +
+                'frozen commit f{40}, dataset manifest.json sha256 [0-9a-f]{64}, 6 config lines$'));
+            fs.writeFileSync(s.paths.docPath, fs.readFileSync(s.paths.docPath, 'utf8')
+                .replace(/^- Config `[^`]*gc-hourly[^\n]*\n/m, ''));
+            expect(await cli.main(['--check-freeze'], s.options)).toBe(1);
+            expect(s.printed.pop()).toMatch(/FREEZE_INCOMPLETE: .*fsd-gc-hourly/);
+            expect(logLines(s.paths.evalDir)).toEqual([]);
+        });
 
     test('a bad argument prints the usage and exits 1', async () => {
         const printed = [];

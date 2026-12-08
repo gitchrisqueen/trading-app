@@ -367,6 +367,12 @@ describe('helpers', () => {
         expect(console.warn).toBe(original);
     });
 
+    test('read lines under the approval id now; an unreadable log counts as changed', () => {
+        expect(h.readLinesNow(dir)).toBe(0);
+        fs.writeFileSync(path.join(dir, 'futures-access.jsonl'), 'broken\n');
+        expect(h.readLinesNow(dir)).toBe(Infinity);
+    });
+
     test('exit codes: 2 once the read was made, else 1', () => {
         expect(h.exitCodeOf(Object.assign(new Error('x'), {readSpent: true}))).toBe(2);
         expect(h.exitCodeOf(new Error('x'))).toBe(1);
