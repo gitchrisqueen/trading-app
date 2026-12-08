@@ -696,6 +696,13 @@ describe('the random-entry distribution', () => {
         expect(B.runRandomEntry(input, {seeds: 5}).master_seed).toBe(B.DEFAULT_MASTER_SEED);
     });
 
+    test('the BTC random-entry output is byte for byte what master gave before #493 (hash from master)', () => {
+        const input = {bars: walkBars(8000, 6), settings: settings(), trades: flatRows.slice(0, 20)};
+        const out = B.runRandomEntry(input, {seeds: 30, masterSeed: 5});
+        expect(out.diagnostics.zero_contract_draws).toBeUndefined();
+        expect(sha256(JSON.stringify(out))).toBe('ab7a07b3c07c2f47d8fc42576b3b47651146b65e3bd99276bcdf7b0bf71d7939');
+    });
+
     test('with a window, the mean net R per week over the seeds, bucketed as the trial ledger buckets (SPA input)',
         () => {
             const bars = walkBars(8000, 6);
