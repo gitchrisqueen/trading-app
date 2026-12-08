@@ -111,7 +111,7 @@ function modelBlock(model, seedsList, perRun) {
  * Each test run's random entry, both entry models: per model, one `randomEntryOfRun` result per fold that has a trade
  * to match, in fold order. Kept apart from the stitching so that the futures scoring, which pools six walk-forwards,
  * can stitch the runs of every cell at once.
- * @param {Array<{fold, bars, rolls?, settings, trades}>} folds  the test runs that traded, in fold order (`trades` are the
+ * @param {Array<{fold, bars, rolls?, settings, trades}>} folds  the test runs that traded, in order (`trades` are the
  *        scored trades of the fold's window)
  * @param {number} [seedCount=1000]  tests only: the commands never change it
  * @returns {{random_entry: Array, entry_cost_bound: Array}}
