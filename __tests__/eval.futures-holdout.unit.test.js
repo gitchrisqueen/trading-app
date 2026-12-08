@@ -10,6 +10,7 @@ const path = require('path');
 const cli = require('../scripts/eval/futures-holdout');
 const holdout = require('../src/backtest/futuresholdout');
 const {makeSetup, logLines} = require('./fixtures/futures-holdout-setup');
+const {writeSyntheticOverlay} = require('./fixtures/calendar-overlay');
 
 let dir;
 let s;
@@ -19,6 +20,7 @@ beforeEach(() => {
     const dataset = path.join(dir, 'cme');
     fs.mkdirSync(dataset);
     fs.writeFileSync(path.join(dataset, 'manifest.json'), '{}');
+    writeSyntheticOverlay(dataset);
     s = makeSetup(dataset, holdout.HOLDOUT_WINDOW, {sets: {'es-daily': null, 'es-hourly': null, 'nq-daily': null,
         'nq-hourly': null, 'gc-daily': null, 'gc-hourly': null}});
 });

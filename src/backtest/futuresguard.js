@@ -410,11 +410,19 @@ function grantCovers(approvalId, fromMs, toMs) {
   );
 }
 
-/** The open grant ({ approvalId, fromMs, toMs }), or null. */
+/**
+ * The open grant ({ approvalId, fromMs, toMs, recordsDir }), or null. `recordsDir` is the store the read was logged to
+ * (undefined in the test-only layout): the calendar overlay of the read is checked against it (issue #571).
+ */
 function activeFuturesGrant() {
   return activeGrant === null
     ? null
-    : { approvalId: activeGrant.approvalId, fromMs: activeGrant.fromMs, toMs: activeGrant.toMs };
+    : {
+        approvalId: activeGrant.approvalId,
+        fromMs: activeGrant.fromMs,
+        toMs: activeGrant.toMs,
+        recordsDir: activeGrant.recordsDir,
+      };
 }
 
 /**
@@ -431,7 +439,13 @@ async function withFuturesHoldoutRead(request = {}, rawOptions = {}, work) {
   }
   const record = assertFuturesRead(request, rawOptions);
   const options = testOptions(rawOptions);
-  activeGrant = { approvalId: request.approvalId, fromMs, toMs, docPath: options.docPath };
+  activeGrant = {
+    approvalId: request.approvalId,
+    fromMs,
+    toMs,
+    docPath: options.docPath,
+    recordsDir: rawOptions.recordsDir,
+  };
   try {
     return await work(record);
   } finally {

@@ -68,6 +68,7 @@ const RB = require('./riskbar');
 const wf = require('./walkforward');
 const {warmupStart, hashJson} = require('./runner');
 const records = require('./recordsstore');
+const {loadCalendarOverlay, CalendarOverlayError} = require('./cmecalendar');
 
 /** Section 7 item 2: the one approval id, named by the pre-registration and repeated in the freeze block. */
 const APPROVAL_ID = 't28-futures-sd-holdout-2026-12-08';
@@ -515,8 +516,12 @@ function resolveCells({freeze, sets, configDir, window, run}) {
     });
 }
 
-/** The load range of a cell (the engine's warm-up, as a futures run takes it) and a check of the data's start. */
-function checkData(cell, manifestSha256, deps) {
+/**
+ * The load range of a cell (the engine's warm-up, as a futures run takes it) and a check of the data's start. The
+ * dataset's calendar overlay is checked against `overlayRecords` (`{recordsDir, hashFile}`: the store the read is
+ * logged to and the public hash file it was checked against; issue #571).
+ */
+function checkData(cell, manifestSha256, deps, overlayRecords = {}) {
     const {dataset, root} = cell.config.cmeFutures;
     let text;
     try {
@@ -526,6 +531,13 @@ function checkData(cell, manifestSha256, deps) {
     }
     if (sha256(text) !== manifestSha256) {
         fail('MANIFEST_NOT_FROZEN', `${cell.key}: the dataset manifest.json is not the one the freeze block names`);
+    }
+    // The dataset's private calendar overlay, checked against its salted digest before the read opens (issue #571)
+    try {
+        loadCalendarOverlay(dataset, overlayRecords);
+    } catch (error) {
+        if (error instanceof CalendarOverlayError) fail(error.code, `${cell.key}: ${error.message}`);
+        throw error;
     }
     const range = futuresRun.loadRange(warmupStart(Date.parse(cell.config.from), cell.config.timeframes,
         HistoricalDataConnector.VENUES.cme));
@@ -926,7 +938,9 @@ function prepare(o, deps) {
     const sets = readSets(o.sets);
     const cells = resolveCells({freeze, sets: sets.sets, configDir: o.configDir, window: o.window, run: deps.run});
     const ready = cells.filter((c) => c.candidate !== null);
-    const ranges = ready.map((c) => checkData(c, freeze.manifestSha256, deps));
+    const overlayRecords = o.records.store ? {recordsDir: o.records.root,
+        hashFile: path.join(o.repoRoot, records.HASH_FILE)} : {};
+    const ranges = ready.map((c) => checkData(c, freeze.manifestSha256, deps, overlayRecords));
     const configSha256 = Object.fromEntries(cells.map((c) => [c.key, c.sha256]));
     // Last, as it is the slow one: the score again from its inputs and the ledger at HEAD (issue #529)
     recomputeScore({score, repoRoot: o.repoRoot, docText, git: deps.git, trialsDir: o.trialsDir,

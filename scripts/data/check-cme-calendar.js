@@ -28,6 +28,11 @@
  * the trade date it falls on. It prints dates, clock times, names and counts: no price,
  * return, range or setup count, and not the path of the data. Volume is printed only for the two reference bars of a
  * roll (`--roll-gaps`). See docs/research/cme-calendar-check.md.
+ *
+ * Before it reads a bar it loads the dataset's private calendar overlay (`<data>/calendar-overlay.json`) and checks its
+ * salted digest against the records hash file, with the salt of the private records store (`--records-dir`, or
+ * FUTURES_RECORDS_DIR; issue #571, docs/cme-sessions.md "Private calendar overlay"); a missing or changed overlay, or
+ * no usable store, stops it with its code.
  */
 'use strict';
 
@@ -35,7 +40,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const {loadFuturesBars, loadFuturesSettlements, FUTURES_BOUNDARY_MS} = require('../../src/backtest/futuresguard');
-const {expectedDayTable} = require('../../src/backtest/cmecalendar');
+const {expectedDayTable, loadCalendarOverlay} = require('../../src/backtest/cmecalendar');
 const check = require('../../src/backtest/cmecalendarcheck');
 const rolls = require('../../src/backtest/cmerollcheck');
 const {firstNoticeDate, loadSeries} = require('../../src/backtest/futuresrun');
@@ -53,9 +58,10 @@ const LAST_TRADE_DATE = '2025-11-30'; // trade date 2025-12-01 starts on Sunday 
 const WARMUP_FROM = '2018-12-01T00:00:00Z'; // the research window's warm-up start; the counts start at WINDOW_FROM
 const WINDOW_FROM = '2019-05-01';
 const LAST_TRADE_DATE_RTH = '2025-11-28'; // the last whole trade date before the boundary
-const HELP = `Usage: node scripts/data/check-cme-calendar.js --data <dir> [--roots ES,NQ,GC]
+const HELP = `Usage: node scripts/data/check-cme-calendar.js --data <dir> [--records-dir <dir>] [--roots ES,NQ,GC]
   [--missing-minutes] [--roll-gaps] [--roll-settle]
   --data <dir>         a converted CME dataset (manifest.json, definitions.csv, <ROOT>/<CONTRACT>/)
+  --records-dir <dir>  the private records store the calendar overlay is checked against (default FUTURES_RECORDS_DIR)
   --roots <list>       default ${ROOTS.join(',')}
   --missing-minutes    also count, per root, the days by missing RTH minutes and pick maxMissingMinutes
   --roll-gaps          also report, per roll, the reference minute, the gap in ticks and the two reference volumes
@@ -65,17 +71,19 @@ each roll's gap in ticks and its two reference volumes).
 `;
 
 function parseArgs(argv) {
-    const out = {data: null, roots: ROOTS, missingMinutes: false, rollGaps: false, rollSettle: false};
+    const out = {data: null, recordsDir: undefined, roots: ROOTS, missingMinutes: false, rollGaps: false,
+        rollSettle: false};
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--help') out.help = true;
         else if (a === '--missing-minutes') out.missingMinutes = true;
         else if (a === '--roll-gaps') out.rollGaps = true;
         else if (a === '--roll-settle') out.rollSettle = true;
-        else if (a === '--data' || a === '--roots') {
+        else if (a === '--data' || a === '--roots' || a === '--records-dir') {
             const v = argv[++i];
             if (v === undefined || v.startsWith('--')) throw new Error(`${a} needs a value`);
             if (a === '--data') out.data = v;
+            else if (a === '--records-dir') out.recordsDir = v;
             else out.roots = v.split(',');
         } else throw new Error(`unknown argument ${a}`);
     }
@@ -89,13 +97,13 @@ const sha256 = (buffer) => crypto.createHash('sha256').update(buffer).digest('he
  * Missing-minute counts per root over the research window (issue #513). The series is the one a run sees (the held
  * contracts, `loadSeries` through the read guard, before 2025-12-01 00:00 UTC); only its bar times are kept.
  */
-function missingMinutes({dataset, roots, load}) {
+function missingMinutes({dataset, roots, load, overlay}) {
     const reports = [];
     for (const root of roots) {
         const series = load({dataset, root, from: Date.parse(WARMUP_FROM), to: FUTURES_BOUNDARY_MS});
         const times = Float64Array.from(series.time);
         const calendar = reconciledCalendar(check.sessionsOfTimes(times), root,
-            {from: Date.parse(WARMUP_FROM), to: FUTURES_BOUNDARY_MS});
+            {from: Date.parse(WARMUP_FROM), to: FUTURES_BOUNDARY_MS, overlay});
         reports.push(check.missingMinutesReport({root, times, calendar, fromDate: WINDOW_FROM,
             toDate: LAST_TRADE_DATE_RTH}));
     }
@@ -120,12 +128,13 @@ function volumeIn(store, timeMs) {
  * Only each roll's gap in ticks, its reference time and the volumes of its two reference bars are kept: the series'
  * prices are not printed. The volumes are read from the two contracts' stores through `readStore` (the same guard).
  */
-function rollGaps({dataset, roots, load, readStore}) {
+function rollGaps({dataset, roots, load, readStore, overlay}) {
     const reports = [];
     for (const root of roots) {
         const range = {from: Date.parse(WARMUP_FROM), to: FUTURES_BOUNDARY_MS};
         const series = load({dataset, root, ...range});
-        const calendar = reconciledCalendar(check.sessionsOfTimes(Float64Array.from(series.time)), root, range);
+        const calendar = reconciledCalendar(check.sessionsOfTimes(Float64Array.from(series.time)), root,
+            {...range, overlay});
         const stores = new Map();
         const volumeAt = (name, timeMs) => {
             if (!stores.has(name)) {
@@ -182,6 +191,9 @@ function run(argv, write = (s) => process.stdout.write(`${s}\n`), now = () => ne
     if (!args.data) throw new Error('--data is required');
     const dir = path.resolve(args.data);
     const manifest = fs.readFileSync(path.join(dir, 'manifest.json'));
+    // The closes no CME notice gives: the dataset's private overlay, checked before any bar is read (#571)
+    const overlay = loadCalendarOverlay(dir, {recordsDir: args.recordsDir});
+    const loadChecked = (o) => load(Object.assign({recordsDir: args.recordsDir}, o));
     const definitions = check.parseDefinitions(fs.readFileSync(path.join(dir, 'definitions.csv'), 'utf8'));
     const calendars = [];
     const lastBarDates = {};
@@ -197,7 +209,7 @@ function run(argv, write = (s) => process.stdout.write(`${s}\n`), now = () => ne
             if (expired.has(name)) lastBarDates[name] = rolls.lastTradeDateOf(sessions);
         }
         calendars.push(check.calendarReport({root, sessions: check.mergeSessions(lists),
-            table: expectedDayTable(2018, 2025, root), fromDate: '2018-12-01',
+            table: expectedDayTable(2018, 2025, root, overlay), fromDate: '2018-12-01',
             toDate: LAST_TRADE_DATE}));
     }
     const specs = check.specReport({rows: definitions.filter((r) => args.roots.includes(r.root)),
@@ -210,9 +222,10 @@ function run(argv, write = (s) => process.stdout.write(`${s}\n`), now = () => ne
         lastBarDates, holidays: rolls.holidayDates(...years), firstNotice: firstNoticeDate}) : null;
     const sections = [check.formatReport({calendars, specs, datasetSha256: sha256(manifest),
         ranOn: now().toISOString().slice(0, 10)}), '', rolls.formatRollReport({equities, gold})];
-    if (args.missingMinutes) sections.push('', missingMinutes({dataset: dir, roots: args.roots, load}));
-    if (args.rollGaps) sections.push('', rollGaps({dataset: dir, roots: args.roots, load, readStore}));
-    if (args.rollSettle) sections.push('', rollSettle({dataset: dir, roots: args.roots, load, readSettlements}));
+    const common = {dataset: dir, roots: args.roots, load: loadChecked};
+    if (args.missingMinutes) sections.push('', missingMinutes(Object.assign({overlay}, common)));
+    if (args.rollGaps) sections.push('', rollGaps(Object.assign({readStore, overlay}, common)));
+    if (args.rollSettle) sections.push('', rollSettle(Object.assign({readSettlements}, common)));
     return write(sections.join('\n'));
 }
 

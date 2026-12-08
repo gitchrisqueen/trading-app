@@ -13,6 +13,7 @@ const {sessionBounds, ctToUtc} = require('../src/backtest/cmesessions');
 const {reconciledCalendar} = require('../src/backtest/cmecalendar');
 const {FUTURES_BOUNDARY_MS} = require('../src/backtest/futuresguard');
 const script = require('../scripts/data/check-cme-calendar');
+const {writeSyntheticOverlay} = require('./fixtures/calendar-overlay');
 
 const MIN = 60000;
 
@@ -220,6 +221,7 @@ function dataset(defs) {
         files: {'bars.csv': entry}}));
     fs.mkdirSync(path.join(dir, 'ES', 'not-a-contract'));
     fs.writeFileSync(path.join(dir, 'manifest.json'), '{"format":"cme-futures-1"}');
+    writeSyntheticOverlay(dir);
     fs.writeFileSync(path.join(dir, 'definitions.csv'), defs || `${check.DEFINITIONS_HEADER}\n` +
         `ESU2024,1,ES,${Date.UTC(2024, 8, 20)},0.25,50,IPNT,USD,ESU4\n`);
     return dir;

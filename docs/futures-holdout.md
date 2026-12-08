@@ -21,6 +21,7 @@ in this repository:
 | The six walk-forwards and their doubled-cost runs | `walkforward/` |
 | The walk-forward logs | `fsd-logs/` |
 | The score record | `fsd-scores/<id>/futures-score.json` |
+| The private calendar overlay (a copy of the dataset's `calendar-overlay.json`, issue #571; [cme-sessions.md](cme-sessions.md#private-calendar-overlay-issue-571)) | `calendar-overlay.json` |
 | The holdout sets file and the results report (and a tarball of `walkforward/` and `fsd-logs/`, if one is kept) | any other path, for example `results/` |
 | The store's secret salt (never listed in public, never replaced) | `records.salt` |
 
@@ -390,6 +391,7 @@ writes the run folders, the figures, the result and the printout.
 | `SETS_NOT_COMMITTED` | The sets file is not a file the records store's git tracks (or is a symbolic link, or under `eval/futures-holdout/`) |
 | `NOT_AT_FREEZE`, `CODE_CHANGED` | HEAD does not descend from the frozen commit, or a path outside the allowed ones changed since it |
 | `BAD_SETS`, `CONFIG_NOT_FROZEN`, `MANIFEST_NOT_FROZEN`, `DATA_TOO_SHORT` | The sets file, a config or the dataset manifest is not the frozen one, or the data starts after a cell's warm-up |
+| `OVERLAY_NO_STORE`, `OVERLAY_UNRECORDED`, `OVERLAY_MISSING`, `OVERLAY_HASH`, `OVERLAY_INVALID` | The dataset's private calendar overlay cannot be checked (no usable store or salt), is not listed in the records hash file, is missing, differs from the salted digest listed, or is not its schema ([cme-sessions.md](cme-sessions.md#private-calendar-overlay-issue-571)); checked with the manifest, before the read |
 | `SCORE_MISSING`, `SCORE_NOT_COMMITTED`, `SCORE_INVALID` | No `--score`, a file that cannot be read, one the store's git does not track (or under `eval/futures-holdout/` or outside the store), or one that is not a futures score with `verdicts` and `provenance` (written before #525), or that records no `provenance.node_version` (written before #537); also a record whose `provenance.cells` is missing (written before #529), does not name each of the six cells once, names a path that is absolute or contains `..`, or a `config12` that is not 12 hex digits |
 | `SCORE_NODE_MISMATCH` | The score ran on another Node version than this run; the message names both. Run the holdout read on the Node the score ran on, or score again there |
 | `SCORE_FAILED`, `SCORE_A8_FAILED` | The pooled out-of-sample result, or A8 for an instrument, did not pass: the holdout stays unread (section 7 item 1) |

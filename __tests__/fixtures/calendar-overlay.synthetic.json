@@ -1,0 +1,6 @@
+{
+  "format": "cme-calendar-overlay/1",
+  "entries": [
+    {"root": "GC", "date": "2019-03-13", "closeMinuteCt": 600, "reason": "synthetic test entry: an intraday halt"}
+  ]
+}

@@ -1,0 +1,3 @@
+# T28 futures records: salted sha256 only, no value (docs/futures-holdout.md, "Where the T28 records live")
+store-head 0000000000000000000000000000000000000000
+e8c38c059feaad738681f0b4e182c285561f59bd59d093386429ec679ccbaff1  calendar-overlay.json

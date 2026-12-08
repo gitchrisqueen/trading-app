@@ -56,9 +56,16 @@ is under "Cost of an `ota` run".
    `assertReconciled` against the calendar table of `cmecalendar.js`: a weekday with no bars and no table entry, or an
    unlisted short session, stops the run (pre-registration section 2). Weekdays before the first or after the last
    trade date with bars count too, so data that starts late or ends early inside the range is refused (`CALENDAR`).
-   The table's dates and early-close times were checked against the research-window data (method in
-   [research/cme-calendar-check.md](research/cme-calendar-check.md); results kept privately, Databento licence); an entry outside that window is
-   `verified: false`, and each setup record says so in `calendarVerified`.
+   The table's dates were checked against the research-window data (method in
+   [research/cme-calendar-check.md](research/cme-calendar-check.md); results kept privately, Databento licence); an
+   entry outside that window is `verified: false`, and each setup record says so in `calendarVerified`. Its session
+   closes are the ones CME holiday schedules and notices state; a close no CME document states comes from the
+   dataset's private calendar overlay, loaded and checked against its salted digest in the records hash file (the
+   store's salt, so the run needs the private records store, named by `FUTURES_RECORDS_DIR`; inside the holdout read,
+   the store of its `--records-dir`) before any bar is read. A walk-forward's `--records-dir` names where its records
+   go and does not reach this check: set `FUTURES_RECORDS_DIR` to the same store. Refusals: `OVERLAY_NO_STORE`,
+   `OVERLAY_MISSING`, `OVERLAY_HASH` and the other codes in
+   [cme-sessions.md](cme-sessions.md#private-calendar-overlay-issue-571).
 4. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
    `definitions.csv`, each checked by `definitionToContract`. `frontMonthSchedule` rolls on volume at a session's close,
    effective at the next open, never back, and never holds a contract on its last 5 trade dates, counted from the last

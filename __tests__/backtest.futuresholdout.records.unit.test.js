@@ -20,6 +20,7 @@ const recordsCli = require('../scripts/eval/futures-records');
 const {writeHoldoutScenario} = require('./fixtures/cme-holdout-scenario');
 const {makeSetup, scoreRecord, codeOf} = require('./fixtures/futures-holdout-setup');
 const {git, makeStore, addSalt, commitAll, SALT} = require('./fixtures/records-store');
+const {SYNTHETIC_OVERLAY} = require('./fixtures/calendar-overlay');
 
 const [A1, A2] = holdout.ATTEMPTS;
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
@@ -67,6 +68,8 @@ function storeSetup() {
     };
     write(SCORE, JSON.stringify(scoreRecord({manifest: s.manifest, configs: s.configs}), null, 2) + '\n');
     write(SETS, fs.readFileSync(s.paths.sets));
+    // The dataset's calendar overlay is a record of the store too (issue #571); the dataset keeps its copy
+    write('calendar-overlay.json', fs.readFileSync(SYNTHETIC_OVERLAY));
     // The score and sets of the scratch layout are not used: the store's are
     fs.rmSync(s.paths.score);
     fs.rmSync(s.paths.sets);
@@ -131,8 +134,9 @@ describe('a read with the records store', () => {
         const text = fs.readFileSync(path.join(s.dir, records.HASH_FILE), 'utf8');
         const parsed = records.parseHashFile(text);
         expect(parsed.head).toBe(git(store, 'rev-parse', 'HEAD').trim());
-        expect([...parsed.entries.keys()]).toEqual(['eval/futures-access.jsonl', `eval/futures-holdout/${A1}.emitted`,
-            `eval/futures-holdout/${A1}.record.json`, `eval/futures-holdout/${A1}.result.json`, SCORE, SETS, 'runs/']);
+        expect([...parsed.entries.keys()]).toEqual(['calendar-overlay.json', 'eval/futures-access.jsonl',
+            `eval/futures-holdout/${A1}.emitted`, `eval/futures-holdout/${A1}.record.json`,
+            `eval/futures-holdout/${A1}.result.json`, SCORE, SETS, 'runs/']);
         expect(parsed.entries.get(SCORE)).toBe(records.saltedDigest(SALT, fs.readFileSync(storeFile(store, SCORE))));
         expect(parsed.entries.has(records.SALT_FILE)).toBe(false);
         expect(text).not.toContain(SALT);
@@ -190,6 +194,16 @@ describe('the gate refuses the store before the lock, with nothing read or writt
         await refuses(x, 'RECORDS_NOT_GIT', Object.assign({}, x.options, {recordsDir: plain}));
         git(x.store, 'remote', 'add', 'origin', 'https://example.invalid/x.git');
         await refuses(x, 'RECORDS_HAS_REMOTE');
+    }, 120000);
+
+    test('the dataset\'s calendar overlay differs from the one the store records and publishes (#571)', async () => {
+        const x = storeSetup();
+        const doc = JSON.parse(fs.readFileSync(SYNTHETIC_OVERLAY, 'utf8'));
+        doc.entries[0].closeMinuteCt += 1;
+        fs.writeFileSync(storeFile(x.store, 'calendar-overlay.json'), JSON.stringify(doc));
+        x.publish();
+        await refuses(x, 'OVERLAY_HASH');
+        expect(fs.readFileSync(path.join(x.s.dir, records.HASH_FILE), 'utf8')).toMatch(/ {2}calendar-overlay\.json$/m);
     }, 120000);
 
     test('a dirty store, an unpublished commit, an edited record, an unlisted record, a public record', async () => {

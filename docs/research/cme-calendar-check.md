@@ -74,12 +74,13 @@ USD 12.50, 5.00 and 10.00.
 ## Public sources
 
 The data is CME's own feed redistributed by Databento, so it is the primary evidence for session behaviour. The two
-CME notices below were found through a web search on 2026-12-08 and read as search excerpts only; a direct fetch of
-cmegroup.com timed out from the machine that ran this check, so open them before relying on them:
+CME notices below were found through a web search on 2026-12-08. cmegroup.com answered HTTP 403 to a direct fetch, so
+issue #571 read both in full through their Internet Archive copies the same day (section "Days of mourning and the
+unexplained gold entry"):
 
 - 2018-12-05: CME Special Executive Report SER-8289 (equity products, abbreviated session closing 8:30 a.m. CT,
   reopening 5:00 p.m. CT for trade date 6 December), <https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>.
-- 2025-01-09: CME Special Executive Report S-9499R (same hours),
+- 2025-01-09: CME Special Executive Report SER-9499R (same hours),
   <https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf>.
 - Specification and unit codes: Databento's worked example for its definition schema shows `ESU6 IPNT 50.0 ... 12.500`
   and `GCZ6 TRYOZ 100.0 ... 10.000` (tick value, unit, size),
@@ -91,7 +92,8 @@ The flat-fold daily points (`futuresdaily.js`) now count an abbreviated holiday 
 skip only days closed on every root; they used to skip every holiday of the table.
 
 Not found: a CME page or notice for the other holidays that could be read here (CME's calendar page did not answer),
-and any notice for the gold entry of the table that no CME notice explains.
+and any notice for the gold entry of the table that no CME notice explains. Issue #571 later read CME's own Globex
+holiday schedules through their Internet Archive copies (section "Session closes from CME documents" below).
 
 ## What changed
 
@@ -102,6 +104,8 @@ and any notice for the gold entry of the table that no CME notice explains.
   for every root it names; false outside the window, and false for the gold entry no CME notice explains.
   The early-close clock times came from this check; issue #456 put them in the table as `closes` (a CT minute per
   root), so setup detection reads them there. This document does not repeat them (licence, note at the top).
+  Issue #571 replaced them with the closes CME documents state, and moved the gold entry and every close no CME
+  document states out of the code (section "Session closes from CME documents" below).
 - `cmecontracts.js`: `PRODUCTS[root].verified` is true for tick size, tick value and point value. New
   `rollAnchorVerified: false` when this check was first written; #499 (below) sets it true for ES and NQ.
 - `cmecontinuous.js`: `UNIT_OF_MEASURE.GC` is `TRYOZ`.
@@ -160,21 +164,45 @@ secondary-sourced, and that a CME calendar page read later may replace it.
 
 The table carries three entries that are not on a holiday rule: ES and NQ end at 08:30 CT (the time in the CME notices
 below) on 2018-12-05 and 2025-01-09, and one gold entry (`verified: false`) that no CME notice explains. Each was
-checked against the data; result kept privately (Databento licence). The two notices are cited as **secondary**:
-CME's pages did not answer a direct fetch
-from the build host, so what follows was read through web search on 2026-12-08, as excerpts and press and broker
-summaries of the notices:
+checked against the data; result kept privately (Databento licence). cmegroup.com answered HTTP 403 to a direct
+fetch from the build host. Issue #497 first cited the two notices as secondary, from web-search excerpts and press and
+broker summaries; issue #571 superseded that by reading both in full through their Internet Archive copies on
+2026-12-08, so both are primary sources:
 
-- 2018-12-05: CME Special Executive Report SER-8289, dated 2018-12-03 (<https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>).
-  The search excerpt names the 2018-12-05 day of mourning; the 08:30 CT close of equity products and the reopening for
-  trade date 6 December come from CME's press release of 2018-12-02 as quoted in the search result.
-- 2025-01-09: CME S-9499R, dated 2025-01-07, replacing S-9499 of 2024-12-30
-  (<https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf>). The search excerpt says equity
-  products closed after overnight trading at 08:30 CT and reopened at 17:00 CT for the 2025-01-10 trade date, and
-  that metals traded a normal day.
-- The gold entry: no CME notice found, so it stays `verified: false`.
+- 2018-12-05: CME Special Executive Report SER-8289, dated 2018-12-03
+  (<https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>; the PDF linked from it,
+  <https://www.cmegroup.com/notices/ser/2018/12/SER-8289.pdf>). It states the 08:30 a.m. CT close of U.S.-based
+  equity products on 2018-12-05 and the reopening for trade date 6 December.
+- 2025-01-09: CME Special Executive Report SER-9499R, dated 2025-01-07, replacing SER-9499 of 2024-12-30
+  (<https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf>). It states that equity products
+  closed after overnight trading at 08:30 a.m. CT, reopening for the 2025-01-10 trade date.
+- The gold entry: no CME notice found. Issue #571 moved it out of the code into the private calendar overlay.
 
 No question to the owner is open for the two notices.
+
+## Session closes from CME documents (issue #571)
+
+Coordinator ruling (freeze prerequisite): a session close stays in the code only when a published CME holiday or
+trading-hours notice states it, cited next to the constant; every other close moves to a private calendar overlay
+stored with the dataset, committed to the private records store too, and checked by its salted digest in
+`eval/futures-records.sha256`. A broker notice may be cited beside a CME document, never instead
+of one.
+
+cmegroup.com answered HTTP 403 to a direct fetch on 2026-12-08, so CME's Globex holiday schedules were read from their
+Internet Archive copies (web.archive.org/web/<time>/<cmegroup.com URL>): Excel schedules from 2018 to 2022, PDF
+schedules for 2023, and the two Special Executive Reports. `CME_SCHEDULES` in `cmecalendar.js` lists each document
+with its cmegroup.com URL, the date it prints and the dates whose closes it states; `CLOSE_RULES` holds the closes
+(the table is in [cme-sessions.md](../cme-sessions.md)). Each close in the code is stated by at least one of them; in a
+year whose schedule was not read, the same rule applies and the entry's `closeSources` says so. No CME trading-hours
+schedule for 2024 or 2025 was found in the archive (only settlement-time notices, which give settlement times, not
+halts). So every 2024 and 2025 close the code held before #571 was checked against the rule of the 2018 to 2023
+schedules: a close the rule gives stays in the code, labelled rule (`closeSources`); a close only the data explains
+moved to the overlay, which replaces the rule close on that date.
+
+The closes the code no longer holds, the gold entry among them, are entries of the private overlay; their dates and
+values are kept privately. Proof that the move changes nothing: the reconciled calendar of ES, NQ and GC over the
+research window, before 2025-12-01, read through the guard with no approval id, computed with the code before #571
+and with the code after it plus the overlay. Result: identical.
 
 ## Missing RTH minutes and `maxMissingMinutes` (issue #513)
 
@@ -353,10 +381,13 @@ code was corrected from `OZT` to `TRYOZ`.
 
 ## Left open
 
-- The gold table entry no CME notice explains stays unverified.
+- The gold close no CME notice explains is no longer in the code (issue #571): it is an entry of the private calendar
+  overlay, which stays unverified.
 - Gold first notice day: no definition field carries it and no CME page could be read, so it is checked against its
   own rule and one secondary source that states the same rule (section "Roll anchors"); `rollAnchorVerified` stays
   false for GC.
 - Early-close clock times were not in the code when this was written. Issue #456 added them to the table as `closes`
-  and `buildSetups` reads them from a reconciled calendar. They are the last bar's end in the data, so a close a minute
-  or two later than the last trade would read a minute or two early; re-run the script after any change.
+  and `buildSetups` reads them from a reconciled calendar. Issue #571 then kept in the code only the closes the rule
+  of the listed CME documents gives, and moved the others to the private calendar overlay. The overlay's closes are
+  the last bar's end in the data, so a close a minute or two later than the last trade would read a minute or two
+  early; re-run the script after any change.
