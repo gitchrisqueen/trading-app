@@ -112,6 +112,51 @@ describe('carry-shadow.service', () => {
         }
     });
 
+    describe('the first ExecStartPre against real git folders', () => {
+        const {execFileSync, spawnSync} = require('child_process');
+        const os = require('os');
+        const git = (cwd, ...args) => execFileSync('git', args, {cwd, stdio: 'pipe'});
+        let dir;
+        beforeEach(() => {
+            dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-pre-'));
+            git(dir, 'init', '-q');
+        });
+        afterEach(() => fs.rmSync(dir, {recursive: true, force: true}));
+
+        /** Runs the line's shell body as systemd would after it turns $$ into $; returns {status, stderr}. */
+        const runPre = (line) => {
+            const body = line.slice("/usr/bin/env sh -c '".length, -1).replace(/\$\$/g, '$')
+                .replace(/<CHECKOUT>/g, dir);
+            const r = spawnSync('sh', ['-c', body], {encoding: 'utf8'});
+            return {status: r.status, stderr: r.stderr};
+        };
+        const pre = values(parseUnit(read(UNIT)), 'Service', 'ExecStartPre');
+
+        test('passes a plain clone with no core.fsmonitor', () => {
+            expect(runPre(pre[0]).status).toBe(0);
+        });
+
+        test('refuses a checkout that sets core.fsmonitor, even to false', () => {
+            git(dir, 'config', 'core.fsmonitor', 'false');
+            const r = runPre(pre[0]);
+            expect(r.status).toBe(1);
+            expect(r.stderr).toMatch(/^ALERT carry-shadow \| start condition: the checkout sets core\.fsmonitor/);
+        });
+
+        test('refuses a folder with no .git folder', () => {
+            fs.rmSync(path.join(dir, '.git'), {recursive: true});
+            expect(runPre(pre[0]).status).toBe(1);
+        });
+
+        test('the clean-checkout line refuses an untracked file', () => {
+            expect(runPre(pre[1]).status).toBe(0);
+            fs.writeFileSync(path.join(dir, 'stray'), 'x');
+            const r = runPre(pre[1]);
+            expect(r.status).toBe(1);
+            expect(r.stderr).toMatch(/modified or untracked file/);
+        });
+    });
+
     test('installs under default.target', () => {
         expect(one(unit, 'Install', 'WantedBy')).toBe('default.target');
     });
@@ -184,13 +229,14 @@ describe('README.md', () => {
     });
 
     test('both rehearsal probes carry every sandbox directive of the unit, and the same unset list', () => {
-        const probes = text.split('```').filter((b) => b.startsWith('bash') && b.includes('systemd-run --user --collect'));
+        const probes = text.split('```')
+            .filter((b) => b.startsWith('bash') && b.includes('systemd-run --user --collect'));
         expect(probes).toHaveLength(2);
         const unit = parseUnit(read(UNIT));
         const unset = values(unit, 'Service', 'UnsetEnvironment')[0];
         for (const probe of probes) {
-            for (const key of ['NoNewPrivileges', 'ProtectSystem', 'ProtectHome', 'PrivateTmp', 'RestrictAddressFamilies',
-                'SystemCallFilter', 'SystemCallArchitectures', 'BindReadOnlyPaths', 'BindPaths', 'ReadWritePaths']) {
+            for (const key of ['NoNewPrivileges', 'ProtectSystem', 'ProtectHome', 'PrivateTmp',
+                'RestrictAddressFamilies', 'SystemCallFilter', 'SystemCallArchitectures', 'BindReadOnlyPaths', 'BindPaths', 'ReadWritePaths']) {
                 expect(probe).toContain(`${key}=`);
             }
             expect(probe).toContain(`UnsetEnvironment=${unset}`);

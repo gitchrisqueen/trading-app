@@ -1,6 +1,6 @@
 # Carry shadow: the systemd unit template
 
-`carry-shadow.service` runs `scripts/testnet/carry-shadow.js --orders` as a systemd user unit. Part of #401; the
+`carry-shadow.service` runs `scripts/testnet/carry-shadow.js --orders` as a systemd user unit (issue #407, part of #401); the
 shadow itself is described in [`docs/carry-shadow.md`](../../../docs/carry-shadow.md) and its log in
 [`docs/order-log.md`](../../../docs/order-log.md). Read those first: this page covers only running it unattended.
 
@@ -20,8 +20,8 @@ shadow itself is described in [`docs/carry-shadow.md`](../../../docs/carry-shado
 - `carry-shadow.service`: `Restart=on-failure`, 60 s between starts, at most 5 starts an hour. It is never
   `Restart=always`: the kill switch closes the position and exits 0, and a unit that restarted on exit 0 would loop.
   Sandbox: `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=tmpfs` with the checkout bound read-only and the
-  state folder bound read-write, `PrivateTmp`, `ReadWritePaths=` the state folder only, `RestrictAddressFamilies=AF_INET AF_INET6`,
-  `SystemCallFilter=@system-service`, and `UnsetEnvironment=` for every proxy, `NODE_OPTIONS` and TLS override variable
+  state folder bound read-write, `PrivateTmp`, `ReadWritePaths=` the state folder only, `RestrictAddressFamilies=AF_INET AF_INET6` (a host whose resolver is reached over a unix socket needs `AF_UNIX` added in the private copy),
+  `SystemCallFilter=@system-service`, `SystemCallArchitectures=native`, and `UnsetEnvironment=` for every proxy, `NODE_OPTIONS` and TLS override variable
   the client refuses. It has no `CapabilityBoundingSet=`: in a user manager that line makes the start fail with
   exit status 218/CAPABILITIES.
 - The key is only in the file named by `EnvironmentFile=`. The unit has no `Environment=` line.
@@ -61,9 +61,9 @@ Use the key of the dedicated carry sub-account only. Never put a main-account ke
    secret manager, never by typing it into a shell history.
 4. Copy `carry-shadow.service` into the user unit folder, replace the placeholders in the copy, and run
    `systemctl --user daemon-reload`. Check the copy with `systemd-analyze --user verify` on the installed file.
-5. Lingering lets the unit run with no login session: `loginctl enable-linger <user>`; check it with
+5. Lingering lets the unit run with no login session: `loginctl enable-linger <user>` (usually needs root); check it with
    `loginctl show-user <user> -p Linger`, which must print `Linger=yes`.
-6. Make the user journal persistent (`Storage=persistent`), or the `ALERT` and `STATUS` lines are lost at a reboot.
+6. Make the user journal persistent (`Storage=persistent` in `journald.conf` or a drop-in; usually needs root), or the `ALERT` and `STATUS` lines are lost at a reboot.
 
 ## Rehearsal
 
@@ -130,7 +130,7 @@ Enable the unit for boot (`systemctl --user enable carry-shadow.service`) only a
 
 The `ALERT` and `STATUS` lines go to the unit's journal, and nothing pages anyone. The operator reads that journal
 every day; in our setup that is the coordinator's daily pass. The journal keeps only what journald's `MaxRetentionSec=`
-and `SystemMaxUse=` allow (7 days on our host: check yours with `journalctl --user --disk-usage` and
+and `SystemMaxUse=` allow (assumed 7 days here, not guaranteed: check yours with `journalctl --user --disk-usage` and
 `journald.conf`), so a day not read can be lost.
 
 ```bash
@@ -175,14 +175,18 @@ Only a running or starting shadow reads the kill-switch file. A stopped unit ign
 
 ## Leaked key
 
-If the key may have leaked, in this order:
+If the key may have leaked, in this order. Flatten first: once the key is revoked, the shadow cannot close anything.
 
-1. If a flat account is wanted, run the kill switch first (above): it needs the old key and a running unit.
-2. Stop the unit.
-3. The owner rotates the key in 1Password and on Deribit (the test network's own site).
-4. The EnvironmentFile is rewritten through `agent-secret run`, or any secret manager that never prints the value:
+1. Create the file named by `CARRY_SHADOW_KILL_FILE`.
+2. If the unit is `failed`, run `systemctl --user reset-failed carry-shadow.service`. If it is stopped, start it. A
+   running or starting shadow reads the file.
+3. Wait for the journal line `the kill switch closed the position; exiting`. If a `did not close` ALERT shows,
+   close the position on the test site by hand.
+4. Stop the unit if it is still running, and delete the kill-switch file.
+5. The owner rotates the key in 1Password and on Deribit (the test network's own site).
+6. The EnvironmentFile is rewritten through `agent-secret run`, or any secret manager that never prints the value:
    write it with `umask 077`, and check `stat -c %a <ENV_FILE>` prints 600.
-5. Run `--preflight` again, then start the unit.
+7. Run `--preflight` again, then start the unit.
 
 ## Order log
 
