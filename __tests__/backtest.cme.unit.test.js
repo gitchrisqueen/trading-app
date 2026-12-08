@@ -177,15 +177,70 @@ describe('bars across sessions', () => {
 describe('expected holidays and early closes', () => {
     const dates = (year) => calendar.expectedDays(year).map((e) => [e.date, e.kind]);
 
-    test('2024 lists the US exchange holidays and the two short days, every entry unverified', () => {
+    test('2024 lists the US exchange holidays and the three short days, every entry checked against the data', () => {
         expect(dates(2024)).toEqual([['2024-01-01', 'holiday'], ['2024-01-15', 'holiday'], ['2024-02-19', 'holiday'],
             ['2024-03-29', 'holiday'], ['2024-05-27', 'holiday'], ['2024-06-19', 'holiday'],
             ['2024-07-03', 'early'], ['2024-07-04', 'holiday'], ['2024-09-02', 'holiday'],
             ['2024-11-28', 'holiday'], ['2024-11-29', 'early'], ['2024-12-24', 'early'], ['2024-12-25', 'holiday']]);
         for (const e of calendar.expectedDays(2024)) {
-            expect(e).toMatchObject({verified: false, source: calendar.CALENDAR_SOURCE});
-            expect(e.note).toMatch(/to verify/);
+            expect(e).toMatchObject({verified: true, source: calendar.CALENDAR_SOURCE});
+            expect(e.note).toMatch(/matches the research-window data/);
         }
+    });
+
+    test('entries outside the checked window (2018-12-03 to 2025-11-28) stay unverified', () => {
+        for (const year of [2017, 2026, 2027]) {
+            for (const e of calendar.expectedDays(year)) {
+                expect(e).toMatchObject({verified: false});
+                expect(e.note).toMatch(/outside the checked window.*to verify/);
+            }
+        }
+        const dec2025 = calendar.expectedDays(2025).filter((e) => e.date > '2025-11-28');
+        expect(dec2025.map((e) => e.date)).toEqual(['2025-12-24', '2025-12-25']);
+        expect(dec2025.every((e) => !e.verified)).toBe(true);
+        expect(calendar.expectedDays(2018).filter((e) => e.date < '2018-12-03').every((e) => !e.verified)).toBe(true);
+    });
+
+    test('holidays say which roots trade an abbreviated session, the rest are closed', () => {
+        const entry = (year, name) => calendar.expectedDays(year).find((e) => e.name === name);
+        for (const name of ['New Year\'s Day', 'Christmas Day']) expect(entry(2024, name).open).toEqual([]);
+        for (const name of ['Martin Luther King Jr. Day', 'Presidents Day', 'Memorial Day', 'Juneteenth',
+            'Independence Day', 'Labor Day', 'Thanksgiving Day']) {
+            expect(entry(2024, name).open).toEqual(['ES', 'NQ', 'GC']);
+        }
+        // Good Friday is closed, except on the two days the US jobs report fell on it (equity index only)
+        expect(entry(2024, 'Good Friday').open).toEqual([]);
+        expect(entry(2025, 'Good Friday').open).toEqual([]);
+        expect(entry(2021, 'Good Friday')).toMatchObject({date: '2021-04-02', open: ['ES', 'NQ']});
+        expect(entry(2023, 'Good Friday')).toMatchObject({date: '2023-04-07', open: ['ES', 'NQ']});
+        expect(entry(2024, 'Day after Thanksgiving').open).toBeUndefined();
+    });
+
+    test('national days of mourning and the unexplained gold halt are listed with their roots and sources', () => {
+        const day = (date) => calendar.expectedDays(Number(date.slice(0, 4))).find((e) => e.date === date);
+        expect(day('2018-12-05')).toMatchObject({kind: 'early', roots: ['ES', 'NQ'], verified: true,
+            source: expect.stringMatching(/SER-8289/)});
+        expect(day('2025-01-09')).toMatchObject({kind: 'early', roots: ['ES', 'NQ'], verified: true,
+            source: expect.stringMatching(/ser-9499r/)});
+        // the data shows a short GC session and no CME notice was found, so it is listed but not verified
+        expect(day('2020-06-30')).toMatchObject({kind: 'early', roots: ['GC'], verified: false,
+            source: calendar.CALENDAR_SOURCE});
+        expect(day('2020-06-30').note).toMatch(/no CME notice found.*to verify/);
+        expect(calendar.expectedDays(2019).map((e) => e.name)).not.toContain('Gold session halt (no CME notice found)');
+    });
+
+    test('3 July is a short day for ES and NQ only, and a root keeps the entries that apply to it', () => {
+        const july3 = (root) => calendar.expectedDayTable(2023, 2025, root).filter((e) => e.date.endsWith('-07-03'));
+        expect(july3('ES').map((e) => e.date)).toEqual(['2023-07-03', '2024-07-03', '2025-07-03']);
+        expect(july3('NQ')).toHaveLength(3);
+        expect(july3('GC')).toEqual([]);
+        expect(july3(undefined)).toHaveLength(3);
+        const mourning = (root) => calendar.expectedDayTable(2018, 2025, root)
+            .filter((e) => e.name.startsWith('National Day')).map((e) => e.date);
+        expect(mourning('ES')).toEqual(['2018-12-05', '2025-01-09']);
+        expect(mourning('GC')).toEqual([]);
+        expect(calendar.expectedDayTable(2020, 2020, 'GC').map((e) => e.date)).toContain('2020-06-30');
+        expect(calendar.expectedDayTable(2020, 2020, 'ES').map((e) => e.date)).not.toContain('2020-06-30');
     });
 
     test('weekend holidays move to the nearest weekday and weekend-only dates drop out', () => {
@@ -323,9 +378,9 @@ describe('contract facts', () => {
         expect(contracts.assertFacts(es).root).toBe('ES');
     });
 
-    test('every product and fee entry is unverified and names its public page', () => {
+    test('product facts are verified against the real definitions, roll anchors and fees are not', () => {
         for (const root of ['ES', 'NQ', 'GC']) {
-            expect(contracts.PRODUCTS[root]).toMatchObject({verified: false, root});
+            expect(contracts.PRODUCTS[root]).toMatchObject({verified: true, rollAnchorVerified: false, root});
             expect(contracts.PRODUCTS[root].source).toMatch(/^https:\/\/www\.cmegroup\.com\//);
             expect(contracts.FEES[root]).toMatchObject({verified: false});
             expect(contracts.perSideFee(root)).toBeGreaterThan(0);

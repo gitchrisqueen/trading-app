@@ -47,18 +47,34 @@ describe('the closes of the trade dates that have bars', () => {
 });
 
 describe('the closes of the calendar, for a flat fold', () => {
-    test('every weekday but a holiday of the table: 21 in November 2023, and none on Thanksgiving', () => {
+    test('every weekday but a day closed on every root: 22 in November 2023, Thanksgiving included', () => {
         const closes = FD.closesFromCalendar(Date.UTC(2023, 10, 1), Date.UTC(2023, 11, 1));
-        expect(closes).toHaveLength(21);
+        expect(closes).toHaveLength(22);
         expect(closes.map(t => new Date(t).getUTCDay()).every(d => d >= 1 && d <= 5)).toBe(true);
-        expect(closes.map(iso)).not.toContain(iso(close(2023, 11, 23)));
+        expect(closes.map(iso)).toContain(iso(close(2023, 11, 23)));                // abbreviated, not closed (#435)
         expect(closes.map(iso)).toContain(iso(close(2023, 11, 24)));                // an early close is a session
+    });
+
+    test('it gives the trade dates the bars give over a window with abbreviated and closed holidays', () => {
+        // Presidents Day and Good Friday 2024 (closed) and Memorial Day 2024: a bar on each date the data has one
+        const from = Date.UTC(2024, 1, 14);
+        const to = Date.UTC(2024, 5, 1);
+        const calendar = FD.closesFromCalendar(from, to);
+        const days = [];
+        for (let ms = from; ms < to; ms += DAY) days.push(ms);
+        const barTimes = days.map(ms => new Date(ms)).filter(d => d.getUTCDay() >= 1 && d.getUTCDay() <= 5)
+            .filter(d => d.toISOString().slice(0, 10) !== '2024-03-29')                // Good Friday: closed, no bars
+            .map(d => lastMinute(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()));
+        expect(calendar).toEqual(FD.closesFromBars(barTimes, from, to));
+        expect(calendar.map(iso)).toContain(iso(close(2024, 2, 19)));                // Presidents Day, abbreviated
+        expect(calendar.map(iso)).toContain(iso(close(2024, 5, 27)));                // Memorial Day, abbreviated
+        expect(calendar.map(iso)).not.toContain(iso(close(2024, 3, 29)));            // Good Friday, closed
     });
 
     test('a window over a year end reads both years of the table', () => {
         const closes = FD.closesFromCalendar(Date.UTC(2023, 11, 20), Date.UTC(2024, 0, 5)).map(iso);
-        expect(closes).not.toContain(iso(close(2023, 12, 25)));
-        expect(closes).not.toContain(iso(close(2024, 1, 1)));
+        expect(closes).not.toContain(iso(close(2023, 12, 25)));                      // Christmas Day: closed
+        expect(closes).not.toContain(iso(close(2024, 1, 1)));                        // New Year's Day: closed
         expect(closes).toContain(iso(close(2024, 1, 2)));
     });
 });

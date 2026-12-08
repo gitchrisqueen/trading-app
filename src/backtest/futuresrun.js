@@ -247,7 +247,7 @@ function loadSeries({dataset, root, from, to}) {
     }
     const sessions = observedSessions(all);
     if (sessions.length === 0) throw new FuturesRunError(`No ${root} bar in the range`, 'NO_DATA');
-    const table = expectedDayTable(new Date(from).getUTCFullYear(), new Date(to).getUTCFullYear());
+    const table = expectedDayTable(new Date(from).getUTCFullYear(), new Date(to).getUTCFullYear(), root);
     assertReconciled(reconcile(completeSessions(sessions, from, to), table));
     const missing = missingWeekdays(sessions, table, from, to);
     if (missing.length) {
