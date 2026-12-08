@@ -414,8 +414,8 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Dashboard exporter (issue #531). Floors just under measured 2026-12-08 (statements / branches / functions /
-        // lines): build 100 / 98.79 / 100 / 100, leak 100 / 96.42 / 100 / 100, schema 100 / 97.67 / 100 / 100,
+        // Dashboard exporter (issue #531). Floors just under measured in CI 2026-12-08 (statements / branches /
+        // functions / lines): build 100 / 98.79 / 100 / 100, leak 100 / 96.55 / 100 / 100, schema 100 / 97.67 / 100 / 100,
         // export 100 / 89.18 / 100 / 100 (the uncovered branches are the default `log` and two `||` fallbacks).
         "**/src/dashboard/build.js": {
             "statements": 99,
