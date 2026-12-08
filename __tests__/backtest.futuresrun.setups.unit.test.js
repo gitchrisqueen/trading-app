@@ -127,6 +127,17 @@ describe('the runner\'s minute hook', () => {
     test('never calls it on any other connector', async () => {
         expect((await run(false)).calls).toEqual([]);
     });
+
+    test('stops the run when the handler failed, so a failed day never reads as a day with no gap trade', async () => {
+        const s = store(5);
+        const connector = new HistoricalDataConnector({instrument: 'BTC-PERPETUAL', timeframes: [1],
+            replayFrom: s.time[2], store: s});
+        connector.getGapSetup = () => null;
+        const results = [null, true, false];
+        await expect(runBacktest({connector, engineFactory: () => ({init: async () => {}, drain: async () => {},
+            onMinuteClose: async () => results.shift()})}))
+            .rejects.toThrow(/The opening-gap handler failed at 2024-01-10T00:05:00.000Z/);
+    });
 });
 
 describe('the first-hour column (rule 5.7, P15 record)', () => {
@@ -136,5 +147,15 @@ describe('the first-hour column (rule 5.7, P15 record)', () => {
         expect(toCsv([{trade_id: 1}]).split('\n')[0]).toBe(CSV_COLUMNS.join(','));
         expect(tradesToCsv(trades).split('\n')[0]).toMatch(/,first_hour,fold,candidate_id,run_trade_id$/);
         expect(tradesToCsv([{trade_id: 1}]).split('\n')[0]).not.toMatch(/first_hour/);
+    });
+
+    test('a futures walk-forward writes the column whatever its trades carry, so its files share one schema', () => {
+        const header = (trades, options) => tradesToCsv(trades, options).split('\n')[0];
+        const futures = {firstHour: true};
+        expect(header([], futures)).toMatch(/,first_hour,fold,candidate_id,run_trade_id$/);
+        expect(header([{trade_id: 1}], futures)).toBe(header([{trade_id: 1, first_hour: false}], futures));
+        expect(header([{trade_id: 1, first_hour: null}], futures)).toBe(header([{trade_id: 1}], futures));
+        expect(header([], {firstHour: false})).not.toMatch(/first_hour/);
+        expect(header([])).toBe(header([{trade_id: 1}]));
     });
 });

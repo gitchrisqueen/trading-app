@@ -119,13 +119,23 @@ describe('any disagreement refuses the conversion', () => {
 
 describe('parseSymbology fails closed', () => {
   const good = { GCN1: [entry('2021-05-01', '2021-07-29', '500')] };
+  const PARTIAL_OK = (extra) => ({ status: 1, message: 'Partially resolved', partial: ['GCN1'], ...extra });
   test.each([
     ['text that is not JSON', 'nope', /is not JSON/],
     ['a JSON array', '[]', /not a JSON object/],
     ['a status other than 0', doc(good, { status: 2 }), /status is 2/],
     ['a message other than OK', doc(good, { message: 'Not found' }), /message is "Not found"/],
     ['symbols that did not resolve', doc(good, { not_found: ['X'] }), /not_found is not an empty list/],
-    ['partly resolved symbols', doc(good, { partial: ['X'] }), /partial is not an empty list/],
+    ['partly resolved symbols on a status 0 file', doc(good, { partial: ['GCN1'] }), /partial is not an empty list/],
+    ['status 1 with a partial symbol missing from result', doc(good, PARTIAL_OK({ partial: ['GCN1', 'GCZ9'] })),
+      /partial symbol "GCZ9" has no entry in result/],
+    ['status 1 with a non-empty not_found', doc(good, PARTIAL_OK({ not_found: ['GCZ9'] })),
+      /not_found is not an empty list/],
+    ['status 1 with the message OK', doc(good, PARTIAL_OK({ message: 'OK' })), /message is "OK"; status 1 needs/],
+    ['status 1 with no partial list', doc(good, PARTIAL_OK({ partial: undefined })), /partial is not a list/],
+    ['status 3', doc(good, { status: 3 }), /status is 3, not 0 \(OK\) or 1/],
+    ['status 0 with the message Partially resolved', doc(good, { message: 'Partially resolved' }),
+      /message is "Partially resolved"; status 0 needs OK/],
     ['an output type it does not know', doc(good, { stype_out: 'parent' }), /stype_out is "parent"/],
     ['no result', doc(good, { result: null }), /no result object/],
     ['a parent symbol as a key', doc({ 'GC.FUT': [entry('2021-05-01', '2021-07-29', '500')] }),
@@ -183,6 +193,35 @@ describe('parseSymbology fails closed', () => {
   });
 });
 
+describe('a parent job that is partially resolved (status 1, #498)', () => {
+  const result = {
+    GCN1: [entry('2021-05-01', '2021-07-29', '500')], 'GCN1-GCQ1': [entry('2021-05-01', '2021-06-01', '9')],
+  };
+  const partly = (extra = {}) => doc(result, {
+    status: 1, message: 'Partially resolved', stype_in: 'parent', partial: ['GCN1', 'GCN1-GCQ1'], ...extra,
+  });
+
+  test('is accepted when not_found is empty and every partial symbol is in result', () => {
+    const parsed = parseSymbology(partly());
+    expect(parsed).toMatchObject({ status: 1, partialCount: 2, notFoundCount: 0 });
+    expect(parsed.lookup('500', Date.UTC(2021, 5, 1))).toBe('GCN1');
+  });
+
+  test('an empty partial list is accepted too', () => {
+    expect(parseSymbology(partly({ partial: [] }))).toMatchObject({ status: 1, partialCount: 0 });
+  });
+
+  test('a status 0 file reports status 0 and no partial or not_found symbols', () => {
+    expect(parseSymbology(doc(AGREE))).toMatchObject({ status: 0, partialCount: 0, notFoundCount: 0 });
+  });
+
+  test('still refuses a parent-symbol key, a bad entry and an id clash', () => {
+    const parentKey = partly({ result: { 'GC.FUT': result.GCN1 }, partial: [] });
+    expect(() => parseSymbology(parentKey)).toThrow(/not a raw symbol/);
+    expect(() => parseSymbology(partly({ result: { GCN1: [] }, partial: [] }))).toThrow(/non-empty list/);
+  });
+});
+
 describe('the manifest records the cross-check', () => {
   const written = (acc) => {
     const outDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'symb-test-')), 'out');
@@ -193,8 +232,10 @@ describe('the manifest records the cross-check', () => {
   test('passed: file hashes and the number of outright bars checked', () => {
     const acc = convert(AGREE);
     acc.symbologyFiles = { 'GC/ohlcv-1m-2021.symbology.json': 'a'.repeat(64) };
+    acc.symbologyStatuses = { 'GC/ohlcv-1m-2021.symbology.json': { status: 1, partial: 2, not_found: 0 } };
     expect(written(acc).symbology_cross_check).toMatchObject({
       status: 'passed', outright_bars_checked: 3, files: { 'GC/ohlcv-1m-2021.symbology.json': 'a'.repeat(64) },
+      file_status: { 'GC/ohlcv-1m-2021.symbology.json': { status: 1, partial: 2, not_found: 0 } },
     });
   });
 

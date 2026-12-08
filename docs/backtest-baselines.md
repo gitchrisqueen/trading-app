@@ -106,9 +106,10 @@ tick); the target is the drawn multiple of that distance beyond `E`.
 
 **Sizing.** R does not depend on the position size: the planned risk is measured on the amount entered, so size cancels
 from numerator and denominator. The engine sizes from the stop distance and `riskPct` (`src/engine/sizing.js`); that
-changes how many contracts a trade holds and nothing in R, so the random trades are simulated per unit of size and no
-sizing is applied. What it would change is whether a trade is skipped for being below the minimum size, which does not
-happen at a realistic equity. A run made with `sizingMode: "legacy"` is read the same way, with a warning.
+changes how many contracts a trade holds and nothing in R, so the random trades of an inverse run are simulated per
+unit of size and no sizing is applied. What sizing would change is whether a trade is skipped for being below the
+minimum size, which does not happen at a realistic equity. A futures run does size: each draw is rounded down to whole
+contracts, and a draw that sizes to zero is skipped and redrawn (see "Whole contracts" under "A CME futures run"). A run made with `sizingMode: "legacy"` is read the same way, with a warning.
 
 **No breakeven or trailing rule.** The baseline exits only on the stop, the target, the time limit or the end of the
 data. The run config has no preset-plan setting yet (task T23), so there is no plan to copy. The engine does trail a
@@ -133,8 +134,9 @@ with positive funding; a time limit with negative funding), the way the run loop
 exit bar, both fill prices, R, fees in R and funding in R. The test also asserts that the series produced gaps through
 stops, targets taken as a taker, trades open at the end, and time-limit exits. The scan implements the `pessimistic`
 same-bar mode and an inverse contract; that proof is for inverse contracts only. A CME futures root (below) is also
-accepted, but the scan is not proven equal to the futures run's own broker by a differential test: it is checked by
-hand-worked trades and rolls. A run with `sameBarMode: ohlc_path` or a linear contract of any other kind is refused
+accepted, and its scan is proven equal to the futures run's own broker (`FuturesBroker`, its roll booking and its
+resting-order shift) by `__tests__/backtest.baselines.futures.diff.unit.test.js`: 300 random linear trades in 5
+variants, with rolls inside trades, comparing the same fields. A run with `sameBarMode: ohlc_path` or a linear contract of any other kind is refused
 with a message.
 
 ### A CME futures run (ES, NQ, GC)
@@ -150,11 +152,22 @@ A run with `cmeFutures` ([futures-run.md](futures-run.md)) gets the same random 
   section 5; a doubled-cost run states its own.
 - **A trade.** Gross P&L is points times `contractSize`; fees are `feePerSideUsd` on every fill; the planned risk is
   the distance from the planned entry to the stop times `contractSize`. R is as before, so it does not depend on the
-  number of contracts. The run rounds its size down to whole contracts; the baseline does not (a warning says so).
+  number of contracts.
+- **Whole contracts.** The run rounds its size down to whole contracts. So does the baseline: each draw is sized by the
+  engine's own `positionSize` (spec mode) on the run's deposit (`startingEquity`, USD 1,000,000 in the pre-registration)
+  at the engine's risk share (`--risk-fraction`, default 1%), with the run's fee as a share of the notional, the stop
+  slippage and the 3x leverage cap. A draw that sizes to zero contracts is skipped, as the run skips a trade it cannot
+  size, and redrawn (its stop and target too, since the size follows the stop distance). The count is
+  `diagnostics.zero_contract_draws` and its share of all draws `zero_contract_draws_share`, with a warning when it is
+  not zero. The size uses the deposit, not the account as it stands at each entry, so it is exact only while the account
+  is near the deposit and a trade is far above one contract (tens of contracts on USD 1,000,000). A run that sizes with
+  `riskSizing` is approximated with the fixed risk share, and a warning says so.
 - **Rolls.** A random trade open across a roll follows the run's roll rule (`rollFills`, futures-run.md): two fills,
   closing the old contract and opening the new one at the roll's two prices, each moved `slippageTicks` against the
   trader and charged the fee. Its stop and target move by the roll's difference, as the run's resting orders do. This is
-  checked by hand-worked rolls, not against the run's broker. A decision on the last bar before a
+  checked by hand-worked rolls and by a differential test: 300 random trades on synthetic bars, with rolls inside them,
+  through the scan and through the run's own broker (`FuturesBroker`, its `bookRoll` and `shiftResting`), comparing the
+  exit reason and bar, both fill prices, R and the fees in R. A decision on the last bar before a
   roll is not drawn, because its entry would fill on another contract.
 - **Slippage on a resting target.** A target that fills at its price pays none, as the pre-registration says. The one
   exception is the broker's rule for any run: when the bar right after entry opens through the target and the entry bar
@@ -387,9 +400,10 @@ The go/no-go's criterion D1 compares a strategy with `constant_long_1x` over its
 - **No random-entry baseline for a strategy without R.** A trend rule is compared with holding, not with random entries.
   A random-entry null for a stopless strategy (random entry and exit times with the same holding periods) is not built.
 - **The risk fraction is not in the manifest.** The default is the engine's `riskPct` at the commit running the command;
-  pass `--risk-fraction` when the run used another value.
-- **No sizing, no margin, no liquidation.** The random trades are per unit of size; like the broker, nothing is rejected
-  for margin.
+  pass `--risk-fraction` when the run used another value (it also sizes a futures run's random draws, so the zero-contract counts follow it).
+- **No margin, no liquidation; sizing only for futures.** The random trades of an inverse run are per unit of size. A
+  futures run sizes each draw to whole contracts on the fixed deposit (see "Whole contracts"). Like the broker, nothing
+  is rejected for margin, and no account is liquidated.
 - **Time.** Measured once by hand on 2026-12-03, not reproduced by CI: 1,000 seeds of 300 trades each, on 525,600
   synthetic 1-minute bars (one year), one entry model, took 14 seconds under Node on the build machine. The command runs
   two entry models. Time grows with the trades per seed and with how long each stays open.

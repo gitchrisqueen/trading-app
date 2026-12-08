@@ -930,7 +930,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         connector = futuresRun.prepare({dataset: config.cmeFutures.dataset, root: config.cmeFutures.root,
             loadFrom: loadFrom, replayFrom: replayFrom, replayTo: replayTo,
             timeframes: [config.timeframes.HTF, config.timeframes.ITF, config.timeframes.LTF], broker: config.broker,
-            feePerSideUsd: config.cmeFutures.feePerSideUsd, equityUsd: config.startingEquity}).connector;
+            feePerSideUsd: config.cmeFutures.feePerSideUsd, equityUsd: config.startingEquity,
+            scoreMode: config.scoreMode}).connector;
     } else if (dated) {
         // Dated futures: the engine reads the adjusted series, the broker the held contract's bars. The loader gets
         // the root and the range only: `evalDir` is for tests and is not forwarded (docs/dated-futures.md)
@@ -1026,7 +1027,8 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         data: data,
         git: git,
         ...(dated ? {dated: datedRun.summarise(connector)} : {}),
-        ...(cme ? {futures: futuresRun.summarise(connector)} : {}),
+        ...(cme ? {futures: Object.assign(futuresRun.summarise(connector), config.scoreMode === 'ota' ?
+            {gap_setups: result.engine.gapStats} : {})} : {}),
         ledger_sha256: result.ledgerHash,
         requests_sha256: hashJson(result.requests),
         rejections_sha256: hashJson(result.rejections),

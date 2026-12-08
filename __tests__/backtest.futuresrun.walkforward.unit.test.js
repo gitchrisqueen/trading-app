@@ -110,6 +110,12 @@ describe('the walk-forward command on a futures dataset', () => {
         expect(fs.existsSync(path.join(out, 'es', 'trades.csv'))).toBe(true);
     });
 
+    test('a walk-forward with no out-of-sample trade still writes the first_hour column (issue #482)', () => {
+        const lines = fs.readFileSync(path.join(out, 'es', 'trades.csv'), 'utf8').trim().split('\n');
+        expect(lines).toHaveLength(1);                               // the header only: no test run traded
+        expect(lines[0]).toMatch(/,first_hour,fold,candidate_id,run_trade_id$/);
+    });
+
     test('each window is a finished trial in the ledger with the instrument and the dataset manifest sha256', () => {
         const view = trials.loadLedgers(trialsDir);
         expect(view.ok).toBe(true);
