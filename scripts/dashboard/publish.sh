@@ -198,8 +198,8 @@ stage_export() {
         { alert 'out/ could not be cleared' "check DASHBOARD_STATE_DIR, $again"; return 1; }
     if [ "$dry" -eq 0 ] && { [ -w "$root" ] || [ -w "$root/.git" ] || [ -w "$in" ] ||
         [ -e "${HOME:-/}/.config" ] || [ -r "/proc/${MANAGERPID:-0}/environ" ]; }; then
-        alert 'the export can write the checkout or in/, or reach the home .config or its manager, nothing run' \
-            'run the export under its own account as site/README.md says (Check that the sandbox is in force)'
+        alert "the export can write the checkout or in/, or reach its user's other files and processes, nothing run" \
+            'it is isolated from the bus and network only: run it under its own account as site/README.md says'
         return 1
     fi
     [ -d "$root/.git" ] || { alert 'the checkout is not a plain clone' 'clone the repository afresh'; return 1; }

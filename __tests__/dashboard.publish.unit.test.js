@@ -409,9 +409,9 @@ describe('a real (non-dry) run, against a temporary origin only (#533, #557)', (
         const t = setUp();
         clockAt(t, '1200');
         expect(stage(t, 'fetch', real(t), []).code).toBe(0);
-        const noSandbox = alertOf('the export can write the checkout or in/, or reach the home .config or its ' +
-            'manager, nothing run', 'run the export under its own account as site/README.md says (Check that the ' +
-            'sandbox is in force)');
+        const noSandbox = alertOf("the export can write the checkout or in/, or reach its user's other files and " +
+            'processes, nothing run', 'it is isolated from the bus and network only: run it under its own account as ' +
+            'site/README.md says');
         // Each sign alone refuses: only the checkout, only its .git or only in/ writable (with a home that has no
         // .config), a visible home .config, and a readable manager environment (with all three read only).
         const home = path.join(t.base, 'home');

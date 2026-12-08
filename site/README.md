@@ -222,9 +222,10 @@ What a user manager enforces:
 So in a user manager the export runs as the owner, and it can see the owner's other processes, and through
 `/proc/<pid>/environ` their environments. It is then isolated from the checkout, the bus and the network only, not
 from the owner's other files and processes. The export stage checks this itself. A real run refuses with
-`ALERT dashboard | the export can write the checkout or in/, or reach the home .config or its manager, nothing run |
-...` when the checkout or `in/` is writable, the home `.config` is visible, or its manager's environment
-(`MANAGERPID`) is readable. The whole run then stops before the push.
+`ALERT dashboard | the export can write the checkout or in/, or reach its user's other files and processes,
+nothing run | it is isolated from the bus and network only: ...` when the checkout or `in/` is writable, the home
+`.config` is visible, or its manager's environment (`MANAGERPID`) is readable. The whole run then stops before the
+push.
 
 Before you enable the timer, run both probes (each with `--collect`, so a failed probe does not stay in
 `systemctl --user --failed`):
