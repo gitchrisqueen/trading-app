@@ -678,7 +678,7 @@ describe('what a real run may write to, and where the credential and node may be
         outside.forEach(({l}) => {
             for (const m of l.matchAll(/(^|[^A-Za-z0-9_$-])g(\s+(\S+)|\s*$)/g)) {
                 // A call that ends its command substitution or line (`g mktree)"`) loses only that closing text.
-                const first = m[3] === undefined ? '' : m[3].replace(/[)";|&]+$/, '');
+                const first = m[3] === undefined ? '' : m[3].replace(/[)";|&]{1,4}$/, '');
                 firsts.push(first);
                 if (first === 'remote') {
                     expect(l.slice(m.index)).toMatch(/g\s+remote\s+get-url(\s+--push)?\s+origin\)/);
@@ -737,7 +737,7 @@ describe('what a real run may write to, and where the credential and node may be
         expect(js.filter((l) => l.includes('require(')).map((l) => l.trim())).toEqual(
             ['try { d = JSON.parse(require("fs").readFileSync(0, "utf8")) || {}; } catch (e) {}']);
         // Nothing dumps the environment or runs text as code.
-        const dumps = code.map((c) => c.replace(/\benv(\s+-u\s+[A-Z_]+)+/g, ''))
+        const dumps = code.map((c) => c.replace(/\benv -u [A-Z_]{1,32}(?: -u [A-Z_]{1,32}){0,3}/g, ''))
             .map((c, i) => ({l: shell[i], c}))
             .filter(({c}) => /(^|[^A-Za-z0-9_-])(env|printenv|export|declare|typeset|compgen)(\s|$)/.test(c) ||
                 /(^|[;&|]\s*|^\s*)set\s*($|[;&|>])/.test(c) ||
