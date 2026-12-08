@@ -719,6 +719,14 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Dated-futures replay: the connector, the broker and the series cut to ticks (issue #410).
+        // Measured 100 / 89.88 / 100 / 100 (both of its test files).
+        "**/src/backtest/datedrun.js": {
+            "statements": 99,
+            "branches": 88,
+            "functions": 99,
+            "lines": 99
+        },
         // Walk-forward (issue #60). Measured 99.37 / 93.07 / 100 / 100.
         "**/src/backtest/walkforward.js": {
             "statements": 99,

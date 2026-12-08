@@ -12,7 +12,8 @@
  *
  * Spec shape (camelCase): {name, kind, inverse, tickSize, contractSize, baseCurrency, quoteCurrency,
  * settlementCurrency, makerFee, takerFee}. Rules, see docs/backtest-simbroker.md:
- *   - kind is 'future' and the name ends in -PERPETUAL (dated futures, options and spot are not simulated);
+ *   - kind is 'future' and the name ends in -PERPETUAL, or in -DATED for the continuous dated-futures series of
+ *     datedrun.js (a single dated contract, options and spot are not simulated);
  *   - inverse is a boolean. An inverse contract is sized in USD and settles in its base currency
  *     (ETH-PERPETUAL: ETH). A linear contract is sized in base units and settles in its quote currency
  *     (SOL_USDC-PERPETUAL: USDC).
@@ -58,7 +59,9 @@ function validateSpec(spec, source = 'object') {
     if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
         fail(source, 'must be an object');
     }
-    if (typeof spec.name !== 'string' || !/^[A-Za-z0-9_]+-PERPETUAL$/.test(spec.name)) {
+    // `-DATED` is the continuous series of Deribit dated futures that src/backtest/datedrun.js replays (one logical
+    // instrument; each dated contract by itself is still refused)
+    if (typeof spec.name !== 'string' || !/^[A-Za-z0-9_]+-(PERPETUAL|DATED)$/.test(spec.name)) {
         fail(source, `name must be a perpetual such as ETH-PERPETUAL, got ${JSON.stringify(spec.name)}`);
     }
     if (!KINDS.includes(spec.kind)) {
