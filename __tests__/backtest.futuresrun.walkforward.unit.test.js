@@ -88,7 +88,8 @@ describe('the walk-forward command on a futures dataset', () => {
         fs.writeFileSync(file, JSON.stringify({family: 'fsd-test', purpose: 'futures walk-forward test',
             base: base(), from: '2023-11-01', to: '2024-01-01', mode: 'rolling', trainMonths: 1, testMonths: 1,
             minTrainTrades: 1, grid: {stopBufferTicks: [0, 2]}}));
-        await cmd.main([file, '--out', out, '--id', 'es', '--quiet', '--records-dir', dir], {print: (m) => printed.push(m),
+        await cmd.main([file, '--out', out, '--id', 'es', '--quiet', '--records-dir', dir], {
+            print: (m) => printed.push(m),
             trial: {trialsDir, git: CLEAN_GIT, writer: 'w'}});
     });
 
@@ -180,7 +181,8 @@ describe('the walk-forward command on a futures dataset', () => {
             return {trades: [{trade_id: 1, entry_ms: from + 1000, exit_ms: from + 2000, r_multiple: 1,
                 open_at_end: false}], unfilled: []};
         };
-        await expect(cmd.main([file, '--out', out, '--id', 'changed', '--quiet', '--records-dir', dir], {print: () => {},
+        await expect(cmd.main([file, '--out', out, '--id', 'changed', '--quiet', '--records-dir', dir], {
+            print: () => {},
             runFromConfig: fakeRun, generateReport: fakeReport, trial: {trialsDir, git: CLEAN_GIT, writer: 'w'}}))
             .rejects.toMatchObject({code: 'DATA_CHANGED', message: expect.stringMatching(/at fold 1 test c01/)});
         const folder = path.join(out, 'changed');

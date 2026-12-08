@@ -21,7 +21,8 @@
  * (its test runs, and the random-entry `baselines.json` of each test run for B3), its doubled-cost output and its log;
  * the 1-minute bars of each test window, through the holdout guard (purpose research). Writes
  * `<out>/<id>/futures-score.json` (in the store). It writes no trial. The seeds (1,000), the master seed (1), the
- * bootstrap, S = 16, the annualisation (sqrt(252)) and every threshold are fixed: there is no option for them. Backtest analysis only: no order is placed and nothing talks to an exchange.
+ * bootstrap, S = 16, the annualisation (sqrt(252)) and every threshold are fixed: there is no option for them.
+ * Backtest analysis only: no order is placed and nothing talks to an exchange.
  *
  * The file also holds `verdicts` (pooled, A8) and `provenance` (the commit and tree state, the freeze block's frozen
  * commit, the dataset manifest sha256 the test runs name, the six config sha256s): the record the holdout command's
