@@ -19,6 +19,10 @@
  * master seed (1), the bootstrap, S = 16, the annualisation (sqrt(252)) and every threshold are fixed: there is no
  * option for them. Backtest analysis only: no order is placed and nothing talks to an exchange.
  *
+ * The file also holds `verdicts` (pooled, A8) and `provenance` (the commit and tree state, the freeze block's frozen
+ * commit, the dataset manifest sha256 the test runs name, the six config sha256s): the record the holdout command's
+ * gate reads once it is committed (issue #525, docs/futures-holdout.md). No figure depends on them.
+ *
  * Exit code 0: the pooled result and A8 all pass and every input verified. 1: verified, but a criterion failed.
  * 2: an input did not verify, or a cell cannot be scored at all (nothing is written then, as for the single score).
  */
@@ -26,8 +30,10 @@
 
 const fs = require('fs');
 const path = require('path');
+const {execFileSync} = require('child_process');
 
 const futures = require('../../src/backtest/futuresscore');
+const holdout = require('../../src/backtest/futuresholdout');
 
 const NAME_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 const OUT_FILE = 'futures-score.json';
@@ -68,7 +74,21 @@ function parseArgs(argv) {
     return args;
 }
 
-/** `overrides` (tests only) replaces the ledger, holdout and bar sources and the seed count. */
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
+/** The pre-registration's text, or null when it cannot be read. */
+function readDoc(file) {
+    try {
+        return fs.readFileSync(file, 'utf8');
+    } catch (error) {
+        return null;
+    }
+}
+
+/**
+ * `overrides` (tests only) replaces the ledger, holdout and bar sources and the seed count, and (`repoRoot`, `docPath`,
+ * `git`) where the provenance is read from.
+ */
 function main(argv, log = console.log, overrides = {}) {
     const args = parseArgs(argv);
     if (args.help) {
@@ -89,11 +109,26 @@ function main(argv, log = console.log, overrides = {}) {
     }
     const dir = path.join(args.out, args.id);
     if (fs.existsSync(dir)) throw new Error(`Output folder ${dir} already exists; pick another --id`);
+    const repoRoot = overrides.repoRoot || REPO_ROOT;
+    const git = overrides.git || ((a) => execFileSync('git', a, {cwd: repoRoot, encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']}));
+    // The tree is read before the score and again after it, before the output folder exists
+    const before = futures.gitState(git);
     const result = Object.assign({id: args.id, writer: args.writer},
         futures.scoreFuturesCells(args.cells, overrides));
+    Object.assign(result, futures.recordFields(result, {git: [before, futures.gitState(git)], repoRoot,
+        docText: readDoc(overrides.docPath || path.join(repoRoot, holdout.DOC_PATH)),
+        parseFreeze: holdout.parseHoldoutFreeze}));
     fs.mkdirSync(dir, {recursive: true});
     fs.writeFileSync(path.join(dir, OUT_FILE), JSON.stringify(result, null, 2) + '\n');
     for (const line of futures.renderLines(result)) log(`[futures-score] ${line}`);
+    const p = result.provenance;
+    const bound = Object.values(p.config_matches_walk_forward).filter(Boolean).length;
+    log(`[futures-score] For the holdout gate: pooled ${result.verdicts.pooled}, A8 ${result.verdicts.a8}; commit ` +
+        `${p.commit || 'unknown'} (${p.tree_clean ? 'clean tree' : 'NOT a clean tree'}), frozen commit ` +
+        `${p.frozen_commit || `none (${p.freeze_error})`}, dataset manifest ` +
+        `${p.dataset_manifest_sha256 || 'not one'}, ` +
+        `${bound} of 6 configs match their walk-forward`);
     log(`[futures-score] Wrote ${OUT_FILE} in ${dir}`);
     if (result.status === 'input_error') return 2;
     return result.passes ? 0 : 1;

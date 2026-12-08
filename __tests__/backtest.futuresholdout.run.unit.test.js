@@ -79,6 +79,10 @@ describe('one read, start to finish', () => {
         for (const key of ['started_at', 'reads_ended_at', 'ended_at']) expect(record[key]).toMatch(/Z$/);
         const result = fs.readFileSync(path.join(s.paths.recordDir, `${A1}.result.json`));
         expect(record.result_sha256).toBe(sha256(result));
+        const score = fs.readFileSync(s.paths.score);
+        expect(record.score).toEqual({file: 'docs/reports/fsd-score-a1.json', sha256: sha256(score),
+            id: 'fsd-score-a1'});
+        expect(record.score_sha256).toBe(sha256(score));
     });
 
     test('pooled over the two cells: two trades entered after the boundary, too few to tell, H1 holds', () => {
@@ -244,6 +248,81 @@ describe('the re-run rule', () => {
     });
 });
 
+describe('the out-of-sample gate (issue #525): refused before the guard call, nothing logged or written', () => {
+    const NQ_FAILS = ['ES', 'NQ', 'GC'].map((instrument) => ({instrument, id: 'A8', pass: instrument !== 'NQ'}));
+    const cases = [
+        ['the record says fail (pooled A2 and B1)', 'SCORE_FAILED', {status: 'fail', passes: false,
+            failed: ['A2', 'B1'], pooled: {failed: ['A2', 'B1']}, verdicts: {pooled: 'fail', decides: 'fail'}}],
+        ['the pooled criteria pass but A8 fails (NQ)', 'SCORE_A8_FAILED', {status: 'fail', passes: false,
+            failed: ['A8'], a8: NQ_FAILS, pooled: {failed: ['A8']}, verdicts: {a8: 'fail', decides: 'fail'}}],
+        ['another frozen commit', 'SCORE_COMMIT_MISMATCH', {provenance: {frozen_commit: 'e'.repeat(40)}}],
+        ['another dataset manifest', 'SCORE_MANIFEST_MISMATCH',
+            {provenance: {dataset_manifest_sha256: 'e'.repeat(64)}}],
+        ['another config hash (gc-hourly)', 'SCORE_CONFIG_MISMATCH', {provenance: {config_sha256: {'es-daily': 'x'}}}],
+        ['a trial of the score ran on a dirty tree', 'SCORE_COMMIT_MISMATCH',
+            {provenance: {trial_code: [{commit: 'a'.repeat(40), dirty: true, trials: 1}]}}],
+        ['the ledger at HEAD is not the one the score read', 'SCORE_LEDGER_CHANGED',
+            {provenance: {ledger_sha256: 'e'.repeat(64)}}],
+    ];
+
+    const refusedCleanly = async (s, code) => {
+        const error = await holdout.runFuturesHoldout(s.options).catch((e) => e);
+        expect(error.code).toBe(code);
+        expect(holdout.exitCodeOf(error)).toBe(1);
+        expect(logLines(s.paths.evalDir)).toEqual([]);
+        expect(exists(s, `${A1}.record.json`)).toBe(false);
+        expect(exists(s, '.holdout.lock')).toBe(false);
+        return error;
+    };
+
+    test.each(cases)('%s: %s', async (name, code, change) => {
+        const s = setup();
+        if (change.provenance && change.provenance.config_sha256) {
+            change.provenance.config_sha256 = Object.assign({}, s.configs, {'gc-hourly': '0'.repeat(64)});
+        }
+        s.writeScore(change);
+        await refusedCleanly(s, code);
+    });
+
+    test('a missing record: none named, or the named file does not exist', async () => {
+        const s = setup();
+        const none = await holdout.runFuturesHoldout(Object.assign({}, s.options, {score: undefined}))
+            .catch((e) => e);
+        expect(none.code).toBe('SCORE_MISSING');
+        expect(none.message).toMatch(/--score <file>/);
+        fs.unlinkSync(s.paths.score);
+        expect((await refusedCleanly(s, 'SCORE_MISSING')).message).toMatch(/Cannot read the score record/);
+    });
+
+    test('a record git does not track (the default fsd-scores/ output is ignored) is not the committed one',
+        async () => {
+            const s = setup();
+            s.state.tracked = false;
+            await refusedCleanly(s, 'SCORE_NOT_COMMITTED');
+            expect(s.gitCalls).toContainEqual(['ls-files', '--error-unmatch', '--', 'docs/reports/fsd-score-a1.json']);
+        });
+
+    test('all match and pass: the gate opens and the record names the score', async () => {
+        const s = setup({sets: {'es-daily': null, 'es-hourly': null, 'nq-daily': null, 'nq-hourly': null,
+            'gc-daily': null, 'gc-hourly': null}});
+        const out = await holdout.runFuturesHoldout(s.options);
+        expect(out.doc.classification.result).toBe('not run');
+        expect(recordOf(s, A1).score_sha256).toBe(sha256(fs.readFileSync(s.paths.score)));
+    });
+
+    test('a re-run must name the same score record as the first attempt', async () => {
+        const s = setup();
+        const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+            {replayInMemory: killedReplay(s)})});
+        await holdout.runFuturesHoldout(killed).catch(() => {});
+        holdout.logRerunCause(Object.assign({}, s.options, {cause: 'the host rebooted'}));
+        s.writeScore({id: 'fsd-score-a2'});
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('INPUTS_CHANGED');
+        expect(logLines(s.paths.evalDir)).toHaveLength(2);
+        expect(exists(s, `${A2}.record.json`)).toBe(false);
+    }, 120000);
+});
+
 describe('nothing to read, and refusals before the read', () => {
     test('no cell has a set: not run, the guard is not called, and the attempt is closed', async () => {
         const s = setup({sets: {'es-daily': null, 'es-hourly': null, 'nq-daily': null, 'nq-hourly': null,
@@ -260,11 +339,16 @@ describe('nothing to read, and refusals before the read', () => {
         s.state.status = ' M src/backtest/futuresrun.js\n';
         expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('TREE_DIRTY');
         s.state.status = '?? eval/futures-holdout/\n M eval/futures-access.jsonl\n';
-        s.rewriteDoc({configs: Object.assign({}, s.configs, {'es-daily': '0'.repeat(64)})});
+        // The score record names what the freeze block names (else the gate refuses first); the files on disk differ
+        const configs = Object.assign({}, s.configs, {'es-daily': '0'.repeat(64)});
+        s.rewriteDoc({configs});
+        s.writeScore({provenance: {config_sha256: configs}});
         expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('CONFIG_NOT_FROZEN');
         s.rewriteDoc({manifest: '0'.repeat(64)});
+        s.writeScore({provenance: {dataset_manifest_sha256: '0'.repeat(64)}});
         expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('MANIFEST_NOT_FROZEN');
         s.rewriteDoc();
+        s.writeScore();
         const late = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
             {dataStartMs: () => fixture.window.from})});
         expect(await codeOf(holdout.runFuturesHoldout(late))).toBe('DATA_TOO_SHORT');

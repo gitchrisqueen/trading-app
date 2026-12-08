@@ -227,6 +227,57 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
                 .toThrow(/already exists; pick another --id/);
         }, 180000);
 
+        test('the file also holds the verdicts and the provenance the holdout gate reads (#525)', () => {
+            const holdout = require('../src/backtest/futuresholdout');
+            const {freezeBlock, PROSE} = require('./fixtures/futures-holdout-setup');
+            const repo = path.join(dir, 'repo');
+            const configs = {};
+            fs.mkdirSync(path.join(repo, F.CONFIG_DIR), {recursive: true});
+            for (const key of KEYS) {
+                const text = `{"family": "fsd-${key}"}\n`;
+                fs.writeFileSync(path.join(repo, F.CONFIG_DIR, `fsd-${key}.walkforward.json`), text);
+                configs[key] = sha256(text);
+            }
+            const data = sha256(fs.readFileSync(path.join(dir, 'manifest.json')));
+            const docPath = path.join(repo, 'prereg.md');
+            fs.writeFileSync(docPath, PROSE + freezeBlock({configs, manifest: data}));
+            const git = (args) => (args[0] === 'rev-parse' ? `${'c'.repeat(40)}\n` : '');
+            const out = path.join(dir, 'out-record');
+            const {code, lines} = run(['--id', 'fs-rec', '--writer', 'w3', '--out', out, ...cellArgs],
+                options({repoRoot: repo, docPath, git}));
+            expect(code).toBe(1);
+            const written = readJson(path.join(out, 'fs-rec', 'futures-score.json'));
+            expect(written.inputs['es-daily']).toMatchObject({dataset_manifest_sha256: [data],
+                walk_forward_config_sha256: configHash(readJson(path.join(wfDir, 'config.json')))});
+            const a8 = written.a8.every(x => x.pass) ? 'pass' : 'fail';
+            expect(written.verdicts).toEqual({pooled: 'fail', a8, decides: 'fail'});
+            // The fixture's walk-forward config is not one of these six files, so none is bound to it
+            expect(written.provenance).toEqual({commit: 'c'.repeat(40), tree_clean: true, dirty_count: 0,
+                frozen_commit: 'f'.repeat(40), freeze_error: null, dataset_manifest_sha256: data,
+                dataset_manifest_note: null, config_sha256: configs,
+                config_matches_walk_forward: Object.fromEntries(KEYS.map(k => [k, false])),
+                // the fixture's trials ran at commit a...a on a clean tree: 2 walk-forward and 1 doubled-cost, x 6
+                trial_code: [{commit: 'a'.repeat(40), dirty: false, trials: 18}],
+                ledger_sha256: F.ledgerFingerprint(trials.loadLedgers(trialsDir)), ledger_n: written.ledger.n});
+            expect(written.ledger.sha256).toBe(written.provenance.ledger_sha256);
+            expect(written.inputs['es-daily'].trial_code).toEqual([{commit: 'a'.repeat(40), dirty: false, trials: 3}]);
+            expect(lines[lines.length - 2]).toBe(`[futures-score] For the holdout gate: pooled fail, A8 ${a8}; ` +
+                `commit ${'c'.repeat(40)} (clean tree), frozen commit ${'f'.repeat(40)}, dataset manifest ${data}, ` +
+                '0 of 6 configs match their walk-forward');
+            // The holdout command's gate reads this file and refuses it: the pooled result failed
+            const freeze = holdout.parseHoldoutFreeze(fs.readFileSync(docPath, 'utf8'));
+            expect(() => holdout.checkScore({file: path.join(out, 'fs-rec', 'futures-score.json'), repoRoot: dir,
+                freeze, head: 'c'.repeat(40), git: () => ''})).toThrow(expect.objectContaining({code: 'SCORE_FAILED'}));
+
+            // Without a freeze block and with a dirty tree, the file says so and the line too
+            const dirty = (args) => (args[0] === 'rev-parse' ? `${'c'.repeat(40)}\n` : ' M src/app.js\n');
+            const other = run(['--id', 'fs-rec2', '--writer', 'w3', '--out', out, ...cellArgs],
+                options({repoRoot: repo, docPath: path.join(repo, 'none.md'), git: dirty}));
+            expect(readJson(path.join(out, 'fs-rec2', 'futures-score.json')).provenance).toMatchObject({
+                tree_clean: false, dirty_count: 1, frozen_commit: null});
+            expect(other.lines[other.lines.length - 2]).toMatch(/NOT a clean tree\), frozen commit none \(/);
+        }, 180000);
+
         test('exit 0 when the pooled result and A8 pass, exit 2 for an input error', () => {
             const scored = jest.spyOn(F, 'scoreFuturesCells');
             const block = {trades: 0, total_r: 0, expectancy_r: 0, criteria: [], checks: []};

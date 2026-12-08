@@ -28,6 +28,10 @@
  * in a cell's replay (a data gap, an engine error) is a result too: it is written as "not run" and is final. Only an
  * exit with nothing emitted (a signal, a kill, a failure to write the record) leaves a re-run possible.
  *
+ * The out-of-sample gate (section 7 item 1; the coordinator's ruling of 2026-12-08 on #525): the read is refused
+ * unless the committed score record of the `fsd-score` run shows the pooled result and A8 passed, and names the
+ * freeze block's frozen commit, dataset manifest sha256 and config sha256s (`checkScore`).
+ *
  * Everything that can be refused is refused before the guard call, so a refusal never spends the read. Backtest
  * only: nothing here places an order or talks to an exchange.
  */
@@ -41,6 +45,7 @@ const {execFileSync} = require('child_process');
 const guard = require('./futuresguard');
 const futuresRun = require('./futuresrun');
 const futuresScore = require('./futuresscore');
+const trialsLib = require('./trials');
 const HistoricalDataConnector = require('./historicalconnector');
 const RB = require('./riskbar');
 const wf = require('./walkforward');
@@ -80,7 +85,7 @@ const MANIFEST_LINE = /^- Dataset manifest\.json sha256 `([0-9a-f]{64})`$/;
 const COMMIT_LINE = /^- Futures frozen commit: `?([0-9a-f]{40})`?$/;
 const CANDIDATE_RE = /^c\d{2}$/;
 const SEAMS = ['repoRoot', 'docPath', 'evalDir', 'recordDir', 'configDir', 'out', 'window', 'git', 'now', 'deps',
-    'seeds'];
+    'seeds', 'trialsDir'];
 
 class FuturesHoldoutError extends Error {
     constructor(message, code) {
@@ -179,6 +184,143 @@ function assertFrozen({docText, git}) {
             code.slice(0, 10).join(', '));
     }
     return {freeze, head};
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The out-of-sample gate (section 7 item 1; the coordinator's ruling of 2026-12-08, issue #525)
+// ---------------------------------------------------------------------------------------------------------
+
+const HEX40 = /^[0-9a-f]{40}$/;
+
+/** Refuse unless `commit` is an ancestor of HEAD and only ALLOWED_CHANGES differ between them (the same code). */
+function sameCodeAsHead(git, commit, head, what) {
+    try {
+        git(['merge-base', '--is-ancestor', commit, head]);
+    } catch (error) {
+        fail('SCORE_COMMIT_MISMATCH', `${what} ${commit} is not an ancestor of HEAD ${head}`);
+    }
+    const code = codeChanges(git, commit, head);
+    if (code.length) {
+        fail('SCORE_COMMIT_MISMATCH', `Code, configs or data changed since ${what} ${commit} (${code.length} ` +
+            `paths): ${code.slice(0, 10).join(', ')}`);
+    }
+}
+
+/**
+ * Refuse unless the committed futures-score.json of the `fsd-score` run shows the pooled out-of-sample result and A8
+ * passed, and names the freeze block's frozen commit, dataset manifest sha256 and config sha256s. Reads no bar and
+ * writes nothing; it runs before the guard call. Checks, in order:
+ *   SCORE_MISSING        no file named, or it cannot be read;
+ *   SCORE_NOT_COMMITTED  outside the repository, a symbolic link, under the command's own outputs, or not tracked
+ *                        by git (the score command's default output folder, fsd-scores/, is ignored); the tree
+ *                        check makes a tracked file the committed one;
+ *   SCORE_INVALID        not a futures score, or written before the score command recorded verdicts and provenance;
+ *   SCORE_FAILED         a pooled criterion other than A8 failed, or the inputs did not verify;
+ *   SCORE_A8_FAILED      A8 failed for an instrument;
+ *   SCORE_FAILED         the record's overall status is not `pass` (a record that contradicts itself);
+ *   SCORE_COMMIT_MISMATCH  another frozen commit, a dirty tree at the score, or a score commit whose code differs from
+ *                        HEAD's (not an ancestor, or a path outside ALLOWED_CHANGES differs); the same for every
+ *                        commit the ledger records for the trials the score read, each of which must be clean;
+ *   SCORE_MANIFEST_MISMATCH  another dataset manifest sha256 (or none: the test runs named more than one);
+ *   SCORE_CONFIG_MISMATCH  another config sha256 for a cell, or a cell's walk-forward not run from its config;
+ *   SCORE_LEDGER_CHANGED  the trial ledger at HEAD does not verify, or is not the ledger the score read (its N and V
+ *                        could differ).
+ * @returns {{file: string, sha256: string, id: ?string}}
+ */
+function checkScore({file, repoRoot, freeze, head, git, trialsDir}) {
+    if (file === undefined) {
+        fail('SCORE_MISSING', 'Name the committed futures-score.json of the fsd-score run: --score <file> ' +
+            '(section 7 item 1: the holdout is read only if the pooled out-of-sample result passed)');
+    }
+    const rel = path.relative(repoRoot, file).split(path.sep).join('/');
+    let text;
+    try {
+        text = fs.readFileSync(file, 'utf8');
+    } catch (error) {
+        fail('SCORE_MISSING', `Cannot read the score record ${rel} (${error.code || error.message})`);
+    }
+    if (rel === '' || rel.startsWith('../') || path.isAbsolute(rel) || isAllowed(OWN_OUTPUTS, rel) ||
+        fs.lstatSync(file).isSymbolicLink()) {
+        fail('SCORE_NOT_COMMITTED', `The score record ${rel} must be a committed file of the repository (not a ` +
+            `symbolic link), outside ${OWN_OUTPUTS.join(' and ')}`);
+    }
+    try {
+        git(['ls-files', '--error-unmatch', '--', rel]);
+    } catch (error) {
+        fail('SCORE_NOT_COMMITTED', `The score record ${rel} is not committed (git does not track it); commit it ` +
+            'with the results PR (docs/reports/)');
+    }
+    let r;
+    try {
+        r = JSON.parse(text);
+    } catch (error) {
+        fail('SCORE_INVALID', `The score record ${rel} is not JSON`);
+    }
+    const shaped = r !== null && typeof r === 'object' && r.kind === 'futures_score' && Array.isArray(r.failed) &&
+        Array.isArray(r.a8) && r.pooled && Array.isArray(r.pooled.failed) && r.verdicts && r.provenance;
+    if (!shaped) {
+        fail('SCORE_INVALID', `The score record ${rel} is not a futures score with verdicts and provenance ` +
+            '(scripts/eval/futures-score.js, issue #525)');
+    }
+    const pooledFailed = r.pooled.failed.filter((id) => id !== 'A8');
+    if (r.status === 'input_error' || r.verdicts.pooled !== 'pass' || pooledFailed.length) {
+        fail('SCORE_FAILED', `The pooled out-of-sample result did not pass (status ${r.status}, failed: ` +
+            `${pooledFailed.join(', ') || 'none listed'}): the holdout stays unread (section 7 item 1)`);
+    }
+    const a8Failed = r.a8.filter((x) => !x || x.pass !== true).map((x) => (x && x.instrument) || '?');
+    if (r.verdicts.a8 !== 'pass' || r.a8.length !== futuresScore.ROOTS.length || a8Failed.length) {
+        fail('SCORE_A8_FAILED', `A8 did not pass for every instrument (failed: ${a8Failed.join(', ') || 'none ' +
+            `listed, ${r.a8.length} of ${futuresScore.ROOTS.length} instruments`}): the holdout stays unread`);
+    }
+    if (r.status !== 'pass' || r.passes !== true || r.failed.length || r.verdicts.decides !== 'pass') {
+        fail('SCORE_FAILED', `The score record ${rel} does not say pass overall (status ${r.status}, failed: ` +
+            `${r.failed.join(', ') || 'none'})`);
+    }
+    const p = r.provenance;
+    if (p.frozen_commit !== freeze.frozenCommit) {
+        fail('SCORE_COMMIT_MISMATCH', `The score names frozen commit ${p.frozen_commit}, the freeze block ` +
+            `${freeze.frozenCommit}` + (p.frozen_commit === null ? ` (${p.freeze_error || 'no freeze block'}): ` +
+            'run the score after the freeze PR merges' : ''));
+    }
+    if (typeof p.commit !== 'string' || !HEX40.test(p.commit) || p.tree_clean !== true) {
+        fail('SCORE_COMMIT_MISMATCH', 'The score was not computed at one commit with a clean tree (commit ' +
+            `${p.commit}, tree_clean ${p.tree_clean})`);
+    }
+    sameCodeAsHead(git, p.commit, head, 'the score commit');
+    if (!Array.isArray(p.trial_code) || p.trial_code.length === 0) {
+        fail('SCORE_COMMIT_MISMATCH', 'The score does not name the commits its trials ran on (trial_code)');
+    }
+    for (const t of p.trial_code) {
+        if (!t || t.dirty !== false || typeof t.commit !== 'string' || !HEX40.test(t.commit)) {
+            fail('SCORE_COMMIT_MISMATCH', `The score's trial_code entry ${JSON.stringify(t)} is not a clean ` +
+                'commit: every trial the score read must run on a clean tree');
+        }
+        sameCodeAsHead(git, t.commit, head, `the trial commit (${t.trials} trials)`);
+    }
+    if (p.dataset_manifest_sha256 !== freeze.manifestSha256) {
+        fail('SCORE_MANIFEST_MISMATCH', `The score names dataset manifest sha256 ${p.dataset_manifest_sha256}, the ` +
+            `freeze block ${freeze.manifestSha256}`);
+    }
+    const ledger = trialsLib.loadLedgers(trialsDir);
+    if (!ledger.ok) fail('SCORE_LEDGER_CHANGED', `The trial ledger does not verify: ${ledger.error}`);
+    const now = futuresScore.ledgerFingerprint(ledger);
+    if (p.ledger_sha256 !== now) {
+        fail('SCORE_LEDGER_CHANGED', `The score read the ledger ${p.ledger_sha256} (N ${p.ledger_n}); the ledger at ` +
+            `HEAD is ${now}: N and V may differ, so score again`);
+    }
+    for (const cell of futuresScore.CELLS) {
+        const listed = freeze.configs.get(configFile(cell.key));
+        const scored = p.config_sha256 ? p.config_sha256[cell.key] : undefined;
+        if (scored !== listed) {
+            fail('SCORE_CONFIG_MISMATCH', `The score names sha256 ${scored} for ${configFile(cell.key)}, the freeze ` +
+                `block ${listed}`);
+        }
+        if (!p.config_matches_walk_forward || p.config_matches_walk_forward[cell.key] !== true) {
+            fail('SCORE_CONFIG_MISMATCH', `The score does not show that the ${cell.key} walk-forward was run from ` +
+                `${configFile(cell.key)}`);
+        }
+    }
+    return {file: rel, sha256: sha256(text), id: typeof r.id === 'string' ? r.id : null};
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -363,7 +505,7 @@ function decideAttempt(log, files) {
     return {attempt: a2, previous: files.a1.record, cause};
 }
 
-/** A re-run uses what the first attempt used: frozen commit, code, dataset manifest, configs and sets. */
+/** A re-run uses what the first attempt used: frozen commit, code, dataset manifest, configs, sets and score record. */
 function assertSameInputs(previous, now, git) {
     const differ = (what) => fail('INPUTS_CHANGED', `The re-run must use the first attempt's ${what}`);
     if (previous.frozen_commit !== now.frozenCommit) differ('frozen commit');
@@ -377,6 +519,7 @@ function assertSameInputs(previous, now, git) {
     if (JSON.stringify(previous.config_sha256) !== JSON.stringify(now.configSha256)) differ('config hashes');
     if (previous.preregistration_sha256 !== now.docSha256) differ('pre-registration (sha256)');
     if (previous.sets_sha256 !== now.setsSha256) differ('holdout sets');
+    if (previous.score_sha256 !== now.scoreSha256) differ('score record');
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -596,12 +739,14 @@ function prepare(o, deps) {
     const docText = fs.readFileSync(o.docPath, 'utf8');
     const docSha256 = sha256(docText);
     const {freeze, head} = assertFrozen({docText, git: deps.git});
+    const score = checkScore({file: o.score, repoRoot: o.repoRoot, freeze, head, git: deps.git,
+        trialsDir: o.trialsDir});
     const sets = readSets(o.sets);
     const cells = resolveCells({freeze, sets: sets.sets, configDir: o.configDir, window: o.window, run: deps.run});
     const ready = cells.filter((c) => c.candidate !== null);
     const ranges = ready.map((c) => checkData(c, freeze.manifestSha256, deps));
     const configSha256 = Object.fromEntries(cells.map((c) => [c.key, c.sha256]));
-    return {freeze, head, docSha256, sets, cells, ready, ranges, configSha256};
+    return {freeze, head, docSha256, score, sets, cells, ready, ranges, configSha256};
 }
 
 function resolveOptions(options) {
@@ -621,10 +766,12 @@ function resolveOptions(options) {
         randomEntryPerRun: stitched.randomEntryPerRun, stitchRuns: stitched.stitchRuns,
         readRun: require('./riskbar-read').readRun, process, exit: (code) => process.exit(code)}, s.deps);
     return {repoRoot, window, deps, sets: options.sets === undefined ? undefined : path.resolve(options.sets),
+        score: options.score === undefined ? undefined : path.resolve(options.score),
         docPath: s.docPath || path.join(repoRoot, DOC_PATH), evalDir: s.evalDir || DEFAULT_EVAL_DIR,
         recordDir: s.recordDir || path.join(repoRoot, RECORD_DIR), configDir: s.configDir || path.join(repoRoot,
             CONFIG_DIR), out: s.out || path.join(repoRoot, 'runs'), now: s.now || (() => new Date()),
-        seeds: s.seeds, print: options.print || ((m) => process.stdout.write(`${m}\n`))};
+        seeds: s.seeds, trialsDir: s.trialsDir || path.join(repoRoot, 'eval', 'trials'),
+        print: options.print || ((m) => process.stdout.write(`${m}\n`))};
 }
 
 /**
@@ -669,6 +816,7 @@ function logCause(o, cause) {
  * Run the futures holdout read (section 7): the first attempt, or the one re-run the ruling allows.
  * @param {Object} options
  * @param {string} options.sets   the holdout sets file the results PR committed (see readSets)
+ * @param {string} options.score  the futures-score.json the results PR committed (see checkScore)
  * @param {function(string): void} [options.print]
  * The other options (`repoRoot`, `docPath`, `evalDir`, `recordDir`, `configDir`, `out`, `window`, `git`, `now`,
  * `deps`, `seeds`) are test seams, honoured only inside a Jest run.
@@ -707,7 +855,7 @@ async function readOnce(o, release) {
     if (decision.previous) {
         assertSameInputs(decision.previous, {frozenCommit: p.freeze.frozenCommit, head: p.head,
             manifestSha256: p.freeze.manifestSha256, configSha256: p.configSha256, setsSha256: p.sets.sha256,
-            docSha256: p.docSha256},
+            docSha256: p.docSha256, scoreSha256: p.score.sha256},
         deps.git);
     }
     const attempt = decision.attempt;
@@ -719,7 +867,8 @@ async function readOnce(o, release) {
         dataset_manifest_sha256: p.freeze.manifestSha256, config_sha256: p.configSha256,
         sets: {file: path.relative(o.repoRoot, o.sets).split(path.sep).join('/'), sha256: p.sets.sha256,
             cells: p.sets.sets},
-        sets_sha256: p.sets.sha256, window: {from: iso(o.window.from), to: iso(o.window.to)},
+        sets_sha256: p.sets.sha256, score: p.score, score_sha256: p.score.sha256,
+        window: {from: iso(o.window.from), to: iso(o.window.to)},
         range: range ? {from: iso(range.from), to: iso(range.to)} : null,
         rerun_of: decision.cause ? {attempt: ATTEMPTS[0], cause: decision.cause.cause, cause_seq: decision.cause.seq,
             cause_line_sha256: decision.cause.sha256} : null,
@@ -859,9 +1008,9 @@ function readLinesNow(evalDir) {
 const exitCodeOf = (error) => (error && error.readSpent ? 2 : 1);
 
 module.exports = {
-    runFuturesHoldout, logRerunCause, parseHoldoutFreeze, assertFrozen, readSets, resolveCells, decideAttempt,
-    rerunBlocker, assertSameInputs, logState, attemptFiles, countedTrades, evaluateChecks, classify, gatherFigures,
-    perInstrument, renderResult, holdConsole, exitCodeOf, seams, checkData, checkFreeze, readLinesNow,
+    runFuturesHoldout, logRerunCause, parseHoldoutFreeze, assertFrozen, checkScore, readSets, resolveCells,
+    decideAttempt, rerunBlocker, assertSameInputs, logState, attemptFiles, countedTrades, evaluateChecks, classify,
+    gatherFigures, perInstrument, renderResult, holdConsole, exitCodeOf, seams, checkData, checkFreeze, readLinesNow,
     FuturesHoldoutError,
     APPROVAL_ID,
     ATTEMPTS, WRITER,
