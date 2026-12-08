@@ -6,8 +6,19 @@
  * pre-registration (docs/go-no-go/preregistration-futures.md). Until that file and a filled block exist, every such
  * read is refused (fail closed). An open-ended range (no `to`) reaches the boundary, so it is refused too.
  *
- * Like the BTC guard this is for honest automation inside the repo, not a security boundary. It does not touch
- * holdout.js and does not log reads; the BTC windows stay as holdout.js defines them.
+ * Like the BTC guard this is for honest automation inside the repo, not a security boundary. It does not change
+ * holdout.js (it reads three constants from it); the BTC windows stay as holdout.js defines them.
+ *
+ * Every allowed read past the boundary appends one line to eval/futures-access.jsonl before the bars are read, in a
+ * hash chain like the BTC log (docs/futures-read-guard.md). A log that does not verify, a held lock or a write
+ * error refuses the read.
+ *
+ * Time bounds are epoch milliseconds (finite numbers) or ISO 8601 strings that end in `Z`, such as
+ * 2025-11-30T00:00:00Z. Anything else (a date with no time, an offset, a Date object) is refused with RANGE, so the
+ * host time zone never decides a range. loadFuturesBars hands loadBars the parsed milliseconds.
+ *
+ * The options `docPath`, `evalDir`, `now` and `commitSha` exist for tests. They take effect only inside a Jest run
+ * (NODE_ENV is "test" and JEST_WORKER_ID is set); anywhere else they are ignored (testOptions).
  *
  * The freeze block is the text between two marker lines, each alone on its line and appearing once in the document:
  *   <!-- futures-freeze:start -->
@@ -21,10 +32,14 @@
 
 const fs = require('fs');
 const path = require('path');
-const { ID_MAX_LENGTH } = require('./holdout');
+const crypto = require('crypto');
+const childProcess = require('child_process');
+const { ID_MAX_LENGTH, GENESIS_PREV, LOCK_SUFFIX, DEFAULT_EVAL_DIR } = require('./holdout');
 const { loadBars } = require('./barstore');
 
 const FUTURES_BOUNDARY_MS = Date.UTC(2025, 11, 1);
+const LOG_FILE = 'futures-access.jsonl';
+const ISO_Z = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,3})?)?Z$/;
 const DEFAULT_PREREG_DOC = path.resolve(__dirname, '..', '..', 'docs', 'go-no-go', 'preregistration-futures.md');
 const FREEZE_START = '<!-- futures-freeze:start -->';
 const FREEZE_END = '<!-- futures-freeze:end -->';
@@ -87,21 +102,186 @@ function loadFuturesFreeze(docPath = DEFAULT_PREREG_DOC) {
   return parseFuturesFreeze(text);
 }
 
+/** True inside a Jest run only. Jest sets both; a plain `node` run sets neither, so a script cannot reach the seam. */
+const inTestRun = () => process.env.NODE_ENV === 'test' && process.env.JEST_WORKER_ID !== undefined;
+
+/** The test-only options (`docPath`, `evalDir`, `now`, `commitSha`) outside a Jest run become `{}`. */
+function testOptions(options = {}) {
+  if (!inTestRun()) return {};
+  const { docPath, evalDir, now, commitSha } = options;
+  return { docPath, evalDir, now, commitSha };
+}
+
+/** Epoch ms from a finite number or an ISO 8601 string that ends in `Z` and names a real calendar day. */
 function boundMs(value, label) {
-  const ms = typeof value === 'number' ? value : Date.parse(value);
-  if (!Number.isFinite(ms)) throw new FuturesGuardError('RANGE', `Invalid ${label}: ${value}`);
-  return ms;
+  const bad = () =>
+    new FuturesGuardError('RANGE', `Invalid ${label}: ${String(value)}. Use epoch ms or ISO 8601 with Z`);
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw bad();
+    return value;
+  }
+  const m = typeof value === 'string' ? ISO_Z.exec(value) : null;
+  if (m === null) throw bad();
+  const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  // A day past the end of the month rolls into the next month, so a month that moved means the date is not real.
+  if (day.getUTCFullYear() !== Number(m[1]) || day.getUTCMonth() !== Number(m[2]) - 1) throw bad();
+  return Date.parse(value);
+}
+
+const optionalBound = (value, label) => (value === undefined || value === null ? null : boundMs(value, label));
+
+// ------------------------------------------------------------------ access log
+
+const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
+const toIso = (ms) => new Date(ms).toISOString();
+const isIsoOrNull = (v) => v === null || (typeof v === 'string' && Number.isFinite(Date.parse(v)));
+
+function validEntry(entry, index) {
+  return (
+    entry !== null &&
+    typeof entry === 'object' &&
+    entry.seq === index + 1 &&
+    typeof entry.time === 'string' &&
+    Number.isFinite(Date.parse(entry.time)) &&
+    typeof entry.approvalId === 'string' &&
+    entry.approvalId !== '' &&
+    entry.approvalId.length <= ID_MAX_LENGTH &&
+    isIsoOrNull(entry.from) &&
+    isIsoOrNull(entry.to) &&
+    entry.boundary === toIso(FUTURES_BOUNDARY_MS) &&
+    /^[0-9a-f]{40}$/.test(entry.commit) &&
+    typeof entry.prev === 'string'
+  );
 }
 
 /**
- * Throws FuturesGuardError unless the read is allowed. `from` and `to` are as for loadBars (`to` exclusive; a missing
- * `to` means no end). A range that ends at or before the boundary needs nothing. Otherwise the read needs a listed
- * approval id: codes PAST_BOUNDARY (no id), FREEZE_UNREADY (missing, unfilled or invalid document), BAD_APPROVAL.
+ * Check the log text: each line well formed, `seq` counting from 1, and `prev` equal to the sha256 of the line
+ * before it (all zeros for the first). Pure. Returns { ok, count, head, error }.
  */
-function assertFuturesRead({ from, to, approvalId } = {}, options = {}) {
-  if (from !== undefined && from !== null) boundMs(from, 'from');
-  const toMs = to === undefined || to === null ? Infinity : boundMs(to, 'to');
-  if (toMs <= FUTURES_BOUNDARY_MS) return;
+function checkFuturesLogText(text) {
+  const result = (ok, count, head, error) => ({ ok, count, head, error: error || null });
+  if (text === null || text === '') return result(true, 0, GENESIS_PREV, null);
+  if (!text.endsWith('\n')) return result(false, 0, GENESIS_PREV, 'last line is not newline-terminated');
+  const lines = text.slice(0, -1).split('\n');
+  let prev = GENESIS_PREV;
+  for (let i = 0; i < lines.length; i++) {
+    let entry = null;
+    try {
+      entry = JSON.parse(lines[i]);
+    } catch (err) {
+      return result(false, i, prev, `line ${i + 1} is not valid JSON`);
+    }
+    if (!validEntry(entry, i)) return result(false, i, prev, `line ${i + 1} is malformed or out of sequence`);
+    if (entry.prev !== prev) return result(false, i, prev, `line ${i + 1} does not chain to the line before it`);
+    prev = sha256(lines[i]);
+  }
+  return result(true, lines.length, prev, null);
+}
+
+function readLog(logPath) {
+  try {
+    return fs.readFileSync(logPath, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+const logPathFor = (evalDir) => path.join(evalDir || DEFAULT_EVAL_DIR, LOG_FILE);
+
+/** Reads and checks the futures access log in `options.evalDir` (default: the repo's eval folder). */
+function checkFuturesLog(options = {}) {
+  return checkFuturesLogText(readLog(logPathFor(options.evalDir)));
+}
+
+/** Holds `<log>.lock` (O_EXCL) around `work()`. A held lock is never removed here: remove it by hand. */
+function withLogLock(logPath, work) {
+  const lock = `${logPath}${LOCK_SUFFIX}`;
+  let fd;
+  try {
+    fd = fs.openSync(lock, 'wx');
+  } catch (err) {
+    if (err.code === 'EEXIST') {
+      throw new FuturesGuardError(
+        'LOG_LOCKED',
+        `The futures access log is locked (${path.basename(lock)} exists): another read is in progress, or a crash ` +
+          'left the lock. Confirm no run is active, then remove the lock file by hand. See docs/futures-read-guard.md.'
+      );
+    }
+    throw err;
+  }
+  try {
+    return work();
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } finally {
+      fs.unlinkSync(lock);
+    }
+  }
+}
+
+function resolveCommit(given) {
+  if (typeof given === 'string' && /^[0-9a-f]{40}$/.test(given)) return given;
+  let out = '';
+  try {
+    out = childProcess.execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: __dirname,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch (err) {
+    out = '';
+  }
+  if (!/^[0-9a-f]{40}$/.test(out)) {
+    throw new FuturesGuardError('NO_COMMIT', 'Cannot resolve the git commit SHA for the futures access log');
+  }
+  return out;
+}
+
+/** Appends the line for one allowed read. Any failure throws, so the read does not happen. Returns the record. */
+function logAllowedRead({ fromMs, toMs, approvalId }, options) {
+  const logPath = logPathFor(options.evalDir);
+  try {
+    return withLogLock(logPath, () => {
+      const prior = readLog(logPath);
+      const check = checkFuturesLogText(prior);
+      if (!check.ok) {
+        throw new FuturesGuardError('LOG_BROKEN', `The futures access log does not verify: ${check.error}`);
+      }
+      const now = options.now === undefined || options.now === null ? Date.now() : boundMs(options.now, 'now');
+      const record = {
+        seq: check.count + 1,
+        time: toIso(now),
+        approvalId,
+        from: fromMs === null ? null : toIso(fromMs),
+        to: toMs === null ? null : toIso(toMs),
+        boundary: toIso(FUTURES_BOUNDARY_MS),
+        commit: resolveCommit(options.commitSha),
+        prev: check.head,
+      };
+      fs.appendFileSync(logPath, `${JSON.stringify(record)}\n`, 'utf8');
+      return record;
+    });
+  } catch (err) {
+    if (err instanceof FuturesGuardError) throw err;
+    throw new FuturesGuardError('LOG_IO', `The futures access log cannot be written (${err.code})`);
+  }
+}
+
+/**
+ * Throws FuturesGuardError unless the read is allowed, and logs an allowed read past the boundary (see the header).
+ * `from` and `to` are as for loadBars (`to` exclusive; a missing `to` means no end) but must be epoch ms or ISO with
+ * `Z`. A range that ends at or before the boundary needs nothing and logs nothing. Otherwise the read needs a listed
+ * approval id: codes PAST_BOUNDARY (no id), FREEZE_UNREADY (missing, unfilled or invalid document), BAD_APPROVAL,
+ * RANGE (bad or inverted bounds), then LOG_BROKEN, LOG_LOCKED, LOG_IO, NO_COMMIT from the access log.
+ * Returns the log record, or null when the read needs no id.
+ */
+function assertFuturesRead({ from, to, approvalId } = {}, rawOptions = {}) {
+  const options = testOptions(rawOptions);
+  const fromMs = optionalBound(from, 'from');
+  const toMs = optionalBound(to, 'to');
+  if (toMs !== null && toMs <= FUTURES_BOUNDARY_MS) return null;
   const refuse = (code, why) => {
     throw new FuturesGuardError(
       code,
@@ -117,12 +297,23 @@ function assertFuturesRead({ from, to, approvalId } = {}, options = {}) {
   const freeze = loadFuturesFreeze(options.docPath);
   if (freeze.status !== 'ok') refuse('FREEZE_UNREADY', freeze.message);
   if (!freeze.ids.includes(approvalId)) refuse('BAD_APPROVAL', 'the approval id is not listed in the freeze block');
+  if (fromMs !== null && toMs !== null && toMs <= fromMs) {
+    throw new FuturesGuardError('RANGE', '"to" must be after "from"');
+  }
+  return logAllowedRead({ fromMs, toMs, approvalId }, options);
 }
 
-/** loadBars behind the guard. Same options as loadBars, plus `approvalId` and `docPath` (tests). */
-function loadFuturesBars({ approvalId, docPath, ...rest } = {}) {
-  assertFuturesRead({ from: rest.from, to: rest.to, approvalId }, { docPath });
-  return loadBars(rest);
+/**
+ * loadBars behind the guard. Same options as loadBars, plus `approvalId`. `docPath`, `evalDir`, `now` and
+ * `commitSha` are for tests and ignored outside a Jest run. loadBars gets the bounds as epoch ms.
+ */
+function loadFuturesBars({ approvalId, docPath, evalDir, now, commitSha, ...rest } = {}) {
+  const request = { from: rest.from, to: rest.to, approvalId };
+  assertFuturesRead(request, { docPath, evalDir, now, commitSha });
+  const bounds = {};
+  if (rest.from !== undefined && rest.from !== null) bounds.from = boundMs(rest.from, 'from');
+  if (rest.to !== undefined && rest.to !== null) bounds.to = boundMs(rest.to, 'to');
+  return loadBars({ ...rest, ...bounds });
 }
 
 module.exports = {
@@ -132,4 +323,10 @@ module.exports = {
   loadFuturesFreeze,
   assertFuturesRead,
   loadFuturesBars,
+  checkFuturesLog,
+  checkFuturesLogText,
+  testOptions,
+  DEFAULT_PREREG_DOC,
+  LOG_FILE,
+  LOCK_SUFFIX,
 };

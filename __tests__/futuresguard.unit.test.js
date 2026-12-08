@@ -21,6 +21,8 @@ describe('futures read guard', () => {
 
   function setup(docText) {
     const dir = tmp();
+    const evalDir = path.join(dir, 'logs');
+    fs.mkdirSync(evalDir);
     const docPath = path.join(dir, 'prereg.md');
     if (docText !== null) fs.writeFileSync(docPath, docText);
     const rows = [B - 120000, B - 60000, B, B + 60000].map((t) => `${t},1,2,0.5,1.5,4`);
@@ -30,7 +32,7 @@ describe('futures read guard', () => {
     const entry = { rows: 4, sha256: sha, from_ms: B - 120000, to_ms: B + 60000 };
     const manifest = { resolution: '1', files: { 'bars.csv': entry } };
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest));
-    return { docPath, manifestPath: path.join(dir, 'manifest.json') };
+    return { docPath, evalDir, manifestPath: path.join(dir, 'manifest.json') };
   }
   const code = (fn) => {
     try {
@@ -69,8 +71,8 @@ describe('futures read guard', () => {
   });
 
   test('the right id from the freeze block opens the read', () => {
-    const { manifestPath, docPath } = setup(GOOD);
-    const bars = guard.loadFuturesBars({ manifestPath, docPath, approvalId: 'fut-go-1' });
+    const { manifestPath, docPath, evalDir } = setup(GOOD);
+    const bars = guard.loadFuturesBars({ manifestPath, docPath, evalDir, approvalId: 'fut-go-1' });
     expect(bars.length).toBe(4);
     expect(bars.time[3]).toBe(B + 60000);
   });
@@ -148,6 +150,226 @@ describe('futures read guard', () => {
     expect(code(() => guard.assertFuturesRead({ from: 'x', to: 1 }))).toBe('RANGE');
     expect(code(() => guard.assertFuturesRead({ from: null, to: null }))).toBe('PAST_BOUNDARY');
     expect(code(() => guard.assertFuturesRead())).toBe('PAST_BOUNDARY');
+  });
+
+  describe('access log (issue #443)', () => {
+    const NOW = '2026-12-09T10:00:00.000Z';
+    const COMMIT = 'b'.repeat(40);
+    const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
+    const logFile = (evalDir) => path.join(evalDir, guard.LOG_FILE);
+    const lines = (evalDir) => fs.readFileSync(logFile(evalDir), 'utf8').trim().split('\n');
+
+    test('an allowed read past the boundary appends one hash-chained line, before the read', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const opts = { manifestPath, docPath, evalDir, now: NOW, commitSha: COMMIT, approvalId: 'fut-go-1' };
+      const first = guard.loadFuturesBars({ ...opts, from: B - 60000, to: B + 60000 });
+      expect(first.length).toBe(2);
+      guard.loadFuturesBars({ ...opts, from: B });
+      const [one, two] = lines(evalDir);
+      expect(JSON.parse(one)).toEqual({
+        seq: 1,
+        time: NOW,
+        approvalId: 'fut-go-1',
+        from: new Date(B - 60000).toISOString(),
+        to: new Date(B + 60000).toISOString(),
+        boundary: '2025-12-01T00:00:00.000Z',
+        commit: COMMIT,
+        prev: '0'.repeat(64),
+      });
+      const second = JSON.parse(two);
+      expect(second.seq).toBe(2);
+      expect(second.to).toBeNull();
+      expect(second.prev).toBe(sha256(one));
+      expect(guard.checkFuturesLog({ evalDir })).toMatchObject({ ok: true, count: 2, error: null });
+      expect(fs.existsSync(`${logFile(evalDir)}${guard.LOCK_SUFFIX}`)).toBe(false);
+    });
+
+    test('the line is written even when the read itself then fails', () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const manifestPath = path.join(evalDir, 'missing.json');
+      const run = () => guard.loadFuturesBars({ manifestPath, docPath, evalDir, approvalId: 'fut-go-1', to: B + 1 });
+      expect(code(run)).toBe('MANIFEST');
+      expect(lines(evalDir)).toHaveLength(1);
+    });
+
+    test('reads that need no id, and refused reads, leave no log', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      guard.loadFuturesBars({ manifestPath, docPath, evalDir, to: B });
+      expect(code(() => guard.loadFuturesBars({ manifestPath, docPath, evalDir, to: B + 1 }))).toBe('PAST_BOUNDARY');
+      const wrong = { manifestPath, docPath, evalDir, approvalId: 'nope' };
+      expect(code(() => guard.loadFuturesBars(wrong))).toBe('BAD_APPROVAL');
+      expect(fs.readdirSync(evalDir)).toEqual([]);
+    });
+
+    test('a broken chain, a malformed line or a missing newline refuses the read and leaves the log alone', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const opts = { manifestPath, docPath, evalDir, now: NOW, commitSha: COMMIT, approvalId: 'fut-go-1' };
+      guard.loadFuturesBars(opts);
+      guard.loadFuturesBars(opts);
+      const good = fs.readFileSync(logFile(evalDir), 'utf8');
+      const [one, two] = good.trim().split('\n');
+      const withSecond = (change) => `${one}\n${JSON.stringify({ ...JSON.parse(two), ...change })}\n`;
+      const bad = [
+        `${JSON.stringify({ ...JSON.parse(one), approvalId: 'other' })}\n${two}\n`,
+        `${two}\n${one}\n`,
+        `${one}\n`.replace('"seq":1', '"seq":9'),
+        `${one}\nnot json\n`,
+        good.slice(0, -1),
+        withSecond({ commit: 'xyz' }),
+        withSecond({ approvalId: 'x'.repeat(65) }),
+        withSecond({ approvalId: '' }),
+        withSecond({ from: 'not a date' }),
+        withSecond({ to: 5 }),
+        withSecond({ time: 7 }),
+        `${one}\n${JSON.stringify(null)}\n`,
+      ];
+      for (const text of bad) {
+        fs.writeFileSync(logFile(evalDir), text);
+        expect(code(() => guard.loadFuturesBars(opts))).toBe('LOG_BROKEN');
+        expect(fs.readFileSync(logFile(evalDir), 'utf8')).toBe(text);
+        expect(guard.checkFuturesLog({ evalDir }).ok).toBe(false);
+      }
+    });
+
+    test('a held lock refuses the read with LOG_LOCKED and is never removed', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const lock = `${logFile(evalDir)}${guard.LOCK_SUFFIX}`;
+      fs.writeFileSync(lock, '');
+      const opts = { manifestPath, docPath, evalDir, approvalId: 'fut-go-1' };
+      expect(code(() => guard.loadFuturesBars(opts))).toBe('LOG_LOCKED');
+      expect(fs.existsSync(lock)).toBe(true);
+      expect(fs.existsSync(logFile(evalDir))).toBe(false);
+    });
+
+    test('a log folder that cannot be written refuses the read (fail closed)', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const opts = { manifestPath, docPath, evalDir: path.join(evalDir, 'gone'), approvalId: 'fut-go-1' };
+      expect(code(() => guard.loadFuturesBars(opts))).toBe('LOG_IO');
+    });
+
+    test('without a commit option the line records the real git HEAD', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      guard.loadFuturesBars({ manifestPath, docPath, evalDir, approvalId: 'fut-go-1' });
+      const entry = JSON.parse(lines(evalDir)[0]);
+      expect(entry.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(Math.abs(Date.parse(entry.time) - Date.now())).toBeLessThan(60000);
+    });
+
+    test('no resolvable commit, an unreadable log or an inverted range refuses the read and logs nothing', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const opts = { manifestPath, docPath, evalDir, approvalId: 'fut-go-1' };
+      const spy = jest.spyOn(require('child_process'), 'execFileSync').mockImplementation(() => 'not a sha');
+      expect(code(() => guard.loadFuturesBars(opts))).toBe('NO_COMMIT');
+      spy.mockImplementation(() => {
+        throw new Error('no git');
+      });
+      expect(code(() => guard.loadFuturesBars(opts))).toBe('NO_COMMIT');
+      spy.mockRestore();
+      expect(fs.existsSync(logFile(evalDir))).toBe(false);
+      fs.mkdirSync(logFile(evalDir));
+      expect(code(() => guard.loadFuturesBars({ ...opts, commitSha: COMMIT }))).toBe('LOG_IO');
+      fs.rmdirSync(logFile(evalDir));
+      expect(code(() => guard.loadFuturesBars({ ...opts, from: B + 60000, to: B + 60000 }))).toBe('RANGE');
+      expect(fs.existsSync(logFile(evalDir))).toBe(false);
+    });
+
+    test('checkFuturesLog with no options reads the committed eval folder, which has no futures log yet', () => {
+      expect(guard.checkFuturesLog()).toMatchObject({ ok: true, count: 0 });
+      expect(code(() => guard.loadFuturesBars())).toBe('PAST_BOUNDARY');
+    });
+
+    test('checkFuturesLog on a missing file is ok and empty', () => {
+      const { evalDir } = setup(null);
+      expect(guard.checkFuturesLog({ evalDir })).toMatchObject({ ok: true, count: 0, head: '0'.repeat(64) });
+    });
+  });
+
+  describe('docPath and other test options are ignored outside a test run (issue #443)', () => {
+    const saved = { env: process.env.NODE_ENV, worker: process.env.JEST_WORKER_ID };
+    afterEach(() => {
+      process.env.NODE_ENV = saved.env;
+      process.env.JEST_WORKER_ID = saved.worker;
+    });
+
+    test('with NODE_ENV not test, a caller docPath does not open the read', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const opts = { manifestPath, docPath, evalDir, approvalId: 'fut-go-1' };
+      expect(code(() => guard.loadFuturesBars(opts))).toBe('allowed');
+      process.env.NODE_ENV = 'production';
+      expect(code(() => guard.loadFuturesBars(opts))).toBe('FREEZE_UNREADY');
+      const request = { to: B + 1, approvalId: 'fut-go-1' };
+      expect(code(() => guard.assertFuturesRead(request, { docPath, evalDir }))).toBe('FREEZE_UNREADY');
+    });
+
+    test('with no Jest worker, a caller docPath does not open the read', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      delete process.env.JEST_WORKER_ID;
+      const opts = { manifestPath, docPath, evalDir, approvalId: 'fut-go-1' };
+      expect(code(() => guard.loadFuturesBars(opts))).toBe('FREEZE_UNREADY');
+    });
+
+    test('the seam passes the four test options in a test run and drops them otherwise', () => {
+      expect(guard.DEFAULT_PREREG_DOC).toMatch(/docs[\\/]go-no-go[\\/]preregistration-futures\.md$/);
+      const given = { docPath: 'x', evalDir: 'y', now: 1, commitSha: 'z', other: 3 };
+      expect(guard.testOptions(given)).toEqual({ docPath: 'x', evalDir: 'y', now: 1, commitSha: 'z' });
+      expect(guard.testOptions()).toEqual({});
+      process.env.NODE_ENV = 'production';
+      expect(guard.testOptions(given)).toEqual({});
+    });
+  });
+
+  describe('time bounds are epoch ms or ISO 8601 with Z (issue #443)', () => {
+    const refused = [
+      '2025-11-30',
+      '2025-11-30T00:00:00',
+      '2025-11-30 00:00:00Z',
+      '2025-11-30T00:00:00+00:00',
+      '2025-11-30T00:00:00.000-05:00',
+      '2025-11-30T00:00:00z',
+      '2025-11-30T24:00:00Z',
+      '2025-11-30T00:00:60Z',
+      '2025-11-30T00:00:00.1234Z',
+      '2025-02-30T00:00:00Z',
+      'Nov 30 2025 00:00:00 GMT',
+      '12/01/2025',
+      '',
+      'soon',
+      new Date(B),
+      NaN,
+      Infinity,
+      true,
+      {},
+    ];
+    test.each(refused.map((value) => [String(value), value]))('%s is refused for from and for to', (label, value) => {
+      expect(code(() => guard.assertFuturesRead({ from: value }))).toBe('RANGE');
+      expect(code(() => guard.assertFuturesRead({ to: value }))).toBe('RANGE');
+      expect(code(() => guard.assertFuturesRead({ from: value, to: B + 1, approvalId: 'fut-go-1' }))).toBe('RANGE');
+    });
+
+    test.each(['2025-11-30T00:00:00Z', '2025-11-30T00:00Z', '2025-11-30T00:00:00.5Z', '2024-02-29T23:59:59.999Z'])(
+      '%s is accepted',
+      (value) => {
+        expect(code(() => guard.assertFuturesRead({ from: value, to: value }))).toBe('allowed');
+      }
+    );
+
+    test('a refused bound reads nothing and logs nothing, even with a listed id', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const opts = { manifestPath, docPath, evalDir, approvalId: 'fut-go-1' };
+      expect(code(() => guard.loadFuturesBars({ ...opts, to: '2025-12-02T00:00:00' }))).toBe('RANGE');
+      expect(code(() => guard.loadFuturesBars({ ...opts, from: '2025-11-30', to: B + 1 }))).toBe('RANGE');
+      expect(fs.readdirSync(evalDir)).toEqual([]);
+    });
+
+    test('loadBars gets epoch ms, so the host time zone never matters', () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const opts = { manifestPath, docPath, evalDir, approvalId: 'fut-go-1' };
+      const fromIso = new Date(B - 60000).toISOString();
+      const bars = guard.loadFuturesBars({ ...opts, from: fromIso, to: '2025-12-01T00:01:00Z' });
+      expect(Array.from(bars.time)).toEqual([B - 60000, B]);
+      const entry = JSON.parse(fs.readFileSync(path.join(evalDir, guard.LOG_FILE), 'utf8').trim());
+      expect(entry.from).toBe(fromIso);
+    });
   });
 
   test('the guard does not change the BTC holdout guard', () => {

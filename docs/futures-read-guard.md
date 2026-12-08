@@ -8,6 +8,9 @@ guarded. Use `loadFuturesBars` from `src/backtest/futuresguard.js` instead of `l
   `docs/go-no-go/preregistration-futures.md`. Codes: `PAST_BOUNDARY` (no id), `BAD_APPROVAL` (wrong or too long),
   `FREEZE_UNREADY` (the file is missing, the block says "not yet filled", or the block is malformed).
 - That file does not exist yet (#420 writes it), so every read past the boundary is refused today.
+- Every allowed read past the boundary is written to `eval/futures-access.jsonl` before the bars are read (see
+  "The access log" below).
+- `from` and `to` must be epoch milliseconds or an ISO 8601 string that ends in `Z` (see "Time bounds").
 - The freeze block format is below. It is written by #420 and read on every call.
 
 ## The freeze block, exactly
@@ -45,10 +48,47 @@ Every refusal names this page and the pre-registration file in its message.
 | `PAST_BOUNDARY` | The range reaches 2025-12-01 00:00 UTC (or has no `to`) and no `approvalId` was given | Read only up to the boundary, or pass the id that the pre-registration lists |
 | `BAD_APPROVAL` | The id is not a string, is longer than 64 characters, or is not listed in the freeze block | Use an id from the block; ids are issued only through the pre-registration |
 | `FREEZE_UNREADY` | `docs/go-no-go/preregistration-futures.md` is missing, its block says `not yet filled`, or the block breaks a rule above | Open that file and fix the block; until #420 writes it every read past the boundary stays refused |
-| `RANGE` | `from` or `to` is not a number or a date string `Date.parse` accepts | Pass epoch milliseconds or an ISO string with `Z` |
+| `RANGE` | `from` or `to` is not epoch ms or ISO 8601 with `Z`, or `to` is not after `from` | Pass epoch milliseconds or an ISO string with `Z` |
+| `LOG_BROKEN` | `eval/futures-access.jsonl` does not verify (an edited, reordered or malformed line, or a missing newline) | Restore the log from git; never edit a line |
+| `LOG_LOCKED` | `eval/futures-access.jsonl.lock` exists: another read is running, or a crash left it | Confirm no read is active, then `trash` the lock file by hand. It is never removed automatically |
+| `LOG_IO` | The log or its lock cannot be written (folder missing, no permission) | Fix the folder; the read did not happen |
+| `NO_COMMIT` | `git rev-parse HEAD` gave no 40-character SHA, so the log line cannot name the code | Run from a git checkout |
 
-A relative `docPath` option (tests only) resolves against the current folder; the default resolves against the module,
-so it does not depend on where the process starts.
+## Time bounds
+
+A bound is a finite number (epoch milliseconds) or a string like `2025-11-30T00:00:00Z`: date, `T`, hour and minute,
+optional seconds and up to three decimals, then `Z` (upper case), naming a real calendar day. Everything else is
+refused with `RANGE` before anything is read or logged: a date with no time (`2025-11-30`), no offset
+(`2025-11-30T00:00:00`), an offset such as `+00:00`, a space instead of `T`, a `Date` object, `NaN`, `Infinity`. The
+reason is that `Date.parse` reads a string with no offset in the host's local time, so the same call could mean
+different ranges on different machines. `loadFuturesBars` parses the bounds itself and hands `loadBars` epoch
+milliseconds, so the wrapped path never sees a string.
+
+## The access log
+
+Every allowed read past the boundary (a listed approval id, a range that reaches 2025-12-01 00:00 UTC or has no `to`)
+appends one line to `eval/futures-access.jsonl`, under the lock `eval/futures-access.jsonl.lock` (created with
+`O_EXCL`, removed when the call ends), before `loadBars` runs. If the log cannot be verified, the lock is held, the
+commit cannot be named or the write fails, the read is refused and nothing is read. Reads that end at or before the
+boundary need no id and are not logged. Refused reads are not logged: they read nothing.
+
+Each line is JSON: `seq` (1, 2, ...), `time` (ISO, when the read was allowed), `approvalId`, `from` and `to` (ISO, or
+`null` for an open end), `boundary`, `commit` (the 40-character HEAD of the code) and `prev` (the sha256 of the line
+before it, 64 zeros for the first). The chain is the same as the BTC log's (`eval/holdout-access.jsonl`), and the id
+cap is the same 64 characters. Unlike the BTC log, an approval id is not spent by a read: the freeze block, not the
+log, says which ids exist, and one id may appear on many lines. Check the log with `checkFuturesLog()` from
+`src/backtest/futuresguard.js` (`{ ok, count, head, error }`). Commit the new lines in the PR that reports a result,
+and never delete or edit one. As with the BTC log, a chain cannot show lines cut off the end; reviewers compare the
+file with its copy on the base branch.
+
+## Test options
+
+`loadFuturesBars` and `assertFuturesRead` take the options `docPath`, `evalDir`, `now` and `commitSha` so tests can use
+a temporary document and log folder. They take effect only inside a Jest run: `NODE_ENV` is `test` and `JEST_WORKER_ID`
+is set, which Jest sets for its workers and a plain `node` process does not. Anywhere else they are ignored, so a script
+cannot point the guard at its own document or log. The seam is a check on the environment, not a lock: a script that
+sets both variables itself gets the test behaviour, which is the same trust level as editing the CSV directly (see the
+last section).
 
 ## Who issues an id, and how it ends
 
@@ -58,6 +98,6 @@ so it does not depend on where the process starts.
   with that id is refused.
 - To rotate, add the new id line, then delete the old one.
 
-The guard is for honest automation inside this repo, not a security boundary: anyone can read the CSV directly. It does
-not write the access log that the BTC holdout guard writes, and it does not change `holdout.js`, so the BTC windows and
-the research, go/no-go and forward purposes behave as before.
+The guard is for honest automation inside this repo, not a security boundary: anyone can read the CSV directly. It
+reads three constants from `holdout.js` (the id cap, the genesis hash, the lock suffix) and does not change it, so the
+BTC windows and the research, go/no-go and forward purposes behave as before.
