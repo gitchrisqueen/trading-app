@@ -44,6 +44,8 @@ Anything else is rejected with an error, including numbers of any other length a
 
 Without `--from`, the script reads the instrument's `creation_timestamp` from `public/get_instrument` and rounds it down to UTC midnight. It then asks for daily candles from that day. If the first window returns `no_data`, it advances (up to 5,000 days per request) until data starts, and fetches from that day. The first candle actually written is recorded as `first_bar_ms` in the candle `manifest.json`. An explicit `--from` is used as given. `first_bar_ms` is the first candle of the months fetched in the latest run, so it is the instrument's first bar only when `--from` was left at its default.
 
+The `--dated` flag fetches the Deribit dated BTC futures a research range needs, one folder per contract: see `docs/dated-futures.md`.
+
 ## Output
 
 ```

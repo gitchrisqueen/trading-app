@@ -1,0 +1,124 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/**
+ * Contract facts the simulated broker needs for ES, NQ and GC (issue #424, docs/cme-sessions.md): tick size, point
+ * value, and the per-contract fee table.
+ *
+ * The authority is the contract's `definition` record. `readContractFacts` reads the minimal shape this module needs
+ * (below); `checkFacts` compares it with the specification values kept here and names every mismatch, so a run can
+ * stop on one (docs/research/futures-session-model.md, "Tick check"). The specification values are the ones the
+ * issue's design lists; CME's pages answered HTTP 403 and timed out on 2026-12-08 so they were not re-read:
+ * `verified: false` until someone compares them with CME's page and the definition records.
+ */
+'use strict';
+
+const SYMBOL_PATTERN = /^(ES|NQ|GC)([FGHJKMNQUVXZ])(\d{1,2})$/;
+const MONTH_CODES = Object.freeze({F: 1, G: 2, H: 3, J: 4, K: 5, M: 6, N: 7, Q: 8, U: 9, V: 10, X: 11, Z: 12});
+
+const SPEC_PAGES = Object.freeze({
+    ES: 'https://www.cmegroup.com/markets/equities/sp/e-mini-sandp500.contractSpecs.html',
+    NQ: 'https://www.cmegroup.com/markets/equities/nasdaq/nasdaq-100.contractSpecs.html',
+    GC: 'https://www.cmegroup.com/markets/metals/precious/gold.contractSpecs.html',
+});
+
+/**
+ * Specification values by root. `rollAnchor` says which date the "last N trading days" refusal counts back from:
+ * the last trading day for the index futures, first notice day for gold (physically delivered, to verify).
+ */
+const PRODUCTS = Object.freeze({
+    ES: Object.freeze({root: 'ES', name: 'E-mini S&P 500', tickSize: 0.25, tickValue: 12.5, pointValue: 50,
+        rollAnchor: 'lastTradeDate', verified: false, source: SPEC_PAGES.ES}),
+    NQ: Object.freeze({root: 'NQ', name: 'E-mini Nasdaq-100', tickSize: 0.25, tickValue: 5, pointValue: 20,
+        rollAnchor: 'lastTradeDate', verified: false, source: SPEC_PAGES.NQ}),
+    GC: Object.freeze({root: 'GC', name: 'Gold (100 troy ounces)', tickSize: 0.1, tickValue: 10, pointValue: 100,
+        rollAnchor: 'firstNoticeDate', verified: false, source: SPEC_PAGES.GC}),
+});
+
+/**
+ * Fee table, USD per contract per side. Deliberately empty: no fee schedule could be read on 2026-12-08, and a
+ * number typed from memory is not a fact. `source` is the public page to read the values from; fill `usdPerSide`
+ * from it, with the date read, and flip `verified`. `perSideFee` refuses a null so a run cannot start on a guess.
+ */
+const FEES = Object.freeze({
+    ES: Object.freeze({usdPerSide: null, verified: false,
+        source: 'https://www.cmegroup.com/trading/fees.html'}),
+    NQ: Object.freeze({usdPerSide: null, verified: false,
+        source: 'https://www.cmegroup.com/trading/fees.html'}),
+    GC: Object.freeze({usdPerSide: null, verified: false,
+        source: 'https://www.cmegroup.com/trading/fees.html'}),
+});
+
+class FactsError extends Error {
+    constructor(message, code) {
+        super(message);
+        this.name = 'FactsError';
+        this.code = code;
+    }
+}
+
+/** Parse an outright futures symbol such as `ESH5` or `GCZ25`. The year text is kept as written. */
+function parseSymbol(symbol) {
+    const m = SYMBOL_PATTERN.exec(String(symbol));
+    if (!m) throw new FactsError(`symbol must look like ESH5, got ${JSON.stringify(symbol)}`, 'BAD_SYMBOL');
+    return {symbol: m[0], root: m[1], monthCode: m[2], month: MONTH_CODES[m[2]], yearText: m[3]};
+}
+
+/**
+ * Read the facts the broker needs from a definition record, in the minimal shape this module asks of the data part
+ * (#423): `{symbol, tickSize, tickValue}`, `tickValue` being the USD value of one tick. A value that is not a
+ * positive finite number refuses. Point value is derived: `tickValue / tickSize`.
+ * @returns {{symbol: string, root: string, tickSize: number, tickValue: number, pointValue: number}}
+ */
+function readContractFacts(definition) {
+    const d = definition || {};
+    const {root} = parseSymbol(d.symbol);
+    for (const key of ['tickSize', 'tickValue']) {
+        if (typeof d[key] !== 'number' || !Number.isFinite(d[key]) || d[key] <= 0) {
+            throw new FactsError(`definition ${d.symbol}: ${key} must be a positive number, ` +
+                `got ${JSON.stringify(d[key])}`, 'BAD_DEFINITION');
+        }
+    }
+    return {symbol: d.symbol, root, tickSize: d.tickSize, tickValue: d.tickValue,
+        pointValue: d.tickValue / d.tickSize};
+}
+
+/**
+ * Compare a definition's facts with the specification values kept here.
+ * @returns {{ok: boolean, mismatches: Array<{field: string, definition: number, specification: number}>}}
+ */
+function checkFacts(definition) {
+    const facts = readContractFacts(definition);
+    const spec = PRODUCTS[facts.root];
+    const mismatches = [];
+    for (const field of ['tickSize', 'tickValue', 'pointValue']) {
+        if (Math.abs(facts[field] - spec[field]) > 1e-9 * Math.max(1, spec[field])) {
+            mismatches.push({field, definition: facts[field], specification: spec[field]});
+        }
+    }
+    return {ok: mismatches.length === 0, mismatches};
+}
+
+/** Like `checkFacts`, but a mismatch throws, because a run must not start on one. */
+function assertFacts(definition) {
+    const result = checkFacts(definition);
+    if (!result.ok) {
+        const text = result.mismatches.map((m) => `${m.field} ${m.definition} != ${m.specification}`).join(', ');
+        throw new FactsError(`definition ${definition.symbol} disagrees with the specification: ${text}`, 'MISMATCH');
+    }
+    return readContractFacts(definition);
+}
+
+/** USD fee per contract per side for a root; refuses while the table holds no value. */
+function perSideFee(root, table = FEES) {
+    const fee = table[root];
+    if (!fee) throw new FactsError(`no fee entry for ${JSON.stringify(root)}`, 'NO_FEE');
+    if (fee.usdPerSide === null) {
+        throw new FactsError(`fee for ${root} is not filled in: read it from ${fee.source}`, 'NO_FEE');
+    }
+    return fee.usdPerSide;
+}
+
+module.exports = {PRODUCTS, FEES, SPEC_PAGES, FactsError, parseSymbol, readContractFacts, checkFacts, assertFacts,
+    perSideFee};
