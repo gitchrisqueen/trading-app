@@ -141,8 +141,19 @@ describe('the whole check on synthetic research data', () => {
         return {raw, runsDir, committed, write};
     }
 
+    // The reproducer makes its scratch folder under os.tmpdir() at call time. Jest gives tests a copy of process.env,
+    // so setting TMPDIR here would not reach os.tmpdir(); point os.tmpdir() at a folder of our own instead. That makes
+    // the "left nothing behind" count independent of other runs that share the machine's tmpdir.
+    afterEach(() => jest.restoreAllMocks());
+    const ownTmpdir = () => {
+        const dir = tmp();
+        jest.spyOn(os, 'tmpdir').mockReturnValue(dir);
+        return dir;
+    };
+
     test('a first run has nothing to match; its outputs are then reproduced, and a planted change is not', async () => {
         const s = await setup();
+        const own = ownTmpdir();
         const first = await reproducer.reproduce({config: s.raw, runsDir: s.runsDir});
         expect(first.ok).toBe(false);
         expect(first.actual.fills.length).toBeGreaterThanOrEqual(2);
@@ -176,7 +187,7 @@ describe('the whole check on synthetic research data', () => {
         expect(fourth.ok).toBe(false);
         expect(fourth.series).toMatchObject({differing: 1, first: {index: 5, field: '.r'}});
         expect(fourth.fills.equal).toBe(true);
-        const files = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('carry-reproduce-'));
+        const files = fs.readdirSync(own).filter((n) => n.startsWith('carry-reproduce-'));
         expect(files).toEqual([]);
     }, 240000);
 
