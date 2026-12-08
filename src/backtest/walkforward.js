@@ -23,6 +23,7 @@ const {computeMetrics} = require('./metrics');
 const {CSV_COLUMNS} = require('./tradelog');
 const {csvCell} = require('./csvcell');
 const HistoricalDataConnector = require('./historicalconnector');
+const {FUTURES_BOUNDARY_MS} = require('./futuresguard');
 const {measure: measureProfit, resolveConfig: resolveProfitConfig} = require('./score');
 
 /** The most candidates one walk-forward may try. A config may lower it, never raise it. */
@@ -68,6 +69,9 @@ const FIXED_KEYS = Object.freeze({
     tsmom: 'benchmark parameters include account risk settings (maxLeverage and targetVol)',
     carry: 'base fixes the carry benchmark parameters',
 });
+// The `ota` score mode's parameters (scripts/backtest/run.js OPTIONAL_OTA_KEYS): each needs `scoreMode: 'ota'`
+const OTA_KEYS = ['otaLimitMinScore', 'otaConfirmMinScore', 'otaTimeMaxBars', 'otaProfitFullR', 'otaProfitPartR',
+    'otaStackGapFraction'];
 const KNOWN_KEYS = ['family', 'purpose', 'base', 'from', 'to', 'mode', 'trainMonths', 'testMonths', 'candidates',
     'grid', 'maxCandidates', 'selection', 'minTrainTrades', 'minTrainExpectancyR'];
 
@@ -168,6 +172,22 @@ function expandCandidates(raw, cap) {
     });
 }
 
+/**
+ * Refuse, when the config loads, a candidate whose `ota*` key would sit on a base that is not `scoreMode: 'ota'`
+ * (issue #458): otherwise the run command refuses it only when the window runs.
+ */
+function checkOtaKeys(base, candidates) {
+    for (const c of candidates) {
+        const merged = Object.assign({}, base, c.overrides);
+        const key = OTA_KEYS.find(k => merged[k] !== undefined);
+        if (key !== undefined && merged.scoreMode !== 'ota') {
+            throw new WalkForwardError(`Candidate ${c.id} sets ${key}, which needs scoreMode 'ota'; its scoreMode is ` +
+                `${merged.scoreMode === undefined ? 'the default (threshold)' : JSON.stringify(merged.scoreMode)}`,
+            'BAD_CONFIG');
+        }
+    }
+}
+
 function tooMany(what, cap) {
     return new WalkForwardError(`Too many candidates: ${what}, and the limit is ${cap}. Every candidate is run on ` +
         `every training window and is a trial in the ledger; a larger search needs a smaller grid.`,
@@ -197,9 +217,11 @@ function normaliseConfig(raw, options = {}) {
     if (typeof purpose !== 'string' || purpose.length > 200) {
         throw new WalkForwardError('Config purpose must be text of at most 200 characters', 'BAD_CONFIG');
     }
-    if (!isPlainObject(raw.base) || !isPlainObject(raw.base.data) || typeof raw.base.data.manifest !== 'string') {
-        throw new WalkForwardError('Config base must be a run config with data.manifest (docs/backtest.md)',
-            'BAD_CONFIG');
+    const futures = isPlainObject(raw.base) && raw.base.cmeFutures !== undefined;
+    if (!isPlainObject(raw.base) || (!futures && (!isPlainObject(raw.base.data) ||
+        typeof raw.base.data.manifest !== 'string'))) {
+        throw new WalkForwardError('Config base must be a run config with data.manifest or cmeFutures ' +
+            '(docs/backtest.md, docs/futures-run.md)', 'BAD_CONFIG');
     }
     for (const key of WINDOW_KEYS) {
         if (raw.base[key] !== undefined) {
@@ -207,7 +229,8 @@ function normaliseConfig(raw, options = {}) {
                 'BAD_CONFIG');
         }
     }
-    const venueName = raw.base.venue || 'deribit';
+    // A futures base trades on venue cme, whose folds start at 00:00 UTC on the first of a month (futures-run.md)
+    const venueName = futures ? 'cme' : (raw.base.venue || 'deribit');
     const venue = HistoricalDataConnector.VENUES[venueName];
     if (!venue) throw new WalkForwardError(`Unknown venue ${venueName}`, 'BAD_CONFIG');
 
@@ -249,8 +272,13 @@ function normaliseConfig(raw, options = {}) {
     // clamping here and no retry with a shorter range.
     if (fromMs < toMs) assertRangeAllowed({from: fromMs, to: toMs}, {evalDir: options.evalDir});
     if (!(fromMs < toMs)) throw new WalkForwardError('Config from must be before to', 'BAD_CONFIG');
+    if (futures && toMs > FUTURES_BOUNDARY_MS) {
+        throw new WalkForwardError('Config to is after 2025-12-01, the futures holdout: a futures walk-forward ' +
+            'reads the research window only (docs/futures-run.md)', 'BAD_CONFIG');
+    }
 
     const candidates = expandCandidates(raw, maxCandidates);
+    checkOtaKeys(raw.base, candidates);
     const config = {
         family: raw.family, purpose: purpose, base: JSON.parse(JSON.stringify(raw.base)),
         from: iso(fromMs), to: iso(toMs), mode: mode, trainMonths: trainMonths, testMonths: testMonths,
@@ -429,6 +457,8 @@ async function runWalkForward(config, {runWindow, id, log = () => {}} = {}) {
     const oos = [];
     const counts = {folds: folds.length, candidates: config.candidates.length, train_runs: 0, test_runs: 0};
     const fundingFlags = new Set();
+    // A futures walk-forward (futures-run.md) records the instrument and the dataset manifest sha256 of its runs
+    const datasets = new Set();
     let unfilled = 0;
 
     for (const f of folds) {
@@ -441,6 +471,7 @@ async function runWalkForward(config, {runWindow, id, log = () => {}} = {}) {
                 purpose: windowPurpose(config, hash, wfId, folds.length, f.fold, 'train', candidate.id),
                 run_id: `f${pad2(f.fold)}-train-${candidate.id}`});
             checkWindowTrades(res, window, `fold ${f.fold} train ${candidate.id}`);
+            addDataset(datasets, res, `fold ${f.fold} train ${candidate.id}`);
             counts.train_runs++;
             train.push(Object.assign({candidate_id: candidate.id}, scoreTrades(res.trades, config.selection),
                 {run_id: res.run_id || null, trial_id: res.trial_id || null}));
@@ -462,6 +493,7 @@ async function runWalkForward(config, {runWindow, id, log = () => {}} = {}) {
                 purpose: windowPurpose(config, hash, wfId, folds.length, f.fold, 'test', selected),
                 run_id: `f${pad2(f.fold)}-test-${selected}`});
             checkWindowTrades(res, window, `fold ${f.fold} test ${selected}`);
+            addDataset(datasets, res, `fold ${f.fold} test ${selected}`);
             counts.test_runs++;
             const score = scoreTrades(res.trades);
             entry.flat = false;
@@ -484,7 +516,15 @@ async function runWalkForward(config, {runWindow, id, log = () => {}} = {}) {
     const metrics = computeMetrics(oos, {window: window, unfilledBrackets: unfilled,
         fundingModelled: fundingFlags.size === 1 ? [...fundingFlags][0] : undefined});
     return {id: wfId, config_sha256: hash, folds: results, trades: oos, equity: equityCurve(oos),
-        metrics: metrics, counts: counts, warnings: warnings(config, results, metrics, fundingFlags), window: window};
+        metrics: metrics, counts: counts, warnings: warnings(config, results, metrics, fundingFlags), window: window,
+        datasets: [...datasets].sort()};
+}
+
+/** Note a window's futures dataset; a second, different one stops the walk-forward at that window. */
+function addDataset(datasets, res, label) {
+    if (!res.dataset_sha256) return;
+    datasets.add(res.dataset_sha256);
+    datasetSha([...datasets].sort(), label);
 }
 
 /** Cumulative R of the stitched trades by exit time. Trades with no R or no exit time are not on the curve. */
@@ -558,15 +598,31 @@ function decay(folds) {
         test_mean_r: test, decay_r: train !== null && test !== null ? train - test : null};
 }
 
-/** The machine-readable result: everything the report shows, plus the stitched metrics. */
+/**
+ * The machine-readable result: everything the report shows, plus the stitched metrics. A futures walk-forward adds
+ * `futures`: the root, the instrument and the dataset manifest sha256 its windows read (one, or the run is refused).
+ */
 function resultJson(config, result) {
+    const f = config.base.cmeFutures;
+    const futures = f ? {futures: {root: f.root, instrument: require('./futuresrun').instrumentOf(f.root),
+        dataset_manifest_sha256: datasetSha(result.datasets)}} : {};
     return {id: result.id, config_sha256: result.config_sha256, counts: result.counts,
         window: {from: iso(result.window.from_ms), to: iso(result.window.to_ms)},
         decay: decay(result.folds), warnings: result.warnings,
         trial_count_note: `${result.counts.runs} trials in the ledger for this walk-forward: ` +
             `${result.counts.train_runs} training and ${result.counts.test_runs} test runs, from ` +
             `${result.counts.folds} folds x ${result.counts.candidates} candidates`,
-        out_of_sample: result.metrics};
+        out_of_sample: result.metrics, ...futures};
+}
+
+/** The one dataset manifest sha256 every window read; null when no window ran. */
+function datasetSha(datasets = [], label = null) {
+    if (datasets.length > 1) {
+        throw new WalkForwardError(`The windows read ${datasets.length} different futures datasets ` +
+            `(${datasets.join(', ')}): the data changed during the walk-forward` + (label ? ` (at ${label})` : ''),
+        'DATA_CHANGED');
+    }
+    return datasets.length ? datasets[0] : null;
 }
 
 function renderReport(config, result) {

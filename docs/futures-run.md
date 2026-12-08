@@ -36,7 +36,7 @@ Backtest only: nothing places an order or talks to an exchange.
   `broker.fundingRate8h`), rate fees (`broker.makerFee`, `broker.takerFee`), the filters that read a price ratio or a
   return volatility (`slowTrendGate`, `fundingFilter`, `minRiskCostMultiple`, `metaLabel`, `riskSizing`), legacy
   sizing, any strategy but `zones`. The `ota*` keys need `scoreMode: 'ota'` (checked when the config loads).
-- A futures run is not part of a portfolio. Walk-forward on a futures config is a later part of #458.
+- A futures run is not part of a portfolio. It can be a walk-forward's `base` (below).
 
 ## What the run does
 
@@ -86,10 +86,46 @@ priced at and where the old one came from, position, fee, slippage and cost in U
 replay and the schedule's roll decisions. The report reads the held contract's raw bars over the run's own load range
 (so its schedule is the run's) and prints a futures caveat.
 
+## Walk-forward
+
+`npm run backtest:walkforward` takes a `base` with `cmeFutures`
+([backtest-walkforward.md](backtest-walkforward.md)). Every window is one run of the backtest command, so it is a trial
+in the ledger whose record carries the instrument (`ES-DATED`), venue `cme`, the dataset manifest sha256 and the fee per
+contract. The pre-registered layout (section 4) is:
+
+```json
+{
+  "family": "fsd-es-daily",
+  "base": {"cmeFutures": {"dataset": "data/cme", "root": "ES", "feePerSideUsd": 2.30}, "timeframes": "daily",
+           "broker": {"fillRule": "trade_through", "sameBarMode": "pessimistic", "restingGapFill": "limit",
+                      "slippageTicks": 2},
+           "startingEquity": 1000000, "scoreMode": "ota"},
+  "from": "2019-05-01", "to": "2025-12-01", "mode": "rolling", "trainMonths": 12, "testMonths": 3,
+  "selection": "profit_score", "minTrainTrades": 30, "minTrainExpectancyR": 0, "maxCandidates": 4,
+  "grid": {"otaTimeMaxBars": [6, 3], "stopBufferAtr": [0.1, 0.25]}
+}
+```
+
+That gives 22 folds; fold 1 trains 2019-05-01 to 2020-05-01 and tests to 2020-08-01, fold 22 tests 2025-08-01 to
+2025-11-01 (a test checks it). This example shows the layout only; the six configs that will be run, with every key
+of sections 1 to 5, are #440's (F8).
+
+- Folds start at 00:00 UTC on the first of a month. An edge can fall inside a Globex session; a trade belongs to the
+  window in which it enters.
+- `to` may not pass 2025-12-01. A candidate that sets an `ota*` key on a score mode other than `ota` is refused when
+  the config loads.
+- Before any trial is written the command checks that the dataset reaches back to the first window's load start: the
+  engine's warm-up start less four days (a weekend and a holiday). The calendar check runs over that whole range, so
+  the dataset must start on or before it.
+- `metrics.json` adds `futures` (the root, the instrument and the dataset manifest sha256 every window read). A
+  window that reads a different dataset from the windows before it stops the walk-forward there (`DATA_CHANGED`):
+  `progress.json` says `failed` and no result file is written. There is no funding, so no funding warning.
+- The doubled-cost re-run (`npm run backtest:walkforward-costs2x`) still resolves rate fees, so it refuses a futures
+  walk-forward (#473).
+
 ## Not done here
 
-- Walk-forward and trial-ledger records over a futures config, and the gap and first-hour setups of T28a section 5:
-  later parts of #458.
+- The gap and first-hour setups of T28a section 5: a later part of #458.
 - The trade-date daily points the futures scoring joins on (#465), the random-entry baselines on a linear contract
   (#466) and one equity check across the six cells (#467).
 - A trade that spans a roll has the limits #469 lists for the dated run: the size of a stop placed before the roll is
