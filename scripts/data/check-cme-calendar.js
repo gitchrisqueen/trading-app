@@ -14,7 +14,8 @@
  *
  * It reads bars only through loadFuturesBars, only before 2025-12-01 00:00 UTC, never with an approval id. Without
  * `--roll-gaps` it uses them only for the time a bar starts; with it, it also reads the volume of the two reference
- * bars of each roll (below), and the close of each reference bar only to take the gap in ticks. It reads definitions.csv rows of contracts that expired before the boundary
+ * bars of each roll (below), and the close of each reference bar only to take the gap in ticks. It reads
+ * definitions.csv rows of contracts that expired before the boundary
  * and uses only tick size, point value, unit, currency and the expiration. A contract's last bar is used only for
  * the trade date it falls on. It prints dates, clock times, names and counts: no price,
  * return, range or setup count, and not the path of the data. Volume is printed only for the two reference bars of a
