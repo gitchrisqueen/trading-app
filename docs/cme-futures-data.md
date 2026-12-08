@@ -218,8 +218,9 @@ the first real batch run should be one small `ohlcv-1m` year with `--price-only`
   a unique name: the root, the month code and the four-digit expiration year, such as `ESZ2018`. CME reuses a raw
   symbol once it is a decade old (`ESZ8` is the December 2018 and the December 2028 contract), and a definition fetch
   from 2018 can hold both, so the exchange's `raw_symbol` (kept in the `raw_symbol` column and in each contract's
-  manifest) is not a key. A contract is identified by its `instrument_id`, and each bar goes to the contract of its
-  bar's `instrument_id`. Names from before this change (`ESZ5`) are gone: rebuild an old dataset with `--convert-only`
+  manifest) is not a key. A contract is identified by its `instrument_id` during its life (see "Reused instrument
+  ids" below), and each bar goes to the contract that held its bar's `instrument_id` at the bar's time. Names from
+  before this change (`ESZ5`) are gone: rebuild an old dataset with `--convert-only`
   (see "Failure and rerun"), which needs no download. `futuresrun.js`, `cmecontinuous.js` and `cmerolls.js` read the
   name through `parseSymbol`, which accepts a one-, two- or four-digit year.
 - The converter refuses a definition set when a raw symbol does not agree with its root, month code and expiration
@@ -231,9 +232,42 @@ the first real batch run should be one small `ohlcv-1m` year with `--price-only`
   is printed during conversion (`expiration change: ...`) and listed in the top-level manifest under
   `expiration_changes`: `instrument_id`, `contract`, `old_expiration`, `new_expiration` and `changed_at` (the `ts_recv`
   of the first record with the new expiration). The converter still refuses expirations it cannot order (no `ts_recv`
-  column, a shared `ts_recv`, or a flip back to an earlier value) and any change of raw symbol, asset, class, tick
-  size, unit of measure quantity, unit or currency in one instrument id: those would mean the data is not what the
-  code assumes.
+  column, a shared `ts_recv`, or a flip back to an earlier value) and any change of tick size, unit of measure
+  quantity, unit or currency inside one version (below): those would mean the data is not what the code assumes.
+- **Reused instrument ids (issue #483).** CME gives an `instrument_id` to a new instrument once the old one has
+  expired. In the GC definitions, 423 ids stood for more than one instrument over time, 10 of them an outright at some
+  point: id 12709 was the outright `GCN1` until it expired on 2021-07-28 and the spread `GCM2-GSPU114` from
+  2021-08-26. So an id names one instrument only during that instrument's life. The converter models this as one
+  timeline of versions per id:
+  - A version is one identity: `raw_symbol`, `instrument_class` and `asset`. It starts at the first `ts_recv` of its
+    records. Records may come in any file order. Inside a version, the moved-expiration rule above holds and every
+    other field must stay the same.
+  - The version active at a time is the latest one whose start is at or before that time. Before an id's first
+    record, the first version is active.
+  - Refused: an identity that comes back after another one, two identities at one `ts_recv` (their `ts_recv` ranges
+    overlap), and two identities without a `ts_recv` column. In each case the active version is not defined.
+  - Each `ohlcv-1m` bar goes to the version active at its `ts_event`. It is kept only when that version is an outright
+    of a wanted root and the bar's minute overlaps the outright's life: from its `activation` (when the definition
+    file has that column; the latest value among the version's records, the cautious bound) to its expiration.
+    Otherwise the bar is dropped and counted in `summary.dropped_bar_rows`, and by reason in
+    `summary.dropped_bar_rows_by_reason`: `unknown_instrument` (no definition), `not_outright` (a spread or another
+    class or root) or `outside_life`.
+  - Bars before an id's first record. The fetch starts on 2018-12-01, so a contract listed earlier first appears in
+    the first daily definition snapshot, after it began trading. Such bars go to the first version, and only when it
+    is an outright whose life covers them: before its expiration, and after its `activation` when the file gives one.
+    Without `activation` there is no lower bound for the first version. That is safe for attribution, because no
+    earlier version exists to take the bar. A later version needs no such rule: before its start the id belongs to
+    the version before it.
+  - Settlements go to the version active at the session (`ts_ref`) and are kept only when the session day overlaps the
+    outright's life. When the statistics file has a `ts_event` column, the version active when the record was sent
+    must be the same one, or the record is dropped as `other_version`: it was sent after the id passed to another
+    instrument. Drops are counted by reason in `summary.settlements_dropped`.
+  - The top-level manifest has `reused_instrument_ids`: `count` (ids with two or more versions) and `ever_outright`,
+    every reused id that was an outright in some version, with each version's `raw_symbol`, `instrument_class`,
+    `asset`, `start` and `contract` (null for a version that is not a kept outright). The conversion log prints one
+    line per root with the two counts when any id is reused.
+  - `definitions.csv` has one row per outright version, so one `instrument_id` can appear on two rows with two
+    contract names. Two outright versions that would get one contract name are refused.
 
 - One bars file per outright contract. Spreads are dropped using `instrument_class`: only `F` (future) is kept; `S`
   (future spread) and everything else is left out. Their bar rows are counted in `summary.dropped_bar_rows`.

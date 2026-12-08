@@ -42,9 +42,9 @@ describe('formatFixed', () => {
 describe('loadDefinitions', () => {
   test('keeps outright ES futures, drops spreads and other roots, scales tick and point value', () => {
     const defs = data.loadDefinitions(DEFS, ['ES']);
-    expect([...defs.keys()]).toEqual(['100', '101']);
-    expect(defs.get('100')).toMatchObject({
-      symbol: 'ESZ2025', rawSymbol: 'ESZ5', root: 'ES', tickSize: '0.25', pointValue: '50', currency: 'USD',
+    expect([...defs.keys()]).toEqual(['ESZ2025', 'ESH2026']);
+    expect(defs.get('ESZ2025')).toMatchObject({
+      instrumentId: '100', rawSymbol: 'ESZ5', root: 'ES', tickSize: '0.25', pointValue: '50', currency: 'USD',
       unitOfMeasure: 'USD',
       expirationMs: Date.UTC(2025, 11, 19, 14, 30),
     });
@@ -76,7 +76,7 @@ describe('loadDefinitions', () => {
     const moved = DEFS[1].replace(/^0,/, '2000000000,').replace(exp(2025, 11, 19), exp(2025, 11, 20));
     for (const order of [[early(DEFS[1]), moved], [moved, early(DEFS[1])]]) {
       const defs = data.loadDefinitions([DEF_HEADER, ...order], ['ES']);
-      expect(defs.get('100')).toMatchObject({ symbol: 'ESZ2025', expirationMs: Date.UTC(2025, 11, 20, 14, 30) });
+      expect(defs.get('ESZ2025')).toMatchObject({ instrumentId: '100', expirationMs: Date.UTC(2025, 11, 20, 14, 30) });
       expect(defs.expirationChanges).toEqual([{
         instrument_id: '100',
         contract: 'ESZ2025',
@@ -117,25 +117,41 @@ describe('loadDefinitions', () => {
     ['unit of measure quantity', DEFS[1].replace(px(50), px(5)), /changes pointValue/],
     ['unit', DEFS[1].replace(',USD,USD', ',OZT,USD'), /changes unitOfMeasure/],
     ['currency', DEFS[1].replace(/USD$/, 'EUR'), /changes currency/],
-    ['raw symbol', DEFS[1].replace('ESZ5', 'ESZ25'), /changes rawSymbol/],
-    ['class', DEFS[1].replace(',F,', ',S,'), /changes asset or class, ES\/F and ES\/S/],
-    ['asset', DEFS[1].replace(',ES,F,', ',NQ,F,'), /changes asset or class/],
   ])('refuses a change of %s in one instrument id, even with a later ts_recv', (name, changed, message) => {
     const later = changed.replace(/^0,/, '9,');
     expect(() => data.loadDefinitions([DEF_HEADER, DEFS[1], later], ['ES'])).toThrow(message);
     expect(() => data.loadDefinitions([DEF_HEADER, later, DEFS[1]], ['ES'])).toThrow(data.FuturesDataError);
   });
 
+  test.each([
+    ['class', DEFS[1].replace(',F,', ',S,'), 'S', 'ES', ['ESZ2025']],
+    ['asset', DEFS[1].replace(',ES,F,', ',NQ,F,'), 'F', 'NQ', ['ESZ2025']],
+  ])('a later change of %s in one instrument id starts a new version (#483)', (name, changed, cls, asset, keys) => {
+    const later = changed.replace(/^0,/, '9,');
+    for (const order of [[DEFS[1], later], [later, DEFS[1]]]) {
+      const defs = data.loadDefinitions([DEF_HEADER, ...order], ['ES']);
+      expect([...defs.keys()]).toEqual(keys);
+      expect(defs.versions.get('100').map((v) => [v.instrumentClass, v.asset, v.start])).toEqual([
+        ['F', 'ES', 0n], [cls, asset, 9n]]);
+    }
+  });
+
+  test('a later raw symbol of the same contract name on one id is refused as two instruments with one name', () => {
+    const later = DEFS[1].replace('ESZ5', 'ESZ25').replace(/^0,/, '9,');
+    expect(() => data.loadDefinitions([DEF_HEADER, DEFS[1], later], ['ES'])).toThrow(/ESZ2025 maps to two/);
+  });
+
   test('spreads and other roots are left out', () => {
     const defs = data.loadDefinitions(DEFS, ['ES']);
-    expect([...defs.keys()]).toEqual(['100', '101']);
+    expect([...defs.keys()]).toEqual(['ESZ2025', 'ESH2026']);
+    expect([...defs.versions.keys()]).toEqual(['100', '101', '102', '103']);
   });
 
   test('accepts CRLF lines and a definition file without unit_of_measure', () => {
     const header = DEF_HEADER.replace('unit_of_measure,', '');
     const row = DEFS[1].replace(',USD,USD', ',USD');
     const defs = data.loadDefinitions([`${header}\r`, `${row}\r`, ''], ['ES']);
-    expect(defs.get('100').unitOfMeasure).toBe('');
+    expect(defs.get('ESZ2025').unitOfMeasure).toBe('');
   });
 });
 
@@ -234,16 +250,20 @@ describe('a raw symbol reused a decade apart (issue #475)', () => {
 
   test('both contracts load under unique names and keep the raw symbol', () => {
     const defs = data.loadDefinitions(REUSED, ['ES']);
-    expect(defs.get('200')).toMatchObject({ symbol: 'ESZ2018', rawSymbol: 'ESZ8' });
-    expect(defs.get('300')).toMatchObject({ symbol: 'ESZ2028', rawSymbol: 'ESZ8' });
+    expect(defs.get('ESZ2018')).toMatchObject({ instrumentId: '200', rawSymbol: 'ESZ8' });
+    expect(defs.get('ESZ2028')).toMatchObject({ instrumentId: '300', rawSymbol: 'ESZ8' });
   });
+
+  // A bar in 2018, when both contracts were listed: ESZ2018 is alive then and ESZ2028 has no expiration before it.
+  const in2018 = (i, id, o, h, l, c, v) => bar(i, id, o, h, l, c, v).replace(String(T0),
+    String(BigInt(Date.UTC(2018, 10, 28, 14, 30)) * 1000000n + BigInt(i) * MIN_NS));
 
   test('bars, settlements and the written dataset follow the instrument id', () => {
     const dir = tmp();
     const defs = data.loadDefinitions(REUSED, ['ES']);
     const bars = new Map();
-    data.addBars([BAR_HEADER, bar(0, 200, 2700, 2701, 2699, 2700.5, 4), bar(0, 300, 5000, 5001, 4999, 5000.5, 9)],
-      defs, bars);
+    data.addBars([BAR_HEADER, in2018(0, 200, 2700, 2701, 2699, 2700.5, 4),
+      in2018(0, 300, 5000, 5001, 4999, 5000.5, 9)], defs, bars);
     expect(bars.get('ESZ2018').rows[0]).toMatch(/,2700,2701,2699,2700.5,4$/);
     expect(bars.get('ESZ2028').rows[0]).toMatch(/,5000,5001,4999,5000.5,9$/);
     const day = BigInt(Date.UTC(2018, 10, 26)) * 1000000n;
@@ -270,7 +290,7 @@ describe('a raw symbol reused a decade apart (issue #475)', () => {
     const dir = tmp();
     const defs = data.loadDefinitions(REUSED, ['ES']);
     const bars = new Map();
-    data.addBars([BAR_HEADER, bar(0, 200, 1, 1, 1, 1, 1)], defs, bars);
+    data.addBars([BAR_HEADER, in2018(0, 200, 1, 1, 1, 1, 1)], defs, bars);
     data.writeDataset({ outDir: dir, defs, bars, settlements: [], source: 'fixture' });
     const manifestPath = path.join(dir, 'ES', 'ESZ2018', 'manifest.json');
     const bare = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -301,6 +321,161 @@ describe('expiration changes in the written dataset (issue #478)', () => {
       outDir: plain, defs: new Map(defs), bars: new Map(), settlements: [], source: 'fixture',
     });
     expect(none.expiration_changes).toEqual([]);
+  });
+});
+
+describe('instrument ids reused over time (issue #483)', () => {
+  const ns = (y, m, d, h = 0, mi = 0) => BigInt(Date.UTC(y, m, d, h, mi)) * 1000000n;
+  const gc = (ts, raw, id, cls, expiration, extra = '') =>
+    `${ts},${raw},${id},GC,${cls},${expiration},${px(0.1)},${px(100)},OZT,USD${extra}`;
+  const GCN1_EXP = ns(2021, 6, 28, 17, 30);
+  const GCQ1_EXP = ns(2021, 7, 27, 17, 30);
+  const GCZ9_EXP = ns(2029, 11, 27, 17, 30);
+  const GCG7_EXP = ns(2027, 1, 24, 17, 30);
+  const SPREAD_EXP = ns(2022, 5, 28, 17, 30);
+  // 500: outright GCN1, then the spread GCM2-GSPU114. 600: a spread, then outright GCZ9. 700: two spreads.
+  // 800: outright GCQ1, then outright GCG7.
+  const RECYCLED = [
+    DEF_HEADER,
+    gc(ns(2021, 5, 1), 'GCN1', 500, 'F', GCN1_EXP),
+    gc(ns(2021, 6, 1), 'GCN1', 500, 'F', GCN1_EXP),
+    gc(ns(2021, 7, 26), 'GCM2-GSPU114', 500, 'S', SPREAD_EXP),
+    gc(ns(2021, 8, 1), 'GCM2-GSPU114', 500, 'S', SPREAD_EXP),
+    gc(ns(2023, 10, 1), 'GCZ3-GCG4', 600, 'S', SPREAD_EXP),
+    gc(ns(2023, 11, 15), 'GCZ9', 600, 'F', GCZ9_EXP),
+    gc(ns(2023, 10, 1), 'GCZ3-GCJ4', 700, 'S', SPREAD_EXP),
+    gc(ns(2023, 11, 2), 'GCZ3-GCM4', 700, 'S', SPREAD_EXP),
+    gc(ns(2021, 5, 1), 'GCQ1', 800, 'F', GCQ1_EXP),
+    gc(ns(2021, 9, 20), 'GCG7', 800, 'F', GCG7_EXP),
+  ];
+  const at = (t, id) => `${t},33,${id},${px(1800)},${px(1801)},${px(1799)},${px(1800.5)},2`;
+
+  test('each identity of an id is its own version; outright versions load under their own names', () => {
+    const defs = data.loadDefinitions(RECYCLED, ['GC']);
+    expect([...defs.keys()].sort()).toEqual(['GCG2027', 'GCN2021', 'GCQ2021', 'GCZ2029']);
+    expect(defs.get('GCN2021')).toMatchObject({ instrumentId: '500', rawSymbol: 'GCN1' });
+    expect(defs.get('GCZ2029')).toMatchObject({ instrumentId: '600', rawSymbol: 'GCZ9' });
+    expect(defs.versions.get('500').map((v) => [v.rawSymbol, v.instrumentClass, v.start])).toEqual([
+      ['GCN1', 'F', ns(2021, 5, 1)], ['GCM2-GSPU114', 'S', ns(2021, 7, 26)],
+    ]);
+    expect(defs.reused.count).toBe(4);
+    expect(defs.reused.everOutright.map((r) => r.instrument_id)).toEqual(['500', '600', '800']);
+    expect(defs.reused.everOutright[0].versions).toEqual([
+      { raw_symbol: 'GCN1', instrument_class: 'F', asset: 'GC', start: '2021-06-01T00:00:00.000Z',
+        contract: 'GCN2021' },
+      { raw_symbol: 'GCM2-GSPU114', instrument_class: 'S', asset: 'GC', start: '2021-08-26T00:00:00.000Z',
+        contract: null },
+    ]);
+  });
+
+  test('records in any file order give the same versions', () => {
+    const reversed = [DEF_HEADER, ...RECYCLED.slice(1).reverse()];
+    const a = data.loadDefinitions(RECYCLED, ['GC']);
+    const b = data.loadDefinitions(reversed, ['GC']);
+    expect([...b.keys()].sort()).toEqual([...a.keys()].sort());
+    expect(b.versions.get('600')).toEqual(a.versions.get('600'));
+  });
+
+  test('each bar goes to the version active at its ts_event, or is dropped and counted by reason', () => {
+    const defs = data.loadDefinitions(RECYCLED, ['GC']);
+    const acc = new Map();
+    data.addBars([
+      BAR_HEADER,
+      at(ns(2021, 4, 31, 23), 500), // before the first record: the first version is an outright alive then
+      at(ns(2021, 6, 1, 14), 500), // GCN1
+      at(ns(2021, 6, 28, 17, 30), 500), // the minute that starts at GCN1's expiration: kept
+      at(ns(2021, 6, 29, 14), 500), // after GCN1 expired, before the spread: outside the outright's life
+      at(ns(2021, 7, 27, 14), 500), // the spread version
+      at(ns(2023, 10, 10), 600), // the spread version of 600
+      at(ns(2023, 11, 20), 600), // GCZ9
+      at(ns(2021, 7, 2), 800), // GCQ1
+      at(ns(2021, 9, 21), 800), // GCG7
+      at(ns(2021, 6, 1), 999), // no definition at all
+    ], defs, acc);
+    expect([...acc.keys()].sort()).toEqual(['GCG2027', 'GCN2021', 'GCQ2021', 'GCZ2029']);
+    expect(acc.get('GCN2021').rows.map((r) => Number(r.split(',')[0]))).toEqual([
+      Date.UTC(2021, 4, 31, 23), Date.UTC(2021, 6, 1, 14), Date.UTC(2021, 6, 28, 17, 30)]);
+    expect(acc.get('GCZ2029').rows).toHaveLength(1);
+    expect(acc.get('GCQ2021').rows).toHaveLength(1);
+    expect(acc.get('GCG2027').rows).toHaveLength(1);
+    expect(acc.dropped).toBe(4);
+    expect(acc.droppedBy).toEqual({ unknown_instrument: 1, not_outright: 2, outside_life: 1 });
+  });
+
+  test('activation bounds the first version: a bar before the listing is dropped, a later one kept', () => {
+    const header = `${DEF_HEADER},activation`;
+    const row = (act) => gc(ns(2021, 5, 1), 'GCN1', 500, 'F', GCN1_EXP, `,${act}`);
+    const defs = data.loadDefinitions([header, row(ns(2021, 4, 31)), row('18446744073709551615'),
+      row(ns(2021, 5, 1))], ['GC']);
+    expect(defs.versions.get('500')[0].activation).toBe(ns(2021, 5, 1)); // the latest, the cautious bound
+    const acc = new Map();
+    data.addBars([BAR_HEADER, at(ns(2021, 4, 31, 23), 500), at(ns(2021, 5, 1, 1), 500)], defs, acc);
+    expect(acc.get('GCN2021').rows).toHaveLength(1);
+    expect(acc.droppedBy).toEqual({ unknown_instrument: 0, not_outright: 0, outside_life: 1 });
+  });
+
+  test('an identity that comes back, or two at one ts_recv, is refused', () => {
+    const back = [DEF_HEADER, gc(1, 'GCN1', 500, 'F', GCN1_EXP), gc(2, 'GCM2-GSPU114', 500, 'S', SPREAD_EXP),
+      gc(3, 'GCN1', 500, 'F', GCN1_EXP)];
+    expect(() => data.loadDefinitions(back, ['GC'])).toThrow(
+      /instrument id 500 has identities GCN1 \(F, GC\) and GCM2-GSPU114 \(S, GC\) with overlapping ts_recv/);
+    const same = [DEF_HEADER, gc(1, 'GCN1', 500, 'F', GCN1_EXP), gc(1, 'GCM2-GSPU114', 500, 'S', SPREAD_EXP)];
+    expect(() => data.loadDefinitions(same, ['GC'])).toThrow(/overlapping ts_recv/);
+  });
+
+  test('two identities without a ts_recv column are refused', () => {
+    const bare = (r) => r.replace(/^[^,]*,/, '');
+    const lines = [DEF_HEADER.replace('ts_recv,', ''), bare(gc(1, 'GCN1', 500, 'F', GCN1_EXP)),
+      bare(gc(2, 'GCM2-GSPU114', 500, 'S', SPREAD_EXP))];
+    expect(() => data.loadDefinitions(lines, ['GC'])).toThrow(/id 500 has 2 identities and no ts_recv column/);
+  });
+
+  test('two outright versions of one id with one contract name are refused', () => {
+    const lines = [DEF_HEADER, gc(1, 'GCN1', 500, 'F', GCN1_EXP), gc(2, 'GCN21', 500, 'F', GCN1_EXP)];
+    expect(() => data.loadDefinitions(lines, ['GC'])).toThrow(/contract GCN2021 maps to two instrument ids: 500/);
+  });
+
+  test('settlements follow the version of their session; one sent in a later version is dropped', () => {
+    const defs = data.loadDefinitions(RECYCLED, ['GC']);
+    const h = 'ts_event,ts_ref,instrument_id,stat_type,price,stat_flags';
+    const out = data.loadSettlements([
+      h,
+      `${ns(2021, 6, 1, 18)},${ns(2021, 6, 1)},500,3,${px(1800)},1`, // GCN1
+      `${ns(2021, 6, 28, 18)},${ns(2021, 6, 28)},500,3,${px(1801)},1`, // GCN1 on its last day
+      `${ns(2021, 7, 27)},${ns(2021, 6, 28)},500,3,${px(1802)},1`, // sent once the id was the spread: not kept
+      `${ns(2021, 7, 28, 18)},${ns(2021, 7, 28)},500,3,${px(1)},1`, // the spread
+      `${ns(2021, 6, 30, 18)},${ns(2021, 6, 30)},500,3,${px(1)},1`, // after GCN1 expired
+      `${ns(2023, 11, 20, 18)},${ns(2023, 11, 20)},600,3,${px(1900)},1`, // GCZ9
+      `${ns(2021, 6, 1, 18)},${ns(2021, 6, 1)},999,3,${px(1)},1`, // no definition
+    ], defs);
+    expect(out.map((r) => `${r.symbol} ${r.sessionDate} ${r.price}`)).toEqual([
+      'GCN2021 2021-07-01 1800', 'GCN2021 2021-07-28 1801', 'GCZ2029 2023-12-20 1900',
+    ]);
+    expect(out.dropped).toEqual({ unknown_instrument: 1, not_outright: 1, outside_life: 1, other_version: 1 });
+    // without ts_event the session time alone picks the version
+    const bare = data.loadSettlements(['ts_ref,instrument_id,stat_type,price,stat_flags',
+      `${ns(2021, 6, 28)},500,3,${px(1802)},1`], defs);
+    expect(bare.map((r) => r.price)).toEqual(['1802']);
+  });
+
+  test('the written manifest lists reused ids and the drop counts', () => {
+    const defs = data.loadDefinitions(RECYCLED, ['GC']);
+    const bars = new Map();
+    data.addBars([BAR_HEADER, at(ns(2021, 6, 1, 14), 500), at(ns(2021, 7, 27, 14), 500)], defs, bars);
+    const settlements = data.loadSettlements(['ts_ref,instrument_id,stat_type,price,stat_flags',
+      `${ns(2021, 7, 28)},500,3,${px(1)},1`], defs);
+    const dir = tmp();
+    const top = data.writeDataset({ outDir: dir, defs, bars, settlements, source: 'fixture' });
+    expect(top.summary).toMatchObject({
+      dropped_bar_rows: 1,
+      dropped_bar_rows_by_reason: { unknown_instrument: 0, not_outright: 1, outside_life: 0 },
+      settlements_dropped: { unknown_instrument: 0, not_outright: 1, outside_life: 0, other_version: 0 },
+    });
+    expect(top.reused_instrument_ids.count).toBe(4);
+    expect(top.reused_instrument_ids.ever_outright.map((r) => r.instrument_id)).toEqual(['500', '600', '800']);
+    const rows = fs.readFileSync(path.join(dir, 'definitions.csv'), 'utf8').split('\n').slice(1, -1);
+    expect(rows.map((r) => r.split(',').slice(0, 2).join(','))).toEqual([
+      'GCN2021,500', 'GCQ2021,800', 'GCG2027,800', 'GCZ2029,600']);
   });
 });
 

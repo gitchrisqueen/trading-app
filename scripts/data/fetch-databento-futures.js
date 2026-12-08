@@ -409,7 +409,9 @@ function convertRaw(settings, requests, rawDir, fetchInfo, log = () => {}) {
   const raw = (r) => path.join(rawDir, r.root, r.name);
   const defs = new Map();
   defs.expirationChanges = [];
+  defs.reused = { count: 0, everOutright: [] };
   const settlements = [];
+  settlements.dropped = {};
   const bars = new Map();
   bars.dropped = 0;
   for (const root of settings.roots) {
@@ -422,10 +424,20 @@ function convertRaw(settings, requests, rawDir, fetchInfo, log = () => {}) {
       log(`expiration change: ${c.contract} (id ${c.instrument_id}) ${c.old_expiration} to ${c.new_expiration}, ` +
         `recorded ${c.changed_at}; the later one is used`);
     }
+    // Instrument ids reused over time (#483): each bar and settlement goes to the version active at its time.
+    defs.reused.count += defsOfRoot.reused.count;
+    defs.reused.everOutright.push(...defsOfRoot.reused.everOutright);
+    if (defsOfRoot.reused.count > 0) {
+      log(`${root}: ${defsOfRoot.reused.count} instrument ids reused over time, ` +
+        `${defsOfRoot.reused.everOutright.length} of them an outright at some time (listed in the manifest)`);
+    }
     for (const chunk of lines('ohlcv-1m')) futures.addBars(chunk, defsOfRoot, bars);
     const st = futures.loadSettlements(lines('statistics')[0], defsOfRoot);
     settlements.push(...st);
     settlements.notFinal = (settlements.notFinal || 0) + st.notFinal;
+    for (const [reason, n] of Object.entries(st.dropped)) {
+      settlements.dropped[reason] = (settlements.dropped[reason] || 0) + n;
+    }
   }
   return futures.writeDataset({
     outDir: settings.out,

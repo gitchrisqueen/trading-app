@@ -137,7 +137,9 @@ function combineAccounts(seriesList) {
             });
             return {time, r: before > 0 ? Math.max(pnl / before, -1) : -1};
         });
-        return {fold: k + 1, from_ms: w.from_ms, to_ms: w.to_ms, returns};
+        // A window edge that is not a trade-date close (futuresdaily.js) ends the window's last return before the edge
+        return {fold: k + 1, from_ms: w.from_ms, to_ms: w.to_ms, returns,
+            last_ms: returns.length ? returns[returns.length - 1].time : undefined};
     });
     return RB.joinSegments(segments);
 }
