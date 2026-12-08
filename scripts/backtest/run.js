@@ -57,9 +57,14 @@ const OPTIONAL_EXIT_OFF = {timeStopBars: 0, partialTarget: null};
 const GATE_KEYS = ['slowTrendGate', 'fundingFilter', 'minRiskCostMultiple', 'metaLabel'];
 // Sizing keys written into the normalised config and the engine parameters only when set (V09)
 const OPTIONAL_SIZING_KEYS = ['riskSizing'];
+// The `ota` score mode's parameters (issue #445, docs/plans/ota-core-alignment.md section 7): written into the
+// normalised config and the engine parameters only when set, so a config without them hashes as before. They are
+// refused unless `scoreMode` is 'ota' (anywhere else they would change the hash and nothing else).
+const OPTIONAL_OTA_KEYS = ['otaLimitMinScore', 'otaConfirmMinScore', 'otaTimeMaxBars', 'otaProfitFullR',
+    'otaProfitPartR', 'otaStackGapFraction'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
     'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS,
-    OPTIONAL_SIZING_KEYS);
+    OPTIONAL_SIZING_KEYS, OPTIONAL_OTA_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 // Every key the run command accepts. A test requires each one to be classified as tunable or fixed for a walk-forward
@@ -74,7 +79,7 @@ const RUN_CONFIG_KEYS = Object.freeze([
     'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
     'zoneTradeMode', 'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory', 'carry', 'instrumentSpec',
     'startingEquity',
-].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS, OPTIONAL_SIZING_KEYS));
+].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS, OPTIONAL_SIZING_KEYS, OPTIONAL_OTA_KEYS));
 
 function usage() {
     return 'Usage: npm run backtest -- --config <file.json> [--out <dir>] [--run-id <name>] [--quiet] ' +
@@ -207,11 +212,19 @@ function normaliseConfig(raw) {
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
-    // `scoreMode: 'ota'` (issue #421) needs the spec scoring, freshness and exit rules and refuses Plan #2 (P21):
-    // refuse it here, at the config, rather than when the replay builds its engine
+    // The ota parameters (issue #445): only the ones set, and only under scoreMode 'ota'
+    const otaParams = {};
+    for (const key of OPTIONAL_OTA_KEYS) {
+        if (raw[key] === undefined) continue;
+        if (scoreMode !== 'ota') throw new Error(`Config ${key} needs scoreMode 'ota'`);
+        otaParams[key] = raw[key];
+    }
+    // `scoreMode: 'ota'` (issue #421) needs the spec scoring, freshness and exit rules and refuses Plan #2 (P21), and
+    // its parameters are checked as at start-up: refuse it here, at the config, rather than when the replay builds
+    // its engine
     try {
         assertScoringRules(createParams({scoringRules: scoringRules, scoreMode: scoreMode,
-            freshnessRules: freshnessRules, ...exitParams}), true);
+            freshnessRules: freshnessRules, ...exitParams, ...otaParams}), true);
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
@@ -254,7 +267,7 @@ function normaliseConfig(raw) {
         sizingMode: sizingMode,
         marketSetup: marketSetup,
     }, exitParams, sizingParams, funding, zoneMode,
-    gate,
+    gate, otaParams,
     normaliseFundingFilter(raw),
     normaliseMinRiskCost(raw),
     normaliseMetaLabel(raw));
@@ -426,6 +439,8 @@ function engineParams(config) {
         ...(config.fundingFilter ? {fundingFilter: config.fundingFilter} : {}),
         ...(config.metaLabel ? {metaLabel: config.metaLabel} : {}),
         ...Object.fromEntries(OPTIONAL_SIZING_KEYS.filter((key) => config[key] !== undefined)
+            .map((key) => [key, config[key]])),
+        ...Object.fromEntries(OPTIONAL_OTA_KEYS.filter((key) => config[key] !== undefined)
             .map((key) => [key, config[key]])),
         ...minRiskCostParams(config)};
 }
