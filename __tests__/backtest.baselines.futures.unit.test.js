@@ -232,6 +232,22 @@ describe('the baselines of a finished futures run', () => {
         expect(doc.random_entry.weekly_mean_r.values.length).toBeGreaterThan(0);
     });
 
+    test('the draws are sized in whole contracts on the run\'s deposit; skipped ones are counted (#493)', () => {
+        // USD 1,000,000 at 1% risk is far above one ES contract: no draw sizes to zero
+        expect(doc.random_entry.diagnostics).toMatchObject({zero_contract_draws: 0, zero_contract_draws_share: 0});
+        expect(doc.random_entry_entry_cost_bound.diagnostics.zero_contract_draws).toBe(0);
+        expect(B.renderBaselinesSection(doc))
+            .toMatch(/Draws skipped for sizing to zero whole contracts: 0 \(0\.0% of the draws\)/);
+        expect(doc.warnings.join(' ')).toMatch(/rounds each draw's size down to whole contracts as the run does/);
+        expect(doc.warnings.join(' ')).not.toMatch(/riskSizing/);
+    });
+
+    test('a run that sized with riskSizing is told its zero-contract skips are only approximate', () => {
+        const w = B.runWarnings({exitMix: {}, trades: 3, config: {riskSizing: {}}, fundingModelled: false,
+            futures: true, rolls: 1});
+        expect(w.join(' ')).toMatch(/sized with riskSizing .* fixed risk share/);
+    });
+
     test('the perpetual holds are not made for a futures run, and the document says so', () => {
         expect(doc.buy_and_hold).toBeNull();
         expect(doc.strategy_beside).toBeNull();
