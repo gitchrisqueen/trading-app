@@ -92,7 +92,8 @@ describe('a dated-futures run', () => {
             entry: 517.5, stop: 510, equity: 1, equityUsd: 517.5, params});
         const onAdjusted = sizing.positionSize({spec: sizing.normalizeSizingSpec(Object.assign({contractSize: 10},
             spec)), entry: 505, stop: 497.5, equity: 1, equityUsd: 505, params});
-        expect(onRaw.size).not.toBe(onAdjusted.size);
+        // 5 % apart: the level ratio squared, (517.5 / 505) ^ 2
+        expect([onRaw.size, onAdjusted.size]).toEqual([200, 190]);
         expect(entry.args[2]).toBe(onRaw.size);
     });
 
