@@ -14,8 +14,10 @@ They were rule-derived and `verified: false`, because CME's pages answered HTTP 
   bar and discards the rest; it never holds a price in a result.
 - Definitions: only rows of contracts that expired before 2025-12-01 (ES 28, NQ 28, GC 84), and only tick size, point
   value, unit and currency.
-- Nothing else. No strategy statistic, return, price level, range, volatility, volume, zone or setup count was
-  computed or printed, and none is in this repo. The script's output is dates, clock times, names and counts.
+- Nothing else. In this run (without `--roll-gaps`) no strategy statistic, return, price level, range, volatility,
+  volume, zone or setup count was computed or printed, and none is in this repo. The script's output is dates, clock
+  times, names and counts. The one exception is the Roll gaps section (issue #539, below): volume and the gap in ticks
+  are printed only for the two reference bars of each roll, in that run, and nothing else.
 - Window: trade dates 2018-12-03 to 2025-11-28 (the last whole trade date before the boundary).
 
 Rerun, from a checkout with the converted dataset under `data/` (built by [cme-futures-data.md](../cme-futures-data.md);
@@ -192,7 +194,7 @@ node scripts/data/check-cme-calendar.js --data data/cme --missing-minutes
 **What was read.** The bar times of the series a run sees (the held contracts of each root, `loadSeries`, which reads
 through `loadFuturesBars`), only before 2025-12-01 00:00 UTC, with no approval id, from 2018-12-01 for the warm-up.
 Only the start time of each bar is kept. The counts cover trade dates 2019-05-01 to 2025-11-28. No price, return,
-volume, range, zone or setup count was computed or printed, and `data/cme.raw` was not read.
+volume, range, zone or setup count was computed or printed in that run, and `data/cme.raw` was not read.
 
 **The rule** (coordinator ruling 2026-12-08, fixed before the counts were read). `maxMissingMinutes` is the smallest
 whole number of minutes that keeps at least 95% of the full-calendar days, where a full-calendar day is a weekday the
@@ -247,6 +249,9 @@ node scripts/data/check-cme-calendar.js --data data/cme --roll-gaps
 - Stale means more than 5 minutes before the last minute of the session the roll was decided in (fixed before the counts
   were read). The distance from the roll itself is not the test: a weekend before a Monday roll is 2881 to 2941 minutes,
   and 61 minutes is 15:59 CT to the 17:00 CT open.
+- A stale count of 0 shows the reference minute is recent, not that it is liquid: the last minute of a session can be
+  thin. The "Lowest new-contract volume" column and the two medians below are read off the tables by hand; the script
+  does not print them, and a re-run on a new dataset needs them redone.
 
 | Root | Rolls | Zero-volume reference bar | Stale reference minute | Gap not a whole number of ticks | Lowest new-contract volume |
 |---|---|---|---|---|---|
@@ -256,7 +261,7 @@ node scripts/data/check-cme-calendar.js --data data/cme --roll-gaps
 
 **Result.** No roll has a reference bar with zero volume and none is stale: every reference minute is the last minute
 of the session the roll was decided in (one GC roll, 2025-07-25, is 1 minute before it). So the roll rule is not
-changed here. The reference bars are thin where the new contract has just started to trade, and that is the open point:
+changed here. The reference bars are thin where the new contract is not yet the active month, and that is the open point:
 the new contract's reference volume is 1 or 2 contracts in 12 of 35 GC rolls and under 10 in 27 of 35; for NQ it is 6
 at the lowest (1 roll under 10) and for ES 22 at the lowest. The old contract's volume is at least 109 for ES, 19 for
 NQ and 10 for GC. A one-contract close can be a wicky price, so the gold gaps (not the equity ones) rest on a few trades.
