@@ -303,7 +303,8 @@ node scripts/data/check-cme-calendar.js --data data/cme --roll-settle
   `0d1d18c9659897927c177f6603991b3c088004b10e029ac8981f4166a164ec98`. Run on **2026-12-08**.
 - Read: the series a run sees (`loadSeries`, through `loadFuturesBars`, before 2025-12-01 00:00 UTC, no approval id)
   and `settlements.csv` through `loadFuturesSettlements` in `futuresguard.js`. That reader checks the file against the
-  top-level manifest, takes no approval id (any id refuses), and drops every row with a session date on or after
+  top-level manifest, took no approval id at the time (any id refused; since #555 an id follows the bar guard's rules,
+  see [futures-read-guard.md](../futures-read-guard.md)), and drops every row with a session date on or after
   2025-12-01 while it reads, so such a row never reaches the comparison. Only settlements with the final flag count.
 - Trade date: the trade date of the session the roll was decided in (the reference minute's session), which is
   `decisionDate` of the roll schedule. For a Monday roll it is the Friday before.
@@ -357,7 +358,7 @@ Per-roll values removed pending Databento's written permission (licence, #558); 
 
 ## Roll reference: the settlement rule (issue #555, freeze prerequisite)
 
-The tables of the section above were made under the minute rule and stay as its record. The coordinator then ruled
+The counts of the section above were made under the minute rule and stay as its record. The coordinator then ruled
 (2026-12-08, pre-freeze) that each CME roll's gap is the final settlement spread of the decision trade date, old minus
 new, with the minute rule as a counted fallback when a leg has no final settlement (rule and code:
 [cme-continuous.md](../cme-continuous.md), "The roll reference"). This section holds its evidence, counts only.

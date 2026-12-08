@@ -15,7 +15,7 @@
  * spread and how many fell back to the minute rule (counts only). Its per-roll differences are then 0 by
  * construction (the spread against itself): they show only that the wiring and the fallback count are right. The
  * independent check is printed after them: how many reference-minute gaps are within the root's tolerance of the
- * spread (counts only); the #547 table in the doc, made under the minute rule, is the same comparison per roll.
+ * spread (counts only); the #547 counts in the doc, made under the minute rule, are the same comparison.
  *
  *   node scripts/data/check-cme-calendar.js --data data/cme [--roots ES,NQ,GC] [--missing-minutes] [--roll-gaps]
  *     [--roll-settle]
