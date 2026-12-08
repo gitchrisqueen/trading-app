@@ -164,11 +164,13 @@ describe('the decision and STATUS lines', () => {
     const p = FIXTURE.replay_from_ms + 32 * DAY;
     const d = shadow.decide({now: p, fundingRows: rows, equity: 1, price: 10125.5, position: 0});
 
-    test('a trade day: one decision line with the rule\'s record, the side, and no order', () => {
-        const line = shadow.decisionLine(d, {mode: 'dry-run', atMs: p + 7000, lastRowMs: p});
-        expect(line).toMatchObject({event: 'decision', source: 'carry-shadow', mode: 'dry-run', point_ms: p,
-            at_ms: p + 7000, last_row_ms: p, action: 'trade', side: 'sell', target_position: -10120,
-            order: 'none: part 1 places no order'});
+    test('a trade day: one decision line with the rule\'s record and the side', () => {
+        const line = shadow.decisionLine(d, {mode: 'dry-run', lastRowMs: p});
+        expect(line).toMatchObject({source: 'carry-shadow', mode: 'dry-run', point_ms: p, last_row_ms: p,
+            action: 'trade', side: 'sell', target_position: -10120});
+        // Every field is one the order log keeps for a decision line (src/orderlog.js)
+        const {FIELDS} = require('../src/orderlog');
+        expect(Object.keys(line).filter(k => !FIELDS.decision.includes(k))).toEqual([]);
     });
 
     test('a buy and a hold: the side follows the target, a hold has none', () => {
@@ -181,13 +183,19 @@ describe('the decision and STATUS lines', () => {
     });
 
     test('a STATUS line for a decided day and for a missed day', () => {
-        const s = shadow.statusLine({mode: 'dry-run', pointMs: p, atMs: p + 8000, decision: d});
-        expect(s).toMatchObject({event: 'status', source: 'carry-shadow', point_ms: p, outcome: 'trade',
+        const s = shadow.statusLine({mode: 'dry-run', pointMs: p, decision: d});
+        expect(s).toMatchObject({source: 'carry-shadow', point_ms: p, outcome: 'trade',
             position: 0, target: -10120, equity_btc: 1});
         expect(shadow.statusText(s)).toBe('STATUS carry-shadow 2020-06-02T08:00:00.000Z mode=dry-run outcome=trade' +
             ' position=0 target=-10120 equity_btc=1');
-        const m = shadow.statusLine({mode: 'dry-run', pointMs: p, atMs: p + 8000, error: 'no 07:59 bar'});
+        const m = shadow.statusLine({mode: 'dry-run', pointMs: p, error: 'no 07:59 bar'});
         expect(m).toMatchObject({outcome: 'missed', detail: 'no 07:59 bar', position: null});
         expect(shadow.statusText(m)).toMatch(/outcome=missed .*detail="no 07:59 bar"$/);
+        // Issue #406: the order mode names the order's outcome and the confirmed position
+        const o = shadow.statusLine({mode: 'orders', pointMs: p, decision: d, outcome: 'filled', position: -10120,
+            detail: 'confirmed'});
+        expect(o).toMatchObject({outcome: 'filled', position: -10120, target: -10120, detail: 'confirmed'});
+        const {FIELDS} = require('../src/orderlog');
+        expect(Object.keys(o).filter(k => !FIELDS.status.includes(k))).toEqual([]);
     });
 });

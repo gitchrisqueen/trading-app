@@ -12,8 +12,8 @@
  * with the parameters of backtests/go-no-go/g2-carry.run.json (`"carry": {}`, every default). Its record is
  * CarryStrategy.onDailyBar's record, field for field. The equity, price and position are the test-network account's.
  *
- * `decisionLine` and `statusLine` build the order log's `decision` line and the daily STATUS line. Pure: no clock,
- * no I/O.
+ * `decisionLine` and `statusLine` build the order log's `decision` and `status` lines (src/orderlog.js). Pure: no
+ * clock, no I/O.
  */
 
 const carry = require('../strategies/carry');
@@ -83,23 +83,25 @@ function decide({now, fundingRows, equity, price, position}) {
 }
 
 /**
- * The order log's `decision` line for a record of `decide`.
+ * The fields of the order log's `decision` line (src/orderlog.js adds the kind and the time) for a record of `decide`.
  * @param {Object} d  the record `decide` returned
- * @param {{mode: string, atMs: number, lastRowMs: ?number}} live  the mode, the exchange time of writing and the
- *        newest funding row read
+ * @param {{mode: string, lastRowMs: ?number}} live  the mode and the newest funding row read
  */
-function decisionLine(d, {mode, atMs, lastRowMs}) {
+function decisionLine(d, {mode, lastRowMs}) {
     const side = d.action === 'trade' ? (d.target_position > d.current_position ? 'buy' : 'sell') : null;
-    return Object.assign({event: 'decision', source: SOURCE, mode, point_ms: d.time, at_ms: atMs,
-        last_row_ms: lastRowMs}, d, {side, order: 'none: part 1 places no order'});
+    return Object.assign({source: SOURCE, mode, point_ms: d.time, last_row_ms: lastRowMs}, d, {side});
 }
 
-/** The daily STATUS line: the day's outcome, or `missed` with the reason when no decision was made. */
-function statusLine({mode, pointMs, atMs, decision, error}) {
-    return {event: 'status', source: SOURCE, mode, point_ms: pointMs, at_ms: atMs,
-        outcome: decision ? decision.action : 'missed', position: decision ? decision.current_position : null,
+/**
+ * The daily STATUS line: the day's outcome, or `missed` with the reason when no decision was made. The order mode
+ * (issue #406) passes the order's outcome, the confirmed position and its detail.
+ */
+function statusLine({mode, pointMs, decision, error, outcome, position, detail}) {
+    return {source: SOURCE, mode, point_ms: pointMs,
+        outcome: outcome || (decision ? decision.action : 'missed'),
+        position: position !== undefined ? position : (decision ? decision.current_position : null),
         target: decision ? decision.target_position : null, equity_btc: decision ? decision.equity : null,
-        detail: decision ? decision.reason : error};
+        detail: detail || (decision ? decision.reason : error)};
 }
 
 /** The STATUS line as one human-readable text line (for the journal). */

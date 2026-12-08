@@ -5,7 +5,8 @@
 // Issue #313: the order-event log for test-network runs (docs/order-log.md). One JSON line per order event, appended to
 // ORDER_LOG_FILE (absolute, outside the repository, mode 0600) and fsynced before record() returns. ORDER_LOG_ACCOUNT
 // names the account (a short label such as `hourly`). With ORDER_LOG_FILE unset the log is inert: it writes nothing.
-// A failed write prints one ALERT line and never throws, so it never stops trading.
+// A failed write prints one ALERT line and never throws, so it never stops trading. Issue #406 adds the carry shadow's
+// own kinds (decision, status, position), the reader readOrderLog and endPartialLine.
 
 const fs = require('fs');
 const path = require('path');
@@ -28,7 +29,16 @@ const FIELDS = {
     fill: BASE.concat(OUTCOME),
     cancel: BASE.concat(OUTCOME)
 };
-const NUMBERS = new Set(['atMs', 'amount', 'price', 'filled_amount', 'average_price']);
+// The carry shadow's lines (issue #406): its daily decision, its STATUS line and the position it confirmed
+const SHADOW = ['atMs', 'account', 'kind', 'source', 'mode', 'point_ms'];
+FIELDS.decision = SHADOW.concat(['last_row_ms', 'strategy', 'time', 'bar_time', 'close', 'funding_rows', 'coverage',
+    'annualised_funding', 'equity', 'current_position', 'direction', 'target_position', 'action', 'reason',
+    'order_amount', 'side']);
+FIELDS.status = SHADOW.concat(['outcome', 'position', 'target', 'equity_btc', 'detail']);
+FIELDS.position = SHADOW.concat(['instrument', 'position', 'target', 'reason']);
+const NUMBERS = new Set(['atMs', 'amount', 'price', 'filled_amount', 'average_price', 'point_ms', 'last_row_ms', 'time',
+    'bar_time', 'close', 'funding_rows', 'coverage', 'annualised_funding', 'equity', 'current_position', 'direction',
+    'target_position', 'order_amount', 'position', 'target', 'equity_btc']);
 
 /**
  * The reason of an error, a Deribit error object or its JSON text: only its code, message and data.reason/param, so
@@ -130,8 +140,12 @@ class OrderLog {
             }
             this._append(JSON.stringify(line) + '\n');
         } catch (error) {
-            console.error(`[OrderLog] ALERT | Could not write an order event (${kind}): ` +
-                `${this._text((error && error.message) || error)}. Trading continues; this event is not on disk.`);
+            const reason = this._text((error && error.message) || error);
+            console.error(error && error.written ?
+                `[OrderLog] ALERT | Order event (${kind}): the line is written and the directory sync failed: ` +
+                `${reason}. Trading continues.` :
+                `[OrderLog] ALERT | Could not write an order event (${kind}): ${reason}. ` +
+                'Trading continues; this event is not on disk.');
         }
     }
 
@@ -219,13 +233,39 @@ class OrderLog {
         return this._fs.openSync(this._file, c.O_WRONLY | c.O_APPEND | c.O_CREAT | c.O_NOFOLLOW, 0o600);
     }
 
+    /**
+     * Ends a last line left without its newline (a writer killed mid-line, issue #406), so the next line starts on
+     * its own. Throws when the file cannot be read.
+     */
+    endPartialLine() {
+        if (!this.enabled) {
+            return;
+        }
+        const fd = this._fs.openSync(this._file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        const last = Buffer.alloc(1);
+        try {
+            const size = this._fs.fstatSync(fd).size;
+            if (size === 0 || (this._fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] === 0x0a)) {
+                return;
+            }
+        } finally {
+            this._fs.closeSync(fd);
+        }
+        this._append('\n');
+    }
+
     _append(line) {
         const fd = this._open();
         try {
             this._fs.fchmodSync(fd, 0o600);
             const bytes = Buffer.from(line);
-            if (this._fs.writeSync(fd, bytes) !== bytes.length) {
-                throw new Error('short write');
+            // Issue #406: a short write is continued until the whole line, newline included, is written
+            for (let offset = 0; offset < bytes.length;) {
+                const n = this._fs.writeSync(fd, bytes, offset, bytes.length - offset);
+                if (!(n > 0)) {
+                    throw new Error('a write made no progress');
+                }
+                offset += n;
             }
             this._fs.fsyncSync(fd);
         } finally {
@@ -233,15 +273,59 @@ class OrderLog {
         }
         if (!this._dirSynced) {
             // The first line may have created the file: make its directory entry durable too
-            const dir = this._fs.openSync(path.dirname(this._file), fs.constants.O_RDONLY);
             try {
-                this._fs.fsyncSync(dir);
-            } finally {
-                this._fs.closeSync(dir);
+                const dir = this._fs.openSync(path.dirname(this._file), fs.constants.O_RDONLY);
+                try {
+                    this._fs.fsyncSync(dir);
+                } finally {
+                    this._fs.closeSync(dir);
+                }
+            } catch (error) {
+                throw Object.assign(new Error(error.message), {written: true});
             }
             this._dirSynced = true;
         }
     }
 }
 
-module.exports = {OrderLog, FIELDS};
+/**
+ * Every complete line of an order log, oldest first (issue #406). A line that is not a JSON object is skipped with
+ * one ALERT; so is a last line without its newline (the writer was killed mid-line). A missing file is no line.
+ * @param {string} file
+ * @param {Object} [options] {alert: receives each ALERT line (default console.error), fs}
+ * @returns {Array<Object>}
+ */
+function readOrderLog(file, {alert = console.error, fs: fileSystem = fs} = {}) {
+    let text;
+    try {
+        text = fileSystem.readFileSync(file, 'utf8');
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return [];
+        }
+        throw error;
+    }
+    const parts = text.split('\n');
+    if (parts.pop() !== '') {
+        alert('[OrderLog] ALERT | The last line of the order log has no newline (the writer stopped mid-line); ' +
+            'it is skipped.');
+    }
+    const lines = [];
+    parts.forEach((part, i) => {
+        let value = null;
+        try {
+            value = JSON.parse(part);
+        } catch (notJson) {
+            // reported below
+        }
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+            lines.push(value);
+        } else {
+            alert(`[OrderLog] ALERT | Line ${i + 1} of the order log is not JSON (a writer killed mid-line leaves ` +
+                'such a line); it is skipped.');
+        }
+    });
+    return lines;
+}
+
+module.exports = {OrderLog, FIELDS, readOrderLog};

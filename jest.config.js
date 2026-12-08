@@ -316,10 +316,10 @@ module.exports = {
             "functions": 100,
             "lines": 98
         },
-        // Order-event log (issue #313): measured 100 / 97.14 / 100 / 100.
+        // Order-event log (issues #313, #406): measured 100 / 98.43 / 100 / 100 on 2026-12-08.
         "**/src/orderlog.js": {
             "statements": 99,
-            "branches": 96,
+            "branches": 98,
             "functions": 99,
             "lines": 99
         },
@@ -400,9 +400,9 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Carry shadow part 1 (issue #405): decision core, start checks, test-network client, order log, script.
-        // Measured 2026-12-07: 100 / 100 / 100 / 100 for src/testnet; the script 100 / 85.71 / 100 / 100 (its
-        // uncovered branches are main's and dryRun's default arguments).
+        // Carry shadow parts 1 and 2 (issues #405, #406): decision core, start checks, test-network client, script.
+        // Measured in CI 2026-12-08: 100 / 100 / 100 / 100 for src/testnet; the script 100 / 93.12 / 100 / 100 (its
+        // uncovered branches are default arguments and the `?:` of messages).
         "**/src/testnet/*.js": {
             "statements": 99,
             "branches": 99,
@@ -411,7 +411,7 @@ module.exports = {
         },
         "**/scripts/testnet/carry-shadow.js": {
             "statements": 99,
-            "branches": 85,
+            "branches": 92,
             "functions": 99,
             "lines": 99
         },

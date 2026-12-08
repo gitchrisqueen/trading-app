@@ -10,6 +10,7 @@
  *   market host  CARRY_SHADOW_MARKET_HOST is exactly `www.deribit.com` (public data only: it never gets the key);
  *   key          CARRY_SHADOW_CLIENT_ID and CARRY_SHADOW_CLIENT_SECRET are set (their values are never printed);
  *   clock        the main market's clock (public/get_time) is within 5 s of the host's;
+ *   test-network clock  the test network's clock is within 5 s of the host's too (issue #406);
  *   account      private/get_account_summary on the test network names a sub-account whose name is
  *                CARRY_SHADOW_ACCOUNT.
  *
@@ -19,7 +20,8 @@
 const {checkLiveGate} = require('../engine/livegate');
 const {MARKET_HOST} = require('../forward/publicreader');
 
-const START_CHECKS = Object.freeze(['order host', 'market host', 'key', 'clock', 'account']);
+const START_CHECKS = Object.freeze(['order host', 'market host', 'key', 'clock', 'test-network clock',
+    'account']);
 const ORDER_HOST = 'test.deribit.com';
 const CLOCK_TOLERANCE_MS = 5000;
 
