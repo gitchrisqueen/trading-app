@@ -52,6 +52,11 @@ function shiftPlanned(planned, offset) {
     return {stop: shift(planned.stop), entry: shift(planned.entry), target: shift(planned.target)};
 }
 
+/** Two prices equal up to float noise (a price plus a whole number of 0.10 ticks need not be exact). */
+function nearlyEqual(a, b) {
+    return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+}
+
 /** Average price of fills `[{price, amount}]`: harmonic for an inverse contract, arithmetic for a linear one. */
 function averagePrice(fills, inverse) {
     let amount = 0;
@@ -106,7 +111,7 @@ function lowerBound(times, t) {
  * Both are price distances divided by the planned risk in PRICE, signed so MAE <= 0 <= MFE. For an inverse contract
  * a price-R is not the same as the r_multiple (P&L in BTC is not linear in price), so the two are not comparable.
  */
-function excursions(bars, long, entryMs, exitMs, entryPrice, exitPrice, riskPrice) {
+function excursions(bars, long, entryMs, exitMs, entryPrice, exitPrice, riskPrice, shiftAt) {
     if (!bars) {
         return {mae_r: null, mfe_r: null, excursion_reason: 'no 1-minute bars were loaded'};
     }
@@ -119,13 +124,19 @@ function excursions(bars, long, entryMs, exitMs, entryPrice, exitPrice, riskPric
         return {mae_r: null, mfe_r: null, excursion_reason: 'no 1-minute bar between entry and exit'};
     }
     const sign = long ? 1 : -1;
-    let worst = Math.min(0, sign * (exitPrice - entryPrice));
-    let best = Math.max(0, sign * (exitPrice - entryPrice));
+    // A dated or futures series (issue #469): every price in one space, the contract's raw price plus the offset of
+    // the contract held at its time, so a trade that spans a roll never mixes two contracts' levels
+    const shift = shiftAt || (() => 0);
+    const entry = entryPrice + shift(entryMs);
+    const exit = exitPrice + shift(exitMs);
+    let worst = Math.min(0, sign * (exit - entry));
+    let best = Math.max(0, sign * (exit - entry));
     for (let i = first; i <= last; i++) {
-        const adverse = sign * ((long ? bars.low[i] : bars.high[i]) - entryPrice);
+        const off = shift(bars.time[i]);
+        const adverse = sign * ((long ? bars.low[i] : bars.high[i]) + off - entry);
         worst = Math.min(worst, adverse);
         if (bars.time[i] > entryMs && bars.time[i] < exitMs) {
-            best = Math.max(best, sign * ((long ? bars.high[i] : bars.low[i]) - entryPrice));
+            best = Math.max(best, sign * ((long ? bars.high[i] : bars.low[i]) + off - entry));
         }
     }
     return {mae_r: worst / riskPrice, mfe_r: best / riskPrice, excursion_reason: null};
@@ -135,7 +146,7 @@ function excursions(bars, long, entryMs, exitMs, entryPrice, exitPrice, riskPric
  * Exit reason of a closed trade from its last exit fill and the stop edits the engine sent. A trade with a partial
  * exit (V08b) has two or more exit fills; it is named by the last one, like every trade.
  */
-function exitReason(lastExit, entryPlanned, edits, stopPlanned) {
+function exitReason(lastExit, entryPlanned, edits, stopPlanned, same = (a, b) => a === b) {
     const role = splitLabel(lastExit.label).role;
     if (lastExit.label === 'close_position') {
         return 'market_flatten';
@@ -154,12 +165,12 @@ function exitReason(lastExit, entryPlanned, edits, stopPlanned) {
     if (role === 'stop') {
         // An edit that left the stop at its planned price only cut its size (after a partial exit, V08b): not a move
         const moved = edits.filter(e => e.orderId === lastExit.order_id && e.time <= lastExit.time &&
-            e.stopPrice !== stopPlanned);
+            !same(e.stopPrice, stopPlanned));
         if (moved.length === 0) {
             return 'stop';
         }
         // An edit that put the stop exactly at the planned entry price is a breakeven stop; any other move is a trail
-        return moved[moved.length - 1].stopPrice === entryPlanned ? 'breakeven_stop' : 'trail_stop';
+        return same(moved[moved.length - 1].stopPrice, entryPlanned) ? 'breakeven_stop' : 'trail_stop';
     }
     return 'other';
 }
@@ -175,10 +186,10 @@ function readRequests(requests) {
             const {uid, role} = splitLabel(label);
             if (role === 'entry' && !reduceOnly) {
                 entries.push({seq: seq, time: r.time, uid: uid, label: label, orderType: orderType, amount: amount,
-                    price: price});
+                    price: price, offset: r.offset});
             }
         } else if (r.method === 'editStopOrder') {
-            edits.push({time: r.time, orderId: r.args[0], stopPrice: Number(r.args[2])});
+            edits.push({time: r.time, orderId: r.args[0], stopPrice: Number(r.args[2]), offset: r.offset});
         } else if (r.method === 'cancelByLabel') {
             cancels.push({time: r.time, label: r.args[0]});
         }
@@ -415,7 +426,18 @@ function buildTradeLog({ledger, requests, rejections = null, decisions = [], spe
             }
         }
         const uid = request ? request.uid : null;
-        const planned = offsetAt && request ? shiftPlanned(parseUid(uid), offsetAt(request.time)) : parseUid(uid);
+        // The offset a request's prices were converted with: recorded on the request since issue #469, else derived
+        const offsetOf = (r) => (typeof r.offset === 'number' ? r.offset : offsetAt(r.time));
+        // The plan in the prices of the contract the entry FILLED on (issue #469): a resting entry ordered before a
+        // roll and filled after it was resized to the new contract, so its risk is read on the new contract. A fill at
+        // time t is on the contract held from t on: `offsetAt` (strictly before) gives it at t + 1 ms
+        const entryOffset = offsetAt && request ? offsetAt(firstFill.time + 1) : null;
+        const planned = entryOffset !== null ? shiftPlanned(parseUid(uid), entryOffset) : parseUid(uid);
+        // A stop edit after a roll is in the new contract's prices: compared with the plan in the entry's contract
+        // (issue #469), so a stop the engine left at its planned level is not named a trail
+        const edits = entryOffset !== null ? read.edits.map((e) => Object.assign({}, e,
+            {stopPrice: e.stopPrice + offsetOf(e) - entryOffset})) : read.edits;
+        const same = entryOffset !== null ? nearlyEqual : undefined;
         const decision = uid === null ? null : decisions.filter(d => d.uid === uid && d.time <= request.time).pop();
         const entryFills = trip.entries.map(x => ({price: x.fill.price, amount: x.amount}));
         const entryAmount = entryFills.reduce((a, f) => a + f.amount, 0);
@@ -435,7 +457,7 @@ function buildTradeLog({ledger, requests, rejections = null, decisions = [], spe
             exitPrice = averagePrice(exitFills, spec.inverse);
             exitMs = trip.exits[trip.exits.length - 1].fill.time;
             reason = trip.flipped ? 'other' : exitReason(trip.exits[trip.exits.length - 1].fill, planned.entry,
-                read.edits, planned.stop);
+                edits, planned.stop, same);
         } else if (markToMarket) {
             const exited = trip.exits.reduce((a, x) => a + x.amount, 0);
             const remaining = entryAmount - exited;
@@ -472,7 +494,10 @@ function buildTradeLog({ledger, requests, rejections = null, decisions = [], spe
         }
         const r = (nullReason === null) ? net / riskCcy : null;
         const usd = complete ? usdPerUnit(spec, exitPrice) : null;
-        const exc = complete ? excursions(bars, trip.long, entryMs, exitMs, entryPrice, exitPrice, riskPrice) :
+        // A bar or a fill at time t is on the contract held from t on: the offset of every roll effective at or
+        // before t, which `offsetAt` (strictly before) gives at t + 1 ms
+        const shiftAt = offsetAt ? (t) => offsetAt(t + 1) - offsetAt(entryMs + 1) : null;
+        const exc = complete ? excursions(bars, trip.long, entryMs, exitMs, entryPrice, exitPrice, riskPrice, shiftAt) :
             {mae_r: null, mfe_r: null, excursion_reason: 'trade has no exit'};
         const oe = decision && decision.oddsEnhancer ? decision.oddsEnhancer : null;
         const zf = decision && decision.zoneFeatures ? decision.zoneFeatures : null;     // V10, docs/zone-features.md
