@@ -126,7 +126,8 @@ function main(argv, log = console.log, overrides = {}) {
     const bound = Object.values(p.config_matches_walk_forward).filter(Boolean).length;
     log(`[futures-score] For the holdout gate: pooled ${result.verdicts.pooled}, A8 ${result.verdicts.a8}; commit ` +
         `${p.commit || 'unknown'} (${p.tree_clean ? 'clean tree' : 'NOT a clean tree'}), frozen commit ` +
-        `${p.frozen_commit || `none (${p.freeze_error})`}, dataset manifest ${p.dataset_manifest_sha256 || 'not one'}, ` +
+        `${p.frozen_commit || `none (${p.freeze_error})`}, dataset manifest ` +
+        `${p.dataset_manifest_sha256 || 'not one'}, ` +
         `${bound} of 6 configs match their walk-forward`);
     log(`[futures-score] Wrote ${OUT_FILE} in ${dir}`);
     if (result.status === 'input_error') return 2;

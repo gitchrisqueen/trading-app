@@ -978,9 +978,9 @@ function readLinesNow(evalDir) {
 const exitCodeOf = (error) => (error && error.readSpent ? 2 : 1);
 
 module.exports = {
-    runFuturesHoldout, logRerunCause, parseHoldoutFreeze, assertFrozen, checkScore, readSets, resolveCells, decideAttempt,
-    rerunBlocker, assertSameInputs, logState, attemptFiles, countedTrades, evaluateChecks, classify, gatherFigures,
-    perInstrument, renderResult, holdConsole, exitCodeOf, seams, checkData, checkFreeze, readLinesNow,
+    runFuturesHoldout, logRerunCause, parseHoldoutFreeze, assertFrozen, checkScore, readSets, resolveCells,
+    decideAttempt, rerunBlocker, assertSameInputs, logState, attemptFiles, countedTrades, evaluateChecks, classify,
+    gatherFigures, perInstrument, renderResult, holdConsole, exitCodeOf, seams, checkData, checkFreeze, readLinesNow,
     FuturesHoldoutError,
     APPROVAL_ID,
     ATTEMPTS, WRITER,
