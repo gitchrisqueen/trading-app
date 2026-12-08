@@ -185,7 +185,8 @@ async function main(argv, overrides = {}) {
     writeProgress('done');
 
     writeJson(path.join(dir, 'folds.json'), result.folds);
-    fs.writeFileSync(path.join(dir, 'trades.csv'), wf.tradesToCsv(result.trades));
+    fs.writeFileSync(path.join(dir, 'trades.csv'), wf.tradesToCsv(result.trades,
+        {firstHour: config.base.cmeFutures !== undefined}));
     fs.writeFileSync(path.join(dir, 'equity.csv'), wf.equityToCsv(result.equity));
     writeJson(path.join(dir, 'metrics.json'), summary);
     fs.writeFileSync(path.join(dir, 'report.md'), wf.renderReport(config, result) + '\n');
