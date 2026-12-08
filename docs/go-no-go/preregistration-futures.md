@@ -143,17 +143,35 @@ no holdout trades.
 
 ## 5. Costs
 
-- **Fees.** `FEES` in `src/backtest/cmecontracts.js` holds no figures at this document's commit (issue #436 fills
-  them). The rule: the per-side fee of each product is CME's published exchange fee for a non-member trading on Globex,
-  plus the clearing and regulatory (NFA) fees as published, plus a broker commission taken from one named broker's
-  public price page; where a schedule has tiers, its highest retail (non-member) tier. Each figure carries its source
-  URL and the date read. **The freeze PR must find every figure filled and `verified` at the frozen commit, and
-  copies them into the freeze block; if any is missing it does not freeze.**
-- **Slippage: 2 ticks** on every market, stop-market and roll fill (ES and NQ 0.50 points, GC 0.20), and none on a
+- **Fees, fixed here** (USD per contract per side; the coordinator's rule of 2026-12-08): for each product, the
+  higher all-in fee across the public sources found, rounded up to a multiple of $0.05. CME's own fee pages answered
+  HTTP 403 on 2026-12-08, so no figure is verified against CME. That does not hold the test back, because the rule
+  errs on the costly side. A verified CME figure found later that is higher goes in the report as a limitation; the
+  fixed fee does not change.
+
+  | Product | Source 1: retail broker table | Source 2: Interactive Brokers | Fixed fee per side | Doubled | Slippage per fill |
+  |---|---|---|---|---|---|
+  | ES | 1.38 exchange + 0.01 NFA + 0.49 commission = 1.88, plus clearing of at most 0.40 = 2.28 | 0.85 commission + 1.38 exchange + 0.00 clearing + 0.02 regulatory = 2.25 | **2.30** | 4.60 | **2 ticks**: 0.50 points, USD 25.00 per contract; doubled 4 ticks |
+  | NQ | 1.38 + 0.01 + 0.49 = 1.88, plus clearing of at most 0.40 = 2.28 | 0.85 + 1.38 + 0.00 + 0.02 = 2.25 | **2.30** | 4.60 | **2 ticks**: 0.50 points, USD 10.00 per contract; doubled 4 ticks |
+  | GC | 1.65 + 0.01 + 0.49 = 2.15, plus clearing of at most 0.40 = 2.55 | 0.85 + 1.65 + 0.00 + 0.02 = 2.52 | **2.55** | 5.10 | **2 ticks**: 0.20, USD 20.00 per contract; doubled 4 ticks |
+
+  Source 1: https://www.discounttrading.com/commission-rates.html, read on 2026-12-08: non-member rows, the
+  lowest-volume commission tier; the page says clearing is not in its totals and runs $0.05 to $0.40 per side, so
+  the upper end is added. It is the table PR #446 (#436, open on 2026-12-08) puts in `FEES` in
+  `src/backtest/cmecontracts.js`.
+  Source 2: Interactive Brokers, https://www.interactivebrokers.com/en/pricing/commissions-futures.php (the ES
+  worked example and the 0.85 commission for up to 1,000 contracts a month) and
+  https://cdcdyn.interactivebrokers.com/en/accounts/fees/COMEX.php (GC exchange fee 1.65, non-member). Both pages
+  answered HTTP 403 to this document's author on 2026-12-08; the figures were read that day from a web search's
+  summary of them, and the ES exchange fee of 1.38 and the 0.85 commission match what PR #446 read from the first
+  page the same day. NQ takes the ES exchange fee, as source 1 lists it; GC takes source 2's ES clearing and
+  regulatory fees, because no GC row of source 2 was read. The run configs (F8) pass these fixed fees, not
+  whatever `FEES` holds at the frozen commit.
+- **Slippage: 2 ticks** (the table) on every market, stop-market and roll fill, and none on a
   resting limit, which fills at its price. Why: the go/no-go value, the harsher end of the plan's 1 to 2 ticks, for
   three of CME's most traded contracts.
-- **Rolls** cost two fees per contract per side and 2 ticks on each leg.
-- **Doubled costs** (A6, C4): every fee doubled and 4 ticks of slippage.
+- **Rolls** are two fills, closing the old contract and opening the new one; each pays the fee and the slippage above.
+- **Doubled costs** (A6, C4): the doubled fees of the table and 4 ticks of slippage.
 
 ## 6. Pass criteria and which result decides
 
@@ -174,7 +192,7 @@ significance test each third of the sample is too small to pass.
 | **A8 (new)** | none | Each instrument's OOS total R, its two cells together, is above 0. An instrument with no OOS trade fails | Above |
 | B1 | N over the ledger | The same N and V; the series is the pooled weekly net R | No change to N |
 | B2 | One G1 matrix | One matrix: a column per parameter set (4); each column the weekly sum of that set's training R over all six cells, on the non-overlapping training windows of folds 1, 5, 9, 13, 17 and 21 (2019-05-01 to 2025-05-01); S = 16 | The pooled cost of choosing among the 4 sets |
-| B3 | Against random entry | Pooled weekly R against the pooled random-entry weekly series (primary model); 10,000 resamples, seed 1 | As go/no-go |
+| B3 | Against random entry | Pooled weekly R against the pooled random-entry weekly series (primary model); 10,000 resamples, seed 1, mean block length ceil(n^(1/3)) weeks; the candidate set is that one pooled series | As go/no-go |
 | C1 to C4 | Daily BTC returns, sqrt(365) | Daily USD returns of the **combined account**: the six cells' summed USD P&L over their summed equity at the previous daily point. Daily points are CME trade-date closes on which any cell had a session; sqrt(252). C3 by calendar year of the trade date | Futures settle in USD; about 252 trade dates a year. The sign of C1 does not depend on the scale |
 | D | Trend and long-only strategies | Does not apply | The strategy is long and short; a flat USD account holds no market exposure |
 | A2, A3 floors | 100 trades, 30 weekly blocks | The same, on the pooled trades | No change |
@@ -189,7 +207,7 @@ A halt in any cell's test window fails A4 and C2 for the pool, as go/no-go secti
 | F2 | #422: confirmation entry and stacked-zone choice (P7 to P10) |
 | F3 | #423: data fetch and the read guard (`loadFuturesBars`) |
 | F4 | #424 parts b and c: rolls, held-contract fills, per-contract fees, the trade-date daily bar, the gap and first-hour setups; a run and walk-forward over CME data in USD |
-| F5 | #436: `FEES` filled per section 5 |
+| F5 | #436 (PR #446): per-contract fees in the broker; the run configs pass the fixed fees of section 5 |
 | F6 | #440, futures scoring: A1 to A8, B1 to B3 and C1 to C4 per cell, per instrument and pooled, as this section defines them, including the doubled-cost re-runs and the random-entry baselines on CME data |
 | F7 | #441, the holdout command of section 7: one invocation, every cell with a holdout set, the approval id of section 7, and a committed record of the one read |
 | F8 | #440: the six configs under `backtests/futures-sd/`, written from sections 1 to 5 with no other choice |
@@ -261,7 +279,6 @@ The freeze PR adds one block at the end of this section, between the two marker 
 - the frozen commit line in the guard's format: the master commit the freeze PR branches from;
 - the freeze date (UTC);
 - the merge commits of F1 to F8;
-- the fee figures per side for ES, NQ and GC, each with its source URL and the date read;
 - the sha256 of the dataset's top-level `manifest.json`, and its fetch window (2018-12-01 to 2026-12-07 00:00 UTC);
 - the sha256 of each config under `backtests/futures-sd/`;
 - the host (CPU model, vCPUs, memory, Node version).
