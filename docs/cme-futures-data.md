@@ -21,7 +21,8 @@ node scripts/data/fetch-databento-futures.js --to 2025-12-01 --max-cost-usd 50 -
 
 Run every command from the repository root: a relative `--out` resolves against the current folder. `--to 2025-12-01`
 buys the research window only. A later `--to` is allowed (the quote plans a fetch to the purchase day), and the script
-prints a warning, because bars from 2025-12-01 on are the futures holdout: stored, never read.
+prints a warning (also with `--price-only`), because bars from 2025-12-01 on are the futures holdout: stored,
+never read.
 
 - `--to` (exclusive, UTC) and `--max-cost-usd` are required. `--to` after today is refused. `--max-cost-usd` above 199
   is refused (the Standard plan month is the ceiling in the quote).
@@ -46,14 +47,29 @@ timestamp that is not a plain integer, so a request made with pretty values fail
 ## Failure and rerun
 
 - A download is written to `<file>.part` and renamed only when the whole body arrived, so a cut download leaves no
-  raw file under its real name.
-- The dataset is written to `<out>.tmp-<pid>` and renamed to `<out>` last. A failure removes the staging folder.
-- The script refuses to start a download when `<out>` or `<out>.raw` is not empty. After a failure, delete both and
-  run again. There is no resume: **a rerun prices and downloads everything again and Databento bills the new
-  requests again**, so check `--price-only` first and keep `--max-cost-usd` at what you can pay twice.
-- The top-level manifest records `fetch.fetched_at`, `fetch.total_cost_usd` and each request with its quoted cost.
-  The quote and the download use the same dataset, symbols, schema, `stype_in` and dates; the download only adds the
-  output format (CSV, integer prices and timestamps), which Databento bills at the binary size.
+  raw file under its real name. Raw files go to `<out>.raw/`; when every download is done the script writes
+  `<out>.raw/fetch.json` (fetch time, total cost, each request with its quoted cost).
+- The dataset is written to `<out>.tmp-<pid>` and renamed to `<out>` last. A failure removes the staging folder; after
+  a kill or power loss, delete any leftover `<out>.tmp-*` folder by hand.
+- The script refuses to start a download when `<out>` or `<out>.raw` is not empty.
+- **The download failed or was cut** (no `<out>.raw/fetch.json`): delete `<out>.raw` and `<out>`, and run again. There
+  is no resume: a rerun prices and downloads everything again and Databento bills the new requests again, so check
+  `--price-only` first and keep `--max-cost-usd` at what you can pay twice.
+- **The conversion failed after the downloads finished** (`<out>.raw/fetch.json` exists; for example a `FORMAT` error
+  on real data): keep `<out>.raw`. Delete only `<out>` and any `<out>.tmp-*` folder, then rebuild with no request and
+  no key, giving the same `--from`, `--to` and `--roots`:
+
+  ```bash
+  node scripts/data/fetch-databento-futures.js --convert-only --from 2018-12-01 --to 2025-12-01
+  ```
+
+  It refuses when a planned raw file is missing or `<out>` is not empty, and the manifest then carries
+  `fetch.converted_only: true` beside the original fetch time and cost. Deleting `<out>.raw` is the only action that
+  makes a rerun bill again.
+- The quote and the download use the same dataset, symbols, schema, `stype_in` and dates; the download only adds the
+  output format (CSV, integer prices and timestamps). The quote doc says CSV and JSON are billed at the smaller binary
+  size ([docs/research/cme-futures-data-quote.md](research/cme-futures-data-quote.md), section 3); a failed or retried
+  request may still be billed, which is why the ceiling is one run's quote, not a promise about the bill.
 
 ## 3. Output format
 

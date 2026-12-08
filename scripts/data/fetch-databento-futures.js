@@ -32,6 +32,8 @@ const HELP = `Usage: node scripts/data/fetch-databento-futures.js --to <YYYY-MM-
   --roots <ES,NQ,GC>     product roots (default ${ROOTS.join(',')})
   --out <dir>            under data/ (default data/cme)
   --price-only           print the cost and stop
+  --convert-only         no key, no pricing, no download: rebuild <out> from a complete <out>.raw (after a failed
+                         conversion; give the same --from, --to and --roots as the fetch)
   --help
 The API key comes from the environment variable DATABENTO_API_KEY.
 `;
@@ -60,6 +62,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--help') o.help = true;
     else if (a === '--price-only') o.priceOnly = true;
+    else if (a === '--convert-only') o.convertOnly = true;
     else if (takes.has(a)) {
       if (i + 1 >= argv.length) throw new Error(`${a} needs a value`);
       o[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = argv[++i];
@@ -71,12 +74,16 @@ function parseArgs(argv) {
 /** Validates parsed options. `now` is the fetch time in epoch ms. Returns the resolved settings. */
 function resolveOptions(o, now = Date.now(), dataRoot = DATA_ROOT) {
   o = { from: DEFAULT_FROM, roots: ROOTS, out: path.join(dataRoot, 'cme'), ...o };
-  if (o.maxCostUsd === undefined) throw new Error('--max-cost-usd is required (at most 199)');
-  const maxCost = Number(o.maxCostUsd);
-  if (!/^\d+(\.\d+)?$/.test(String(o.maxCostUsd)) || !(maxCost > 0)) {
-    throw new Error('--max-cost-usd must be a positive number');
+  if (o.convertOnly && o.priceOnly) throw new Error('--convert-only and --price-only cannot be used together');
+  let maxCost = 0;
+  if (!o.convertOnly) {
+    if (o.maxCostUsd === undefined) throw new Error('--max-cost-usd is required (at most 199)');
+    maxCost = Number(o.maxCostUsd);
+    if (!/^\d+(\.\d+)?$/.test(String(o.maxCostUsd)) || !(maxCost > 0)) {
+      throw new Error('--max-cost-usd must be a positive number');
+    }
+    if (maxCost > MAX_COST_CEILING_USD) throw new Error(`--max-cost-usd may not exceed ${MAX_COST_CEILING_USD}`);
   }
-  if (maxCost > MAX_COST_CEILING_USD) throw new Error(`--max-cost-usd may not exceed ${MAX_COST_CEILING_USD}`);
   if (o.to === undefined) throw new Error('--to is required');
   const to = parseDay(o.to, '--to');
   const from = parseDay(o.from, '--from');
@@ -92,7 +99,7 @@ function resolveOptions(o, now = Date.now(), dataRoot = DATA_ROOT) {
   if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
     throw new Error('--out must be a folder inside the data/ folder');
   }
-  return { from, to, maxCost, roots, out, priceOnly: Boolean(o.priceOnly) };
+  return { from, to, maxCost, roots, out, priceOnly: Boolean(o.priceOnly), convertOnly: Boolean(o.convertOnly) };
 }
 
 /** The requests for one root: definition and statistics over the whole range, ohlcv-1m one calendar year at a time. */
@@ -188,38 +195,11 @@ function createClient({
   };
 }
 
-/** Runs the whole job and returns { total, requests, manifest }. `deps` (tests) can set client, apiKey, now, log. */
-async function run(options, deps = {}) {
-  const log = deps.log || (() => {});
-  const settings = resolveOptions(options, deps.now, deps.dataRoot);
-  const apiKey = deps.apiKey !== undefined ? deps.apiKey : process.env.DATABENTO_API_KEY;
-  if (!apiKey) throw new Error('DATABENTO_API_KEY is not set');
-  const client = deps.client || createClient({ apiKey });
-  const requests = settings.roots.flatMap((root) => planRequests(root, settings.from, settings.to));
-  let total = 0;
-  for (const r of requests) {
-    r.cost = await client.getCost(r);
-    total += r.cost;
-    log(`cost ${r.root} ${r.name}: $${r.cost.toFixed(4)}`);
-  }
-  log(`total cost: $${total.toFixed(4)} (limit $${settings.maxCost})`);
-  if (total > settings.maxCost) {
-    throw new Error(`Cost $${total.toFixed(4)} is over --max-cost-usd ${settings.maxCost}; nothing downloaded`);
-  }
-  if (settings.priceOnly) return { total, requests, manifest: null };
+const emptyOrMissing = (dir) => !fs.existsSync(dir) || fs.readdirSync(dir).length === 0;
 
-  const rawDir = `${settings.out}.raw`;
-  for (const dir of [settings.out, rawDir]) {
-    if (fs.existsSync(dir) && fs.readdirSync(dir).length > 0) {
-      const name = path.relative(process.cwd(), dir);
-      throw new Error(`${name} is not empty; move or delete it first (a rerun is billed again)`);
-    }
-  }
-  if (settings.to > HOLDOUT_START_MS) {
-    log('warning: --to is after 2025-12-01; bars from that day are the futures holdout: stored, never read');
-  }
+/** Converts the raw files in `rawDir` into the dataset in `settings.out`. `fetchInfo` goes into the manifest. */
+function convertRaw(settings, requests, rawDir, fetchInfo) {
   const raw = (r) => path.join(rawDir, r.root, r.name);
-  for (const r of requests) await client.download(r, raw(r));
   const defs = new Map();
   const settlements = [];
   const bars = new Map();
@@ -234,22 +214,77 @@ async function run(options, deps = {}) {
     settlements.push(...st);
     settlements.notFinal = (settlements.notFinal || 0) + st.notFinal;
   }
-  const manifest = futures.writeDataset({
+  return futures.writeDataset({
     outDir: settings.out,
     defs,
     bars,
     settlements,
     source: `Databento ${DATASET} ohlcv-1m, definition, statistics (CSV); fetched to ${dayString(settings.to)}`,
-    fetch: {
-      fetched_at: new Date(deps.now === undefined ? Date.now() : deps.now).toISOString(),
-      total_cost_usd: total,
-      requests: requests.map((x) => ({
-        root: x.root, schema: x.schema, start: dayString(x.start), end: dayString(x.end), cost_usd: x.cost,
-      })),
-    },
+    fetch: fetchInfo,
   });
+}
+
+const FETCH_INFO_FILE = 'fetch.json';
+
+/**
+ * Runs the whole job and returns { total, requests, manifest }. `deps` (tests) can set client, apiKey, now, log.
+ * With --convert-only it makes no request and needs no key: it rebuilds <out> from a complete <out>.raw.
+ */
+async function run(options, deps = {}) {
+  const log = deps.log || (() => {});
+  const settings = resolveOptions(options, deps.now, deps.dataRoot);
+  const requests = settings.roots.flatMap((root) => planRequests(root, settings.from, settings.to));
+  const rawDir = `${settings.out}.raw`;
+  const rel = (dir) => path.relative(process.cwd(), dir);
+  if (settings.to > HOLDOUT_START_MS) {
+    log('warning: --to is after 2025-12-01; bars from that day are the futures holdout: stored, never read');
+  }
+  if (settings.convertOnly) {
+    if (!emptyOrMissing(settings.out)) throw new Error(`${rel(settings.out)} is not empty; move or delete it first`);
+    const missing = requests.filter((r) => !fs.existsSync(path.join(rawDir, r.root, r.name)));
+    const infoPath = path.join(rawDir, FETCH_INFO_FILE);
+    if (missing.length > 0 || !fs.existsSync(infoPath)) {
+      throw new Error(`${rel(rawDir)} is not a complete download for these options (missing: ${
+        missing.length > 0 ? missing[0].name : FETCH_INFO_FILE}); run the fetch again`);
+    }
+    const info = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
+    const manifest = convertRaw(settings, requests, rawDir, { ...info, converted_only: true });
+    log(`rebuilt ${manifest.summary.contracts} contracts from ${rel(rawDir)} with no request`);
+    return { total: info.total_cost_usd, requests, manifest };
+  }
+
+  const apiKey = deps.apiKey !== undefined ? deps.apiKey : process.env.DATABENTO_API_KEY;
+  if (!apiKey) throw new Error('DATABENTO_API_KEY is not set');
+  const client = deps.client || createClient({ apiKey });
+  let total = 0;
+  for (const r of requests) {
+    r.cost = await client.getCost(r);
+    total += r.cost;
+    log(`cost ${r.root} ${r.name}: $${r.cost.toFixed(4)}`);
+  }
+  log(`total cost: $${total.toFixed(4)} (limit $${settings.maxCost})`);
+  if (total > settings.maxCost) {
+    throw new Error(`Cost $${total.toFixed(4)} is over --max-cost-usd ${settings.maxCost}; nothing downloaded`);
+  }
+  if (settings.priceOnly) return { total, requests, manifest: null };
+
+  for (const dir of [settings.out, rawDir]) {
+    if (!emptyOrMissing(dir)) {
+      throw new Error(`${rel(dir)} is not empty; move or delete it first (a rerun is billed again)`);
+    }
+  }
+  for (const r of requests) await client.download(r, path.join(rawDir, r.root, r.name));
+  const info = {
+    fetched_at: new Date(deps.now === undefined ? Date.now() : deps.now).toISOString(),
+    total_cost_usd: total,
+    requests: requests.map((x) => ({
+      root: x.root, schema: x.schema, start: dayString(x.start), end: dayString(x.end), cost_usd: x.cost,
+    })),
+  };
+  fs.writeFileSync(path.join(rawDir, FETCH_INFO_FILE), `${JSON.stringify(info, null, 2)}\n`);
+  const manifest = convertRaw(settings, requests, rawDir, info);
   const { contracts, bar_rows: barRows } = manifest.summary;
-  log(`wrote ${contracts} contracts, ${barRows} bar rows to ${path.relative(process.cwd(), settings.out)}`);
+  log(`wrote ${contracts} contracts, ${barRows} bar rows to ${rel(settings.out)}`);
   return { total, requests, manifest };
 }
 

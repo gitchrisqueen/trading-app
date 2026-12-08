@@ -358,3 +358,68 @@ describe('what is priced is what is downloaded', () => {
     expect(() => fetchScript.resolveOptions({ ...o, out: 'data' }, NOW)).toThrow(/inside the data/);
   });
 });
+
+describe('recovery and warnings', () => {
+  test('--convert-only rebuilds from kept raw files after a failed conversion, no request, no key', async () => {
+    const { dataRoot, out } = setup();
+    // The first run downloads, then conversion fails on one off-minute bar.
+    const fetchImpl = jest.fn(async (url, init) => {
+      const res = await mockFetch(() => 1)(url, init);
+      if (!String(url).includes('get_range')) return res;
+      const form = new URLSearchParams(String(init.body));
+      if (form.get('schema') !== 'ohlcv-1m') return res;
+      const text = csvFor({ root: 'ES', schema: 'ohlcv-1m' }).replace(String(T0), String(T0 + 5n));
+      return { ok: true, status: 200, body: Readable.toWeb(Readable.from([Buffer.from(text)])) };
+    });
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
+    const opts = base({ out, roots: 'ES' });
+    await expect(fetchScript.run(opts, { client, apiKey: KEY, now: NOW, dataRoot })).rejects.toThrow(/minute/);
+    expect(fs.existsSync(out)).toBe(false);
+    expect(fs.existsSync(path.join(`${out}.raw`, 'fetch.json'))).toBe(true);
+
+    // The operator fixes the raw file, then converts again: no HTTP call, no key.
+    const rawDir = path.join(`${out}.raw`, 'ES');
+    const name = fs.readdirSync(rawDir).find((n) => n.startsWith('ohlcv-1m'));
+    fs.writeFileSync(path.join(rawDir, name), csvFor({ root: 'ES', schema: 'ohlcv-1m' }));
+    const spy = jest.fn();
+    const saved = process.env.DATABENTO_API_KEY;
+    delete process.env.DATABENTO_API_KEY;
+    try {
+      const deps = { client: { getCost: spy, download: spy }, now: NOW, dataRoot };
+      const result = await fetchScript.run({ ...opts, convertOnly: true }, deps);
+      expect(result.manifest.fetch.converted_only).toBe(true);
+      expect(result.manifest.fetch.total_cost_usd).toBe(result.manifest.fetch.requests.length);
+    } finally {
+      if (saved !== undefined) process.env.DATABENTO_API_KEY = saved;
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(out, 'ES', 'ESZ5', 'bars.csv'))).toBe(true);
+  });
+
+  test('--convert-only refuses a missing or incomplete raw folder, a used output and --price-only', async () => {
+    const { dataRoot, out } = setup();
+    const opts = { ...base({ out, roots: 'ES' }), convertOnly: true };
+    const run = () => fetchScript.run(opts, { now: NOW, dataRoot });
+    await expect(run()).rejects.toThrow(/not a complete download/);
+    fs.mkdirSync(path.join(`${out}.raw`, 'ES'), { recursive: true });
+    fs.writeFileSync(path.join(`${out}.raw`, 'fetch.json'), '{}');
+    await expect(run()).rejects.toThrow(/not a complete download/);
+    fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out, 'x'), 'x');
+    await expect(run()).rejects.toThrow(/not empty/);
+    const both = { ...base({ out }), convertOnly: true, priceOnly: true };
+    expect(() => fetchScript.resolveOptions(both, NOW)).toThrow(/cannot be used/);
+    expect(fetchScript.resolveOptions({ to: '2026-01-01', convertOnly: true }, NOW).maxCost).toBe(0);
+    expect(fetchScript.parseArgs(['--convert-only']).convertOnly).toBe(true);
+  });
+
+  test('a --price-only run past 2025-12-01 prints the holdout warning', async () => {
+    const { dataRoot, out } = setup();
+    const lines = [];
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl: mockFetch(() => 1) });
+    await fetchScript.run(base({ out, roots: 'ES', to: '2025-12-02', priceOnly: true }), {
+      client, apiKey: KEY, now: NOW, dataRoot, log: (l) => lines.push(l),
+    });
+    expect(lines.some((l) => l.startsWith('warning') && l.includes('holdout'))).toBe(true);
+  });
+});
