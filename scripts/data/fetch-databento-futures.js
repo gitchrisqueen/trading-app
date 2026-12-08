@@ -13,10 +13,11 @@
  */
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const https = require('https');
 const path = require('path');
-const { Readable } = require('stream');
+const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const futures = require('../../src/backtest/futuresdata');
 
@@ -37,6 +38,8 @@ const HELP = `Usage: node scripts/data/fetch-databento-futures.js --to <YYYY-MM-
   --roots <ES,NQ,GC>     product roots (default ${ROOTS.join(',')})
   --out <dir>            under data/ (default data/cme)
   --price-only           print the cost and stop
+  --no-batch             stream ohlcv-1m with timeseries.get_range instead of a batch job (batch is the default for
+                         ohlcv-1m: billed once at submit, its files can be downloaded again for 30 days)
   --resume               keep raw files that already arrived, delete leftover .part files, and price and download
                          only the missing requests (the spend ledger in <out>.raw/spend.json carries over)
   --convert-only         no key, no pricing, no download: rebuild <out> from a complete <out>.raw (after a failed
@@ -70,6 +73,7 @@ function parseArgs(argv) {
     if (a === '--help') o.help = true;
     else if (a === '--price-only') o.priceOnly = true;
     else if (a === '--resume') o.resume = true;
+    else if (a === '--no-batch') o.noBatch = true;
     else if (a === '--convert-only') o.convertOnly = true;
     else if (takes.has(a)) {
       if (i + 1 >= argv.length) throw new Error(`${a} needs a value`);
@@ -111,6 +115,7 @@ function resolveOptions(o, now = Date.now(), dataRoot = DATA_ROOT) {
   return {
     from, to, maxCost, roots, out,
     priceOnly: Boolean(o.priceOnly), convertOnly: Boolean(o.convertOnly), resume: Boolean(o.resume),
+    batch: !o.noBatch,
   };
 }
 
@@ -144,6 +149,10 @@ function requestParams(r) {
 const DOWNLOAD_FORMAT = { encoding: 'csv', pretty_px: 'false', pretty_ts: 'false', map_symbols: 'false' };
 const retryable = (status) => status === 429 || status >= 500;
 const API_HOST = new URL(BASE_URL).hostname;
+// The batch file list gives download URLs; the Databento docs show them on api.databento.com. Both hosts are
+// Databento's, and only the batch download path on them is allowed.
+const DOWNLOAD_HOSTS = new Set([API_HOST, 'api.databento.com']);
+const BATCH_PATH = '/v0/batch/download/';
 const MAX_TEXT_BYTES = 1 << 20;
 
 async function collectText(stream) {
@@ -160,12 +169,12 @@ async function collectText(stream) {
 
 /**
  * A fetch-shaped call on Node's https module (ok, status, text(), json(), body as a Node stream). Unlike the built-in
- * fetch it has no 300 s idle-body limit; only init.signal ends it. It talks to the Databento host only, with no
+ * fetch it has no 300 s idle-body limit; only init.signal ends it. It talks to Databento hosts only, with no
  * redirects, so the key cannot be sent anywhere else. `requestImpl` is a test seam.
  */
 function httpsFetch(url, init = {}, requestImpl = https.request) {
   const target = new URL(url);
-  if (target.protocol !== 'https:' || target.hostname !== API_HOST) {
+  if (target.protocol !== 'https:' || !DOWNLOAD_HOSTS.has(target.hostname)) {
     return Promise.reject(new Error(`refusing to send a request to ${target.hostname}`));
   }
   const headers = { ...init.headers };
@@ -307,6 +316,88 @@ function createClient({
       }
       throw new Error(`Databento ${last} (after ${MAX_ATTEMPTS} attempts; a retried request may be billed again)`);
     },
+    /**
+     * Submits one batch job (CSV, no compression, one file) and returns its id. One try only: a second submit could
+     * create and bill a second job. `hooks` has before() (cap check and a 'pending' ledger entry) and record(status)
+     * for a request that failed or was refused; on success the caller saves the id first and settles the entry.
+     */
+    async submitJob(r, hooks) {
+      const body = new URLSearchParams({
+        ...requestParams(r), ...DOWNLOAD_FORMAT, compression: 'none', split_duration: 'none', delivery: 'download',
+      });
+      hooks.before();
+      const got = await once(`${BASE_URL}/batch.submit_job`, { method: 'POST', body }, REQUEST_TIMEOUT_MS);
+      if (!got.res) {
+        hooks.record(got.status >= 400 && got.status < 500 ? 'refused' : 'failed');
+        throw new Error(`Databento ${got.error}; no job id was saved, so check the account's batch jobs before ` +
+          'running again');
+      }
+      const job = await got.res.json().catch(() => null);
+      if (!job || typeof job.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(job.id)) {
+        hooks.record('failed');
+        throw new Error('Databento answered batch.submit_job without a usable job id; check the account\'s batch ' +
+          'jobs and add the id to jobs.json by hand');
+      }
+      return job.id;
+    },
+    /** The account's batch jobs: [{ id, state, ... }] with state queued, processing, done or expired. */
+    async listJobs() {
+      const qs = new URLSearchParams({ states: 'queued,processing,done,expired' }).toString();
+      return getJson(`${BASE_URL}/batch.list_jobs?${qs}`, 'the batch job list');
+    },
+    /** The files of a job: [{ filename, size, hash, urls: { https } }]. */
+    async listFiles(jobId) {
+      const qs = new URLSearchParams({ job_id: jobId }).toString();
+      return getJson(`${BASE_URL}/batch.list_files?${qs}`, 'the batch file list');
+    },
+    /**
+     * Streams one batch file to `dest.part`, checks its size and, when the list gives `sha256:<hex>`, its hash, then
+     * renames it. Re-downloading a batch file is free for 30 days, so a failure is retried up to MAX_ATTEMPTS times.
+     */
+    async downloadFile(file, dest) {
+      const name = redact(String(file && file.filename));
+      let url;
+      try {
+        url = new URL(file.urls.https);
+      } catch (err) {
+        throw new Error(`Databento's file list gives no usable https URL for ${name}; not downloaded`);
+      }
+      if (!Number.isInteger(file.size) || file.size < 0) {
+        throw new Error(`Databento's file list gives no usable size for ${name}; not downloaded`);
+      }
+      if (url.protocol !== 'https:' || !DOWNLOAD_HOSTS.has(url.hostname) || !url.pathname.startsWith(BATCH_PATH)) {
+        throw new Error(`Databento gave a batch file URL that is not under ${BATCH_PATH} on a Databento host ` +
+          `(${redact(url.hostname)}); not downloaded`);
+      }
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const part = `${dest}.part`;
+      const wanted = /^sha256:([0-9a-f]{64})$/i.exec(String(file.hash));
+      let last = 'no attempt made';
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        const got = await once(url, { method: 'GET' }, DOWNLOAD_TIMEOUT_MS);
+        if (!got.res) {
+          last = got.error;
+          if (got.status !== 0 && !retryable(got.status)) throw new Error(`Databento ${last}`);
+        } else {
+          try {
+            const stream = got.res.body instanceof Readable ? got.res.body : Readable.fromWeb(got.res.body);
+            const got2 = await streamToFile(stream, part, file.size);
+            if (got2.bytes !== file.size) {
+              throw new Error(`size ${got2.bytes} bytes, the file list says ${file.size}`);
+            }
+            if (wanted && got2.sha256 !== wanted[1].toLowerCase()) throw new Error('sha256 differs from the file list');
+            fs.renameSync(part, dest);
+            return { bytes: got2.bytes, hashChecked: Boolean(wanted) };
+          } catch (err) {
+            fs.rmSync(part, { force: true });
+            last = `batch file download failed: ${describeError(err, redact)}`;
+          }
+        }
+        if (attempt < MAX_ATTEMPTS) await sleep(1000 * attempt);
+      }
+      throw new Error(`Databento ${last} (after ${MAX_ATTEMPTS} attempts; the job stays saved, so --resume ` +
+        'downloads it again at no charge)');
+    },
     redact,
   };
 }
@@ -409,6 +500,71 @@ function removePartFiles(rawDir) {
   }
 }
 
+const JOBS_FILE = 'jobs.json';
+const BATCH_POLL_MS = 15000;
+const BATCH_MAX_POLLS = 100;
+
+/** Saved batch jobs in <rawDir>/jobs.json: { jobs: { "<root>/<file name>": { id, cost_usd, submitted_at } } }. */
+function openJobs(rawDir) {
+  const file = path.join(rawDir, JOBS_FILE);
+  let jobs = {};
+  if (fs.existsSync(file)) {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    jobs = parsed && parsed.jobs;
+    const bad = !jobs || typeof jobs !== 'object' || Array.isArray(jobs) || Object.values(jobs).some(
+      (j) => !j || typeof j.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(j.id) ||
+        !Number.isFinite(j.cost_usd) || j.cost_usd < 0
+    );
+    if (bad) throw new Error(`${JOBS_FILE} is not a valid job list (entries of id and cost_usd >= 0)`);
+  }
+  return {
+    get: (key) => jobs[key],
+    set(key, job) {
+      jobs[key] = job;
+      fs.mkdirSync(rawDir, { recursive: true });
+      fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ jobs }, null, 2)}\n`);
+      fs.renameSync(`${file}.tmp`, file);
+    },
+  };
+}
+
+/** Polls batch.list_jobs until the job is done. Bounded: BATCH_MAX_POLLS polls, then it stops and says how to go on. */
+async function waitForJob(client, id, { sleep, log, pollMs = BATCH_POLL_MS, maxPolls = BATCH_MAX_POLLS }) {
+  for (let poll = 1; ; poll++) {
+    const jobs = await client.listJobs();
+    const job = Array.isArray(jobs) ? jobs.find((j) => j && j.id === id) : undefined;
+    if (!job) throw new Error(`batch job ${id} is not in the job list; check the account, then fix jobs.json`);
+    log(`batch job ${id}: ${job.state} (poll ${poll} of ${maxPolls})`);
+    if (job.state === 'done') return;
+    if (job.state === 'expired') {
+      throw new Error(`batch job ${id} expired (files are kept 30 days); remove its entry from jobs.json to submit ` +
+        'a new job, which is billed again');
+    }
+    if (job.state !== 'queued' && job.state !== 'processing') {
+      throw new Error(`batch job ${id} is in the unexpected state ${JSON.stringify(job.state)}`);
+    }
+    if (poll >= maxPolls) {
+      throw new Error(`batch job ${id} is still ${job.state} after ${maxPolls} polls; run again with --resume ` +
+        '(the job is saved and is not submitted again)');
+    }
+    await sleep(pollMs);
+  }
+}
+
+async function streamToFile(stream, part, limit) {
+  const hash = crypto.createHash('sha256');
+  let bytes = 0;
+  const counter = new Transform({
+    transform(chunk, enc, done) {
+      hash.update(chunk);
+      bytes += chunk.length;
+      done(bytes > limit ? new Error(`more than the ${limit} bytes the file list says`) : null, chunk);
+    },
+  });
+  await pipeline(stream, counter, fs.createWriteStream(part));
+  return { bytes, sha256: hash.digest('hex') };
+}
+
 /**
  * Runs the whole job and returns { total, requests, manifest }. `deps` (tests) can set client, apiKey, now, log.
  * With --convert-only it makes no request and needs no key: it rebuilds <out> from a complete <out>.raw.
@@ -441,6 +597,9 @@ async function run(options, deps = {}) {
   const client = deps.client || createClient({ apiKey });
   const nowMs = () => (deps.now === undefined ? Date.now() : deps.now);
   const ledger = openLedger(rawDir);
+  const jobs = openJobs(rawDir);
+  const sleep = deps.sleep || ((ms) => new Promise((done) => setTimeout(done, ms)));
+  const batched = (r) => settings.batch && r.schema === 'ohlcv-1m';
   const finalPath = (r) => path.join(rawDir, r.root, r.name);
   const keyOf = (r) => `${r.root}/${r.name}`;
   log(`spend ledger: $${ledger.total().toFixed(4)} counted in ${rel(path.join(rawDir, SPEND_FILE))}`);
@@ -456,8 +615,15 @@ async function run(options, deps = {}) {
 
   let total = 0;
   for (const r of todo) {
-    r.cost = await client.getCost(r);
     r.source = 'this-run';
+    const saved = batched(r) ? jobs.get(keyOf(r)) : undefined;
+    if (saved) {
+      r.cost = saved.cost_usd;
+      r.jobId = saved.id;
+      log(`job ${saved.id} already submitted for ${keyOf(r)}: not submitted again, not billed again`);
+      continue;
+    }
+    r.cost = await client.getCost(r);
     total += r.cost;
     log(`cost ${r.root} ${r.name}: $${r.cost.toFixed(4)}`);
   }
@@ -496,7 +662,25 @@ async function run(options, deps = {}) {
           ledger.settle(open, status);
         },
       };
-      await client.download(r, finalPath(r), hooks);
+      if (!batched(r)) {
+        await client.download(r, finalPath(r), hooks);
+        continue;
+      }
+      if (!r.jobId) {
+        // Billed at submit, once: the id is saved before anything else, so a kill never causes a second submit.
+        r.jobId = await client.submitJob(r, hooks);
+        jobs.set(keyOf(r), { id: r.jobId, cost_usd: r.cost, submitted_at: new Date(nowMs()).toISOString() });
+        hooks.record('finished');
+        log(`submitted batch job ${r.jobId} for ${keyOf(r)} (saved in ${JOBS_FILE})`);
+      }
+      await waitForJob(client, r.jobId, { sleep, log, pollMs: deps.pollMs, maxPolls: deps.maxPolls });
+      const files = (await client.listFiles(r.jobId)).filter((f) => f && /\.csv$/i.test(f.filename));
+      if (files.length !== 1) {
+        throw new Error(`batch job ${r.jobId} lists ${files.length} CSV files, expected 1; nothing downloaded`);
+      }
+      const got = await client.downloadFile(files[0], finalPath(r));
+      log(`downloaded ${keyOf(r)} from job ${r.jobId}: ${got.bytes} bytes, ` +
+        `${got.hashChecked ? 'sha256 checked' : 'no sha256 in the file list'}`);
     }
   } finally {
     log(`spend ledger: $${ledger.total().toFixed(4)}`);
@@ -507,7 +691,7 @@ async function run(options, deps = {}) {
     spend_ledger_total_usd: ledger.total(),
     requests: requests.map((x) => ({
       root: x.root, schema: x.schema, start: dayString(x.start), end: dayString(x.end),
-      cost_usd: x.cost === undefined ? null : x.cost, source: x.source,
+      cost_usd: x.cost === undefined ? null : x.cost, source: x.source, ...(x.jobId ? { job_id: x.jobId } : {}),
     })),
   };
   fs.writeFileSync(path.join(rawDir, FETCH_INFO_FILE), `${JSON.stringify(info, null, 2)}\n`);
@@ -533,5 +717,5 @@ if (require.main === module) {
 
 module.exports = {
   parseArgs, resolveOptions, planRequests, requestParams, createClient, run, redactor, httpsFetch, openLedger,
-  checkAvailable, MAX_COST_CEILING_USD,
+  openJobs, waitForJob, checkAvailable, MAX_COST_CEILING_USD,
 };

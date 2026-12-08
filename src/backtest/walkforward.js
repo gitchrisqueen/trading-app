@@ -46,10 +46,13 @@ const TUNABLE_KEYS = Object.freeze([
     'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'exitRules', 'exitPlan',
     'trailMode', 'entryMode', 'stopBufferTicks', 'stopBufferAtr', 'timeStopBars', 'partialTarget',
     'slowTrendGate', 'zoneTradeMode', 'fundingFilter', 'minRiskCostMultiple', 'metaLabel', 'timeframes',
+    'otaLimitMinScore', 'otaConfirmMinScore', 'otaTimeMaxBars', 'otaProfitFullR', 'otaProfitPartR',
+    'otaStackGapFraction',
 ]);
 const FIXED_KEYS = Object.freeze({
     ...Object.fromEntries(WINDOW_KEYS.map(key => [key, 'the walk-forward sets it per window'])),
     data: 'base sets the market data',
+    datedFutures: 'base sets the dated-futures contracts the market data comes from',
     instrument: 'base sets the market instrument',
     instrumentSpec: 'base sets the market instrument spec',
     venue: 'base sets the market venue',

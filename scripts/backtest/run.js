@@ -39,6 +39,9 @@ const trials = require('../../src/backtest/trials');
 // V01c: a run on an instrument the venue does not list (ETH-PERPETUAL) carries its own spec and deposit
 const {loadInstrumentSpec, validateSpec} = require('../../src/backtest/instruments');
 const holdout = require('../../src/backtest/holdout');
+// Deribit dated futures (issue #410, docs/dated-futures.md): a config with `datedFutures` replays their continuous
+// series
+const datedRun = require('../../src/backtest/datedrun');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MINUTE_MS = 60000;
@@ -57,9 +60,14 @@ const OPTIONAL_EXIT_OFF = {timeStopBars: 0, partialTarget: null};
 const GATE_KEYS = ['slowTrendGate', 'fundingFilter', 'minRiskCostMultiple', 'metaLabel'];
 // Sizing keys written into the normalised config and the engine parameters only when set (V09)
 const OPTIONAL_SIZING_KEYS = ['riskSizing'];
+// The `ota` score mode's parameters (issue #445, docs/plans/ota-core-alignment.md section 7): written into the
+// normalised config and the engine parameters only when set, so a config without them hashes as before. They are
+// refused unless `scoreMode` is 'ota' (anywhere else they would change the hash and nothing else).
+const OPTIONAL_OTA_KEYS = ['otaLimitMinScore', 'otaConfirmMinScore', 'otaTimeMaxBars', 'otaProfitFullR',
+    'otaProfitPartR', 'otaStackGapFraction'];
 const ZONE_ONLY_KEYS = ['timeframes', 'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode',
     'sizingMode', 'marketSetup'].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS,
-    OPTIONAL_SIZING_KEYS);
+    OPTIONAL_SIZING_KEYS, OPTIONAL_OTA_KEYS);
 const BROKER_KEYS = ['fillRule', 'penetrateTicks', 'slippageTicks', 'sameBarMode', 'restingGapFill', 'makerFee',
     'takerFee', 'fundingRate8h'];
 // Every key the run command accepts. A test requires each one to be classified as tunable or fixed for a walk-forward
@@ -73,8 +81,8 @@ const RUN_CONFIG_KEYS = Object.freeze([
     'instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
     'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
     'zoneTradeMode', 'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory', 'carry', 'instrumentSpec',
-    'startingEquity',
-].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS, OPTIONAL_SIZING_KEYS));
+    'startingEquity', 'datedFutures',
+].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS, OPTIONAL_SIZING_KEYS, OPTIONAL_OTA_KEYS));
 
 function usage() {
     return 'Usage: npm run backtest -- --config <file.json> [--out <dir>] [--run-id <name>] [--quiet] ' +
@@ -119,6 +127,7 @@ function parseTime(value, label) {
  */
 function normaliseConfig(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
+    if (raw.datedFutures !== undefined) return normaliseDatedConfig(raw);
     if (raw.instrumentSpec !== undefined || raw.startingEquity !== undefined) return normaliseSpecConfig(raw);
     for (const key of Object.keys(raw)) {
         if (!RUN_CONFIG_KEYS.includes(key)) throw new Error(`Unknown config key ${key}`);
@@ -207,11 +216,19 @@ function normaliseConfig(raw) {
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
-    // `scoreMode: 'ota'` (issue #421) needs the spec scoring, freshness and exit rules and refuses Plan #2 (P21):
-    // refuse it here, at the config, rather than when the replay builds its engine
+    // The ota parameters (issue #445): only the ones set, and only under scoreMode 'ota'
+    const otaParams = {};
+    for (const key of OPTIONAL_OTA_KEYS) {
+        if (raw[key] === undefined) continue;
+        if (scoreMode !== 'ota') throw new Error(`Config ${key} needs scoreMode 'ota'`);
+        otaParams[key] = raw[key];
+    }
+    // `scoreMode: 'ota'` (issue #421) needs the spec scoring, freshness and exit rules and refuses Plan #2 (P21), and
+    // its parameters are checked as at start-up: refuse it here, at the config, rather than when the replay builds
+    // its engine
     try {
         assertScoringRules(createParams({scoringRules: scoringRules, scoreMode: scoreMode,
-            freshnessRules: freshnessRules, ...exitParams}), true);
+            freshnessRules: freshnessRules, ...exitParams, ...otaParams}), true);
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
@@ -254,10 +271,62 @@ function normaliseConfig(raw) {
         sizingMode: sizingMode,
         marketSetup: marketSetup,
     }, exitParams, sizingParams, funding, zoneMode,
-    gate,
+    gate, otaParams,
     normaliseFundingFilter(raw),
     normaliseMinRiskCost(raw),
     normaliseMetaLabel(raw));
+}
+
+/**
+ * A config for the continuous series of Deribit dated futures (issue #410, docs/dated-futures.md): `datedFutures:
+ * {root}` names the folder the fetcher wrote the contracts to (default `data/deribit`) and replaces `data`. The zones
+ * strategy only, with the settings that hold on a back-adjusted series: the filters that read a price ratio, funding or
+ * a volatility of returns, and the legacy sizing, are refused; dated futures have no funding. The rest is validated by
+ * the ordinary path, so every other key means what it means for the perpetual. The normalised config has no `data`
+ * and no `instrumentSpec`: the instrument is `BTC-DATED` and its spec is the dated contracts' (datedrun.js).
+ */
+function normaliseDatedConfig(raw) {
+    const d = raw.datedFutures;
+    if (d === null || typeof d !== 'object' || Array.isArray(d)) {
+        throw new Error('Config datedFutures must be an object: {root: <folder of the fetched contracts>}');
+    }
+    for (const key of Object.keys(d)) {
+        if (key !== 'root') throw new Error(`Unknown datedFutures setting ${key}`);
+    }
+    const root = d.root === undefined ? datedRun.DEFAULT_ROOT : d.root;
+    if (typeof root !== 'string' || root === '') throw new Error('Config datedFutures.root must be a folder path');
+    for (const key of Object.keys(raw)) {
+        if (!RUN_CONFIG_KEYS.includes(key)) throw new Error(`Unknown config key ${key}`);
+    }
+    for (const key of ['data', 'instrumentSpec', 'startingEquity']) {
+        if (raw[key] !== undefined) {
+            throw new Error(`Config datedFutures takes no ${key}: it reads the contracts from datedFutures.root, ` +
+                `as the instrument ${datedRun.INSTRUMENT}`);
+        }
+    }
+    if (raw.instrument !== undefined && raw.instrument !== datedRun.INSTRUMENT) {
+        throw new Error(`Config datedFutures trades ${datedRun.INSTRUMENT}, not ${raw.instrument}`);
+    }
+    if (raw.strategy !== undefined && raw.strategy !== 'zones') {
+        throw new Error('Config datedFutures runs the zones strategy only');
+    }
+    if (raw.fundingHistory !== undefined || (raw.broker && raw.broker.fundingRate8h)) {
+        throw new Error('Config datedFutures has no funding: dated futures pay none');
+    }
+    for (const key of GATE_KEYS.concat(OPTIONAL_SIZING_KEYS)) {
+        if (raw[key] !== undefined) {
+            throw new Error(`Config ${key} is not supported on a dated-futures series (docs/dated-futures.md)`);
+        }
+    }
+    if (raw.sizingMode !== undefined && raw.sizingMode !== 'spec') {
+        throw new Error("Config datedFutures sizes with sizingMode 'spec' only: legacy sizing reads the adjusted " +
+            'price');
+    }
+    const {datedFutures, ...rest} = raw;
+    const config = normaliseConfig(Object.assign(rest, {data: {manifest: datedRun.INSTRUMENT},
+        instrument: datedRun.INSTRUMENT}));
+    delete config.data;
+    return Object.assign(config, {datedFutures: {root: root}});
 }
 
 /**
@@ -427,6 +496,8 @@ function engineParams(config) {
         ...(config.metaLabel ? {metaLabel: config.metaLabel} : {}),
         ...Object.fromEntries(OPTIONAL_SIZING_KEYS.filter((key) => config[key] !== undefined)
             .map((key) => [key, config[key]])),
+        ...Object.fromEntries(OPTIONAL_OTA_KEYS.filter((key) => config[key] !== undefined)
+            .map((key) => [key, config[key]])),
         ...minRiskCostParams(config)};
 }
 
@@ -446,7 +517,8 @@ function resolveCosts(config) {
     const b = config.broker;
     const pick = (key, fallback) => (b[key] !== undefined ? b[key] : fallback);
     const venue = HistoricalDataConnector.VENUES[config.venue];
-    const spec = config.instrumentSpec || venue.instruments.find(i => i.name === config.instrument);
+    const spec = config.datedFutures ? datedRun.datedRunSpec() : (config.instrumentSpec ||
+        venue.instruments.find(i => i.name === config.instrument));
     return {
         broker: {
             fillRule: pick('fillRule', 'trade_through'), penetrateTicks: pick('penetrateTicks', 2),
@@ -499,6 +571,7 @@ function commonFolder(files) {
  * hash of this copy; the manifest and funding hashes in the record are what identify the data.
  */
 function portableConfig(config, dataRoot) {
+    if (config.datedFutures) return portableDatedConfig(config, dataRoot);
     const files = [config.data.manifest, config.fundingHistory].filter(p => typeof p === 'string');
     const outside = files.filter(p => path.isAbsolute(p) && !isInside(REPO_ROOT, p));
     const root = dataRoot ? path.resolve(dataRoot) : commonFolder(outside);
@@ -513,12 +586,40 @@ function portableConfig(config, dataRoot) {
     return out;
 }
 
+/** The dated-futures folder as the trial record stores it: relative to the repo, or to `dataRoot`, as above. */
+function portableDatedConfig(config, dataRoot) {
+    const folder = config.datedFutures.root;
+    let root = folder;
+    if (path.isAbsolute(folder)) {
+        const base = isInside(REPO_ROOT, folder) ? REPO_ROOT :
+            (dataRoot ? path.resolve(dataRoot) : path.dirname(folder));
+        root = isInside(base, folder) ? posixRelative(base, folder) : folder;
+    }
+    return Object.assign({}, config, {datedFutures: Object.assign({}, config.datedFutures, {root: root})});
+}
+
+/** The first epoch ms a dated-futures run loads: the replay start less the engine's warm-up. */
+function datedLoadFrom(config) {
+    return warmupStart(Date.parse(config.from), config.timeframes);
+}
+
 /** What the `started` trial record carries about a run (docs/eval-trials.md). Reads the data manifest only. */
 function trialInput(config, configHash, runId, meta) {
-    const manifestText = fs.readFileSync(config.data.manifest);
-    const manifest = JSON.parse(manifestText.toString('utf8'));
-    const files = {};
-    for (const name of Object.keys(manifest.files || {})) files[name] = manifest.files[name].sha256;
+    let dataHash;
+    let files = {};
+    if (config.datedFutures) {
+        // The contracts the range reads: checked against the holdout before a manifest is opened
+        const from = datedLoadFrom(config);
+        datedRun.assertResearchRange(from, Date.parse(config.to));
+        const read = datedRun.provenance({root: config.datedFutures.root, from: from, to: Date.parse(config.to)});
+        dataHash = read.manifest_sha256;
+        files = read.files;
+    } else {
+        const manifestText = fs.readFileSync(config.data.manifest);
+        const manifest = JSON.parse(manifestText.toString('utf8'));
+        for (const name of Object.keys(manifest.files || {})) files[name] = manifest.files[name].sha256;
+        dataHash = crypto.createHash('sha256').update(manifestText).digest('hex');
+    }
     const bench = BENCHMARKS[config.strategy];
     const isBench = bench !== undefined;
     // A benchmark has its own parameters (every one written out by normaliseConfig) and one daily decision
@@ -534,7 +635,7 @@ function trialInput(config, configHash, runId, meta) {
         params: params, instrument: config.instrument, venue: config.venue, from: config.from, to: config.to,
         timeframes: timeframes, timeframePreset: isBench ? 'custom' : timeframePreset(config.timeframes), costs: costs,
         // The funding file changes results too, so its hash is recorded beside the bars' (docs/benchmark-tsmom.md)
-        data: Object.assign({manifest_sha256: crypto.createHash('sha256').update(manifestText).digest('hex'),
+        data: Object.assign({manifest_sha256: dataHash,
             files: files}, config.fundingHistory ? {funding_sha256: sha256File(config.fundingHistory)} : {}),
     };
 }
@@ -644,6 +745,9 @@ function checkRun(config, {out = 'runs', runId, evalDir, trial} = {}) {
     if (!trial) {
         throw new trials.TrialError('A backtest needs a trial for the trial ledger (family, purpose)', 'NO_TRIAL');
     }
+    if (config.datedFutures) {
+        throw new Error('A dated-futures run is not part of a portfolio: run it with npm run backtest');
+    }
     const venue = HistoricalDataConnector.VENUES[config.venue];
     if (!config.instrumentSpec && !venue.instruments.some(i => i.name === config.instrument)) {
         throw new Error(`Instrument ${config.instrument} is not listed for venue ${config.venue}: give ` +
@@ -671,6 +775,14 @@ function checkRun(config, {out = 'runs', runId, evalDir, trial} = {}) {
     return {configHash, runId: id};
 }
 
+/** The `data` section of a dated-futures run's manifest: what was read, by contract. */
+function datedData(config, loadFrom, replayTo, connector) {
+    const read = datedRun.provenance({root: config.datedFutures.root, from: loadFrom, to: replayTo});
+    return {manifest: config.datedFutures.root, manifest_sha256: read.manifest_sha256, files: read.files,
+        contracts: read.contracts, loaded_from: new Date(loadFrom).toISOString(),
+        bars_loaded: connector.store.length, manifest_gaps: read.manifest_gaps};
+}
+
 async function replay(config, configHash, id, dir, state, {log, evalDir, trialInfo, git}) {
     const replayFrom = Date.parse(config.from);
     const replayTo = Date.parse(config.to);
@@ -686,30 +798,42 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         Object.assign(broker, {depositBTC: undefined,
             deposits: {[config.instrumentSpec.settlementCurrency]: config.startingEquity}});
     }
+    const dated = config.datedFutures !== undefined;
     let funding = null;
-    if (config.fundingHistory) {
-        // Funding is accounting, not a signal: the series is read for the replay range only, through the guard
-        funding = loadFundingSeries({file: config.fundingHistory, from: replayFrom, to: replayTo, evalDir});
-        broker.fundingSeries = funding.series;
+    let signalRows = null;
+    let filterRows = null;
+    let connector;
+    if (dated) {
+        // Dated futures: the engine reads the adjusted series, the broker the held contract's bars. The loader gets
+        // the root and the range only: `evalDir` is for tests and is not forwarded (docs/dated-futures.md)
+        connector = datedRun.prepare({root: config.datedFutures.root, loadFrom: loadFrom, replayFrom: replayFrom,
+            replayTo: replayTo, timeframes: [config.timeframes.HTF, config.timeframes.ITF, config.timeframes.LTF],
+            broker: broker}).connector;
+    } else {
+        if (config.fundingHistory) {
+            // Funding is accounting, not a signal: the series is read for the replay range only, through the guard
+            funding = loadFundingSeries({file: config.fundingHistory, from: replayFrom, to: replayTo, evalDir});
+            broker.fundingSeries = funding.series;
+        }
+        // The carry benchmark reads funding as its signal: the raw rows from its look-back on, through the same guard
+        signalRows = config.strategy === 'carry' ? loadFundingRows({file: config.fundingHistory,
+            from: carry.fundingFrom(replayFrom, config.carry), to: replayTo, evalDir}) : null;
+        // The funding-decile filter (V04) reads the raw rows from its window back, through the same guard
+        filterRows = config.fundingFilter ? loadFundingRows({file: config.fundingHistory,
+            from: fundingFilter.fundingFrom(replayFrom), to: replayTo, evalDir}) : null;
+        connector = new HistoricalDataConnector({
+            instrument: config.instrument,
+            instrumentSpec: config.instrumentSpec,
+            venue: venue,
+            timeframes: isBench ? [bench.TIMEFRAME] :
+                [config.timeframes.HTF, config.timeframes.ITF, config.timeframes.LTF],
+            replayFrom: replayFrom,
+            data: {manifestPath: config.data.manifest, from: loadFrom, to: replayTo},
+            holdout: {purpose: 'research'},
+            evalDir: evalDir,
+            broker: broker,
+        });
     }
-    // The carry benchmark reads funding as its signal: the raw rows from its look-back on, through the same guard
-    const signalRows = config.strategy === 'carry' ? loadFundingRows({file: config.fundingHistory,
-        from: carry.fundingFrom(replayFrom, config.carry), to: replayTo, evalDir}) : null;
-    // The funding-decile filter (V04) reads the raw rows from its window back, through the same guard
-    const filterRows = config.fundingFilter ? loadFundingRows({file: config.fundingHistory,
-        from: fundingFilter.fundingFrom(replayFrom), to: replayTo, evalDir}) : null;
-    const connector = new HistoricalDataConnector({
-        instrument: config.instrument,
-        instrumentSpec: config.instrumentSpec,
-        venue: venue,
-        timeframes: isBench ? [bench.TIMEFRAME] :
-            [config.timeframes.HTF, config.timeframes.ITF, config.timeframes.LTF],
-        replayFrom: replayFrom,
-        data: {manifestPath: config.data.manifest, from: loadFrom, to: replayTo},
-        holdout: {purpose: 'research'},
-        evalDir: evalDir,
-        broker: broker,
-    });
     state.connector = connector;
     if (connector.dataStart > loadFrom) {
         throw new HistoricalDataConnector.WarmupError(`Warm-up data too short: the run needs 1-minute data from ` +
@@ -717,18 +841,19 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
             `${Number.isFinite(connector.dataStart) ? new Date(connector.dataStart).toISOString() : 'nowhere'}`);
     }
     // Provenance is read before the replay, so a bad manifest entry fails before any work is done
-    const data = Object.assign(dataHashes(config.data.manifest, connector.store.meta.files), {
-        loaded_from: new Date(loadFrom).toISOString(),
-        bars_loaded: connector.store.length,
-        manifest_gaps: connector.store.meta.manifestGaps,
-    }, funding ? {funding: {file: config.fundingHistory, sha256: sha256File(config.fundingHistory),
-        rows_used: funding.rows,
-        first: funding.first_ms === null ? null : new Date(funding.first_ms).toISOString(),
-        end: funding.last_ms === null ? null : new Date(funding.last_ms).toISOString(),
-        ...(signalRows ? {signal_rows: signalRows.length, signal_from: new Date(carry.fundingFrom(replayFrom,
-            config.carry)).toISOString()} : {}),
-        ...(filterRows ? {filter_rows: filterRows.length, filter_from: new Date(fundingFilter.fundingFrom(replayFrom))
-            .toISOString()} : {})}} : {});
+    const data = dated ? datedData(config, loadFrom, replayTo, connector) :
+        Object.assign(dataHashes(config.data.manifest, connector.store.meta.files), {
+            loaded_from: new Date(loadFrom).toISOString(),
+            bars_loaded: connector.store.length,
+            manifest_gaps: connector.store.meta.manifestGaps,
+        }, funding ? {funding: {file: config.fundingHistory, sha256: sha256File(config.fundingHistory),
+            rows_used: funding.rows,
+            first: funding.first_ms === null ? null : new Date(funding.first_ms).toISOString(),
+            end: funding.last_ms === null ? null : new Date(funding.last_ms).toISOString(),
+            ...(signalRows ? {signal_rows: signalRows.length, signal_from: new Date(carry.fundingFrom(replayFrom,
+                config.carry)).toISOString()} : {}),
+            ...(filterRows ? {filter_rows: filterRows.length, filter_from: new Date(fundingFilter.fundingFrom(
+                replayFrom)).toISOString()} : {})}} : {});
     const loaded = process.hrtime.bigint();
     log(`Loaded ${connector.store.length} 1-minute bars (warm-up from ${new Date(loadFrom).toISOString()})`);
 
@@ -771,6 +896,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         config_sha256: configHash,
         data: data,
         git: git,
+        ...(dated ? {dated: datedRun.summarise(connector)} : {}),
         ledger_sha256: result.ledgerHash,
         requests_sha256: hashJson(result.requests),
         rejections_sha256: hashJson(result.rejections),

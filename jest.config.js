@@ -317,10 +317,10 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // CME futures read guard (issue #423): measured 100 / 98.41 / 100 / 100.
+        // CME futures read guard (issues #423, #443): measured 100 / 100 / 100 / 100.
         "**/src/backtest/futuresguard.js": {
             "statements": 99,
-            "branches": 97,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
@@ -716,6 +716,14 @@ module.exports = {
         "**/src/backtest/dateddata.js": {
             "statements": 99,
             "branches": 90,
+            "functions": 99,
+            "lines": 99
+        },
+        // Dated-futures replay: the connector, the broker and the series cut to ticks (issue #410).
+        // Measured 100 / 89.88 / 100 / 100 (both of its test files).
+        "**/src/backtest/datedrun.js": {
+            "statements": 99,
+            "branches": 88,
             "functions": 99,
             "lines": 99
         },

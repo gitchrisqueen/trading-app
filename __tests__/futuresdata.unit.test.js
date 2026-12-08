@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { loadFuturesBars } = require('../src/backtest/futuresguard');
 const data = require('../src/backtest/futuresdata');
 const { loadBars } = require('../src/backtest/barstore');
 
@@ -185,7 +186,11 @@ describe('writeDataset and the loader', () => {
     expect(top.summary).toMatchObject({ contracts: 1, bar_rows: 2, settlements: 1, dropped_bar_rows: 0 });
     expect(fs.readFileSync(path.join(dir, 'definitions.csv'), 'utf8')).toContain('ESZ5,100,ES,');
     expect(fs.readFileSync(path.join(dir, 'settlements.csv'), 'utf8')).toContain('ESZ5,100,2025-11-28,5001,3');
-    const loaded = loadBars({ manifestPath: path.join(dir, 'ES', 'ESZ5', 'manifest.json') });
+    const manifestPath = path.join(dir, 'ES', 'ESZ5', 'manifest.json');
+    expect(JSON.parse(fs.readFileSync(manifestPath, 'utf8'))).toMatchObject({ dataset: 'cme-futures-1', root: 'ES' });
+    // the generic loader refuses the converter's own output (issue #442); the futures guard reads it
+    expect(() => loadBars({ manifestPath })).toThrow(expect.objectContaining({ code: 'FUTURES_GUARDED' }));
+    const loaded = loadFuturesBars({ manifestPath, to: Date.UTC(2025, 11, 1) });
     expect(loaded.length).toBe(2);
     expect(loaded.close[1]).toBe(5001);
     expect(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).format).toBe('cme-futures-1');

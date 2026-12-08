@@ -22,6 +22,8 @@ const {computeMetrics} = require('./metrics');
 const {computeRiskMetrics, usdView, equityPoints, dailyReturns} = require('./riskmetrics');
 const {hashJsonArray, readJsonArray} = require('./jsonarray');
 const {validateSpec} = require('./instruments');
+const datedRun = require('./datedrun');
+const {BTC_DATED} = require('./datedfutures');
 
 const MINUTE_MS = 60000;
 // SimBroker's taker rate for a legacy BTC-PERPETUAL config (src/backtest/simbroker.js DEFAULT_TAKER_FEE)
@@ -50,6 +52,9 @@ function checkHash(name, value, expected, caveats) {
 
 /** The instrument's contract type and settlement currency from the venue config. */
 function resolveSpec(config, venues = HistoricalDataConnector.VENUES) {
+    if (config.datedFutures) {                                 // the continuous dated-futures series (datedrun.js)
+        return {name: datedRun.INSTRUMENT, inverse: true, settlementCurrency: 'BTC', takerFee: BTC_DATED.takerFee};
+    }
     if (config.instrumentSpec) {                               // a run given its own spec (V01c), e.g. ETH-PERPETUAL
         const own = validateSpec(config.instrumentSpec, 'run config instrumentSpec');
         return {name: own.name, inverse: own.inverse, settlementCurrency: own.settlementCurrency,
@@ -362,10 +367,13 @@ function generateReport(runDir, options = {}) {
     let bars = null;
     let mark = null;
     try {
-        const load = options.loadHistory || HistoricalDataConnector.loadHistory;
-        bars = load({manifestPath: config.data.manifest, from: window.from_ms, to: window.to_ms,
-            holdout: {purpose: 'research'}});
-        if (fs.existsSync(config.data.manifest) && crypto.createHash('sha256')
+        // A dated-futures run reads the held contract's own bars: marks and excursions are in the broker's prices
+        const load = options.loadHistory || (config.datedFutures ?
+            () => datedRun.rawBars({root: config.datedFutures.root, from: window.from_ms, to: window.to_ms}) :
+            HistoricalDataConnector.loadHistory);
+        bars = load({manifestPath: config.datedFutures ? undefined : config.data.manifest, from: window.from_ms,
+            to: window.to_ms, holdout: {purpose: 'research'}});
+        if (!config.datedFutures && fs.existsSync(config.data.manifest) && crypto.createHash('sha256')
             .update(fs.readFileSync(config.data.manifest)).digest('hex') !== manifest.data.manifest_sha256) {
             caveats.push('The data manifest has changed since the run (its sha256 differs from the run manifest).');
         }
@@ -385,7 +393,8 @@ function generateReport(runDir, options = {}) {
         caveats.push('The replay window holds no 1-minute bars: MAE and MFE are empty.');
     }
 
-    const log = buildTradeLog({ledger, requests, rejections, decisions, spec, bars, markToMarket: mark});
+    const log = buildTradeLog({ledger, requests, rejections, decisions, spec, bars, markToMarket: mark,
+        offsetAt: manifest.dated ? datedRun.offsetAtFrom(manifest.dated) : null});
     const funding = manifest.summary.account.funding_modelled;
     const metrics = computeMetrics(log.trades, {seed: options.seed, bootstrapReps: options.bootstrapReps, window,
         unfilledBrackets: log.unfilled.length, fundingModelled: funding});
@@ -414,7 +423,16 @@ function generateReport(runDir, options = {}) {
             'has no R multiple: every trade is excluded from the R metrics. Its short hedges the BTC collateral, so ' +
             'the BTC figures above hold a short-BTC exposure while it is short: read it in USD (the USD section).');
     }
-    if (funding === false) {
+    if (config.datedFutures) {
+        const d = manifest.dated || {};
+        caveats.push('This run trades the continuous series of Deribit dated futures (docs/dated-futures.md). Zones ' +
+            'come from the back-adjusted series, whose prices are the held contract\'s plus a whole number of ticks; ' +
+            'orders, fills, fees and the figures above are on the held contract\'s own prices. Dated futures have no ' +
+            `funding: their cost is the basis, which sits in the prices and in the ${d.rolls_booked || 0} booked ` +
+            `roll(s) (${fmt(d.roll_cost_btc, 6)} BTC in fees and slippage). Price-R excursions of a trade that ` +
+            'spans a roll mix two contracts\' prices, and a stop moved by the engine after a roll can be named a ' +
+            'trail even if it sits at its planned price.');
+    } else if (funding === false) {
         caveats.push('Funding was not modelled: funding is 0 in every trade. Deribit funding is usually positive, ' +
             'so this flatters long positions (docs/backtest-simbroker.md).');
     }

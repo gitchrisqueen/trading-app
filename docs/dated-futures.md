@@ -1,6 +1,6 @@
 # Deribit dated BTC futures: contract rules (issue #402)
 
-The strategy document targets futures; the backtest so far trades only BTC-PERPETUAL. `src/backtest/datedfutures.js` holds the rules for trading Deribit's dated BTC futures instead. It is pure code: no data, no network. Issue #402 is built in four parts: the rules (#408), the history and the adjusted series (#409, the sections "Fetching" and "The continuous series" below), the run path (#410) and the research backtest and report (#411). This file describes each part as it lands.
+The strategy document targets futures; the backtest so far trades only BTC-PERPETUAL. `src/backtest/datedfutures.js` holds the rules for trading Deribit's dated BTC futures instead. It is pure code: no data, no network. Issue #402 is built in four parts: the rules (#408), the history and the adjusted series (#409, the sections "Fetching" and "The continuous series" below), the run path (#410 and #432, the section "Running it" below) and the research backtest and report (#411). This file describes each part as it lands.
 
 ## Contracts
 
@@ -26,7 +26,7 @@ The module checks names and times, not sizes or prices: `rollCost` does not test
 ## Fetching the history
 
 ```bash
-npm run fetch:deribit -- --dated --from 2019-05-01 --to 2025-12-01
+npm run fetch:deribit -- --dated --from 2018-12-01 --to 2025-12-01
 ```
 
 `--dated` turns a research range into the contracts it needs (`datedPlan` in `src/backtest/dateddata.js`, from the roll rule above) and fetches each with the ordinary 1-minute path: `public/get_tradingview_chart_data`, one CSV per month and one `manifest.json` per contract under `data/deribit/<contract>/1/` (gitignored). It needs `--from` and `--to`, takes 1-minute candles only and cannot be combined with `--instrument`, `--instruments` or `--out`. It writes no funding file: dated futures have none.
@@ -64,3 +64,59 @@ What this does not give:
 - Adjusted prices are not on the tick grid. A caller must size, place and cost orders on the `raw*` prices and never round or compare an adjusted price to the grid.
 
 `loadDatedSeries({root, from, to})` in `src/backtest/dateddata.js` does the Deribit half: the plan for the range, the holdout check, `barstore.loadBars` for each contract window (the sha256 of every file is checked there), then `backAdjust`. The contract windows are the ones the fetcher wrote. It throws `DatedDataError` with code `SHORT_SERIES`, and the command to re-run, when the held contract's data ends before its roll (`stoppedBefore`) or the series ends more than one day before `to`, so a run cannot quietly cover less than the range it names. `evalDir` and `loadBarsImpl` are for tests: a run path must never forward them.
+
+## Running it
+
+```bash
+npm run backtest -- --config my-dated-run.json
+```
+
+A config with `datedFutures` replays the dated contracts through the ordinary backtest command. Run it from the repo root: the default `root` is relative to the current folder. The contracts must be fetched first (`npm run fetch:deribit -- --dated`, above), from the warm-up start of the run to its end. The engine reads about 93 days of history before the first replayed bar (93.7 days for the `daily` preset, 93 for `hourly`, measured with `warmupStart` of `src/backtest/runner.js` on 2026-12-08), so a run from 2019-05-01 needs the fetch from 2019-01-27 or earlier:
+
+```bash
+npm run fetch:deribit -- --dated --from 2018-12-01 --to 2025-12-01
+```
+
+If a contract is missing the run stops with `Cannot read the manifest of <contract>` and the fetch command for the range it needs.
+
+```json
+{
+  "family": "dated-futures",
+  "purpose": "daily preset on the dated series, research period",
+  "datedFutures": {"root": "data/deribit"},
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily"
+}
+```
+
+- `datedFutures.root` is the folder the fetcher wrote (default `data/deribit`). It replaces `data`. The instrument is `BTC-DATED`, the continuous series of the held contract; its spec is a dated BTC contract's (tick 2.5 USD, contract size 10 USD, inverse, settled in BTC, taker 0.00035).
+- `timeframes` takes the `daily` and `hourly` presets, or an explicit set, as for the perpetual. Every other key means what it means for the perpetual, with these exceptions, refused with a message: the strategy is `zones` only; there is no `fundingHistory`, `broker.fundingRate8h` or `fundingFilter` (dated futures pay no funding); `slowTrendGate`, `minRiskCostMultiple`, `metaLabel` and `riskSizing` are not supported (they read ratios of the price or a volatility of returns, which the adjusted level does not keep); `sizingMode` is `spec`. A portfolio run refuses a dated series; walk-forward and the benchmarks are not built or tested for one.
+- Research period only. The range goes through the holdout guard before any manifest is opened: a run whose load range (warm-up included) reaches 2025-12-01 00:00 UTC is refused. The run never forwards the loader's test-only options (`evalDir`, `loadBarsImpl`) and does not forward `evalDir` to the guard, so no config folder can open the holdout to a run. A test asserts both.
+
+### Two price spaces
+
+The engine reads the back-adjusted series: zones, signals and every decision come from it. The simulated broker reads the held contract's own bars (`raw*` in "The continuous series"): every order is placed, filled, sized and costed on raw prices. `src/backtest/datedrun.js` is the one place that translates.
+
+- **Ticks.** The adjusted prices are not on the tick grid (a gap of -13.7 USD is not a multiple of 2.5), and the engine rounds stop buffers and targets to the grid while the broker refuses an off-grid order. The run therefore cuts the offset to a whole number of ticks, per bar and from the rolls at or before it (no look-ahead): `adjusted = raw + tickOffset`. An adjusted price is then on the grid when its raw price is, and the raw price of an order is `adjusted - tickOffset`, exact. No adjusted price is ever rounded to the grid or compared to it: an order whose raw price would be off the grid is refused by the broker and recorded as a rejection. The cut series differs from `backAdjust`'s by at most half a tick (1.25 USD) at any bar.
+- **Orders and fills.** An order the engine places at an adjusted price goes to the broker at the raw price; `requests.json` and `ledger.json` hold raw prices only. What the broker reports back (an order's `price`, `stop_price` and `average_price`, the position's `average_price`) reaches the engine as raw plus the offset.
+- **Sizing and equity.** `TradingLogic.toFillPrice` (a connector may define it; the perpetual connectors do not) gives the engine the raw price for the entry and the stop of a bracket and for the USD value of the account. The size is sized on raw prices: on the adjusted level it would be wrong by the square of the ratio of the two levels, a factor that grows with every roll (the run test's scenario, with a basis of 12.5 USD on 505, differs by 5 %).
+- **The trade log.** The engine writes its planned prices into the bracket id (`S:<stop>|E:<entry>|...`). The report subtracts the offset in force when the entry was ordered (`manifest.dated`) before it computes the planned risk and R, so `planned_*` and R are on raw prices.
+
+### Rolls
+
+At the first bar of a new contract (expiry minus 7 days, 08:00 UTC, or the first bar after a data gap) a position is closed on the old contract and opened on the new one, in the same minute, as two taker fills. Their prices are the reference prices of the roll (the closes of the last minute both contracts traded before it, `rolls[].fromPrice` and `toPrice` of `loadDatedSeries`), each moved two ticks (the broker's `slippageTicks`) against the trader. The fees and slippage are those of `rollCost`; a test checks the ledger against it. The basis between the contracts is not a cost of the roll: it is in the two prices.
+
+- The two fills are ledger rows with labels `roll:<old>><new>|rollclose` and `|rollopen` and a `roll: true` field. Every ledger row also carries `contract`, the contract held when it was booked. The trade log reads the two rows as part of the open trade: one trade, one R, with the roll's P&L and fees in its net.
+- Only the reference prices before the roll are used; nothing at or after it. A test changes every later bar and finds the roll fills unchanged.
+- Resting orders (stop, target, entry) keep their prices in the engine's space and move to the new contract's raw prices, so a stop 15 USD under the market stays 15 USD under it. Their size does not change, so the risk of a stop placed before a roll differs from the plan by the basis (about the roll gap over the price).
+- When flat at a roll nothing is booked. `manifest.json` lists every roll of the replay under `dated.rolls` (time, contracts, reference prices, gap, the gap cut to ticks, position, fee, slippage, cost in BTC) and the totals; rolls before the first replayed bar are counted in `rolls_before_replay`.
+- There is no funding on a dated future: the run writes none (`funding_btc` is 0) and the report says so instead of the perpetual's funding caveat.
+
+### What it does not do
+
+- The report's price-R excursions of a trade that spans a roll mix two contracts' prices. A stop the engine moves after a roll is named a trail even if it sits at its planned price (the plan is converted at the offset of the entry order).
+- The sizing of a stop order that was placed before a roll is not redone at the roll.
+- The roll happens at the first bar of the new contract. The data has no sub-minute detail, and an order that the engine places in the same minute is placed on the old contract's prices and moved at that bar.
+- Reference prices of a thin or stale minute move every later price (see "The continuous series"); read `dated.rolls` before trusting a result.
+- Walk-forward and the benchmarks are not built or tested on a dated series, and a portfolio run refuses one. The comparison against the perpetual is #411.
