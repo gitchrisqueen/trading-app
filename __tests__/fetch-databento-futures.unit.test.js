@@ -31,12 +31,18 @@ function csvFor(request) {
     `${T0},${id + 1},${px(1)},${px(1)},${px(1)},${px(1)},1`;
 }
 
-function mockFetch(costs, log = []) {
+const RANGE_END = '2026-12-07T19:12:00.000000000Z';
+
+function mockFetch(costs, log = [], rangeEnd = RANGE_END) {
   return jest.fn(async (url, init) => {
     log.push({ url: String(url), init });
     const parsed = new URL(url);
     if (parsed.pathname.endsWith('metadata.get_cost')) {
       return { ok: true, status: 200, json: async () => costs(parsed.searchParams) };
+    }
+    if (parsed.pathname.endsWith('metadata.get_dataset_range')) {
+      const span = { start: '2010-06-06T00:00:00.000000000Z', end: rangeEnd };
+      return { ok: true, status: 200, json: async () => ({ ...span, schema: { 'ohlcv-1m': span, definition: span } }) };
     }
     const form = new URLSearchParams(String(init.body));
     const request = { root: form.get('symbols').split('.')[0], schema: form.get('schema') };
@@ -115,7 +121,7 @@ describe('run', () => {
       /over --max-cost-usd 50; nothing downloaded/
     );
     expect(calls.length).toBeGreaterThan(0);
-    expect(calls.every((c) => c.url.includes('metadata.get_cost'))).toBe(true);
+    expect(calls.some((c) => c.url.endsWith('timeseries.get_range'))).toBe(false);
     expect(fs.existsSync(out)).toBe(false);
   });
 
@@ -278,7 +284,7 @@ describe('failure handling', () => {
       },
     });
     const fetchImpl = jest.fn(async () => ({ ok: true, status: 200, body }));
-    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl, sleep: noSleep });
     const dest = path.join(dir, 'raw', 'ES', 'x.csv');
     const error = await client.download({ ...REQ, schema: 'ohlcv-1m' }, dest).catch((err) => err);
     expect(error.message).toMatch(/download failed/);
@@ -296,7 +302,7 @@ describe('failure handling', () => {
     await expect(fetchScript.run(base({ out }), { client, apiKey: KEY, now: NOW, dataRoot })).rejects.toThrow(
       /not empty/
     );
-    expect(calls.every((c) => c.url.includes('get_cost'))).toBe(true);
+    expect(calls.some((c) => c.url.endsWith('timeseries.get_range'))).toBe(false);
     fs.rmSync(out, { recursive: true });
     fs.mkdirSync(`${out}.raw`);
     fs.writeFileSync(path.join(`${out}.raw`, 'old.csv'), 'x');
@@ -331,7 +337,7 @@ describe('what is priced is what is downloaded', () => {
     expect(manifest.fetch.fetched_at).toBe('2026-12-08T12:00:00.000Z');
     expect(manifest.fetch.total_cost_usd).toBe(2 * manifest.fetch.requests.length);
     expect(manifest.fetch.requests[0]).toEqual({
-      root: 'ES', schema: 'definition', start: '2025-11-27', end: '2025-12-01', cost_usd: 2,
+      root: 'ES', schema: 'definition', start: '2025-11-27', end: '2025-12-01', cost_usd: 2, source: 'this-run',
     });
     expect(fs.existsSync(`${out}.raw`)).toBe(true);
     expect(fs.readdirSync(path.dirname(out)).filter((n) => n.includes('.tmp-'))).toEqual([]);
@@ -421,5 +427,290 @@ describe('recovery and warnings', () => {
       client, apiKey: KEY, now: NOW, dataRoot, log: (l) => lines.push(l),
     });
     expect(lines.some((l) => l.startsWith('warning') && l.includes('holdout'))).toBe(true);
+  });
+});
+
+describe('the available end of the data (#437 item 1)', () => {
+  const noSleep = async () => {};
+
+  test('a --to past the schema end is refused before any cost or download call; one at the end is not', async () => {
+    const { dataRoot, out } = setup();
+    const calls = [];
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl: mockFetch(() => 1, calls) });
+    const opts = base({ out, roots: 'ES', from: '2026-12-01', to: '2026-12-08', priceOnly: true });
+    await expect(fetchScript.run(opts, { client, apiKey: KEY, now: NOW, dataRoot })).rejects.toThrow(
+      /--to 2026-12-08 is after the end of the available definition data \(2026-12-07T19:12.*use --to 2026-12-07/
+    );
+    expect(calls.map((c) => new URL(c.url).pathname.split('/').pop())).toEqual(['metadata.get_dataset_range']);
+    const ok = await fetchScript.run({ ...opts, to: '2026-12-07' }, { client, apiKey: KEY, now: NOW, dataRoot });
+    expect(ok.requests.length).toBe(3);
+  });
+
+  test('the end of each schema counts, and an answer with no usable end is refused', () => {
+    const range = { end: '2026-12-07T00:00:00Z', schema: { 'ohlcv-1m': { end: '2026-12-05T00:00:00Z' } } };
+    const to = Date.UTC(2026, 11, 6);
+    const reqs = (schema) => [{ schema }];
+    expect(() => fetchScript.checkAvailable(range, reqs('definition'), to)).not.toThrow();
+    expect(() => fetchScript.checkAvailable(range, reqs('ohlcv-1m'), to)).toThrow(/ohlcv-1m data.*--to 2026-12-05/);
+    expect(() => fetchScript.checkAvailable({}, reqs('definition'), to)).toThrow(/no usable end/);
+  });
+
+  test('a 422 body keeps its whole message and available_end, with the key removed', async () => {
+    const message = `The dataset GLBX.MDP3 has data available up to '2026-12-07 19:12:00+00:00'. ${'x'.repeat(150)} ` +
+      `Try again with an end time before 2026-12-07T19:12:00.000000000Z ${KEY}`;
+    const body = JSON.stringify({
+      detail: { case: 'dataset_unavailable_range', message, status_code: 422, payload: { available_end: 'E-2026' } },
+    });
+    const fetchImpl = jest.fn(async () => ({ ok: false, status: 422, text: async () => body }));
+    const error = await fetchScript.createClient({ apiKey: KEY, fetchImpl }).getCost(REQ).catch((err) => err);
+    expect(error.message).toContain('Try again with an end time before 2026-12-07T19:12:00.000000000Z');
+    expect(error.message).toContain('available_end E-2026');
+    expect(error.message).not.toContain(KEY);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const plain = jest.fn(async () => ({ ok: false, status: 400, text: async () => 'not json' }));
+    await expect(fetchScript.createClient({ apiKey: KEY, fetchImpl: plain }).getCost(REQ)).rejects.toThrow(/not json/);
+  });
+
+  test('a network error reports its cause code and message, key removed', async () => {
+    const down = jest.fn(async () => {
+      throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNRESET', message: `reset ${KEY}` } });
+    });
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl: down, sleep: noSleep });
+    const error = await client.getCost(REQ).catch((err) => err);
+    expect(error.message).toMatch(/fetch failed \(cause: ECONNRESET reset \[redacted\]\)/);
+    expect(error.message).not.toContain(KEY);
+  });
+});
+
+describe('long downloads (#437 item 3)', () => {
+  const noSleep = async () => {};
+  const csv = 'ts_event,instrument_id\n1,2\n';
+  const goodBody = () => Readable.from([Buffer.from(csv)]);
+  const brokenBody = (cause) => {
+    const stream = new Readable({ read() {} });
+    stream.push(Buffer.from('ts_ev'));
+    setImmediate(() => stream.destroy(Object.assign(new Error('terminated'), { cause })));
+    return stream;
+  };
+  const tmpDest = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dbn-dl-')), 'ES', 'x.csv');
+
+  test('a body that stalls and is cut is retried, then succeeds; the ledger sees both attempts', async () => {
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce({
+        ok: true, status: 200, body: brokenBody({ code: 'UND_ERR_BODY_TIMEOUT', message: 'x' }),
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, body: goodBody() });
+    const seen = [];
+    const ledger = { before: jest.fn(), record: (s) => seen.push(s) };
+    const dest = tmpDest();
+    await fetchScript.createClient({ apiKey: KEY, fetchImpl, sleep: noSleep }).download(REQ, dest, ledger);
+    expect(fs.readFileSync(dest, 'utf8')).toBe(csv);
+    expect(fs.existsSync(`${dest}.part`)).toBe(false);
+    expect(seen).toEqual(['failed', 'finished']);
+    expect(ledger.before).toHaveBeenCalledTimes(2);
+  });
+
+  test('three cut bodies give up with the cause, the billing warning and no key', async () => {
+    const fetchImpl = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      body: brokenBody({ code: 'UND_ERR_BODY_TIMEOUT', message: `idle ${KEY}` }),
+    }));
+    const dest = tmpDest();
+    const error = await fetchScript.createClient({ apiKey: KEY, fetchImpl, sleep: noSleep })
+      .download(REQ, dest).catch((err) => err);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(error.message).toMatch(/download failed: terminated \(cause: UND_ERR_BODY_TIMEOUT idle \[redacted\]\)/);
+    expect(error.message).toMatch(/after 3 attempts; a retried request may be billed again/);
+    expect(error.message).not.toContain(KEY);
+    expect(fs.existsSync(dest) || fs.existsSync(`${dest}.part`)).toBe(false);
+  });
+
+  test('a 4xx is recorded as refused and stops at once; a 503 is recorded as failed and retried', async () => {
+    const seen = [];
+    const ledger = { before() {}, record: (s) => seen.push(s) };
+    const refuse = jest.fn(async () => ({ ok: false, status: 422, text: async () => 'too late' }));
+    await expect(fetchScript.createClient({ apiKey: KEY, fetchImpl: refuse, sleep: noSleep })
+      .download(REQ, tmpDest(), ledger)).rejects.toThrow(/answered 422: too late/);
+    expect(seen).toEqual(['refused']);
+    seen.length = 0;
+    const flaky = jest.fn()
+      .mockResolvedValueOnce({ ok: false, status: 503, text: async () => 'busy' })
+      .mockResolvedValueOnce({ ok: true, status: 200, body: Readable.toWeb(goodBody()) });
+    await fetchScript.createClient({ apiKey: KEY, fetchImpl: flaky, sleep: noSleep }).download(REQ, tmpDest(), ledger);
+    expect(seen).toEqual(['failed', 'finished']);
+  });
+
+  test('httpsFetch sends only to the Databento host, form-encoded, and has no timer of its own', async () => {
+    await expect(fetchScript.httpsFetch('https://example.com/v0/x')).rejects.toThrow(/refusing to send/);
+    await expect(fetchScript.httpsFetch('http://hist.databento.com/v0/x')).rejects.toThrow(/refusing to send/);
+    const sent = [];
+    const requestImpl = (target, options, onResponse) => {
+      const req = new (require('events'))();
+      req.end = (payload) => {
+        sent.push({ target: String(target), options, payload: payload && payload.toString() });
+        const res = Readable.from([Buffer.from('{"a":1}')]);
+        res.statusCode = 200;
+        onResponse(res);
+      };
+      return req;
+    };
+    const signal = AbortSignal.timeout(1000);
+    const res = await fetchScript.httpsFetch(
+      'https://hist.databento.com/v0/timeseries.get_range',
+      { method: 'POST', body: new URLSearchParams({ a: 'b' }), headers: { Authorization: 'Basic x' }, signal },
+      requestImpl
+    );
+    expect(res.ok).toBe(true);
+    expect(await res.json()).toEqual({ a: 1 });
+    expect(sent[0].payload).toBe('a=b');
+    expect(sent[0].options).toMatchObject({ method: 'POST', signal });
+    expect(sent[0].options.headers).toMatchObject({
+      Authorization: 'Basic x', 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': 3,
+    });
+    const failing = (target, options) => {
+      const req = new (require('events'))();
+      req.end = () => setImmediate(() => req.emit('error', new Error('socket hang up')));
+      return req;
+    };
+    await expect(fetchScript.httpsFetch('https://hist.databento.com/v0/x', {}, failing)).rejects.toThrow(/hang up/);
+  });
+});
+
+describe('--resume (#437 item 4) and the spend ledger (#437 item 5)', () => {
+  const noSleep = async () => {};
+  const planned = (out) => fetchScript.planRequests('ES', Date.UTC(2025, 10, 27), Date.UTC(2025, 11, 1))
+    .map((r) => ({ ...r, file: path.join(`${out}.raw`, 'ES', r.name) }));
+  const clientOver = (calls, extra) => fetchScript.createClient({
+    apiKey: KEY, fetchImpl: mockFetch(() => 1, calls), sleep: noSleep, ...extra,
+  });
+  const opts = (out, extra = {}) => base({ out, roots: 'ES', ...extra });
+  const ledgerOf = (out) => JSON.parse(fs.readFileSync(path.join(`${out}.raw`, 'spend.json'), 'utf8')).entries;
+
+  test('resume keeps a finished file, deletes a .part, buys only the rest and says which is which', async () => {
+    const { dataRoot, out } = setup();
+    const [def, stat, bars] = planned(out);
+    fs.mkdirSync(path.dirname(def.file), { recursive: true });
+    fs.writeFileSync(def.file, csvFor({ root: 'ES', schema: 'definition' }));
+    fs.writeFileSync(`${stat.file}.part`, 'half');
+    fs.writeFileSync(path.join(`${out}.raw`, 'spend.json'), JSON.stringify({
+      entries: [{ key: `ES/${def.name}`, cost_usd: 0.1012, at: 'x', status: 'finished' }],
+    }));
+    const calls = [];
+    const lines = [];
+    const result = await fetchScript.run(opts(out, { resume: true }), {
+      client: clientOver(calls), apiKey: KEY, now: NOW, dataRoot, log: (l) => lines.push(l),
+    });
+    const quoted = calls.filter((c) => c.url.includes('get_cost'))
+      .map((c) => new URL(c.url).searchParams.get('schema'));
+    expect(quoted).toEqual(['statistics', 'ohlcv-1m']);
+    const loaded = calls.filter((c) => c.url.endsWith('timeseries.get_range'))
+      .map((c) => new URLSearchParams(String(c.init.body)).get('schema'));
+    expect(loaded).toEqual(['statistics', 'ohlcv-1m']);
+    expect(lines.some((l) => l.startsWith('kept ES/definition-'))).toBe(true);
+    expect(lines.some((l) => l.startsWith('cost left to buy: $2.0000'))).toBe(true);
+    expect(fs.existsSync(`${stat.file}.part`)).toBe(false);
+    expect(fs.existsSync(stat.file) && fs.existsSync(bars.file)).toBe(true);
+    const info = JSON.parse(fs.readFileSync(path.join(`${out}.raw`, 'fetch.json'), 'utf8'));
+    expect(info.requests.map((r) => [r.schema, r.cost_usd, r.source])).toEqual([
+      ['definition', 0.1012, 'earlier-run'], ['statistics', 1, 'this-run'], ['ohlcv-1m', 1, 'this-run'],
+    ]);
+    expect(info.total_cost_usd).toBeCloseTo(2.1012);
+    expect(result.manifest.fetch.spend_ledger_total_usd).toBeCloseTo(2.1012);
+  });
+
+  test('--resume with --price-only prints only what is left and changes nothing on disk', async () => {
+    const { dataRoot, out } = setup();
+    const [def, stat] = planned(out);
+    fs.mkdirSync(path.dirname(def.file), { recursive: true });
+    fs.writeFileSync(def.file, 'done');
+    fs.writeFileSync(`${stat.file}.part`, 'half');
+    const calls = [];
+    const result = await fetchScript.run(opts(out, { resume: true, priceOnly: true }), {
+      client: clientOver(calls), apiKey: KEY, now: NOW, dataRoot,
+    });
+    expect(result.total).toBe(2);
+    expect(calls.some((c) => c.url.endsWith('timeseries.get_range'))).toBe(false);
+    expect(fs.existsSync(`${stat.file}.part`)).toBe(true);
+  });
+
+  test('a rerun without --resume refuses a used raw folder; --resume excludes --convert-only', async () => {
+    const { dataRoot, out } = setup();
+    fs.mkdirSync(`${out}.raw`);
+    fs.writeFileSync(path.join(`${out}.raw`, 'spend.json'), JSON.stringify({ entries: [] }));
+    await expect(fetchScript.run(opts(out), { client: clientOver([]), apiKey: KEY, now: NOW, dataRoot }))
+      .rejects.toThrow(/\.raw is not empty; use --resume/);
+    expect(() => fetchScript.resolveOptions({ ...opts(out), resume: true, convertOnly: true }, NOW))
+      .toThrow(/cannot be used/);
+    expect(fetchScript.parseArgs(['--resume']).resume).toBe(true);
+  });
+
+  test('the ledger carries over: a seeded ledger plus the new quotes over the cap refuses', async () => {
+    const { dataRoot, out } = setup();
+    fs.mkdirSync(`${out}.raw`);
+    const seed = [
+      { key: 'ES/definition-seed', cost_usd: 0.1012, at: 'seed', status: 'finished' },
+      { key: 'ES/statistics-seed', cost_usd: 0.2846, at: 'seed', status: 'failed' },
+      { key: 'ES/refused-seed', cost_usd: 99, at: 'seed', status: 'refused' },
+    ];
+    fs.writeFileSync(path.join(`${out}.raw`, 'spend.json'), JSON.stringify({ entries: seed }));
+    const lines = [];
+    const calls = [];
+    // 3 quotes of $1 = $3 + $0.3858 counted = $3.3858: over 3.3, under 3.4.
+    const over = fetchScript.run(opts(out, { resume: true, maxCostUsd: '3.3' }), {
+      client: clientOver(calls), apiKey: KEY, now: NOW, dataRoot, log: (l) => lines.push(l),
+    });
+    await expect(over).rejects.toThrow(/Ledger \$0\.3858 plus \$3\.0000 to buy is over --max-cost-usd 3\.3; nothing/);
+    expect(lines[0]).toMatch(/spend ledger: \$0\.3858/);
+    expect(calls.some((c) => c.url.endsWith('timeseries.get_range'))).toBe(false);
+    await fetchScript.run(opts(out, { resume: true, maxCostUsd: '3.4' }), {
+      client: clientOver([]), apiKey: KEY, now: NOW, dataRoot, log: (l) => lines.push(l),
+    });
+    expect(lines[lines.length - 2]).toMatch(/spend ledger: \$3\.3858/);
+    expect(ledgerOf(out).filter((e) => e.status === 'finished').length).toBe(4);
+  });
+
+  test('a failed request is counted, a refused one is not, and a retry cannot pass the cap', async () => {
+    const { dataRoot, out } = setup();
+    let n = 0;
+    const answer = jest.fn(async (url, init) => {
+      const parsed = new URL(url);
+      if (parsed.pathname.endsWith('get_dataset_range')) return mockFetch(() => 1)(url, init);
+      if (parsed.pathname.endsWith('get_cost')) return { ok: true, status: 200, json: async () => 1 };
+      n += 1;
+      const [status, text] = n === 1 ? [503, 'busy'] : [422, 'late'];
+      return { ok: false, status, text: async () => text };
+    });
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl: answer, sleep: noSleep });
+    await expect(fetchScript.run(opts(out), { client, apiKey: KEY, now: NOW, dataRoot }))
+      .rejects.toThrow(/answered 422/);
+    expect(ledgerOf(out).map((e) => e.status)).toEqual(['failed', 'refused']);
+    const lines = [];
+    // Counted so far: $1. Two files are kept, so one $1 quote is left; with a cap of 3.5 a second retry would reach 4.
+    const [def, stat] = planned(out);
+    fs.writeFileSync(def.file, 'done');
+    fs.writeFileSync(stat.file, 'done');
+    const second = fetchScript.run(opts(out, { resume: true, maxCostUsd: '3.5' }), {
+      client: fetchScript.createClient({ apiKey: KEY, sleep: noSleep, fetchImpl: jest.fn(async (url, init) => {
+        const parsed = new URL(url);
+        if (parsed.pathname.endsWith('get_dataset_range') || parsed.pathname.endsWith('get_cost')) {
+          return mockFetch(() => 1)(url, init);
+        }
+        return { ok: false, status: 503, text: async () => 'busy' };
+      }) }),
+      apiKey: KEY, now: NOW, dataRoot, log: (l) => lines.push(l),
+    });
+    await expect(second).rejects.toThrow(/would take the spend ledger over --max-cost-usd 3.5; stopped/);
+    expect(ledgerOf(out).filter((e) => e.status === 'failed').length).toBe(3);
+    expect(lines[lines.length - 1]).toBe('spend ledger: $3.0000');
+  });
+
+  test('a ledger that is not valid is refused', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dbn-led-'));
+    const bad = { entries: [{ key: 'a', cost_usd: -1, status: 'finished' }] };
+    fs.writeFileSync(path.join(dir, 'spend.json'), JSON.stringify(bad));
+    expect(() => fetchScript.openLedger(dir)).toThrow(/not a valid spend ledger/);
+    fs.writeFileSync(path.join(dir, 'spend.json'), '{}');
+    expect(() => fetchScript.openLedger(dir)).toThrow(/not a valid spend ledger/);
   });
 });
