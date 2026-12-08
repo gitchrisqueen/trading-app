@@ -404,7 +404,7 @@ describe('recovery and warnings', () => {
     expect(fs.existsSync(path.join(out, 'ES', 'ESZ2025', 'bars.csv'))).toBe(true);
   });
 
-  test('--convert-only converts raw files that reuse a raw symbol (ESZ8 for 2018 and 2028), no new download', async () => {
+  test('--convert-only converts raw files that reuse a raw symbol (ESZ8, 2018 and 2028), no download', async () => {
     const { dataRoot, out } = setup();
     const fetchImpl = jest.fn(async (url, init) => {
       const res = await mockFetch(() => 1)(url, init);
