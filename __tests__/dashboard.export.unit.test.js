@@ -287,7 +287,8 @@ describe('the dashboard exporter (#531)', () => {
     test('T28: a line typed into the issue never shows; only a curated label does', () => {
         const body = ['- [x] T28 result: net +12.4%', '- [x] #425 T28g: holdout failed', '- [x] net +12 bps',
             '- [x] no-go', '- [ ] Sharpe 1.3 on the holdout', '- [x] passed the bar, profitable',
-            '- [ ] #441 futures holdout command with a committed record of the one read (closed, completed)'].join('\n');
+            '- [ ] #441 futures holdout command with a committed record of the one read (closed, completed)']
+            .join('\n');
         const doc = buildDashboard({nowMs: P0, paperLedger: {missing: true}, watchStatus: {missing: true},
             testnetLog: {missing: true}, issue418: {value: {body}}});
         expect(doc.futures_t28.checklist.map((c) => c.item)).toEqual(Array(6).fill('New step (label pending)')
