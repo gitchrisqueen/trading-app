@@ -410,6 +410,8 @@ describe('what a real run may write to (#533, ruling 292)', () => {
     test('the one push writes only refs/heads/dashboard-data, leased, through the hardened wrapper', () => {
         const pushLine = 'push --quiet --force-with-lease="refs/heads/dashboard-data:$lease" origin \\';
         expect(hits(/(^|[^A-Za-z0-9_-])push(\s|$)/)).toEqual([pushLine]);
+        // A quoted subcommand is still a push: `g 'push' ...` or `g "push" ...`.
+        expect(shell.filter((l) => /(^|\s)['"]push['"](\s|$)/.test(l)).map((l) => l.trim())).toEqual([]);
         const at = shell.findIndex((l) => l.trim() === 'g -c credential.helper= \\');
         expect(at).toBeGreaterThan(0);
         expect(shell[at + 1].trim()).toBe(
@@ -424,23 +426,29 @@ describe('what a real run may write to (#533, ruling 292)', () => {
     test('git runs only through the g wrapper, with hooks, fsmonitor and prompts off, and only these commands', () => {
         const wrapper = shell.filter((l) => /^\s*g\(\) \{/.test(l));
         expect(wrapper).toHaveLength(1);
-        ['GIT_TERMINAL_PROMPT=0', '-c core.hooksPath=/dev/null', '-c core.fsmonitor=false'].forEach((part) =>
-            expect(wrapper[0]).toContain(part));
+        expect(wrapper[0].trim()).toBe(
+            'g() { GIT_TERMINAL_PROMPT=0 git -C "$root" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }');
         const outside = shell.map((l, i) => ({l, c: code[i]})).filter(({l}) => l !== wrapper[0]);
         expect(outside.filter(({c}) => /\b(curl|wget|nc|ncat|ssh|scp|socat)\b|\bgh\s+api\b|\bgit\s/.test(c))
             .map(({l}) => l.trim())).toEqual([]);
-        const allowed = ['status', 'remote get-url', 'remote get-url --push', 'fetch', 'merge-base', 'checkout',
-            'hash-object', 'mktree', 'commit-tree', 'update-ref', 'rev-parse', 'ls-tree', 'cat-file'];
-        const used = [];
-        outside.forEach(({c}) => {
-            for (const m of c.matchAll(/(^|[^A-Za-z0-9_$-])g\s+(remote\s+get-url(\s+--push)?|-c|[a-z][a-z-]*)/g)) {
-                used.push(m[2].replace(/\s+/g, ' '));
+        // Every call of g, read on the raw line: its first word must be a listed bare subcommand, or the one `-c`
+        // that opens the push. A quote, `$`, a backslash or any other option after g is refused.
+        const allowed = ['status', 'remote', 'fetch', 'merge-base', 'checkout', 'hash-object', 'mktree',
+            'commit-tree', 'update-ref', 'rev-parse', 'ls-tree', 'cat-file'];
+        const firsts = [];
+        outside.forEach(({l}) => {
+            for (const m of l.matchAll(/(^|[^A-Za-z0-9_$-])g(\s+(\S+)|\s*$)/g)) {
+                // A call that ends its command substitution or line (`g mktree)"`) loses only that closing text.
+                const first = m[3] === undefined ? '' : m[3].replace(/[)";|&]+$/, '');
+                firsts.push(first);
+                if (first === 'remote') {
+                    expect(l.slice(m.index)).toMatch(/g\s+remote\s+get-url(\s+--push)?\s+origin\)/);
+                }
             }
         });
-        // `g -c` is the one push (pinned in the test above); every other call is on the list.
-        expect(used.filter((u) => u === '-c')).toHaveLength(1);
-        used.filter((u) => u !== '-c').forEach((u) => expect(allowed).toContain(u));
-        expect(used.length).toBeGreaterThan(10);
+        firsts.filter((f) => f !== '-c').forEach((f) => expect(allowed).toContain(f));
+        expect(firsts.filter((f) => f === '-c')).toHaveLength(1);
+        expect(firsts.length).toBeGreaterThan(10);
     });
 
     test('gh is called only to read #418 and to start pages.yml on master in this repository', () => {
@@ -457,14 +465,21 @@ describe('what a real run may write to (#533, ruling 292)', () => {
         const exportCall = nodeCalls.filter((l) => l.includes('scripts/dashboard/export.js'));
         expect(exportCall).toHaveLength(1);
         expect(exportCall[0]).toContain('env -u GH_TOKEN -u GITHUB_TOKEN "$node"');
-        // Every other mention is the helper, the presence check, an env -u that hides it, or alert text.
-        shell.filter((l) => l.includes('GH_TOKEN') && !l.includes('"$node"')).forEach((l) => {
-            const c = bare(l);
-            if (!c.includes('GH_TOKEN')) {
-                return;
+        // Every expansion of the token, quoted or not, is the helper's answer to git or the presence check.
+        const helper = "-c 'credential.helper=!f() { echo username=x-access-token; " +
+            "echo \"password=${GH_TOKEN}\"; }; f' \\";
+        shell.filter((l) => /\$\{?GH_TOKEN/.test(l)).forEach((l) => {
+            if (l.trim() !== helper) {
+                expect(l).toContain('[ -n "${GH_TOKEN:-}" ]');
             }
-            expect(l).toMatch(/password=\$\{GH_TOKEN\}|\[ -n "\$\{GH_TOKEN:-\}" \]|env -u GH_TOKEN/);
         });
+        // Nothing dumps the environment or runs text as code.
+        const dumps = code.map((c) => c.replace(/\benv(\s+-u\s+[A-Z_]+)+/g, ''))
+            .map((c, i) => ({l: shell[i], c}))
+            .filter(({c}) => /(^|[^A-Za-z0-9_-])(env|printenv|export|declare|typeset|compgen)(\s|$)/.test(c) ||
+                /\/proc\//.test(c) || /\b(eval|source)\b|(^|\s)\.\s|\b(bash|sh)\s+-c\b|\bxargs\b/.test(c))
+            .map(({l}) => l.trim());
+        expect(dumps).toEqual([]);
         const prints = shell.filter((l) => /\b(echo|printf)\b/.test(l) && /GH_TOKEN/.test(l));
         expect(prints.map((l) => l.trim())).toEqual(
             ["-c 'credential.helper=!f() { echo username=x-access-token; echo \"password=${GH_TOKEN}\"; }; f' \\"]);
