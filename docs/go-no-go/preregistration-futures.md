@@ -166,7 +166,7 @@ no holdout trades.
   summary of them, and the ES exchange fee of 1.38 and the 0.85 commission match what PR #446 read from the first
   page the same day. NQ takes the ES exchange fee, as source 1 lists it; GC takes source 2's ES clearing and
   regulatory fees, because no GC row of source 2 was read. The run configs (F8) pass these fixed fees, not
-  whatever `FEES` holds at the frozen commit.
+  whatever `FEES` holds at the run commit.
 - **Slippage: 2 ticks** (the table) on every market, stop-market and roll fill, and none on a
   resting limit, which fills at its price. Why: the go/no-go value, the harsher end of the plan's 1 to 2 ticks, for
   three of CME's most traded contracts.
@@ -229,8 +229,8 @@ the coordinator's comment on #418 in place of #71: one `-a2` re-run, only for a 
    the year for nothing.
 2. **One read, approval id `t28-futures-sd-holdout-2026-12-08`.** This document names that id; the freeze block repeats
    it. One invocation of the holdout command (`fsd-holdout-a1`, never a second attempt) runs every cell that has a
-   holdout set, once, at the frozen commit, over 2025-12-01 00:00 UTC to 2026-12-07 00:00 UTC, with warm-up bars
-   from before the boundary. Only trades entered at or after the boundary count. The read guard of #423 checks the id
+   holdout set, once, at the run commit of section 10, over 2025-12-01 00:00 UTC to 2026-12-07 00:00 UTC, with
+   warm-up bars from before the boundary. Only trades entered at or after the boundary count. The read guard of #423 checks the id
    but keeps no log, so the one-read rule rests on this procedure and the record of F7, committed with the report.
 3. **Holdout result, pooled** (go/no-go section 5 item 3, in USD): **consistent** when H1 mean R above 0, H2 the
    combined account's Sharpe ratio above 0, H3 its maximum drawdown at most 20%, H4 mean R above the random-entry
