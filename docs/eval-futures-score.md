@@ -20,6 +20,21 @@ read as each of the six cells, and the command).
 ([backtest-baselines.md](backtest-baselines.md)), whose weekly random-entry series is B3's benchmark. Producing them on
 CME data is the job of the futures run path (#458); this command is built and tested on synthetic folders.
 
+It also reads two things that have no option on the command line:
+
+- **The trial ledger**, always the repository's own `eval/trials` folder. It must verify, and it must hold the trials
+  of the six walk-forwards (their train and test windows and the doubled-cost trials). A ledger that does not verify stops
+  the command with `The trial ledger does not verify: ...`; a walk-forward that is not in it, or is not complete, stops
+  it with the walk-forward's id and status. N and V of B1 come from the whole ledger.
+- **The 1-minute bars** of each test window, read through the holdout guard with purpose `research` (the manifest named in
+  each test run's config). A window that reaches into a holdout, or a bar file that is missing or does not match its
+  manifest, stops the command. Nothing is read from the holdout.
+
+Any such stop, a log that cannot be read (`The log of <cell> (<path>) cannot be read`), a log that is empty, truncated or
+from a `--quiet` run, and a `stuck-handler` halt in a log, end the command with exit code 2 and no output folder. The
+command prints nothing until it has read all six cells, so a long silent run is normal; run it under the time cap below,
+with a new `--id` for every attempt (an existing output folder is refused, and no partial file is written).
+
 ## The command
 
 ```bash
@@ -64,5 +79,9 @@ applicable" case here: the test always has four parameter sets.
 - The daily points of a cell come from its test runs as `riskbar-read.js` reads them. The pre-registration wants CME
   trade-date closes; until the futures run path writes its daily series that way, the series are whatever the folders hold.
 - A7's random entry reads each test window's bars through `baselines.costSettings`, which supports inverse contracts only
-  (the linear broker task V01b), so on futures folders it stops with that message until the broker supports them.
+  (the linear broker task V01b), so on futures folders it stops with that message until the broker supports them: exit
+  code 2 is the expected result on real futures folders today (#466).
+- A8 is defined per instrument, so it is computed for each instrument and for the pooled result, not for a single cell.
+- B2 adds the cells' columns by parameter-set number (c01 to c04) and checks only that every cell ran the same number of
+  sets and the same training windows. The six configs must list the grid in the same order (part 2 of #440 tests this).
 - Every cell is assumed to start every window with the same equity; the combined return does not depend on the amount.
