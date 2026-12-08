@@ -109,7 +109,14 @@ describe('a CME futures run', () => {
             decisionDate: '2023-12-06', effectiveDate: '2023-12-07'}]);
         expect(result.manifest.data.manifest_sha256).toMatch(/^[0-9a-f]{64}$/);
         expect(Object.keys(result.manifest.data.files).sort()).toEqual(['ES/ESH4/manifest.json',
-            'ES/ESZ3/manifest.json', 'definitions.csv']);
+            'ES/ESZ3/manifest.json', 'definitions.csv', 'settlements.csv']);
+    });
+
+    test('the manifest counts the roll reference: the fixture has no settlement, so its one roll falls back', () => {
+        expect(result.manifest.futures.roll_reference).toEqual({rule: 'final-settlement-spread', root: 'ES',
+            published_at_ct: '15:30 CT', rolls: 1, from_settlement: 0, fallbacks: 1,
+            fallback_rolls: [{decision_date: '2023-12-06', effective_date: '2023-12-07', from: 'ESZ3', to: 'ESH4',
+                missing: ['ESZ3', 'ESH4']}]});
     });
 
     test('the report: one winning trade, R on raw prices, the futures caveat', () => {

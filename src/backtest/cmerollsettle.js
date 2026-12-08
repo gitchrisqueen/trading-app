@@ -7,9 +7,10 @@
  * Pure functions: no file or network access, so they run on synthetic fixtures. The CLI is
  * `scripts/data/check-cme-calendar.js --roll-settle`; the results are in docs/research/cme-calendar-check.md.
  *
- * Each roll of `cmecontinuous.js` takes its gap from ONE 1-minute close on each contract (the reference minute). The
- * exchange publishes one final settlement per contract and trade date. For the trade date of the session the roll
- * was decided in, this module compares the two:
+ * Under #547 each roll of `cmecontinuous.js` took its gap from ONE 1-minute close on each contract (the reference
+ * minute); since #555 the series takes it from the final settlement spread below, and this check then shows 0 on every
+ * roll that has both settlements. The exchange publishes one final settlement per contract and trade date. For the
+ * trade date of the session the roll was decided in, this module compares the two:
  *   - the minute gap in ticks is the report of #539: OLD close minus NEW close, over the tick size;
  *   - the settlement spread in ticks is on the same side: OLD final settlement minus NEW final settlement, over the
  *     tick size (the coordinator's "new minus old" was aligned to the gap's sign);

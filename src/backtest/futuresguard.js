@@ -511,11 +511,17 @@ function loadFuturesBars({ approvalId, docPath, evalDir, now, commitSha, ...rest
 }
 
 /**
- * The final-settlements reader behind the same boundary (issue #547). Settlements are not bars, but a row whose
- * session date is at or after 2025-12-01 is holdout data all the same, so this reader filters while it reads: such a
- * row is counted and dropped before it is parsed further, and never reaches the caller. It refuses an approval id
- * outright (no settlement read past the boundary exists), checks settlements.csv against the sha256 the dataset's
- * top-level manifest lists, and logs nothing, because nothing past the boundary is ever returned.
+ * The final-settlements reader behind the same boundary (issues #547 and #555). Settlements are not bars, but a row
+ * whose session date is at or after 2025-12-01 is holdout data all the same, so this reader filters while it reads:
+ * a row dated on or after the read's last day is counted and dropped before it is parsed further, and never reaches
+ * the caller. The last day is 2025-12-01, or, for a read with `to` (epoch ms or ISO with Z, as for loadFuturesBars),
+ * the UTC day of `to` if that is earlier. A read with an approval id follows loadFuturesBars' rules exactly
+ * (`assertFuturesRead` with the same `from`, `to` and id): past the boundary it needs a listed id; inside the holdout
+ * command's open grant it logs no line, outside it logs one. A read with no id and a `to` past the boundary refuses
+ * (PAST_BOUNDARY). The last day for a read with an id is the UTC day of `to` (none for an allowed open-ended read):
+ * a CME settlement of trade date D is published on D, before the next UTC midnight, so every row kept was published
+ * before `to`.
+ * It checks settlements.csv against the sha256 the dataset's top-level manifest lists.
  * Returns an array of `{symbol, sessionDate, price, flags}`, with `.heldBack` (the count of rows dropped by date).
  */
 const SETTLEMENTS_FILE = 'settlements.csv';
@@ -523,13 +529,18 @@ const SETTLEMENTS_COLUMNS = 'symbol,instrument_id,session_date,settlement_price,
 const SESSION_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const BOUNDARY_DAY = toIso(FUTURES_BOUNDARY_MS).slice(0, 10);
 
-function loadFuturesSettlements({ dataset, approvalId } = {}) {
-  if (approvalId !== undefined && approvalId !== null) {
-    throw new FuturesGuardError(
-      'PAST_BOUNDARY',
-      `Settlements at or after ${BOUNDARY_DAY} are never read by this reader: it takes no approval id`
-    );
-  }
+function settlementsLastDay({ from, to, approvalId, docPath, evalDir, now, commitSha }) {
+  const withId = approvalId !== undefined && approvalId !== null;
+  const hasTo = to !== undefined && to !== null;
+  if (withId || hasTo) assertFuturesRead({ from, to, approvalId }, { docPath, evalDir, now, commitSha });
+  const toDay = hasTo ? toIso(boundMs(to, 'to')).slice(0, 10) : null;
+  // An allowed open-ended read with an id (logged like an open-ended bar read) has no last day
+  if (withId) return toDay === null ? '9999-12-31' : toDay;
+  return toDay !== null && toDay < BOUNDARY_DAY ? toDay : BOUNDARY_DAY;
+}
+
+function loadFuturesSettlements({ dataset, approvalId, from, to, docPath, evalDir, now, commitSha } = {}) {
+  const lastDay = settlementsLastDay({ from, to, approvalId, docPath, evalDir, now, commitSha });
   if (typeof dataset !== 'string' || dataset === '') throw new FuturesGuardError('MANIFEST', 'dataset is required');
   let top;
   let text;
@@ -551,10 +562,10 @@ function loadFuturesSettlements({ dataset, approvalId } = {}) {
   let heldBack = 0;
   for (const line of lines.slice(1)) {
     const f = line.split(',');
-    if (f.length !== 5 || !SESSION_DATE.test(f[2]) || (f[2] < BOUNDARY_DAY && !(Number(f[3]) > 0))) {
+    if (f.length !== 5 || !SESSION_DATE.test(f[2]) || (f[2] < lastDay && !(Number(f[3]) > 0))) {
       throw new FuturesGuardError('MANIFEST', `${SETTLEMENTS_FILE} has a malformed row`);
     }
-    if (f[2] >= BOUNDARY_DAY) {
+    if (f[2] >= lastDay) {
       heldBack++;
       continue;
     }

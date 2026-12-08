@@ -10,7 +10,9 @@
  * the reference minute the back-adjustment takes its gap from: its time, its distance from the roll, the gap in
  * ticks and the two reference bars' volumes (issue #539). With `--roll-settle` it compares each roll's gap with the
  * final settlement spread of the trade date the roll was decided in and prints ticks only (issue #547): settlements
- * come through `loadFuturesSettlements`, which drops every row dated 2025-12-01 or later while it reads.
+ * come through `loadFuturesSettlements`, which drops every row dated 2025-12-01 or later while it reads. Since #555 the
+ * series takes its roll gaps from those spreads, so the section also prints, per root, how many rolls used the
+ * spread and how many fell back to the minute rule (counts only).
  *
  *   node scripts/data/check-cme-calendar.js --data data/cme [--roots ES,NQ,GC] [--missing-minutes] [--roll-gaps]
  *     [--roll-settle]
@@ -142,13 +144,23 @@ function rollGaps({dataset, roots, load, readStore}) {
  */
 function rollSettle({dataset, roots, load, readSettlements}) {
     const settlements = settle.finalSettlementIndex(readSettlements({dataset}));
+    const references = [];
     const reports = roots.map((root) => {
         const series = load({dataset, root, from: Date.parse(WARMUP_FROM), to: FUTURES_BOUNDARY_MS});
+        references.push(rollReferenceLine(root, series.rollReference));
         return {root, rows: settle.rollSettleRows({root, rolls: series.rolls,
             scheduleRolls: series.schedule.rolls, tickSize: PRODUCTS[root].tickSize,
             openMsOf: (date) => sessionBounds(date).openMs, settlements})};
     });
-    return settle.formatRollSettleReport(reports);
+    return [settle.formatRollSettleReport(reports), '', 'Roll reference of the series (issue #555)',
+        ...references].join('\n');
+}
+
+/** One count line for a series' roll reference (cmesettleref.js): rolls from the settlement spread and fallbacks. */
+function rollReferenceLine(root, reference) {
+    if (!reference) return `${root}: every roll uses the minute rule (no settlement reference)`;
+    return `${root}: ${reference.rolls} rolls, ${reference.from_settlement} from the final settlement spread ` +
+        `(published by ${reference.published_at_ct}, assumed), ${reference.fallbacks} fell back to the minute rule`;
 }
 
 function run(argv, write = (s) => process.stdout.write(`${s}\n`), now = () => new Date(), load = loadSeries,
@@ -201,4 +213,5 @@ if (require.main === module) {
     }
 }
 
-module.exports = {run, parseArgs, missingMinutes, rollGaps, rollSettle, volumeIn, LAST_TRADE_DATE};
+module.exports = {run, parseArgs, missingMinutes, rollGaps, rollSettle, rollReferenceLine, volumeIn,
+    LAST_TRADE_DATE};

@@ -48,7 +48,8 @@ function rollGapRows({root, rolls, scheduleRolls, tickSize, volumeAt, closeMinut
         return {root, from: r.from, to: r.to, effectiveDate: s.effectiveDate, decisionDate: s.decisionDate,
             refTimeMs: r.refTimeMs, minutesBeforeRoll: (r.atMs - r.refTimeMs) / MINUTE_MS,
             minutesBeforeClose: (lastMinuteMs - r.refTimeMs) / MINUTE_MS,
-            gapTicks: Math.round(r.gap / tickSize * 1e6) / 1e6,
+            // the reference minute's own gap, also when the settlement rule set the series' gap (issue #555)
+            gapTicks: Math.round((r.minuteGap !== undefined ? r.minuteGap : r.gap) / tickSize * 1e6) / 1e6,
             fromVolume: volumeAt(r.from, r.refTimeMs), toVolume: volumeAt(r.to, r.refTimeMs)};
     });
 }

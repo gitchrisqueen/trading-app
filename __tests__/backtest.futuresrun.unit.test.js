@@ -105,6 +105,8 @@ describe('the broker and the connector of a futures run', () => {
             fill_from_source: 'open'});
         expect(f.roll_cost_usd).toBeCloseTo(want.costUsd, 9);
         expect(want.costUsd).toBeCloseTo(2 * 10 * (2.30 + 2 * 12.5), 9);
+        // a series built without settlements (this hand-built one) has no roll reference to report (#555)
+        expect(f.roll_reference).toBeNull();
     });
 
     test('a short rolls the other way round', async () => {
@@ -246,6 +248,58 @@ describe('the data a run reads', () => {
         expect(s.rolls).toMatchObject([{from: 'ESZ3', to: 'ESH4', gap: -2.5, tickOffsetAfter: -2.5,
             atMs: sessionBounds('2023-12-07').openMs}]);
         expect(s.rollOpens['ESZ3>ESH4']).toMatchObject({oldPrice: 100, newPrice: 102.5, oldSource: 'open'});
+    });
+
+    test('settlements are read through the guard, with the bars\' range and no approval id (#555)', () => {
+        const calls = [];
+        jest.isolateModules(() => {
+            jest.doMock('../src/backtest/futuresguard', () => {
+                const real = jest.requireActual('../src/backtest/futuresguard');
+                return Object.assign({}, real, {loadFuturesSettlements: (o) => {
+                    calls.push(o);
+                    return real.loadFuturesSettlements(o);
+                }});
+            });
+            require('../src/backtest/futuresrun').loadSeries(range());
+        });
+        expect(calls).toEqual([{dataset: fixture.dataset, from: range().from, to: range().to}]);
+    });
+
+    test('the roll gap is the final settlement spread of the decision date when both legs have one (#555)', () => {
+        // decided 2023-12-06: old ESZ3 settles 100, new ESH4 103, so the gap is -3, not the minute's -2.5
+        const settled = writeCmeScenario(path.join(dir, 'settled'), {settlements: [
+            {symbol: 'ESZ3', sessionDate: '2023-12-06', price: 100, flags: 7},
+            {symbol: 'ESH4', sessionDate: '2023-12-06', price: 103, flags: 7},
+            // another date, and a row without the final flag, are not used
+            {symbol: 'ESZ3', sessionDate: '2023-12-05', price: 1, flags: 7},
+            {symbol: 'ESH4', sessionDate: '2023-12-05', price: 2, flags: 6}]});
+        const s = futuresRun.loadSeries(Object.assign(range(), {dataset: settled.dataset}));
+        expect(s.rolls).toMatchObject([{from: 'ESZ3', to: 'ESH4', gap: -3, minuteGap: -2.5, gapSource: 'given',
+            tickOffsetAfter: -3}]);
+        expect(s.rollReference).toMatchObject({rule: 'final-settlement-spread', rolls: 1, from_settlement: 1,
+            fallbacks: 0, fallback_rolls: []});
+        // the fills at the roll are still the two contracts' own opens
+        expect(s.rollOpens['ESZ3>ESH4']).toMatchObject({oldPrice: 100, newPrice: 102.5, oldSource: 'open'});
+        // one leg without a final settlement on the decision date: the minute rule, counted
+        const half = writeCmeScenario(path.join(dir, 'half'), {settlements: [
+            {symbol: 'ESZ3', sessionDate: '2023-12-06', price: 100, flags: 7},
+            {symbol: 'ESH4', sessionDate: '2023-12-06', price: 103, flags: 2}]});
+        const h = futuresRun.loadSeries(Object.assign(range(), {dataset: half.dataset}));
+        expect(h.rolls[0].gap).toBe(-2.5);
+        expect(h.rollReference).toMatchObject({from_settlement: 0, fallbacks: 1,
+            fallback_rolls: [{decision_date: '2023-12-06', missing: ['ESH4']}]});
+    });
+
+    test('a dataset manifest that does not list settlements.csv is refused', () => {
+        const bare = writeCmeScenario(path.join(dir, 'bare'));
+        const file = path.join(bare.dataset, 'manifest.json');
+        const top = JSON.parse(fs.readFileSync(file, 'utf8'));
+        delete top.files['settlements.csv'];
+        fs.writeFileSync(file, JSON.stringify(top));
+        expect(() => futuresRun.provenance(Object.assign(range(), {dataset: bare.dataset})))
+            .toThrow(expect.objectContaining({code: 'BAD_MANIFEST'}));
+        expect(() => futuresRun.loadSeries(Object.assign(range(), {dataset: bare.dataset})))
+            .toThrow(expect.objectContaining({code: 'SHA_MISMATCH'}));
     });
 
     test('a range that reaches the futures holdout is refused before a manifest is read', () => {

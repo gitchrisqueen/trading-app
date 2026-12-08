@@ -168,6 +168,18 @@ describe('check script', () => {
         expect(readSettlements).toHaveBeenCalledWith({dataset: 'set'});
         expect(text).toContain('ES: 2 rolls, tolerance 4 ticks, 2 pass, 0 fail');
         expect(text).not.toContain(String(SECRET_PRICE));
+        // a series without a roll reference says so (#555)
+        expect(text).toContain('ES: every roll uses the minute rule (no settlement reference)');
+    });
+
+    test('--roll-settle prints the roll reference counts of each series, counts only (#555)', () => {
+        const reference = {rule: 'final-settlement-spread', root: 'GC', published_at_ct: '12:35 CT', rolls: 35,
+            from_settlement: 34, fallbacks: 1, fallback_rolls: [{decision_date: '2023-11-23'}]};
+        const load = () => Object.assign(series(), {rollReference: reference});
+        const text = script.rollSettle({dataset: 'set', roots: ['ES'], load, readSettlements: () => SETTLEMENTS});
+        expect(text).toContain('Roll reference of the series (issue #555)\nES: 35 rolls, 34 from the final ' +
+            'settlement spread (published by 12:35 CT, assumed), 1 fell back to the minute rule');
+        expect(text).not.toContain('2023-11-23');
     });
 
     test('a reader that returns a boundary row stops the report', () => {
@@ -218,11 +230,25 @@ describe('loadFuturesSettlements', () => {
         expect(JSON.stringify(rows)).not.toMatch(/102|103|104/);
     });
 
-    test('it takes no approval id: any id refuses, a listed one too', () => {
+    test('an approval id follows the bar guard (#555): refused while the freeze block lists none', () => {
         write(['ESZ2025,1,2025-11-28,100,7']);
-        expect(code(() => guard.loadFuturesSettlements({dataset: dir, approvalId: 'any-id'}))).toBe('PAST_BOUNDARY');
+        // the repo's freeze block is not yet filled: every id refuses, as loadFuturesBars does
+        expect(code(() => guard.loadFuturesSettlements({dataset: dir, approvalId: 'any-id'}))).toBe('FREEZE_UNREADY');
+        expect(code(() => guard.loadFuturesSettlements({dataset: dir, approvalId: 'any-id',
+            to: '2026-01-01T00:00:00Z'}))).toBe('FREEZE_UNREADY');
         expect(code(() => guard.loadFuturesSettlements({dataset: dir, approvalId: ''}))).toBe('PAST_BOUNDARY');
         expect(code(() => guard.loadFuturesSettlements({dataset: dir, approvalId: null}))).toBe('allowed');
+        // no id and a range past the boundary refuses before anything is read
+        expect(code(() => guard.loadFuturesSettlements({dataset: dir, to: '2025-12-01T00:00:01Z'})))
+            .toBe('PAST_BOUNDARY');
+    });
+
+    test('a `to` before the boundary keeps only rows dated before its UTC day', () => {
+        write(['ESZ2025,1,2025-11-26,100,7', 'ESZ2025,1,2025-11-27,101,7', 'ESZ2025,1,2025-11-28,102,7']);
+        const rows = guard.loadFuturesSettlements({dataset: dir, to: Date.UTC(2025, 10, 27, 23)});
+        expect(rows.map((r) => r.sessionDate)).toEqual(['2025-11-26']);
+        expect(rows.heldBack).toBe(2);
+        expect(guard.loadFuturesSettlements({dataset: dir, to: '2025-12-01T00:00:00Z'})).toHaveLength(3);
     });
 
     test('a file that differs from the manifest, an unlisted file, a bad header and a bad row refuse', () => {
