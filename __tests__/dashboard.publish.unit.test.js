@@ -408,10 +408,26 @@ describe('a real (non-dry) run, against a temporary origin only (#533, #557)', (
         const t = setUp();
         clockAt(t, '1200');
         expect(stage(t, 'fetch', real(t), []).code).toBe(0);
-        const r = stage(t, 'export', real(t, {GH_TOKEN: ''}), []);
-        expect([r.code, r.alerts]).toEqual([1, [alertOf('the export can write the checkout or in/, or see the home ' +
-            '.config: no sandbox, nothing run', 'install the export unit as site/README.md says and run its sandbox ' +
-            'check')]]);
+        const noSandbox = alertOf('the export can write the checkout or in/, or see the home .config: no sandbox, ' +
+            'nothing run', 'install the export unit as site/README.md says and run its sandbox check');
+        // Each sign alone refuses: only the checkout, only its .git or only in/ writable (with a home that has no
+        // .config), and a visible home .config (with all three read only).
+        const home = path.join(t.base, 'home');
+        fs.mkdirSync(home);
+        const readOnly = [t.checkout, path.join(t.checkout, '.git'), path.join(t.state, 'in')];
+        const lock = (paths) => readOnly.forEach((p) => fs.chmodSync(p, paths.includes(p) ? 0o555 : 0o755));
+        try {
+            readOnly.forEach((writable) => {
+                lock(readOnly.filter((p) => p !== writable));
+                const r = stage(t, 'export', real(t, {GH_TOKEN: '', HOME: home}), []);
+                expect([r.code, r.alerts]).toEqual([1, [noSandbox]]);
+            });
+            lock(readOnly);
+            fs.mkdirSync(path.join(home, '.config'));
+            expect(stage(t, 'export', real(t, {GH_TOKEN: '', HOME: home}), []).alerts).toEqual([noSandbox]);
+        } finally {
+            lock([]);
+        }
         expect(fs.readdirSync(path.join(t.state, 'out'))).toEqual([]);
         // A token in the export stage's environment is refused too.
         expect(stage(t, 'export', {GITHUB_TOKEN: 'x'}).alerts).toEqual([alertOf(
