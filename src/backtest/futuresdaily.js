@@ -11,7 +11,7 @@
  *   - A run reads them from its own 1-minute bars: a trade date is one that has a bar (`closesFromBars`), so the data,
  *     not a table, says which days had a session.
  *   - A flat fold has no run and no bars: its points are the weekdays that the calendar table of cmecalendar.js does
- *     not list as a holiday (`closesFromCalendar`). The table is rule-derived and unverified (#435, #456).
+ *     not list as closed (`closesFromCalendar`). Most holidays are abbreviated sessions, so they are points (#435).
  *
  * A trade date's close is its nominal 16:00 CT. An early close ends the session sooner, but the account is marked at
  * the last 1-minute bar that closed at or before the point, so the point still values it at the real close.
@@ -50,13 +50,17 @@ function closesFromBars(times, fromMs, toMs) {
 }
 
 /**
- * The trade-date closes in `(fromMs, toMs]` of every weekday that the calendar table does not list as a holiday.
- * Used where there are no bars (a flat fold).
+ * The trade-date closes in `(fromMs, toMs]` of every weekday that the calendar table does not list as a day closed
+ * on every root. An abbreviated holiday session is a trade date, as it is in the bars. Used where there are no bars
+ * (a flat fold).
  */
 function closesFromCalendar(fromMs, toMs) {
     const first = new Date(fromMs - 2 * DAY_MS).getUTCFullYear();
     const last = new Date(toMs + 2 * DAY_MS).getUTCFullYear();
-    const holidays = new Set(expectedDayTable(first, last).filter(e => e.kind === 'holiday').map(e => e.date));
+    // Closed on every root (issue #435): most holidays are abbreviated sessions with bars, so `closesFromBars` counts
+    // them and so must this. The account holds all three roots, and a date is a point when any root traded it.
+    const holidays = new Set(expectedDayTable(first, last)
+        .filter(e => e.kind === 'holiday' && e.open.length === 0).map(e => e.date));
     const dates = [];
     for (let ms = Math.floor((fromMs - DAY_MS) / DAY_MS) * DAY_MS; ms <= toMs + DAY_MS; ms += DAY_MS) {
         const dow = new Date(ms).getUTCDay();

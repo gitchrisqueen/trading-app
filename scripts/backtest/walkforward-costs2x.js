@@ -146,7 +146,8 @@ async function main(argv, overrides = {}) {
         const runId = `${w.trial.run_id}-costs2x`;
         const trial = Object.assign({}, trialSettings, {family, purpose: costs2x.costs2xPurpose({id: wf.id,
             config12: wf.config12, folds: wf.folds, fold: w.fold, candidate: w.trial.walk_forward.candidate})});
-        (overrides.checkRun || run.checkRun)(doubled.config, {out: runsDir, runId, trial, evalDir: overrides.evalDir});
+        (overrides.checkRun || run.checkRun)(doubled.config, {out: runsDir, runId, trial, evalDir: overrides.evalDir,
+            allowFutures: true});
         return {window: w, flat: false, doubled, runId, trial};
     });
     out(`Doubled-cost re-run of walk-forward ${wf.id} (config ${wf.config12}): ` +
@@ -168,8 +169,11 @@ async function main(argv, overrides = {}) {
         throw new Error(`Walk-forward ${wf.id}: folds.json does not match the ledger's test windows and selections`);
     }
     const c = first.doubled.costs;
-    out(`Fees and slippage doubled: maker ${c.makerFee}, taker ${c.takerFee}, ${c.slippageTicks} ticks. Funding is ` +
-        'not doubled.');
+    out(c.feePerSideUsd === undefined ?
+        `Fees and slippage doubled: maker ${c.makerFee}, taker ${c.takerFee}, ${c.slippageTicks} ticks. Funding is ` +
+        'not doubled.' :
+        `Fee and slippage doubled: ${c.feePerSideUsd} USD per contract per side, ${c.slippageTicks} ticks. A ` +
+        'futures run has no funding.');
 
     fs.mkdirSync(root, {recursive: true});
     try {

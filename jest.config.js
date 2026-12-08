@@ -331,6 +331,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // CME symbology cross-check (issue #484): measured 100 / 96 / 100 / 100.
+        "**/src/backtest/futuressymbology.js": {
+            "statements": 99,
+            "branches": 94,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/holdout.js": {
             "statements": 98,
             "branches": 94,
@@ -688,6 +695,13 @@ module.exports = {
         "**/src/backtest/cmecalendar.js": {
             "statements": 97,
             "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
+        // Calendar and specification check against real data (issue #435). Measured 100 / 98.55 / 100 / 100.
+        "**/src/backtest/cmecalendarcheck.js": {
+            "statements": 99,
+            "branches": 97,
             "functions": 99,
             "lines": 99
         },

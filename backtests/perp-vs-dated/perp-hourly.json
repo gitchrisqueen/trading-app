@@ -1,0 +1,11 @@
+{
+  "family": "t27-402d-perp-vs-dated",
+  "purpose": "perpetual vs dated BTC futures, hourly preset, perpetual leg with historical funding, research period 2019-05-01 to 2025-12-01, default parameters, not pre-registered",
+  "instrument": "BTC-PERPETUAL",
+  "data": {"manifest": "data/deribit/BTC-PERPETUAL/1/manifest.json"},
+  "fundingHistory": "data/deribit/BTC-PERPETUAL/funding.csv",
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "hourly",
+  "startingEquityBTC": 1
+}

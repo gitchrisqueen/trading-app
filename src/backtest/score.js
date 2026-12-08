@@ -28,7 +28,6 @@ const metrics = require('./metrics');
 const baselinesLib = require('./baselines');
 const trialsLib = require('./trials');
 const holdoutLib = require('./holdout');
-const HistoricalDataConnector = require('./historicalconnector');
 const {buildTradeLog} = require('./tradelog');
 const {resolveSpec, takerFeeRate, readJson} = require('./report');
 const {hashJson} = require('./runner');
@@ -613,13 +612,14 @@ function loadTrades(raw, options) {
     let mark = null;
     let problem = null;
     try {
-        const load = options.loadHistory || HistoricalDataConnector.loadHistory;
-        bars = load({manifestPath: config.data.manifest, from: window.from_ms, to: window.to_ms,
-            holdout: {purpose: 'research'}});
+        // A futures run reads the held contract's own bars (baselines.loadRunBars); any other run its bar files
+        bars = baselinesLib.loadRunBars({config, manifest: raw.manifest, window,
+            loadHistory: options.loadHistory}).bars;
         if (bars && bars.length > 0) {
             const last = bars.length - 1;
-            mark = {time: bars.time[last] + MINUTE_MS, price: bars.close[last],
-                takerFeeRate: takerFeeRate(config, spec)};
+            mark = {time: bars.time[last] + MINUTE_MS, price: bars.close[last], takerFeeRate: config.cmeFutures ?
+                baselinesLib.markFeeRate(baselinesLib.costSettings(config), bars.close[last]) :
+                takerFeeRate(config, spec)};
         } else {
             bars = null;
             problem = 'the replay window holds no 1-minute bars';
@@ -681,6 +681,10 @@ function costsDoubledCheck(base, second, multiplier, fundingMultiplier = multipl
     const strip = (c) => {
         const rest = Object.assign({}, c);
         delete rest.broker;
+        if (rest.cmeFutures) {                      // a futures run's fee is a setting of its own (cmeFutures)
+            rest.cmeFutures = Object.assign({}, rest.cmeFutures);
+            delete rest.cmeFutures.feePerSideUsd;
+        }
         return rest;
     };
     if (hashJson(strip(base)) !== hashJson(strip(second))) {
@@ -696,7 +700,9 @@ function costsDoubledCheck(base, second, multiplier, fundingMultiplier = multipl
         return check('costs_doubled_config', false, `the cost settings cannot be resolved: ${error.message}`);
     }
     const problems = [];
-    for (const key of ['makerFee', 'takerFee', 'slippageTicks', 'fundingRate8h']) {
+    const costKeys = a.linear ? ['feePerSideUsd', 'slippageTicks', 'fundingRate8h'] :
+        ['makerFee', 'takerFee', 'slippageTicks', 'fundingRate8h'];
+    for (const key of costKeys) {
         const times = key === 'fundingRate8h' ? fundingMultiplier : multiplier;
         if (!closeTo(b[key], a[key] * times)) {
             problems.push(`${key} is ${b[key]}, expected ${a[key] * times} (${times} x ${a[key]})`);

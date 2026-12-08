@@ -47,12 +47,13 @@ function rthBar(date, minute, price) {
 
 /**
  * Write the dataset into `outDir` (must not exist or be empty) and return what a test needs. `skipDates` leaves
- * those trade dates without a bar (a data gap). `rth` adds regular-session bars with opening gaps (issue #481). `start` (epoch ms) starts the bars earlier than 5 days before the
- * scenario's warm-up; from before 2023-09-06 ESU3 is held first and rolls into ESZ3 by volume on that date, at the
- * same price (a gap of 0).
+ * those trade dates without a bar (a data gap). `rth` adds regular-session bars with
+ * opening gaps (issue #481). `start` (epoch ms) starts the bars earlier than 5 days before the scenario's warm-up; from before 2023-09-06 ESU3 is held first and rolls into ESZ3 by volume on that date, at the
+ * same price (a gap of 0). `closeDates` adds the boring 15:59 CT bar of ESH4 on those trade dates after the scenario
+ * (the scenario's own trade date, 2024-01-10, then has its close, so a window can hold that day's daily point).
  * @returns {{dataset: string, scenario: Object, from: string, to: string, need: number}}
  */
-function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], start, rth = false} = {}) {
+function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], start, closeDates = [], rth = false} = {}) {
     const s = scenario();
     const need = warmupStart(s.replayFrom, timeframes, HistoricalDataConnector.VENUES.cme);
     const holidays = new Set(expectedDayTable(2023, 2024).filter((e) => e.kind === 'holiday').map((e) => e.date));
@@ -77,6 +78,7 @@ function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], star
     }
     for (const b of s.bars) bars.ESH4.push(Object.assign({}, b, {open: b.open + BASIS, high: b.high + BASIS,
         low: b.low + BASIS, close: b.close + BASIS}));
+    for (const date of closeDates) bars.ESH4.push(closeBar(date, 100 + BASIS, 20));
     const defs = new Map(Object.keys(IDS).map((symbol) => [IDS[symbol], {symbol, instrumentId: IDS[symbol],
         root: symbol.slice(0, 2), expirationMs: EXPIRY[symbol], tickSize: '0.25',
         pointValue: symbol.startsWith('NQ') ? '20' : '50', unitOfMeasure: 'IPNT',

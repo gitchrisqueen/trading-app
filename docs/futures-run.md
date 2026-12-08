@@ -109,7 +109,8 @@ contract. The pre-registered layout (section 4) is:
 
 That gives 22 folds; fold 1 trains 2019-05-01 to 2020-05-01 and tests to 2020-08-01, fold 22 tests 2025-08-01 to
 2025-11-01 (a test checks it). This example shows the layout only; the six configs that will be run, with every key
-of sections 1 to 5, are #440's (F8).
+of sections 1 to 5, are in `backtests/futures-sd/` (`fsd-<root>-<preset>.walkforward.json`, #440, F8). A unit test
+parses the pre-registration and checks every config against it.
 
 - Folds start at 00:00 UTC on the first of a month. An edge can fall inside a Globex session; a trade belongs to the
   window in which it enters.
@@ -121,8 +122,10 @@ of sections 1 to 5, are #440's (F8).
 - `metrics.json` adds `futures` (the root, the instrument and the dataset manifest sha256 every window read). A
   window that reads a different dataset from the windows before it stops the walk-forward there (`DATA_CHANGED`):
   `progress.json` says `failed` and no result file is written. There is no funding, so no funding warning.
-- The doubled-cost re-run (`npm run backtest:walkforward-costs2x`) still resolves rate fees, so it refuses a futures
-  walk-forward (#473).
+- The doubled-cost re-run (`npm run backtest:walkforward-costs2x`) takes a futures walk-forward: it doubles
+  `cmeFutures.feePerSideUsd` and `broker.slippageTicks` (ES and NQ 4.60 and 4 ticks, GC 5.10 and 4 ticks) and changes
+  nothing else; `costs2x.json` records them ([backtest-walkforward.md](backtest-walkforward.md), "The doubled-cost
+  run").
 
 ## Opening-gap and first-hour setups (T28a section 5)
 
@@ -158,6 +161,90 @@ of the held contract's bars, builds none (issue #481).
   refusals. A handler that fails stops the run with an error naming the minute: it is never read as a day with no gap
   trade.
 
+## Running the six configs
+
+The six walk-forwards are `backtests/futures-sd/fsd-<root>-<preset>.walkforward.json`. They run only after the
+pre-registration is frozen (its section 10), at the run commit, with a clean tree, and only on the dataset the freeze
+block names. Nothing here has been run on real data. Run every command from the repository root: `dataset` is the
+relative path `data/cme`. Stop, and do not run, if any check below differs from the freeze block.
+
+### Before the first run
+
+1. Fetch the dataset ([cme-futures-data.md](cme-futures-data.md); the key comes from the environment variable
+   `DATABENTO_API_KEY`, never from a file in the repo; `data/` is gitignored). Price it first, then fetch the freeze
+   block's window, 2018-12-01 (the default `--from`) to 2026-12-07 exclusive. The spend limit is the owner's:
+   ```bash
+   node scripts/data/fetch-databento-futures.js --to 2026-12-07 --max-cost-usd <limit> --price-only
+   node scripts/data/fetch-databento-futures.js --to 2026-12-07 --max-cost-usd <limit>
+   ```
+   If the fetch stops partway, add `--resume` (keeps the files that arrived).
+2. Check that the sha256 of `data/cme/manifest.json` (`sha256sum data/cme/manifest.json`) equals the one in the freeze
+   block.
+3. Check that the sha256 of each config (`sha256sum backtests/futures-sd/*.walkforward.json`) equals the freeze block's.
+4. Print each fold table (no data is read, no trial is written) and check that every one shows 22 folds. If the manifest
+   sha256, any config sha256 or a fold count other than 22 differs, stop and do not run any cell, and do not edit a
+   config or fetch again to make it match:
+   ```bash
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-es-daily.walkforward.json --folds-only
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-es-hourly.walkforward.json --folds-only
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-daily.walkforward.json --folds-only
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-hourly.walkforward.json --folds-only
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-daily.walkforward.json --folds-only
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-hourly.walkforward.json --folds-only
+   ```
+
+### Run the six cells
+
+In this order, one at a time, with the ids, writers and log names of the pre-registration (section 6, "Runs, ids and
+caps"; the same names as the score command in [eval-futures-score.md](eval-futures-score.md)). Each runs under a
+24 h `timeout`. Do not pass `--quiet`: the scoring reads the log. The trial ledger refuses a dirty working tree, so
+check first that `git status --porcelain` prints nothing (`fsd-logs/` and `fsd-scores/` are gitignored, like
+`walkforward/`).
+`set -o pipefail` makes the pipeline fail when the walk-forward fails, not only when `tee` does. **Run one cell at a
+time and read its exit code (`echo $?`) before starting the next**; do not paste the six as one block unattended.
+
+```bash
+set -o pipefail
+mkdir -p fsd-logs
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-es-daily.walkforward.json --id fsd-es-daily-a1 \
+  --writer fsd-es-daily --out walkforward 2>&1 | tee fsd-logs/es-daily-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-es-hourly.walkforward.json --id fsd-es-hourly-a1 \
+  --writer fsd-es-hourly --out walkforward 2>&1 | tee fsd-logs/es-hourly-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-daily.walkforward.json --id fsd-nq-daily-a1 \
+  --writer fsd-nq-daily --out walkforward 2>&1 | tee fsd-logs/nq-daily-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-hourly.walkforward.json --id fsd-nq-hourly-a1 \
+  --writer fsd-nq-hourly --out walkforward 2>&1 | tee fsd-logs/nq-hourly-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-daily.walkforward.json --id fsd-gc-daily-a1 \
+  --writer fsd-gc-daily --out walkforward 2>&1 | tee fsd-logs/gc-daily-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-hourly.walkforward.json --id fsd-gc-hourly-a1 \
+  --writer fsd-gc-hourly --out walkforward 2>&1 | tee fsd-logs/gc-hourly-a1.log
+```
+
+### If a cell stops partway
+
+- The stopped cell is abandoned, never resumed (there is no resume). Its `walkforward/<id>/progress.json` says `failed`
+  (`DATA_CHANGED`, an engine error) or `running` (a kill, including the `timeout` kill: the last window listed is the
+  last one that finished). A `done` status with a `metrics.json` is a finished cell. The exit code of the pipeline
+  above is non-zero for a failure.
+- After a `timeout` kill, check with `ps` that no node process of that run is left before starting anything else. This
+  document does not verify that the ledger is consistent after a kill: run `npm run eval:trials` (it verifies the
+  chain and lists abandoned trials) before any re-run.
+- Every trial the stopped attempt wrote stays in the ledger and counts toward N (the deflated Sharpe ratio reads it).
+- The pre-registration allows one re-run, only for a cause outside the strategy and the code. It uses a new id and log
+  name, for example `--id fsd-es-daily-a2` and `fsd-logs/es-daily-a2.log`; the `a1` folder stays where it is
+  ([backtest-walkforward.md](backtest-walkforward.md), "If a run stops partway").
+
+### Status
+
+The six walk-forwards can run. The scoring cannot complete until the doubled-cost re-run of a futures walk-forward
+exists (#473); [eval-futures-score.md](eval-futures-score.md) says the same.
+
 ## Daily points (issue #465)
 
 The futures scoring wants the daily USD returns at CME trade-date closes, annualised with sqrt(252)
@@ -166,7 +253,8 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
 `src/backtest/futuresdaily.js`.
 
 - A futures run's daily points are its start, then the 16:00 CT close of each trade date that has a 1-minute bar in the
-  run's window. The data says which days had a session, so a holiday has no point and a short session still has one
+  run's window. The data says which days had a session, so a closed day has no point, while an abbreviated holiday session and a
+  short session each have one
   (the account is marked at the last bar that closed at or before the close). The run's report (`metrics.json`, the
   daily returns that feed the weekly series) uses the same points and sqrt(252).
 - A window edge that is not a trade-date close adds no point: the window's last return ends at its last close, named
@@ -175,14 +263,19 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
   (under one session) is in no return of that window, which is what section 6 means by "the equity reset at a window
   edge makes no return".
 - A flat fold has no bars. Its zero returns sit on the weekdays that the calendar table of `cmecalendar.js` does not
-  list as a holiday. The table is rule-derived and unverified (#435, #456), and a flat fold in one cell and a trading fold in
-  another can disagree about a holiday; the combined account takes the union of the cells' dates.
+  list as closed on every root. Most holidays are abbreviated sessions with bars (#435), so they are points here too, as
+  in a trading fold; only New Year's Day, Christmas Day and most Good Fridays are not. The table's dates are checked
+  against the research-window data ([research/cme-calendar-check.md](research/cme-calendar-check.md)).
 - `riskbar-read.readRun` reads a futures run: the run's hashes and its dataset manifest are verified (the dataset folder
   of `cmeFutures`, not a `data.manifest`), and the marks are the held contract's raw bars, as the report's are.
 
 ## Not done here
 
-- The random-entry baselines on a linear contract (#466) and one equity check across the six cells (#467).
+- The random-entry baselines of a futures run are made
+  ([backtest-baselines.md](backtest-baselines.md), "A CME futures run"): `npm run backtest:baselines` and the stitched
+  random entry of the futures scoring read its fee per contract, its slippage in ticks and the held contract's raw
+  prices.
+  The futures scoring refuses a cell whose starting equity is not USD 1,000,000 (#467).
 - A trade that spans a roll has the limits #469 lists for the dated run: the size of a stop placed before the roll is
   not redone, a stop moved after the roll can be named a trail, and price-R excursions mix two contracts' prices. The
   futures run shares that code; #469 covers both.
