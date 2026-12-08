@@ -471,7 +471,7 @@ async function runWalkForward(config, {runWindow, id, log = () => {}} = {}) {
                 purpose: windowPurpose(config, hash, wfId, folds.length, f.fold, 'train', candidate.id),
                 run_id: `f${pad2(f.fold)}-train-${candidate.id}`});
             checkWindowTrades(res, window, `fold ${f.fold} train ${candidate.id}`);
-            if (res.dataset_sha256) datasets.add(res.dataset_sha256);
+            addDataset(datasets, res, `fold ${f.fold} train ${candidate.id}`);
             counts.train_runs++;
             train.push(Object.assign({candidate_id: candidate.id}, scoreTrades(res.trades, config.selection),
                 {run_id: res.run_id || null, trial_id: res.trial_id || null}));
@@ -493,7 +493,7 @@ async function runWalkForward(config, {runWindow, id, log = () => {}} = {}) {
                 purpose: windowPurpose(config, hash, wfId, folds.length, f.fold, 'test', selected),
                 run_id: `f${pad2(f.fold)}-test-${selected}`});
             checkWindowTrades(res, window, `fold ${f.fold} test ${selected}`);
-            if (res.dataset_sha256) datasets.add(res.dataset_sha256);
+            addDataset(datasets, res, `fold ${f.fold} test ${selected}`);
             counts.test_runs++;
             const score = scoreTrades(res.trades);
             entry.flat = false;
@@ -518,6 +518,13 @@ async function runWalkForward(config, {runWindow, id, log = () => {}} = {}) {
     return {id: wfId, config_sha256: hash, folds: results, trades: oos, equity: equityCurve(oos),
         metrics: metrics, counts: counts, warnings: warnings(config, results, metrics, fundingFlags), window: window,
         datasets: [...datasets].sort()};
+}
+
+/** Note a window's futures dataset; a second, different one stops the walk-forward at that window. */
+function addDataset(datasets, res, label) {
+    if (!res.dataset_sha256) return;
+    datasets.add(res.dataset_sha256);
+    datasetSha([...datasets].sort(), label);
 }
 
 /** Cumulative R of the stitched trades by exit time. Trades with no R or no exit time are not on the curve. */
@@ -597,7 +604,7 @@ function decay(folds) {
  */
 function resultJson(config, result) {
     const f = config.base.cmeFutures;
-    const futures = f ? {futures: {root: f.root, instrument: `${f.root}-DATED`,
+    const futures = f ? {futures: {root: f.root, instrument: require('./futuresrun').instrumentOf(f.root),
         dataset_manifest_sha256: datasetSha(result.datasets)}} : {};
     return {id: result.id, config_sha256: result.config_sha256, counts: result.counts,
         window: {from: iso(result.window.from_ms), to: iso(result.window.to_ms)},
@@ -609,10 +616,11 @@ function resultJson(config, result) {
 }
 
 /** The one dataset manifest sha256 every window read; null when no window ran. */
-function datasetSha(datasets = []) {
+function datasetSha(datasets = [], label = null) {
     if (datasets.length > 1) {
         throw new WalkForwardError(`The windows read ${datasets.length} different futures datasets ` +
-            `(${datasets.join(', ')}): the data changed during the walk-forward`, 'DATA_CHANGED');
+            `(${datasets.join(', ')}): the data changed during the walk-forward` + (label ? ` (at ${label})` : ''),
+        'DATA_CHANGED');
     }
     return datasets.length ? datasets[0] : null;
 }

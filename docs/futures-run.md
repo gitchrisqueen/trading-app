@@ -117,8 +117,9 @@ of sections 1 to 5, are #440's (F8).
 - Before any trial is written the command checks that the dataset reaches back to the first window's load start: the
   engine's warm-up start less four days (a weekend and a holiday). The calendar check runs over that whole range, so
   the dataset must start on or before it.
-- `metrics.json` adds `futures` (the root, the instrument and the dataset manifest sha256 every window read); a
-  walk-forward whose windows read two different datasets is refused. There is no funding, so no funding warning.
+- `metrics.json` adds `futures` (the root, the instrument and the dataset manifest sha256 every window read). A
+  window that reads a different dataset from the windows before it stops the walk-forward there (`DATA_CHANGED`):
+  `progress.json` says `failed` and no result file is written. There is no funding, so no funding warning.
 - The doubled-cost re-run (`npm run backtest:walkforward-costs2x`) still resolves rate fees, so it refuses a futures
   walk-forward (#473).
 

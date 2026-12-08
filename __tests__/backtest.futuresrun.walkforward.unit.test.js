@@ -69,7 +69,7 @@ describe('the walk-forward config on a futures base', () => {
         expect(() => wf.normaliseConfig({family: 'f', base: {timeframes: 'daily'}, from: '2023-11-01',
             candidates: [{}]})).toThrow(/data.manifest or cmeFutures/);
         expect(() => wf.normaliseConfig({family: 'f', base: base(), from: '2024-11-01', to: '2025-12-02',
-            candidates: [{}]})).toThrow();
+            candidates: [{}]})).toThrow(/may not touch the holdout \(from 2025-12-01/);
     });
 });
 
@@ -134,6 +134,52 @@ describe('the walk-forward command on a futures dataset', () => {
             trial: {trialsDir, git: CLEAN_GIT, writer: 'w'}}))
             .rejects.toThrow(/The data starts at 2023-07-20T.* warm-up/);
         expect(fs.existsSync(path.join(out, 'early'))).toBe(false);
+    });
+
+    test('data that starts after the load start but before the warm-up start is refused before any trial', async () => {
+        // November 2023: warm-up from 2023-07-31, load (and calendar check) from 2023-07-27; the data starts 07-28
+        const late = writeCmeScenario(path.join(dir, 'late'), {start: Date.UTC(2023, 6, 28)});
+        const file = path.join(dir, 'late.json');
+        const lateTrials = path.join(dir, 'late-trials');
+        fs.writeFileSync(file, JSON.stringify({family: 'fsd-late', base: base({cmeFutures: {dataset: late.dataset,
+            root: 'ES', feePerSideUsd: 2.30}}), from: '2023-11-01', to: '2024-01-01', trainMonths: 1, testMonths: 1,
+            candidates: [{}]}));
+        await expect(cmd.main([file, '--out', out, '--id', 'late', '--quiet'], {print: () => {},
+            trial: {trialsDir: lateTrials, git: CLEAN_GIT, writer: 'w'}}))
+            .rejects.toThrow(/The data starts at 2023-07-28T.*needs 1-minute bars from 2023-07-27T00:00:00.000Z/);
+        expect(fs.existsSync(path.join(out, 'late'))).toBe(false);
+        expect(trials.loadLedgers(lateTrials).records).toEqual([]);
+    });
+
+    test('a window that reads another dataset stops the walk-forward there, with no result file', async () => {
+        const file = path.join(dir, 'changed.json');
+        fs.writeFileSync(file, JSON.stringify({family: 'fsd-changed', base: base(), from: '2023-11-01',
+            to: '2024-01-01', trainMonths: 1, testMonths: 1, minTrainTrades: 1, selection: 'expectancy_r',
+            candidates: [{}]}));
+        let n = 0;
+        // Stand-ins for the run and the report: the training run reads one dataset, the test run another
+        const fakeRun = async (config, options) => {
+            const runDir = path.join(options.out, options.runId);
+            fs.mkdirSync(runDir);
+            fs.writeFileSync(path.join(runDir, 'manifest.json'), JSON.stringify({config,
+                trial: {trial_id: `tr_${options.runId}`}, summary: {account: {funding_modelled: false}},
+                data: {manifest_sha256: String(n++).repeat(64)}}));
+            return {dir: runDir};
+        };
+        const fakeReport = (runDir) => {
+            const {config} = JSON.parse(fs.readFileSync(path.join(runDir, 'manifest.json'), 'utf8'));
+            const from = Date.parse(config.from);
+            return {trades: [{trade_id: 1, entry_ms: from + 1000, exit_ms: from + 2000, r_multiple: 1,
+                open_at_end: false}], unfilled: []};
+        };
+        await expect(cmd.main([file, '--out', out, '--id', 'changed', '--quiet'], {print: () => {},
+            runFromConfig: fakeRun, generateReport: fakeReport, trial: {trialsDir, git: CLEAN_GIT, writer: 'w'}}))
+            .rejects.toMatchObject({code: 'DATA_CHANGED', message: expect.stringMatching(/at fold 1 test c01/)});
+        const folder = path.join(out, 'changed');
+        expect(JSON.parse(fs.readFileSync(path.join(folder, 'progress.json'), 'utf8')).status).toBe('failed');
+        for (const name of ['folds.json', 'trades.csv', 'equity.csv', 'metrics.json', 'report.md']) {
+            expect(fs.existsSync(path.join(folder, name))).toBe(false);
+        }
     });
 
     test('the dataset start ignores contracts that expired before the load start', () => {

@@ -188,6 +188,9 @@ folder, for example `fold 2 train, candidate c01 (run folder walkforward/<id>/ru
   `done`. `folds.json`, `trades.csv`, `equity.csv`, `metrics.json` and `report.md` are written only when every window
   has run, so a partial run has no result files to mistake for a result. (A kill leaves `status: running`: the last
   window listed is the last one that finished.)
+- A futures walk-forward stops with `DATA_CHANGED` at the first window that reads a different dataset manifest from the
+  windows before it (the data was fetched or converted again during the run). The message names the fold, role and
+  candidate; `progress.json` says `failed` and no result file is written ([futures-run.md](futures-run.md)).
 - In the ledger: every trial written stays, and counts. A window that was started and did not finish is an abandoned
   or `failed` trial (`npm run eval:trials`).
 - There is no resume. A rerun with the same `--id` is refused because the folder exists; a rerun with a new `--id` runs

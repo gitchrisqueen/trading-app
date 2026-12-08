@@ -75,11 +75,12 @@ function preflight(config, folds) {
         // Every candidate may set its own timeframes, so each one's warm-up is checked, on the earliest window
         const first = windowConfig(config, candidate, {from: folds[0].train_from, to: folds[0].train_to});
         const venue = HistoricalDataConnector.VENUES[first.venue];
-        const need = warmupStart(Date.parse(first.from), first.timeframes, venue);
-        // A futures run loads from four days before the warm-up start (futuresrun.js WARMUP_MARGIN_MS)
+        const warmup = warmupStart(Date.parse(first.from), first.timeframes, venue);
+        // A futures run loads, and checks the calendar, from four days before the warm-up start (futuresrun.js
+        // WARMUP_MARGIN_MS), so its data must reach back to that load start
+        const need = first.cmeFutures ? futuresRun.loadRange(warmup).loadFrom : warmup;
         const have = first.cmeFutures ? futuresRun.dataStartMs({dataset: first.cmeFutures.dataset,
-            root: first.cmeFutures.root, before: futuresRun.loadRange(need).loadFrom}) :
-            dataStartMs(first.data.manifest);
+            root: first.cmeFutures.root, before: need}) : dataStartMs(first.data.manifest);
         if (have === null || have > need) {
             throw new Error(`The data starts at ${have === null ? 'nowhere' : new Date(have).toISOString()}, but ` +
                 `candidate ${candidate.id}'s first training window needs 1-minute bars from ` +
@@ -171,13 +172,22 @@ async function main(argv, overrides = {}) {
         },
         runFromConfig: overrides.runFromConfig || run.runFromConfig,
         generateReport: overrides.generateReport || require('../../src/backtest/report').generateReport});
-    const result = await wf.runWalkForward(config, {runWindow, id, log});
+    let result;
+    let summary;
+    try {
+        result = await wf.runWalkForward(config, {runWindow, id, log});
+        // Built before any result file is written, so a refusal here (two datasets) leaves none
+        summary = wf.resultJson(config, result);
+    } catch (error) {
+        writeProgress('failed');
+        throw error;
+    }
     writeProgress('done');
 
     writeJson(path.join(dir, 'folds.json'), result.folds);
     fs.writeFileSync(path.join(dir, 'trades.csv'), wf.tradesToCsv(result.trades));
     fs.writeFileSync(path.join(dir, 'equity.csv'), wf.equityToCsv(result.equity));
-    writeJson(path.join(dir, 'metrics.json'), wf.resultJson(config, result));
+    writeJson(path.join(dir, 'metrics.json'), summary);
     fs.writeFileSync(path.join(dir, 'report.md'), wf.renderReport(config, result) + '\n');
     const m = result.metrics;
     out(`[walkforward] Wrote ${dir}: ${result.counts.folds} folds, ${result.counts.runs} runs (trials), ` +
