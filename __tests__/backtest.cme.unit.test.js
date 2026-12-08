@@ -458,9 +458,9 @@ describe('contract facts', () => {
         expect(contracts.assertFacts(es).root).toBe('ES');
     });
 
-    test('product facts are verified against the real definitions, roll anchors and fees are not', () => {
+    test('product facts are verified against the real definitions; the gold roll anchor and fees are not', () => {
         for (const root of ['ES', 'NQ', 'GC']) {
-            expect(contracts.PRODUCTS[root]).toMatchObject({verified: true, rollAnchorVerified: false, root});
+            expect(contracts.PRODUCTS[root]).toMatchObject({verified: true, rollAnchorVerified: root !== 'GC', root});
             expect(contracts.PRODUCTS[root].source).toMatch(/^https:\/\/www\.cmegroup\.com\//);
             expect(contracts.FEES[root]).toMatchObject({verified: false});
             expect(contracts.perSideFee(root)).toBeGreaterThan(0);

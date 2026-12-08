@@ -14,8 +14,11 @@
  * docs/research/cme-calendar-check.md) and found no
  * mismatch, and Databento's worked example for its definition schema shows the same ES and GC tick values. CME's own
  * pages answered HTTP 403 and timed out on 2026-12-08, so `source` is the page to compare, not one that was read.
- * `verified` covers tick size, tick value and point value only; `rollAnchorVerified` is false because roll anchors
- * (last trading day, first notice day) are not in the definition fields this check reads.
+ * `verified` covers tick size, tick value and point value only. `rollAnchorVerified` (issue #499,
+ * docs/research/cme-calendar-check.md) is true for ES and NQ: every research-window expiration is the third Friday
+ * and every contract's last bar is on it. It stays false for gold: the expirations match the third-last-business-day
+ * rule, but the first notice day (the anchor) is in no definition field and no CME page could be read, so it is
+ * checked only against its own rule and a secondary source that states the same rule.
  */
 'use strict';
 
@@ -30,13 +33,14 @@ const SPEC_PAGES = Object.freeze({
 
 /**
  * Specification values by root. `rollAnchor` says which date the "last N trading days" refusal counts back from:
- * the last trading day for the index futures, first notice day for gold (physically delivered, to verify).
+ * the last trading day for the index futures, first notice day for gold (physically delivered; the rule is checked,
+ * the CME date is not read: see the header).
  */
 const PRODUCTS = Object.freeze({
     ES: Object.freeze({root: 'ES', name: 'E-mini S&P 500', tickSize: 0.25, tickValue: 12.5, pointValue: 50,
-        rollAnchor: 'lastTradeDate', verified: true, rollAnchorVerified: false, source: SPEC_PAGES.ES}),
+        rollAnchor: 'lastTradeDate', verified: true, rollAnchorVerified: true, source: SPEC_PAGES.ES}),
     NQ: Object.freeze({root: 'NQ', name: 'E-mini Nasdaq-100', tickSize: 0.25, tickValue: 5, pointValue: 20,
-        rollAnchor: 'lastTradeDate', verified: true, rollAnchorVerified: false, source: SPEC_PAGES.NQ}),
+        rollAnchor: 'lastTradeDate', verified: true, rollAnchorVerified: true, source: SPEC_PAGES.NQ}),
     GC: Object.freeze({root: 'GC', name: 'Gold (100 troy ounces)', tickSize: 0.1, tickValue: 10, pointValue: 100,
         rollAnchor: 'firstNoticeDate', verified: true, rollAnchorVerified: false, source: SPEC_PAGES.GC}),
 });

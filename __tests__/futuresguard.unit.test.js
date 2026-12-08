@@ -302,6 +302,56 @@ describe('futures read guard', () => {
       const { evalDir } = setup(null);
       expect(guard.checkFuturesLog({ evalDir })).toMatchObject({ ok: true, count: 0, head: '0'.repeat(64) });
     });
+
+    describe('expectedPrefix: the log must extend an earlier copy (issue #459)', () => {
+      function twoLines() {
+        const { manifestPath, docPath, evalDir } = setup(GOOD);
+        const opts = { manifestPath, docPath, evalDir, now: NOW, commitSha: COMMIT, approvalId: 'fut-go-1' };
+        guard.loadFuturesBars(opts);
+        guard.loadFuturesBars(opts);
+        const text = fs.readFileSync(logFile(evalDir), 'utf8');
+        return { evalDir, text, one: `${text.split('\n')[0]}\n` };
+      }
+
+      test('a log equal to the copy, or longer than it, passes; an empty or null copy is no constraint', () => {
+        const { evalDir, text, one } = twoLines();
+        for (const expectedPrefix of [text, one, '', null, undefined]) {
+          expect(guard.checkFuturesLog({ evalDir, expectedPrefix })).toMatchObject({ ok: true, count: 2 });
+        }
+        expect(guard.checkFuturesLogText(text, { expectedPrefix: text.slice(0, -1) }).ok).toBe(true);
+      });
+
+      test('lines cut off the end fail: fewer lines than the copy', () => {
+        const { evalDir, text, one } = twoLines();
+        fs.writeFileSync(logFile(evalDir), one);
+        const check = guard.checkFuturesLog({ evalDir, expectedPrefix: text });
+        expect(check).toMatchObject({ ok: false, count: 1, error: 'log has fewer lines than the reference copy' });
+        expect(guard.checkFuturesLog({ evalDir }).ok).toBe(true);
+      });
+
+      test('a deleted log fails against a copy that has lines', () => {
+        const { evalDir, text } = twoLines();
+        fs.unlinkSync(logFile(evalDir));
+        expect(guard.checkFuturesLog({ evalDir, expectedPrefix: text })).toMatchObject({ ok: false, count: 0,
+          error: 'log has fewer lines than the reference copy' });
+      });
+
+      test('a log whose lines differ from the copy fails and names the first such line', () => {
+        const { text } = twoLines();
+        const [first, second] = text.trim().split('\n');
+        const copy = `${first}\n${JSON.stringify({ ...JSON.parse(second), time: '2026-12-10T00:00:00.000Z' })}\n`;
+        expect(guard.checkFuturesLogText(text, { expectedPrefix: copy })).toMatchObject({ ok: false, count: 2,
+          error: 'line 2 differs from the reference copy' });
+      });
+
+      test('a broken chain is reported first, whatever the copy', () => {
+        const { text } = twoLines();
+        const [first, second] = text.trim().split('\n');
+        const swapped = `${second}\n${first}\n`;
+        expect(guard.checkFuturesLogText(swapped, { expectedPrefix: text }).error).toMatch(/line 1/);
+        expect(guard.checkFuturesLogText(swapped, { expectedPrefix: text }).error).not.toMatch(/reference/);
+      });
+    });
   });
 
   describe('docPath and other test options are ignored outside a test run (issue #443)', () => {

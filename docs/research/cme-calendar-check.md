@@ -107,7 +107,7 @@ and any notice for the gold halt on 2020-06-30.
   The early-close clock times above are findings in this document. Issue #456 later put them in the table as
   `closes` (a CT minute per root), so setup detection reads them there.
 - `cmecontracts.js`: `PRODUCTS[root].verified` is true for tick size, tick value and point value. New
-  `rollAnchorVerified: false`: the roll anchors (last trading day, gold first notice day) were not checked here.
+  `rollAnchorVerified: false` when this check was first written; #499 (below) sets it true for ES and NQ.
 - `cmecontinuous.js`: `UNIT_OF_MEASURE.GC` is `TRYOZ`.
 - New `src/backtest/cmecalendarcheck.js` (pure checks) and `scripts/data/check-cme-calendar.js` (the command).
 
@@ -115,7 +115,71 @@ After the correction every mismatch list is empty for ES, NQ and GC (rerun the s
 both refusal conditions of `assertReconciled` (a weekday with no bars and no entry, an unlisted short session) are
 empty over the research window. The fee table (#436) is not part of this check and stays `verified: false`.
 
-## For the freeze PR
+## Roll anchors (issue #499)
+
+Run on **2026-12-08** on the same dataset (manifest sha256
+`1b7d82c7d336375a4812c548763e0fd135b047724d9f934b1178327b8f3730e3`). Same limits as above: bars only through
+`loadFuturesBars`, only before 2025-12-01 00:00 UTC, no approval id; only definition rows of contracts that expired
+before that time; the script keeps the expiration instant of a definition and, per contract, the trade date of its
+last bar, and prints dates, names and counts only. The same command prints this section after the calendar and
+specification check.
+
+**ES and NQ, last trading day.** The rule: the third Friday of the contract month, or the business day before it when
+that Friday is a day the root is closed all day. All 28 ES and all 28 NQ definitions expired on that date, at 08:30 CT
+(0 mismatches). For each of the 56 contracts the trade date of its last bar is the expiration date (0 early, 0 late).
+`PRODUCTS.ES` and `PRODUCTS.NQ` now have `rollAnchorVerified: true`.
+
+**GC, last trading day.** The rule: the third-last business day of the delivery month. All 84 gold definitions (35 in
+the held cycle G, J, M, Q, Z) match it (0 mismatches), using the code's holiday table for the business days. The last
+bar of 46 contracts is on that date; of 38, it is earlier (by one weekday for 35, two for 2, eight for 1); none is
+later and none has no bars. The one eight-weekday case is GCK2019 (last bar 2019-05-17, expiration 2019-05-29), a month
+outside the held cycle. A 1-minute bar prints only when a trade happened, so a thin month can stop printing before its
+last day; this does not move an anchor, because the first notice day, which the run counts from, is earlier.
+
+**GC, first notice day.** No definition field carries it, so the data cannot confirm it. What was checked:
+
+- `firstNoticeDate` of `futuresrun.js`, applied to every held-cycle contract's expiration, equals the last business day
+  of the month before the delivery month computed straight from the contract month (0 mismatches over 84 contracts),
+  and is earlier than the last trading day for all of them. The per-contract dates are printed by the command.
+- Secondary source (not CME): <https://futuresclock.com/en/contracts/comex-gc/expiry-calendar/>, read 2026-12-08. It
+  states the same two rules and lists, for GCQ6, GCV6, GCZ6, GCG7, GCJ7, GCM7, GCQ7 and GCV7, first notice days
+  2026-07-31, 2026-09-30, 2026-11-30, 2027-01-29, 2027-03-31, 2027-05-28, 2027-07-30 and 2027-09-30 and last trading
+  days 2026-08-27, 2026-10-28, 2026-12-29, 2027-02-24, 2027-04-28, 2027-06-28, 2027-08-27 and 2027-10-27. The code's
+  rule gives the same dates for all 16 (a unit test pins them). That page marks only one of them (GCV6) as an official
+  date checked; the rest are "rule calculated", so it supports the rule but is not independent proof of the dates.
+  A second search result (a broker page) and a CME calendar page quote the same rule and GCZ26 dates (first notice
+  2026-11-30, last trade 2026-12-29); the CME page timed out on a direct fetch, so it was seen only as a search
+  excerpt. Barchart lists GCZ25 first notice as 2025-11-28, which equals the code's date.
+- The dates the code derives for the research window (2018-11-30 to 2025-07-31) were not matched to any dated public
+  listing: none could be read.
+
+`PRODUCTS.GC.rollAnchorVerified` stays **false**: the anchor is a date no primary source was read for. Nothing found
+moves a roll date: no mismatch between the code and any rule or data date was found for any root.
+
+**For the freeze PR.** ES and NQ roll counts from the data's own expiration, which the third-Friday rule and the last
+bar dates confirm. Gold counts from a derived first notice day; the freeze text should say it is the rule's date,
+secondary-sourced, and that a CME calendar page read later may replace it.
+
+## Days of mourning and the gold halt (issue #497)
+
+The data shows all three short sessions (table above): ES and NQ end at 08:30 CT on 2018-12-05 and 2025-01-09, and gold
+ends at 09:11 CT on 2020-06-30. The two notices are cited as **secondary**: CME's pages did not answer a direct fetch
+from the build host, so what follows was read through web search on 2026-12-08, as excerpts and press and broker
+summaries of the notices:
+
+- 2018-12-05: CME Special Executive Report S-8289, dated 2018-12-03 (<https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>).
+  The search excerpt names the 2018-12-05 day of mourning; the 08:30 CT close of equity products and the reopening for
+  trade date 6 December come from CME's press release of 2018-12-02 as quoted in the search result, and agree with the
+  data.
+- 2025-01-09: CME S-9499R, dated 2025-01-07, replacing S-9499 of 2024-12-30
+  (<https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf>). The search excerpt says equity
+  products closed after overnight trading at 08:30 CT and reopened at 17:00 CT for the 2025-01-10 trade date, and
+  that metals traded a normal day. This matches the data for ES and NQ (08:30) and for gold (a full session).
+- 2020-06-30 (gold halt): no CME notice found, so that table entry stays `verified: false`.
+
+No question to the owner is open for the two notices; the data and these secondary sources agree.
+
+## For the freeze PR (calendar and specifications)
 
 No value the futures pre-registration fixes changes: tick sizes, point values and the USD tick values behind its cost
 table (2 ticks is USD 25.00 for ES, 10.00 for NQ and 20.00 for GC) match the definitions, and the holiday rule it
@@ -129,8 +193,9 @@ code was corrected from `OZT` to `TRYOZ`.
 
 - 2020-06-30: gold stopped trading at 09:11 CT, and the next trade date's first bar was at 19:00 CT, not 17:00 CT. No
   CME notice was found, so the table entry stays unverified.
-- Roll anchors (ES and NQ last trading day, gold first notice day) are rule-derived; the definitions carry an
-  expiration but no first notice day.
+- Gold first notice day: no definition field carries it and no CME page could be read, so it is checked against its
+  own rule and one secondary source that states the same rule (section "Roll anchors"); `rollAnchorVerified` stays
+  false for GC.
 - Early-close clock times were not in the code when this was written. Issue #456 added them to the table as `closes`
   and `buildSetups` reads them from a reconciled calendar. They are the last bar's end in the data, so a halt a minute
   or two later than the last trade would read a minute or two early; re-run the script after any change.
