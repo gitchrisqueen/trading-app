@@ -972,6 +972,63 @@ describe('confirmation (market) entries', () => {
     });
 });
 
+describe('ota confirmation entries: the slip checks of a market entry (#445)', () => {
+    // scoreMode ota takes a market entry at a score of 8; the fill must stay within confirmationMaxSlipR (0.25) of
+    // the risk from the confirming close, and the stop and missed-entry checks of any market entry still apply
+    const OTA = {scoreMode: 'ota'};
+    const buy = (tl) => {
+        const bo = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().BUY, 9900, 10000, 10300, {});
+        bo.entry.orderType = ORDER_TYPES.buymarket;
+        return bo;
+    };
+    const sell = (tl) => {
+        const bo = tl.createCompleteBracketOrder(tl.getBracketOrderBlank().SELL, 10100, 10000, 9700, {});
+        bo.entry.orderType = ORDER_TYPES.sellmarket;
+        return bo;
+    };
+
+    test('the default is 0.25 R; a buy fill 0.25 R worse (R = 100) passes, a tick past it is refused', () => {
+        const tl = engine(exchange(), OTA);
+        expect(tl.params.confirmationMaxSlipR).toBe(0.25);
+        expect(tl.marketEntryStillValid(buy(tl), 10025)).toBe(true);
+        expect(tl.marketEntryStillValid(buy(tl), 10025.5)).toBe(false);
+        // A better price than the confirming close is not slip
+        expect(tl.marketEntryStillValid(buy(tl), 9990)).toBe(true);
+    });
+
+    test('a sell is the mirror: 0.25 R below passes, past it is refused', () => {
+        const tl = engine(exchange(), OTA);
+        expect(tl.marketEntryStillValid(sell(tl), 9975)).toBe(true);
+        expect(tl.marketEntryStillValid(sell(tl), 9974.5)).toBe(false);
+        expect(tl.marketEntryStillValid(sell(tl), 10010)).toBe(true);
+    });
+
+    test('confirmationMaxSlipR is the limit: 0.1 R refuses a fill that 0.25 R would take', () => {
+        const tl = engine(exchange(), {...OTA, confirmationMaxSlipR: 0.1});
+        expect(tl.marketEntryStillValid(buy(tl), 10010)).toBe(true);
+        expect(tl.marketEntryStillValid(buy(tl), 10015)).toBe(false);
+        expect(tl.marketEntryStillValid(sell(tl), 9985)).toBe(false);
+    });
+
+    test('a queued ota market entry is sent at 0.25 R and dropped from the queue, unsent, past it', async () => {
+        const sent = exchange();
+        const a = engine(sent, OTA);
+        a.ordersQueue.set(UID, buy(a));
+        sent.price = 10025;
+        await a.placeQueuedBracketOrders();
+        expect(sent.placeOrder.mock.calls.map((c) => c[1])).toEqual(['buy_market']);
+
+        const refused = exchange();
+        const b = engine(refused, OTA);
+        b.ordersQueue.set(UID, buy(b));
+        refused.price = 10026;
+        await b.placeQueuedBracketOrders();
+        expect(refused.placeOrder).not.toHaveBeenCalled();
+        expect(b.getQueuedOrders().size).toBe(0);
+        expect(b.marketEntryRefusal(buy(b), 10026)).toEqual(expect.any(String));
+    });
+});
+
 describe('legacy exit rules stay selectable in a backtest', () => {
     test('legacy: the stop steps by 1R and the missed entry is 2/3 either way', async () => {
         const x = exchange();

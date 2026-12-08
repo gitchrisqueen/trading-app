@@ -69,9 +69,12 @@ candidate lists and grids accept only these overrides:
   fold's test window it starts with none and takes every trade until 70 wins and 70 losses have closed.
 - Entry and exit parameters: `entryMode`, `exitRules`, `exitPlan`, `trailMode`, `stopBufferTicks`, `stopBufferAtr`,
   `timeStopBars`, `partialTarget`.
+- The `ota` score mode's parameters: `otaLimitMinScore`, `otaConfirmMinScore`, `otaTimeMaxBars`, `otaProfitFullR`,
+  `otaProfitPartR`, `otaStackGapFraction`. A candidate sets them only together with `scoreMode: 'ota'` (in the candidate
+  or in `base`); the run command refuses them otherwise.
 
 The walk-forward sets `from`, `to`, `family` and `purpose` for each run. The shared `base` sets the market and data
-(`data`, `instrument`, `instrumentSpec`, `venue`, `marketSetup`), costs and funding (`broker`, `fundingHistory`), and
+(`data`, `datedFutures`, `instrument`, `instrumentSpec`, `venue`, `marketSetup`), costs and funding (`broker`, `fundingHistory`), and
 account (`startingEquityBTC`, `startingEquity`, `sizingMode`, `riskSizing`). Sizing changes position size, account risk
 and fee drag in R. The `legacy` sizing mode exists for A/B comparisons and has known defects.
 

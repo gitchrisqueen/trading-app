@@ -19,6 +19,10 @@ const MAX_ROWS_PER_FILE = 5000000;
 const MAX_TOTAL_ROWS = 20000000;
 const MAX_FILE_BYTES = 256 * 1024 * 1024;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+// CME futures marks (issue #442). See docs/futures-read-guard.md, "How a futures manifest is recognised".
+const FUTURES_DATASET_PREFIX = 'cme-futures';
+const FUTURES_ROOTS = ['ES', 'NQ', 'GC'];
+const FUTURES_SYMBOL = /^(ES|NQ|GC)[FGHJKMNQUVXZ]\d{1,2}$/;
 
 class BarStoreError extends Error {
     constructor(code, message) {
@@ -35,7 +39,25 @@ function parseBound(value, label, fallback) {
     return ms;
 }
 
-function readManifest(manifestPath) {
+/**
+ * Why a manifest is a CME futures one, or null. Five independent marks, any one is enough: a `dataset` field or a
+ * `format` field the converter writes (futuresdata.js), a `root` field naming ES, NQ or GC, a contract `symbol`
+ * field, or an ES, NQ or GC folder anywhere in the manifest's path (the converter's layout is
+ * `<out>/<ROOT>/<SYMBOL>/manifest.json`).
+ */
+function futuresMark(manifest, manifestPath) {
+    const startsCme = (v) => typeof v === 'string' && v.startsWith(FUTURES_DATASET_PREFIX);
+    if (startsCme(manifest.dataset)) return `dataset "${manifest.dataset}"`;
+    if (startsCme(manifest.format)) return `format "${manifest.format}"`;
+    if (FUTURES_ROOTS.includes(manifest.root)) return `root "${manifest.root}"`;
+    if (typeof manifest.symbol === 'string' && FUTURES_SYMBOL.test(manifest.symbol)) {
+        return `symbol "${manifest.symbol}"`;
+    }
+    const folder = path.resolve(path.dirname(manifestPath)).split(path.sep).find((c) => FUTURES_ROOTS.includes(c));
+    return folder === undefined ? null : `folder "${folder}"`;
+}
+
+function readManifest(manifestPath, allowFutures = false) {
     let manifest;
     try {
         manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -44,6 +66,14 @@ function readManifest(manifestPath) {
     }
     if (!manifest || typeof manifest.files !== 'object' || manifest.files === null) {
         throw new BarStoreError('MANIFEST', 'Manifest has no "files" object');
+    }
+    const mark = allowFutures ? null : futuresMark(manifest, manifestPath);
+    if (mark !== null) {
+        throw new BarStoreError(
+            'FUTURES_GUARDED',
+            `Manifest ${manifestPath} is a CME futures manifest (${mark}); read it with loadFuturesBars from ` +
+                'src/backtest/futuresguard.js (docs/futures-read-guard.md)'
+        );
     }
     if (String(manifest.resolution) !== '1') {
         throw new BarStoreError(
@@ -117,17 +147,30 @@ function sha256Hex(buffer) {
  * @returns {{length: number, time: Float64Array, open: Float64Array, high: Float64Array,
  *   low: Float64Array, close: Float64Array, volume: Float64Array,
  *   meta: {files: string[], manifestGaps: number}}}
+ * A CME futures manifest (ES, NQ, GC) is refused with code FUTURES_GUARDED; futuresguard.js reads those.
  * @throws {BarStoreError} on a bad manifest (code MANIFEST), an unreadable or missing file (IO), a sha256
  *   mismatch (SHA_MISMATCH), malformed or unsorted rows (FORMAT), or a bad or too large range (RANGE)
  */
-function loadBars({ manifestPath, from, to } = {}) {
+function loadBars(options = {}) {
+    return readBars(options, false);
+}
+
+/**
+ * The reader behind loadBars, without the futures refusal. Only src/backtest/futuresguard.js may call it, after its
+ * own check; a test fails if any other source file names it. Same options and result as loadBars.
+ */
+function loadBarsBehindFuturesGuard(options = {}) {
+    return readBars(options, true);
+}
+
+function readBars({ manifestPath, from, to } = {}, allowFutures) {
     if (!manifestPath) throw new BarStoreError('MANIFEST', 'manifestPath is required');
     const fromMs = parseBound(from, 'from', -Infinity);
     const toMs = parseBound(to, 'to', Infinity);
     if (toMs <= fromMs) throw new BarStoreError('RANGE', '"to" must be after "from"');
 
     const dir = path.dirname(manifestPath);
-    const files = selectFiles(readManifest(manifestPath), fromMs, toMs);
+    const files = selectFiles(readManifest(manifestPath, allowFutures), fromMs, toMs);
     const capacity = files.reduce((sum, f) => sum + f.entry.rows, 0);
     if (capacity > MAX_TOTAL_ROWS) {
         throw new BarStoreError(
@@ -217,4 +260,4 @@ function* iterateBars(store) {
     }
 }
 
-module.exports = { loadBars, iterateBars, BarStoreError, CSV_HEADER };
+module.exports = { loadBars, loadBarsBehindFuturesGuard, iterateBars, BarStoreError, CSV_HEADER };

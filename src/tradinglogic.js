@@ -2598,9 +2598,21 @@ class TradingLogic {
         if (this._DataConnector.isLoggedIn()) {
             let totalBTC = this._DataConnector.getAccountTotalBTC();
             // Convert to USD
-            total = sizing.getAccountTotalUSD(totalBTC, this.getCurrentPrice(this.LTF));
+            total = sizing.getAccountTotalUSD(totalBTC, this.toFillPrice(this.getCurrentPrice(this.LTF)));
         }
         return total;
+    }
+
+    /**
+     * A price in the space orders are sized, filled and costed in. The same price unless the connector keeps two
+     * (optional `toFillPrice`): the dated-futures replay shows the engine a back-adjusted series for zones and fills
+     * on the held contract's own prices, and sizing, the USD value of the account and the cost filters must read the
+     * contract's prices (src/backtest/datedrun.js).
+     * @param {number} price - a price as the engine sees it
+     * @returns {number}
+     */
+    toFillPrice(price) {
+        return typeof this._DataConnector.toFillPrice === 'function' ? this._DataConnector.toFillPrice(price) : price;
     }
 
     getBracketOrderLabelAsArray(orderLabel) {
@@ -2917,7 +2929,7 @@ class TradingLogic {
         if (!spec) {
             return {size: 0, reason: 'no instrument spec for sizing'};
         }
-        const price = this.getCurrentPrice(this.LTF);
+        const price = this.toFillPrice(this.getCurrentPrice(this.LTF));
         const {equity, equityUsd} = this.getSizingEquity(spec, price);
         let sizeParams = p;
         if (p.riskSizing !== undefined) {
@@ -2929,7 +2941,8 @@ class TradingLogic {
                 (v.vol ? ` | Vol scale: ${v.vol.scale} (ready: ${v.vol.ready})` : ''));
         }
         const r = sizing.positionSize({
-            spec: spec, entry: bracketOrder.entry.price, stop: bracketOrder.stop.price, equity: equity,
+            spec: spec, entry: this.toFillPrice(bracketOrder.entry.price),
+            stop: this.toFillPrice(bracketOrder.stop.price), equity: equity,
             equityUsd: equityUsd, params: sizeParams
         });
         this.log(`Sizing | Size: ${r.size} | Risk: ${r.riskAmount} | Loss at stop: ${r.lossAtStop}` +

@@ -375,6 +375,8 @@ function otaChecks(params) {
     const full = otaParam(params, 'otaProfitFullR');
     const part = otaParam(params, 'otaProfitPartR');
     const bars = otaParam(params, 'otaTimeMaxBars');
+    // P7 is not in OTA_DEFAULTS (its default lives in src/engine/otazones.js); absent is valid, a set value is checked
+    const gap = params.otaStackGapFraction;
     return [
         [params.scoringRules === 'spec', "scoreMode 'ota' needs scoringRules 'spec'"],
         [params.freshnessRules === 'spec', "scoreMode 'ota' needs freshnessRules 'spec' (it counts visits)"],
@@ -386,7 +388,9 @@ function otaChecks(params) {
             'otaLimitMinScore must be above otaConfirmMinScore, both from 0 to 10'],
         [Number.isInteger(bars) && bars >= 1, 'otaTimeMaxBars must be a whole number of 1 or more'],
         [Number.isFinite(full) && Number.isFinite(part) && part > 0 && full > part,
-            'otaProfitFullR must be above otaProfitPartR, which must be above 0']
+            'otaProfitFullR must be above otaProfitPartR, which must be above 0'],
+        [gap === undefined || (Number.isFinite(gap) && gap >= 0),
+            `otaStackGapFraction must be 0 or more; got ${gap}`]
     ];
 }
 

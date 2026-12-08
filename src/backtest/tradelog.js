@@ -25,6 +25,8 @@ const MINUTE_MS = 60000;
 const EPS = 1e-9;
 const UID_PATTERN = /^S:([^|]+)\|E:([^|]+)\|T:([^|]+)\|/;
 const STABLE_QUOTES = new Set(['USD', 'USDC', 'USDT']);
+// The roles of the two fills that book a roll of a dated future (datedrun.js ROLL_CLOSE and ROLL_OPEN)
+const ROLL_ROLES = ['rollclose', 'rollopen'];
 
 /** `<uid>|<role>` to `{uid, role}`. The uid itself holds `|`, so the role is the last part. */
 function splitLabel(label) {
@@ -38,6 +40,16 @@ function parseUid(uid) {
     const m = UID_PATTERN.exec(String(uid));
     const num = (x) => (m && Number.isFinite(Number(x)) ? Number(x) : null);
     return {stop: m ? num(m[1]) : null, entry: m ? num(m[2]) : null, target: m ? num(m[3]) : null};
+}
+
+/**
+ * A bracket's planned prices in the held contract's own prices. The engine of a dated-futures run plans in the
+ * adjusted series and writes those prices into the bracket uid; the orders and the ledger are in raw prices, so a
+ * planned price is `price - offset`, the offset in force when the bracket was ordered.
+ */
+function shiftPlanned(planned, offset) {
+    const shift = (x) => (x === null ? null : x - offset);
+    return {stop: shift(planned.stop), entry: shift(planned.entry), target: shift(planned.target)};
 }
 
 /** Average price of fills `[{price, amount}]`: harmonic for an inverse contract, arithmetic for a linear one. */
@@ -223,6 +235,18 @@ function segment(ledger) {
         if (e.type !== 'fill') {
             continue;                         // deposits; fee rows repeat the fee already on the fill
         }
+        if (ROLL_ROLES.includes(splitLabel(e.label).role)) {
+            // A roll of a dated future (src/backtest/datedrun.js): the same position moves to the next contract.
+            // It is neither an exit nor an entry, so the trade goes on; its P&L and fees belong to the trade.
+            position = e.position;
+            if (open) {
+                open.realised += e.realized_pnl;
+                open.fees += e.fee;
+            } else {
+                anomalies.push({type: 'roll_without_position', time: e.time, label: e.label});
+            }
+            continue;
+        }
         const before = position;
         const after = e.position;
         position = after;
@@ -356,9 +380,12 @@ function rejectedEntryAnomaly(e, rejection) {
  * @param {{time: number, price: number, takerFeeRate: number}} [input.markToMarket]
  *        Where a trade still open at the end of the run is marked: the end time, the last close and the taker rate
  *        for a pretend exit fee. Without it such a trade has no exit and no R.
+ * @param {function(number): number} [input.offsetAt]  A dated-futures run only: the offset between the engine's
+ *        prices (the bracket uid's) and the orders' and ledger's at a time (datedrun.js `offsetAtFrom`)
  * @returns {{trades: Array, unfilled: Array, anomalies: Array}}
  */
-function buildTradeLog({ledger, requests, rejections = null, decisions = [], spec, bars = null, markToMarket = null}) {
+function buildTradeLog({ledger, requests, rejections = null, decisions = [], spec, bars = null, markToMarket = null,
+    offsetAt = null}) {
     if (!spec || typeof spec.inverse !== 'boolean' || !spec.settlementCurrency) {
         throw new Error('buildTradeLog: spec needs inverse (boolean) and settlementCurrency');
     }
@@ -388,7 +415,7 @@ function buildTradeLog({ledger, requests, rejections = null, decisions = [], spe
             }
         }
         const uid = request ? request.uid : null;
-        const planned = parseUid(uid);
+        const planned = offsetAt && request ? shiftPlanned(parseUid(uid), offsetAt(request.time)) : parseUid(uid);
         const decision = uid === null ? null : decisions.filter(d => d.uid === uid && d.time <= request.time).pop();
         const entryFills = trip.entries.map(x => ({price: x.fill.price, amount: x.amount}));
         const entryAmount = entryFills.reduce((a, f) => a + f.amount, 0);
