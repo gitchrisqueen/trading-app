@@ -108,12 +108,17 @@ describe('GC on its 0.10 grid', () => {
 
     test('an engine on a 0.25 grid fails the run: the off-grid stop is refused and counted', async () => {
         const spy = jest.spyOn(TradingLogic.prototype, 'getTickSize').mockReturnValue(0.25);
+        // The connector rounds every order price to the root's grid (issue #521); switched off here, to prove the
+        // OFF_GRID gate still catches a price that reaches the broker off the grid
+        const round = jest.spyOn(futuresRun.FuturesConnector.prototype, '_onTick')
+            .mockImplementation((type, price) => price);
         try {
             await expect(runFromConfig(config('GC'), {trial: trial(), out: path.join(dir, 'runs'), runId: 'gc-q'}))
                 .rejects.toMatchObject({name: 'FuturesRunError', code: 'OFF_GRID', message: expect.stringMatching(
                     /^1 order price\(s\) off the GC tick grid \(0\.1\) were refused: 0 entry order\(s\), 1 other/)});
         } finally {
             spy.mockRestore();
+            round.mockRestore();
         }
         const runDir = path.join(dir, 'runs', 'gc-q');
         const rejections = readJson(path.join(runDir, 'rejections.json'));
