@@ -159,6 +159,20 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // otascore (#421): measured 100 / 98.36 / 100 / 100
+        "**/src/engine/otascore.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
+        // otazones: measured 100 / 100 / 100 / 100 (T28d)
+        "**/src/engine/otazones.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // matrix: measured 100 / 100 / 100 / 100
         "**/src/engine/matrix.js": {
             "statements": 99,
@@ -300,6 +314,13 @@ module.exports = {
         "**/src/backtest/barstore.js": {
             "statements": 99,
             "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
+        // CME futures read guard (issues #423, #443): measured 100 / 100 / 100 / 100.
+        "**/src/backtest/futuresguard.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },
@@ -664,6 +685,21 @@ module.exports = {
             "lines": 99
         },
         "**/src/backtest/cmerolls.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
+        // CME continuous series, held-contract fills and roll costs (issue #424, part 424b).
+        // Measured 100 / 98.5 / 100 / 100.
+        "**/src/backtest/cmecontinuous.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
+        // Opening-gap and first-hour setups (issue #424, part 424c). Measured 100 / 98.83 / 100 / 100.
+        "**/src/backtest/cmesetups.js": {
             "statements": 99,
             "branches": 96,
             "functions": 99,

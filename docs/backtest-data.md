@@ -6,6 +6,8 @@ The backtest replays stored 1-minute candles through the trading engine. The eng
 
 `loadBars({ manifestPath, from, to })` reads the monthly CSV files that `scripts/data/fetch-deribit-history.js` writes (see `docs/data.md`) and returns `{ length, time, open, high, low, close, volume, meta }`. Each column is a `Float64Array`, so about 4.4 million rows take about 210 MB (6 columns, 8 bytes each, arithmetic from the row count in `docs/data.md`, not a measurement). Rows with `from <= time_ms < to` are kept (`from` and `to` are epoch ms or date strings; both are optional).
 
+A CME futures manifest (ES, NQ, GC) is refused with code `FUTURES_GUARDED`; read those with `loadFuturesBars` (see `docs/futures-read-guard.md`).
+
 Produce the data first. The fetcher's default resolution is 1 minute:
 
 ```bash

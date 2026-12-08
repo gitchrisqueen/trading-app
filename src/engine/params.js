@@ -257,6 +257,32 @@ const DEFAULT_PARAMS = Object.freeze({
     flattenOnHalt: false // also close open positions at market on a halt
 });
 
+// The `ota` score mode's parameters (issue #421, docs/plans/ota-core-alignment.md section 7). Deliberately NOT in
+// DEFAULT_PARAMS: a key added there changes every parameter hash and so every recorded config. Absent means these
+// values, read through `otaParam`; pass an override to change one.
+const OTA_DEFAULTS = Object.freeze({
+    // P1: a score of this or more takes a limit entry
+    otaLimitMinScore: 9,
+    // P2: a score of this or more (and under the limit score) takes a confirmation entry; 7 is no trade
+    otaConfirmMinScore: 8,
+    // P3: most base candles that still score the time point (rule 1.5)
+    otaTimeMaxBars: 6,
+    // Rule 1.2: reward over risk that scores 2 points (the source's 3:1)
+    otaProfitFullR: 3,
+    // P4: reward over risk that scores 1 point
+    otaProfitPartR: 2
+});
+
+/**
+ * One ota parameter: the one in `p` when it is set, else its default.
+ * @param {Object} p - parameters
+ * @param {string} name - a key of OTA_DEFAULTS
+ * @returns {number}
+ */
+function otaParam(p, name) {
+    return p && p[name] !== undefined ? p[name] : OTA_DEFAULTS[name];
+}
+
 const CONTEXT_RULES = Object.freeze(['spec', 'legacy']);
 
 /**
@@ -331,7 +357,42 @@ function assertFreshnessRules(params, isBacktest) {
 /** Scoring rules (`scoringRules`, task T21). 'legacy' is the pre-T21 scoring, kept for backtests only. */
 const SCORING_RULES = Object.freeze(['spec', 'legacy']);
 /** How the minimum score decides the entry (`scoreMode`, task T21). */
-const SCORE_MODES = Object.freeze(['threshold', 'seiden']);
+const SCORE_MODES = Object.freeze(['threshold', 'seiden', 'ota']);
+
+/**
+ * The start-up checks of `scoreMode: 'ota'` (spec rule 1.9 and open parameter P21), as `[holds, message]` pairs; none
+ * for the other modes. The mode needs the spec scoring, freshness and exit rules, refuses Plan #2 (it is exempt from
+ * the 3:1 minimum, which every ota trade must meet) and needs usable ota parameters.
+ * @param {Object} params
+ * @returns {Array<[boolean, string]>}
+ */
+function otaChecks(params) {
+    if (params.scoreMode !== 'ota') {
+        return [];
+    }
+    const limit = otaParam(params, 'otaLimitMinScore');
+    const confirm = otaParam(params, 'otaConfirmMinScore');
+    const full = otaParam(params, 'otaProfitFullR');
+    const part = otaParam(params, 'otaProfitPartR');
+    const bars = otaParam(params, 'otaTimeMaxBars');
+    // P7 is not in OTA_DEFAULTS (its default lives in src/engine/otazones.js); absent is valid, a set value is checked
+    const gap = params.otaStackGapFraction;
+    return [
+        [params.scoringRules === 'spec', "scoreMode 'ota' needs scoringRules 'spec'"],
+        [params.freshnessRules === 'spec', "scoreMode 'ota' needs freshnessRules 'spec' (it counts visits)"],
+        [params.exitRules === 'spec', "scoreMode 'ota' needs exitRules 'spec' (the confirmation entry and the 3:1 " +
+            'minimum are part of them)'],
+        [params.exitPlan !== 'plan2', "scoreMode 'ota' refuses exitPlan 'plan2': Plan #2 is exempt from the 3:1 " +
+            'minimum that every ota trade must meet'],
+        [Number.isFinite(limit) && Number.isFinite(confirm) && limit <= 10 && confirm >= 0 && limit > confirm,
+            'otaLimitMinScore must be above otaConfirmMinScore, both from 0 to 10'],
+        [Number.isInteger(bars) && bars >= 1, 'otaTimeMaxBars must be a whole number of 1 or more'],
+        [Number.isFinite(full) && Number.isFinite(part) && part > 0 && full > part,
+            'otaProfitFullR must be above otaProfitPartR, which must be above 0'],
+        [gap === undefined || (Number.isFinite(gap) && gap >= 0),
+            `otaStackGapFraction must be 0 or more; got ${gap}`]
+    ];
+}
 
 /**
  * Throws unless the scoring setting may run here: a known `scoringRules` and `scoreMode`, a minimum score of 0 to 10,
@@ -353,7 +414,8 @@ function assertScoringRules(params, isBacktest) {
         [params.seidenLimitMinScore > params.seidenConfirmMinScore,
             'seidenLimitMinScore must be above seidenConfirmMinScore'],
         [params.scoringRules !== 'legacy' || isBacktest,
-            "scoringRules 'legacy' is for backtest comparison only: refused outside a backtest"]
+            "scoringRules 'legacy' is for backtest comparison only: refused outside a backtest"],
+        ...otaChecks(params)
     ];
     const failed = checks.find(([holds]) => !holds);
     if (failed) {
@@ -361,5 +423,6 @@ function assertScoringRules(params, isBacktest) {
     }
 }
 
-module.exports = {DEFAULT_PARAMS, CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, FRESHNESS_TOUCHES, SCORING_RULES,
-    SCORE_MODES, createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules};
+module.exports = {DEFAULT_PARAMS, OTA_DEFAULTS, otaParam, CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES,
+    FRESHNESS_TOUCHES, SCORING_RULES, SCORE_MODES, createParams, assertContextRules, assertZoneDetection,
+    assertFreshnessRules, assertScoringRules};

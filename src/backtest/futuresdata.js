@@ -20,6 +20,8 @@ const NS_PER_DAY = 86400000000000n;
 const PRICE_SCALE = 1000000000n;
 const UNDEFINED_TS = 1n << 62n; // Databento's undefined timestamp is 2^64 - 1; anything this large is unset
 const STAT_SETTLEMENT = '3';
+// Marker the generic bar loader refuses (barstore.js, issue #442); the top-level manifest's `format` carries it too.
+const DATASET_ID = 'cme-futures-1';
 const BAR_HEADER = 'time_ms,open,high,low,close,volume';
 const DEFINITIONS_HEADER = 'symbol,instrument_id,root,expiration_ms,tick_size,point_value,unit_of_measure,currency';
 const SETTLEMENTS_HEADER = 'symbol,instrument_id,session_date,settlement_price,stat_flags';
@@ -287,6 +289,8 @@ function writeInto(dir, { defs, bars, settlements, source, fetch }) {
     const rel = `${def.root}/${symbol}`;
     put(`${rel}/bars.csv`, csv, { rows: entry.rows.length });
     const local = {
+      dataset: DATASET_ID,
+      root: def.root,
       source,
       symbol,
       resolution: '1',
@@ -311,7 +315,7 @@ function writeInto(dir, { defs, bars, settlements, source, fetch }) {
   const setLines = settlements.map((s) => [s.symbol, s.instrumentId, s.sessionDate, s.price, s.flags].join(','));
   put('settlements.csv', `${SETTLEMENTS_HEADER}\n${setLines.map((l) => `${l}\n`).join('')}`, { rows: setLines.length });
   const top = {
-    format: 'cme-futures-1',
+    format: DATASET_ID,
     source,
     bar_time: 'ts_event, the start of the 1-minute bar (UTC epoch ms)',
     summary: {

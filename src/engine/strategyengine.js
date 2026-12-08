@@ -12,10 +12,12 @@
 // `__tests__/engine.strategyengine.unit.test.js` checks that against TradingLogic on the fixtures.
 
 const zones = require('./zones');
+const otaZones = require('./otazones');
 const freshness = require('./freshness');
 const curve = require('./curve');
 const trend = require('./trend');
 const oddsEnhancers = require('./oddsenhancers');
+const otaScore = require('./otascore');
 const matrix = require('./matrix');
 const tradePlan = require('./tradeplan');
 const {createParams, assertContextRules, assertZoneDetection, assertFreshnessRules, assertScoringRules} =
@@ -392,7 +394,9 @@ class StrategyEngine {
         }
         let intents = [];
         for (const cell of matrix.lookupFor(result.curve, result.trend, p.contextRules)) {
-            let zone = zones.getLatestZone(result.zones[cell.timeframe][cell.zone]);
+            // The newest zone of the cell; under `scoreMode: 'ota'` the nearest, or the outermost of a stack (T28d)
+            let zone = otaZones.zoneForCell(result.zones[cell.timeframe][cell.zone], cell.zone,
+                snapshot.prices[cell.timeframe], p);
             if (!zone) {
                 continue;
             }
@@ -519,6 +523,23 @@ class StrategyEngine {
         let reward = oddsEnhancers.nearestOpposingReward(planned.entry, buy,
             (buy ? zoneMaps.freshsupply : zoneMaps.freshdemand).values(),
             (other) => zones.getZoneProperties(other, price).proximal);
+        if (p.scoreMode === 'ota') {
+            // The six enhancers of the OTA score (issue #421, src/engine/otascore.js)
+            const trackers = result.freshnessStates[role];
+            return otaScore.scoreSetup({
+                zone: zone,
+                measures: oddsEnhancers.measureZone(zone, barSource(barMap, now), p),
+                visits: fresh.count,
+                tracker: trackers ? trackers.get(zone[0].time) : undefined,
+                reward: reward,
+                risk: Math.abs(planned.entry - planned.stop),
+                buy: buy,
+                curve: result.curve,
+                trend: result.trend,
+                opposing: (buy ? zoneMaps.supply : zoneMaps.demand).values(),
+                source: barSource(barMap, now)
+            }, p);
+        }
         return oddsEnhancers.scoreEntryZone({
             measures: oddsEnhancers.measureZone(zone, barSource(barMap, now), p),
             touchCount: fresh.count,

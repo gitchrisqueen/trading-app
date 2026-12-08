@@ -303,6 +303,12 @@ describe('candidates', () => {
         ['metaLabel', 'on'],
         ['zoneTradeMode', 'break_retest'],
         ['timeframes', 'daily'],
+        ['otaLimitMinScore', 10],
+        ['otaConfirmMinScore', 8],
+        ['otaTimeMaxBars', 4],
+        ['otaProfitFullR', 3],
+        ['otaProfitPartR', 2],
+        ['otaStackGapFraction', 0.25],
     ])('allows %s in an explicit candidate and in a grid', (key, value) => {
         const expected = [{id: 'c01', overrides: {[key]: value}}];
         expect(wf.expandCandidates({candidates: [{[key]: value}]}, 32)).toEqual(expected);
