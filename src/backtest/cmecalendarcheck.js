@@ -151,7 +151,8 @@ function lowerBound(times, t) {
  * ruling 2026-12-08). A full-calendar day is a weekday the reconciled calendar says is open and not abbreviated (its
  * session close is 16:00 CT). For each, the minutes of its RTH window with no bar are counted (`window minutes` minus
  * the bars in it), and the day goes into a bucket (0, 1, 2-5, 6-15, more than 15 minutes). The report also counts the
- * days whose last window minute has no bar, the prior-close bar of `buildSetups`. `maxMissingMinutes` is the smallest
+ * days whose last window minute has no bar, the prior-close bar of `buildSetups`, and the same for the abbreviated days
+ * of ES and NQ that still have RTH (their own last RTH minute). `maxMissingMinutes` is the smallest
  * number of minutes that keeps at least 95% of the full-calendar days (null when it exceeds 15), computed from the
  * exact per-day counts but never reported as one. Only times go in; the report holds counts.
  * @param {{root: string, times: ArrayLike<number>, calendar: Object, fromDate: string, toDate: string}} input `times`
@@ -162,12 +163,22 @@ function missingMinutesReport({root, times, calendar, fromDate, toDate}) {
     const perDay = [];
     let abbreviatedOrClosed = 0;
     let closeBarMissing = 0;
+    let abbreviatedWithRth = 0;
+    let abbreviatedCloseBarMissing = 0;
     for (let ms = parseTradeDate(fromDate); ms <= parseTradeDate(toDate); ms += DAY_MS) {
         const dow = new Date(ms).getUTCDay();
         if (dow === 0 || dow === 6) continue;
         const date = isoDate(ms);
         if (calendar.isClosed(date) || calendar.closeMinuteCt(date) !== CLOSE_MINUTE_CT) {
             abbreviatedOrClosed += 1;
+            // An abbreviated day still gives a prior close from its own last RTH minute (ES and NQ only)
+            const own = calendar.isClosed(date) || root === 'GC' ? null : rthWindow(root, date,
+                calendar.closeMinuteCt(date));
+            if (own) {
+                abbreviatedWithRth += 1;
+                const e = lowerBound(times, own.closeMs);
+                if (e === 0 || times[e - 1] !== own.closeMs - MINUTE_MS) abbreviatedCloseBarMissing += 1;
+            }
             continue;
         }
         const w = countWindow(root, date);
@@ -186,7 +197,9 @@ function missingMinutesReport({root, times, calendar, fromDate, toDate}) {
     }
     return {root, fromDate, toDate, window: root === 'GC' ? 'GC count window 07:20 to 12:30 CT (provisional)' :
         'RTH 08:30 to 15:00 CT', fullCalendarDays: total, abbreviatedOrClosedWeekdays: abbreviatedOrClosed, buckets,
-    closeBarMissing, maxMissingMinutes: total === 0 ? null : threshold};
+    closeBarMissing, abbreviatedWithRth: root === 'GC' ? null : abbreviatedWithRth,
+    abbreviatedCloseBarMissing: root === 'GC' ? null : abbreviatedCloseBarMissing,
+    maxMissingMinutes: total === 0 ? null : threshold};
 }
 
 /** The missing-minute section of the report: counts, the rule and the chosen value per root. */
@@ -200,7 +213,12 @@ function formatMissingReport(reports) {
             `  full-calendar days ${r.fullCalendarDays} ` +
                 `(abbreviated or closed weekdays left out ${r.abbreviatedOrClosedWeekdays})`,
             `  days by missing minutes: ${MISSING_BUCKETS.map((b) => `${b}: ${r.buckets[b]}`).join(', ')}`,
-            `  days missing the prior-close bar: ${r.closeBarMissing}`, `  maxMissingMinutes: ${chosen}`);
+            `  days missing the prior-close bar: ${r.closeBarMissing}`);
+        if (r.abbreviatedWithRth !== null) {
+            lines.push(`  abbreviated days with RTH ${r.abbreviatedWithRth}, of them missing the prior-close bar: ` +
+                `${r.abbreviatedCloseBarMissing}`);
+        }
+        lines.push(`  maxMissingMinutes: ${chosen}`);
     }
     return lines.join('\n');
 }

@@ -208,12 +208,16 @@ of its last RTH minute (14:59 CT on a full day; its own last minute on an abbrev
 | NQ | RTH 08:30 to 15:00 CT (390 minutes) | 1642 | 1638 | 0 | 0 | 4 | 0 | 0 | 0 |
 | GC | 07:20 to 12:30 CT (310 minutes), provisional | 1646 | 1642 | 2 | 0 | 0 | 2 | 2 | 0 |
 
-Weekdays left out as abbreviated or closed: ES 76, NQ 76, GC 72. Check: 1638 of 1642 full-calendar days (99.76%) have
+Weekdays left out as abbreviated or closed: ES 76, NQ 76, GC 72. The counts start at 2019-05-01, the start of the
+research window; the 2018-12 warm-up months are loaded but not counted, so the calendar sections above (from 2018-12-03)
+cover a longer span. Check: 1638 of 1642 full-calendar days (99.76%) have
 no missing minute for ES and NQ, and 1642 of 1646 (99.76%) for GC, which is above 95% already at 0 minutes, so the
 rule's smallest value is **0 for ES, 0 for NQ and 0 for GC**. No root needs more than 15 minutes. The values are
 `PRODUCTS[root].maxMissingMinutes` in `src/backtest/cmecontracts.js`; 0 is also the default `buildSetups` used before,
-so no gap setup changes except through the prior-close-bar guard, which dropped no ES or NQ day in this window (0
-days without the bar).
+so no gap setup changes except through the prior-close-bar guard. In this window the guard drops no ES or NQ day: 0
+of the 1642 full-calendar days, and 0 of the 58 abbreviated days that still have RTH (counted against their own last
+RTH minute), lack the bar. The 58 are in addition to the 1642; the other abbreviated or closed weekdays have no RTH
+(a closed day, or a session that ends at 08:30 CT).
 
 GC has no verified RTH (P14), so no gap setup is ever built for it and its count does not decide anything today. Its
 window is a stand-in so that the table has a gold row: it ends at the 12:30 CT settlement time named in

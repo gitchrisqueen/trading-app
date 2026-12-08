@@ -321,6 +321,14 @@ describe('missing-minute counts (issue #513)', () => {
         expect(r.fullCalendarDays).toBe(3);
         expect(r.buckets).toMatchObject({'0': 2, '>15': 1});
         expect(r.closeBarMissing).toBe(1);
+        expect([r.abbreviatedWithRth, r.abbreviatedCloseBarMissing]).toEqual([1, 0]);
+        const cut = [...minutes(dates[0], 510, 900), ...minutes(dates[1], 510, 719), ...minutes(dates[2], 510, 900)];
+        const noClose = check.missingMinutesReport({root: 'NQ', times: cut, calendar: calendarOf('NQ', dates),
+            fromDate: '2024-02-16', toDate: '2024-02-21'});
+        expect([noClose.abbreviatedWithRth, noClose.abbreviatedCloseBarMissing]).toEqual([1, 1]);
+        const gold = check.missingMinutesReport({root: 'GC', times: cut, calendar: calendarOf('GC', dates),
+            fromDate: '2024-02-16', toDate: '2024-02-21'});
+        expect([gold.abbreviatedWithRth, gold.abbreviatedCloseBarMissing]).toEqual([null, null]);
         expect(report('ES', [], DAYS).buckets['>15']).toBe(5);
     });
 
@@ -341,6 +349,7 @@ describe('missing-minute counts (issue #513)', () => {
         expect(text).toContain('maxMissingMinutes: 0');
         expect(text).toContain('maxMissingMinutes: more than 15: STOP');
         expect(text).toContain('days missing the prior-close bar: 0');
+        expect(text).toContain('abbreviated days with RTH 0, of them missing the prior-close bar: 0');
     });
 
     test('the script prints the section only with --missing-minutes, through the loader it is given', () => {
