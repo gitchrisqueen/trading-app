@@ -71,7 +71,9 @@ describe('render with the sample', () => {
     });
 
     test('futures: checklist progress and no result numbers', () => {
-        expect(out['futures-body']).toContain('0 of 5 steps done.');
+        expect(out['futures-body']).toContain('1 of 5 steps done.');
+        // The sample's one done step sorts after the open ones.
+        expect(out['futures-body'].indexOf('research runs')).toBeLessThan(out['futures-body'].indexOf('prerequisites'));
         expect(out['futures-body'])
             .toContain('No result numbers are shown here until the results are published on GitHub.');
         expect(out['futures-body']).toContain('issues/418');
@@ -245,6 +247,117 @@ describe('round 1 review fixes', () => {
     test('inherited keys are not statuses or outcomes', () => {
         expect(D.renderOverview([{id: 'x', status: 'constructor'}])).toContain('Unknown');
         expect(D.renderTestnet({last_status: {outcome: 'constructor'}})).toContain('see the order log');
+    });
+});
+
+describe('futures checklist fold (phones)', () => {
+    const step = (n, done) => ({item: `step ${n}`, done});
+    // 2 done, 3 open, mixed order as in the issue body.
+    const mixed = {issue: 418, results_published: false,
+        checklist: [step(1, true), step(2, false), step(3, true), step(4, false), step(5, false)]};
+    const order = (html) => [...html.matchAll(/<span>(step \d+)<\/span>/g)].map((m) => m[1]);
+    const tag = (html, text) => html.split('<li').find((li) => li.includes(`<span>${text}</span>`));
+
+    test('open steps first, then done steps, each group in its original order', () => {
+        expect(order(D.renderFutures(mixed))).toEqual(['step 2', 'step 4', 'step 5', 'step 1', 'step 3']);
+        expect(order(D.renderFutures(mixed, true))).toEqual(['step 2', 'step 4', 'step 5', 'step 1', 'step 3']);
+    });
+
+    test('a progress bar above the list, with counts from the data', () => {
+        const f = D.renderFutures(mixed);
+        expect(f).toContain('<p class="big" id="t28-progress-label">2 of 5 steps done.</p>');
+        expect(f).toContain('<progress class="progress" id="t28-progress" max="5" value="2" '
+            + 'aria-labelledby="t28-progress-label">2 of 5 steps done</progress>');
+        expect(f.indexOf('<progress')).toBeLessThan(f.indexOf('<ol'));
+        const many = {checklist: Array.from({length: 41}, (_, i) => step(i, i < 35))};
+        expect(D.renderFutures(many)).toContain('max="41" value="35"');
+        expect(D.renderFutures(many)).toContain('35 of 41 steps done.');
+    });
+
+    test('expanded: every step shown, the button says "Show fewer steps"', () => {
+        const f = D.renderFutures(mixed);
+        expect(f).toContain('<ol class="steps" id="t28-steps">');
+        expect(f).toContain('<button type="button" class="fold" id="t28-fold" aria-expanded="true" '
+            + 'aria-controls="t28-steps" data-total="5">Show fewer steps</button>');
+        expect(f).not.toMatch(/<li[^>]* hidden/);
+    });
+
+    test('collapsed: only open steps shown, the button says "Show all 5 steps"', () => {
+        const f = D.renderFutures(mixed, true);
+        expect(f).toContain('aria-expanded="false" aria-controls="t28-steps" data-total="5">Show all 5 steps</button>');
+        expect(tag(f, 'step 1')).toContain(' data-fold hidden>');
+        expect(tag(f, 'step 3')).toContain(' data-fold hidden>');
+        expect(tag(f, 'step 2')).not.toContain('data-fold');
+        expect(f).not.toContain('more open step');
+    });
+
+    test('collapsed with more than 8 open steps: the first 8 and an "and N more" line', () => {
+        const f = {checklist: [...Array.from({length: 10}, (_, i) => step(i + 1, false)), step(11, true)]};
+        const c = D.renderFutures(f, true);
+        expect(tag(c, 'step 8')).not.toContain('data-fold');
+        expect(tag(c, 'step 9')).toContain(' data-fold hidden>');
+        expect(c).toContain('<p class="steps-more" data-fold-more>and 2 more open steps</p>');
+        expect(D.renderFutures(f)).toContain('<p class="steps-more" data-fold-more hidden>and 2 more open steps</p>');
+        const nine = {checklist: Array.from({length: 9}, (_, i) => step(i + 1, false))};
+        expect(D.renderFutures(nine, true)).toContain('and 1 more open step</p>');
+    });
+
+    test('no toggle when nothing would fold', () => {
+        const f = D.renderFutures({checklist: [step(1, false), step(2, false)]}, true);
+        expect(f).not.toContain('<button');
+        expect(f).not.toContain('data-fold');
+        expect(f).toContain('max="2" value="0"');
+    });
+
+    // A small stand-in for the page: the attributes the fold reads and writes.
+    const fakeDoc = (html) => {
+        const items = html.split('<li').slice(1).map((li) => ({fold: / data-fold[ >]/.test(li.split('>')[0] + '>'),
+            hidden: /^[^>]* hidden>/.test(li)}));
+        const more = {hidden: / data-fold-more hidden/.test(html)};
+        const btn = {attrs: {}, textContent: '', handlers: [],
+            setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; },
+            addEventListener(type, fn) { this.handlers.push([type, fn]); }};
+        const m = /<button[^>]*aria-expanded="(\w+)"[^>]*data-total="(\d+)">([^<]*)</.exec(html);
+        if (m) Object.assign(btn, {attrs: {'aria-expanded': m[1], 'data-total': m[2]}, textContent: m[3]});
+        const els = {'sample-banner': {hidden: true}, 'load-error': {hidden: true}};
+        return {items, more, btn, els, getElementById: (id) => (id === 't28-fold' ? (m ? btn : null)
+            : (els[id] = els[id] || {hidden: true, innerHTML: ''})),
+        querySelectorAll: (sel) => (sel === '[data-fold]' ? items.filter((i) => i.fold) : [more])};
+    };
+
+    test('setFold flips aria-expanded, the label and what is hidden', () => {
+        const doc = fakeDoc(D.renderFutures({checklist: [...Array.from({length: 9}, (_, i) => step(i, false)),
+            step(9, true)]}, true));
+        expect(doc.items.filter((i) => i.hidden)).toHaveLength(2);
+        expect(D.setFold(doc, true)).toBe(true);
+        expect(doc.btn.attrs['aria-expanded']).toBe('true');
+        expect(doc.btn.textContent).toBe('Show fewer steps');
+        expect(doc.items.filter((i) => i.hidden)).toHaveLength(0);
+        expect(doc.more.hidden).toBe(true);
+        D.setFold(doc, false);
+        expect(doc.btn.attrs['aria-expanded']).toBe('false');
+        expect(doc.btn.textContent).toBe('Show all 10 steps');
+        expect(doc.items.filter((i) => i.hidden)).toHaveLength(2);
+        expect(doc.more.hidden).toBe(false);
+        expect(D.setFold(fakeDoc(''), true)).toBe(false);
+    });
+
+    test('boot: collapsed on a phone, expanded otherwise, and a click toggles', async () => {
+        const d = {...sample(), futures_t28: mixed};
+        const fetchFn = async () => ({ok: true, json: async () => d});
+        for (const [narrow, expanded] of [[true, 'false'], [false, 'true']]) {
+            const html = D.render(d, null, {foldSteps: narrow})['futures-body'];
+            const doc = fakeDoc(html);
+            await D.boot(doc, fetchFn, narrow);
+            expect(doc.els['futures-body'].innerHTML).toBe(html);
+            expect(doc.btn.attrs['aria-expanded']).toBe(expanded);
+            expect(doc.btn.handlers.map(([type]) => type)).toEqual(['click']);
+            doc.btn.handlers[0][1]();
+            expect(doc.btn.attrs['aria-expanded']).toBe(expanded === 'true' ? 'false' : 'true');
+        }
+        expect(D.PHONE_QUERY).toBe('(max-width: 640px)');
+        const win = (w) => ({matchMedia: (q) => ({matches: q === D.PHONE_QUERY && w <= 640})});
+        expect([D.isPhone(win(390)), D.isPhone(win(834)), D.isPhone({})]).toEqual([true, false, false]);
     });
 });
 

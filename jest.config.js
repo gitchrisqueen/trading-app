@@ -74,11 +74,11 @@ module.exports = {
     // threshold: Jest drops files matched below from it, and the remaining files have few tests.
     // Add a global floor as tests land.
     coverageThreshold: {
-        // Test dashboard page logic (issue #532): measured 98.52 / 94.41 / 98.24 / 98.63; the uncovered lines 15-16 are
-        // the browser-only start-up.
+        // Test dashboard page logic (issue #532): measured 98.52 / 94.41 / 98.24 / 98.63; with the checklist fold,
+        // 98.71 / 95.13 / 98.46 / 98.83. The uncovered lines 15-16 are the browser-only start-up.
         "**/site/app.js": {
             "statements": 98,
-            "branches": 94,
+            "branches": 95,
             "functions": 98,
             "lines": 98
         },
