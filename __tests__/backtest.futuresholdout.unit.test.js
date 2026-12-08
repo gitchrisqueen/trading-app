@@ -268,10 +268,12 @@ describe('the holdout sets file', () => {
 
 describe('the re-run rule, branch by branch (pure)', () => {
     const read = (seq, sha = HEX('1')) => ({seq, sha256: sha, approvalId: h.APPROVAL_ID});
-    const cause = (seq, attempt = A2) => ({seq, sha256: HEX('c'), event: 'rerun-cause', attempt, cause: 'reboot'});
+    const cause = (seq, attempt = A2) => ({seq, sha256: HEX('c'), event: 'rerun-cause', attempt, cause: 'reboot',
+        record_sha256: HEX('b')});
     const none = {record: null, emitted: false, result: false, runs: false};
     const a1Rerunnable = (status = 'interrupted') => ({record: {status, emitted: false,
-        access_log: {read_line_sha256: HEX('1')}}, emitted: false, result: false, runs: false});
+        access_log: {read_line_sha256: HEX('1')}}, recordSha256: HEX('b'), emitted: false, result: false,
+        runs: false});
     const decide = (log, a1 = none, a2 = none) => h.decideAttempt(log, {a1, a2});
     const code = (log, a1, a2) => codeOf(() => decide(log, a1, a2));
 
@@ -311,6 +313,18 @@ describe('the re-run rule, branch by branch (pure)', () => {
         expect(ok.attempt).toBe(A2);
         expect(ok.cause.seq).toBe(2);
         expect(ok.previous.status).toBe('failed');
+    });
+
+    test('the cause line pins the first record: another hash, no record or no pin refuses (#524)', () => {
+        const log = {reads: [read(1)], causes: [cause(2)]};
+        const edited = Object.assign(a1Rerunnable('failed'), {recordSha256: HEX('e')});
+        expect(code(log, edited)).toBe('RECORD_CHANGED');
+        expect(code(log, Object.assign(a1Rerunnable(), {record: null, recordSha256: null}))).toBe('RECORD_CHANGED');
+        const unpinned = {reads: [read(1)], causes: [Object.assign(cause(2), {record_sha256: undefined})]};
+        expect(code(unpinned, a1Rerunnable())).toBe('RECORD_CHANGED');
+        expect(decide(log, a1Rerunnable()).attempt).toBe(A2);
+        // the pin does not replace the rule: a matching hash of a record that says it emitted is still final
+        expect(code(log, a1Rerunnable('finished'))).toBe('READ_SPENT');
     });
 
     test('rerunBlocker names why the first attempt is final', () => {

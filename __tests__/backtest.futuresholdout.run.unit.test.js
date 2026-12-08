@@ -248,6 +248,107 @@ describe('the re-run rule', () => {
     });
 });
 
+describe('the re-run pins the first attempt\'s record (issue #524)', () => {
+    const recordFile = (s) => path.join(s.paths.recordDir, `${A1}.record.json`);
+    /** A first attempt killed before any output, and the cause of its one re-run logged. */
+    async function interruptedWithCause(cause = 'the host rebooted') {
+        const s = setup();
+        const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+            {replayInMemory: killedReplay(s)})});
+        await holdout.runFuturesHoldout(killed).catch(() => {});
+        const pinnedText = fs.readFileSync(recordFile(s));
+        const line = holdout.logRerunCause(Object.assign({}, s.options, {cause}));
+        return {s, line, pinnedText};
+    }
+    /** The re-run is refused as RECORD_CHANGED and reads and writes nothing. */
+    async function refusedAsChanged(s) {
+        const before = logLines(s.paths.evalDir);
+        const error = await holdout.runFuturesHoldout(s.options).catch((e) => e);
+        expect(error.code).toBe('RECORD_CHANGED');
+        expect(holdout.exitCodeOf(error)).toBe(1);
+        expect(logLines(s.paths.evalDir)).toEqual(before);
+        expect(exists(s, `${A2}.record.json`)).toBe(false);
+        expect(fs.existsSync(path.join(s.paths.out, A2))).toBe(false);
+        expect(exists(s, '.holdout.lock')).toBe(false);
+    }
+
+    test('the cause line carries the sha256 of the record as it stands; the honest re-run goes through', async () => {
+        const {s, line, pinnedText} = await interruptedWithCause();
+        expect(line.record_sha256).toBe(sha256(pinnedText));
+        expect(JSON.parse(logLines(s.paths.evalDir)[1]).record_sha256).toBe(sha256(pinnedText));
+        const out = await holdout.runFuturesHoldout(s.options);
+        expect(out.doc.attempt_id).toBe(A2);
+        expect(recordOf(s, A2).rerun_of).toMatchObject({attempt: A1, first_record_sha256: sha256(pinnedText)});
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('THIRD_READ');
+    }, 120000);
+
+    test('a record rewritten after the cause line is refused, even one that still reads as re-runnable', async () => {
+        const {s} = await interruptedWithCause();
+        const record = readJson(recordFile(s));
+        fs.writeFileSync(recordFile(s), JSON.stringify(Object.assign(record, {status: 'failed', error: 'x'}), null, 2));
+        await refusedAsChanged(s);
+    }, 120000);
+
+    test('one byte of whitespace changes the hash: the record is pinned as bytes, not as parsed values', async () => {
+        const {s} = await interruptedWithCause();
+        fs.appendFileSync(recordFile(s), ' ');
+        await refusedAsChanged(s);
+    }, 120000);
+
+    test('a marker written and then deleted along with an edited record is refused', async () => {
+        const {s} = await interruptedWithCause();
+        const marker = path.join(s.paths.recordDir, `${A1}.emitted`);
+        fs.writeFileSync(marker, '{}\n');
+        const record = readJson(recordFile(s));
+        fs.writeFileSync(recordFile(s), JSON.stringify(Object.assign(record, {status: 'replayed', error: null}),
+            null, 2));
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('RECORD_CHANGED');
+        fs.unlinkSync(marker);
+        await refusedAsChanged(s);
+    }, 120000);
+
+    test('a deleted record is refused too, and restoring the exact bytes reopens the one re-run', async () => {
+        const {s, pinnedText} = await interruptedWithCause();
+        fs.unlinkSync(recordFile(s));
+        await refusedAsChanged(s);
+        fs.writeFileSync(recordFile(s), pinnedText);
+        const out = await holdout.runFuturesHoldout(s.options);
+        expect(out.doc.attempt_id).toBe(A2);
+    }, 120000);
+
+    test('an unchanged record that now shows an emission is still refused by the rule itself', async () => {
+        const {s} = await interruptedWithCause();
+        fs.writeFileSync(path.join(s.paths.recordDir, `${A1}.emitted`), '{}\n');
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('READ_SPENT');
+    }, 120000);
+
+    test('a cause line without a pin (written by the guard alone) never opens the re-run', async () => {
+        const s = setup();
+        const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+            {replayInMemory: killedReplay(s)})});
+        await holdout.runFuturesHoldout(killed).catch(() => {});
+        guard.logRerunCause({approvalId: holdout.APPROVAL_ID, attempt: A2, cause: 'no pin'},
+            {docPath: s.paths.docPath, evalDir: s.paths.evalDir, now: '2026-12-09T12:00:00Z',
+                commitSha: 'a'.repeat(40)});
+        await refusedAsChanged(s);
+    }, 120000);
+
+    test('no cause is logged for a record that is missing or that names another read', async () => {
+        const s = setup();
+        const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+            {replayInMemory: killedReplay(s)})});
+        await holdout.runFuturesHoldout(killed).catch(() => {});
+        const record = readJson(recordFile(s));
+        fs.writeFileSync(recordFile(s), JSON.stringify(Object.assign(record, {access_log: Object.assign(
+            record.access_log, {read_line_sha256: '0'.repeat(64)})})));
+        expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'x'})))
+            .toThrow(/does not name the read line/);
+        fs.unlinkSync(recordFile(s));
+        expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'x'}))).toThrow(/is missing/);
+        expect(logLines(s.paths.evalDir)).toHaveLength(1);
+    }, 120000);
+});
+
 describe('the out-of-sample gate (issue #525): refused before the guard call, nothing logged or written', () => {
     const NQ_FAILS = ['ES', 'NQ', 'GC'].map((instrument) => ({instrument, id: 'A8', pass: instrument !== 'NQ'}));
     const cases = [

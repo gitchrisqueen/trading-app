@@ -206,6 +206,15 @@ The command enforces the rule from the access log and the records, never from a 
 
   It is refused unless the first attempt may be re-run and no cause is logged yet. The lane lead records the cause in
   the Decision-Log too, before the re-run.
+- The cause line also carries `record_sha256`, the sha256 of the bytes of `fsd-holdout-a1.record.json` as they stand
+  when the cause is logged (issue #524). The re-run is refused (`RECORD_CHANGED`) unless the record still has exactly
+  that hash, and then it must still say what allowed the re-run (the rule above). A record edited after the cause
+  (even by one byte), a record deleted, a cause line with no pin, and a marker written and removed alongside an edited
+  record all refuse before any read. Restoring the exact bytes reopens the one re-run. The marker, result file and run
+  folders need no pin of their own: the cause is logged only while none of them exists, and a marker or folder that
+  appears afterwards blocks the re-run. The re-run's record keeps the pin as `rerun_of.first_record_sha256`.
+  Limit: the pin starts when the cause is logged. A record rewritten before that is what the pin captures; the access
+  log's chain covers only the read line and the cause line, not what the files said before.
 - Any attempt that emitted a result is final, pass or fail.
 
 ### When an attempt is final
@@ -242,7 +251,7 @@ writes the run folders, the figures, the result and the printout.
 | `SCORE_COMMIT_MISMATCH`, `SCORE_MANIFEST_MISMATCH`, `SCORE_CONFIG_MISMATCH` | The score record names another frozen commit, a dirty tree or a commit whose code differs from HEAD (for the score or for any trial it read, or a trial on a dirty tree); another dataset manifest; or another config sha256, or a walk-forward not run from its config |
 | `SCORE_LEDGER_CHANGED` | The trial ledger at HEAD does not verify, or is not the ledger the score read: score again |
 | `SCORE_RECOMPUTE_FAILED`, `SCORE_RECOMPUTE_MISMATCH` | The cells the record names cannot be scored again (a folder, log or trial missing or changed), or scored again they differ from the committed record (the message names each field): the record is not the score command's unedited output for those inputs and the ledger at HEAD (gate item 9). `SCORE_RECOMPUTE_MISMATCH` also when the record file changed between the gate's checks and the recompute |
-| `READ_SPENT`, `CAUSE_NOT_LOGGED`, `THIRD_READ`, `RECORD_MISMATCH`, `LOG_INCONSISTENT`, `INPUTS_CHANGED` | The re-run rule above |
+| `READ_SPENT`, `CAUSE_NOT_LOGGED`, `THIRD_READ`, `RECORD_MISMATCH`, `LOG_INCONSISTENT`, `RECORD_CHANGED`, `INPUTS_CHANGED` | The re-run rule above |
 | `LOG_BROKEN`, `LOG_LOCKED` | The access log does not verify, or its lock is held ([futures-read-guard.md](futures-read-guard.md)) |
 | `LOCKED` | `eval/futures-holdout/.holdout.lock` exists: another holdout command (a read or a re-run cause) runs, or one was killed. Confirm none runs (and that `npm run eval:futures-log` still verifies), then `trash` it; never commit it |
 
