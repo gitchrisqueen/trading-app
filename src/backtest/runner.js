@@ -18,6 +18,7 @@
 
 const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
+const SimBroker = require('./simbroker');
 const {bucketBounds} = require('./aggregator');
 const {hashJsonArray} = require('./jsonarray');
 const market = require('../engine/market');
@@ -65,6 +66,45 @@ function warmupStart(replayFrom, timeframes, venue = HistoricalDataConnector.VEN
             month: HistoricalDataConnector.isCalendarMonth(timeframes[role])}).open);
     }
     return start;
+}
+
+/** The words of the simulated broker's refusals (src/backtest/simbroker.js `placeOrder`), by reason. */
+const REFUSAL_REASONS = Object.freeze([
+    ['off_grid', /price .* must be a positive multiple of tick/],
+    ['size', /amount .* must be a positive multiple of/],
+]);
+
+/** The reason class of one refusal text: `off_grid`, `size` or `other`. */
+function refusalReason(text) {
+    const found = REFUSAL_REASONS.find(([, words]) => words.test(String(text)));
+    return found ? found[0] : 'other';
+}
+
+/**
+ * The order refusals of a run, counted by reason (issue #495, docs/backtest.md "Refused orders"):
+ *   total, by_reason      every `placeOrder` the broker refused (rejections.json), as `off_grid`, `size` or `other`;
+ *   entry_by_reason       the same for entry orders only (the label's last part is `entry`);
+ *   off_grid_stop_edits   `editStopOrder` requests whose stop price is off the instrument's tick grid. The broker
+ *                         refuses those by returning false, not by an error, so they are not in rejections.json.
+ * @param {{rejections: Array<{label: string, reason: string}>, requests: Array<{method: string, args: Array}>,
+ *          tickSize: number}} run  the requests hold the prices the broker got
+ * @returns {{total: number, by_reason: Object<string, number>, entry_by_reason: Object<string, number>,
+ *            off_grid_stop_edits: number}}
+ */
+function refusalCounts({rejections, requests, tickSize}) {
+    const zero = () => ({off_grid: 0, size: 0, other: 0});
+    const out = {total: 0, by_reason: zero(), entry_by_reason: zero(), off_grid_stop_edits: 0};
+    for (const r of rejections || []) {
+        const reason = refusalReason(r.reason);
+        out.total++;
+        out.by_reason[reason]++;
+        if (String(r.label).split('|').pop() === 'entry') out.entry_by_reason[reason]++;
+    }
+    for (const q of requests || []) {
+        const price = q.method === 'editStopOrder' ? Number(q.args[2]) : NaN;
+        if (price > 0 && tickSize > 0 && !SimBroker.isOnGrid(price, tickSize)) out.off_grid_stop_edits++;
+    }
+    return out;
 }
 
 /** sha256 of a value's JSON text. */
@@ -281,4 +321,4 @@ async function runBacktest({connector, timeframes, replayTo = Infinity, engineFa
 }
 
 module.exports = {runBacktest, resolveTimeframes, haltKind, warmupStart, hashJson, closedTradesSource,
-    ENGINE_WARMUP_DAYS, PRESETS};
+    refusalReason, refusalCounts, ENGINE_WARMUP_DAYS, PRESETS};
