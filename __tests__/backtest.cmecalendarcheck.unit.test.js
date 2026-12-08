@@ -259,7 +259,7 @@ describe('check script', () => {
         expect(() => script.parseArgs(['--roots', 'CL'])).toThrow(/must be from/);
         expect(() => script.run([])).toThrow(/--data is required/);
         expect(script.parseArgs(['--data', 'x', '--roots', 'GC,ES']))
-            .toEqual({data: 'x', roots: ['GC', 'ES'], missingMinutes: false, rollGaps: false});
+            .toEqual({data: 'x', roots: ['GC', 'ES'], missingMinutes: false, rollGaps: false, rollSettle: false});
     });
 });
 

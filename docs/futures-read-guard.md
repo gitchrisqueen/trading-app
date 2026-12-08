@@ -192,6 +192,14 @@ no mark, and with the `dataset`, `format` and `root` fields removed, reads throu
 already loaded (through `loadFuturesBars`) and then handed to the connector as `options.store` is not re-checked; the
 guard ran when it was loaded.
 
+## The settlements reader (issue #547)
+
+`loadFuturesSettlements({dataset})` in `src/backtest/futuresguard.js` reads `settlements.csv` of a converted dataset
+for the research window only. It checks the file against the sha256 the dataset's top-level manifest lists, drops every
+row whose session date is 2025-12-01 or later while it reads (it counts them in `.heldBack` and returns none), and
+refuses any approval id with `PAST_BOUNDARY`: there is no settlement read past the boundary, so it logs nothing. Other
+refusals: `MANIFEST` (unreadable dataset, unknown header, malformed row) and `SHA_MISMATCH`.
+
 ## Who issues an id, and how it ends
 
 - An id exists only when the owner (Christopher) approves it in the futures pre-registration, in a reviewed commit that
