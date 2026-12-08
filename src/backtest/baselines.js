@@ -363,10 +363,12 @@ function buildContext({bars, settings, maxHoldMinutes = null, entryFill = 'marke
  * A linear contract (a CME futures root, `settings.linear`) is priced in USD per contract, on the held contract's raw
  * prices: gross = points x `contractSize` (USD per point), a fee of `feePerSideUsd` on every fill (the same for a
  * market and a resting fill), no funding, and the planned risk is |E - stop| x `contractSize`. A roll
- * (`ctx.rolls`, docs/futures-run.md) is two more fills, as the run books them: on the first bar of the new contract
+ * (`ctx.rolls`, docs/futures-run.md) is two more fills (the run's roll rule): on the first bar of the new contract
  * the position closes at the old contract's price and reopens at the new one's, each moved `slippageTicks` against
  * the trader and charged the fee, and the stop and the target move by the roll's `shift` (the run's resting orders
- * keep their distance). The roll is handled before that bar's own stop and target checks, as the run does.
+ * keep their distance). The roll is handled before that bar's own stop and target checks, as the run does. The
+ * linear scan is checked by hand-worked trades and rolls; unlike the inverse scan it is not proven equal to the
+ * run's broker by a differential test.
  *
  * @returns {?Object}  null when the levels are not valid prices (a stop or target at or below zero)
  */

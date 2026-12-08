@@ -132,8 +132,10 @@ it drives 300 random trades through `SimBroker` itself (five fill and cost setti
 with positive funding; a time limit with negative funding), the way the run loop does, and compares the exit reason, the
 exit bar, both fill prices, R, fees in R and funding in R. The test also asserts that the series produced gaps through
 stops, targets taken as a taker, trades open at the end, and time-limit exits. The scan implements the `pessimistic`
-same-bar mode, an inverse contract and a CME futures root (below). A run with `sameBarMode: ohlc_path` or a linear
-contract of any other kind is refused with a message.
+same-bar mode and an inverse contract; that proof is for inverse contracts only. A CME futures root (below) is also
+accepted, but the scan is not proven equal to the futures run's own broker by a differential test: it is checked by
+hand-worked trades and rolls. A run with `sameBarMode: ohlc_path` or a linear contract of any other kind is refused
+with a message.
 
 ### A CME futures run (ES, NQ, GC)
 
@@ -149,10 +151,16 @@ A run with `cmeFutures` ([futures-run.md](futures-run.md)) gets the same random 
 - **A trade.** Gross P&L is points times `contractSize`; fees are `feePerSideUsd` on every fill; the planned risk is
   the distance from the planned entry to the stop times `contractSize`. R is as before, so it does not depend on the
   number of contracts. The run rounds its size down to whole contracts; the baseline does not (a warning says so).
-- **Rolls.** A random trade open across a roll pays what the run pays: two fills, closing the old contract and
-  opening the new one at the roll's two prices, each moved `slippageTicks` against the trader and charged the fee. Its
-  stop and target move by the roll's difference, as the run's resting orders do. A decision on the last bar before a
+- **Rolls.** A random trade open across a roll follows the run's roll rule (`rollFills`, futures-run.md): two fills,
+  closing the old contract and opening the new one at the roll's two prices, each moved `slippageTicks` against the
+  trader and charged the fee. Its stop and target move by the roll's difference, as the run's resting orders do. This is
+  checked by hand-worked rolls, not against the run's broker. A decision on the last bar before a
   roll is not drawn, because its entry would fill on another contract.
+- **Slippage on a resting target.** A target that fills at its price pays none, as the pre-registration says; one the
+  entry bar closed beyond, or that a bar opens through on the next bar, takes liquidity and pays the slippage, as the
+  simulated broker does for any run.
+- **Bars with a gap.** A decision bar needs the next minute to exist, so no random trade enters across the daily halt or
+  a weekend, but a trade already open may be held across one, as the run's may.
 - **No holds.** `buy_and_hold` and `strategy_beside` are `null` for a futures run, with `buy_and_hold_reason` saying why:
   the coin-margined holds do not apply, and the futures pre-registration asks for random entry only. A futures run
   with no R trade gets `random_entry_applies: false`, the reason, and no risk-based block.
