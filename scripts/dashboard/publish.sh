@@ -78,13 +78,17 @@ main() {
 
     # Configuration.
     local commit="${DASHBOARD_REVIEWED_COMMIT:-}" node="${DASHBOARD_NODE:-node}" now="${DASHBOARD_NOW:-}" v
+    [ "$dry" -eq 1 ] || [ -z "$now" ] ||
+        { alert 'DASHBOARD_NOW is set outside --dry-run' 'remove it from the environment'; return 1; }
+    # The window comes first, on the path both modes share: a real run in it stops here exactly as a dry run does.
+    in_window && { alert 'inside the 07:50-08:15 UTC decision window (or no clock), nothing run' "$window_next"
+        return 1; }
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { alert 'DASHBOARD_REVIEWED_COMMIT is not a 40-hex commit' \
         "set it in the EnvironmentFile, $again"; return 1; }
     for v in DASHBOARD_PAPER_LEDGER DASHBOARD_WATCH_STATUS DASHBOARD_TESTNET_LOG DASHBOARD_DENYLIST; do
         [ -n "${!v:-}" ] || { alert "$v is not set" "set it in the EnvironmentFile, $again"; return 1; }
     done
     if [ "$dry" -eq 0 ]; then
-        [ -z "$now" ] || { alert 'DASHBOARD_NOW is set outside --dry-run' 'remove it from the environment'; return 1; }
         [ -n "${GH_TOKEN:-}" ] || { alert 'GH_TOKEN is not set' "set it in the EnvironmentFile, $again"; return 1; }
         case "$(g remote get-url origin)" in
             "https://github.com/$repo" | "https://github.com/$repo.git") ;;
@@ -93,8 +97,6 @@ main() {
         [ "$(g remote get-url --push origin)" = "$(g remote get-url origin)" ] ||
             { alert 'origin has a separate push URL' 'clone the repository afresh'; return 1; }
     fi
-    in_window && { alert 'inside the 07:50-08:15 UTC decision window (or no clock), nothing run' "$window_next"
-        return 1; }
 
     # 2. The reviewed commit, never a blind pull.
     g fetch --quiet --no-tags --prune origin || { alert 'git fetch failed' "check the network, $again"; return 1; }
@@ -127,9 +129,10 @@ main() {
             const gen = Math.floor(age(d.generated_at));
             const stale = [];
             // Only a running paper test needs live sources: waiting, ended and stopped tests leave them idle.
-            const paper = (Array.isArray(d.tests) ? d.tests : []).find((t) => t && t.id === "carry-paper") || {};
+            const paper = (Array.isArray(d.tests) ? d.tests : []).find((t) => t && t.id === "carry-paper");
+            if (!paper) stale.push("the carry paper card is missing");
             const watched = ((d.carry_paper || {}).watcher || {}).checked_at;
-            if (paper.status === "running") {
+            if (paper && paper.status === "running") {
                 if (!watched) {
                     stale.push("the carry watcher status is unread");
                 } else if (!(age(watched) <= 3 * 3600)) {

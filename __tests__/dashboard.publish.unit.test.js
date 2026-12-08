@@ -102,6 +102,7 @@ const FRESH = 'doc.carry_paper.watcher.checked_at = iso(now - 20 * 60e3); ' +
 function clockStub(t, minutes) {
     const stub = path.join(t.bin, 'node-clock');
     const count = path.join(t.base, 'clock.count');
+    fs.rmSync(count, {force: true});
     fs.writeFileSync(stub, [
         '#!/bin/sh',
         'case "$*" in *"% 1440"*)',
@@ -204,6 +205,9 @@ describe('publish.sh --dry-run (#533)', () => {
         expect(r.alerts).toEqual(['ALERT dashboard | inside the 07:50-08:15 UTC decision window (or no clock), ' +
             'nothing run | run it after 08:15 UTC; the timer runs at 08:35 and 20:35 UTC']);
         expect(fs.existsSync(t.ghLog)).toBe(false);
+        // The window is checked before every other setting, on the path a real run shares with a dry run.
+        r = publish(t, {DASHBOARD_NODE: clockStub(t, [480]), DASHBOARD_REVIEWED_COMMIT: '', DASHBOARD_DENYLIST: ''});
+        expect(r.alerts).toEqual([expect.stringMatching(/^ALERT dashboard \| inside the 07:50-08:15 UTC decision/)]);
         // A start at 07:49 whose export ends at 08:00: refused before the data commit exists.
         t = setUp();
         r = publish(t, {DASHBOARD_NODE: clockStub(t, [469, 480])});
@@ -248,6 +252,9 @@ describe('publish.sh --dry-run (#533)', () => {
         expect(unread.alerts).toEqual([expect.stringMatching(
             /^ALERT dashboard \| the carry watcher status is unread, nothing published \|/)]);
         expect(unread.data).toBe('');
+        const missing = run("doc.tests = doc.tests.filter((c) => c.id !== 'carry-paper')");
+        expect(missing.alerts).toEqual([expect.stringMatching(
+            /^ALERT dashboard \| the carry paper card is missing, nothing published \|/)]);
         ['stopped', 'ended', 'waiting'].forEach((status) => {
             // The watcher and the ledger have been idle for days: the final state is still published.
             const idle = run(`doc.tests[0].status = '${status}'; doc.tests[0].last_update = iso(now - 40 * 3600e3); ` +
