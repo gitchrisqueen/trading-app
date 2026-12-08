@@ -34,15 +34,21 @@ const SPEC_PAGES = Object.freeze({
 /**
  * Specification values by root. `rollAnchor` says which date the "last N trading days" refusal counts back from:
  * the last trading day for the index futures, first notice day for gold (physically delivered; the rule is checked,
- * the CME date is not read: see the header).
+ * the CME date is not read: see the header). `maxMissingMinutes` is how many minutes of a day's RTH may lack a bar
+ * before that day gives no prior close (issue #513): the smallest value that keeps 95% of the research window's
+ * full-calendar days, chosen by that fixed rule from missing-minute counts alone (docs/research/cme-calendar-check.md).
+ * It is 0 for every root. GC has no gap setups (P14); its value is recorded for the freeze text.
  */
 const PRODUCTS = Object.freeze({
     ES: Object.freeze({root: 'ES', name: 'E-mini S&P 500', tickSize: 0.25, tickValue: 12.5, pointValue: 50,
-        rollAnchor: 'lastTradeDate', verified: true, rollAnchorVerified: true, source: SPEC_PAGES.ES}),
+        rollAnchor: 'lastTradeDate', verified: true, rollAnchorVerified: true, maxMissingMinutes: 0,
+        source: SPEC_PAGES.ES}),
     NQ: Object.freeze({root: 'NQ', name: 'E-mini Nasdaq-100', tickSize: 0.25, tickValue: 5, pointValue: 20,
-        rollAnchor: 'lastTradeDate', verified: true, rollAnchorVerified: true, source: SPEC_PAGES.NQ}),
+        rollAnchor: 'lastTradeDate', verified: true, rollAnchorVerified: true, maxMissingMinutes: 0,
+        source: SPEC_PAGES.NQ}),
     GC: Object.freeze({root: 'GC', name: 'Gold (100 troy ounces)', tickSize: 0.1, tickValue: 10, pointValue: 100,
-        rollAnchor: 'firstNoticeDate', verified: true, rollAnchorVerified: false, source: SPEC_PAGES.GC}),
+        rollAnchor: 'firstNoticeDate', verified: true, rollAnchorVerified: false, maxMissingMinutes: 0,
+        source: SPEC_PAGES.GC}),
 });
 
 const FEE_SOURCES = Object.freeze({

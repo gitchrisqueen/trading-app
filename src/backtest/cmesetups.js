@@ -23,9 +23,11 @@
  *     `priorRthExpectedMinutes` count the prior day's RTH bars against the minutes its RTH should have (390 on a full
  *     day, fewer on an abbreviated one). The prior close is the true RTH close only when the two agree.
  *   - A prior day whose RTH is truncated or holed (more than `maxMissingMinutes`, default 0, short) gives no gap: `gap`
- *     and `gapDirection` are null and `gapSkipped` is 'prior-rth-incomplete'. A date the calendar says traded RTH
- *     between the prior date and this one, with no RTH bars, gives 'prior-day-missing'. A late open keeps `gap` and
- *     has `lateOpen` set, as before.
+ *     and `gapDirection` are null and `gapSkipped` is 'prior-rth-incomplete'. However few minutes it lacks, a prior day
+ *     without the bar of its last RTH minute (14:59 CT on a full day) gives no gap either: 'prior-close-bar-missing'
+ *     (coordinator ruling 2026-12-08), because the prior close would be an earlier price. A date the calendar says
+ *     traded RTH between the prior date and this one, with no RTH bars, gives 'prior-day-missing'. A late open keeps
+ *     `gap` and has `lateOpen` set, as before.
  *   - A first hour that is partial (an early close before 09:30 CT, a late open, missing bars) gives no `firstHour`;
  *     `firstHourFlag` says which ('early-close', 'late-open', 'missing-bars').
  *   - `abbreviated` is true when the date's session close is before 16:00 CT; `calendarVerified` is the table's
@@ -167,13 +169,15 @@ function missingRthBetween(root, priorDate, date, calendar, seen) {
  * @param {{root: string, atrBefore: function(string): (number|null), calendar: Object, minGapAtr?: number,
  *   maxMissingMinutes?: number}} options `root` is 'ES' or 'NQ'; `calendar` is a `reconciledCalendar` result for the
  *   same root and data (required: the session closes come from it, and `earlyCloses` is refused);
- *   `maxMissingMinutes` (default 0) is how many RTH or first-hour minutes may lack a bar
+ *   `maxMissingMinutes` (default 0; a whole number from 0) is how many RTH or first-hour minutes may lack a bar. A
+ *   futures run passes the root's value from the product table (`PRODUCTS[root].maxMissingMinutes`)
  * @returns {Array<Object>} `{tradeDate, openTime, open, orderTime, priorTradeDate, priorClose, priorCloseTime,
  *   priorRthMinutes, priorRthExpectedMinutes, gap, gapSkipped, atr, gapDirection, lateOpen, rthMinutes,
  *   rthExpectedMinutes, abbreviated, closeMinuteCt, calendarVerified, firstHour, firstHourFlag, firstHourMinutes}`;
  *   `lateOpen` is true when the first RTH bar starts after 08:35 CT, which leaves `gapDirection` null; `orderTime` is
  *   when a gap market order would fill (the bar after the open bar); `firstHour` is null on a day without a full
- *   first hour; `gapSkipped` is null, 'prior-rth-incomplete' or 'prior-day-missing' (see the file header)
+ *   first hour; `gapSkipped` is null, 'prior-rth-incomplete', 'prior-close-bar-missing' or 'prior-day-missing' (see
+ *   the file header)
  */
 function buildSetups(minuteBars, {root, atrBefore, calendar, earlyCloses, minGapAtr = DEFAULT_MIN_GAP_ATR,
     maxMissingMinutes = 0} = {}) {
@@ -183,6 +187,9 @@ function buildSetups(minuteBars, {root, atrBefore, calendar, earlyCloses, minGap
         throw new TypeError(`calendar must be a reconciledCalendar result for ${root}`);
     }
     if (typeof atrBefore !== 'function') throw new TypeError('atrBefore must be a function (date) => number|null');
+    if (!Number.isInteger(maxMissingMinutes) || maxMissingMinutes < 0) {
+        throw new RangeError('maxMissingMinutes must be a whole number of minutes, 0 or more');
+    }
     const out = [];
     let prior = null;
     const byDate = rthBarsByDate(root, minuteBars, calendar);
@@ -195,8 +202,12 @@ function buildSetups(minuteBars, {root, atrBefore, calendar, earlyCloses, minGap
         const lateOpen = ctFields(first.time).minute > LATE_OPEN_MINUTE_CT;
         const expected = (day.rth.closeMs - day.rth.openMs) / MINUTE_MS;
         const complete = expected - day.bars.length <= maxMissingMinutes;
+        // The prior-close bar is the last minute of the RTH window; a day without it has no prior close, however few
+        // minutes it lacks (coordinator ruling 2026-12-08, T28).
+        const closeBar = day.bars.length > 0 && last.time === day.rth.closeMs - MINUTE_MS;
         let skipped = null;
         if (prior && !prior.complete) skipped = 'prior-rth-incomplete';
+        else if (prior && !prior.closeBar) skipped = 'prior-close-bar-missing';
         else if (prior && missingRthBetween(root, prior.date, date, calendar, seen).length) {
             skipped = 'prior-day-missing';
         }
@@ -215,7 +226,8 @@ function buildSetups(minuteBars, {root, atrBefore, calendar, earlyCloses, minGap
             closeMinuteCt: closeMinute, calendarVerified: entry ? entry.verified : null,
             firstHour: hour.firstHour, firstHourFlag: hour.flag, firstHourMinutes: hour.minutes
         }));
-        prior = {date, close: last.close, closeTime: last.time, minutes: day.bars.length, expected, complete};
+        prior = {date, close: last.close, closeTime: last.time, minutes: day.bars.length, expected, complete,
+            closeBar};
     }
     return out;
 }

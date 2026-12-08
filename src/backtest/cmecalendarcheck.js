@@ -14,7 +14,8 @@
  */
 'use strict';
 
-const {ctFields, sessionBounds, isoDate, parseTradeDate} = require('./cmesessions');
+const {ctFields, ctToUtc, sessionBounds, isoDate, parseTradeDate, CLOSE_MINUTE_CT} = require('./cmesessions');
+const {rthWindow} = require('./cmesetups');
 const {observedSessions, reconcile} = require('./cmecalendar');
 const {PRODUCTS} = require('./cmecontracts');
 const {UNIT_OF_MEASURE} = require('./cmecontinuous');
@@ -108,6 +109,120 @@ function calendarReport({root, sessions, table, fromDate, toDate, toleranceMinut
     };
 }
 
+/**
+ * The window whose minutes are counted for a root on a date. ES and NQ: the RTH window of cmesetups (08:30 to 15:00
+ * CT). GC has no verified RTH (P14), so no gap setup uses it; for this count only, its window is a provisional one
+ * that ends at the 12:30 CT settlement time named in docs/research/futures-session-model.md and starts at 07:20 CT, the
+ * start of the old floor hours (an assumption, not read from CME). Both end at the minute the prior-close bar covers.
+ */
+const GC_COUNT_WINDOW_CT = Object.freeze({open: 7 * 60 + 20, close: 12 * 60 + 30});
+const MISSING_BUCKETS = Object.freeze(['0', '1', '2-5', '6-15', '>15']);
+const MAX_MISSING_CAP = 15;
+const KEEP_PERCENT = 95;
+
+function countWindow(root, date) {
+    if (root !== 'GC') return rthWindow(root, date);
+    const d = new Date(parseTradeDate(date));
+    const at = (minute) => ctToUtc(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), minute);
+    return {openMs: at(GC_COUNT_WINDOW_CT.open), closeMs: at(GC_COUNT_WINDOW_CT.close)};
+}
+
+function bucketOf(missing) {
+    if (missing === 0) return '0';
+    if (missing === 1) return '1';
+    if (missing <= 5) return '2-5';
+    return missing <= MAX_MISSING_CAP ? '6-15' : '>15';
+}
+
+/** First index of `times` (ascending) with a value at or after `t`. */
+function lowerBound(times, t) {
+    let lo = 0;
+    let hi = times.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (times[mid] < t) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/**
+ * Missing-minute counts of a root's series over the full-calendar days of [fromDate, toDate] (issue #513, coordinator
+ * ruling 2026-12-08). A full-calendar day is a weekday the reconciled calendar says is open and not abbreviated (its
+ * session close is 16:00 CT). For each, the minutes of its RTH window with no bar are counted (`window minutes` minus
+ * the bars in it), and the day goes into a bucket (0, 1, 2-5, 6-15, more than 15 minutes). The report also counts the
+ * days whose last window minute has no bar, the prior-close bar of `buildSetups`, and the same for the abbreviated days
+ * of ES and NQ that still have RTH (their own last RTH minute). `maxMissingMinutes` is the smallest
+ * number of minutes that keeps at least 95% of the full-calendar days (null when it exceeds 15), computed from the
+ * exact per-day counts but never reported as one. Only times go in; the report holds counts.
+ * @param {{root: string, times: ArrayLike<number>, calendar: Object, fromDate: string, toDate: string}} input `times`
+ *   are the bar start times of the series a run sees, ascending; `calendar` is a `reconciledCalendar` result
+ */
+function missingMinutesReport({root, times, calendar, fromDate, toDate}) {
+    const buckets = Object.fromEntries(MISSING_BUCKETS.map((b) => [b, 0]));
+    const perDay = [];
+    let abbreviatedOrClosed = 0;
+    let closeBarMissing = 0;
+    let abbreviatedWithRth = 0;
+    let abbreviatedCloseBarMissing = 0;
+    for (let ms = parseTradeDate(fromDate); ms <= parseTradeDate(toDate); ms += DAY_MS) {
+        const dow = new Date(ms).getUTCDay();
+        if (dow === 0 || dow === 6) continue;
+        const date = isoDate(ms);
+        if (calendar.isClosed(date) || calendar.closeMinuteCt(date) !== CLOSE_MINUTE_CT) {
+            abbreviatedOrClosed += 1;
+            // An abbreviated day still gives a prior close from its own last RTH minute (ES and NQ only)
+            const own = calendar.isClosed(date) || root === 'GC' ? null : rthWindow(root, date,
+                calendar.closeMinuteCt(date));
+            if (own) {
+                abbreviatedWithRth += 1;
+                const e = lowerBound(times, own.closeMs);
+                if (e === 0 || times[e - 1] !== own.closeMs - MINUTE_MS) abbreviatedCloseBarMissing += 1;
+            }
+            continue;
+        }
+        const w = countWindow(root, date);
+        const first = lowerBound(times, w.openMs);
+        const end = lowerBound(times, w.closeMs);
+        const expected = (w.closeMs - w.openMs) / MINUTE_MS;
+        const missing = expected - (end - first);
+        buckets[bucketOf(missing)] += 1;
+        perDay.push(missing);
+        if (end === first || times[end - 1] !== w.closeMs - MINUTE_MS) closeBarMissing += 1;
+    }
+    const total = perDay.length;
+    let threshold = null;
+    for (let m = 0; m <= MAX_MISSING_CAP && threshold === null; m++) {
+        if (perDay.filter((d) => d <= m).length * 100 >= total * KEEP_PERCENT) threshold = m;
+    }
+    return {root, fromDate, toDate, window: root === 'GC' ? 'GC count window 07:20 to 12:30 CT (provisional)' :
+        'RTH 08:30 to 15:00 CT', fullCalendarDays: total, abbreviatedOrClosedWeekdays: abbreviatedOrClosed, buckets,
+    closeBarMissing, abbreviatedWithRth: root === 'GC' ? null : abbreviatedWithRth,
+    abbreviatedCloseBarMissing: root === 'GC' ? null : abbreviatedCloseBarMissing,
+    maxMissingMinutes: total === 0 ? null : threshold};
+}
+
+/** The missing-minute section of the report: counts, the rule and the chosen value per root. */
+function formatMissingReport(reports) {
+    const lines = ['Missing-minute counts (full-calendar days only; counts, no price or statistic)',
+        `rule: the smallest maxMissingMinutes that keeps at least ${KEEP_PERCENT}% of full-calendar days; more than ` +
+        `${MAX_MISSING_CAP} stops the build`];
+    for (const r of reports) {
+        const chosen = r.maxMissingMinutes === null ? `more than ${MAX_MISSING_CAP}: STOP` : r.maxMissingMinutes;
+        lines.push('', `${r.root} missing minutes, trade dates ${r.fromDate} to ${r.toDate}, ${r.window}`,
+            `  full-calendar days ${r.fullCalendarDays} ` +
+                `(abbreviated or closed weekdays left out ${r.abbreviatedOrClosedWeekdays})`,
+            `  days by missing minutes: ${MISSING_BUCKETS.map((b) => `${b}: ${r.buckets[b]}`).join(', ')}`,
+            `  days missing the prior-close bar: ${r.closeBarMissing}`);
+        if (r.abbreviatedWithRth !== null) {
+            lines.push(`  abbreviated days with RTH ${r.abbreviatedWithRth}, of them missing the prior-close bar: ` +
+                `${r.abbreviatedCloseBarMissing}`);
+        }
+        lines.push(`  maxMissingMinutes: ${chosen}`);
+    }
+    return lines.join('\n');
+}
+
 /** Parse the converter's `definitions.csv` text into rows (reference fields only). */
 function parseDefinitions(text) {
     const lines = String(text).split('\n').filter((l) => l !== '');
@@ -190,5 +305,6 @@ function formatReport({calendars, specs, datasetSha256, ranOn}) {
     return lines.join('\n');
 }
 
-module.exports = {DEFINITIONS_HEADER, clock, sessionsOfTimes, mergeSessions, calendarReport,
-    parseDefinitions, specReport, formatReport};
+module.exports = {DEFINITIONS_HEADER, MISSING_BUCKETS, MAX_MISSING_CAP, KEEP_PERCENT, GC_COUNT_WINDOW_CT, clock,
+    sessionsOfTimes, mergeSessions, calendarReport, missingMinutesReport, formatMissingReport, parseDefinitions,
+    specReport, formatReport};

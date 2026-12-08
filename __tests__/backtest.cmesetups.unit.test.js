@@ -402,6 +402,42 @@ describe('the prior close is the true RTH close (issue #456)', () => {
         expect([loose.gapSkipped, loose.gapDirection]).toEqual([null, 'UP']);
     });
 
+    test('no gap without the prior-close bar, whatever maxMissingMinutes allows (issue #513)', () => {
+        const prior = winterPrior(100);
+        prior[prior.length - 2].close = 90; // the 14:58 CT bar: the close a missing 14:59 bar would fall back to
+        prior.pop(); // the 14:59 CT bar
+        const bars = [...prior, ...day2];
+        for (const allowed of [0, 1, 5, 15]) {
+            const d2 = build(bars, {root: 'ES', atrBefore: atr40, maxMissingMinutes: allowed})[1];
+            expect(d2).toMatchObject({gap: null, gapDirection: null, priorRthMinutes: 389,
+                priorCloseTime: at('2024-01-08T20:58:00Z')});
+            expect(d2.gapSkipped).toBe(allowed === 0 ? 'prior-rth-incomplete' : 'prior-close-bar-missing');
+        }
+        // Not the last minute but a hole before it: the close bar is there, so the allowance decides
+        const holed = winterPrior(100);
+        holed.splice(100, 3);
+        expect(build([...holed, ...day2], {root: 'ES', atrBefore: atr40, maxMissingMinutes: 3})[1])
+            .toMatchObject({gapSkipped: null, gap: 10, gapDirection: 'UP'});
+    });
+
+    test('an abbreviated prior day needs its own last minute, and the guard holds for NQ too', () => {
+        const half = (date, minutes) => flat(`${date}T14:30:00Z`, `${date}T18:15:00Z`, 100).slice(0, minutes);
+        const next = flat('2024-12-02T14:30:00Z', '2024-12-02T21:00:00Z', 130);
+        const nq = {root: 'NQ', atrBefore: atr40, maxMissingMinutes: 9};
+        const whole = build([...half('2024-11-29', 225), ...next], nq);
+        expect(whole[1]).toMatchObject({gapSkipped: null, priorCloseTime: at('2024-11-29T18:14:00Z'), gap: 30});
+        const cut = build([...half('2024-11-29', 224), ...next], nq);
+        expect(cut[1]).toMatchObject({gapSkipped: 'prior-close-bar-missing', gap: null,
+            priorCloseTime: at('2024-11-29T18:13:00Z')});
+    });
+
+    test('maxMissingMinutes must be a whole number of minutes, 0 or more', () => {
+        for (const bad of [-1, 1.5, '2', NaN, null]) {
+            expect(() => build(winterDay(100), {root: 'ES', atrBefore: atr40, maxMissingMinutes: bad}))
+                .toThrow(/maxMissingMinutes must be a whole number/);
+        }
+    });
+
     test('the next date after a skipped one is judged on its own day', () => {
         const prior = flat('2024-01-08T14:30:00Z', '2024-01-08T20:00:00Z', 100);
         const day3 = flat('2024-01-10T14:30:00Z', '2024-01-10T21:00:00Z', 130);

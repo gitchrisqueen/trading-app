@@ -289,18 +289,22 @@ function loadSeries({dataset, root, from, to, setups = false}) {
  * prices, so a gap never spans two price levels) and from its trade-date daily bars for the ATR(14) known at the prior
  * session's close. A record holds only what is known at its `orderTime` (the first-hour range is gated by
  * `firstHourAt` and not read here). GC has none (P14): an empty map. `calendar` is the root's `reconciledCalendar`
- * (issue #456): the session closes and the completeness of each RTH come from it, not from the caller.
+ * (issue #456): the session closes and the completeness of each RTH come from it, not from the caller. The missing
+ * minutes an RTH may have and still give a prior close are the root's `PRODUCTS[root].maxMissingMinutes` (issue #513);
+ * `options.maxMissingMinutes` replaces it (a test, or a what-if run).
  * @returns {Map<number, Object>}
  */
-function gapSetups(series, root, calendar) {
+function gapSetups(series, root, calendar, options = {}) {
     if (!hasGapSetups(root)) return new Map();
+    const {maxMissingMinutes = PRODUCTS[root].maxMissingMinutes} = options;
     const bars = [];
     for (let i = 0; i < series.length; i++) {
         bars.push({time: series.time[i], open: series.open[i], high: series.high[i], low: series.low[i],
             close: series.close[i], volume: series.volume[i]});
     }
     const daily = buildSessionBars(bars, {timeframes: [1440]}).bars[1440];
-    const setups = buildSetups(bars, {root, calendar, atrBefore: (date) => dailyAtrBefore(daily, date)});
+    const setups = buildSetups(bars, {root, calendar, atrBefore: (date) => dailyAtrBefore(daily, date),
+        maxMissingMinutes});
     return new Map(setups.map((s) => [s.orderTime, s]));
 }
 
