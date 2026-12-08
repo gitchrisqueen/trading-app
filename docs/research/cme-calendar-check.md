@@ -367,7 +367,7 @@ code was corrected from `OZT` to `TRYOZ`.
 
 ## Left open
 
-- 2020-06-30: gold stopped trading at 09:11 CT, and the next trade date's first bar was at 19:00 CT, not 17:00 CT. No
+- 2020-06-30: gold stopped trading at 09:11 CT, and the next session opened later than the normal 17:00 CT open. No
   CME notice was found, so the table entry stays unverified.
 - Gold first notice day: no definition field carries it and no CME page could be read, so it is checked against its
   own rule and one secondary source that states the same rule (section "Roll anchors"); `rollAnchorVerified` stays
