@@ -150,8 +150,10 @@ and its trade-date daily bars; the run keys them by `orderTime`, the close of th
 
 ## Not done here
 
-- The trade-date daily points the futures scoring joins on (#465), the random-entry baselines on a linear contract
-  (#466) and one equity check across the six cells (#467).
+- The trade-date daily points the futures scoring joins on (#465) and one equity check across the six cells (#467).
+  The random-entry baselines of a futures run are made ([backtest-baselines.md](backtest-baselines.md), "A CME futures
+  run"): `npm run backtest:baselines` and the stitched random entry of the futures scoring read its fee per contract,
+  its slippage in ticks and the held contract's raw prices.
 - A trade that spans a roll has the limits #469 lists for the dated run: the size of a stop placed before the roll is
   not redone, a stop moved after the roll can be named a trail, and price-R excursions mix two contracts' prices. The
   futures run shares that code; #469 covers both.

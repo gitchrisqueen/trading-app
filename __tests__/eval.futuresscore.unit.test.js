@@ -517,3 +517,64 @@ describe('ledger N and V', () => {
         }
     });
 });
+
+describe('the random entry of the six cells on futures bars (issue #466)', () => {
+    const B = require('../src/backtest/baselines');
+    const MINUTE = 60000;
+    const SEEDS = 20;
+    const SPEC = {ES: {fee: 2.30, price: 4000}, NQ: {fee: 2.30, price: 15000}, GC: {fee: 2.55, price: 2000}};
+    const settingsOf = (root, fee) => B.costSettings({instrument: `${root}-DATED`, venue: 'cme', cmeFutures: {
+        dataset: 'x', root, feePerSideUsd: fee}, broker: {slippageTicks: 2}});
+
+    /** Two days of synthetic minute bars on a random walk, with a roll at minute 1500 (the new contract is 3 up). */
+    function futuresFold(rand, settings, price, fold) {
+        const n = 2880;
+        const tick = settings.tickSize;
+        const rows = [];
+        let p = price;
+        for (let i = 0; i < n; i++) {
+            const open = p;
+            p = Math.round((p + (rand() - 0.5) * 12 * tick) / tick) * tick + (i === 1500 ? 3 : 0);
+            rows.push([open, Math.max(open, p) + 2 * tick, Math.min(open, p) - 2 * tick, p]);
+        }
+        const col = (k) => Float64Array.from(rows.map(r => r[k]));
+        const bars = {length: n, time: Float64Array.from(rows.map((_, i) => EDGES[fold] + i * MINUTE)), open: col(0),
+            high: col(1), low: col(2), close: col(3)};
+        const trades = Array.from({length: 4}, (_, i) => ({trade_id: i + 1, side: i % 2 ? 'short' : 'long',
+            r_multiple: i % 2 ? 1.5 : -1, planned_entry: price, planned_stop: price + (i % 2 ? 1 : -1) * 40 * tick,
+            planned_target: price - (i % 2 ? 1 : -1) * 80 * tick, entry_ms: EDGES[fold] + i * 1000,
+            exit_ms: EDGES[fold] + i * 1000 + 60000, holding_minutes: 90}));
+        return {fold: fold + 1, bars, rolls: [{index: 1500, shift: 3, oldPrice: price + 1, newPrice: price + 4}],
+            settings, trades};
+    }
+
+    test('each cell draws its random trades on the futures settings, rolls included, and the pool scores', () => {
+        const cells = makeCells().map((cell, i) => {
+            const rand = seeded(500 + i);
+            const spec = SPEC[cell.root];
+            const settings = settingsOf(cell.root, spec.fee);
+            const folds = [0, 1, 2].map(k => futuresFold(rand, settings, spec.price, k));
+            return Object.assign({}, cell, {seedCount: SEEDS, random: stitched.randomEntryPerRun(folds, SEEDS)});
+        });
+        for (const cell of cells) {
+            expect(cell.random.random_entry).toHaveLength(3);
+            expect(cell.random.random_entry[0]).toHaveLength(SEEDS);
+            expect(cell.random.random_entry[0].every(s => Number.isFinite(s.sumR) && s.n > 0)).toBe(true);
+        }
+        const result = F.scoreCells(cells, LEDGER);
+        const a7 = result.pooled.criteria.find(c => c.id === 'A7');
+        expect(a7.value).not.toBeNull();
+        expect(a7.detail).toMatch(/the baselines use 20 random seeds/);
+        expect(result.pooled.statistics.random_entry.random_entry.seeds_count).toBe(SEEDS);
+        expect(result.pooled.checks).toEqual([]);
+        expect(result.status).not.toBe('input_error');
+    }, 120000);
+
+    test('a roll inside the window changes the random trades that cross it, and only those', () => {
+        const fold = futuresFold(seeded(7), settingsOf('ES', 2.30), 4000, 0);
+        const withRoll = stitched.randomEntryPerRun([fold], SEEDS);
+        const without = stitched.randomEntryPerRun([Object.assign({}, fold, {rolls: []})], SEEDS);
+        expect(withRoll.random_entry).not.toEqual(without.random_entry);
+        expect(withRoll.random_entry[0].map(s => s.n)).toEqual(without.random_entry[0].map(s => s.n));
+    });
+});

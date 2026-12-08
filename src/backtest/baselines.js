@@ -34,6 +34,8 @@ const HistoricalDataConnector = require('./historicalconnector');
 const {buildTradeLog} = require('./tradelog');
 const metrics = require('./metrics');
 const {resolveSpec, takerFeeRate, readJson} = require('./report');
+const futuresRun = require('./futuresrun');
+const {rawStore} = require('./datedrun');
 const {hashJson} = require('./runner');
 const {summariseReturns} = require('./trials');
 const {jsonArrayElements, JsonArrayHasher} = require('./jsonarray');
@@ -61,6 +63,8 @@ const BASELINES_VERSION = 1;
 const FEW_DAILY_RETURNS = 30;
 // What the metrics read from a funding row of the ledger; the rest of the row is dropped as it is read
 const FUNDING_ROW_FIELDS = ['type', 'time', 'amount', 'equity', 'currency', 'instrument'];
+const FUTURES_HOLD_REASON = 'The buy-and-hold rows are those of a coin-margined perpetual: a futures run has none ' +
+    '(the futures pre-registration asks for random-entry baselines only).';
 const RANDOM_ENTRY_REASONS = {
     no_trades: 'The run took no trade, so there is no trade count, stop distance or target to match.',
     no_r_trades: 'No trade of the run has an R multiple (a position placed without a stop has no planned risk, ' +
@@ -110,6 +114,21 @@ function upperBound(values, x) {
     return lo;
 }
 
+/** Index in `rolls` (sorted by `index`) of the first roll on a bar after bar `bar`. */
+function firstRollAfter(rolls, bar) {
+    let lo = 0;
+    let hi = rolls.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rolls[mid].index <= bar) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
 /** A price that is `ticks` ticks from zero, without float noise (0.05 ticks give 2000.05, not 2000.0500000000002). */
 function onTick(ticks, tick) {
     return Number((ticks * tick).toPrecision(12));
@@ -122,13 +141,69 @@ const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 // ---------------------------------------------------------------------------------------------------------
 
 /**
+ * The cost settings of a CME futures run (docs/futures-run.md): a linear contract settled in USD, `contractSize` the
+ * USD per point of one contract, a fee in USD per contract per side (`cmeFutures.feePerSideUsd`, the same for a market
+ * and a resting fill) and the slippage in ticks (`broker.slippageTicks`). Both are stated by the config, never
+ * defaulted (a futures run refuses a config without them). There is no funding and no rate fee: `makerFee`,
+ * `takerFee` and `fundingRate8h` are not in these settings.
+ */
+function futuresCostSettings(config) {
+    const spec = futuresRun.runSpec(config.cmeFutures.root);
+    const b = config.broker || {};
+    const fee = config.cmeFutures.feePerSideUsd;
+    if (!(typeof fee === 'number' && Number.isFinite(fee) && fee >= 0)) {
+        throw new BaselineError('A futures run states cmeFutures.feePerSideUsd, USD 0 or more');
+    }
+    if (!(typeof b.slippageTicks === 'number' && Number.isFinite(b.slippageTicks) && b.slippageTicks >= 0)) {
+        throw new BaselineError('A futures run states broker.slippageTicks, 0 or more');
+    }
+    const settings = {
+        instrument: spec.name,
+        linear: true,
+        settlementCurrency: 'USD',
+        tickSize: spec.tickSize,
+        contractSize: spec.contractSize,
+        feePerSideUsd: fee,
+        slippageTicks: b.slippageTicks,
+        fillRule: b.fillRule || 'trade_through',
+        penetrateTicks: b.penetrateTicks !== undefined ? b.penetrateTicks : 2,
+        restingGapFill: b.restingGapFill || 'limit',
+        sameBarMode: b.sameBarMode || 'pessimistic',
+        fundingRate8h: 0,
+    };
+    checkFillSettings(settings);
+    return settings;
+}
+
+/** The fill rule, the resting gap fill, the same-bar mode and the tick size must be ones the bar scan implements. */
+function checkFillSettings(settings) {
+    if (!FILL_RULES.includes(settings.fillRule)) {
+        throw new BaselineError(`Unknown fillRule ${settings.fillRule}`);
+    }
+    if (!RESTING_GAP_FILLS.includes(settings.restingGapFill)) {
+        throw new BaselineError(`Unknown restingGapFill ${settings.restingGapFill}`);
+    }
+    if (settings.sameBarMode !== 'pessimistic') {
+        throw new BaselineError(`sameBarMode ${settings.sameBarMode} is not supported: the baselines implement the ` +
+            'pessimistic same-bar rules only (docs/backtest-baselines.md)');
+    }
+    if (!(Number.isFinite(settings.tickSize) && settings.tickSize > 0)) {
+        throw new BaselineError('The instrument has no usable tick size');
+    }
+}
+
+/**
  * The fill and cost settings of a run, from its config, in the form the bar scan needs. Only what the scan
- * implements is accepted: an inverse contract and SimBroker's `pessimistic` same-bar mode.
+ * implements is accepted: an inverse contract (or a CME futures root, see `futuresCostSettings`) and SimBroker's
+ * `pessimistic` same-bar mode.
  * @param {Object} config  the run manifest's normalised config
  * @param {Object} [venues]
  * @returns {Object}
  */
 function costSettings(config, venues = HistoricalDataConnector.VENUES) {
+    if (config.cmeFutures) {
+        return futuresCostSettings(config);
+    }
     const spec = resolveSpec(config, venues);
     if (!spec.inverse) {
         throw new BaselineError(`Instrument ${spec.name} is a linear contract: the baselines support inverse ` +
@@ -156,19 +231,7 @@ function costSettings(config, venues = HistoricalDataConnector.VENUES) {
         sameBarMode: b.sameBarMode || 'pessimistic',
         fundingRate8h: pick(b.fundingRate8h, 0),
     };
-    if (!FILL_RULES.includes(settings.fillRule)) {
-        throw new BaselineError(`Unknown fillRule ${settings.fillRule}`);
-    }
-    if (!RESTING_GAP_FILLS.includes(settings.restingGapFill)) {
-        throw new BaselineError(`Unknown restingGapFill ${settings.restingGapFill}`);
-    }
-    if (settings.sameBarMode !== 'pessimistic') {
-        throw new BaselineError(`sameBarMode ${settings.sameBarMode} is not supported: the baselines implement the ` +
-            'pessimistic same-bar rules only (docs/backtest-baselines.md)');
-    }
-    if (!(Number.isFinite(settings.tickSize) && settings.tickSize > 0)) {
-        throw new BaselineError('The instrument has no usable tick size');
-    }
+    checkFillSettings(settings);
     return settings;
 }
 
@@ -245,15 +308,22 @@ function strategyProfile(trades, options = {}) {
  * @param {Object} input.settings                              from costSettings
  * @param {?number} [input.maxHoldMinutes]                     null or absent: no time limit
  * @param {string} [input.entryFill='market']                  'market' or 'maker_open' (see simulateTrade)
+ * @param {Array<{index, shift, oldPrice, newPrice}>} [input.rolls]  a futures run's rolls, by the index of the first
+ *        bar of the new contract (see `loadFuturesBars`); only a linear contract has any
  */
-function buildContext({bars, settings, maxHoldMinutes = null, entryFill = 'market'}) {
+function buildContext({bars, settings, maxHoldMinutes = null, entryFill = 'market', rolls = []}) {
     if (!ENTRY_FILLS.includes(entryFill)) {
         throw new BaselineError(`entryFill must be one of ${ENTRY_FILLS.join(', ')}`);
     }
+    if (rolls.length > 0 && !settings.linear) {
+        throw new BaselineError('Rolls belong to a futures run: an inverse contract has none');
+    }
+    const rollIndexes = new Set(rolls.map(r => r.index));
     const eligible = [];
-    // A decision on the close of bar d is filled on bar d + 1, which must follow it with no gap in the data
+    // A decision on the close of bar d is filled on bar d + 1, which must follow it with no gap in the data and
+    // trade the same contract: a decision on one contract's close is not filled on the next one's open
     for (let d = 0; d + 1 < bars.length; d++) {
-        if (bars.time[d + 1] - bars.time[d] === MINUTE_MS) {
+        if (bars.time[d + 1] - bars.time[d] === MINUTE_MS && !rollIndexes.has(d + 1)) {
             eligible.push(d);
         }
     }
@@ -261,6 +331,7 @@ function buildContext({bars, settings, maxHoldMinutes = null, entryFill = 'marke
         time: bars.time, open: bars.open, high: bars.high, low: bars.low, close: bars.close, length: bars.length,
         settings: settings, eligible: Int32Array.from(eligible), entryFill: entryFill,
         capMs: maxHoldMinutes === null || maxHoldMinutes === undefined ? null : maxHoldMinutes * MINUTE_MS,
+        rolls: rolls.slice().sort((a, b) => a.index - b.index),
     };
 }
 
@@ -289,6 +360,14 @@ function buildContext({bars, settings, maxHoldMinutes = null, entryFill = 'marke
  *     valued at the open, at the constant `fundingRate8h` (zero when not modelled).
  * R = (gross P&L - fees + funding) / planned risk, with the planned risk the distance from E to the stop in coin.
  *
+ * A linear contract (a CME futures root, `settings.linear`) is priced in USD per contract, on the held contract's raw
+ * prices: gross = points x `contractSize` (USD per point), a fee of `feePerSideUsd` on every fill (the same for a
+ * market and a resting fill), no funding, and the planned risk is |E - stop| x `contractSize`. A roll
+ * (`ctx.rolls`, docs/futures-run.md) is two more fills, as the run books them: on the first bar of the new contract
+ * the position closes at the old contract's price and reopens at the new one's, each moved `slippageTicks` against
+ * the trader and charged the fee, and the stop and the target move by the roll's `shift` (the run's resting orders
+ * keep their distance). The roll is handled before that bar's own stop and target checks, as the run does.
+ *
  * @returns {?Object}  null when the levels are not valid prices (a stop or target at or below zero)
  */
 function simulateTrade(ctx, d, long, stopFrac, targetR) {
@@ -300,16 +379,18 @@ function simulateTrade(ctx, d, long, stopFrac, targetR) {
     const stopTicks = Math.max(1, Math.round(stopFrac * E / tick));
     const targetTicks = Math.max(1, Math.round(targetR * stopTicks));
     const entryTicks = Math.round(E / tick);
-    const S = onTick(long ? entryTicks - stopTicks : entryTicks + stopTicks, tick);
-    const T = onTick(long ? entryTicks + targetTicks : entryTicks - targetTicks, tick);
-    if (!(E > 0) || !(S > 0) || !(T > 0)) {
+    const S0 = onTick(long ? entryTicks - stopTicks : entryTicks + stopTicks, tick);
+    const T0 = onTick(long ? entryTicks + targetTicks : entryTicks - targetTicks, tick);
+    if (!(E > 0) || !(S0 > 0) || !(T0 > 0)) {
         return null;
     }
+    let S = S0;                               // a roll moves the stop and the target (a futures run only)
+    let T = T0;
     const sign = long ? 1 : -1;
     const maker = ctx.entryFill === 'maker_open';
     const inPrice = maker ? open[e] : (long ? open[e] + slip : open[e] - slip);
     const depth = st.fillRule === 'touch' ? 0 : (st.fillRule === 'penetrate_n' ? st.penetrateTicks : 1);
-    const level = long ? T + depth * tick : T - depth * tick;
+    let level = long ? T + depth * tick : T - depth * tick;
     const capBar = ctx.capMs === null ? Infinity : Math.max(e + 1, lowerBound(time, time[e] + ctx.capMs));
     const fundingOn = st.fundingRate8h !== 0;
 
@@ -328,9 +409,24 @@ function simulateTrade(ctx, d, long, stopFrac, targetR) {
         leave(e, long ? S - slip : S + slip, false, 'stop');
     }
     let fundingBase = 0;                     // sum of 1 / open over the bars the position was held at the open
+    // A linear contract: the price the open leg was entered at, the points already made on closed legs, and the
+    // number of fills (an entry, an exit and two for every roll crossed)
+    let basis = inPrice;
+    let legPoints = 0;
+    let fills = 2;
+    let nextRoll = ctx.rolls.length > 0 ? firstRollAfter(ctx.rolls, e) : ctx.rolls.length;
     for (let k = e + 1; exitBar < 0 && k < length; k++) {
         if (fundingOn) {
             fundingBase += 1 / open[k];
+        }
+        if (nextRoll < ctx.rolls.length && ctx.rolls[nextRoll].index === k) {
+            const roll = ctx.rolls[nextRoll++];
+            legPoints += sign * ((long ? roll.oldPrice - slip : roll.oldPrice + slip) - basis);
+            basis = long ? roll.newPrice + slip : roll.newPrice - slip;
+            fills += 2;
+            S += roll.shift;
+            T += roll.shift;
+            level += roll.shift;
         }
         if (k === capBar) {
             leave(k, long ? open[k] - slip : open[k] + slip, false, 'time_limit');
@@ -354,16 +450,25 @@ function simulateTrade(ctx, d, long, stopFrac, targetR) {
         openAtEnd = true;
         leave(length - 1, close[length - 1], false, 'end_of_run');
     }
-    const entryRate = maker ? st.makerFee : st.takerFee;
-    const exitRate = exitMaker ? st.makerFee : st.takerFee;
-    const gross = sign * (1 / inPrice - 1 / exitPrice);
-    const fees = entryRate / inPrice + exitRate / exitPrice;
+    let gross;
+    let fees;
+    let risk;
+    if (st.linear) {
+        gross = (legPoints + sign * (exitPrice - basis)) * st.contractSize;
+        fees = fills * st.feePerSideUsd;
+        risk = Math.abs(E - S0) * st.contractSize;
+    } else {
+        const entryRate = maker ? st.makerFee : st.takerFee;
+        const exitRate = exitMaker ? st.makerFee : st.takerFee;
+        gross = sign * (1 / inPrice - 1 / exitPrice);
+        fees = entryRate / inPrice + exitRate / exitPrice;
+        risk = Math.abs(1 / E - 1 / S);
+    }
     const funding = fundingOn ? -sign * st.fundingRate8h * fundingBase * (MINUTE_MS / EIGHT_HOURS_MS) : 0;
-    const risk = Math.abs(1 / E - 1 / S);
     return {
         e: e, x: exitBar, long: long, reason: reason, openAtEnd: openAtEnd,
         entryMs: time[e], exitMs: openAtEnd ? time[exitBar] + MINUTE_MS : time[exitBar],
-        plannedEntry: E, plannedStop: S, plannedTarget: T, entryPrice: inPrice, exitPrice: exitPrice,
+        plannedEntry: E, plannedStop: S0, plannedTarget: T0, entryPrice: inPrice, exitPrice: exitPrice,
         r: (gross - fees + funding) / risk, feesR: fees / risk, fundingR: funding / risk,
     };
 }
@@ -555,6 +660,7 @@ function figureBlock(strategyValue, rows, key, orientation) {
  * @param {?number} [options.maxHoldMinutes]  the time limit; absent: the longest completed holding time among the
  *        strategy's trades; null: none
  * @param {string} [options.entryFill='market']
+ * @param {Array<Object>} [options.rolls]  a futures run's rolls (`loadRunBars`)
  * @returns {Object}
  */
 function runRandomEntry(input, options = {}) {
@@ -568,7 +674,7 @@ function runRandomEntry(input, options = {}) {
         throw new BaselineError('The strategy has no trades with an R multiple: there is nothing to match');
     }
     const ctx = buildContext({bars: input.bars, settings: input.settings, maxHoldMinutes: profile.maxHoldMinutes,
-        entryFill: options.entryFill});
+        entryFill: options.entryFill, rolls: options.rolls});
     const seeds = deriveSeeds(masterSeed, count);
     const rows = [];
     let draws = 0;
@@ -836,7 +942,10 @@ function verifyRunHashes(runDir, options = {}) {
     }
     let dataHash;
     try {
-        dataHash = crypto.createHash('sha256').update(fs.readFileSync(manifest.config.data.manifest)).digest('hex');
+        // A futures run's data is a dataset folder: its top-level manifest.json is what the run hashed
+        const dataFile = manifest.config.cmeFutures ? path.join(manifest.config.cmeFutures.dataset, 'manifest.json') :
+            manifest.config.data.manifest;
+        dataHash = crypto.createHash('sha256').update(fs.readFileSync(dataFile)).digest('hex');
     } catch (error) {
         throw new BaselineError(`Cannot read the data manifest to verify it (${error.message})`);
     }
@@ -851,7 +960,8 @@ const fmt = (x, d = 3) => (x === null || x === undefined || !Number.isFinite(x) 
 const pct = (x, d = 1) => (x === null || x === undefined || !Number.isFinite(x) ? 'n/a' : (x * 100).toFixed(d) + '%');
 
 /** What a reader must know about this run before trusting the comparison. */
-function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure, randomExposure, withoutR = 0}) {
+function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure, randomExposure, withoutR = 0,
+    futures = false, rolls = 0}) {
     const warnings = [];
     if (withoutR > 0) {
         warnings.push(`${withoutR} of the run's ${trades + withoutR} trades have no R multiple (placed without a ` +
@@ -880,7 +990,13 @@ function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure
             'but the account figures in the buy-and-hold comparison follow the run\'s own sizing only in ' +
             '"actual_account".');
     }
-    if (!fundingModelled) {
+    if (futures) {
+        warnings.push('A futures run: the random trades are priced in USD per contract on the held contract\'s raw ' +
+            'prices, with the run\'s fee per contract per side and slippage in ticks. A random trade that crosses ' +
+            `a roll (${rolls} in the window) pays the two roll fills like the run, and a decision on the last bar ` +
+            'before a roll is not drawn. R does not depend on the number of contracts; the run rounds its size ' +
+            'down to whole contracts, which the baseline does not.');
+    } else if (!fundingModelled) {
         warnings.push('Funding was not modelled in the run, so it is not in the baselines either: a perpetual long ' +
             'is flattered the same way as the strategy\'s longs.');
     }
@@ -890,6 +1006,60 @@ function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure
             'the strategy\'s (docs/backtest-baselines.md, Limits).');
     }
     return warnings;
+}
+
+/**
+ * The taker fee rate that marks a trade still open at the end of a run. A futures fee is USD per contract: as a rate
+ * at the mark it charges exactly that per contract (the report's rule).
+ */
+function markFeeRate(settings, closePrice) {
+    return settings.linear ? settings.feePerSideUsd / (settings.contractSize * closePrice) : settings.takerFee;
+}
+
+/**
+ * The bars a run's baselines are made on, and for a futures run its rolls. A futures run's baselines read the held
+ * contract's own (raw) bars, as the report does and as the broker fills on, through the futures read guard; each roll
+ * is the first bar of a new contract with the two prices it is booked at and `shift`, the amount a resting stop or
+ * target moves (the run's tick offset before the roll minus the one after it). The series is rebuilt over the run's
+ * own load range, so its roll schedule is the run's. Any other run reads its bar files.
+ * @param {Object} input
+ * @param {Object} input.config      the run manifest's config
+ * @param {Object} input.manifest    the run manifest (its `data.loaded_from`)
+ * @param {{from_ms, to_ms}} input.window
+ * @param {function(Object): Object} [input.loadHistory]  bar loader (default: the guarded loader)
+ * @returns {{bars: Object, rolls: Array<{index, shift, oldPrice, newPrice}>}}
+ */
+function loadRunBars({config, manifest, window, loadHistory}) {
+    if (!config.cmeFutures) {
+        const load = loadHistory || HistoricalDataConnector.loadHistory;
+        return {bars: load({manifestPath: config.data.manifest, from: window.from_ms, to: window.to_ms,
+            holdout: {purpose: 'research'}}), rolls: []};
+    }
+    const f = config.cmeFutures;
+    const loadFrom = Date.parse(manifest.data.loaded_from);
+    if (!Number.isFinite(loadFrom)) {
+        throw new BaselineError('The run manifest has no data.loaded_from: the futures series cannot be rebuilt');
+    }
+    const series = futuresRun.loadSeries({dataset: f.dataset, root: f.root, from: loadFrom, to: window.to_ms});
+    const full = rawStore(series);
+    let a = 0;
+    while (a < full.length && full.time[a] < window.from_ms) {
+        a++;
+    }
+    const cut = (col) => col.slice(a);
+    const bars = {length: full.length - a, time: cut(full.time), open: cut(full.open), high: cut(full.high),
+        low: cut(full.low), close: cut(full.close), volume: cut(full.volume)};
+    const rolls = [];
+    for (let i = Math.max(a, 1); i < full.length; i++) {
+        if (series.contract[i] === series.contract[i - 1]) {
+            continue;
+        }
+        const key = `${series.contracts[series.contract[i - 1]]}>${series.contracts[series.contract[i]]}`;
+        const at = series.rollOpens[key];             // every contract change of a series is a roll of its list
+        rolls.push({index: i - a, shift: series.tickOffset[i - 1] - series.tickOffset[i], oldPrice: at.oldPrice,
+            newPrice: at.newPrice});
+    }
+    return {bars, rolls};
 }
 
 /**
@@ -910,17 +1080,19 @@ function computeBaselines(runDir, options = {}) {
     const spec = resolveSpec(config);
     const settings = costSettings(config);
     const window = {from_ms: Date.parse(config.from), to_ms: Date.parse(config.to)};
-    const load = options.loadHistory || HistoricalDataConnector.loadHistory;
-    const bars = load({manifestPath: config.data.manifest, from: window.from_ms, to: window.to_ms,
-        holdout: {purpose: 'research'}});
+    const {bars, rolls} = loadRunBars({config, manifest, window, loadHistory: options.loadHistory});
     if (!bars || bars.length < 2) {
         throw new BaselineError('The replay window holds fewer than 2 bars: no baseline can be made');
     }
     const last = bars.length - 1;
     const log = buildTradeLog({ledger, requests, decisions, spec,
-        markToMarket: {time: bars.time[last] + MINUTE_MS, price: bars.close[last], takerFeeRate: settings.takerFee}});
+        markToMarket: {time: bars.time[last] + MINUTE_MS, price: bars.close[last],
+            takerFeeRate: markFeeRate(settings, bars.close[last])}});
     const own = metrics.computeMetrics(log.trades, {seed: 1, bootstrapReps: 100, window});
     const fundingModelled = !!(manifest.summary.account && manifest.summary.account.funding_modelled);
+    if (own.sample.trades === 0 && settings.linear) {
+        return computeFuturesNoR({manifest, log, bars, settings});
+    }
     if (own.sample.trades === 0) {
         // No R, so no random-entry baseline: buy-and-hold on the risk-based metrics instead (see the file header)
         return computeHoldOnly({manifest, ledger, log, bars, spec, settings, window, fundingModelled,
@@ -936,21 +1108,22 @@ function computeBaselines(runDir, options = {}) {
         exitMix[t.exit_reason] = (exitMix[t.exit_reason] || 0) + 1;
     }
     const input = {bars, settings, trades: log.trades, strategy};
-    const random = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, window});
-    const bound = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, entryFill: 'maker_open'});
+    const random = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, window, rolls});
+    const bound = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, entryFill: 'maker_open',
+        rolls});
     delete bound.seeds;
     const riskFraction = options.riskFraction !== undefined ? options.riskFraction : DEFAULT_PARAMS.riskPct;
-    const equity = config.startingEquityBTC;
-    const hold = buyAndHold({bars, settings, equity});
-    const beside = strategyBeside({trades: log.trades, riskFraction, bars, account: manifest.summary.account,
-        currency: settings.settlementCurrency});
+    // The buy-and-hold rows are those of a coin-margined perpetual. A futures run has none: it says so
+    const hold = settings.linear ? null : buyAndHold({bars, settings, equity: config.startingEquityBTC});
+    const beside = settings.linear ? null : strategyBeside({trades: log.trades, riskFraction, bars,
+        account: manifest.summary.account, currency: settings.settlementCurrency});
 
     const warnings = [].concat(own.warnings, random.warnings,
         runWarnings({exitMix, trades: rows.length, config, fundingModelled,
             strategyExposure: own.exposure.value, randomExposure: random.diagnostics.mean_exposure,
-            withoutR: log.trades.length - rows.length}));
+            withoutR: log.trades.length - rows.length, futures: !!settings.linear, rolls: rolls.length}));
 
-    return {
+    const doc = {
         version: BASELINES_VERSION,
         run_id: manifest.run_id,
         config_sha256: manifest.config_sha256,
@@ -968,6 +1141,36 @@ function computeBaselines(runDir, options = {}) {
         buy_and_hold: hold,
         strategy_beside: beside,
         warnings: warnings,
+    };
+    if (settings.linear) {
+        doc.buy_and_hold_reason = FUTURES_HOLD_REASON;
+    }
+    return doc;
+}
+
+/**
+ * A futures run with no trade that has an R multiple: random entry does not apply (nothing to match), and the holds
+ * of a coin-margined perpetual do not apply to a futures run, so the document carries the reason and nothing else.
+ */
+function computeFuturesNoR({manifest, log, bars, settings}) {
+    const config = manifest.config;
+    const code = log.trades.length === 0 ? 'no_trades' : 'no_r_trades';
+    return {
+        version: BASELINES_VERSION,
+        run_id: manifest.run_id,
+        config_sha256: manifest.config_sha256,
+        ledger_sha256: manifest.ledger_sha256,
+        window: {from: config.from, to: config.to, bars: bars.length},
+        settings: settings,
+        strategy: {trades: log.trades.length, trades_with_r: 0, exposure: null},
+        random_entry_applies: false,
+        random_entry_reason_code: code,
+        random_entry_reason: RANDOM_ENTRY_REASONS[code],
+        random_entry: null,
+        random_entry_entry_cost_bound: null,
+        risk_based: null,
+        buy_and_hold_reason: FUTURES_HOLD_REASON,
+        warnings: [FUTURES_HOLD_REASON],
     };
 }
 
@@ -1252,6 +1455,15 @@ const RISK_TABLE_HEAD = ['| Row | Daily returns | Total return | Annualised retu
 
 /** The markdown section for a run with no R trades: random entry does not apply, the holds do. */
 function renderHoldOnlySection(b) {
+    if (b.risk_based === null) {                    // a futures run with no R trade: no hold to show either
+        return [SECTION_START, '## Baselines', '',
+            'Backtest analysis only: no order was placed anywhere.', '',
+            `Strategy: ${b.strategy.trades} trade${b.strategy.trades === 1 ? '' : 's'}, none with an R multiple. ` +
+            `Window ${b.window.from} to ${b.window.to} (${b.window.bars} bars).`, '',
+            '### Read this first', '', ...b.warnings.map(w => `- ${w}`), '',
+            '## Random entry', '', `**Does not apply.** ${b.random_entry_reason} Nothing was computed for it and ` +
+            'there is no random-entry verdict.', '', SECTION_END].join('\n');
+    }
     const r = b.risk_based;
     const {settlement, usd} = r.views;
     const h = r.holds;
@@ -1318,6 +1530,10 @@ function renderBaselinesSection(b) {
     lines.push(...randomSection('Random entry, broker fills', b.random_entry, b.strategy.exposure));
     lines.push(...randomSection('Same, with the entry cost bound (maker fee, no slippage on entry)',
         b.random_entry_entry_cost_bound, b.strategy.exposure));
+    if (bh === null) {
+        lines.push('## Buy and hold', '', b.buy_and_hold_reason, '', SECTION_END);
+        return lines.join('\n');
+    }
     lines.push('## Buy and hold', '',
         `Same bars (${bh.first_open} first open, ${bh.last_close} last close), starting equity ` +
         `${bh.starting_equity_coin} coin. Drawdowns use 1-minute closes. Return to drawdown is the total return ` +
@@ -1372,6 +1588,9 @@ function sharpeText(m) {
 
 /** The console text for a run with no R trades: why random entry does not apply, then the rows of each currency. */
 function summariseHoldOnly(b) {
+    if (b.risk_based === null) {
+        return `[baselines] ${b.run_id}: the random-entry baseline does not apply. ${b.random_entry_reason}`;
+    }
     const {settlement, usd} = b.risk_based.views;
     const line = (name, m) => `${name} Sharpe ${sharpeText(m)}, return ${pct(m.annualised_return.value)} a year, ` +
         `max drawdown ${pct(m.max_drawdown.value)}`;
@@ -1401,6 +1620,7 @@ function summarise(b) {
 module.exports = {
     computeBaselines, writeBaselines, renderBaselinesSection, summarise, verifyRunHashes, runRandomEntry,
     strategyProfile, runWarnings, buildContext, simulateTrade, generateSeedTrades, costSettings, deriveSeeds,
+    loadRunBars, markFeeRate,
     summariseDistribution, placement, quantileInterval, buyAndHold, strategyBeside, BaselineError,
     readLedger, riskBasedComparison, constantLong, loadHoldFunding, holdOnlyWarnings, dayOffsetMs,
     RANDOM_ENTRY_REASONS,

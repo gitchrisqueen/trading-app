@@ -30,7 +30,6 @@ const wft = require('./walkforward-trials');
 const costs2x = require('./costs2x');
 const {findCosts2x, readWalkForwardFolder} = require('./riskbar-read');
 const lb = require('./leaderboard');
-const HistoricalDataConnector = require('./historicalconnector');
 
 const SCORE_FILE = 'score.json';
 const BASELINES_FILE = 'stitched-baselines.json';
@@ -74,10 +73,10 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
  * closed inside the window. `trades` are the trade rows the profit score counts in this window.
  * @returns {?Array<{sumR: number, n: number}>}  null when the run has no trade with an R multiple to match
  */
-function randomEntryOfRun({bars, settings, trades, entryFill, seeds}) {
+function randomEntryOfRun({bars, settings, trades, entryFill, seeds, rolls}) {
     const profile = baselines.strategyProfile(trades);
     if (profile.n === 0) return null;
-    const ctx = baselines.buildContext({bars, settings, maxHoldMinutes: profile.maxHoldMinutes, entryFill});
+    const ctx = baselines.buildContext({bars, settings, maxHoldMinutes: profile.maxHoldMinutes, entryFill, rolls});
     return seeds.map((seed) => {
         const closed = baselines.generateSeedTrades(ctx, profile, seed).trades.filter(t => !t.openAtEnd);
         return {sumR: sum(closed.map(t => t.r)), n: closed.length};
@@ -112,7 +111,7 @@ function modelBlock(model, seedsList, perRun) {
  * Each test run's random entry, both entry models: per model, one `randomEntryOfRun` result per fold that has a trade
  * to match, in fold order. Kept apart from the stitching so that the futures scoring, which pools six walk-forwards,
  * can stitch the runs of every cell at once.
- * @param {Array<{fold, bars, settings, trades}>} folds  the test runs that traded, in fold order (`trades` are the
+ * @param {Array<{fold, bars, rolls?, settings, trades}>} folds  the test runs that traded, in fold order (`trades` are the
  *        scored trades of the fold's window)
  * @param {number} [seedCount=1000]  tests only: the commands never change it
  * @returns {{random_entry: Array, entry_cost_bound: Array}}
@@ -124,7 +123,7 @@ function randomEntryPerRun(folds, seedCount = SEEDS) {
         const perRun = [];
         for (const f of folds) {
             const run = randomEntryOfRun({bars: f.bars, settings: f.settings, trades: f.trades,
-                entryFill: model.entryFill, seeds});
+                entryFill: model.entryFill, seeds, rolls: f.rolls});
             if (run !== null) perRun.push(run);
         }
         out[model.key] = perRun;
@@ -377,9 +376,9 @@ function readWalkForwardCell(wfDir, costs2xDir, options) {
         trades2.push(...dbl.trades);
         const scored = score.splitOutOfSample(own.trades, [win]).used;
         const config = own.raw.manifest.config;
-        const bars = (options.loadHistory || HistoricalDataConnector.loadHistory)({manifestPath: config.data.manifest,
-            from: win.from_ms, to: win.to_ms, holdout: {purpose: 'research'}});
-        foldInputs.push({fold: win.fold, bars, settings: baselines.costSettings(config), trades: scored,
+        const {bars, rolls} = baselines.loadRunBars({config, manifest: own.raw.manifest,
+            window: {from_ms: win.from_ms, to_ms: win.to_ms}, loadHistory: options.loadHistory});
+        foldInputs.push({fold: win.fold, bars, rolls, settings: baselines.costSettings(config), trades: scored,
             trial_id: test.trial_id, run_id: test.run_id, ledger_sha256: test.ledger_sha256});
     }
     return {id, wf, rows, tw, halts, c2, c2Text, periods, trades, trades2, foldInputs, checkLists, configChecks};
