@@ -180,8 +180,8 @@ describe('expected holidays and early closes', () => {
     test('2024 lists the US exchange holidays and the two short days, every entry unverified', () => {
         expect(dates(2024)).toEqual([['2024-01-01', 'holiday'], ['2024-01-15', 'holiday'], ['2024-02-19', 'holiday'],
             ['2024-03-29', 'holiday'], ['2024-05-27', 'holiday'], ['2024-06-19', 'holiday'],
-            ['2024-07-04', 'holiday'], ['2024-09-02', 'holiday'], ['2024-11-28', 'holiday'],
-            ['2024-11-29', 'early'], ['2024-12-24', 'early'], ['2024-12-25', 'holiday']]);
+            ['2024-07-03', 'early'], ['2024-07-04', 'holiday'], ['2024-09-02', 'holiday'],
+            ['2024-11-28', 'holiday'], ['2024-11-29', 'early'], ['2024-12-24', 'early'], ['2024-12-25', 'holiday']]);
         for (const e of calendar.expectedDays(2024)) {
             expect(e).toMatchObject({verified: false, source: calendar.CALENDAR_SOURCE});
             expect(e.note).toMatch(/to verify/);
@@ -192,7 +192,17 @@ describe('expected holidays and early closes', () => {
         const d2022 = dates(2022).map((e) => e[0]);
         expect(d2022).toContain('2022-06-20'); // Juneteenth, a Sunday, observed Monday
         expect(d2022).toContain('2022-12-26'); // Christmas, a Sunday, observed Monday
-        expect(d2022).not.toContain('2022-01-01'); // a Saturday
+        expect(d2022).not.toContain('2022-01-01'); // a Saturday: no weekday entry
+        expect(d2022).not.toContain('2021-12-31');
+        for (const d of ['2023-01-02', '2017-01-02', '2012-01-02']) { // 1 January a Sunday: observed Monday
+            expect(dates(Number(d.slice(0, 4)))).toContainEqual([d, 'holiday']);
+        }
+        // 3 July is a short day only when 4 July is a Tuesday to Friday
+        expect(dates(2023)).toContainEqual(['2023-07-03', 'early']);
+        expect(dates(2025)).toContainEqual(['2025-07-03', 'early']);
+        expect(dates(2022).map((e) => e[0])).not.toContain('2022-07-01'); // 4 July a Monday
+        expect(dates(2022).map((e) => e[0])).not.toContain('2022-07-03');
+        expect(dates(2020).filter((e) => e[0] === '2020-07-03')).toEqual([['2020-07-03', 'holiday']]);
         expect(dates(2021).map((e) => e[0])).toContain('2021-07-05'); // Independence Day, a Sunday
         expect(dates(2020).map((e) => e[0])).toContain('2020-07-03'); // a Saturday, observed Friday
         expect(dates(2021)).toContainEqual(['2021-12-24', 'holiday']); // Christmas observed Friday
@@ -220,10 +230,13 @@ describe('trading days from the data, checked against the table', () => {
     }
 
     test('a Thursday holiday and a Black Friday early close reconcile with no unexplained gap', () => {
-        const july = ['2024-07-02', '2024-07-03', '2024-07-05'].flatMap((d) => dayBars(d));
+        const july = [...dayBars('2024-07-02'), ...dayBars('2024-07-03', 12 * 60), ...dayBars('2024-07-05')];
         const julyReport = calendar.reconcile(calendar.observedSessions(july), table);
         expect(julyReport.tradeDates).toEqual(['2024-07-02', '2024-07-03', '2024-07-05']);
         expect(julyReport.missingUnexplained).toEqual([]); // 2024-07-04 has no bars and is in the table
+        expect(julyReport.shortListed).toEqual(['2024-07-03']);
+        const fullJuly3 = calendar.reconcile(calendar.observedSessions(dayBars('2024-07-03')), table);
+        expect(fullJuly3.shortUnlisted).toEqual([]); // a full 16:00 CT session is not short
         const nov = [...dayBars('2024-11-27'), ...dayBars('2024-11-29', 12 * 60), ...dayBars('2024-12-02')]
             .sort((a, b) => a.time - b.time);
         const novReport = calendar.reconcile(calendar.observedSessions(nov), table);
@@ -364,11 +377,15 @@ describe('front-month roll schedule', () => {
         const volumes = {};
         for (const d of dates) volumes[d] = {ESH4: 1000, ESM4: 100};
         const s = rolls.frontMonthSchedule({tradeDates: dates, volumes, contracts: es});
-        // after the 7th, 6 dates remain up to the last trading day (8, 11, 12, 13, 14, 15); after the 8th, 5
-        expect(s.rolls).toEqual([{decisionDate: '2024-03-07', effectiveDate: '2024-03-08', from: 'ESH4', to: 'ESM4',
+        // the last 5 trade dates of ESH4 are 11, 12, 13, 14 and 15 March: the first of them is the first refused
+        expect(s.rolls).toEqual([{decisionDate: '2024-03-08', effectiveDate: '2024-03-11', from: 'ESH4', to: 'ESM4',
             reason: 'forced', fromVolume: 1000, toVolume: 100}]);
+        expect(rolls.heldOn(s, '2024-03-08')).toBe('ESH4');
+        for (const d of ['2024-03-11', '2024-03-12', '2024-03-13', '2024-03-14', '2024-03-15']) {
+            expect(rolls.heldOn(s, d)).toBe('ESM4');
+        }
         expect(rolls.frontMonthSchedule({tradeDates: dates, volumes, contracts: es, refuseDays: 2}).rolls[0]
-            .effectiveDate).toBe('2024-03-13');
+            .effectiveDate).toBe('2024-03-14');
     });
 
     test('gold counts back from first notice day, not the last trading day', () => {
@@ -379,9 +396,32 @@ describe('front-month roll schedule', () => {
         for (const d of gcDates) volumes[d] = {GCJ4: 400, GCM4: 40};
         const s = rolls.frontMonthSchedule({tradeDates: gcDates, volumes, contracts: gc});
         expect(s.rolls.map((r) => [r.decisionDate, r.effectiveDate, r.reason]))
-            .toEqual([['2024-03-20', '2024-03-21', 'forced']]);
+            .toEqual([['2024-03-21', '2024-03-22', 'forced']]); // 22, 25, 26, 27, 28 March: five dates to notice
         expect(() => rolls.frontMonthSchedule({tradeDates: gcDates, volumes,
             contracts: {GCJ4: {lastTradeDate: '2024-04-26'}, GCM4: gc.GCM4}})).toThrow(/needs firstNoticeDate/);
+    });
+
+    test('a contract with no lastTradeDate is an ExpiryError, not a TypeError', () => {
+        const bad = {GCJ4: {firstNoticeDate: '2024-03-28'}, GCM4: {lastTradeDate: '2024-06-26'}};
+        for (const contracts of [bad, {GCJ4: null}]) {
+            expect(() => rolls.frontMonthSchedule({tradeDates: ['2024-03-11'], volumes: {}, contracts}))
+                .toThrow(expect.objectContaining({name: 'ExpiryError', code: 'NO_EXPIRY_DATE'}));
+        }
+    });
+
+    test('an illiquid month left in the list is rolled into and out of, so the caller passes the cycle only', () => {
+        const gc = {GCG4: {lastTradeDate: '2024-02-28', firstNoticeDate: '2024-01-31'},
+            GCH4: {lastTradeDate: '2024-03-27', firstNoticeDate: '2024-02-29'}, // thin month, not in the cycle
+            GCJ4: {lastTradeDate: '2024-04-26', firstNoticeDate: '2024-03-28'}};
+        const gcDates = weekdays('2024-01-02', '2024-03-15');
+        const volumes = {};
+        for (const d of gcDates) volumes[d] = {GCG4: 400, GCH4: 5, GCJ4: 300};
+        const s = rolls.frontMonthSchedule({tradeDates: gcDates, volumes, contracts: gc});
+        expect(s.rolls.map((r) => [r.from, r.to, r.reason])).toEqual([['GCG4', 'GCH4', 'forced'],
+            ['GCH4', 'GCJ4', 'volume']]);
+        const cycle = {GCG4: gc.GCG4, GCJ4: gc.GCJ4};
+        expect(rolls.frontMonthSchedule({tradeDates: gcDates, volumes, contracts: cycle}).rolls
+            .map((r) => [r.from, r.to, r.reason])).toEqual([['GCG4', 'GCJ4', 'forced']]);
     });
 
     test('the start can be given, defaults to the busiest contract and refuses a contract in its last days', () => {

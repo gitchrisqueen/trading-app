@@ -636,8 +636,8 @@ module.exports = {
             "lines": 99
         },
         // CME sessions, calendar, contract facts and roll schedule (issue #424, part 424a).
-        // Measured 100 / 100 / 100 / 100 (sessions, contracts), 98.88 / 97.61 / 100 / 100 (calendar) and
-        // 100 / 98.03 / 100 / 100 (rolls).
+        // Measured 100 / 100 / 100 / 100 (sessions, contracts), 98.93 / 98 / 100 / 100 (calendar) and
+        // 100 / 98.18 / 100 / 100 (rolls).
         "**/src/backtest/cmesessions.js": {
             "statements": 99,
             "branches": 99,

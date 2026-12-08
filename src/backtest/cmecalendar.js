@@ -55,6 +55,18 @@ function observed(year, month, day) {
     return isoDate(dow === 0 ? ms + DAY_MS : ms);
 }
 
+/** New Year's Day: a Sunday 1 January is observed on Monday 2 January; a Saturday one gets no weekday. */
+function newYear(year) {
+    const ms = Date.UTC(year, 0, 1);
+    return isoDate(new Date(ms).getUTCDay() === 0 ? ms + DAY_MS : ms);
+}
+
+/** 3 July as a short day when 4 July is a Tuesday to Friday (to verify), else null. */
+function julyThirdEarly(year) {
+    const dow = new Date(Date.UTC(year, 6, 4)).getUTCDay();
+    return dow >= 2 && dow <= 5 ? isoDate(Date.UTC(year, 6, 3)) : null;
+}
+
 /**
  * The expected holidays and early closes of one year, ascending by date. `kind` is 'holiday' (closed or an
  * abbreviated session: to verify which) or 'early' (a short session that ends before 16:00 CT).
@@ -63,12 +75,13 @@ function expectedDays(year) {
     const [em, ed] = easter(year);
     const thanksgiving = nthWeekday(year, 10, 4, 4);
     const list = [
-        ['New Year\'s Day', 'holiday', isoDate(Date.UTC(year, 0, 1))],
+        ['New Year\'s Day', 'holiday', newYear(year)],
         ['Martin Luther King Jr. Day', 'holiday', isoDate(Date.UTC(year, 0, nthWeekday(year, 0, 1, 3)))],
         ['Presidents Day', 'holiday', isoDate(Date.UTC(year, 1, nthWeekday(year, 1, 1, 3)))],
         ['Good Friday', 'holiday', isoDate(Date.UTC(year, em, ed - 2))],
         ['Memorial Day', 'holiday', isoDate(Date.UTC(year, 4, nthWeekday(year, 4, 1, -1)))],
         ...(year >= 2022 ? [['Juneteenth', 'holiday', observed(year, 5, 19)]] : []),
+        ...(julyThirdEarly(year) ? [['Day before Independence Day', 'early', julyThirdEarly(year)]] : []),
         ['Independence Day', 'holiday', observed(year, 6, 4)],
         ['Labor Day', 'holiday', isoDate(Date.UTC(year, 8, nthWeekday(year, 8, 1, 1)))],
         ['Thanksgiving Day', 'holiday', isoDate(Date.UTC(year, 10, thanksgiving))],

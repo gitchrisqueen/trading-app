@@ -11,7 +11,7 @@
  *   - The held contract is the one with the highest volume, decided at the close of a session and effective at the
  *     next session's open. Roll to the next contract (by last trading day) when its volume in the session just ended
  *     is above the held contract's. Once rolled, never roll back.
- *   - A contract inside its last `refuseDays` trade dates (counted back from its last trading day, or from its first
+ *   - A contract on one of its last `refuseDays` trade dates (counted back from its last trading day, or from its first
  *     notice day for gold) is never held. If the volume rule has not rolled by then, the roll is forced.
  *   - The decision uses only volume known at the session close.
  * Refusals reuse `ExpiryError` from datedfutures.js (docs/dated-futures.md).
@@ -40,8 +40,10 @@ function anchorOf(symbol, contract) {
  *          contracts: Object<string, {lastTradeDate: string, firstNoticeDate?: string}>,
  *          refuseDays?: number, initial?: string}} p
  *   `tradeDates` are the dates the data has, ascending; `volumes[date][symbol]` is a session's volume; a symbol
- *   with no entry has volume 0. A contract whose anchor date is after the last trade date is never refused
- *   (days left are unknown), so pass dates that reach past the last roll.
+ *   with no entry has volume 0. `contracts` must hold only the cycle to be held (ES and NQ: H, M, U, Z; GC: G, J,
+ *   M, Q, Z): the next contract is the next one LISTED, so an illiquid month left in is rolled into and out of.
+ *   A contract whose anchor date is after the last trade date is never refused (days left are unknown), so pass
+ *   dates that reach past the last roll.
  * @returns {{refuseDays: number, held: Array<{tradeDate, contract}>, rolls: Array<{decisionDate, effectiveDate, from,
  *            to, reason: 'volume'|'forced', fromVolume: number, toVolume: number}>}}
  * @throws {ExpiryError} when no tradable contract is left (codes NO_NEXT_CONTRACT, CONTRACT_EXPIRING, NO_EXPIRY_DATE)
@@ -59,6 +61,11 @@ function frontMonthSchedule({tradeDates, volumes, contracts, refuseDays = REFUSE
             throw new RangeError(`tradeDates must ascend, ${d} is not after ${tradeDates[i - 1]}`);
         }
     });
+    for (const [symbol, c] of Object.entries(contracts)) {
+        if (!c || typeof c.lastTradeDate !== 'string') {
+            throw new ExpiryError(`contract ${symbol} needs lastTradeDate to be scheduled`, 'NO_EXPIRY_DATE');
+        }
+    }
     const order = Object.keys(contracts)
         .sort((a, b) => contracts[a].lastTradeDate.localeCompare(contracts[b].lastTradeDate));
     const anchors = new Map(order.map((s) => [s, anchorOf(s, contracts[s])]));
@@ -68,7 +75,8 @@ function frontMonthSchedule({tradeDates, volumes, contracts, refuseDays = REFUSE
         if (anchor > tradeDates[tradeDates.length - 1]) return Infinity;
         return tradeDates.filter((d) => d > date && d <= anchor).length;
     };
-    const refused = (symbol, date) => daysLeft(symbol, date) <= refuseDays;
+    // `date` itself counts: with refuseDays 5 the 5th-from-last trade date is the first one refused.
+    const refused = (symbol, date) => daysLeft(symbol, date) < refuseDays;
     const first = tradeDates[0];
     const start = initial || order.filter((s) => volume(first, s) > 0)
         .sort((a, b) => volume(first, b) - volume(first, a) || a.localeCompare(b))[0];

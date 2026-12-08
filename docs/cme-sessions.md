@@ -2,8 +2,8 @@
 
 Implements the first part of `docs/research/futures-session-model.md` for ES, NQ and GC: pure code, no data and no
 network. Back-adjusted series, fills on the held contract and roll costs are part 424b; the opening gap and
-first-hour setups are part 424c. Nothing here reads CME data (none is on this host) and nothing reads at or after the
-2025-12-01 futures boundary.
+first-hour setups are part 424c. Nothing here reads CME data (none is on this host). Nothing in these modules
+enforces the 2025-12-01 futures boundary: they read no data. The read guard belongs to the data part (#423).
 
 ## Sessions and trade date (`src/backtest/cmesessions.js`)
 
@@ -37,6 +37,25 @@ first-hour setups are part 424c. Nothing here reads CME data (none is on this ho
   (`shortUnlisted`) list. `assertReconciled` throws on the first and the last kind, so a missing holiday is never read
   as 23 hours of missing data.
 
+## Usage
+
+```js
+const {buildSessionBars} = require('./src/backtest/cmesessions');
+const {observedSessions, expectedDayTable, reconcile, assertReconciled} = require('./src/backtest/cmecalendar');
+const {frontMonthSchedule} = require('./src/backtest/cmerolls');
+
+const {bars, outside} = buildSessionBars(minuteBars, {earlyCloses: {'2024-11-29': 12 * 60}});
+const sessions = observedSessions(minuteBars);
+assertReconciled(reconcile(sessions, expectedDayTable(2019, 2025)));
+const schedule = frontMonthSchedule({
+    tradeDates: sessions.map((s) => s.tradeDate),
+    volumes: {'2024-03-04': {ESH4: 900, ESM4: 80}},   // volumes[tradeDate][symbol]
+    contracts: {ESH4: {lastTradeDate: '2024-03-15'}, ESM4: {lastTradeDate: '2024-06-21'}},
+});
+```
+
+Run the tests with `npx jest __tests__/backtest.cme.unit.test.js`.
+
 ## Contract facts and fees (`src/backtest/cmecontracts.js`)
 
 - `readContractFacts({symbol, tickSize, tickValue})` is the minimal shape this module asks of the `definition` record
@@ -54,9 +73,13 @@ first-hour setups are part 424c. Nothing here reads CME data (none is on this ho
 - `frontMonthSchedule({tradeDates, volumes, contracts, refuseDays})` returns the held contract per trade date and the
   rolls. The volume rule is the one in the session model: decide at a session's close, effective at the next open, roll
   to the next contract by last trading day when its volume in the session just ended is higher, never roll back.
-- A contract is never held inside its last `refuseDays` trade dates (default 5, a design default that is untested),
+- A contract is never held on one of its last `refuseDays` trade dates (default 5, a design default that is untested;
+  with 5, the fifth-from-last trade date is the first one refused),
   counted back from the last trading day (ES, NQ) or the first notice day (GC; to verify). If the volume rule has not
   rolled by then the roll is forced. A refusal throws `ExpiryError` from `datedfutures.js`.
+- `contracts` must hold only the cycle to be held (ES and NQ: H, M, U, Z; GC: G, J, M, Q, Z). The next contract is
+  the next one listed, so an illiquid month left in is rolled into and then out of, which doubles the roll cost 424b
+  counts.
 - A contract whose anchor date is past the last trade date given is never refused, because the days left are unknown:
   pass dates that reach past the last roll.
 - The schedule feeds 424b, which owns the back-adjustment (the generic difference adjustment of #409), fills on the
