@@ -310,6 +310,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // CME futures converter (issue #423): measured 100 / 98.87 / 100 / 100.
+        "**/src/backtest/futuresdata.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/holdout.js": {
             "statements": 98,
             "branches": 94,
@@ -639,6 +646,20 @@ module.exports = {
         "**/src/backtest/datedfutures.js": {
             "statements": 99,
             "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
+        // Instrument-agnostic back-adjustment (issue #409). Measured 98.33 / 97.56 / 100 / 100.
+        "**/src/backtest/backadjust.js": {
+            "statements": 97,
+            "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
+        // Dated-contract history, Deribit side (issue #409). Measured 100 / 95.65 / 100 / 100.
+        "**/src/backtest/dateddata.js": {
+            "statements": 99,
+            "branches": 90,
             "functions": 99,
             "lines": 99
         },
