@@ -113,7 +113,9 @@ function judgedDailyDoc(runId, ledgerSha256, returns) {
 /**
  * Join segments into one series, in the order given (fold order). Each segment covers `[from_ms, to_ms]`; consecutive
  * segments must touch (a walk-forward's test windows do), and each segment's returns must lie inside its window, in
- * time order, ending at its end.
+ * time order, ending at its end. A segment of a futures run ends at its last trade-date close instead, which can be
+ * before its end (the edge is a weekend, a holiday or inside a session): it gives that time as `last_ms`, inside the
+ * window, and its last return must end there (futuresdaily.js).
  * @param {Array<{from_ms: number, to_ms: number, returns: Array<{time, r}>}>} segments  extra keys are kept as labels
  * @returns {{from_ms: number, to_ms: number, returns: Array<{time, r}>, segments: Array<Object>}}
  */
@@ -136,8 +138,13 @@ function joinSegments(segments) {
             }
             last = x.time;
         }
-        if (s.returns.length === 0 || last !== s.to_ms) {
-            throw new RiskBarError(`segment ${i + 1}'s returns do not end at its window's end (${iso(s.to_ms)})`,
+        const end = s.last_ms === undefined ? s.to_ms : s.last_ms;
+        if (!(end > s.from_ms && end <= s.to_ms)) {
+            throw new RiskBarError(`segment ${i + 1}'s last point (${iso(end)}) is not inside its window`,
+                'BAD_SEGMENT');
+        }
+        if (s.returns.length === 0 || last !== end) {
+            throw new RiskBarError(`segment ${i + 1}'s returns do not end at its window's end (${iso(end)})`,
                 'BAD_SEGMENT');
         }
         returns.push(...s.returns);
@@ -159,9 +166,12 @@ function compound(series) {
     return points;
 }
 
-/** riskmetrics.seriesMetrics of the compounded series. */
-function metricsOf(series) {
-    return seriesMetrics(compound(series));
+/**
+ * riskmetrics.seriesMetrics of the compounded series. `daysPerYear` is 365 (a coin that trades every day) unless the
+ * caller annualises otherwise: the futures scoring passes 252 (futures pre-registration, section 6).
+ */
+function metricsOf(series, daysPerYear = YEAR_DAYS) {
+    return seriesMetrics(compound(series), daysPerYear);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -175,8 +185,9 @@ const fail = (id, reason, extra) => Object.assign({id: id, value: null, pass: fa
  * times its standard error (the non-normal form of riskmetrics.js), above 0.
  * @param {{from_ms, returns}} series
  * @param {Object} [m]  metricsOf(series), when already computed
+ * @param {number} [daysPerYear=365]  the annualisation `m` was made with (recorded in the inputs)
  */
-function criterionC1(series, m = metricsOf(series)) {
+function criterionC1(series, m = metricsOf(series), daysPerYear = YEAR_DAYS) {
     const base = {threshold: 'above 0', inputs: {daily_returns: series.returns.length}};
     if (m.sharpe.value === null) {
         return fail('C1', `not defined: ${m.sharpe.reason}`, base);
@@ -184,7 +195,7 @@ function criterionC1(series, m = metricsOf(series)) {
     const value = m.sharpe.value - Z * m.sharpe.standard_error;
     return Object.assign({id: 'C1', value: value, pass: value > 0, reason: null}, base, {
         inputs: {daily_returns: m.sharpe.n, sharpe: m.sharpe.value, standard_error: m.sharpe.standard_error,
-            skew: m.sharpe.skew, kurtosis: m.sharpe.kurtosis, z: Z, annualisation: `sqrt(${YEAR_DAYS})`},
+            skew: m.sharpe.skew, kurtosis: m.sharpe.kurtosis, z: Z, annualisation: `sqrt(${daysPerYear})`},
     });
 }
 
@@ -253,13 +264,14 @@ function criterionC3(series) {
  * C4: C1's value on the doubled-cost run, at or above 0.
  * @param {?{from_ms, returns}} doubled  the doubled-cost series, or null when it could not be read
  * @param {?string} missingReason  why it is missing
+ * @param {number} [daysPerYear=365]
  */
-function criterionC4(doubled, missingReason) {
+function criterionC4(doubled, missingReason, daysPerYear = YEAR_DAYS) {
     const base = {threshold: 'at or above 0'};
     if (!doubled) {
         return fail('C4', `not computable: ${missingReason || 'no doubled-cost result'}`, base);
     }
-    const c1 = criterionC1(doubled);
+    const c1 = criterionC1(doubled, metricsOf(doubled, daysPerYear), daysPerYear);
     if (c1.value === null) {
         return fail('C4', `C1 on the doubled-cost run is ${c1.reason}`, Object.assign(base, {inputs: c1.inputs}));
     }

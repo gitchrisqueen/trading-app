@@ -165,11 +165,13 @@ Per `ohlcv-1m` request the script does this, and each step is safe to run again:
    cap needs room for the second charge as well as the first, which stays in the ledger. Jobs run one after another,
    each up to about 25 minutes, so a full pull is many such waits: run it in a session with no 30-minute kill, and
    expect to `--resume` after any stop.
-3. **List files** (`batch.list_files`) and take the one `.csv` (the others are support files such as `metadata.json`).
-   Any other count stops the run.
-4. **Download** the file from the URL the list gives, to `<file>.part`, check its size against the list (a missing
-   size is an error, and a body longer than the size is cut off) and, when the list gives `sha256:<hex>`, its hash,
-   then rename. A bad download is retried up to 3 times at no charge. The URL must
+3. **List files** (`batch.list_files`) and take the one file whose name ends `.<schema>.csv`, here `.ohlcv-1m.csv`.
+   Any other count, none or two or more, stops the run before a download. The other files in the list are ignored and
+   not saved (the script keeps no `symbology.csv` or `metadata.json`). What the real list holds is under "What the
+   first real run showed" below.
+4. **Download** the data file from the URL the list gives, to `<file>.part`, check its size against the list (a
+   missing size is an error, and a body longer than the size is cut off) and, when the list gives `sha256:<hex>`, its
+   hash (a mismatch is retried, then refused), then rename. A bad download is retried up to 3 times at no charge. The URL must
    be `https` on a Databento host under `/v0/batch/download/`; anything else is refused before any request, so the key
    is never sent elsewhere.
 
@@ -183,11 +185,20 @@ Taken from the Python reference pages, which do not show the HTTP form:
 <https://databento.com/docs/api-reference-historical/batch/batch-list-files> (response `filename`, `size`, `hash` as
 `sha256:<hex>`, `urls.https`) and
 <https://databento.com/docs/api-reference-historical/batch/batch-download> (files saved under the job id).
+**What the first real run showed (2026-12-08).** A finished `ohlcv-1m` job (CSV, `compression=none`,
+`split_duration=none`) listed six files in `batch.list_files`, not one `.csv` plus support files: `manifest.json`,
+`condition.json`, `metadata.json`, `<prefix>.ohlcv-1m.csv` (the data), `<prefix>.symbology.json` and
+`<prefix>.symbology.csv`, where `<prefix>` is like `glbx-mdp3-20181201-20181231` (dataset, start, end). Each entry has
+`filename`, `size`, `hash` (`sha256:` and 64 hex digits) and `urls` with `https` and `ftp`. The `https` URL has the
+shape `https://api.databento.com/v0/batch/download/<account segment>/<job id>/<filename>`. A rule of "the one `.csv`"
+counted `symbology.csv` as well and stopped with "lists 2 CSV files, expected 1"; the script now selects by the
+`.<schema>.csv` ending. In that run the data file's own listed size and hash were the ones to match.
+
 **Verify at the first real run** (the pages do not confirm them): the REST paths `batch.submit_job` (POST, form body),
 `batch.list_jobs` and `batch.list_files` (GET; `job_id` as a query field) under the same base URL and Basic-auth scheme
 as the other calls; that `states` takes the comma list the script sends; that a job with `split_duration=none` has one
-`.csv`; that the download host is `hist.databento.com` or `api.databento.com` (the docs example shows
-`api.databento.com`); that the download takes the same Basic-auth header; and that the batch CSV has the same columns
+data file (confirmed 2026-12-08, see above); that the download host is `hist.databento.com` or
+`api.databento.com` (the docs example and the first real run show `api.databento.com`); that the download takes the same Basic-auth header; and that the batch CSV has the same columns
 as the `get_range` CSV (the converter refuses it loudly if not); and that `batch.list_jobs` returns an old saved
 job without a `since` filter or paging (a job missing from the list stops the run). A wrong guess fails closed with a named error, and
 the first real batch run should be one small `ohlcv-1m` year with `--price-only` first and a low `--max-cost-usd`.
@@ -196,11 +207,67 @@ the first real batch run should be one small `ohlcv-1m` year with `--price-only`
 
 ```
 <out>/manifest.json            sha256, bytes and rows of every file below, plus a summary
-<out>/definitions.csv          symbol,instrument_id,root,expiration_ms,tick_size,point_value,unit_of_measure,currency
+<out>/definitions.csv          symbol,instrument_id,root,expiration_ms,tick_size,point_value,unit_of_measure,currency,raw_symbol
 <out>/settlements.csv          symbol,instrument_id,session_date,settlement_price,stat_flags
-<out>/<ROOT>/<SYMBOL>/bars.csv         time_ms,open,high,low,close,volume
-<out>/<ROOT>/<SYMBOL>/manifest.json    the per-file manifest `loadBars` reads (resolution "1", sha256, rows, from_ms, to_ms)
+<out>/<ROOT>/<CONTRACT>/bars.csv         time_ms,open,high,low,close,volume
+<out>/<ROOT>/<CONTRACT>/manifest.json    the per-file manifest `loadBars` reads (resolution "1", sha256, rows, from_ms,
+                                         to_ms, plus raw_symbol and instrument_id)
 ```
+
+- **Contract names (issue #475).** `<CONTRACT>`, and the `symbol` column in `definitions.csv` and `settlements.csv`, is
+  a unique name: the root, the month code and the four-digit expiration year, such as `ESZ2018`. CME reuses a raw
+  symbol once it is a decade old (`ESZ8` is the December 2018 and the December 2028 contract), and a definition fetch
+  from 2018 can hold both, so the exchange's `raw_symbol` (kept in the `raw_symbol` column and in each contract's
+  manifest) is not a key. A contract is identified by its `instrument_id` during its life (see "Reused instrument
+  ids" below), and each bar goes to the contract that held its bar's `instrument_id` at the bar's time. Names from
+  before this change (`ESZ5`) are gone: rebuild an old dataset with `--convert-only`
+  (see "Failure and rerun"), which needs no download. `futuresrun.js`, `cmecontinuous.js` and `cmerolls.js` read the
+  name through `parseSymbol`, which accepts a one-, two- or four-digit year.
+- The converter refuses a definition set when a raw symbol does not agree with its root, month code and expiration
+  year, or when two instrument ids get the same name (one raw symbol and one expiration year, a real ambiguity). The
+  message names both ids, their raw symbols and expirations.
+- **A moved expiration (issue #478).** CME can move one contract's expiration (GC November 2021, `GCX1`, went from
+  18:30 to 17:30 UTC on 2021-11-26, the early close after Thanksgiving). When one `instrument_id` has definition
+  records with different expirations, the record with the latest `ts_recv` wins, whatever the file order. Each change
+  is printed during conversion (`expiration change: ...`) and listed in the top-level manifest under
+  `expiration_changes`: `instrument_id`, `contract`, `old_expiration`, `new_expiration` and `changed_at` (the `ts_recv`
+  of the first record with the new expiration). The converter still refuses expirations it cannot order (no `ts_recv`
+  column, a shared `ts_recv`, or a flip back to an earlier value) and any change of tick size, unit of measure
+  quantity, unit or currency inside one version (below): those would mean the data is not what the code assumes.
+- **Reused instrument ids (issue #483).** CME gives an `instrument_id` to a new instrument once the old one has
+  expired. In the GC definitions, 423 ids stood for more than one instrument over time, 10 of them an outright at some
+  point: id 12709 was the outright `GCN1` until it expired on 2021-07-28 and the spread `GCM2-GSPU114` from
+  2021-08-26. So an id names one instrument only during that instrument's life. The converter models this as one
+  timeline of versions per id:
+  - A version is one identity: `raw_symbol`, `instrument_class` and `asset`. It starts at the first `ts_recv` of its
+    records. Records may come in any file order. Inside a version, the moved-expiration rule above holds and every
+    other field must stay the same.
+  - The version active at a time is the latest one whose start is at or before that time. Before an id's first
+    record, the first version is active.
+  - Refused: an identity that comes back after another one, two identities at one `ts_recv` (their `ts_recv` ranges
+    overlap), and two identities without a `ts_recv` column. In each case the active version is not defined.
+  - Each `ohlcv-1m` bar goes to the version active at its `ts_event`. It is kept only when that version is an outright
+    of a wanted root and the bar's minute overlaps the outright's life: from its `activation` (when the definition
+    file has that column; the latest value among the version's records, the cautious bound) to its expiration.
+    Otherwise the bar is dropped and counted in `summary.dropped_bar_rows`, and by reason in
+    `summary.dropped_bar_rows_by_reason`: `unknown_instrument` (no definition), `not_outright` (a spread or another
+    class or root) or `outside_life`.
+  - Bars before an id's first record. The fetch starts on 2018-12-01, so a contract listed earlier first appears in
+    the first daily definition snapshot, after it began trading. Such bars go to the first version, and only when it
+    is an outright whose life covers them: before its expiration, and after its `activation` when the file gives one.
+    Without `activation` there is no lower bound for the first version. That is safe for attribution, because no
+    earlier version exists to take the bar. A later version needs no such rule: before its start the id belongs to
+    the version before it.
+  - Settlements go to the version active at the session (`ts_ref`) and are kept only when the session day overlaps the
+    outright's life. When the statistics file has a `ts_event` column, the version active when the record was sent
+    must be the same one, or the record is dropped as `other_version`: it was sent after the id passed to another
+    instrument. Drops are counted by reason in `summary.settlements_dropped`.
+  - The top-level manifest has `reused_instrument_ids`: `count` (ids with two or more versions) and `ever_outright`,
+    every reused id that was an outright in some version, with each version's `raw_symbol`, `instrument_class`,
+    `asset`, `start` and `contract` (null for a version that is not a kept outright). The conversion log prints one
+    line per root with the two counts when any id is reused.
+  - `definitions.csv` has one row per outright version, so one `instrument_id` can appear on two rows with two
+    contract names. Two outright versions that would get one contract name are refused.
 
 - One bars file per outright contract. Spreads are dropped using `instrument_class`: only `F` (future) is kept; `S`
   (future spread) and everything else is left out. Their bar rows are counted in `summary.dropped_bar_rows`.

@@ -7,11 +7,14 @@ const tlUtils = require('./utils');
 const candles = require('./engine/candles');
 const zones = require('./engine/zones');
 const otaZones = require('./engine/otazones');
+// The opening-gap fade of T28a rule 5.5 (pure; the CME futures run supplies the setups, issue #458)
+const {gapCandidate} = require('./backtest/cmesetups');
 const freshness = require('./engine/freshness');
 const curve = require('./engine/curve');
 const trend = require('./engine/trend');
 const oddsEnhancers = require('./engine/oddsenhancers');
 const otaScore = require('./engine/otascore');
+const {otaParam} = require('./engine/params');
 const matrix = require('./engine/matrix');
 const tradePlan = require('./engine/tradeplan');
 const sizing = require('./engine/sizing');
@@ -1888,6 +1891,108 @@ class TradingLogic {
                 this.trackBreakRetest(queued, order.setup);
             }
         }
+    }
+
+    /**
+     * An opening-gap setup of a CME futures run (T28a rules 5.5 and 5.6, pre-registration P11 to P14 and P22,
+     * issue #458). The backtest runner calls this after every 1-minute bar when the connector offers `getGapSetup`;
+     * no other connector does, so every other run is unchanged. Under `scoreMode: 'ota'` only.
+     * @param {number} nowMs - the close of the 1-minute bar just replayed
+     * @returns {Promise<?boolean>} null when there is nothing to do, else the event queue's result (true when the
+     *          setup was handled, false when its handler failed)
+     */
+    onMinuteClose(nowMs) {
+        if (this.params.scoreMode !== 'ota' || typeof this._DataConnector.getGapSetup !== 'function') {
+            return Promise.resolve(null);
+        }
+        let setup = this._DataConnector.getGapSetup(nowMs);
+        if (!setup || !setup.gapDirection) {
+            return Promise.resolve(null);
+        }
+        return this.enqueueEvent('gapSetup', () => this.enterGapSetup(setup));
+    }
+
+    /**
+     * Rule 5.5: a gap up whose open lies inside an LTF supply zone is a sell, a gap down into demand a buy, when the
+     * trade matrix allows the side and the ITF trend is not against it. Rule 5.6 and P22: the setup must score at
+     * least `otaConfirmMinScore` (8) and pass the 3:1 check from the open; it is then a market order placed now,
+     * after the open bar, filling at the next bar's open, whatever the score. The stop is rule 6.1's. A bracket of the
+     * same zone pair already on the exchange stops it (spec section 12 item 45, through the queue's zone-pair rule).
+     * @param {Object} setup - a record of cmesetups.buildSetups, in the engine's prices
+     * @returns {Promise<?string>} the uid of the placed bracket, or null
+     */
+    async enterGapSetup(setup) {
+        let tf = this.LTF;
+        let curveKey = this.getPlacementKey(this.curve, this.curvePlacements);
+        let trendKey = this.getPlacementKey(this.trend, this.trends);
+        let cells = matrix.lookupFor(curveKey, trendKey, this.params.contextRules);
+        let allowed = {SELL: cells.some((c) => c.zone === 'supply'), BUY: cells.some((c) => c.zone === 'demand')};
+        let maps = this.zoneMap.get(tf);
+        let found = [];
+        for (let type of ['supply', 'demand']) {
+            for (let zone of (maps ? maps[type].values() : [])) {
+                let props = zones.getZoneProperties(zone, setup.open);
+                found.push({zoneType: type, proximal: props.proximal, distal: props.distal, zone: zone});
+            }
+        }
+        let candidate = gapCandidate(setup, {zones: found, trend: trendKey, allowed: allowed});
+        if (candidate === null) {
+            this.log(`Gap setup ${setup.tradeDate}: no candidate (gap ${setup.gapDirection}, trend ${trendKey})`);
+            return null;
+        }
+        let tradeOrder = this.getGapTradeOrder(candidate.zone.zone, tf, setup);
+        if (tradeOrder === false) {
+            this.log(`Gap setup ${setup.tradeDate}: no trade order for the zone`);
+            return null;
+        }
+        let bracketOrder = tradeOrder.bracketOrder;
+        let score = this.getBracketOrderOddsEnhancerScore(bracketOrder);
+        let rrCheck = exits.rewardRiskCheck(bracketOrder, this.params);
+        if (!(score >= otaParam(this.params, 'otaConfirmMinScore')) || !rrCheck.pass) {
+            this.log(`Gap setup ${setup.tradeDate}: not taken (score ${score}, R:R ${rrCheck.rr})`);
+            return null;
+        }
+        let uid = this.queueOrder(bracketOrder, tradeOrder.targetZoneTimeStampMilli,
+            tradeOrder.entryZoneTimeStampMilli, this.scoredZone(candidate.zone.zone, tf));
+        if (!uid) {
+            return null;
+        }
+        this.reportDecision(bracketOrder, tradeOrder.targetZoneTimeStampMilli, tradeOrder.entryZoneTimeStampMilli,
+            {zone: candidate.zone.zoneType, role: 'LTF', timeframe: tf, curve: curveKey, trend: trendKey,
+                rewardRisk: rrCheck.rr, oddsEnhancerScore: score, entryMode: 'gap', gap: setup.gapDirection,
+                tradeDate: setup.tradeDate}, uid);
+        // Sent now, alone: the rest of the queue keeps its usual time (the next LTF bar)
+        let manager = this.tradeManager;
+        let reason = manager.marketEntryRefusal(bracketOrder, this.getCurrentPrice(tf));
+        manager.ordersQueue.delete(uid);
+        if (reason !== null) {
+            this.log(`Gap setup ${setup.tradeDate}: not placed (${reason})`);
+            return null;
+        }
+        await manager.placeBracketOrder(uid, bracketOrder);
+        return uid;
+    }
+
+    /**
+     * The bracket of a gap entry on `zone`: the spec plan with a market entry at the RTH open (`setup.open`), so the
+     * stop (rule 6.1), the 3:1 check and the target are measured from that open. False when the zone gives no order.
+     */
+    getGapTradeOrder(zone, timeframe, setup) {
+        let entryAndStop = tradePlan.getEntryAndStop(zone, setup.open);
+        let opposingZone = this.getOpposingZone(timeframe, zone);
+        if (entryAndStop.risk === 0 || !opposingZone) {
+            return false;
+        }
+        let market = Object.assign(this.getExitMarket(zone, timeframe), {
+            confirmEntry: () => ({price: setup.open, time: setup.openTime})});
+        let enhancers = this.getOddEnhancers(zone, timeframe, market);
+        let tradeOrder = tradePlan.buildTradeOrder(entryAndStop, opposingZone, setup.open, enhancers,
+            this.getBracketOrderBlank(), this.bracketOrder.BUY.status.pending, (reason) => this.logError(reason));
+        if (tradeOrder && !exits.applySpecPlan(tradeOrder.bracketOrder,
+            Object.assign({}, this.params, {entryMode: 'confirmation'}), market)) {
+            return false;
+        }
+        return tradeOrder;
     }
 
     determineTrades() {

@@ -147,10 +147,10 @@ describe('run', () => {
     const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
     const { manifest } = await fetchScript.run(base({ out }), { client, apiKey: KEY, now: NOW, dataRoot });
     const barFiles = Object.keys(manifest.files).filter((f) => f.endsWith('bars.csv'));
-    expect(barFiles).toEqual(['ES/ESZ5/bars.csv', 'GC/GCZ5/bars.csv']);
+    expect(barFiles).toEqual(['ES/ESZ2025/bars.csv', 'GC/GCZ2025/bars.csv']);
     for (const entry of Object.values(manifest.files)) expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.summary).toMatchObject({ contracts: 2, bar_rows: 2, settlements: 2 });
-    expect(fs.readFileSync(path.join(out, 'ES', 'ESZ5', 'bars.csv'), 'utf8')).toContain(',1,2,1,2,5\n');
+    expect(fs.readFileSync(path.join(out, 'ES', 'ESZ2025', 'bars.csv'), 'utf8')).toContain(',1,2,1,2,5\n');
     const download = calls.find((c) => c.url.endsWith('timeseries.get_range'));
     expect(download.init.headers.Authorization).toBe(`Basic ${Buffer.from(`${KEY}:`).toString('base64')}`);
     const form = new URLSearchParams(String(download.init.body));
@@ -401,7 +401,121 @@ describe('recovery and warnings', () => {
       if (saved !== undefined) process.env.DATABENTO_API_KEY = saved;
     }
     expect(spy).not.toHaveBeenCalled();
-    expect(fs.existsSync(path.join(out, 'ES', 'ESZ5', 'bars.csv'))).toBe(true);
+    expect(fs.existsSync(path.join(out, 'ES', 'ESZ2025', 'bars.csv'))).toBe(true);
+  });
+
+  test('--convert-only converts raw files that reuse a raw symbol (ESZ8, 2018 and 2028), no download', async () => {
+    const { dataRoot, out } = setup();
+    const fetchImpl = jest.fn(async (url, init) => {
+      const res = await mockFetch(() => 1)(url, init);
+      if (!String(url).includes('get_range')) return res;
+      const form = new URLSearchParams(String(init.body));
+      const reply = (text) => ({ ok: true, status: 200, body: Readable.toWeb(Readable.from([Buffer.from(text)])) });
+      if (form.get('schema') === 'ohlcv-1m') {
+        // one bar per id in November 2018, when both contracts were listed (a bar after ESZ2018 expired is dropped)
+        const t = BigInt(Date.UTC(2018, 10, 28, 14, 30)) * 1000000n;
+        const b = (id) => `${t},${id},${px(1)},${px(2)},${px(1)},${px(2)},5`;
+        return reply(['ts_event,instrument_id,open,high,low,close,volume', b(10), b(11)].join('\n'));
+      }
+      if (form.get('schema') !== 'definition') return res;
+      const head = 'ts_recv,raw_symbol,instrument_id,asset,instrument_class,expiration,min_price_increment,' +
+        'unit_of_measure_qty,unit_of_measure,currency';
+      const row = (id, year) => `0,ESZ8,${id},ES,F,${exp(year, 11, 21)},${px(0.25)},${px(50)},USD,USD`;
+      return reply([head, row(10, 2018), row(11, 2028)].join('\n'));
+    });
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
+    const opts = base({ out, roots: 'ES' });
+    // The fixture has one bar for id 10 and one for id 11: each goes to its own contract.
+    const run = await fetchScript.run(opts, { client, apiKey: KEY, now: NOW, dataRoot });
+    const bars = Object.keys(run.manifest.files).filter((k) => k.endsWith('bars.csv'));
+    expect(bars).toEqual(['ES/ESZ2018/bars.csv', 'ES/ESZ2028/bars.csv']);
+    // Rebuild from the same raw files with no request and no key.
+    fs.rmSync(out, { recursive: true });
+    const spy = jest.fn();
+    const deps = { client: { getCost: spy, download: spy }, now: NOW, dataRoot };
+    const again = await fetchScript.run({ ...opts, convertOnly: true }, deps);
+    expect(Object.keys(again.manifest.files).filter((k) => k.endsWith('bars.csv'))).toEqual(bars);
+    expect(spy).not.toHaveBeenCalled();
+    const defs = fs.readFileSync(path.join(out, 'definitions.csv'), 'utf8');
+    expect(defs).toContain('ESZ2018,10,ES,');
+    expect(defs).toContain('ESZ2028,11,ES,');
+  });
+
+  test('a moved expiration: the latest definition wins, one log line and manifest entry (#478)', async () => {
+    const { dataRoot, out } = setup();
+    const fetchImpl = jest.fn(async (url, init) => {
+      const res = await mockFetch(() => 1)(url, init);
+      if (!String(url).includes('get_range')) return res;
+      const form = new URLSearchParams(String(init.body));
+      if (form.get('schema') !== 'definition') return res;
+      const head = 'ts_recv,raw_symbol,instrument_id,asset,instrument_class,expiration,min_price_increment,' +
+        'unit_of_measure_qty,unit_of_measure,currency';
+      const row = (t, h) =>
+        `${t},ESZ8,10,ES,F,${Date.UTC(2018, 11, 21, h, 30) * 1000000},${px(0.25)},${px(50)},USD,USD`;
+      const text = [head, row('2000000000', 13), row('1000000000', 14)].join('\n');
+      return { ok: true, status: 200, body: Readable.toWeb(Readable.from([Buffer.from(text)])) };
+    });
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
+    const lines = [];
+    const deps = { client, apiKey: KEY, now: NOW, dataRoot, log: (m) => lines.push(m) };
+    const run = await fetchScript.run(base({ out, roots: 'ES' }), deps);
+    expect(run.manifest.expiration_changes).toEqual([{
+      instrument_id: '10',
+      contract: 'ESZ2018',
+      old_expiration: '2018-12-21T14:30:00.000Z',
+      new_expiration: '2018-12-21T13:30:00.000Z',
+      changed_at: '1970-01-01T00:00:02.000Z',
+    }]);
+    const noted = lines.filter((l) => l.startsWith('expiration change:'));
+    expect(noted).toEqual([expect.stringContaining('ESZ2018 (id 10) 2018-12-21T14:30:00.000Z to 2018-12-21T13:30')]);
+    const defsCsv = fs.readFileSync(path.join(out, 'definitions.csv'), 'utf8');
+    expect(defsCsv).toContain(`,${Date.UTC(2018, 11, 21, 13, 30)},`);
+  });
+
+  test('an id reused as a spread after its outright expired: versions by time, manifest and log (#483)', async () => {
+    const { dataRoot, out } = setup();
+    const ns = (y, m, d, h = 0) => BigInt(Date.UTC(y, m, d, h)) * 1000000n;
+    const fetchImpl = jest.fn(async (url, init) => {
+      const res = await mockFetch(() => 1)(url, init);
+      if (!String(url).includes('get_range')) return res;
+      const form = new URLSearchParams(String(init.body));
+      const reply = (text) => ({ ok: true, status: 200, body: Readable.toWeb(Readable.from([Buffer.from(text)])) });
+      const schema = form.get('schema');
+      if (schema === 'definition') {
+        const head = 'ts_recv,raw_symbol,instrument_id,asset,instrument_class,expiration,min_price_increment,' +
+          'unit_of_measure_qty,unit_of_measure,currency';
+        const row = (t, raw, cls, e) => `${t},${raw},10,ES,${cls},${e},${px(0.25)},${px(50)},USD,USD`;
+        return reply([head, row(ns(2025, 8, 1), 'ESZ5', 'F', exp(2025, 10, 10)),
+          row(ns(2025, 10, 20), 'ESZ5-ESH6', 'S', exp(2025, 11, 19))].join('\n'));
+      }
+      if (schema === 'statistics') {
+        return reply(['ts_ref,instrument_id,stat_type,price,stat_flags', `${ns(2025, 10, 5)},10,3,${px(100)},1`,
+          `${ns(2025, 10, 25)},10,3,${px(1)},1`].join('\n'));
+      }
+      const b = (t) => `${t},10,${px(1)},${px(2)},${px(1)},${px(2)},5`;
+      return reply(['ts_event,instrument_id,open,high,low,close,volume', b(ns(2025, 10, 5, 15)),
+        b(ns(2025, 10, 12, 15)), b(ns(2025, 10, 27, 15))].join('\n'));
+    });
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
+    const lines = [];
+    const run = await fetchScript.run(base({ out, roots: 'ES' }), {
+      client, apiKey: KEY, now: NOW, dataRoot, log: (m) => lines.push(m),
+    });
+    expect(run.manifest.summary).toMatchObject({
+      bar_rows: 1,
+      dropped_bar_rows: 2,
+      dropped_bar_rows_by_reason: { unknown_instrument: 0, not_outright: 1, outside_life: 1 },
+      settlements: 1,
+      settlements_dropped: { unknown_instrument: 0, not_outright: 1, outside_life: 0, other_version: 0 },
+    });
+    expect(run.manifest.reused_instrument_ids).toEqual({ count: 1, ever_outright: [{ instrument_id: '10', versions: [
+      { raw_symbol: 'ESZ5', instrument_class: 'F', asset: 'ES', start: '2025-09-01T00:00:00.000Z',
+        contract: 'ESZ2025' },
+      { raw_symbol: 'ESZ5-ESH6', instrument_class: 'S', asset: 'ES', start: '2025-11-20T00:00:00.000Z',
+        contract: null },
+    ] }] });
+    expect(lines).toContain('ES: 1 instrument ids reused over time, 1 of them an outright at some time (listed in ' +
+      'the manifest)');
   });
 
   test('--convert-only refuses a missing or incomplete raw folder, a used output and --price-only', async () => {
@@ -750,7 +864,10 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
   const noSleep = async () => {};
   const csvText = csvFor({ root: 'ES', schema: 'ohlcv-1m' });
   const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
-  const FILE_URL = 'https://hist.databento.com/v0/batch/download/KEY1/GLBX-TEST-1/ohlcv.csv';
+  const PREFIX = 'glbx-mdp3-20181201-20181231';
+  const DATA_NAME = `${PREFIX}.ohlcv-1m.csv`;
+  const DOWNLOAD_DIR = 'https://hist.databento.com/v0/batch/download/KEY1/GLBX-TEST-1';
+  const FILE_URL = `${DOWNLOAD_DIR}/${DATA_NAME}`;
   const opts = (out, extra = {}) => base({ out, roots: 'ES', noBatch: false, ...extra });
   const ledgerOf = (out) => JSON.parse(fs.readFileSync(path.join(`${out}.raw`, 'spend.json'), 'utf8')).entries;
   const jobsOf = (out) => JSON.parse(fs.readFileSync(path.join(`${out}.raw`, 'jobs.json'), 'utf8')).jobs;
@@ -780,15 +897,20 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
       if (name === 'batch.list_files') {
         log.push({ url: String(url), init });
         const text = cfg.csv || csvText;
+        const entry = (filename, body) => ({
+          filename, size: Buffer.byteLength(body), hash: `sha256:${sha(body)}`,
+          urls: { https: `${DOWNLOAD_DIR}/${filename}` },
+        });
         const file = {
-          filename: 'ohlcv.csv', size: cfg.size === undefined ? sizeOf(text) : cfg.size,
+          ...entry(DATA_NAME, text), size: cfg.size === undefined ? sizeOf(text) : cfg.size,
           hash: cfg.hash === undefined ? `sha256:${sha(text)}` : cfg.hash, urls: { https: cfg.url || FILE_URL },
         };
-        const meta = {
-          filename: 'metadata.json', size: 2, hash: 'sha256:x',
-          urls: { https: FILE_URL.replace('ohlcv.csv', 'metadata.json') },
-        };
-        return json(cfg.files ? cfg.files : [meta, file]);
+        // The real listing of a finished ohlcv-1m job (2026-12-08): six files, in this order, one of them the data.
+        const six = [
+          entry('manifest.json', '{"jobs":1}'), entry('condition.json', '[]'), entry('metadata.json', '{"q":1}'),
+          file, entry(`${PREFIX}.symbology.json`, '{"result":{}}'), entry(`${PREFIX}.symbology.csv`, 'a,b\n1,2\n'),
+        ];
+        return json(cfg.files ? cfg.files : six);
       }
       if (parsed.pathname.startsWith('/v0/batch/download/')) {
         log.push({ url: String(url), init });
@@ -860,7 +982,7 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
     expect(names(again).filter((n) => n === 'metadata.get_cost').length).toBe(0);
     expect(lines.some((l) => l.includes('already submitted') && l.includes('not billed again'))).toBe(true);
     expect(fetchScript.openLedger(`${out}.raw`).total()).toBe(3);
-    expect(fs.existsSync(path.join(out, 'ES', 'ESZ5', 'bars.csv'))).toBe(true);
+    expect(fs.existsSync(path.join(out, 'ES', 'ESZ2025', 'bars.csv'))).toBe(true);
   });
 
   test('the poll is bounded and says how to go on; expired, missing and odd states are refused', async () => {
@@ -912,6 +1034,39 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
     expect(calls).toEqual([]);
   });
 
+  test('the data file is the one ending .<schema>.csv of the six real files; symbology.csv is ignored', async () => {
+    const { dataRoot, out } = setup();
+    const calls = [];
+    const result = await fetchScript.run(opts(out), deps(clientFor(batchMock(calls)), dataRoot));
+    expect(result.manifest.summary.bar_rows).toBeGreaterThan(0);
+    const downloaded = calls.map((c) => c.url).filter((u) => u.startsWith(DOWNLOAD_DIR));
+    expect(downloaded).toEqual([FILE_URL]);
+    const saved = fs.readdirSync(path.join(`${out}.raw`, 'ES'));
+    expect(saved.filter((n) => /symbology|metadata|manifest|condition/.test(n))).toEqual([]);
+    expect(saved.filter((n) => n.startsWith('ohlcv-1m-'))).toHaveLength(1);
+    expect(saved.filter((n) => n.endsWith('.part'))).toEqual([]);
+  });
+
+  test('two files ending .ohlcv-1m.csv are refused before any download', async () => {
+    const { dataRoot, out } = setup();
+    const calls = [];
+    const entry = (filename) => ({ filename, size: 1, hash: `sha256:${'0'.repeat(64)}`, urls: { https: FILE_URL } });
+    const two = [entry(DATA_NAME), entry('other.ohlcv-1m.csv')];
+    await expect(fetchScript.run(opts(out), deps(clientFor(batchMock(calls, { files: two })), dataRoot)))
+      .rejects.toThrow(/lists 2 files ending \.ohlcv-1m\.csv, expected 1; nothing downloaded/);
+    expect(calls.some((c) => c.url.startsWith(DOWNLOAD_DIR))).toBe(false);
+  });
+
+  test('selectBatchDataFile: only the schema csv counts; symbology.csv alone is not a data file', () => {
+    const pick = fetchScript.selectBatchDataFile;
+    const sym = { filename: `${PREFIX}.symbology.csv` };
+    const data = { filename: DATA_NAME };
+    expect(pick([sym, data, { filename: 'metadata.json' }], 'ohlcv-1m', 'j')).toBe(data);
+    expect(() => pick([sym], 'ohlcv-1m', 'j')).toThrow(/lists 0 files/);
+    expect(() => pick(null, 'ohlcv-1m', 'j')).toThrow(/lists 0 files/);
+    expect(() => pick([data, { filename: `x.ohlcv-1m.CSV` }], 'ohlcv-1m', 'j')).toThrow(/lists 2 files/);
+  });
+
   test('a hash the list does not give is not checked, and the log says so', async () => {
     const { dataRoot, out } = setup();
     const lines = [];
@@ -923,7 +1078,7 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
   test('a file list without exactly one CSV, or with a URL off the batch path, downloads nothing', async () => {
     const { dataRoot, out } = setup();
     await expect(fetchScript.run(opts(out), deps(clientFor(batchMock([], { files: [] })), dataRoot)))
-      .rejects.toThrow(/lists 0 CSV files, expected 1/);
+      .rejects.toThrow(/lists 0 files ending \.ohlcv-1m\.csv, expected 1/);
     const odd = ['https://evil.example/v0/batch/download/x.csv', 'https://hist.databento.com/v0/other/x.csv',
       'http://hist.databento.com/v0/batch/download/x.csv'];
     for (const url of odd) {

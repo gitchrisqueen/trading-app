@@ -1,0 +1,521 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/**
+ * Scoring of the futures supply/demand test (docs/go-no-go/preregistration-futures.md, section 6; issue #440): the
+ * criteria of go/no-go section 4 (A1 to A7, B1 to B3, C1 to C4) plus A8, computed for each of the six cells (ES, NQ
+ * and GC, each with the `daily` and `hourly` presets), for each instrument (its two cells together) and pooled over
+ * the six cells. The pooled result decides, together with A8; every other figure is information.
+ *
+ * Nothing here is a second copy of a formula. A1 to A7 are `score.scoreRun` on the pooled trades, with the stitched
+ * random entry of every test run of every cell (stitchedscore.js); B1 to B3 are `overfitting.js` on the pooled weekly
+ * series, the pooled training matrix and the pooled random-entry weekly series; C1 to C4 are `riskbar.js` on the
+ * combined USD account, annualised with sqrt(252). What this file adds is the pooling (section 6, "Changes to go/no-go
+ * section 4"), A8 and the combined account.
+ *
+ * Pooling, as the pre-registration fixes it:
+ *  - A1 to A6: the stitched trades of all the group's cells, in exit-time order. A halt in any cell's test window fails
+ *    A4 and C2.
+ *  - A7: seed s is the total R over the total trades of seed s in every test run of every cell, both entry models.
+ *  - A8: each instrument's out-of-sample total R, its two cells together, is above 0; no trade fails it.
+ *  - B1: the weekly net R summed over the cells, with N and V from the ledger (N is never below the number of
+ *    parameter sets run by the group's cells).
+ *  - B2: one matrix, a column per parameter set, each column the weekly sum over the cells of that set's training R on
+ *    the non-overlapping training windows (folds 1, 5, 9, ...); S = 16.
+ *  - B3: the pooled weekly R against the pooled random-entry weekly series (primary model); 10,000 resamples, seed 1.
+ *  - C1 to C4: the combined account's daily return is the cells' summed USD P&L over their summed equity at the
+ *    previous daily point; every cell starts every test window with the same USD 1,000,000, so a window edge makes no
+ *    return and a flat fold adds zeros. The Sharpe ratio is annualised with sqrt(252). C3 is by calendar year.
+ *
+ * Reads run folders and the ledger and writes nothing; the command (scripts/eval/futures-score.js) writes the file.
+ * Backtest evaluation only: nothing here places an order or talks to an exchange.
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const stats = require('./overfitting');
+const score = require('./score');
+const stitched = require('./stitchedscore');
+const trialsLib = require('./trials');
+const wft = require('./walkforward-trials');
+const RB = require('./riskbar');
+const R = require('./riskbar-read');
+const HistoricalDataConnector = require('./historicalconnector');
+const {seededRandom} = require('./metrics');
+const {buildFolds, configHash} = require('./walkforward');
+const {trainingMatrix, B2_BLOCKS, MAX_B2_FOLDS} = require('./walkforward-pbo');
+
+const FUTURES_SCORE_VERSION = 1;
+/** Trade dates in a year: the annualisation of C1 and C4 (section 6, row "C1 to C4"). */
+const DAYS_PER_YEAR = 252;
+/** Every cell starts every window with the same equity (section 1, "Starting equity"); the returns are ratios. */
+const START_EQUITY_USD = 1000000;
+const PREREGISTRATION = 'docs/go-no-go/preregistration-futures.md, section 6';
+const ROOTS = Object.freeze(['ES', 'NQ', 'GC']);
+const PRESETS = Object.freeze(['daily', 'hourly']);
+/** The six cells, in the order the pooled trades and series are built (it fixes only the order of exact ties). */
+const CELLS = Object.freeze(ROOTS.flatMap(root => PRESETS.map(preset => Object.freeze({root, preset,
+    key: `${root.toLowerCase()}-${preset}`}))));
+const SEED = stats.DEFAULTS.seed;
+
+class FuturesScoreError extends Error {
+    constructor(message, code) {
+        super(message);
+        this.name = 'FuturesScoreError';
+        this.code = code;
+    }
+}
+
+const finite = Number.isFinite;
+const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+
+/** One criterion in the form the stitched score prints: a criterion that cannot be computed has a null value. */
+function criterion(id, name, pass, value, threshold, comparison, detail) {
+    return {id, name, pass: pass === true, value: finite(value) ? value : null, threshold, comparison,
+        detail: detail || null};
+}
+
+const notComputable = (id, name, threshold, comparison, why) =>
+    criterion(id, name, false, null, threshold, comparison, `not computable: ${why}`);
+
+// ---------------------------------------------------------------------------------------------------------
+// Series of a group of cells
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * Add the weekly series of several cells, week by week. Every series must cover the same weeks.
+ * @param {Array<{status: string, week_start?: string, values?: number[], reason?: string, detail?: string}>} list
+ *        `wft.stitchedSeries` results
+ * @returns {{status: 'ok', week_start: string, values: number[], weeks: number} | {status: 'cannot_compute', ...}}
+ */
+function sumWeekly(list) {
+    const bad = list.find(s => s.status !== 'ok');
+    if (bad) return {status: 'cannot_compute', reason: bad.reason, detail: bad.detail};
+    const first = list[0];
+    if (list.some(s => s.week_start !== first.week_start || s.values.length !== first.values.length)) {
+        return {status: 'cannot_compute', reason: 'misaligned_weeks',
+            detail: 'the cells do not cover the same weeks'};
+    }
+    const values = first.values.map((_, i) => Math.round(sum(list.map(s => s.values[i])) * 1e6) / 1e6);
+    return {status: 'ok', week_start: first.week_start, values, weeks: values.length};
+}
+
+/**
+ * The combined account's daily returns (section 6, row "C1 to C4"). Inside each test window every cell starts with
+ * START_EQUITY_USD and keeps its own equity from its own daily returns; on each daily point of any cell, the return is
+ * the cells' summed USD P&L over their summed equity at the previous point (a cell with no point that day has no P&L).
+ * The windows are joined in fold order, so the equity reset at a window edge makes no return.
+ * @param {Array<{segments: Array, returns: Array<{time, r}>}>} seriesList  the cells' joined test series
+ *        (riskbar-read.readWalkForward), flat folds already filled with zeros
+ * @returns {{from_ms, to_ms, returns, segments}}  as riskbar.joinSegments
+ * @throws {RiskBarError} when the cells' windows differ or a window has no daily return
+ */
+function combineAccounts(seriesList) {
+    const windows = seriesList[0].segments.map(s => ({from_ms: s.from_ms, to_ms: s.to_ms}));
+    for (const s of seriesList) {
+        if (s.segments.length !== windows.length || s.segments.some((g, k) => g.from_ms !== windows[k].from_ms ||
+            g.to_ms !== windows[k].to_ms)) {
+            throw new RB.RiskBarError('the cells do not share their test windows', 'NOT_ALIGNED');
+        }
+    }
+    const segments = windows.map((w, k) => {
+        const byTime = seriesList.map(s => new Map(s.returns.filter(x => x.time > w.from_ms && x.time <= w.to_ms)
+            .map(x => [x.time, x.r])));
+        const times = Array.from(new Set(byTime.flatMap(m => Array.from(m.keys())))).sort((a, b) => a - b);
+        const equity = seriesList.map(() => START_EQUITY_USD);
+        const returns = times.map(time => {
+            let before = 0;
+            let pnl = 0;
+            byTime.forEach((m, i) => {
+                const r = m.has(time) ? m.get(time) : 0;
+                before += equity[i];
+                pnl += equity[i] * r;
+                equity[i] *= 1 + r;
+            });
+            return {time, r: before > 0 ? Math.max(pnl / before, -1) : -1};
+        });
+        // A window edge that is not a trade-date close (futuresdaily.js) ends the window's last return before the edge
+        return {fold: k + 1, from_ms: w.from_ms, to_ms: w.to_ms, returns,
+            last_ms: returns.length ? returns[returns.length - 1].time : undefined};
+    });
+    return RB.joinSegments(segments);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// B1 to B3
+// ---------------------------------------------------------------------------------------------------------
+
+/** B1: the deflated Sharpe ratio of the group's weekly net R, N and V from the ledger. */
+function criterionB1(weekly, cells, ledger) {
+    const name = 'deflated_sharpe_ratio';
+    const threshold = stats.THRESHOLDS.dsr_min;
+    if (weekly.status !== 'ok') return {criterion: notComputable('B1', name, threshold, '>=', weekly.reason)};
+    const trials = Math.max(ledger.n, sum(cells.map(c => c.candidates)));
+    let d;
+    try {
+        d = stats.deflatedSharpe({weekly: weekly.values, trials, trialSharpes: ledger.trialSharpes});
+    } catch (error) {
+        if (!(error instanceof stats.StatsError)) throw error;
+        return {criterion: notComputable('B1', name, threshold, '>=', error.message)};
+    }
+    const detail = d.status === 'ok' ? `N ${d.trials}, V ${d.variance}, ${d.weeks} weeks, SR0 ` +
+        `${d.expected_max_sharpe}` : `not computable: ${d.reason}: ${d.detail}`;
+    return {criterion: criterion('B1', name, d.status === 'ok' && d.passes, d.value, threshold, '>=', detail),
+        statistic: d};
+}
+
+/** The cells' training matrices added column by column: the pooled B2 matrix (section 6, row B2). */
+function pooledTraining(cells) {
+    const bad = cells.find(c => c.training.reason);
+    if (bad) return {reason: bad.training.reason, detail: `${bad.key}: ${bad.training.detail}`};
+    const first = cells[0].training;
+    const same = cells.every(c => c.candidates === cells[0].candidates &&
+        JSON.stringify(c.training.layout.training_folds) === JSON.stringify(first.layout.training_folds) &&
+        c.training.values.every(col => col.length === first.values[0].length));
+    if (!same) {
+        return {reason: 'misaligned_weeks', detail: 'the cells do not have the same parameter sets and training ' +
+            'windows'};
+    }
+    const values = first.values.map((col, j) => col.map((_, i) =>
+        Math.round(sum(cells.map(c => c.training.values[j][i])) * 1e6) / 1e6));
+    return {values, layout: first.layout};
+}
+
+/** B2: the probability of backtest overfitting of the group's training matrix, S = 16. */
+function criterionB2(cells) {
+    const name = 'probability_of_backtest_overfitting';
+    const threshold = stats.THRESHOLDS.pbo_max;
+    const matrix = pooledTraining(cells);
+    if (matrix.reason) return {criterion: notComputable('B2', name, threshold, '<=', matrix.reason)};
+    const out = stats.backtestOverfitting(matrix.values, {blocks: B2_BLOCKS, random: seededRandom(SEED + 1)});
+    if (out.status !== 'ok') {
+        return {criterion: notComputable('B2', name, threshold, '<=', `${out.reason}: ${out.detail}`),
+            statistic: out};
+    }
+    out.logit_summary = stats.summariseLogits(out.logits);
+    delete out.logits;
+    Object.assign(out, matrix.layout);
+    const detail = `${out.parameter_sets} parameter sets, ${out.weeks} weeks (used ${out.weeks_used}), S ` +
+        `${out.blocks}, ${out.combinations} combinations, training folds ${out.training_folds.join(', ')}`;
+    return {criterion: criterion('B2', name, out.passes, out.value, threshold, '<=', detail), statistic: out};
+}
+
+/** B3: Hansen's SPA test of the group's weekly R against its random-entry weekly series; one model. */
+function criterionB3(weekly, bench) {
+    const name = 'spa_against_random_entry';
+    const threshold = stats.THRESHOLDS.spa_p_max;
+    if (weekly.status !== 'ok') return {criterion: notComputable('B3', name, threshold, '<=', weekly.reason)};
+    if (bench.status !== 'ok') {
+        return {criterion: notComputable('B3', name, threshold, '<=', `random-entry series: ${bench.reason}`)};
+    }
+    if (bench.week_start !== weekly.week_start || bench.values.length !== weekly.values.length) {
+        return {criterion: notComputable('B3', name, threshold, '<=', 'the random-entry weeks differ from the ' +
+            'strategy\'s')};
+    }
+    const out = stats.superiorPredictiveAbility({differentials: [weekly.values.map((v, i) => v - bench.values[i])],
+        random: seededRandom(SEED)});
+    if (out.status !== 'ok') {
+        return {criterion: notComputable('B3', name, threshold, '<=', `${out.reason}: ${out.detail}`),
+            statistic: out};
+    }
+    const detail = `${out.weeks} weeks, block length ${out.block_length}, ${out.reps} resamples, lower ` +
+        `${out.p_lower}, upper ${out.p_upper}`;
+    return {criterion: criterion('B3', name, out.passes, out.value, threshold, '<=', detail), statistic: out};
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// C1 to C4
+// ---------------------------------------------------------------------------------------------------------
+
+/** C1 to C4 on the combined account of a group of cells, annualised with sqrt(252). */
+function criteriaC(cells) {
+    const fails = (why) => ['C1', 'C2', 'C3', 'C4'].map(id => notComputable(id, 'combined_account', null, null,
+        why));
+    let series;
+    try {
+        series = combineAccounts(cells.map(c => c.series));
+    } catch (error) {
+        if (!(error instanceof RB.RiskBarError)) throw error;
+        return {criteria: fails(error.message)};
+    }
+    const m = RB.metricsOf(series, DAYS_PER_YEAR);
+    const halts = {halts: cells.flatMap(c => c.halts.map(h => Object.assign({cell: c.key}, h))), reason: null};
+    const c1 = RB.criterionC1(series, m, DAYS_PER_YEAR);
+    const c2 = RB.criterionC2(series, halts, m);
+    const c3 = RB.criterionC3(series);
+    let c4;
+    const missing = cells.find(c => !c.doubled.series);
+    if (missing) {
+        c4 = RB.criterionC4(null, `${missing.key}: ${missing.doubled.missing}`, DAYS_PER_YEAR);
+    } else {
+        try {
+            c4 = RB.criterionC4(combineAccounts(cells.map(c => c.doubled.series)), null, DAYS_PER_YEAR);
+        } catch (error) {
+            if (!(error instanceof RB.RiskBarError)) throw error;
+            c4 = RB.criterionC4(null, error.message, DAYS_PER_YEAR);
+        }
+    }
+    const sharpe = 'Sharpe ratio minus 1.96 standard errors';
+    const rows = [
+        criterion('C1', sharpe, c1.pass, c1.value, 0, '>', c1.reason || `sqrt(${DAYS_PER_YEAR}), ` +
+            `${c1.inputs.daily_returns} daily returns`),
+        criterion('C2', 'max_drawdown_and_no_halt', c2.pass, c2.value, RB.C2_MAX_DRAWDOWN, '<=', c2.reason),
+        criterion('C3', 'year_share_of_log_return', c3.pass, c3.value, RB.C3_MAX_YEAR_SHARE, '<=', c3.reason),
+        criterion('C4', 'sharpe_at_doubled_costs', c4.pass, c4.value, 0, '>=', c4.reason),
+    ];
+    return {criteria: rows, metrics: m};
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// One group of cells
+// ---------------------------------------------------------------------------------------------------------
+
+const exitOrder = (a, b) => a.t.exit_ms - b.t.exit_ms || a.t.entry_ms - b.t.entry_ms || a.ci - b.ci ||
+    a.t.trade_id - b.t.trade_id;
+
+/** Trades of several cells in exit-time order (ties: entry time, then the cell's place in CELLS, then trade id). */
+const pooledTrades = (cells, pick) => cells.flatMap((c, ci) => pick(c).map(t => ({t, ci}))).sort(exitOrder)
+    .map(x => x.t);
+
+/**
+ * Everything of section 6 for one group of cells: A1 to A7 from the stitched score of the pooled trades, B1 to B3 and
+ * C1 to C4. A8 is added by `scoreFuturesCells`, which knows the instruments.
+ * @param {string} label
+ * @param {string} kind  `pooled`, `instrument` or `cell`
+ * @param {Array<Object>} cells  prepared cells (see `readCell`)
+ * @param {{n: number, trialSharpes: number[]}} ledger
+ * @returns {Object} {label, kind, cells, trades, total_r, expectancy_r, status, criteria, passes, statistics, checks}
+ */
+function scoreGroup(label, kind, cells, ledger) {
+    const periods = cells[0].periods;
+    const cfg = score.resolveConfig();
+    const trades = pooledTrades(cells, c => c.trades);
+    const random = stitched.stitchRuns({
+        random_entry: cells.flatMap(c => c.random.random_entry),
+        entry_cost_bound: cells.flatMap(c => c.random.entry_cost_bound),
+    }, cells[0].seedCount);
+    const own = score.measure(score.splitOutOfSample(trades, periods).used, cfg);
+    const checks = stitched.mergeChecks(cells.flatMap(c => c.checkLists));
+    checks.push(...stitched.mergeChecks([cells.flatMap(c => c.configChecks).map(c =>
+        Object.assign({}, c, {name: 'costs2x_walkforward_config'}))]));
+    checks.push({name: 'stitched_baselines_computed', ok: true, detail: null},
+        {name: 'halt_log_read', ok: true, detail: null});
+    const halts = cells.flatMap(c => c.halts.map(h => Object.assign({cell: c.key}, h)));
+    const verdict = score.scoreRun({trades, outOfSample: periods, halts, verification: {checks},
+        baselines: {random_entry: random.random_entry, entry_cost_bound: random.entry_cost_bound,
+            strategy: {trades: own.n, expectancy_r: own.expectancy_r}},
+        costs2x: {trades: pooledTrades(cells, c => c.trades2)}});
+    const a = stitched.criteria(verdict);
+
+    const weekly = sumWeekly(cells.map(c => c.weekly));
+    const bench = sumWeekly(cells.map(c => c.bench));
+    const b1 = criterionB1(weekly, cells, ledger);
+    const b2 = criterionB2(cells);
+    const b3 = criterionB3(weekly, bench);
+    const c = criteriaC(cells);
+    const all = a.concat([b1.criterion, b2.criterion, b3.criterion], c.criteria);
+    const failed = all.filter(x => !x.pass).map(x => x.id);
+    return {
+        label, kind, cells: cells.map(x => x.key), trades: own.n, total_r: own.total_r,
+        expectancy_r: own.expectancy_r, status: verdict.status, summary: verdict.summary,
+        sample: verdict.sample, criteria: all, failed, passes: failed.length === 0 && verdict.status !== 'input_error',
+        checks: verdict.checks.filter(x => !x.ok),
+        statistics: {dsr: b1.statistic || null, pbo: b2.statistic || null, spa: b3.statistic || null,
+            costs_doubled: verdict.costs_doubled, bootstrap: own.bootstrap, risk: c.metrics || null,
+            random_entry: {random_entry: random.random_entry, entry_cost_bound: random.entry_cost_bound}},
+    };
+}
+
+/** A8: the instrument's OOS total R, its cells together, above 0; no trade fails. */
+function criterionA8(group) {
+    const ok = group.trades > 0 && finite(group.total_r) && group.total_r > 0;
+    return criterion('A8', 'instrument_total_r', ok, group.total_r, 0, '>', `${group.trades} trades`);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Reading the cells
+// ---------------------------------------------------------------------------------------------------------
+
+/** The random-entry weekly series of a test run (its baselines.json), or null when it is missing or not its own. */
+function benchmarkReader(wfDir) {
+    const runs = path.join(path.resolve(wfDir), 'runs');
+    return (row) => {
+        let b;
+        try {
+            const dir = stitched.folderOf(runs, row.run_id, 'a test run id');
+            b = JSON.parse(fs.readFileSync(path.join(dir, 'baselines.json'), 'utf8'));
+        } catch (error) {
+            return null;
+        }
+        if (b.run_id !== row.run_id || b.ledger_sha256 !== row.ledger_sha256) return null;
+        const w = b.random_entry && b.random_entry.weekly_mean_r;
+        return w && Array.isArray(w.values) ? w : null;
+    };
+}
+
+/** The cell's B2 columns: its parameter sets' training weeks on the non-overlapping training windows. */
+function trainingOf(wf, config) {
+    const cannot = (detail) => ({reason: 'training_fold_table_missing', detail});
+    if (!configHash(config).startsWith(wf.config12)) {
+        return cannot('config.json does not belong to this walk-forward (its hash does not start with the ledger\'s)');
+    }
+    if (wf.folds > MAX_B2_FOLDS) return {reason: 'too_many_folds', detail: `${wf.folds} folds`};
+    const folds = buildFolds(config);
+    if (folds.length !== wf.folds) return cannot('config.json gives another number of folds than the ledger');
+    const m = trainingMatrix(wf, folds, B2_BLOCKS * stats.DEFAULTS.minBlockWeeks);
+    return m.reason ? {reason: m.reason, detail: m.detail, layout: m.layout} : {layout: m.layout, values: m.values};
+}
+
+/**
+ * Read one cell: its walk-forward folder, doubled-cost output and log, as `readWalkForwardCell` does for one
+ * walk-forward, and what the pooled criteria need besides: the random entry of each test run, the weekly series, the
+ * training columns, the joined USD daily series and the same for the doubled-cost runs. Reads only.
+ * @param {{key, root, preset}} cell
+ * @param {{walkForward: string, costs2x: string, log: string, config12?: string}} spec
+ * @param {Object} options  as `scoreFuturesCells`
+ */
+function readCell(cell, spec, options) {
+    let logText;
+    try {
+        logText = fs.readFileSync(spec.log, 'utf8');
+    } catch (error) {
+        throw new FuturesScoreError(`The log of ${cell.key} (${spec.log}) cannot be read (${error.message})`, 'NO_LOG');
+    }
+    const read = stitched.readWalkForwardCell(spec.walkForward, spec.costs2x,
+        Object.assign({}, options, {logText, config12: spec.config12}));
+    const loadHistory = options.loadHistory || HistoricalDataConnector.loadHistory;
+    const source = R.readWalkForward(spec.walkForward, {loadHistory});
+    const doubled = R.readWalkForwardCosts2x(source, spec.costs2x, {loadHistory});
+    const seedCount = options.seeds === undefined ? stitched.SEEDS : options.seeds;
+    const wf = read.wf;
+    return {
+        key: cell.key, root: cell.root, preset: cell.preset, id: wf.id, config12: wf.config12,
+        folds: wf.folds, candidates: wf.candidates, periods: read.periods, halts: read.halts,
+        checkLists: read.checkLists, configChecks: read.configChecks, trades: read.trades,
+        trades2: read.trades2, seedCount,
+        random: stitched.randomEntryPerRun(read.foldInputs, seedCount),
+        weekly: wft.stitchedSeries(wf), bench: wft.stitchedSeries(wf, benchmarkReader(spec.walkForward)),
+        training: trainingOf(wf, source.config),
+        series: source.series, doubled: {series: doubled.btc, missing: doubled.missing},
+        inputs: {walk_forward_id: wf.id, walk_forward_config12: wf.config12, costs2x_id: read.c2.id,
+            costs2x_writer: read.c2.writer, costs2x_sha256: stitched.sha256(read.c2Text),
+            log_sha256: stitched.sha256(logText), test_halts: read.halts,
+            test_trials: read.foldInputs.map(f => f.trial_id)},
+    };
+}
+
+/** N, and the Sharpe ratios behind V, from the ledger: the same pool every walk-forward's B1 reads. */
+function ledgerContext(trialsDir) {
+    const view = trialsLib.loadLedgers(trialsDir);
+    if (!view.ok) throw new FuturesScoreError(`The trial ledger does not verify: ${view.error}`, 'LEDGER');
+    const list = trialsLib.buildTrials(view);
+    const counts = trialsLib.countTrials(list);
+    const table = trialsLib.summaryTable(list);
+    const keys = trialsLib.configurationKeys(table);
+    const rows = table.map((row, i) => Object.assign({}, row, {configurationKey: keys[i]}));
+    const pool = stats.dispersionPool(rows, wft.groupWalkForwards(rows));
+    return {n: counts.overall.distinct_configurations, trialSharpes: pool.sharpes, dispersion: {used: pool.used,
+        all_windows: pool.all_windows, one_per_set: pool.one_per_set}};
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The whole score
+// ---------------------------------------------------------------------------------------------------------
+
+/** The six cells must share their test windows, folds and parameter sets: one test, one fold layout. */
+function checkSameShape(cells) {
+    const shape = (c) => JSON.stringify([c.periods, c.folds, c.candidates]);
+    const odd = cells.find(c => shape(c) !== shape(cells[0]));
+    if (odd) {
+        throw new FuturesScoreError(`${odd.key} does not have the test windows, folds and parameter sets of ` +
+            `${cells[0].key}: the six cells are one test with one fold layout`, 'SHAPE');
+    }
+}
+
+/**
+ * Score prepared cells (the six of `CELLS`, in that order).
+ * @returns {Object} the contents of futures-score.json, without the id and writer
+ */
+function scoreCells(cells, ledger) {
+    checkSameShape(cells);
+    const pooled = scoreGroup('pooled (six cells)', 'pooled', cells, ledger);
+    const instruments = ROOTS.map(root => {
+        const group = scoreGroup(root, 'instrument', cells.filter(c => c.root === root), ledger);
+        const a8 = criterionA8(group);
+        group.criteria.splice(7, 0, a8);
+        group.passes = group.passes && a8.pass;
+        if (!a8.pass) group.failed.push('A8');
+        return group;
+    });
+    const a8 = instruments.map(g => Object.assign({instrument: g.label}, g.criteria.find(x => x.id === 'A8')));
+    const a8all = criterion('A8', 'instrument_total_r', a8.every(x => x.pass), null, 0, '>',
+        a8.map(x => `${x.instrument} ${x.pass ? 'pass' : 'FAIL'} (${x.detail}, total R ${x.value})`).join('; '));
+    pooled.criteria.splice(7, 0, a8all);
+    if (!a8all.pass) pooled.failed.push('A8');
+    pooled.passes = pooled.passes && a8all.pass;
+    const perCell = cells.map(c => scoreGroup(c.key, 'cell', [c], ledger));
+    const inputError = pooled.status === 'input_error';
+    return {
+        version: FUTURES_SCORE_VERSION, kind: 'futures_score', preregistration: PREREGISTRATION,
+        decides: 'the pooled result of the six cells, with A8 (each instrument); every other figure is information',
+        status: inputError ? 'input_error' : (pooled.passes ? 'pass' : 'fail'), passes: pooled.passes,
+        failed: pooled.failed, a8, pooled, instruments, cells: perCell, days_per_year: DAYS_PER_YEAR,
+        ledger: {n: ledger.n, dispersion: ledger.dispersion},
+        inputs: Object.fromEntries(cells.map(c => [c.key, c.inputs])),
+    };
+}
+
+/**
+ * Score the futures test from the six cells' folders.
+ * @param {Array<{cell: string, walkForward: string, costs2x: string, log: string, config12?: string}>} specs
+ *        one per cell of `CELLS` (`cell` is its key, such as `es-daily`)
+ * @param {Object} options
+ * @param {string} [options.trialsDir]  the ledger folder (default: the repo's)
+ * @param {function} [options.loadHistory]  bar loader (tests only; default: the guarded one)
+ * @param {number} [options.seeds]  tests only: the command never changes the seed count
+ * @param {Object} [options.reference], [options.evalDir], [options.holdoutReference]  as scoreWalkForwardFolders
+ * @returns {Object} the contents of futures-score.json, without the id and writer
+ */
+function scoreFuturesCells(specs, options = {}) {
+    const keys = CELLS.map(c => c.key);
+    const given = specs.map(s => s.cell);
+    const missing = keys.filter(k => !given.includes(k));
+    const extra = given.filter((k, i) => !keys.includes(k) || given.indexOf(k) !== i);
+    if (missing.length || extra.length) {
+        throw new FuturesScoreError(`The test has exactly six cells (${keys.join(', ')}), each once. Missing: ` +
+            `${missing.join(', ') || 'none'}; unknown or repeated: ${extra.join(', ') || 'none'}`, 'CELLS');
+    }
+    const cells = CELLS.map(cell => readCell(cell, specs.find(s => s.cell === cell.key), options));
+    return scoreCells(cells, ledgerContext(options.trialsDir));
+}
+
+const fix = (x) => (finite(x) ? x.toFixed(3) : 'n/a');
+
+/** The lines the command prints for a result: the verdict, then every criterion of every group. */
+function renderLines(result) {
+    const lines = [];
+    const word = result.status === 'input_error' ? 'INPUT ERROR' : (result.passes ? 'PASS' : 'FAIL');
+    lines.push(`POOLED OUT-OF-SAMPLE RESULT (decides, with A8): ${word}` +
+        (result.failed.length ? `; failed: ${result.failed.join(', ')}` : ''));
+    const block = (g, title) => {
+        lines.push(`${title}: ${g.trades} trades, total R ${fix(g.total_r)}, mean R ${fix(g.expectancy_r)}`);
+        for (const c of g.criteria) {
+            lines.push(`  ${c.pass ? 'pass' : 'FAIL'} ${c.id} ${c.name}: value ${fix(c.value)}, needs ` +
+                `${c.comparison} ${fix(c.threshold)}${c.detail ? ` (${c.detail})` : ''}`);
+        }
+        for (const c of g.checks) lines.push(`  INPUT ${c.name}: ${c.detail}`);
+    };
+    block(result.pooled, 'POOLED');
+    for (const g of result.instruments) block(g, `INSTRUMENT ${g.label} (information; decides only through A8)`);
+    for (const g of result.cells) block(g, `CELL ${g.label} (information)`);
+    return lines;
+}
+
+module.exports = {
+    scoreFuturesCells, scoreCells, scoreGroup, readCell, ledgerContext, combineAccounts, sumWeekly, pooledTrades,
+    criterionA8, criterionB1, criterionB2, criterionB3, criteriaC, renderLines, benchmarkReader, trainingOf,
+    FuturesScoreError, CELLS, ROOTS, PRESETS, DAYS_PER_YEAR, START_EQUITY_USD, FUTURES_SCORE_VERSION, PREREGISTRATION,
+};

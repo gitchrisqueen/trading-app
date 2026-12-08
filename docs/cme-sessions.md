@@ -108,7 +108,7 @@ market order of rule 5.6 stay there.
 - **Fade candidate (rule 5.5).** `gapCandidate(setup, {zones, trend, allowed})` returns a sell for a gap up whose open
   is inside a supply zone (lines inclusive, either order) and the mirror buy. `allowed.SELL` and `allowed.BUY` are the
   trade-matrix answers (rule 4.3), passed in. A sell needs a DOWN, STRONGDOWN or SIDEWAYS trend, a buy UP, STRONGUP or
-  SIDEWAYS; any other value, an unknown trend included, gives none. The record carries `orderTime`, the start of the
+  SIDEWAYS (STRONGUP and STRONGDOWN count as UP and DOWN, coordinator ruling 2026-12-08); any other value, an unknown trend included, gives none. The record carries `orderTime`, the start of the
   bar after the open bar (08:31 CT with an 08:30 bar), which is the fill time of a market order in rule 5.6.
 - **First hour (rule 5.7).** `firstHour` holds the open, high, low and close of the 08:30 to 09:29 CT bars.
   **No look-ahead:** `availableFromMs` is 09:30 CT, and `firstHourAt(setup, barTime)` returns null for any bar that
@@ -120,8 +120,11 @@ market order of rule 5.6 stay there.
   `buildSessionBars` takes. An early close at or before 08:30 CT leaves no RTH; one before 09:30 CT keeps the gap
   but gives no first-hour range. Section 5 says nothing more, and the calendar's early-close times are still
   unverified (see above).
-- **Limits.** A first bar later than 08:31 CT is still taken as the open, and its order time follows it; section 5
-  sets no cap, so none is invented. Minutes with no trade print no record, so a quiet open can be late.
+- **Late open (coordinator ruling 2026-12-08).** A trade date whose first RTH bar starts after 08:35 CT has no gap
+  setup: `lateOpen` is true, `gapDirection` is null and `gapCandidate` gives none. A first bar at 08:35 CT exactly
+  still counts. The date keeps its record, its first hour and its close, so the next date's prior close is unchanged.
+- **Limits.** Minutes with no trade print no record, so a quiet open can be late; past 08:35 CT that day has no gap
+  setup.
 
 ```js
 const {buildSetups, dailyAtrBefore, gapCandidate, firstHourAt} = require('./src/backtest/cmesetups');

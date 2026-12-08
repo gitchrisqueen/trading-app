@@ -405,10 +405,13 @@ function createClient({
 const emptyOrMissing = (dir) => !fs.existsSync(dir) || fs.readdirSync(dir).length === 0;
 
 /** Converts the raw files in `rawDir` into the dataset in `settings.out`. `fetchInfo` goes into the manifest. */
-function convertRaw(settings, requests, rawDir, fetchInfo) {
+function convertRaw(settings, requests, rawDir, fetchInfo, log = () => {}) {
   const raw = (r) => path.join(rawDir, r.root, r.name);
   const defs = new Map();
+  defs.expirationChanges = [];
+  defs.reused = { count: 0, everOutright: [] };
   const settlements = [];
+  settlements.dropped = {};
   const bars = new Map();
   bars.dropped = 0;
   for (const root of settings.roots) {
@@ -416,10 +419,25 @@ function convertRaw(settings, requests, rawDir, fetchInfo) {
     const lines = (schema) => mine.filter((x) => x.schema === schema).map((x) => futures.readLines(raw(x)));
     const defsOfRoot = futures.loadDefinitions(lines('definition')[0], [root]);
     defsOfRoot.forEach((v, k) => defs.set(k, v));
+    for (const c of defsOfRoot.expirationChanges) {
+      defs.expirationChanges.push(c);
+      log(`expiration change: ${c.contract} (id ${c.instrument_id}) ${c.old_expiration} to ${c.new_expiration}, ` +
+        `recorded ${c.changed_at}; the later one is used`);
+    }
+    // Instrument ids reused over time (#483): each bar and settlement goes to the version active at its time.
+    defs.reused.count += defsOfRoot.reused.count;
+    defs.reused.everOutright.push(...defsOfRoot.reused.everOutright);
+    if (defsOfRoot.reused.count > 0) {
+      log(`${root}: ${defsOfRoot.reused.count} instrument ids reused over time, ` +
+        `${defsOfRoot.reused.everOutright.length} of them an outright at some time (listed in the manifest)`);
+    }
     for (const chunk of lines('ohlcv-1m')) futures.addBars(chunk, defsOfRoot, bars);
     const st = futures.loadSettlements(lines('statistics')[0], defsOfRoot);
     settlements.push(...st);
     settlements.notFinal = (settlements.notFinal || 0) + st.notFinal;
+    for (const [reason, n] of Object.entries(st.dropped)) {
+      settlements.dropped[reason] = (settlements.dropped[reason] || 0) + n;
+    }
   }
   return futures.writeDataset({
     outDir: settings.out,
@@ -566,6 +584,23 @@ async function streamToFile(stream, part, limit) {
 }
 
 /**
+ * The data file of a finished batch job. The real file list (2026-12-08) holds six files for one `ohlcv-1m` job:
+ * `manifest.json`, `condition.json`, `metadata.json`, `<prefix>.ohlcv-1m.csv` (the data), `<prefix>.symbology.json`
+ * and `<prefix>.symbology.csv`. So a bare `.csv` test is wrong (it also counts the symbology file): the data file is
+ * the one whose name ends `.<schema>.csv`. Any other count stops the run before a download. The other files are
+ * ignored and not saved.
+ */
+function selectBatchDataFile(list, schema, jobId) {
+  const suffix = `.${schema}.csv`.toLowerCase();
+  const files = (Array.isArray(list) ? list : [])
+    .filter((f) => f && typeof f.filename === 'string' && f.filename.toLowerCase().endsWith(suffix));
+  if (files.length !== 1) {
+    throw new Error(`batch job ${jobId} lists ${files.length} files ending ${suffix}, expected 1; nothing downloaded`);
+  }
+  return files[0];
+}
+
+/**
  * Runs the whole job and returns { total, requests, manifest }. `deps` (tests) can set client, apiKey, now, log.
  * With --convert-only it makes no request and needs no key: it rebuilds <out> from a complete <out>.raw.
  */
@@ -587,7 +622,7 @@ async function run(options, deps = {}) {
         missing.length > 0 ? missing[0].name : FETCH_INFO_FILE}); run the fetch again`);
     }
     const info = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
-    const manifest = convertRaw(settings, requests, rawDir, { ...info, converted_only: true });
+    const manifest = convertRaw(settings, requests, rawDir, { ...info, converted_only: true }, log);
     log(`rebuilt ${manifest.summary.contracts} contracts from ${rel(rawDir)} with no request`);
     return { total: info.total_cost_usd, requests, manifest };
   }
@@ -674,11 +709,8 @@ async function run(options, deps = {}) {
         log(`submitted batch job ${r.jobId} for ${keyOf(r)} (saved in ${JOBS_FILE})`);
       }
       await waitForJob(client, r.jobId, { sleep, log, pollMs: deps.pollMs, maxPolls: deps.maxPolls });
-      const files = (await client.listFiles(r.jobId)).filter((f) => f && /\.csv$/i.test(f.filename));
-      if (files.length !== 1) {
-        throw new Error(`batch job ${r.jobId} lists ${files.length} CSV files, expected 1; nothing downloaded`);
-      }
-      const got = await client.downloadFile(files[0], finalPath(r));
+      const dataFile = selectBatchDataFile(await client.listFiles(r.jobId), r.schema, r.jobId);
+      const got = await client.downloadFile(dataFile, finalPath(r));
       log(`downloaded ${keyOf(r)} from job ${r.jobId}: ${got.bytes} bytes, ` +
         `${got.hashChecked ? 'sha256 checked' : 'no sha256 in the file list'}`);
     }
@@ -695,7 +727,7 @@ async function run(options, deps = {}) {
     })),
   };
   fs.writeFileSync(path.join(rawDir, FETCH_INFO_FILE), `${JSON.stringify(info, null, 2)}\n`);
-  const manifest = convertRaw(settings, requests, rawDir, info);
+  const manifest = convertRaw(settings, requests, rawDir, info, log);
   const { contracts, bar_rows: barRows } = manifest.summary;
   log(`wrote ${contracts} contracts, ${barRows} bar rows to ${rel(settings.out)}`);
   return { total, requests, manifest };
@@ -717,5 +749,5 @@ if (require.main === module) {
 
 module.exports = {
   parseArgs, resolveOptions, planRequests, requestParams, createClient, run, redactor, httpsFetch, openLedger,
-  openJobs, waitForJob, checkAvailable, MAX_COST_CEILING_USD,
+  openJobs, waitForJob, checkAvailable, selectBatchDataFile, MAX_COST_CEILING_USD,
 };

@@ -71,10 +71,14 @@ candidate lists and grids accept only these overrides:
   `timeStopBars`, `partialTarget`.
 - The `ota` score mode's parameters: `otaLimitMinScore`, `otaConfirmMinScore`, `otaTimeMaxBars`, `otaProfitFullR`,
   `otaProfitPartR`, `otaStackGapFraction`. A candidate sets them only together with `scoreMode: 'ota'` (in the candidate
-  or in `base`); the run command refuses them otherwise.
+  or in `base`); a candidate that sets one on any other score mode is refused when the config loads, before any fold
+  runs (issue #458).
+- A `base` with `cmeFutures` (a CME futures root, [futures-run.md](futures-run.md)) needs no `data`; its folds start at
+  00:00 UTC on the first of a month (venue `cme`), its `to` may not pass 2025-12-01 (the futures holdout), and
+  `metrics.json` adds `futures`: the root, the instrument and the dataset manifest sha256 every window read.
 
 The walk-forward sets `from`, `to`, `family` and `purpose` for each run. The shared `base` sets the market and data
-(`data`, `datedFutures`, `instrument`, `instrumentSpec`, `venue`, `marketSetup`), costs and funding (`broker`, `fundingHistory`), and
+(`data`, `datedFutures`, `cmeFutures`, `instrument`, `instrumentSpec`, `venue`, `marketSetup`), costs and funding (`broker`, `fundingHistory`), and
 account (`startingEquityBTC`, `startingEquity`, `sizingMode`, `riskSizing`). Sizing changes position size, account risk
 and fee drag in R. The `legacy` sizing mode exists for A/B comparisons and has known defects.
 
@@ -184,6 +188,9 @@ folder, for example `fold 2 train, candidate c01 (run folder walkforward/<id>/ru
   `done`. `folds.json`, `trades.csv`, `equity.csv`, `metrics.json` and `report.md` are written only when every window
   has run, so a partial run has no result files to mistake for a result. (A kill leaves `status: running`: the last
   window listed is the last one that finished.)
+- A futures walk-forward stops with `DATA_CHANGED` at the first window that reads a different dataset manifest from the
+  windows before it (the data was fetched or converted again during the run). The message names the fold, role and
+  candidate; `progress.json` says `failed` and no result file is written ([futures-run.md](futures-run.md)).
 - In the ledger: every trial written stays, and counts. A window that was started and did not finish is an abandoned
   or `failed` trial (`npm run eval:trials`).
 - There is no resume. A rerun with the same `--id` is refused because the folder exists; a rerun with a new `--id` runs
