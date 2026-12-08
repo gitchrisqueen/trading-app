@@ -1,0 +1,59 @@
+# Template of the dashboard publisher's middle stage (issue #533; site/README.md). Copy it, replace every
+# <PLACEHOLDER> as in dashboard-publish-fetch.service, and install the copy beside the other stages.
+# It runs `scripts/dashboard/publish.sh --stage export`: scripts/dashboard/export.js, the only repository JavaScript
+# the publisher runs, and the source check. The fetch stage starts it on success; on success it starts the push stage.
+#
+#   <PAPER_STATE_DIR>   the carry paper test's state folder (the ledger); read only
+#   <WATCH_STATE_DIR>   the folder of the carry watcher's status file; read only
+#   <SHADOW_STATE_DIR>  the carry testnet account's state folder (the order log); read only
+#   <DENY_DIR>          the folder of the private denylist file; read only
+#   <NODE_PREFIX>       the folder that holds DASHBOARD_NODE, bound read-only (needed when it is under /home)
+#
+# This unit has no credential: no token source, no gh, no gh login file. It has no network (PrivateNetwork=, no
+# address family at all, every IP address denied), so it can reach no socket and no bus. The checkout and in/ are
+# read only, so the export cannot change publish.sh, .git/config, hooks, refs or objects that the push stage uses
+# next; out/ is the only folder it may write. The state folders are read only, so it cannot change a running test.
+# A real run refuses when the checkout or in/ is writable or the home folder's .config is visible: a user manager
+# that cannot create user namespaces skips the mount settings, and the export must then not run (site/README.md).
+
+[Unit]
+Description=Dashboard publish, stage 2 of 3: export dashboard.json (no credential, no network, no test state written)
+OnSuccess=dashboard-publish-push.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=300
+WorkingDirectory=<CHECKOUT>
+EnvironmentFile=<ENV_FILE>
+Environment=PATH=/usr/bin:/bin
+ExecStart=/bin/bash <CHECKOUT>/scripts/dashboard/publish.sh --stage export
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateTmp=yes
+BindReadOnlyPaths=<CHECKOUT>
+BindReadOnlyPaths=<STATE_DIR>
+BindPaths=<STATE_DIR>/out
+BindReadOnlyPaths=<PAPER_STATE_DIR>
+BindReadOnlyPaths=<WATCH_STATE_DIR>
+BindReadOnlyPaths=<SHADOW_STATE_DIR>
+BindReadOnlyPaths=<DENY_DIR>
+BindReadOnlyPaths=<NODE_PREFIX>
+ReadWritePaths=<STATE_DIR>/out
+ReadOnlyPaths=<CHECKOUT> <STATE_DIR> <PAPER_STATE_DIR> <WATCH_STATE_DIR> <SHADOW_STATE_DIR> <DENY_DIR>
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+IPAddressDeny=any
+InaccessiblePaths=-%t/bus -/run/dbus
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+UnsetEnvironment=GH_TOKEN GITHUB_TOKEN NODE_OPTIONS NODE_TLS_REJECT_UNAUTHORIZED NODE_EXTRA_CA_CERTS

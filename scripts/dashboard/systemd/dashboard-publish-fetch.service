@@ -1,0 +1,66 @@
+# Template of the dashboard publisher's first stage (issue #533; site/README.md). Copy it, replace every
+# <PLACEHOLDER>, and install the copy as a user unit beside the other two stages and dashboard-publish.timer.
+# It runs `scripts/dashboard/publish.sh --stage fetch`: the reviewed commit and the #418 body, with the credential
+# and the network, and no node. On success it starts the export stage.
+#
+#   <CHECKOUT>        a dedicated plain clone of this repository (its .git is a folder), used for nothing else
+#   <STATE_DIR>       the stages' state folder (in/ and out/), mode 0700, outside the checkout
+#   <ENV_FILE>        the EnvironmentFile, mode 0600, outside the checkout: DASHBOARD_REVIEWED_COMMIT,
+#                     DASHBOARD_STATE_DIR, DASHBOARD_PAPER_LEDGER, DASHBOARD_WATCH_STATUS, DASHBOARD_TESTNET_LOG,
+#                     DASHBOARD_DENYLIST and DASHBOARD_NODE. No credential: all three stages read it
+#   <GH_PATH>         the absolute path of gh
+#   <GH_PREFIX>       the folder that holds gh and its libraries, bound read-only (needed when it is under /home)
+#   <GH_HOSTS>        the gh login's hosts.yml (with the token-file source it is neither bound nor read)
+#   <TOKEN_SOURCE>    one line, the owner's choice (site/README.md, "The credential"):
+#                       BindReadOnlyPaths=<GH_HOSTS>   ExecStart reads the token with gh auth token at each run
+#                       EnvironmentFile=<TOKEN_FILE>   a file the owner writes, mode 0600, holding only GH_TOKEN=
+#
+# No repository JavaScript runs in this unit: it holds the credential. AF_UNIX is denied, so nothing in it can reach
+# the user or system bus (to start an unsandboxed unit) or another local socket; both buses are also made
+# inaccessible. No CapabilityBoundingSet=, PrivateDevices=, ProtectKernelModules=, ProtectKernelLogs= or ProtectClock=:
+# in a user manager each fails the start with 218/CAPABILITIES (scripts/forward/systemd/README.md).
+# The mount settings (ProtectSystem=, ProtectHome=, the binds, InaccessiblePaths=, ProtectProc=) need user namespaces;
+# a user manager that cannot create them skips them, so check them on the host first (site/README.md).
+
+[Unit]
+Description=Dashboard publish, stage 1 of 3: fetch the reviewed commit and the #418 body (no node, no test state)
+OnSuccess=dashboard-publish-export.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=300
+WorkingDirectory=<CHECKOUT>
+EnvironmentFile=<ENV_FILE>
+<TOKEN_SOURCE>
+Environment=PATH=/usr/bin:/bin
+Environment=DASHBOARD_GH=<GH_PATH>
+Environment=GH_CONFIG_DIR=/tmp/gh-config
+Environment=GH_NO_UPDATE_NOTIFIER=1
+Environment=GH_PROMPT_DISABLED=1
+ExecStart=/bin/sh -c 'if [ -z "$${GH_TOKEN:-}" ] && [ -f "$$0" ]; then \
+    GH_TOKEN="$$(GH_CONFIG_DIR="$${0%%/*}" <GH_PATH> auth token)" || GH_TOKEN=; fi; \
+    [ -n "$${GH_TOKEN:-}" ] || { echo "ALERT dashboard | no token from the token source, nothing run | \
+    check the token source as site/README.md says" >&2; exit 1; }; export GH_TOKEN; \
+    exec /bin/bash <CHECKOUT>/scripts/dashboard/publish.sh --stage fetch' <GH_HOSTS>
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateTmp=yes
+BindPaths=<CHECKOUT>
+BindPaths=<STATE_DIR>
+BindReadOnlyPaths=<GH_PREFIX>
+ReadWritePaths=<CHECKOUT> <STATE_DIR>
+InaccessiblePaths=-%t/bus -/run/dbus
+RestrictAddressFamilies=AF_INET AF_INET6
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+UnsetEnvironment=GITHUB_TOKEN NODE_OPTIONS GIT_SSL_NO_VERIFY GIT_CONFIG_GLOBAL GIT_CONFIG_PARAMETERS
