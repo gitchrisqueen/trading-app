@@ -165,10 +165,13 @@ relative path `data/cme`. Stop, and do not run, if any check below differs from 
    node scripts/data/fetch-databento-futures.js --to 2026-12-07 --max-cost-usd <limit> --price-only
    node scripts/data/fetch-databento-futures.js --to 2026-12-07 --max-cost-usd <limit>
    ```
+   If the fetch stops partway, add `--resume` (keeps the files that arrived).
 2. Check that the sha256 of `data/cme/manifest.json` (`sha256sum data/cme/manifest.json`) equals the one in the freeze
    block.
 3. Check that the sha256 of each config (`sha256sum backtests/futures-sd/*.walkforward.json`) equals the freeze block's.
-4. Print each fold table (no data is read, no trial is written) and check that every one shows 22 folds:
+4. Print each fold table (no data is read, no trial is written) and check that every one shows 22 folds. If the manifest
+   sha256, any config sha256 or a fold count other than 22 differs, stop and do not run any cell, and do not edit a
+   config or fetch again to make it match:
    ```bash
    npm run backtest:walkforward -- backtests/futures-sd/fsd-es-daily.walkforward.json --folds-only
    npm run backtest:walkforward -- backtests/futures-sd/fsd-es-hourly.walkforward.json --folds-only
@@ -182,8 +185,11 @@ relative path `data/cme`. Stop, and do not run, if any check below differs from 
 
 In this order, one at a time, with the ids, writers and log names of the pre-registration (section 6, "Runs, ids and
 caps"; the same names as the score command in [eval-futures-score.md](eval-futures-score.md)). Each runs under a
-24 h `timeout`. Do not pass `--quiet`: the scoring reads the log. `set -o pipefail` makes the pipeline
-fail when the walk-forward fails, not only when `tee` does.
+24 h `timeout`. Do not pass `--quiet`: the scoring reads the log. The trial ledger refuses a dirty working tree, so
+check first that `git status --porcelain` prints nothing (`fsd-logs/` and `fsd-scores/` are gitignored, like
+`walkforward/`).
+`set -o pipefail` makes the pipeline fail when the walk-forward fails, not only when `tee` does. **Run one cell at a
+time and read its exit code (`echo $?`) before starting the next**; do not paste the six as one block unattended.
 
 ```bash
 set -o pipefail
@@ -214,6 +220,9 @@ timeout --signal=TERM 24h \
   (`DATA_CHANGED`, an engine error) or `running` (a kill, including the `timeout` kill: the last window listed is the
   last one that finished). A `done` status with a `metrics.json` is a finished cell. The exit code of the pipeline
   above is non-zero for a failure.
+- After a `timeout` kill, check with `ps` that no node process of that run is left before starting anything else. This
+  document does not verify that the ledger is consistent after a kill: run `npm run eval:trials` (it verifies the
+  chain and lists abandoned trials) before any re-run.
 - Every trial the stopped attempt wrote stays in the ledger and counts toward N (the deflated Sharpe ratio reads it).
 - The pre-registration allows one re-run, only for a cause outside the strategy and the code. It uses a new id and log
   name, for example `--id fsd-es-daily-a2` and `fsd-logs/es-daily-a2.log`; the `a1` folder stays where it is

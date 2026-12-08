@@ -110,3 +110,5 @@ aws_docker_config.json
 /eval/leaderboard/leaderboard.json
 /eval/leaderboard/leaderboard.md
 /gng-logs/
+/fsd-logs/
+/fsd-scores/
