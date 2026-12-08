@@ -90,7 +90,8 @@ binary fractions and multiply exactly.
 
 The run counts the orders the broker refused (`summary.refusals`, [backtest.md](backtest.md), "Refused orders"), and
 **fails** (`OFF_GRID`) when any order price was refused as off the grid, an entry or any other order, or a stop edit
-was. `requests.json` and `rejections.json` are written first; no manifest is, the run gets `error.json` and a `failed`
+was. The check runs after the window's replay, so the window costs its full replay before it fails.
+`requests.json` and `rejections.json` are written first; no manifest is, the run gets `error.json` and a `failed`
 trial record, so a walk-forward over it stops at that window. A futures run is scored only when every order it
 asked for was on the grid. The test that a 0.25 grid on GC is caught is in
 `__tests__/backtest.futuresrun.tickgrid.unit.test.js`.
@@ -254,9 +255,18 @@ timeout --signal=TERM 24h \
 ### If a cell stops partway
 
 - The stopped cell is abandoned, never resumed (there is no resume). Its `walkforward/<id>/progress.json` says `failed`
-  (`DATA_CHANGED`, an engine error) or `running` (a kill, including the `timeout` kill: the last window listed is the
-  last one that finished). A `done` status with a `metrics.json` is a finished cell. The exit code of the pipeline
-  above is non-zero for a failure.
+  (`DATA_CHANGED`, `OFF_GRID`, an engine error) or `running` (a kill, including the `timeout` kill: the last window
+  listed is the last one that finished). A `done` status with a `metrics.json` is a finished cell. The exit code of the
+  pipeline above is non-zero for a failure.
+- `OFF_GRID` (see "Tick grid"): the window's replay finished, then failed because the broker refused an order price off
+  the root's tick grid. `progress.json` names the window's run id. Open `walkforward/<id>/runs/<run id>/error.json`
+  (its message gives the counts: entry orders, other orders, stop edits), then `rejections.json` (each refused order,
+  its label and the broker's reason) and `requests.json` (every price sent) in the same folder. A refused price that
+  is a bar price of the data (a limit entry at a zone line) points at raw bars off the grid, a data problem; any other
+  refused price points at the engine or the connector, which is the code. Either way `OFF_GRID` is **not** a cause
+  outside the strategy and the code: do not use the cell's one re-run on it. Stop, file an issue with the counts and
+  the run id, and leave the decision to the repository owner. The failed window's trial stays in the ledger and counts
+  toward N, like any other failure.
 - After a `timeout` kill, check with `ps` that no node process of that run is left before starting anything else. This
   document does not verify that the ledger is consistent after a kill: run `npm run eval:trials` (it verifies the
   chain and lists abandoned trials) before any re-run.
