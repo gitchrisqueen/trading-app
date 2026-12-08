@@ -642,7 +642,7 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Dated-contract history, Deribit side (issue #409). Measured 100 / 93.33 / 100 / 100.
+        // Dated-contract history, Deribit side (issue #409). Measured 100 / 95.65 / 100 / 100.
         "**/src/backtest/dateddata.js": {
             "statements": 99,
             "branches": 90,

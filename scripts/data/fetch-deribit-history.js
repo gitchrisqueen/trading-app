@@ -638,6 +638,10 @@ async function run(options, deps = {}) {
     const r = await processMonth(ctx, month);
     if (r) months.push(r);
   }
+  if (options.dated && months.every((m) => m.rows === 0)) {
+    const hint = 'check the name against the quarterly rule (docs/dated-futures.md)';
+    throw new Error(`no candles for ${options.instrument}: ${hint}`);
+  }
   let funding = null;
   if (options.funding && /-PERPETUAL$/.test(options.instrument)) funding = await processFunding(ctx);
   const firstBar = firstBarOf(options.out, months.filter((m) => m.rows > 0).map((m) => m.file));

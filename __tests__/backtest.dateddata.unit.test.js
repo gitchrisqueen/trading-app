@@ -8,7 +8,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const {datedPlan, contractManifestPath, loadDatedSeries} = require('../src/backtest/dateddata');
+const {datedPlan, contractManifestPath, loadDatedSeries, SHORT_TOLERANCE_MS} = require('../src/backtest/dateddata');
 const {HoldoutError} = require('../src/backtest/holdout');
 const {parseArgs, runAll} = require('../scripts/data/fetch-deribit-history');
 
@@ -154,6 +154,41 @@ describe('a contract listed late', () => {
         await fetchDated(api);
         expect(() => loadDatedSeries({root: path.join(tmp, 'data', 'deribit'), from: FROM, to: TO}))
             .toThrow(expect.objectContaining({code: 'NO_REFERENCE'}));
+    });
+});
+
+describe('a series that does not cover its range is refused', () => {
+    const root = () => path.join(tmp, 'data', 'deribit');
+
+    test('data that stops before the end of the range', async () => {
+        await fetchDated(fakeApi());
+        const later = at('2024-04-20T00:00:00Z');
+        expect(() => loadDatedSeries({root: root(), from: FROM, to: later}))
+            .toThrow(expect.objectContaining({code: 'SHORT_SERIES',
+                message: expect.stringMatching(/re-run: npm run fetch/)}));
+        // a gap of less than a day at the end is tolerated
+        expect(() => loadDatedSeries({root: root(), from: FROM, to: TO + SHORT_TOLERANCE_MS - MIN})).not.toThrow();
+    });
+
+    test('the held contract has no data up to its roll', async () => {
+        await fetchDated(fakeApi({listed: (name, t) => name !== 'BTC-29MAR24' || t < ROLL - 2 * DAY}));
+        expect(() => loadDatedSeries({root: root(), from: FROM, to: TO}))
+            .toThrow(expect.objectContaining({code: 'SHORT_SERIES',
+                message: expect.stringMatching(/BTC-29MAR24 has no data/)}));
+    });
+
+    test('a range with no bar at all', () => {
+        const empty = {length: 0, time: new Float64Array(0), open: new Float64Array(0), high: new Float64Array(0),
+            low: new Float64Array(0), close: new Float64Array(0), volume: new Float64Array(0)};
+        expect(() => loadDatedSeries({root: tmp, from: FROM, to: FROM + DAY, loadBarsImpl: () => empty}))
+            .toThrow(expect.objectContaining({code: 'SHORT_SERIES', message: expect.stringMatching(/ends at no bar/)}));
+    });
+});
+
+describe('fetcher: a contract with no candles', () => {
+    test('fails with the name instead of writing an empty contract', async () => {
+        const api = fakeApi({listed: (name) => name === 'BTC-29MAR24'});
+        await expect(fetchDated(api)).rejects.toThrow(/no candles for BTC-28JUN24: check the name/);
     });
 });
 

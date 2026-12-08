@@ -20,6 +20,17 @@ const DAY_MS = 24 * 3600 * 1000;
 /** Time read around a roll, on both sides: the new contract before it (reference minute) and the old one after it. */
 const ROLL_MARGIN_MS = DAY_MS;
 
+/** A series may end this much before `to` (a month file's last minute, a quiet end of range) and still be whole. */
+const SHORT_TOLERANCE_MS = DAY_MS;
+
+class DatedDataError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.name = 'DatedDataError';
+        this.code = code;
+    }
+}
+
 function finiteMs(value, label) {
     if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${label} must be epoch milliseconds`);
     return value;
@@ -63,6 +74,7 @@ function contractManifestPath(root, name) {
  * @param {string} [p.evalDir]  holdout config folder (tests only)
  * @param {Function} [p.loadBarsImpl]  tests only
  * @returns {Object} backAdjust's result plus `plan`
+ * @throws {DatedDataError} SHORT_SERIES when the data ends before a roll or more than a day before `to`
  */
 function loadDatedSeries({root = path.join('data', 'deribit'), from, to, evalDir, rollDays = ROLL_DAYS,
     maxLookbackBars, loadBarsImpl = loadBars}) {
@@ -76,7 +88,20 @@ function loadDatedSeries({root = path.join('data', 'deribit'), from, to, evalDir
     }
     const series = backAdjust({bars, rolls: plan.rolls, initial: plan.initial, fromMs: from, toMs: to,
         maxLookbackBars});
+    const refetch = `re-run: npm run fetch:deribit -- --dated --from ${new Date(from).toISOString()} ` +
+        `--to ${new Date(to).toISOString()}`;
+    if (series.stoppedBefore) {
+        throw new DatedDataError('SHORT_SERIES', `${series.stoppedBefore.from} has no data up to its roll at ` +
+            `${new Date(series.stoppedBefore.atMs).toISOString()}; ${refetch}`);
+    }
+    const last = series.length ? series.time[series.length - 1] : -Infinity;
+    if (last < to - SHORT_TOLERANCE_MS) {
+        const at = series.length ? new Date(last).toISOString() : 'no bar';
+        throw new DatedDataError('SHORT_SERIES', `the series ends at ${at}, before ${new Date(to).toISOString()}; ` +
+            refetch);
+    }
     return Object.assign(series, {plan});
 }
 
-module.exports = {datedPlan, contractManifestPath, loadDatedSeries, ROLL_MARGIN_MS};
+module.exports = {datedPlan, contractManifestPath, loadDatedSeries, DatedDataError, ROLL_MARGIN_MS,
+    SHORT_TOLERANCE_MS};

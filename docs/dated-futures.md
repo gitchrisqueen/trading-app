@@ -7,7 +7,7 @@ The strategy document targets futures; the backtest so far trades only BTC-PERPE
 - Name: `BTC-<day><MON><yy>`, the day without a zero pad (`BTC-26DEC25`, `BTC-7DEC26`). Expiry is 08:00 UTC on that date.
 - Quarterlies expire on the last Friday of March, June, September and December. `quarterlyExpiries(from, to)` lists them. The rule matches the contracts Deribit's chart endpoint returned data for on 2026-12-07 (for example `BTC-28SEP18`, `BTC-26DEC25`, `BTC-27MAR26`).
 - Spec (`datedSpec(name)`): inverse, settled in BTC, tick 2.5 USD, contract size 10 USD, maker fee 0.00015 and taker fee 0.00035. These are the values Deribit's public `get_instruments` listed for every BTC dated future on 2026-12-07, checked by hand once and not by CI. To check them again, call `https://www.deribit.com/api/v2/public/get_instruments?currency=BTC&kind=future` and compare `tick_size`, `contract_size`, `maker_commission`, `taker_commission` and `settlement_currency` of the dated entries with `BTC_DATED` and `datedSpec` in the module. The API does not version them, so an older period uses today's values, as for the perpetual (`docs/data.md`).
-- `public/get_instruments` with `expired=true` lists only the contracts that expired on the day of the call (one, on 2026-12-07), so names cannot be listed from it. The names come from the quarterly rule, and a name is accepted only when the chart endpoint returns candles for it (the data part, not this one).
+- `public/get_instruments` with `expired=true` lists only the contracts that expired on the day of the call (one, on 2026-12-07), so names cannot be listed from it. The names come from the quarterly rule, and a name is accepted only when the chart endpoint returns candles for it (the `--dated` fetch fails with the contract name when a contract returns none, see "Fetching the history").
 
 ## The roll rule
 
@@ -34,12 +34,13 @@ npm run fetch:deribit -- --dated --from 2019-05-01 --to 2025-12-01
 - Each contract is fetched for its own window: from one day before the roll into it to one day after the roll out of it (the first contract starts at `--from`, the last ends at `--to`; no window leaves the range). The day before gives the reference minute of the roll, the day after shows that the old contract's data goes on.
 - The range goes through the holdout guard as a research read before anything is fetched. A range that touches the holdout (2025-12-01 00:00 UTC and later) is refused.
 - `instrument.json` is written from the rule (`datedSpec`), not from the API: an expired contract is not in `public/get_instruments`. It has no `fetched_at`, and its `source` says so.
-- A contract that Deribit did not list yet has no candles before its first day, so its first month file starts late and the manifest counts the missing minutes as gaps. The run does not fail. `loadDatedSeries` fails if a roll finds no shared minute (below).
+- A contract that returns no candle at all in its window stops the run with `no candles for <contract>: check the name against the quarterly rule`. A contract that Deribit listed only part way into its window has no candles before its first day: its first month file starts late and the manifest counts the missing minutes as gaps. The run does not fail, and `loadDatedSeries` fails if a roll then finds no shared minute (below).
+- Resume and failure. Run the same command again to resume: finished months are skipped (sha256 in the manifest), a half-written month continues from its `.part` file, and a contract that already finished costs no calls. A non-zero exit leaves the earlier months valid. A rough size of the research range 2019-05-01 to 2025-12-01, estimated from the window sizes and not measured: about 27 contracts of about 93 days each, so roughly 700 candle calls of up to 5,000 minutes, a few minutes at the default 250 ms pause, and 150 to 200 MB of CSV.
 - Tests run the whole path on a fake API. The real fetch is a separate step (#411).
 
 ## The continuous series
 
-`backAdjust` in `src/backtest/backadjust.js` is instrument-agnostic: it knows contract names only as keys. A CME caller (ES, NQ, GC, issue #424) passes its own bars and roll list.
+`backAdjust` in `src/backtest/backadjust.js` is instrument-agnostic: it knows contract names only as keys. A caller for another venue (the futures work of issue #424) passes its own bars and roll list.
 
 Contract:
 
@@ -59,5 +60,7 @@ What this does not give:
 - Differences, ranges and zone edges are exact within a contract stretch and across a roll. Ratios, percentages and anything that needs the real level (a return on price, a stop in percent) are only approximate on the adjusted series; use `raw*` for fills and for the size and the cost of a trade. The adjusted level can in principle go to zero or below after many negative gaps; `minAdjustedLow` reports it, and a caller that divides by price must check it.
 - The roll reference is the close of one minute. A thin or stale bar there moves every later adjusted price by the same amount. The 60-minute look-back lets the reference move back when the newest bars are missing, and the roll list shows the reference minute (`refTimeMs`) for each roll.
 - A data hole inside a contract's stretch is not filled: the series has no bar for that minute.
+- On Deribit the last minute before a Friday 08:00 UTC roll is 07:59, just before the daily settlement (and often a weekly option expiry). A quiet or stale bar there sets the gap for every later price. The reference bars and their gap are in `rolls`; part D should report the gaps and check them before trusting a result.
+- Adjusted prices are not on the tick grid. A caller must size, place and cost orders on the `raw*` prices and never round or compare an adjusted price to the grid.
 
-`loadDatedSeries({root, from, to})` in `src/backtest/dateddata.js` does the Deribit half: the plan for the range, the holdout check, `barstore.loadBars` for each contract window (the sha256 of every file is checked there), then `backAdjust`. The contract windows are the ones the fetcher wrote.
+`loadDatedSeries({root, from, to})` in `src/backtest/dateddata.js` does the Deribit half: the plan for the range, the holdout check, `barstore.loadBars` for each contract window (the sha256 of every file is checked there), then `backAdjust`. The contract windows are the ones the fetcher wrote. It throws `DatedDataError` with code `SHORT_SERIES`, and the command to re-run, when the held contract's data ends before its roll (`stoppedBefore`) or the series ends more than one day before `to`, so a run cannot quietly cover less than the range it names. `evalDir` and `loadBarsImpl` are for tests: a run path must never forward them.
