@@ -128,4 +128,14 @@ describe('the first-hour column (rule 5.7, P15 record)', () => {
         expect(tradesToCsv(trades).split('\n')[0]).toMatch(/,first_hour,fold,candidate_id,run_trade_id$/);
         expect(tradesToCsv([{trade_id: 1}]).split('\n')[0]).not.toMatch(/first_hour/);
     });
+
+    test('a futures walk-forward writes the column whatever its trades carry, so its files share one schema', () => {
+        const header = (trades, options) => tradesToCsv(trades, options).split('\n')[0];
+        const futures = {firstHour: true};
+        expect(header([], futures)).toMatch(/,first_hour,fold,candidate_id,run_trade_id$/);
+        expect(header([{trade_id: 1}], futures)).toBe(header([{trade_id: 1, first_hour: false}], futures));
+        expect(header([{trade_id: 1, first_hour: null}], futures)).toBe(header([{trade_id: 1}], futures));
+        expect(header([], {firstHour: false})).not.toMatch(/first_hour/);
+        expect(header([])).toBe(header([{trade_id: 1}]));
+    });
 });
