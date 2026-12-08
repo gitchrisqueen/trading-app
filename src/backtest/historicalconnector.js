@@ -119,6 +119,16 @@ function loadHistory({manifestPath, from, to, holdout: guard = {}, evalDir}) {
     return loadBars({manifestPath, from, to});
 }
 
+/**
+ * True for a CME futures store whose range lies inside the futures holdout read that is open now (issue #441). The
+ * check is futuresrun.js's (`options.coveredByFuturesRead`, which asks futuresguard.js for the open grant); a BTC run
+ * passes none, so this module does not load the futures guard.
+ */
+function futuresHoldoutStore(range, options) {
+    return options.venue === VENUES.cme && typeof options.coveredByFuturesRead === 'function' &&
+        options.coveredByFuturesRead(range) === true;
+}
+
 class HistoricalDataConnector extends iDataConnector {
 
     /**
@@ -197,11 +207,11 @@ class HistoricalDataConnector extends iDataConnector {
             if (options.holdout && options.holdout.purpose && options.holdout.purpose !== 'research') {
                 throw new Error('HistoricalDataConnector: a go/no-go read must load through options.data');
             }
-            if (store.length > 0) {
-                holdout.assertRangeAllowed(
-                    {from: store.time[0], to: store.time[store.length - 1] + MINUTE_MS, purpose: 'research'},
-                    {evalDir: options.evalDir}
-                );
+            const range = store.length > 0 ? {from: store.time[0], to: store.time[store.length - 1] + MINUTE_MS} : null;
+            // A CME futures store loaded inside the futures holdout read was checked by the futures guard when it was
+            // loaded (issue #441, futuresrun.js passes the check); the BTC holdout guard covers every other store
+            if (range !== null && !futuresHoldoutStore(range, options)) {
+                holdout.assertRangeAllowed(Object.assign({purpose: 'research'}, range), {evalDir: options.evalDir});
             }
         } else {
             throw new Error('HistoricalDataConnector: pass options.store or options.data');

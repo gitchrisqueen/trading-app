@@ -37,7 +37,8 @@ const bar = heldBar(series, 10);   // {time, contract, offset, raw: {...}, adjus
   test changes every bar at and after a roll and checks the earlier bars and the gap do not move.
 - The last 5 trade dates of a contract are never held (`cmerolls.js`; GC counts from first notice day). A forced roll
   into a contract that is itself that close refuses with `ExpiryError`.
-- The futures holdout: `toMs` defaults to and may not pass 2025-12-01 00:00 UTC, and any input bar at or after it
+- The futures holdout (outside the holdout command's one open read, issue #441, which may reach the end of its
+  logged range): `toMs` defaults to and may not pass 2025-12-01 00:00 UTC, and any input bar at or after it
   refuses (`HOLDOUT`). The read guard for the data files is the data part's (#423).
 
 ## Definition rows to contract facts

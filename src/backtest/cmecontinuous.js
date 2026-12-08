@@ -12,13 +12,14 @@
  *     that can be off the tick grid; it is never rounded to the grid or compared with it (the rule of #432).
  *   - Fills and costs use the RAW prices of the contract held at that bar (`rawOpen`..`rawClose`, `contract`).
  *   - A roll is two fills on raw prices, close old and open new, each with a fee and slippage (`rollFills`).
- *   - Nothing at or after 2025-12-01 00:00 UTC is accepted (the futures holdout).
+ *   - Nothing at or after 2025-12-01 00:00 UTC is accepted (the futures holdout), except inside the holdout
+ *     command's one open read (futuresguard.js `withFuturesHoldoutRead`, issue #441), up to the end of its range.
  */
 'use strict';
 
 const {backAdjust} = require('./backadjust');
 const {sessionBounds} = require('./cmesessions');
-const {FUTURES_BOUNDARY_MS} = require('./futuresguard');
+const {FUTURES_BOUNDARY_MS, activeFuturesGrant} = require('./futuresguard');
 const {PRODUCTS, parseSymbol, assertFacts, checkFacts, perSideFee, FEES} = require('./cmecontracts');
 
 /** First instant of the futures holdout (2025-12-01 00:00 UTC), the boundary of futuresguard.js. */
@@ -111,7 +112,10 @@ function continuousSeries({minuteBars, schedule, fromMs = -Infinity, toMs = FUTU
     if (!schedule || !Array.isArray(schedule.held) || schedule.held.length === 0 || !Array.isArray(schedule.rolls)) {
         throw new ContinuousError('BAD_SCHEDULE', 'schedule must be a frontMonthSchedule result');
     }
-    if (!(toMs <= FUTURES_HOLDOUT_MS)) {
+    // The ceiling is the boundary, or inside the holdout read the end of its range
+    const grant = activeFuturesGrant();
+    const ceiling = grant !== null && toMs > FUTURES_HOLDOUT_MS && toMs <= grant.toMs ? grant.toMs : FUTURES_HOLDOUT_MS;
+    if (!(toMs <= ceiling)) {
         throw new ContinuousError('HOLDOUT', 'toMs is after 2025-12-01T00:00:00Z, the futures holdout');
     }
     const bars = {};
@@ -121,9 +125,10 @@ function continuousSeries({minuteBars, schedule, fromMs = -Infinity, toMs = FUTU
             if (!r || !Number.isFinite(r.time)) {
                 throw new ContinuousError('BAD_BARS', `${symbol} has a bar whose time is not a finite number`);
             }
-            if (r.time >= FUTURES_HOLDOUT_MS) {
+            if (r.time >= ceiling) {
                 throw new ContinuousError('HOLDOUT', `${symbol} has a bar at ${new Date(r.time).toISOString()}, ` +
-                    'at or after the futures holdout 2025-12-01T00:00:00Z; it is never read');
+                    'at or after the futures holdout 2025-12-01T00:00:00Z (or the end of the open holdout read); ' +
+                    'it is never read');
             }
         }
         bars[symbol] = toStore(rows);

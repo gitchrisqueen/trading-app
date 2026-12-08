@@ -14,6 +14,11 @@
  * hash chain like the BTC log (docs/futures-read-guard.md). A log that does not verify, a held lock or a write
  * error refuses the read.
  *
+ * The holdout command (futuresholdout.js, issue #441) makes one logged call for its whole range with
+ * `withFuturesHoldoutRead`, which then opens a grant: inside it, a call with the same approval id for a range wholly
+ * inside the logged one is allowed without a new line. `logRerunCause` appends the cause of the one re-run the
+ * ruling allows, as a line of its own (`event: 'rerun-cause'`).
+ *
  * Time bounds are epoch milliseconds (finite numbers) or ISO 8601 strings that end in `Z`, such as
  * 2025-11-30T00:00:00Z. Anything else (a date with no time, an offset, a Date object) is refused with RANGE, so the
  * host time zone never decides a range. loadFuturesBars hands loadBars the parsed milliseconds.
@@ -47,6 +52,11 @@ const FREEZE_START = '<!-- futures-freeze:start -->';
 const FREEZE_END = '<!-- futures-freeze:end -->';
 const FREEZE_ID_LINE = /^- Futures-read approval id: `([A-Za-z0-9][A-Za-z0-9._-]{0,63})`$/;
 const FREEZE_COMMIT_LINE = /^- Futures frozen commit: `?[0-9a-f]{40}`?$/;
+/** A re-run cause line (issue #441): the attempt it opens and one line of text. */
+const ATTEMPT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const CAUSE_MAX_LENGTH = 500;
+const validCause = (cause) =>
+  typeof cause === 'string' && cause.trim() !== '' && cause.length <= CAUSE_MAX_LENGTH && !/[\r\n]/.test(cause);
 
 const WHERE_TO_LOOK =
   'The approval id is listed in docs/go-no-go/preregistration-futures.md; see docs/futures-read-guard.md.';
@@ -139,6 +149,19 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const toIso = (ms) => new Date(ms).toISOString();
 const isIsoOrNull = (v) => v === null || (typeof v === 'string' && Number.isFinite(Date.parse(v)));
 
+/** A read line has no `event`; a re-run cause line has `event: 'rerun-cause'`, an attempt, a cause and no range. */
+function validEvent(entry) {
+  if (entry.event === undefined) return true;
+  return (
+    entry.event === 'rerun-cause' &&
+    typeof entry.attempt === 'string' &&
+    ATTEMPT_ID.test(entry.attempt) &&
+    validCause(entry.cause) &&
+    entry.from === null &&
+    entry.to === null
+  );
+}
+
 function validEntry(entry, index) {
   return (
     entry !== null &&
@@ -153,7 +176,8 @@ function validEntry(entry, index) {
     isIsoOrNull(entry.to) &&
     entry.boundary === toIso(FUTURES_BOUNDARY_MS) &&
     /^[0-9a-f]{40}$/.test(entry.commit) &&
-    typeof entry.prev === 'string'
+    typeof entry.prev === 'string' &&
+    validEvent(entry)
   );
 }
 
@@ -266,8 +290,11 @@ function resolveCommit(given) {
   return out;
 }
 
-/** Appends the line for one allowed read. Any failure throws, so the read does not happen. Returns the record. */
-function logAllowedRead({ fromMs, toMs, approvalId }, options) {
+/**
+ * Appends one line under the lock, after the log verifies. `fields` are the line's own fields; seq, time, boundary,
+ * commit and prev are added here. Any failure throws. Returns the record.
+ */
+function appendLine(fields, options) {
   const logPath = logPathFor(options.evalDir);
   try {
     return withLogLock(logPath, () => {
@@ -277,16 +304,13 @@ function logAllowedRead({ fromMs, toMs, approvalId }, options) {
         throw new FuturesGuardError('LOG_BROKEN', `The futures access log does not verify: ${check.error}`);
       }
       const now = options.now === undefined || options.now === null ? Date.now() : boundMs(options.now, 'now');
-      const record = {
-        seq: check.count + 1,
-        time: toIso(now),
-        approvalId,
-        from: fromMs === null ? null : toIso(fromMs),
-        to: toMs === null ? null : toIso(toMs),
-        boundary: toIso(FUTURES_BOUNDARY_MS),
-        commit: resolveCommit(options.commitSha),
-        prev: check.head,
-      };
+      const { event, attempt, cause, approvalId, from, to } = fields;
+      const record = Object.assign(
+        { seq: check.count + 1, time: toIso(now) },
+        event === undefined ? {} : { event, attempt, cause },
+        { approvalId, from, to, boundary: toIso(FUTURES_BOUNDARY_MS), commit: resolveCommit(options.commitSha) },
+        { prev: check.head }
+      );
       fs.appendFileSync(logPath, `${JSON.stringify(record)}\n`, 'utf8');
       return record;
     });
@@ -294,6 +318,90 @@ function logAllowedRead({ fromMs, toMs, approvalId }, options) {
     if (err instanceof FuturesGuardError) throw err;
     throw new FuturesGuardError('LOG_IO', `The futures access log cannot be written (${err.code || err.message})`);
   }
+}
+
+/** Appends the line for one allowed read. Any failure throws, so the read does not happen. Returns the record. */
+function logAllowedRead({ fromMs, toMs, approvalId }, options) {
+  return appendLine(
+    { approvalId, from: fromMs === null ? null : toIso(fromMs), to: toMs === null ? null : toIso(toMs) },
+    options
+  );
+}
+
+// ------------------------------------------------------------------ the holdout read (issue #441)
+
+/*
+ * The holdout command reads several contracts of several cells over one range. withFuturesHoldoutRead() makes ONE
+ * logged call for the whole range and then runs `work` with a grant: a call that passes the same approval id for a
+ * range wholly inside the logged one (both ends given, `to` after `from`) is allowed without a new line. The freeze
+ * block is still read on every such call and must still list the id. The grant is in memory, ends when `work` ends or
+ * throws, and cannot be opened while another is open. Nothing else changes: a call without the id, or outside the
+ * range, is decided as before.
+ */
+let activeGrant = null;
+
+function grantCovers(approvalId, fromMs, toMs) {
+  return (
+    activeGrant !== null &&
+    approvalId === activeGrant.approvalId &&
+    fromMs !== null &&
+    toMs !== null &&
+    toMs > fromMs &&
+    fromMs >= activeGrant.fromMs &&
+    toMs <= activeGrant.toMs
+  );
+}
+
+/** The open grant ({ approvalId, fromMs, toMs }), or null. */
+function activeFuturesGrant() {
+  return activeGrant === null
+    ? null
+    : { approvalId: activeGrant.approvalId, fromMs: activeGrant.fromMs, toMs: activeGrant.toMs };
+}
+
+/**
+ * Make the one logged call for `request` ({ from, to, approvalId }, both ends required, `to` past the boundary), then
+ * run `work(record)` with a grant for that range. A refusal throws before `work` starts, so nothing is read.
+ * Returns what `work` returns. Options as assertFuturesRead (test-only `docPath`, `evalDir`, `now`, `commitSha`).
+ */
+async function withFuturesHoldoutRead(request = {}, rawOptions = {}, work) {
+  if (activeGrant !== null) throw new FuturesGuardError('READ_OPEN', 'A futures holdout read is already open');
+  const fromMs = optionalBound(request.from, 'from');
+  const toMs = optionalBound(request.to, 'to');
+  if (fromMs === null || toMs === null || toMs <= FUTURES_BOUNDARY_MS) {
+    throw new FuturesGuardError('RANGE', 'A holdout read names both ends of its range, which reaches the boundary');
+  }
+  const record = assertFuturesRead(request, rawOptions);
+  const options = testOptions(rawOptions);
+  activeGrant = { approvalId: request.approvalId, fromMs, toMs, docPath: options.docPath };
+  try {
+    return await work(record);
+  } finally {
+    activeGrant = null;
+  }
+}
+
+/**
+ * Append the cause of a re-run (issue #441, the ruling of 2026-12-08): one line with `event: 'rerun-cause'`, the
+ * attempt it opens, the cause (one line, at most 500 characters), the approval id and no range. The id must be listed
+ * in the freeze block. Whether a re-run is allowed at all is futuresholdout.js's decision, not this function's.
+ * Returns the record.
+ */
+function logRerunCause({ approvalId, attempt, cause } = {}, rawOptions = {}) {
+  const options = testOptions(rawOptions);
+  if (typeof approvalId !== 'string' || approvalId === '' || approvalId.length > ID_MAX_LENGTH) {
+    throw new FuturesGuardError('BAD_APPROVAL', 'The approval id is not a valid id');
+  }
+  if (typeof attempt !== 'string' || !ATTEMPT_ID.test(attempt) || !validCause(cause)) {
+    const why = `A re-run cause names its attempt and is one line of 1 to ${CAUSE_MAX_LENGTH} characters`;
+    throw new FuturesGuardError('BAD_CAUSE', why);
+  }
+  const freeze = loadFuturesFreeze(options.docPath);
+  if (freeze.status !== 'ok') throw new FuturesGuardError('FREEZE_UNREADY', `${freeze.message}. ${WHERE_TO_LOOK}`);
+  if (!freeze.ids.includes(approvalId)) {
+    throw new FuturesGuardError('BAD_APPROVAL', `The approval id is not listed in the freeze block. ${WHERE_TO_LOOK}`);
+  }
+  return appendLine({ event: 'rerun-cause', attempt, cause, approvalId, from: null, to: null }, options);
 }
 
 /**
@@ -320,6 +428,13 @@ function assertFuturesRead({ from, to, approvalId } = {}, rawOptions = {}) {
   }
   if (typeof approvalId !== 'string' || approvalId.length > ID_MAX_LENGTH) {
     refuse('BAD_APPROVAL', 'the approval id is not a valid id');
+  }
+  if (grantCovers(approvalId, fromMs, toMs)) {
+    // Inside the holdout read: the one logged call already holds this range. The freeze block must still list the id.
+    const held = loadFuturesFreeze(activeGrant.docPath);
+    if (held.status !== 'ok') refuse('FREEZE_UNREADY', held.message);
+    if (!held.ids.includes(approvalId)) refuse('BAD_APPROVAL', 'the approval id is not listed in the freeze block');
+    return { granted: true };
   }
   const freeze = loadFuturesFreeze(options.docPath);
   if (freeze.status !== 'ok') refuse('FREEZE_UNREADY', freeze.message);
@@ -352,6 +467,9 @@ module.exports = {
   loadFuturesBars,
   checkFuturesLog,
   checkFuturesLogText,
+  withFuturesHoldoutRead,
+  activeFuturesGrant,
+  logRerunCause,
   testOptions,
   DEFAULT_PREREG_DOC,
   LOG_FILE,

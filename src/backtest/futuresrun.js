@@ -7,7 +7,8 @@
  * docs/futures-run.md.
  *
  * It joins the merged CME pieces: the bars of every contract are read only through the futures read guard
- * (`loadFuturesBars`, never with an approval id), the roll schedule of cmerolls.js picks the held contract, and
+ * (`loadFuturesBars`; with an approval id only inside the holdout command's open read, see `holdoutGrant`), the roll
+ * schedule of cmerolls.js picks the held contract, and
  * cmecontinuous.js builds the back-adjusted series. The connector is the dated-futures one of datedrun.js (#410):
  * the engine reads the adjusted series, the broker the held contract's raw bars. What differs from the BTC dated run:
  *
@@ -27,7 +28,7 @@ const path = require('path');
 const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
 const {DatedBroker, DatedConnector, alignToTicks, rawStore} = require('./datedrun');
-const {loadFuturesBars, FUTURES_BOUNDARY_MS} = require('./futuresguard');
+const {loadFuturesBars, FUTURES_BOUNDARY_MS, activeFuturesGrant} = require('./futuresguard');
 const {continuousSeries, definitionToContract, rollFills} = require('./cmecontinuous');
 const {frontMonthSchedule} = require('./cmerolls');
 const {PRODUCTS, parseSymbol} = require('./cmecontracts');
@@ -154,9 +155,18 @@ function cycleContracts(dataset, top, root) {
     return out.sort((a, b) => a.expirationMs - b.expirationMs);
 }
 
+/**
+ * The open holdout read (futuresguard.js `withFuturesHoldoutRead`, issue #441) when it covers [from, to), else null.
+ * Only the holdout command opens one; every other run reads the research window only.
+ */
+function holdoutGrant(from, to) {
+    const grant = activeFuturesGrant();
+    return grant !== null && from >= grant.fromMs && to <= grant.toMs && to > from ? grant : null;
+}
+
 /** The contracts a range [from, to) can read: listed with a bars folder, not expired before `from`. */
 function contractsFor({dataset, root, from, to}) {
-    if (!(to <= FUTURES_BOUNDARY_MS)) {
+    if (!(to <= FUTURES_BOUNDARY_MS) && holdoutGrant(from, to) === null) {
         throw new FuturesRunError('The range reaches 2025-12-01T00:00:00Z, the futures holdout: a run reads the ' +
             'research window only (docs/futures-read-guard.md)', 'HOLDOUT');
     }
@@ -240,7 +250,9 @@ function loadSeries({dataset, root, from, to, setups = false}) {
     const all = [];
     for (const c of contracts) {
         checkedFile(dataset, top, c.rel);
-        const store = loadFuturesBars({manifestPath: path.join(dataset, c.rel), from, to});
+        // Past the boundary only inside the holdout read (contractsFor checked it), with its approval id
+        const read = to > FUTURES_BOUNDARY_MS ? {approvalId: holdoutGrant(from, to).approvalId} : {};
+        const store = loadFuturesBars(Object.assign({manifestPath: path.join(dataset, c.rel), from, to}, read));
         const rows = [];
         for (let i = 0; i < store.length; i++) {
             rows.push({time: store.time[i], open: store.open[i], high: store.high[i], low: store.low[i],
@@ -457,6 +469,8 @@ function prepare({dataset, root, loadFrom, replayFrom, replayTo, timeframes, bro
     const series = loadSeries({dataset, root, from: loadFrom, to: replayTo, setups: scoreMode === 'ota'});
     const connector = new FuturesConnector({instrument: instrumentOf(root), instrumentSpec: runSpec(root),
         venue: HistoricalDataConnector.VENUES.cme, timeframes, replayFrom, series,
+        // The store of a holdout read was checked by the futures guard: the BTC guard is not asked about it (#441)
+        coveredByFuturesRead: (range) => holdoutGrant(range.from, range.to) !== null,
         broker: Object.assign({}, broker, {depositBTC: undefined, deposits: {USD: equityUsd}, feePerSideUsd,
             root})});
     return {connector, series};

@@ -324,6 +324,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Futures holdout command (issue #441): measured 98.63 / 92.35 / 96.22 / 98.82.
+        "**/src/backtest/futuresholdout.js": {
+            "statements": 98,
+            "branches": 92,
+            "functions": 96,
+            "lines": 98
+        },
         // CME futures converter (issues #423, #483): measured 100 / 98.98 / 100 / 100.
         "**/src/backtest/futuresdata.js": {
             "statements": 99,

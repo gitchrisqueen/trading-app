@@ -903,6 +903,7 @@ function datedData(config, loadFrom, replayTo, connector) {
 }
 
 /**
+/**
  * A CME futures run stops on any order price off the root's tick grid (issue #495): an entry, stop or target the
  * broker refused for its price, or a stop edit it refused the same way. The engine rounds with the root's tick
  * (docs/futures-run.md, "Tick grid"), so a refusal means a price path that skips it; scoring the run would hide
@@ -917,7 +918,27 @@ function assertOnGrid(refusals, root, tickSize) {
         `${refusals.off_grid_stop_edits} stop edit(s); see rejections.json and requests.json`, 'OFF_GRID');
 }
 
-async function replay(config, configHash, id, dir, state, {log, evalDir, trialInfo, git}) {
+/**
+ * Replay a config and write its run folder: `replayInMemory`, then `writeReplay`. Unchanged in what it writes: a run
+ * stopped off the tick grid (`OFF_GRID`) still leaves its records and no manifest.
+ */
+async function replay(config, configHash, id, dir, state, options) {
+    let replayed;
+    try {
+        replayed = await replayInMemory(config, configHash, id, state, options);
+    } catch (error) {
+        if (error.records) writeRecords(dir, error.records);
+        throw error;
+    }
+    return writeReplay(dir, replayed);
+}
+
+/**
+ * Replay a config without writing anything (issue #441: the futures holdout command keeps every trade in memory until
+ * its record exists). Returns {manifest, result}; `writeReplay` writes the run folder from it. An `OFF_GRID` error
+ * carries the run's records as `error.records`, for `replay` to write.
+ */
+async function replayInMemory(config, configHash, id, state, {log, evalDir, trialInfo, git}) {
     const replayFrom = Date.parse(config.from);
     const replayTo = Date.parse(config.to);
     const venue = HistoricalDataConnector.VENUES[config.venue];
@@ -1027,14 +1048,15 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     }));
     const finished = process.hrtime.bigint();
 
-    // The bytes of JSON.stringify(ledger) + '\n', written in pieces: a multi-year ledger is too long for one string
-    writeJsonArray(path.join(dir, 'ledger.json'), result.ledger);
-    fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
-    fs.writeFileSync(path.join(dir, 'rejections.json'), JSON.stringify(result.rejections) + '\n');
-    fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
     const tickSize = connector.broker.getInstrumentSpec(connector.instrument).tickSize;
     const refusals = refusalCounts({rejections: result.rejections, requests: result.requests, tickSize});
-    if (cme) assertOnGrid(refusals, config.cmeFutures.root, tickSize);
+    if (cme) {
+        try {
+            assertOnGrid(refusals, config.cmeFutures.root, tickSize);
+        } catch (error) {
+            throw Object.assign(error, {records: result});
+        }
+    }
 
     const replaySeconds = Number(finished - loaded) / 1e9;
     const manifest = {
@@ -1082,6 +1104,21 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
             'decisions.json holds the facts of each bracket the engine queued (zone, timeframe, odds ' +
             'enhancers, curve, trend); requests.json holds every order call it made.',
     };
+    return {manifest, result};
+}
+
+/** The ledger and the order, rejection and decision records of a replay. */
+function writeRecords(dir, result) {
+    // The bytes of JSON.stringify(ledger) + '\n', written in pieces: a multi-year ledger is too long for one string
+    writeJsonArray(path.join(dir, 'ledger.json'), result.ledger);
+    fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
+    fs.writeFileSync(path.join(dir, 'rejections.json'), JSON.stringify(result.rejections) + '\n');
+    fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
+}
+
+/** Write a replay's run folder: the records, then the manifest. */
+function writeReplay(dir, {manifest, result}) {
+    writeRecords(dir, result);
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     return {dir, manifest, result};
 }
@@ -1117,6 +1154,6 @@ if (require.main === module) {
 }
 
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
-    portableConfig, STRATEGIES, trialInput, replay, createRunDir, RUN_CONFIG_KEYS};
+    portableConfig, STRATEGIES, trialInput, replay, replayInMemory, writeReplay, createRunDir, RUN_CONFIG_KEYS};
 module.exports.checkRun = checkRun;
 module.exports.summariseRun = summariseRun;
