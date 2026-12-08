@@ -14,6 +14,9 @@
  *   - A contract on one of its last `refuseDays` trade dates (counted back from its last trading day, or from its first
  *     notice day for gold) is never held. If the volume rule has not rolled by then, the roll is forced.
  *   - The decision uses only volume known at the session close.
+ *   - The first held contract (no `initial`) is the volume leader of the first trade date among the contracts with
+ *     at least `refuseDays` trade dates left, so a leader inside its last days is skipped. It uses the first date's
+ *     volume only: no look-ahead.
  * Refusals reuse `ExpiryError` from datedfutures.js (docs/dated-futures.md).
  */
 'use strict';
@@ -78,8 +81,15 @@ function frontMonthSchedule({tradeDates, volumes, contracts, refuseDays = REFUSE
     // `date` itself counts: with refuseDays 5 the 5th-from-last trade date is the first one refused.
     const refused = (symbol, date) => daysLeft(symbol, date) < refuseDays;
     const first = tradeDates[0];
-    const start = initial || order.filter((s) => volume(first, s) > 0)
+    // Without `initial`: the volume leader of the first date among the contracts that may be held that day, so an
+    // expiring leader is skipped (issue #560); with no such contract, an expiring one with volume refuses.
+    const traded = initial ? [] : order.filter((s) => volume(first, s) > 0);
+    const start = initial || traded.filter((s) => !refused(s, first))
         .sort((a, b) => volume(first, b) - volume(first, a) || a.localeCompare(b))[0];
+    if (!start && traded.length > 0) {
+        throw new ExpiryError(`every contract with volume on ${first} is inside its last ${refuseDays} days`,
+            'CONTRACT_EXPIRING');
+    }
     if (!start || !anchors.has(start)) throw new ExpiryError(`no contract to start on ${first}`, 'NO_NEXT_CONTRACT');
     if (refused(start, first)) throw new ExpiryError(`${start} is inside its last ${refuseDays} days on ${first}`,
         'CONTRACT_EXPIRING');

@@ -248,6 +248,15 @@ describe('the data a run reads', () => {
         expect(s.rollOpens['ESZ3>ESH4']).toMatchObject({oldPrice: 100, newPrice: 102.5, oldSource: 'open'});
     });
 
+    test('a GC load that starts in the last days of the leading month starts on the next contract (issue #560)', () => {
+        // GCQ3 leads on volume until 2023-09-06; its first notice day is 2023-07-31, so 2023-07-26 has 3 left
+        const gc = writeCmeScenario(path.join(dir, 'gc-start'), {root: 'GC', start: Date.UTC(2023, 6, 26)});
+        const s = futuresRun.loadSeries({dataset: gc.dataset, root: 'GC', from: Date.UTC(2023, 6, 26),
+            to: Date.parse(gc.to)});
+        expect(s.schedule.held[0]).toEqual({tradeDate: '2023-07-26', contract: 'GCZ3'});
+        expect(s.schedule.rolls).toMatchObject([{from: 'GCZ3', to: 'GCG4'}]);
+    });
+
     test('a range that reaches the futures holdout is refused before a manifest is read', () => {
         expect(() => futuresRun.provenance(Object.assign(range(), {dataset: path.join(dir, 'none'),
             to: Date.UTC(2025, 11, 1, 0, 1)}))).toThrow(expect.objectContaining({code: 'HOLDOUT'}));
