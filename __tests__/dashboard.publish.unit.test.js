@@ -91,7 +91,8 @@ describe('publish.sh --dry-run (#533)', () => {
         const r = publish(t);
         expect(r.alerts).toEqual([]);
         expect(r.code).toBe(0);
-        expect(r.err).toMatch(/dry run, dashboard-data built locally at [0-9a-f]{40} .*nothing pushed/);
+        expect(r.err).toMatch(/dry run, dashboard-data built locally at [0-9a-f]{40} .*nothing pushed; the push would/);
+        expect(r.err).toMatch(/lease dashboard-data at absent/);
         const data = localData(t);
         expect(data).toMatch(/^[0-9a-f]{40}$/);
         expect(git(t.checkout, 'ls-tree', '--name-only', data)).toBe('dashboard.json');
@@ -149,6 +150,53 @@ describe('publish.sh --dry-run (#533)', () => {
         expect(r.code).toBe(1);
         expect(r.alerts).toEqual([expect.stringMatching(
             /^ALERT dashboard \| the export's generated_at is older than 13 hours \(46860 s\), nothing published \|/)]);
+    });
+
+    test('refuses a start in the 07:50-08:15 UTC decision window, before it fetches or exports anything', () => {
+        const t = setUp();
+        const day = Math.floor(t.files.nowMs / 864e5) * 864e5;
+        ['07:50', '08:00', '08:15'].forEach((hm) => {
+            const [h, m] = hm.split(':').map(Number);
+            const r = publish(t, {DASHBOARD_NOW: new Date(day + (h * 60 + m) * 60e3).toISOString()});
+            expect(r.code).toBe(1);
+            expect(r.alerts).toEqual(['ALERT dashboard | inside the 07:50-08:15 UTC decision window (or no clock), ' +
+                'nothing run | run it after 08:15 UTC; the timer runs at 08:35 and 20:35 UTC']);
+        });
+        expect(fs.existsSync(t.ghLog)).toBe(false);
+        expect(localData(t)).toBe('');
+        expect(publish(t, {DASHBOARD_NOW: new Date(day + (8 * 60 + 16) * 60e3).toISOString()}).alerts).toEqual([]);
+    });
+
+    test('refuses stale sources behind a fresh generated_at, and publishes nothing', () => {
+        const t = setUp();
+        // Four hours later the watcher, which runs hourly, has not written its status for 4 h 20 min.
+        const later = t.files.nowMs + 4 * 3600e3;
+        let r = publish(t, {DASHBOARD_NOW: new Date(later).toISOString()});
+        expect(r.code).toBe(1);
+        expect(r.alerts).toEqual(['ALERT dashboard | the carry watcher status is older than 3 hours, nothing ' +
+            'published | check that the carry runner and its watcher are running, then run ' +
+            'scripts/dashboard/publish.sh --dry-run']);
+        expect(localData(t)).toBe('');
+        // A day and more later, with a fresh watcher status: the running paper test wrote no ledger record in 26 h.
+        const muchLater = t.files.nowMs + 27 * 3600e3;
+        fs.writeFileSync(t.files.watchStatus, JSON.stringify(fx.watchStatus(muchLater)));
+        r = publish(t, {DASHBOARD_NOW: new Date(muchLater).toISOString()});
+        expect(r.alerts).toEqual([expect.stringMatching(
+            /^ALERT dashboard \| the carry paper ledger has no record in 26 hours, nothing published \|/)]);
+        expect(localData(t)).toBe('');
+    });
+
+    test('leases the remote dashboard-data as last fetched, pruned when it is deleted', () => {
+        const t = setUp();
+        const seed = path.join(t.base, 'seed');
+        git(seed, 'push', '--quiet', t.origin, 'HEAD:refs/heads/dashboard-data');
+        let r = publish(t);
+        expect(r.code).toBe(0);
+        expect(r.err).toContain(`lease dashboard-data at ${t.commit}`);
+        git(seed, 'push', '--quiet', t.origin, ':refs/heads/dashboard-data');
+        r = publish(t);
+        expect(r.code).toBe(0);
+        expect(r.err).toContain('lease dashboard-data at absent');
     });
 
     test('runs only a commit on origin/master', () => {

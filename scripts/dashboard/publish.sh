@@ -8,13 +8,20 @@
 #   scripts/dashboard/publish.sh [--dry-run]
 #
 # In order:
-#   1. refuses a checkout with any modified or untracked file (git status --porcelain must print nothing);
-#   2. fetches origin and checks out DASHBOARD_REVIEWED_COMMIT, which must be on origin/master (never a blind pull);
+#   1. refuses a checkout with any modified or untracked file (git status --porcelain must print nothing), and any
+#      start inside the 07:50-08:15 UTC window in which the carry tests decide (checked again before the push);
+#   2. fetches origin (pruned, so a deleted dashboard-data is seen as deleted) and checks out
+#      DASHBOARD_REVIEWED_COMMIT, which must be on origin/master (never a blind pull);
 #   3. fetches the #418 body with gh, then runs scripts/dashboard/export.js on the read-only state files and the
-#      private denylist, without the push credential in its environment;
+#      private denylist, without the push credential in its environment; refuses stale sources (below);
 #   4. commits dashboard.json as the only file of a new parentless commit and points dashboard-data at it, so the
 #      public branch never keeps old data; pushes it with --force-with-lease, then starts the Pages workflow;
-#   5. checks that the published dashboard.json is at most 13 hours old.
+#   5. checks the published dashboard.json the same way (detection only: the data is already live).
+# The source check: generated_at is the export's own clock, so its 13-hour limit only catches a clock fault. What
+# shows stale data is the sources: the carry watcher's checked_at must be at most 3 hours old (it runs hourly), and a
+# carry paper test shown as running must have a ledger record at most 26 hours old (it writes one every day, a
+# decision or a missed-day alert). Either failure publishes nothing. A source that is missing (before the tests
+# start) is shown as unread on the page and does not block.
 # Any failure prints one line `ALERT dashboard | <what> | <next action>` to standard error and exits 1 (2 for a usage
 # error). --dry-run does everything except the push and the workflow start: it leaves the commit on the local
 # dashboard-data branch for inspection.
@@ -52,6 +59,17 @@ main() {
     g() { GIT_TERMINAL_PROMPT=0 git -C "$root" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
     alert() { echo "ALERT dashboard | $1 | $2" >&2; }
 
+    # True inside 07:50-08:15 UTC, by DASHBOARD_NOW (dry runs in tests) or the clock; also true (fail closed) when the
+    # clock cannot be read.
+    in_window() {
+        local m
+        m="$(env -u GH_TOKEN "$node" -e '
+            const t = process.argv[1] ? Date.parse(process.argv[1]) : Date.now();
+            console.log(Number.isFinite(t) ? Math.floor(t / 60000) % 1440 : "bad");' "$now")" || m=bad
+        [ "$m" = bad ] || { [ "$m" -ge $((7 * 60 + 50)) ] && [ "$m" -le $((8 * 60 + 15)) ]; }
+    }
+    local window_next='run it after 08:15 UTC; the timer runs at 08:35 and 20:35 UTC'
+
     # 1. A clean plain clone.
     [ -d "$root/.git" ] || { alert 'the checkout is not a plain clone' 'clone the repository afresh'; return 1; }
     local dirty
@@ -72,10 +90,14 @@ main() {
             "https://github.com/$repo" | "https://github.com/$repo.git") ;;
             *) alert "origin is not https://github.com/$repo" 'clone the repository afresh'; return 1 ;;
         esac
+        [ "$(g remote get-url --push origin)" = "$(g remote get-url origin)" ] ||
+            { alert 'origin has a separate push URL' 'clone the repository afresh'; return 1; }
     fi
+    in_window && { alert 'inside the 07:50-08:15 UTC decision window (or no clock), nothing run' "$window_next"
+        return 1; }
 
     # 2. The reviewed commit, never a blind pull.
-    g fetch --quiet --no-tags origin || { alert 'git fetch failed' "check the network, $again"; return 1; }
+    g fetch --quiet --no-tags --prune origin || { alert 'git fetch failed' "check the network, $again"; return 1; }
     g merge-base --is-ancestor "$commit" refs/remotes/origin/master 2>/dev/null ||
         { alert 'DASHBOARD_REVIEWED_COMMIT is not on origin/master' 'set a merged, reviewed commit'; return 1; }
     g checkout --quiet --detach "$commit" || { alert 'git checkout failed' "check the checkout, $again"; return 1; }
@@ -94,19 +116,32 @@ main() {
     [ "$rc" -eq 0 ] || { alert "export refused (exit $rc), nothing published" \
         "read the dashboard export line above, fix the input or the denylist, $again"; return 1; }
 
-    # Seconds since generated_at of the dashboard.json on standard input; "bad" when it has none.
-    age_of() {
+    # For the dashboard.json on standard input, one line: the seconds since generated_at ("bad" when it has none),
+    # then "ok" or the stale sources (the header's source check).
+    check_of() {
         env -u GH_TOKEN "$node" -e '
-            let t = NaN;
-            try { t = Date.parse(JSON.parse(require("fs").readFileSync(0, "utf8")).generated_at); } catch (e) {}
+            let d = {};
+            try { d = JSON.parse(require("fs").readFileSync(0, "utf8")) || {}; } catch (e) {}
             const now = process.argv[1] ? Date.parse(process.argv[1]) : Date.now();
-            console.log(Number.isFinite(t) && Number.isFinite(now) ? Math.floor((now - t) / 1000) : "bad");' "$now"
+            const age = (s) => (now - Date.parse(s)) / 1000;
+            const gen = Math.floor(age(d.generated_at));
+            const stale = [];
+            const watched = ((d.carry_paper || {}).watcher || {}).checked_at;
+            if (watched && !(age(watched) <= 3 * 3600)) stale.push("the carry watcher status is older than 3 hours");
+            const paper = (Array.isArray(d.tests) ? d.tests : []).find((t) => t && t.id === "carry-paper") || {};
+            if (paper.status === "running" && !(paper.last_update && age(paper.last_update) <= 26 * 3600)) {
+                stale.push("the carry paper ledger has no record in 26 hours");
+            }
+            console.log(`${Number.isFinite(gen) ? gen : "bad"} ${stale.join("; ") || "ok"}`);' "$now"
     }
     fresh() { [[ "$1" =~ ^-?[0-9]+$ ]] && [ "$1" -le "$max_age_s" ]; }
-    local age
-    age="$(age_of < "$work/dashboard.json")"
+    local age checked
+    checked="$(check_of < "$work/dashboard.json")"
+    age="${checked%% *}"
     fresh "$age" || { alert "the export's generated_at is older than 13 hours ($age s), nothing published" \
         "check the clock, $again"; return 1; }
+    [ "${checked#* }" = ok ] || { alert "${checked#* }, nothing published" \
+        "check that the carry runner and its watcher are running, $again"; return 1; }
 
     # 4. One file, no parent: built with plumbing, so the checkout's files and index stay untouched.
     local blob tree data lease who='dashboard-publish' mail='dashboard-publish@users.noreply.github.com'
@@ -120,8 +155,11 @@ main() {
 
     local published=refs/heads/dashboard-data
     if [ "$dry" -eq 1 ]; then
-        echo "dashboard: dry run, dashboard-data built locally at $data (one file, no parent); nothing pushed" >&2
+        echo "dashboard: dry run, dashboard-data built locally at $data (one file, no parent); nothing pushed;" \
+            "the push would lease dashboard-data at ${lease:-absent}" >&2
     else
+        in_window && { alert 'inside the 07:50-08:15 UTC decision window (or no clock), nothing pushed' \
+            "$window_next"; return 1; }
         # The token reaches git only through this helper's environment, never its command line.
         # shellcheck disable=SC2016
         g -c credential.helper= \
@@ -140,9 +178,12 @@ main() {
     # 5. What is (in a dry run: would be) published: one file, at most 13 hours old.
     [ "$(g ls-tree --name-only "$published")" = 'dashboard.json' ] ||
         { alert 'dashboard-data holds more than dashboard.json' 'overwrite it with a fresh run'; return 1; }
-    age="$(g cat-file blob "$published:dashboard.json" | age_of)"
+    checked="$(g cat-file blob "$published:dashboard.json" | check_of)"
+    age="${checked%% *}"
     fresh "$age" || { alert "the published generated_at is older than 13 hours ($age s)" \
         "read the lines above, $again"; return 1; }
+    [ "${checked#* }" = ok ] || { alert "published, but ${checked#* }" \
+        "check that the carry runner and its watcher are running, $again"; return 1; }
     echo "dashboard: the published dashboard.json is $age s old" >&2
 }
 

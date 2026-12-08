@@ -17,7 +17,8 @@
 # afresh, so only the reviewed commit named in <ENV_FILE> ever runs. No CapabilityBoundingSet= (in a user manager
 # it fails the start with 218/CAPABILITIES; see scripts/forward/systemd/README.md); NoNewPrivileges=yes leaves the
 # process nothing to drop. gh and git must be on the user manager's PATH and outside the home folder, which the
-# sandbox hides; node is started by DASHBOARD_NODE.
+# sandbox hides; node is started by DASHBOARD_NODE, which must also point outside the home folder (or bind its
+# folder read-only).
 
 [Unit]
 Description=Publish the test dashboard's data to the dashboard-data branch (no orders, no test state written)

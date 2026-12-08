@@ -74,14 +74,46 @@ lists its steps and settings. In short:
 - The state of the tests is read only. The unit binds those folders read-only, so the publisher cannot change a
   running test.
 - Any failure prints one line, `ALERT dashboard | <what> | <next action>`, and exits non-zero. This covers a refused
-  export, a dirty checkout, a failed push, and a `generated_at` older than 13 hours, either in the new export (nothing
-  is pushed) or on the branch at the end of the run.
-- The timer never starts a run in the 07:50 to 08:15 UTC window in which the carry tests decide. `Persistent=false`,
-  so a run missed while the host was down is not made up at boot.
+  export, a dirty checkout, a failed push, and stale data. Nothing is pushed when the new export has stale data; the
+  same checks run on the branch at the end of the run, as detection only.
+- Stale data means a stale source. The carry watcher's `checked_at` must be at most 3 hours old (it runs hourly), and
+  a carry paper test shown as running must have a ledger record at most 26 hours old (it writes one every day). A
+  source that is missing, as before the tests start, is shown as unread on the page and does not block. The
+  `generated_at` limit of 13 hours is only a clock check: `generated_at` is the export's own time.
+- No run happens in the 07:50 to 08:15 UTC window in which the carry tests decide. The timer never starts one there,
+  and the script refuses a start inside it and checks again before the push. `Persistent=false`, so a run missed
+  while the host was down is not made up at boot.
 - `--dry-run` does everything except the push and the workflow start, and leaves the commit on a local
   `dashboard-data` branch to inspect. Always try a change with `--dry-run` first.
-- Install the timer only after `.github/workflows/pages.yml` is on `master` and Pages is on: until then the
-  workflow start fails and every run ends with an `ALERT` line.
+
+### Install and operate
+
+Preconditions: `.github/workflows/pages.yml` is on `master`, Pages is on, and `master` is protected (see the
+credential below). Until the workflow is there, its start fails and every run ends with an `ALERT` line.
+
+1. Clone the repository afresh, as a plain clone with the default fetch settings (not a worktree, not
+   `--single-branch`): `git clone https://github.com/gitchrisqueen/trading-app.git <CHECKOUT>`.
+2. Create the EnvironmentFile outside the clone with mode 0600 (`install -m 600 /dev/null <ENV_FILE>`) and write the
+   variables listed in the script's header, one `NAME=value` per line.
+3. Dry run, as the unit's user and outside the decision window:
+   `(set -a; . <ENV_FILE>; set +a; bash <CHECKOUT>/scripts/dashboard/publish.sh --dry-run)`. It must print no
+   `ALERT` line and end with `dashboard: the published dashboard.json is <N> s old`.
+4. Copy both templates into `~/.config/systemd/user/`, replace every `<PLACEHOLDER>` in the copies, then
+   `systemctl --user daemon-reload`.
+5. A user timer runs only while the user's manager runs: if the user is not always logged in, enable lingering
+   (`loginctl enable-linger <user>`).
+6. `systemctl --user enable --now dashboard-publish.timer`; `systemctl --user list-timers dashboard-publish.timer`
+   shows the next start.
+
+**Health and alerts.** A run's lines, the `ALERT` line included, go to the unit's journal:
+`journalctl --user -u dashboard-publish.service`. A healthy run ends with `dashboard: the published dashboard.json
+is <N> s old`. A failed run leaves the unit failed (`systemctl --user --failed`). Nothing in this repository sends
+the alert further: whoever installs the timer connects the failed unit to the host's own alerting, or the owner reads
+the journal after each scheduled run.
+
+**A new reviewed commit.** Only `DASHBOARD_REVIEWED_COMMIT` runs. After a change to the dashboard code merges, the
+operator sets it to the merge commit in the EnvironmentFile and repeats the dry run (step 3); the next timer run then
+uses it. Until then the publisher keeps running the older commit's exporter.
 
 ### The credential
 
@@ -91,12 +123,37 @@ write (to push `dashboard-data`), Actions read and write (to start the Pages wor
 body). The script hands it to git only through a credential helper's environment, with git hooks and fsmonitor
 programs turned off, and never to the exporter.
 
+- Contents write reaches every branch, `master` included. `master` must stay protected by a branch rule or ruleset
+  that this token cannot bypass; check that before installing the timer.
+- The repository owner creates the token, gives it an expiry date, and rotates it before that date: create a new
+  token, replace `GH_TOKEN` in the EnvironmentFile, repeat the dry run, then revoke the old token. Revoking it at
+  once (in GitHub, Settings, Developer settings) is the first step if it may have leaked.
+- An expired or revoked token shows as `ALERT dashboard | the push failed; the old data stays live | ...`.
+
 ## Rolling back a bad publish
 
 - **Bad data, not a leak:** run the publisher again once the cause is fixed; the new commit replaces the old one.
-  To show older data instead, push an earlier `dashboard.json` as a one-file commit to `dashboard-data`, then run the
-  Pages workflow (Actions, Pages, Run workflow).
-- **A leak:** turn Pages off first (Settings, Pages), then fix and publish again as above. A force-push does not erase
-  the old commit from GitHub at once: it can stay reachable by its id. Treat anything published as public.
+  To show a checked `dashboard.json` instead (`<FILE>`), run this in the clone, with the EnvironmentFile loaded as in
+  step 3, outside the decision window:
+
+  ```bash
+  git fetch --prune origin
+  blob="$(git hash-object -w -- <FILE>)"
+  tree="$(printf '100644 blob %s\tdashboard.json\n' "$blob" | git mktree)"
+  data="$(git -c user.name=dashboard-publish -c user.email=dashboard-publish@users.noreply.github.com \
+      commit-tree "$tree" -m 'dashboard data, rolled back')"
+  git -c credential.helper= \
+      -c 'credential.helper=!f() { echo username=x-access-token; echo "password=${GH_TOKEN}"; }; f' \
+      push --force-with-lease="refs/heads/dashboard-data:$(git rev-parse --quiet --verify origin/dashboard-data)" \
+      origin "$data:refs/heads/dashboard-data"
+  gh workflow run pages.yml -R gitchrisqueen/trading-app --ref master
+  ```
+
+  Stop the timer first, or the next run replaces it.
+- **A leak:** the `dashboard-data` branch is public as soon as it is pushed, whether Pages is on or not. In order:
+  turn Pages off (Settings, Pages); stop the timer; delete the branch (`git push origin --delete dashboard-data` with
+  the credential helper above, or from the repository's Branches page); change or rotate whatever the file exposed (a
+  credential, an account name); and ask GitHub Support to purge the deleted commit, which stays reachable by its id
+  until then. Treat anything published as public. Then fix the cause, add the term to the denylist, and publish again.
 - **Stop publishing:** stop and disable `dashboard-publish.timer`. Deleting `dashboard-data` and re-running the
   workflow puts the page back on the SAMPLE.
