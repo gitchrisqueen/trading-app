@@ -263,6 +263,35 @@ NQ and 10 for GC. A one-contract close can be a wicky price, so the gold gaps (n
 Any rule change (a volume floor, a median over several minutes) needs the coordinator, and GC has no gap setup today
 (P14). The gaps are whole ticks for every roll, as the back-adjustment's tick alignment expects.
 
+**GC rolls whose new contract has 1 or 2 contracts of reference volume (12 of 35).** Taken from the GC table below
+(re-run on 2026-12-08, same dataset: the table is identical). "Minutes before the roll" is the distance of the
+reference minute from the roll; 61 is the 15:59 CT close to the 17:00 CT open, 2941 is a weekend before a Monday roll.
+Each of these reference minutes is the last minute of its decision session, except 2025-07-25, which is 1 minute
+before it.
+
+| Roll date | Minutes before the roll | Gap (ticks) | Old volume | New volume |
+|---|---|---|---|---|
+| 2019-01-25 | 61 | -61 | 45 | 1 |
+| 2019-05-27 | 2941 | -54 | 24 | 2 |
+| 2019-11-25 | 2941 | -73 | 88 | 1 |
+| 2020-05-25 | 2941 | -190 | 43 | 2 |
+| 2020-11-24 | 61 | -64 | 24 | 1 |
+| 2023-07-25 | 61 | -388 | 49 | 2 |
+| 2024-01-25 | 61 | -195 | 16 | 1 |
+| 2024-05-27 | 2941 | -223 | 24 | 2 |
+| 2025-01-27 | 2941 | -276 | 57 | 1 |
+| 2025-05-26 | 2941 | -288 | 97 | 2 |
+| 2025-07-25 | 62 | -575 | 29 | 2 |
+| 2025-11-24 | 2941 | -364 | 69 | 2 |
+
+Median absolute gap in ticks: **169** over all 35 GC rolls, **131** over the other 23 (new volume 3 or more). The
+medians are the middle value of the absolute gaps in the GC table, computed once from it on 2026-12-08, not by a
+tested script. They are given so the coordinator can rule on the thin reference volume; they are not a statistic of
+any strategy.
+
+**This change makes no roll-rule change.** Whether to add a volume floor, a median over several minutes or anything
+else to the reference minute is the coordinator's ruling; it is not made here.
+
 **ES**: 28 rolls, 0 with a zero-volume reference bar, 0 stale, 0 with a gap that is not a whole number of ticks
 
 | Roll date | From to | Reference minute (UTC) | Minutes before the roll | Minutes before the close | Gap (ticks) | Old volume | New volume |
