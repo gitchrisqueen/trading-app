@@ -578,3 +578,124 @@ describe('the random entry of the six cells on futures bars (issue #466)', () =>
         expect(withRoll.random_entry[0].map(s => s.n)).toEqual(without.random_entry[0].map(s => s.n));
     });
 });
+
+describe('the record the holdout gate reads: verdicts and provenance (issue #525)', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const crypto = require('crypto');
+    const {configHash, normaliseConfig} = require('../src/backtest/walkforward');
+    const holdout = require('../src/backtest/futuresholdout');
+    const {freezeBlock, PROSE} = require('./fixtures/futures-holdout-setup');
+
+    const KEYS = F.CELLS.map(c => c.key);
+    const sha = (data) => crypto.createHash('sha256').update(data).digest('hex');
+    const HEAD = 'a'.repeat(40);
+    const DATA = 'd'.repeat(64);
+    const clean = {commit: HEAD, clean: true, dirty_count: 0};
+    let repo;
+    let doc;
+    const raw = {};
+    const configs = {};
+    const bound = {};
+
+    beforeAll(() => {
+        repo = fs.mkdtempSync(path.join(os.tmpdir(), 'futures-score-record-'));
+        fs.mkdirSync(path.join(repo, F.CONFIG_DIR), {recursive: true});
+        for (const key of KEYS) {
+            const file = `fsd-${key}.walkforward.json`;
+            const text = fs.readFileSync(path.join(__dirname, '..', F.CONFIG_DIR, file), 'utf8');
+            fs.writeFileSync(path.join(repo, F.CONFIG_DIR, file), text);
+            raw[key] = text;
+            configs[key] = sha(text);
+            bound[key] = configHash(normaliseConfig(JSON.parse(text)));
+        }
+        doc = PROSE + freezeBlock({configs, manifest: DATA});
+    });
+
+    afterAll(() => {
+        fs.rmSync(repo, {recursive: true, force: true});
+    });
+
+    /** A result as scoreCells gives it, with only the fields recordFields reads. */
+    const result = ({status = 'pass', pooledFailed = [], a8 = [true, true, true], inputs} = {}) => ({status,
+        pooled: {failed: pooledFailed}, a8: a8.map((pass, i) => ({instrument: F.ROOTS[i], pass})),
+        inputs: inputs || Object.fromEntries(KEYS.map(k => [k, {walk_forward_config_sha256: bound[k],
+            dataset_manifest_sha256: [DATA]}]))});
+    const fields = (r, env = {}) => F.recordFields(r, Object.assign({git: [clean, clean], repoRoot: repo,
+        docText: doc, parseFreeze: holdout.parseHoldoutFreeze}, env));
+
+    test('a passing score at a clean commit names its commit, the frozen commit, the one manifest and the configs',
+        () => {
+            const out = fields(result());
+            expect(out.verdicts).toEqual({pooled: 'pass', a8: 'pass', decides: 'pass'});
+            expect(out.provenance).toEqual({commit: HEAD, tree_clean: true, dirty_count: 0,
+                frozen_commit: 'f'.repeat(40), freeze_error: null, dataset_manifest_sha256: DATA,
+                dataset_manifest_note: null, config_sha256: configs,
+                config_matches_walk_forward: Object.fromEntries(KEYS.map(k => [k, true]))});
+        });
+
+    test('the verdicts: A8 apart from the pooled criteria, and an input error fails the pooled verdict', () => {
+        expect(fields(result({status: 'fail', pooledFailed: ['A8'], a8: [true, false, true]})).verdicts)
+            .toEqual({pooled: 'pass', a8: 'fail', decides: 'fail'});
+        expect(fields(result({status: 'fail', pooledFailed: ['B2']})).verdicts)
+            .toEqual({pooled: 'fail', a8: 'pass', decides: 'fail'});
+        expect(fields(result({status: 'input_error'})).verdicts.pooled).toBe('fail');
+        expect(fields(result({a8: [true, true]})).verdicts.a8).toBe('fail');
+    });
+
+    test('the commit: a dirty tree, HEAD that moved during the score, or no git', () => {
+        const dirty = {commit: HEAD, clean: false, dirty_count: 2};
+        expect(fields(result(), {git: [dirty, clean]}).provenance).toMatchObject({commit: HEAD, tree_clean: false,
+            dirty_count: 2});
+        expect(fields(result(), {git: [clean, dirty]}).provenance.tree_clean).toBe(false);
+        const moved = {commit: 'b'.repeat(40), clean: true, dirty_count: 0};
+        expect(fields(result(), {git: [clean, moved]}).provenance).toMatchObject({commit: null, tree_clean: false});
+        const none = F.gitState(() => {
+            throw new Error('not a git repository');
+        });
+        expect(none).toEqual({commit: null, clean: null, dirty_count: null});
+        expect(fields(result(), {git: [none, none]}).provenance).toMatchObject({commit: null, tree_clean: false});
+        const calls = [];
+        expect(F.gitState((args) => {
+            calls.push(args);
+            return args[0] === 'rev-parse' ? `${HEAD}\n` : ' M src/app.js\n?? x\n';
+        })).toEqual({commit: HEAD, clean: false, dirty_count: 2});
+        expect(calls[1]).toEqual(['status', '--porcelain', '--untracked-files=all', '--', '.',
+            ':(exclude)eval/trials']);
+    });
+
+    test('the freeze block: none yet, or unreadable, gives no frozen commit and says why', () => {
+        const unfilled = PROSE + '<!-- futures-freeze:start -->\nNot yet filled.\n<!-- futures-freeze:end -->\n';
+        expect(fields(result(), {docText: unfilled}).provenance).toMatchObject({frozen_commit: null,
+            freeze_error: expect.stringMatching(/not ready/)});
+        expect(fields(result(), {docText: null}).provenance.frozen_commit).toBeNull();
+    });
+
+    test('the dataset: two manifests, or a run naming none, give no single sha256 and a note', () => {
+        const two = result({inputs: Object.fromEntries(KEYS.map((k, i) => [k, {walk_forward_config_sha256: bound[k],
+            dataset_manifest_sha256: [i === 3 ? 'e'.repeat(64) : DATA]}]))});
+        expect(fields(two).provenance).toMatchObject({dataset_manifest_sha256: null,
+            dataset_manifest_note: expect.stringMatching(/name 2 dataset manifest sha256 values/)});
+        const none = result({inputs: Object.fromEntries(KEYS.map(k => [k, {dataset_manifest_sha256: []}]))});
+        expect(fields(none).provenance.dataset_manifest_note).toMatch(/1 dataset manifest sha256 values \(none\)/);
+        expect(fields(result({inputs: {}})).provenance.dataset_manifest_sha256).toBeNull();
+    });
+
+    test('the configs: a missing file, a walk-forward from another config, a config that does not normalise', () => {
+        const file = path.join(repo, F.CONFIG_DIR, 'fsd-gc-daily.walkforward.json');
+        const other = result();
+        other.inputs['nq-hourly'].walk_forward_config_sha256 = 'e'.repeat(64);
+        expect(fields(other).provenance.config_matches_walk_forward).toMatchObject({'nq-hourly': false,
+            'es-daily': true});
+        try {
+            fs.unlinkSync(file);
+            expect(fields(result()).provenance).toMatchObject({config_sha256: {'gc-daily': null},
+                config_matches_walk_forward: {'gc-daily': false}});
+            fs.writeFileSync(file, '{"family": "BAD FAMILY"}');
+            expect(fields(result()).provenance.config_matches_walk_forward['gc-daily']).toBe(false);
+        } finally {
+            fs.writeFileSync(file, raw['gc-daily']);
+        }
+    });
+});
