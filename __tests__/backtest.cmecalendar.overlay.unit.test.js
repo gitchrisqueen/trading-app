@@ -196,8 +196,8 @@ describe('the reconciled calendar with an overlay', () => {
     });
 
     test('an overlay entry replaces a rule close on a date no listed CME schedule covers', () => {
-        const overlay = load([entry({date: '2024-11-29', closeMinuteCt: 700})]);
-        const fri = calendar.expectedDays(2024, overlay).find((e) => e.date === '2024-11-29');
+        const overlay = load([entry({date: '2019-11-29', closeMinuteCt: 700})]);
+        const fri = calendar.expectedDays(2019, overlay).find((e) => e.date === '2019-11-29');
         expect(fri.closes).toEqual({ES: 12 * 60 + 15, NQ: 12 * 60 + 15, GC: 700});
         expect(fri.closeSources.GC).toMatch(/overlay/);
         expect(fri.closeSources.ES).toMatch(/^rule/);
