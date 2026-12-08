@@ -12,6 +12,7 @@
 // `__tests__/engine.strategyengine.unit.test.js` checks that against TradingLogic on the fixtures.
 
 const zones = require('./zones');
+const otaZones = require('./otazones');
 const freshness = require('./freshness');
 const curve = require('./curve');
 const trend = require('./trend');
@@ -392,7 +393,9 @@ class StrategyEngine {
         }
         let intents = [];
         for (const cell of matrix.lookupFor(result.curve, result.trend, p.contextRules)) {
-            let zone = zones.getLatestZone(result.zones[cell.timeframe][cell.zone]);
+            // The newest zone of the cell; under `scoreMode: 'ota'` the nearest, or the outermost of a stack (T28d)
+            let zone = otaZones.zoneForCell(result.zones[cell.timeframe][cell.zone], cell.zone,
+                snapshot.prices[cell.timeframe], p);
             if (!zone) {
                 continue;
             }

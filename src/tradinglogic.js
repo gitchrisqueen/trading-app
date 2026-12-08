@@ -6,6 +6,7 @@ const {AsyncLocalStorage} = require('async_hooks');
 const tlUtils = require('./utils');
 const candles = require('./engine/candles');
 const zones = require('./engine/zones');
+const otaZones = require('./engine/otazones');
 const freshness = require('./engine/freshness');
 const curve = require('./engine/curve');
 const trend = require('./engine/trend');
@@ -1712,7 +1713,8 @@ class TradingLogic {
      * @returns {boolean}
      */
     mayConfirmEntries() {
-        return this.params.entryMode === 'confirmation' || this.params.scoreMode === 'seiden';
+        return this.params.entryMode === 'confirmation' || this.params.scoreMode === 'seiden' ||
+            this.params.scoreMode === 'ota';
     }
 
     /**
@@ -1918,8 +1920,13 @@ class TradingLogic {
         let sources = [];
         let entryZones = [];
         for (const cell of cells) {
-            let zone = latest[cell.zone][cell.timeframe];
             let timeframe = this[cell.timeframe];
+            let zone = latest[cell.zone][cell.timeframe];
+            if (otaZones.isOn(this.params)) {
+                // `scoreMode: 'ota'` (T28d): the nearest zone, or the outermost of a stack, not the newest
+                zone = this.zoneMap.has(timeframe) ? otaZones.zoneForCell(this.zoneMap.get(timeframe)[cell.zone],
+                    cell.zone, this.getCurrentPrice(timeframe), this.params) : false;
+            }
             if (zone && (tmpTradeOrder = this.getTradeOrder(zone, timeframe)) !== false) {
                 tradeOrders.push(tmpTradeOrder);
                 sources.push(cell);
