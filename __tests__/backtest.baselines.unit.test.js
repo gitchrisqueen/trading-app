@@ -161,6 +161,20 @@ describe('simulateTrade, by hand', () => {
         expect(t).toMatchObject({x: 2, reason: 'target', exitPrice: 10100});
     });
 
+    test('an entry bar that opens through the stop fills the stop at the open, never at the stop (issue #197)', () => {
+        // Long: entry at 9900 + 1 = 9901, stop 9950 is above the open. The stop fills at 9900 - 1 = 9899, a loss;
+        // filling at 9950 - 1 would book the gap as profit
+        const gapDown = literalBars([flat, [9900, 9910, 9890, 9905], flat]);
+        const t = B.simulateTrade(contextOf(gapDown), 0, true, 0.005, 2);
+        expect(t).toMatchObject({x: 1, reason: 'stop', entryPrice: 9901, exitPrice: 9899});
+        expect(t.r).toBeLessThan(0);
+        // Short: stop 10050, the entry bar opens at 10100. Entry 10099, the stop fills at 10101, a loss
+        const gapUp = literalBars([flat, [10100, 10110, 10090, 10095], flat]);
+        const s = B.simulateTrade(contextOf(gapUp), 0, false, 0.005, 2);
+        expect(s).toMatchObject({x: 1, reason: 'stop', entryPrice: 10099, exitPrice: 10101});
+        expect(s.r).toBeLessThan(0);
+    });
+
     test('a target limit that was marketable on arrival takes liquidity at the open less the slippage', () => {
         // The entry bar closes at 10120, beyond the target 10100; the next bar opens at 10130: the limit sells at
         // max(10100, 10130 - 1) = 10129 as a taker. A resting limit would fill at 10100 as a maker
