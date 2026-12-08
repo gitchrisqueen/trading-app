@@ -691,6 +691,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Calendar and specification check against real data (issue #435). Measured 100 / 98.55 / 100 / 100.
+        "**/src/backtest/cmecalendarcheck.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/cmerolls.js": {
             "statements": 99,
             "branches": 96,

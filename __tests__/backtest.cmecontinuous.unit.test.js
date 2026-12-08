@@ -61,7 +61,7 @@ describe('definition record to contract facts', () => {
         expect(cont.definitionToContract(es)).toEqual({symbol: 'ESH4', tickSize: 0.25, tickValue: 12.5});
         expect(cont.definitionToContract({...es, symbol: 'NQM4', pointValue: '20'}))
             .toEqual({symbol: 'NQM4', tickSize: 0.25, tickValue: 5});
-        expect(cont.definitionToContract({symbol: 'GCQ4', tickSize: '0.1', pointValue: '100', unitOfMeasure: 'OZT',
+        expect(cont.definitionToContract({symbol: 'GCQ4', tickSize: '0.1', pointValue: '100', unitOfMeasure: 'TRYOZ',
             currency: 'USD'})).toEqual({symbol: 'GCQ4', tickSize: 0.1, tickValue: 10});
     });
 
@@ -70,7 +70,10 @@ describe('definition record to contract facts', () => {
             expect(() => cont.definitionToContract({...es, unitOfMeasure})).toThrow(/does not support reading/);
         }
         expect(() => cont.definitionToContract({...es, symbol: 'GCM4', tickSize: '0.1', pointValue: '100'}))
-            .toThrow(/GC needs OZT/);
+            .toThrow(/GC needs TRYOZ/);
+        // the code first assumed for gold; the real definitions say TRYOZ (issue #435)
+        expect(() => cont.definitionToContract({symbol: 'GCQ4', tickSize: '0.1', pointValue: '100',
+            unitOfMeasure: 'OZT', currency: 'USD'})).toThrow(/GC needs TRYOZ/);
     });
 
     test('a currency, a number or a value that disagrees with the specification refuses', () => {

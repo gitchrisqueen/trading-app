@@ -327,7 +327,7 @@ describe('expiration changes in the written dataset (issue #478)', () => {
 describe('instrument ids reused over time (issue #483)', () => {
   const ns = (y, m, d, h = 0, mi = 0) => BigInt(Date.UTC(y, m, d, h, mi)) * 1000000n;
   const gc = (ts, raw, id, cls, expiration, extra = '') =>
-    `${ts},${raw},${id},GC,${cls},${expiration},${px(0.1)},${px(100)},OZT,USD${extra}`;
+    `${ts},${raw},${id},GC,${cls},${expiration},${px(0.1)},${px(100)},TRYOZ,USD${extra}`;
   const GCN1_EXP = ns(2021, 6, 28, 17, 30);
   const GCQ1_EXP = ns(2021, 7, 27, 17, 30);
   const GCZ9_EXP = ns(2029, 11, 27, 17, 30);
