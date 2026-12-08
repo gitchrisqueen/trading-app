@@ -335,6 +335,65 @@ the later years of those runs replay bars and zones but place no orders. The bar
 with the run (up to about 2.4 GB of heap in the four-year hourly run), and garbage collection takes a growing
 share: the hourly runs took 48 s for one year and 92 s a year over six.
 
+**A whole walk-forward (issue #528; synthetic ES, measured once on 2026-12-08, not reproduced by CI).** The full
+`fsd-es-hourly` walk-forward (22 folds, 4 candidates each, 88 training runs) on the generated ES dataset, only the
+dataset path changed, under `systemd-run --scope` with a `MemoryMax` (its value was not recorded; the peak below is
+far under any cap used here), `CPUWeight=20` and `nice -n 10`, started 2026-12-08 16:31:52 UTC on a host with load
+average 8.85, 3.77, 1.41 (the host was also running other work):
+
+| Measure | Value |
+|---|---|
+| Wall time (`/usr/bin/time`) | 3:17:58, exit status 0 |
+| CPU | 103 % of one core (user 11,814 s, system 454 s) |
+| Peak resident memory | 1.41 GB |
+| Wall time of fold 1, fold 11, fold 22 | 345 s, 553 s, 771 s (4 training runs each) |
+| Folds with a selectable candidate | 0 of 22 (no test run, so no test-window cost is in this figure) |
+
+The fold time grows from fold to fold, about 2.2 times from first to last (the bars and zones held grow with the
+run, see above; the cause was not isolated here). The wrapper's own END line is missing for this run (its log holds the START line only); the end is taken
+from `/usr/bin/time`'s elapsed figure, and the last run manifest was written at 19:49:31 UTC. An earlier attempt of the
+same walk-forward was stopped by hand after 2:21:06 for a host reboot (17 of 22 folds); it is not used here.
+
+**Projection of the six cells (marked: a projection, not a measurement).** One training fold of each other cell was run
+on synthetic data of the same shape (fold 1 only: ES hourly 345 s, NQ hourly 362 s, GC hourly 293 s, ES daily 191 s,
+NQ daily 208 s, GC daily 165 s). Scaling the measured ES hourly walk-forward by those fold-1 ratios gives about 3.3 h
+(ES hourly), 3.5 h (NQ hourly), 2.8 h (GC hourly), 1.8 h (ES daily), 2.0 h (NQ daily) and 1.6 h (GC daily): 15.0 h of
+single-core work. This leaves out the test runs and the doubled-cost re-runs, which exist only when a fold has a
+selectable candidate (none did here), and real data will differ.
+
+| Concurrency | `MemoryMax` per walk-forward | Memory held | Total time if there is no slowdown | Longest walk-forward |
+|---|---|---|---|---|
+| 1 | 6G | 6 GB | about 15 h | about 3.5 h |
+| 2 | 6G | 12 GB | about 7.5 h | about 3.5 h |
+| 3 | 6G | 18 GB | about 5 h | about 3.5 h |
+
+Every walk-forward is far under the 24 h `timeout` and under the 12 h target at every concurrency. The host has 8 CPUs
+and 31 GB, and the peak resident memory was 1.41 GB, so three runs of 6 GB each leave 13 GB free (the rule is at least
+6 GB). Three at a time is the recommendation; a fourth would meet the host's other work for CPU. The "no slowdown"
+column is an assumption: the runs share memory bandwidth and the host's other load, which no run here measured.
+
+**The 0-OFF_GRID check on runs that fill orders (issue #521, #528).** One-fold slices of the six cell types, synthetic
+data, each 4 training runs, with their fills and `summary.refusals`: ES daily 308 fills, ES hourly 1,140, NQ daily 450,
+NQ hourly 2,036, GC daily 220, GC hourly 790 (and 878 on a second synthetic GC set); the full ES hourly run above: 13,994 fills over 88 runs. Every run reports 0 refusals of any reason,
+0 `OFF_GRID` and 0 off-grid stop edits. `summary.rounded` is also 0 for every run: the synthetic prices are generated on
+the tick grid, so the connector had nothing to move. Only the unit test (`backtest.futuresrun.rounding.unit.test.js`)
+runs a price off the grid and sees a non-zero count; no run of this page does.
+
+**The GC warm-up start (open, issue #560; not fixed here).** A GC window whose first loaded trade date has the expiring
+month as the volume leader is refused at the start (`CONTRACT_EXPIRING`, `cmerolls.js`), because the start contract is
+the volume leader and a contract in its last 5 trade dates before first notice is never held. The calendar shows 9 of
+the 26 window starts exposed if that month leads. Whether any real window is affected depends on the real volumes. No
+roll or start rule was changed.
+
+**The six-cell score was not timed on a traded walk-forward.** `npm run eval:futures-score` needs, for each cell, a
+walk-forward with a doubled-cost re-run, and the doubled-cost command refuses a walk-forward in which every fold was
+flat. All the synthetic walk-forwards here are flat, so the command could not be run on them: pointing the score at the
+ES hourly folder stopped in 0.33 s with the missing doubled-cost file. The only score timed is the unit test's, six
+copies of one synthetic one-fold cell through the real command with 20 seeds, which ran in 0.36 s (the file's 10 tests
+in 19 s wall); that is a floor for the code path, not a projection. The score and the holdout command each run under a
+4 h `timeout` ([eval-futures-score.md](eval-futures-score.md), [futures-holdout.md](futures-holdout.md)); the score cost
+on real data is not known until a traded walk-forward exists.
+
 ### When the gap handler fails
 
 The run stops with an error whose message starts `The opening-gap handler failed at <minute>`. In a walk-forward the run
