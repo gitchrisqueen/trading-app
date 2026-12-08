@@ -428,7 +428,10 @@ function buildTradeLog({ledger, requests, rejections = null, decisions = [], spe
         const uid = request ? request.uid : null;
         // The offset a request's prices were converted with: recorded on the request since issue #469, else derived
         const offsetOf = (r) => (typeof r.offset === 'number' ? r.offset : offsetAt(r.time));
-        const entryOffset = offsetAt && request ? offsetOf(request) : null;
+        // The plan in the prices of the contract the entry FILLED on (issue #469): a resting entry ordered before a
+        // roll and filled after it was resized to the new contract, so its risk is read on the new contract. A fill at
+        // time t is on the contract held from t on: `offsetAt` (strictly before) gives it at t + 1 ms
+        const entryOffset = offsetAt && request ? offsetAt(firstFill.time + 1) : null;
         const planned = entryOffset !== null ? shiftPlanned(parseUid(uid), entryOffset) : parseUid(uid);
         // A stop edit after a roll is in the new contract's prices: compared with the plan in the entry's contract
         // (issue #469), so a stop the engine left at its planned level is not named a trail

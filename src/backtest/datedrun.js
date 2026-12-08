@@ -349,7 +349,9 @@ class DatedConnector extends HistoricalDataConnector {
      * entry and stop (the bracket uid's prices, in its own space) at the old contract's raw prices; on the new
      * contract both raw prices move by the offset change. On an inverse contract the risk in the settlement currency
      * is `amount x |1/entry - 1/stop|`, so it changes with the level: the amount is scaled back to the planned risk,
-     * rounded down to the contract size (one contract at least). On a linear contract the risk is
+     * rounded down to the contract size (one contract at least, which can be above the planned risk). It is always
+     * scaled from the amount the engine sized, so the rounding never compounds over several rolls. A plan whose risk
+     * is not a positive finite number leaves the order alone. On a linear contract the risk is
      * `amount x |entry - stop|`, which a shift does not change: nothing is resized.
      * @returns {Array<{label: string, from: number, to: number}>}
      */
@@ -363,8 +365,16 @@ class DatedConnector extends HistoricalDataConnector {
             if (plan.entry === null || plan.stop === null || plan.entry === plan.stop) {
                 return null;
             }
+            // Scaled from the amount the engine sized and the offset it sized at, so floors never compound over rolls
+            if (o._sizedAmount === undefined) {
+                o._sizedAmount = o.amount;
+                o._sizedOffset = oldOffset;
+            }
             const risk = (offset) => Math.abs(1 / (plan.entry - offset) - 1 / (plan.stop - offset));
-            const exact = o.amount * risk(oldOffset) / risk(newOffset);
+            const exact = o._sizedAmount * risk(o._sizedOffset) / risk(newOffset);
+            if (!Number.isFinite(exact) || !(exact > 0)) {
+                return null;
+            }
             return Math.max(cfg.contractSize, Math.floor(exact / cfg.contractSize + 1e-9) * cfg.contractSize);
         });
     }

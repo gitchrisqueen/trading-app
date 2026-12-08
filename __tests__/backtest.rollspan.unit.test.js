@@ -194,6 +194,43 @@ describe.each(Object.keys(PATHS))('%s: a trade that spans a roll', (name) => {
             expect(c.rollLog[0].entries_resized).toEqual([]);
         }
     });
+
+    test('a resting entry filled after the roll: risk and R are read on the contract it filled on', async () => {
+        const plan = {entry: p.plan.entry - 20 * p.tick, stop: p.plan.stop - 20 * p.tick};
+        const uid = `S:${plan.stop}|E:${plan.entry}|T:${p.plan.target}|7`;
+        // The new contract trades through the entry at bar 8 and through the stop at bar 10 (raw = engine - offset)
+        const lows = {8: plan.entry - p.tick - p.offset, 10: plan.stop - p.tick - p.offset};
+        const s = p.series((isNew) => (i) => (isNew && lows[i] !== undefined ? {low: lows[i]} : {}));
+        const c = p.connector(s);
+        await step(c, 0);
+        await c.placeOrder(p.instrument, 'buy_limit', p.amount, plan.entry, `${uid}|entry`);
+        for (let i = 1; i <= 8; i++) await step(c, i);
+        const amount = c.broker.getPositionFor(p.instrument).size;
+        expect(amount).toBeGreaterThan(0);
+        await c.placeOrder(p.instrument, 'sell_stop_market', amount, plan.stop, `${uid}|stop`, true);
+        for (let i = 9; i < N; i++) await step(c, i);
+        const trade = buildTradeLog({ledger: c.broker.getLedger(), requests: c.requests, spec: p.spec,
+            bars: datedRun.rawStore(s), offsetAt: datedRun.offsetAtFrom(p.summarise(c))}).trades[0];
+        // The planned prices are the new contract's, where the entry filled
+        expect(trade.planned_entry).toBe(plan.entry - p.offset);
+        expect(trade.planned_stop).toBe(plan.stop - p.offset);
+        // An inverse contract's average price is harmonic: equal up to float noise
+        expect(trade.entry_price).toBeCloseTo(plan.entry - p.offset, 9);
+        expect(trade.exit_reason).toBe('stop');
+        // The risk the engine planned before the roll, on the old contract
+        const planned = p.inverse ? p.amount * Math.abs(1 / plan.entry - 1 / plan.stop) :
+            p.amount * (plan.entry - plan.stop);
+        const contract = c.broker.getInstrumentSpec(p.instrument).contractSize;
+        const oneContract = p.inverse ? contract * Math.abs(1 / (plan.entry - p.offset) - 1 / (plan.stop - p.offset)) :
+            0;
+        expect(trade.risk_ccy).toBeLessThanOrEqual(planned + 1e-12);
+        expect(planned - trade.risk_ccy).toBeLessThanOrEqual(oneContract + 1e-12);
+        expect(trade.r_multiple).toBeCloseTo(trade.net_pnl_ccy / trade.risk_ccy, 12);
+        if (!p.inverse) {
+            expect(amount).toBe(p.amount);
+            expect(trade.risk_ccy).toBe(planned);
+        }
+    });
 });
 
 describe('the entry resize at a roll', () => {
@@ -210,17 +247,40 @@ describe('the entry resize at a roll', () => {
         expect([...c.broker._orders.values()].map((o) => o.amount)).toEqual([1000, 1000, 1000]);
     });
 
+    const resting = (label, amount) => ({instrument_name: p.instrument, order_state: 'open', reduce_only: false,
+        filled_amount: 0, label, amount});
+
     test('never goes under one contract', () => {
         const c = p.connector(p.series(() => () => ({})));
-        const o = {instrument_name: p.instrument, order_state: 'open', reduce_only: false, filled_amount: 0,
-            label: 'S:100|E:110|T:200|5|entry', amount: 10};
-        c.broker._orders.set('X', o);
-        // Raw prices 110 and 100 falling to 60 and 50: each USD now risks 3.7 times the BTC, so the scaled amount
-        // (2.7 USD) is under one contract and the order keeps one contract
-        expect(c._resizeEntries(0, 50)).toEqual([]);
-        expect(o.amount).toBe(10);
-        o.amount = 100;
-        expect(c._resizeEntries(0, 50)).toEqual([{label: o.label, from: 100, to: 20}]);
+        const one = resting('S:100|E:110|T:200|5|entry', 10);
+        const ten = resting('S:100|E:110|T:200|6|entry', 100);
+        c.broker._orders.set('X', one);
+        c.broker._orders.set('Y', ten);
+        // Raw prices 110 and 100 falling to 60 and 50: each USD now risks 3.7 times the BTC, so 10 USD scales to 2.7
+        // (under one contract: it keeps one contract) and 100 USD to 27.3 (two contracts)
+        expect(c._resizeEntries(0, 50)).toEqual([{label: ten.label, from: 100, to: 20}]);
+        expect(one.amount).toBe(10);
         expect(c._resizeEntries(0, 0)).toEqual([]);
+    });
+
+    test('scales from the amount the engine sized, so floors do not compound over rolls', () => {
+        const c = p.connector(p.series(() => () => ({})));
+        const twice = resting('S:940|E:950|T:990|8|entry', 1000);
+        c.broker._orders.set('X', twice);
+        c._resizeEntries(0, -12.5);
+        c._resizeEntries(-12.5, -25);
+        const once = resting('S:940|E:950|T:990|9|entry', 1000);
+        c.broker._orders.set('X', once);
+        c._resizeEntries(0, -25);
+        expect(twice.amount).toBe(once.amount);
+    });
+
+    test('a plan whose risk is not a positive finite number leaves the order alone', () => {
+        const c = p.connector(p.series(() => () => ({})));
+        const o = resting('S:90|E:100|T:200|10|entry', 100);
+        c.broker._orders.set('X', o);
+        // At an offset of 100 the raw entry is 0: the risk is not finite
+        expect(c._resizeEntries(0, 100)).toEqual([]);
+        expect(o.amount).toBe(100);
     });
 });
