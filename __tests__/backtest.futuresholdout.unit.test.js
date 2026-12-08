@@ -327,6 +327,36 @@ describe('the re-run rule, branch by branch (pure)', () => {
         expect(code(log, a1Rerunnable('finished'))).toBe('READ_SPENT');
     });
 
+    test('an emission-begin line for the first attempt makes it final, whatever its files say (#541)', () => {
+        const begin = (seq, attempt = A1) => ({seq, sha256: HEX('d'), event: 'emission-begin', attempt,
+            record_sha256: HEX('b')});
+        const forged = a1Rerunnable('interrupted');
+        // before and after the cause line, with and without a pin that matches the (forged) record
+        expect(code({reads: [read(1)], causes: [], begins: [begin(2)]}, forged)).toBe('READ_SPENT');
+        expect(code({reads: [read(1)], causes: [cause(3)], begins: [begin(2)]}, forged)).toBe('READ_SPENT');
+        expect(code({reads: [read(1)], causes: [cause(2)], begins: [begin(3)]}, forged)).toBe('READ_SPENT');
+        expect(code({reads: [read(1)], causes: [], begins: [begin(2)]}, none)).toBe('READ_SPENT');
+        expect(h.rerunBlocker(forged, read(1), begin(2)))
+            .toMatch(/emission-begin line of fsd-holdout-a1 \(log line 2\)/);
+        expect(h.rerunBlocker(forged, read(1))).toBeNull();
+        // no begin line: the honest pre-emission failure is still re-runnable
+        expect(decide({reads: [read(1)], causes: [cause(2)], begins: []}, forged).attempt).toBe(A2);
+        // a begin line for the re-run does not touch the first attempt's decision (the third read is refused)
+        expect(code({reads: [read(1), read(3)], causes: [cause(2)], begins: [begin(4, A2)]}, forged))
+            .toBe('THIRD_READ');
+    });
+
+    test('an emission-begin line with no read before it is inconsistent (#541)', () => {
+        const begin = (seq, attempt = A1) => ({seq, sha256: HEX('d'), event: 'emission-begin', attempt,
+            record_sha256: HEX('b')});
+        expect(code({reads: [], causes: [], begins: [begin(1)]})).toBe('LOG_INCONSISTENT');
+        expect(code({reads: [read(2)], causes: [], begins: [begin(1)]}, a1Rerunnable())).toBe('LOG_INCONSISTENT');
+        expect(code({reads: [read(1)], causes: [], begins: [begin(2, 'fsd-holdout-a2')]}, a1Rerunnable()))
+            .toBe('LOG_INCONSISTENT');
+        expect(code({reads: [read(1)], causes: [], begins: [begin(2, 'fsd-holdout-a3')]}, a1Rerunnable()))
+            .toBe('LOG_INCONSISTENT');
+    });
+
     test('rerunBlocker names why the first attempt is final', () => {
         const r = read(1);
         expect(h.rerunBlocker(none, r)).toMatch(/record of fsd-holdout-a1 is missing/);

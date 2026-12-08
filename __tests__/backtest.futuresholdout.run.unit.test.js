@@ -57,15 +57,21 @@ describe('one read, start to finish', () => {
         out = await holdout.runFuturesHoldout(s.options);
     }, 120000);
 
-    test('the guard logs exactly one line: the whole range, from the earliest warm-up to the window end', () => {
-        const lines = logLines(s.paths.evalDir);
-        expect(lines).toHaveLength(1);
-        const line = JSON.parse(lines[0]);
-        expect(line).toMatchObject({seq: 1, approvalId: holdout.APPROVAL_ID, to: new Date(fixture.window.to)
-            .toISOString(), commit: 'a'.repeat(40)});
-        expect(Date.parse(line.from)).toBeLessThan(guard.FUTURES_BOUNDARY_MS);
-        expect(line.event).toBeUndefined();
-    });
+    test('the guard logs the read: the whole range, from the earliest warm-up to the window end; then emission-begin',
+        () => {
+            const lines = logLines(s.paths.evalDir);
+            expect(lines).toHaveLength(2);
+            const line = JSON.parse(lines[0]);
+            expect(line).toMatchObject({seq: 1, approvalId: holdout.APPROVAL_ID, to: new Date(fixture.window.to)
+                .toISOString(), commit: 'a'.repeat(40)});
+            expect(Date.parse(line.from)).toBeLessThan(guard.FUTURES_BOUNDARY_MS);
+            expect(line.event).toBeUndefined();
+            const begin = JSON.parse(lines[1]);
+            expect(begin).toMatchObject({seq: 2, event: 'emission-begin', attempt: A1, approvalId: holdout.APPROVAL_ID,
+                from: null, to: null, prev: sha256(lines[0])});
+            expect(begin.record_sha256).toMatch(/^[0-9a-f]{64}$/);
+            expect(begin.cause).toBeUndefined();
+        });
 
     test('the record names the read: commit, manifest, config hashes, sets, the log line hash, times', () => {
         const record = recordOf(s, A1);
@@ -112,8 +118,8 @@ describe('one read, start to finish', () => {
     test('a second invocation is refused before any bar; no re-run cause may be logged', async () => {
         expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('READ_SPENT');
         const again = () => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'try again'}));
-        expect(again).toThrow(/emission marker/);
-        expect(logLines(s.paths.evalDir)).toHaveLength(1);
+        expect(again).toThrow(/emission-begin/);
+        expect(logLines(s.paths.evalDir)).toHaveLength(2);
         expect(fs.existsSync(path.join(s.paths.recordDir, '.holdout.lock'))).toBe(false);
     });
 });
@@ -158,7 +164,7 @@ describe('the re-run rule', () => {
 
             const out = await holdout.runFuturesHoldout(s.options);
             expect(out.doc.attempt_id).toBe(A2);
-            expect(logLines(s.paths.evalDir)).toHaveLength(3);
+            expect(logLines(s.paths.evalDir)).toHaveLength(4);
             const record = recordOf(s, A2);
             expect(record.rerun_of).toMatchObject({attempt: A1, cause: 'the host rebooted', cause_seq: 2,
                 cause_line_sha256: sha256(logLines(s.paths.evalDir)[1])});
@@ -167,7 +173,7 @@ describe('the re-run rule', () => {
 
             expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('THIRD_READ');
             expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'x'}))).toThrow(/already/);
-            expect(logLines(s.paths.evalDir)).toHaveLength(3);
+            expect(logLines(s.paths.evalDir)).toHaveLength(4);
         }, 120000);
 
     test('the re-run must use the same sets, code, manifest and configs; a refusal reads nothing', async () => {
@@ -347,6 +353,101 @@ describe('the re-run pins the first attempt\'s record (issue #524)', () => {
         expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'x'}))).toThrow(/is missing/);
         expect(logLines(s.paths.evalDir)).toHaveLength(1);
     }, 120000);
+});
+
+describe('the start of emission is in the chain (issue #541)', () => {
+    const recordFile = (s) => path.join(s.paths.recordDir, `${A1}.record.json`);
+    const beginsOf = (s) => logLines(s.paths.evalDir).map((l) => JSON.parse(l))
+        .filter((l) => l.event === 'emission-begin');
+    /** A finished first attempt, then the files an editor would rewrite to make it look re-runnable. */
+    async function forgedAfterEmission() {
+        const s = setup();
+        await holdout.runFuturesHoldout(s.options);
+        const record = readJson(recordFile(s));
+        fs.writeFileSync(recordFile(s), JSON.stringify(Object.assign(record, {status: 'interrupted', emitted: false,
+            error: 'interrupted by SIGTERM', result_sha256: null, ended_at: null}), null, 2));
+        fs.unlinkSync(path.join(s.paths.recordDir, `${A1}.emitted`));
+        fs.unlinkSync(path.join(s.paths.recordDir, `${A1}.result.json`));
+        fs.rmSync(path.join(s.paths.out, A1), {recursive: true, force: true});
+        return s;
+    }
+
+    test('the begin line is in the chain before the marker exists, and pins the record it saw', async () => {
+        const s = setup();
+        const seen = [];
+        const marker = path.join(s.paths.recordDir, `${A1}.emitted`);
+        const origWrite = fs.writeFileSync;
+        const spy = jest.spyOn(fs, 'writeFileSync').mockImplementation((file, ...rest) => {
+            if (file === marker) {
+                seen.push({begins: beginsOf(s).length, markerExisted: fs.existsSync(marker),
+                    record: sha256(fs.readFileSync(recordFile(s)))});
+            }
+            return origWrite(file, ...rest);
+        });
+        try {
+            await holdout.runFuturesHoldout(s.options);
+        } finally {
+            spy.mockRestore();
+        }
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toMatchObject({begins: 1, markerExisted: false});
+        const [begin] = beginsOf(s);
+        expect(begin).toMatchObject({attempt: A1, seq: 2, record_sha256: seen[0].record});
+    }, 120000);
+
+    test('a forged record, marker, result and run folders after emission began: the re-run is refused', async () => {
+        const s = await forgedAfterEmission();
+        const before = logLines(s.paths.evalDir);
+        const cause = () => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'the host rebooted'}));
+        expect(cause).toThrow(/emission-begin/);
+        expect(logLines(s.paths.evalDir)).toEqual(before);
+        const error = await holdout.runFuturesHoldout(s.options).catch((e) => e);
+        expect(error.code).toBe('READ_SPENT');
+        expect(holdout.exitCodeOf(error)).toBe(1);
+        expect(logLines(s.paths.evalDir)).toEqual(before);
+        expect(exists(s, `${A2}.record.json`)).toBe(false);
+        expect(fs.existsSync(path.join(s.paths.out, A2))).toBe(false);
+        expect(exists(s, '.holdout.lock')).toBe(false);
+    }, 120000);
+
+    test('a cause that was logged before the forgery does not reopen it either', async () => {
+        const s = setup();
+        const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+            {replayInMemory: killedReplay(s)})});
+        await holdout.runFuturesHoldout(killed).catch(() => {});
+        // Emission begins by hand in the chain, as if a run had gone past it and left no trace in the files
+        guard.logEmissionBegin({approvalId: holdout.APPROVAL_ID, attempt: A1,
+            recordSha256: sha256(fs.readFileSync(recordFile(s)))}, {docPath: s.paths.docPath,
+            evalDir: s.paths.evalDir, now: '2026-12-09T12:00:00Z', commitSha: 'a'.repeat(40)});
+        expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'x'}))).toThrow(/emission-begin/);
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('READ_SPENT');
+    }, 120000);
+
+    test('an attempt that failed before emission began (no begin line) still logs a cause and re-runs once',
+        async () => {
+            const s = setup();
+            const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+                {replayInMemory: killedReplay(s)})});
+            await holdout.runFuturesHoldout(killed).catch(() => {});
+            expect(beginsOf(s)).toEqual([]);
+            holdout.logRerunCause(Object.assign({}, s.options, {cause: 'the host rebooted'}));
+            const out = await holdout.runFuturesHoldout(s.options);
+            expect(out.doc.attempt_id).toBe(A2);
+            expect(beginsOf(s).map((b) => b.attempt)).toEqual([A2]);
+            expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('THIRD_READ');
+            expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'x'}))).toThrow(/already/);
+        }, 120000);
+
+    test('a begin line with no read before it, or for an attempt that has no read, is refused as inconsistent',
+        async () => {
+            const s = setup();
+            const opts = {docPath: s.paths.docPath, evalDir: s.paths.evalDir, now: '2026-12-09T12:00:00Z',
+                commitSha: 'a'.repeat(40)};
+            const hash = '1'.repeat(64);
+            guard.logEmissionBegin({approvalId: holdout.APPROVAL_ID, attempt: A1, recordSha256: hash}, opts);
+            expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('LOG_INCONSISTENT');
+            expect(logLines(s.paths.evalDir)).toHaveLength(1);
+        });
 });
 
 describe('the out-of-sample gate (issue #525): refused before the guard call, nothing logged or written', () => {

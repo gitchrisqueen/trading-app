@@ -83,8 +83,12 @@ before it, 64 zeros for the first). A re-run cause line of the holdout command (
 `event: "rerun-cause"`, `attempt` (the attempt it opens) and `cause` (one line, at most 500 characters), and `from` and
 `to` are `null`: it records why a re-run happens, not a read. It may also carry `record_sha256` (64 lowercase hex
 digits, issue #524): the sha256 of a file the line pins into the chain. The holdout command pins the first attempt's
-record there. A line with any other `event`, or a cause line that
-breaks these rules, does not verify. The chain is the same as the BTC log's (`eval/holdout-access.jsonl`), and the id
+record there. The holdout command also writes an emission-begin line (issue #541, `logEmissionBegin`) before it creates
+an attempt's emission marker: `event: "emission-begin"`, `attempt`, a required `record_sha256` (the attempt's record as
+it stands), no `cause`, and `from` and `to` `null`. A chain that holds it for an attempt shows the attempt's output
+began. A line with any other `event`, or a cause or emission-begin line that breaks these rules, does not verify. These
+checks catch accidents and silent edits, not a deliberate forger with host write access: the chain is unkeyed, and the
+defence against a rewritten log is the comparison with posted values below. The chain is the same as the BTC log's (`eval/holdout-access.jsonl`), and the id
 cap is the same 64 characters. Unlike the BTC log, an approval id is not spent by a read: the freeze block, not the
 log, says which ids exist, and one id may appear on many lines.
 
@@ -121,8 +125,9 @@ recorded outside the repo. For the one futures holdout read (#441):
 
 1. Before the read: run `npm run eval:futures-log -- --against origin/master` and post its `lines` and `log head` in
    a comment on the holdout read's issue.
-2. Right after the read: run `npm run eval:futures-log -- --expect-lines <n>` with the count from step 1 plus 1 (the
-   read adds exactly one line; a re-run adds its cause line and its read line), and post the new `lines` and
+2. Right after the read: run `npm run eval:futures-log -- --expect-lines <n>` with the count from step 1 plus 2 (the
+   holdout read adds its read line and its emission-begin line; a re-run adds its cause line, its read line and its
+   emission-begin line, so plus 3), and post the new `lines` and
    `log head` in a comment on the same issue.
 3. Commit the log with the report. Until it is merged, and in that PR's review, run
    `npm run eval:futures-log -- --expect-lines <n> --expect-head <sha256>` with the values of step 2, and

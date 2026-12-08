@@ -17,7 +17,8 @@
  * The holdout command (futuresholdout.js, issue #441) makes one logged call for its whole range with
  * `withFuturesHoldoutRead`, which then opens a grant: inside it, a call with the same approval id for a range wholly
  * inside the logged one is allowed without a new line. `logRerunCause` appends the cause of the one re-run the
- * ruling allows, as a line of its own (`event: 'rerun-cause'`).
+ * ruling allows, as a line of its own (`event: 'rerun-cause'`). `logEmissionBegin` appends the start of emission
+ * (`event: 'emission-begin'`, issue #541) before the holdout command creates its emission marker.
  *
  * Time bounds are epoch milliseconds (finite numbers) or ISO 8601 strings that end in `Z`, such as
  * 2025-11-30T00:00:00Z. Anything else (a date with no time, an offset, a Date object) is refused with RANGE, so the
@@ -150,9 +151,24 @@ const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const toIso = (ms) => new Date(ms).toISOString();
 const isIsoOrNull = (v) => v === null || (typeof v === 'string' && Number.isFinite(Date.parse(v)));
 
-/** A read line has no `event`; a re-run cause line has `event: 'rerun-cause'`, an attempt, a cause and no range. */
+/**
+ * A read line has no `event`. A re-run cause line has `event: 'rerun-cause'`, an attempt, a cause and no range. An
+ * emission-begin line (issue #541) has `event: 'emission-begin'`, an attempt, the sha256 of the attempt's record
+ * (required), no cause and no range.
+ */
 function validEvent(entry) {
   if (entry.event === undefined) return true;
+  if (entry.event === 'emission-begin') {
+    return (
+      typeof entry.attempt === 'string' &&
+      ATTEMPT_ID.test(entry.attempt) &&
+      entry.cause === undefined &&
+      typeof entry.record_sha256 === 'string' &&
+      SHA256_HEX.test(entry.record_sha256) &&
+      entry.from === null &&
+      entry.to === null
+    );
+  }
   return (
     entry.event === 'rerun-cause' &&
     typeof entry.attempt === 'string' &&
@@ -412,6 +428,35 @@ function logRerunCause({ approvalId, attempt, cause, recordSha256 } = {}, rawOpt
 }
 
 /**
+ * Append the start of emission (issue #541): one line with `event: 'emission-begin'`, the attempt, the sha256 of that
+ * attempt's record as it stands (64 lowercase hex digits, required), the approval id and no range. The holdout command
+ * calls it before it creates the emission marker, so a chain that holds the line for an attempt shows that its output
+ * began, whatever the marker, record, result file and run folders say later. The id must be listed in the freeze
+ * block. Whether the attempt may begin is futuresholdout.js's decision, not this function's. Returns the record.
+ */
+function logEmissionBegin({ approvalId, attempt, recordSha256 } = {}, rawOptions = {}) {
+  const options = testOptions(rawOptions);
+  if (typeof approvalId !== 'string' || approvalId === '' || approvalId.length > ID_MAX_LENGTH) {
+    throw new FuturesGuardError('BAD_APPROVAL', 'The approval id is not a valid id');
+  }
+  if (typeof attempt !== 'string' || !ATTEMPT_ID.test(attempt)) {
+    throw new FuturesGuardError('BAD_ATTEMPT', 'An emission-begin line names its attempt');
+  }
+  if (typeof recordSha256 !== 'string' || !SHA256_HEX.test(recordSha256)) {
+    throw new FuturesGuardError('BAD_RECORD_HASH', 'An emission-begin line carries the record hash: 64 hex digits');
+  }
+  const freeze = loadFuturesFreeze(options.docPath);
+  if (freeze.status !== 'ok') throw new FuturesGuardError('FREEZE_UNREADY', `${freeze.message}. ${WHERE_TO_LOOK}`);
+  if (!freeze.ids.includes(approvalId)) {
+    throw new FuturesGuardError('BAD_APPROVAL', `The approval id is not listed in the freeze block. ${WHERE_TO_LOOK}`);
+  }
+  return appendLine(
+    { event: 'emission-begin', attempt, recordSha256, approvalId, from: null, to: null },
+    options
+  );
+}
+
+/**
  * Throws FuturesGuardError unless the read is allowed, and logs an allowed read past the boundary (see the header).
  * `from` and `to` are as for loadBars (`to` exclusive; a missing `to` means no end) but must be epoch ms or ISO with
  * `Z`. A range that ends at or before the boundary needs nothing and logs nothing. Otherwise the read needs a listed
@@ -477,6 +522,7 @@ module.exports = {
   withFuturesHoldoutRead,
   activeFuturesGrant,
   logRerunCause,
+  logEmissionBegin,
   testOptions,
   DEFAULT_PREREG_DOC,
   LOG_FILE,
