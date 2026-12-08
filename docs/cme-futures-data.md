@@ -71,7 +71,10 @@ timestamp that is not a plain integer, so a request made with pretty values fail
   times in total, and the error shows its cause. **A retried request may be billed again**; every attempt counts in
   the ledger.
 - Without `--resume` the script refuses to start a download when `<out>` or `<out>.raw` is not empty.
-- **The download failed or was cut** (no `<out>.raw/fetch.json`): run the same command again with `--resume`. It keeps
+- **The download failed or was cut** (no `<out>.raw/fetch.json`): run the same command again with `--resume`, except
+  for an `ohlcv-1m` batch request whose ledger entry is `pending` with no id in `<out>.raw/jobs.json` (a kill, a submit
+  that timed out, or a 5xx). There, first look the job up in the Databento portal and add its id to `jobs.json`
+  (see "Batch jobs", step 1); otherwise `--resume` submits and bills a second job. When `--resume` is safe, it keeps
   each raw file that exists under its real name (the `.part` rename means it arrived whole), deletes leftover `.part`
   files, prices and downloads only the missing requests, and prints which files were kept and the cost of what is left.
   `--resume --price-only` prints only that remaining cost and changes nothing on disk. When every file exists it writes
