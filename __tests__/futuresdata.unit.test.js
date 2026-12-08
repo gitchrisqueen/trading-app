@@ -1,0 +1,202 @@
+/*
+ * Unit tests for src/backtest/futuresdata.js. Synthetic fixtures only; no network.
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const data = require('../src/backtest/futuresdata');
+const { loadBars } = require('../src/backtest/barstore');
+
+const MIN_NS = 60000000000n;
+const T0 = BigInt(Date.UTC(2025, 10, 28, 14, 30)) * 1000000n; // 2025-11-28 14:30 UTC, in ns
+const px = (x) => String(Math.round(x * 1e9));
+const exp = (y, m, d) => String(Date.UTC(y, m, d, 14, 30) * 1000000);
+const DEF_HEADER =
+  'ts_recv,raw_symbol,instrument_id,asset,instrument_class,expiration,min_price_increment,unit_of_measure_qty,' +
+  'unit_of_measure,currency';
+const DEFS = [
+  DEF_HEADER,
+  `0,ESZ5,100,ES,F,${Date.UTC(2025, 11, 19, 14, 30) * 1000000},${px(0.25)},${px(50)},USD,USD`,
+  `0,ESH6,101,ES,F,${Date.UTC(2026, 2, 20, 14, 30) * 1000000},${px(0.25)},${px(50)},USD,USD`,
+  `0,ESZ5-ESH6,102,ES,S,${Date.UTC(2025, 11, 19, 14, 30) * 1000000},${px(0.01)},0,USD,USD`,
+  `0,CLZ5,103,CL,F,${Date.UTC(2025, 10, 20, 14, 30) * 1000000},${px(0.01)},${px(1000)},USD,USD`,
+];
+const BAR_HEADER = 'ts_event,rtype,instrument_id,open,high,low,close,volume';
+const bar = (i, id, o, h, l, c, v) => `${T0 + BigInt(i) * MIN_NS},33,${id},${px(o)},${px(h)},${px(l)},${px(c)},${v}`;
+
+function tmp() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'futures-test-'));
+}
+
+describe('formatFixed', () => {
+  test('prints exact decimals', () => {
+    expect(data.formatFixed(5000250000000n)).toBe('5000.25');
+    expect(data.formatFixed(50000000000n)).toBe('50');
+    expect(data.formatFixed(-250000000n)).toBe('-0.25');
+    expect(data.formatFixed(1n)).toBe('0.000000001');
+  });
+});
+
+describe('loadDefinitions', () => {
+  test('keeps outright ES futures, drops spreads and other roots, scales tick and point value', () => {
+    const defs = data.loadDefinitions(DEFS, ['ES']);
+    expect([...defs.keys()]).toEqual(['100', '101']);
+    expect(defs.get('100')).toMatchObject({
+      symbol: 'ESZ5', root: 'ES', tickSize: '0.25', pointValue: '50', currency: 'USD', unitOfMeasure: 'USD',
+      expirationMs: Date.UTC(2025, 11, 19, 14, 30),
+    });
+  });
+
+  test.each([
+    ['a missing column', [DEF_HEADER.replace('asset', 'x'), DEFS[1]]],
+    ['a quoted header', ['"a",b']],
+    ['a short row', [DEF_HEADER, 'a,b']],
+    ['a quoted field', [DEF_HEADER, `${DEFS[1]},"x"`.replace(',"x"', '').replace('ESZ5', '"ESZ5"')]],
+    ['a pretty-printed price', [DEF_HEADER, DEFS[1].replace(px(0.25), '0.25')]],
+    ['an unsafe symbol', [DEF_HEADER, DEFS[1].replace('ESZ5', 'E/../')]],
+    ['no expiration', [DEF_HEADER, DEFS[1].replace(exp(2025, 11, 19), '18446744073709551615')]],
+  ])('refuses %s', (name, lines) => {
+    expect(() => data.loadDefinitions(lines, ['ES'])).toThrow(data.FuturesDataError);
+  });
+
+  test('refuses an empty input and one symbol on two ids', () => {
+    expect(() => data.loadDefinitions([], ['ES'])).toThrow(/header/);
+    const dup = [DEF_HEADER, DEFS[1], DEFS[1].replace(',100,', ',900,')];
+    expect(() => data.loadDefinitions(dup, ['ES'])).toThrow(/two instrument ids/);
+  });
+
+  test('a later record for the same id replaces an earlier one; a later non-outright removes it', () => {
+    const later = DEFS[1].replace(px(0.25), px(0.5));
+    expect(data.loadDefinitions([DEF_HEADER, DEFS[1], later], ['ES']).get('100').tickSize).toBe('0.5');
+    const spread = DEFS[1].replace(',F,', ',S,');
+    expect(data.loadDefinitions([DEF_HEADER, DEFS[1], spread], ['ES']).size).toBe(0);
+  });
+
+  test('accepts CRLF lines and a definition file without unit_of_measure', () => {
+    const header = DEF_HEADER.replace('unit_of_measure,', '');
+    const row = DEFS[1].replace(',USD,USD', ',USD');
+    const defs = data.loadDefinitions([`${header}\r`, `${row}\r`, ''], ['ES']);
+    expect(defs.get('100').unitOfMeasure).toBe('');
+  });
+});
+
+describe('addBars', () => {
+  const defs = data.loadDefinitions(DEFS, ['ES']);
+
+  test('writes outright bars, drops spreads, counts the drops', () => {
+    const acc = new Map();
+    data.addBars(
+      [BAR_HEADER, bar(0, 100, 5000, 5001, 4999.5, 5000.25, 7), bar(1, 100, 5000.25, 5002, 5000, 5001, 3),
+        bar(0, 102, 1, 1, 1, 1, 1), bar(0, 101, 5100, 5100, 5100, 5100, 2)],
+      defs, acc
+    );
+    expect(acc.get('ESZ5').rows).toEqual([
+      `${Number(T0 / 1000000n)},5000,5001,4999.5,5000.25,7`,
+      `${Number(T0 / 1000000n) + 60000},5000.25,5002,5000,5001,3`,
+    ]);
+    expect(acc.get('ESH6').rows).toHaveLength(1);
+    expect(acc.dropped).toBe(1);
+  });
+
+  test('refuses a bar off the minute, out of order, or with pretty values', () => {
+    const off = `${T0 + 5n},33,100,${px(1)},${px(1)},${px(1)},${px(1)},1`;
+    expect(() => data.addBars([BAR_HEADER, off], defs, new Map())).toThrow(/not on a minute/);
+    expect(() => data.addBars([BAR_HEADER, bar(1, 100, 1, 1, 1, 1, 1), bar(0, 100, 1, 1, 1, 1, 1)], defs, new Map()))
+      .toThrow(/strictly increasing/);
+    expect(() => data.addBars([BAR_HEADER, bar(0, 100, 1, 1, 1, 1, 1).replace(String(T0), '2025-11-28T14:30:00Z')],
+      defs, new Map())).toThrow(/integer/);
+  });
+});
+
+describe('loadSettlements', () => {
+  const defs = data.loadDefinitions(DEFS, ['ES']);
+  const header = 'ts_ref,instrument_id,stat_type,price,quantity,stat_flags,update_action';
+  const day = (d) => BigInt(Date.UTC(2025, 10, d)) * 1000000n;
+
+  test('keeps the last record per session day, only when final', () => {
+    const rows = [
+      header,
+      `${day(26)},100,3,${px(5000)},0,2,1`, // preliminary
+      `${day(26)},100,3,${px(5001)},0,3,1`, // final, last
+      `${day(27)},100,3,${px(5010)},0,2,1`, // only preliminary: dropped
+      `${day(26)},100,9,${px(1)},0,3,1`, // another stat type
+      `${day(26)},999,3,${px(1)},0,3,1`, // unknown instrument
+      `${day(28)},100,3,${px(5020)},0,3,2`, // deleted
+    ];
+    const out = data.loadSettlements(rows, defs);
+    expect([...out]).toEqual([
+      { symbol: 'ESZ5', instrumentId: '100', sessionDate: '2025-11-26', price: '5001', flags: 3 },
+    ]);
+    expect(out.notFinal).toBe(1);
+  });
+
+  test('works without update_action and sorts by symbol then date', () => {
+    const h = 'ts_ref,instrument_id,stat_type,price,stat_flags';
+    const out = data.loadSettlements(
+      [h, `${day(27)},101,3,${px(2)},1`, `${day(27)},100,3,${px(3)},1`, `${day(26)},100,3,${px(4)},1`], defs
+    );
+    expect(out.map((r) => `${r.symbol} ${r.sessionDate}`)).toEqual([
+      'ESH6 2025-11-27', 'ESZ5 2025-11-26', 'ESZ5 2025-11-27',
+    ]);
+  });
+});
+
+describe('verifyBarStart', () => {
+  const t = Date.UTC(2025, 10, 28, 14, 30);
+  const trades = [
+    { timeMs: t + 1000, price: 10 }, { timeMs: t + 20000, price: 12 }, { timeMs: t + 59000, price: 11 },
+    { timeMs: t + 61000, price: 9 }, { timeMs: t + 100000, price: 8 },
+  ];
+  const first = { time_ms: t, open: 10, high: 12, low: 10, close: 11 };
+  const second = { time_ms: t + 60000, open: 9, high: 9, low: 8, close: 8 };
+
+  test('passes when the bar covers the minute that starts at time_ms', () => {
+    expect(data.verifyBarStart([first, second], trades)).toEqual({ ok: true, checked: 2, mismatches: [] });
+  });
+
+  test('fails when bars are stamped at their end', () => {
+    const shifted = [{ ...first, time_ms: t + 60000 }, { ...second, time_ms: t + 120000 }];
+    const result = data.verifyBarStart(shifted, trades);
+    expect(result.ok).toBe(false);
+    expect(result.mismatches).toContain(t + 60000);
+  });
+
+  test('is not ok when nothing could be checked', () => {
+    expect(data.verifyBarStart([{ ...first, time_ms: 0 }], trades).ok).toBe(false);
+  });
+});
+
+describe('writeDataset and the loader', () => {
+  test('writes per-contract CSVs the bar store reads, with sha256 in every manifest', () => {
+    const dir = tmp();
+    const defs = data.loadDefinitions(DEFS, ['ES']);
+    const bars = new Map();
+    const lines = [BAR_HEADER, bar(0, 100, 5000, 5001, 4999, 5000.5, 7), bar(1, 100, 5000.5, 5002, 5000, 5001, 3)];
+    data.addBars(lines, defs, bars);
+    const settlements = [{ symbol: 'ESZ5', instrumentId: '100', sessionDate: '2025-11-28', price: '5001', flags: 3 }];
+    settlements.notFinal = 0;
+    const top = data.writeDataset({ outDir: dir, defs, bars, settlements, source: 'fixture' });
+    const barsFile = path.join(dir, 'ES', 'ESZ5', 'bars.csv');
+    const text = fs.readFileSync(barsFile, 'utf8');
+    expect(text.split('\n')[0]).toBe(data.BAR_HEADER);
+    expect(top.files['ES/ESZ5/bars.csv'].sha256).toBe(crypto.createHash('sha256').update(text).digest('hex'));
+    expect(top.files['definitions.csv'].rows).toBe(2);
+    expect(top.summary).toMatchObject({ contracts: 1, bar_rows: 2, settlements: 1, dropped_bar_rows: 0 });
+    expect(fs.readFileSync(path.join(dir, 'definitions.csv'), 'utf8')).toContain('ESZ5,100,ES,');
+    expect(fs.readFileSync(path.join(dir, 'settlements.csv'), 'utf8')).toContain('ESZ5,100,2025-11-28,5001,3');
+    const loaded = loadBars({ manifestPath: path.join(dir, 'ES', 'ESZ5', 'manifest.json') });
+    expect(loaded.length).toBe(2);
+    expect(loaded.close[1]).toBe(5001);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).format).toBe('cme-futures-1');
+  });
+
+  test('readLines streams a file by lines across chunk edges', () => {
+    const dir = tmp();
+    const file = path.join(dir, 'x.csv');
+    fs.writeFileSync(file, 'aaa\nbbb\nccc');
+    expect([...data.readLines(file, 5)]).toEqual(['aaa', 'bbb', 'ccc']);
+    fs.writeFileSync(file, 'aaa\n');
+    expect([...data.readLines(file, 3)]).toEqual(['aaa']);
+  });
+});
