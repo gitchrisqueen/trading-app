@@ -104,6 +104,19 @@ function sessionBounds(date, closeMinuteCt = CLOSE_MINUTE_CT) {
         closeMs: ctToUtc(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), closeMinuteCt)};
 }
 
+/**
+ * The trade-date daily bucket that holds the minute starting at `utcMs`: its session's open and close (the bucket
+ * rule of the CME run's daily bar, issue #458). A minute outside every session has no bucket and throws.
+ */
+function sessionBucket(utcMs) {
+    const date = tradeDate(utcMs);
+    if (date === null) {
+        throw new RangeError(`${new Date(utcMs).toISOString()} is outside every Globex session: it has no trade date`);
+    }
+    const b = sessionBounds(date);
+    return {open: b.openMs, close: b.closeMs};
+}
+
 function checkMinuteBar(bar, last) {
     for (const key of ['time', 'open', 'high', 'low', 'close']) {
         if (!bar || !Number.isFinite(bar[key])) throw new TypeError(`bar.${key} must be a finite number`);
@@ -170,4 +183,4 @@ function buildSessionBars(bars, {timeframes = DEFAULT_TIMEFRAMES, earlyCloses = 
 }
 
 module.exports = {OPEN_MINUTE_CT, CLOSE_MINUTE_CT, DEFAULT_TIMEFRAMES, ctOffsetMinutes, ctFields, ctToUtc, isoDate,
-    parseTradeDate, tradeDate, sessionBounds, buildSessionBars};
+    parseTradeDate, tradeDate, sessionBounds, sessionBucket, buildSessionBars};

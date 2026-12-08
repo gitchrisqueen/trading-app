@@ -727,6 +727,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // CME futures run (issue #458). Measured 97.16 / 84.88 / 100 / 100 (its two test files).
+        "**/src/backtest/futuresrun.js": {
+            "statements": 97,
+            "branches": 84,
+            "functions": 99,
+            "lines": 99
+        },
         // Walk-forward (issue #60). Measured 99.37 / 93.07 / 100 / 100.
         "**/src/backtest/walkforward.js": {
             "statements": 99,

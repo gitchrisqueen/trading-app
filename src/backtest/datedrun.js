@@ -236,7 +236,7 @@ class DatedConnector extends HistoricalDataConnector {
         super({...rest, store: adjustedStore(series)});
         this.series = series;
         const spec = validateSpec(options.instrumentSpec, 'DatedConnector instrumentSpec');
-        this.broker = new DatedBroker(Object.assign({}, options.broker || {}, {instruments: [spec]}));
+        this.broker = this._createBroker(Object.assign({}, options.broker || {}, {instruments: [spec]}));
         const first = this.replayStartIndex;
         const last = Math.max(first - 1, 0);
         this._cursor = last;
@@ -249,6 +249,19 @@ class DatedConnector extends HistoricalDataConnector {
         if (this.series.length > 0) {
             this.broker.heldContract = series.contracts[series.contract[last]];
         }
+    }
+
+    /** The simulated broker of the run. The CME futures connector (futuresrun.js) gives its own. */
+    _createBroker(options) {
+        return new DatedBroker(options);
+    }
+
+    /**
+     * The time and the two prices of the roll at bar `i`: the reference closes of the last minute both contracts
+     * traded before it. The CME futures connector (futuresrun.js) books its rolls at the next open instead.
+     */
+    _rollPrices(roll) {
+        return {time: roll.atMs, oldPrice: roll.fromPrice, newPrice: roll.toPrice};
     }
 
     barAt(i) {
@@ -298,12 +311,13 @@ class DatedConnector extends HistoricalDataConnector {
             throw new DatedRunError(`the series changes from ${from} to ${to} at ` +
                 `${new Date(s.time[i]).toISOString()}, which is no roll of its list`, 'NO_ROLL');
         }
-        const booked = this.broker.bookRoll({time: roll.atMs, instrument: this.instrument, oldPrice: roll.fromPrice,
-            newPrice: roll.toPrice, from: from, to: to});
+        const at = this._rollPrices(roll, i);
+        const booked = this.broker.bookRoll({time: at.time, instrument: this.instrument, oldPrice: at.oldPrice,
+            newPrice: at.newPrice, from: from, to: to});
         const newOffset = s.tickOffset[i];
         this.broker.shiftResting(this.instrument, this._offset - newOffset);
         this.rollLog.push({effective_ms: s.time[i], at_ms: roll.atMs, from: from, to: to,
-            ref_time_ms: roll.refTimeMs, from_price: roll.fromPrice, to_price: roll.toPrice, gap: roll.gap,
+            ref_time_ms: roll.refTimeMs, from_price: at.oldPrice, to_price: at.newPrice, gap: roll.gap,
             tick_gap: roll.tickGap, offset_after: newOffset, booked: booked});
     }
 

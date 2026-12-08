@@ -1,0 +1,96 @@
+# CME futures run (issue #458)
+
+`npm run backtest` replays one CME futures root (ES, NQ or GC) when its config has `cmeFutures`. The run joins the
+merged pieces of [cme-sessions.md](cme-sessions.md), [cme-continuous.md](cme-continuous.md) and the futures read guard
+([futures-read-guard.md](futures-read-guard.md)), and reuses the two-price-space connector of the Deribit dated run
+([dated-futures.md](dated-futures.md), "Running it"). Code: `src/backtest/futuresrun.js`. What a futures test runs is
+fixed by [the futures pre-registration](go-no-go/preregistration-futures.md); this page says how the code meets it.
+Backtest only: nothing places an order or talks to an exchange.
+
+```json
+{
+  "family": "fsd-es-daily",
+  "purpose": "ES daily preset, research window",
+  "cmeFutures": {"dataset": "data/cme", "root": "ES", "feePerSideUsd": 2.30},
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "timeframes": "daily",
+  "broker": {"fillRule": "trade_through", "sameBarMode": "pessimistic", "restingGapFill": "limit",
+             "slippageTicks": 2},
+  "startingEquity": 1000000,
+  "scoreMode": "ota"
+}
+```
+
+## The config
+
+- `cmeFutures.dataset` is the folder `scripts/data/fetch-databento-futures.js` wrote (its top-level `manifest.json`,
+  `definitions.csv` and `<ROOT>/<SYMBOL>/` folders). `cmeFutures.root` is `ES`, `NQ` or `GC`.
+- Costs are stated, never defaulted: `cmeFutures.feePerSideUsd` (USD per contract per side, on every fill) and
+  `broker.slippageTicks` are required. The pre-registered values (section 5) are ES and NQ 2.30, GC 2.55, 2 ticks;
+  `PREREGISTERED_COSTS` in `futuresrun.js` holds them and a test checks them against the document. `FEES` in
+  `cmecontracts.js` (2.28 for ES) is not used by a run. The doubled-cost run passes 4.60 (5.10) and 4 ticks.
+- `startingEquity` is the deposit in USD (the pre-registration uses 1,000,000 per cell).
+- The instrument is `<ROOT>-DATED`, the continuous series of the held contract, on venue `cme`.
+- Refused: `data`, `datedFutures`, `instrumentSpec`, `startingEquityBTC`, funding (`fundingHistory`,
+  `broker.fundingRate8h`), rate fees (`broker.makerFee`, `broker.takerFee`), the filters that read a price ratio or a
+  return volatility (`slowTrendGate`, `fundingFilter`, `minRiskCostMultiple`, `metaLabel`, `riskSizing`), legacy
+  sizing, any strategy but `zones`. The `ota*` keys need `scoreMode: 'ota'` (checked when the config loads).
+- A futures run is not part of a portfolio. Walk-forward on a futures config is a later part of #458.
+
+## What the run does
+
+1. **Reads only the research window.** A range whose end is after 2025-12-01 00:00 UTC (the futures holdout) is
+   refused (`HOLDOUT`) before any manifest is opened. Every contract's bars are read with `loadFuturesBars` and no
+   approval id, so the guard would refuse a read past the boundary too. The holdout read is #441's command, not this.
+2. **Checks the data.** The dataset manifest lists a sha256 for `definitions.csv` and for each contract manifest; a
+   file that differs is refused (`SHA_MISMATCH`), and `loadBars` checks each CSV against its contract manifest. The run
+   records the dataset manifest's sha256 (`data.manifest_sha256` in the run manifest and the trial record) and the
+   sha256 of every file it read (`data.files`).
+3. **Reconciles the calendar.** The trade dates with bars, for every session wholly inside the load range, must pass
+   `assertReconciled` against the calendar table of `cmecalendar.js`: a weekday with no bars and no table entry, or an
+   unlisted short session, stops the run (pre-registration section 2). The table is still rule-derived and unverified
+   (#435, #456).
+4. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
+   `definitions.csv`, each checked by `definitionToContract`. `frontMonthSchedule` rolls on volume at a session's close,
+   effective at the next open, never back, and never holds a contract on its last 5 trade dates, counted from the last
+   trading day (ES, NQ: the CT date of the definition's expiration) or from first notice day (GC: the last business day
+   of the month before the contract month, rule-derived from the same holiday table: to verify).
+5. **Builds the series.** `continuousSeries` back-adjusts by the reference-minute gap (no look-ahead). Raw CME prices
+   are on the tick grid, so the gaps are whole ticks; the offset is still cut to ticks as in the dated run. Zones,
+   signals and every decision read the adjusted series. Orders, fills, sizing and costs use the held contract's raw
+   prices (the #432 rule).
+6. **Rolls at the next open.** At the first bar of the new contract the open position is closed on the old contract at
+   its first open at or after the roll (the session open), and reopened on the new contract at its open, as two fills
+   priced by `rollFills`: each moved `slippageTicks` against the trader and charged `feePerSideUsd` per contract.
+   Resting stops and targets keep their distance: they move to the new contract by the roll difference. If the old
+   contract has no bar in that minute, its reference close is used and `futures.rolls[].fill_from_source` says
+   `reference_close`. Flat at a roll, nothing is booked.
+7. **Daily bars are trade dates.** The `cme` venue builds the `1D` bar from 17:00 CT to 16:00 CT
+   (`sessionBucket`); intraday bars are UTC buckets, whose edges are CT hour edges.
+
+## Money
+
+The contracts are linear and settle in USD. The broker's unit is one dollar per point: one contract is `pointValue`
+units (ES 50, NQ 20, GC 100), so `amount` in the ledger is contracts times the point value, P&L is `amount` times the
+price change in USD, and the size step is one contract (sizing rounds down to whole contracts, T28a rule 6.4). The
+engine sizes from the per-contract fee shown as a share of the notional at the last raw close, which is the fee to
+within the stop's distance over the price. There is no funding. The account is marked at the held contract's raw
+close.
+
+## The run manifest
+
+`futures` lists every roll of the replay (effective time, contracts, reference time, gap, the prices the two fills were
+priced at and where the old one came from, position, fee, slippage and cost in USD), the totals, the rolls before the
+replay and the schedule's roll decisions. The report reads the held contract's raw bars over the run's own load range
+(so its schedule is the run's) and prints a futures caveat.
+
+## Not done here
+
+- Walk-forward and trial-ledger records over a futures config, and the gap and first-hour setups of T28a section 5:
+  later parts of #458.
+- The trade-date daily points the futures scoring joins on (#465), the random-entry baselines on a linear contract
+  (#466) and one equity check across the six cells (#467).
+- A trade that spans a roll has the limits #469 lists for the dated run: the size of a stop placed before the roll is
+  not redone, a stop moved after the roll can be named a trail, and price-R excursions mix two contracts' prices. The
+  futures run shares that code; #469 covers both.
