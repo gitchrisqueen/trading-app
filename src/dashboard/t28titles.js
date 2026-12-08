@@ -120,7 +120,7 @@ const T28_LABELS = Object.freeze([
             '2026-12-08: final dataset, top-level manifest sha256 0d1d18c9…ec98)',
         'Download the final futures data'],
     ['#560: GC start rule skips an expiring volume leader (at least 5 trade dates before first notice); ' +
-            'research-window count of the 24 GC starts that trigger it (coordinator ruling; freeze prerequisite)',
+            'research-window check run, result kept privately (PR #565 merged 7f437b6)',
         'Pick the right gold contract at the start'],
     ['Private records store: every data-derived T28 record lives outside the public repo; the public repo commits ' +
             'only their sha256 hashes; the gate and the holdout command read --records-dir (rulings 292, 293; ' +

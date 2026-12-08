@@ -36,7 +36,7 @@
   "- [x] #459 futures access log `--against <ref>` check (with or after #441; before the holdout read) (closed, completed)",
   "- [x] #441 futures holdout command with a committed record of the one read (closed, completed)",
   "- [x] Real CME fetch after #437 (prerequisite of the freeze: the freeze records the dataset manifest sha256) (done 2026-12-08: final dataset, top-level manifest sha256 0d1d18c9…ec98)",
-  "- [ ] #560: GC start rule skips an expiring volume leader (at least 5 trade dates before first notice); research-window count of the 24 GC starts that trigger it (coordinator ruling; freeze prerequisite)",
+  "- [x] #560: GC start rule skips an expiring volume leader (at least 5 trade dates before first notice); research-window check run, result kept privately (PR #565 merged 7f437b6)",
   "- [ ] Private records store: every data-derived T28 record lives outside the public repo; the public repo commits only their sha256 hashes; the gate and the holdout command read `--records-dir` (rulings 292, 293; freeze prerequisite)",
   "- [ ] Synthetic CME set that trades, to time the six-cell score plus the holdout against the 3 h rule (freeze prerequisite)",
   "- [ ] CME calendar: close times cite CME notices; unsourced entries move to a private calendar overlay, checked by hash (coordinator ruling under 269 and 293; freeze prerequisite)",
