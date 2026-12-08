@@ -113,7 +113,9 @@ function judgedDailyDoc(runId, ledgerSha256, returns) {
 /**
  * Join segments into one series, in the order given (fold order). Each segment covers `[from_ms, to_ms]`; consecutive
  * segments must touch (a walk-forward's test windows do), and each segment's returns must lie inside its window, in
- * time order, ending at its end.
+ * time order, ending at its end. A segment of a futures run ends at its last trade-date close instead, which can be
+ * before its end (the edge is a weekend, a holiday or inside a session): it gives that time as `last_ms`, inside the
+ * window, and its last return must end there (futuresdaily.js).
  * @param {Array<{from_ms: number, to_ms: number, returns: Array<{time, r}>}>} segments  extra keys are kept as labels
  * @returns {{from_ms: number, to_ms: number, returns: Array<{time, r}>, segments: Array<Object>}}
  */
@@ -136,8 +138,13 @@ function joinSegments(segments) {
             }
             last = x.time;
         }
-        if (s.returns.length === 0 || last !== s.to_ms) {
-            throw new RiskBarError(`segment ${i + 1}'s returns do not end at its window's end (${iso(s.to_ms)})`,
+        const end = s.last_ms === undefined ? s.to_ms : s.last_ms;
+        if (!(end > s.from_ms && end <= s.to_ms)) {
+            throw new RiskBarError(`segment ${i + 1}'s last point (${iso(end)}) is not inside its window`,
+                'BAD_SEGMENT');
+        }
+        if (s.returns.length === 0 || last !== end) {
+            throw new RiskBarError(`segment ${i + 1}'s returns do not end at its window's end (${iso(end)})`,
                 'BAD_SEGMENT');
         }
         returns.push(...s.returns);

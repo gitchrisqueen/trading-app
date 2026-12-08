@@ -20,6 +20,7 @@ const HistoricalDataConnector = require('./historicalconnector');
 const {buildTradeLog, toCsv, CSV_COLUMNS} = require('./tradelog');
 const {computeMetrics} = require('./metrics');
 const {computeRiskMetrics, usdView, equityPoints, dailyReturns} = require('./riskmetrics');
+const {DAYS_PER_YEAR, closesFromBars, tradeDatePoints} = require('./futuresdaily');
 const {hashJsonArray, readJsonArray} = require('./jsonarray');
 const {validateSpec} = require('./instruments');
 const datedRun = require('./datedrun');
@@ -163,7 +164,7 @@ function riskRows(r) {
         row('Annualised return', undefOr(r.annualised_return, pct(r.annualised_return.value, 2)),
             r.annualised_return.n, `compounded, ${YEAR_DAYS_TEXT}`),
         row('Annualised volatility', undefOr(r.annualised_volatility, pct(r.annualised_volatility.value, 2)),
-            r.annualised_volatility.n, 'daily returns x sqrt(365)'),
+            r.annualised_volatility.n, `daily returns x sqrt(${r.days_per_year || 365})`),
         row('Sharpe ratio', undefOr(s, `${fmt(s.value, 2)} (standard error ${fmt(s.standard_error, 2)})`), s.n,
             'risk-free rate 0; standard error allows for skew and kurtosis, not autocorrelation'),
         row('Max drawdown', pct(r.max_drawdown.value, 2), r.max_drawdown.n, 'daily points'),
@@ -427,10 +428,15 @@ function generateReport(runDir, options = {}) {
     if (bars) {
         const venue = HistoricalDataConnector.VENUES[config.venue];
         const offsetMs = ((venue.barOffsetsMinutes && venue.barOffsetsMinutes[1440]) || 0) * MINUTE_MS;
+        // A futures run's daily points are its trade-date closes, annualised with sqrt(252) (futuresdaily.js)
+        const times = config.cmeFutures ? tradeDatePoints(window.from_ms, window.to_ms,
+            closesFromBars(bars.time, window.from_ms, window.to_ms)) : undefined;
+        const daysPerYear = config.cmeFutures ? DAYS_PER_YEAR : undefined;
         risk = Object.assign({currency: spec.settlementCurrency},
-            computeRiskMetrics({ledger, bars, spec, window, dayOffsetMs: offsetMs}));
+            computeRiskMetrics({ledger, bars, spec, window, dayOffsetMs: offsetMs, times, daysPerYear}),
+            config.cmeFutures ? {days_per_year: DAYS_PER_YEAR} : {});
         daily = {currency: spec.settlementCurrency,
-            returns: dailyReturns(equityPoints({ledger, bars, spec, window, dayOffsetMs: offsetMs}))};
+            returns: dailyReturns(equityPoints({ledger, bars, spec, window, dayOffsetMs: offsetMs, times}))};
         if (config.strategy === 'carry') {
             risk.usd_view = usdView({ledger, bars, spec, window, dayOffsetMs: offsetMs});
         }
