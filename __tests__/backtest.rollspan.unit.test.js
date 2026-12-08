@@ -71,7 +71,8 @@ const PATHS = {
         },
         connector(s) {
             return new futuresRun.FuturesConnector({instrument: this.instrument,
-                instrumentSpec: futuresRun.runSpec('ES'), timeframes: [15], replayFrom: T0, series: s, venue: HistoricalDataConnector.VENUES.cme,
+                instrumentSpec: futuresRun.runSpec('ES'), timeframes: [15], replayFrom: T0, series: s,
+                venue: HistoricalDataConnector.VENUES.cme,
                 broker: {deposits: {USD: 1000000}, fillRule: 'trade_through', slippageTicks: 2, feePerSideUsd: 2.30,
                     root: 'ES'}});
         },
