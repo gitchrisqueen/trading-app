@@ -321,6 +321,57 @@ describe('publish.sh --dry-run (#533)', () => {
     });
 });
 
+describe('what a real run may write to (#533, ruling 292)', () => {
+    // The publisher runs with a credential that can write to more than this repository, so what it can write is
+    // pinned here. The script takes no ref, repository or workflow from its input or environment: the only push and
+    // the only workflow start are the literal lines below, and any other git push or gh call fails this test.
+    const shell = fs.readFileSync(PUBLISH, 'utf8').split('\n')
+        .filter((l) => !/^\s*#/.test(l) && !/^(const |let |if \(|stale|console|try |\/\/)/.test(l.trim()));
+    // A line's words outside its quoted strings: alert texts that mention a push are not pushes.
+    const bare = (l) => l.replace(/'[^']*'|"[^"]*"/g, "''");
+    const text = shell.join('\n');
+
+    test('the repository is the literal gitchrisqueen/trading-app, and origin must be exactly its GitHub URL', () => {
+        expect(text.match(/local repo=.*/g)).toEqual(["local repo='gitchrisqueen/trading-app'"]);
+        expect(text).toMatch(/^\s*"https:\/\/github\.com\/\$repo" \| "https:\/\/github\.com\/\$repo\.git"\) ;;$/m);
+        expect(text).toMatch(/^\s*\*\) alert "origin is not https:\/\/github\.com\/\$repo" /m);
+        expect(text).toMatch(/\[ "\$\(g remote get-url --push origin\)" = "\$\(g remote get-url origin\)" \]/);
+    });
+
+    test('the one push writes only refs/heads/dashboard-data, leased, and never another ref', () => {
+        const pushes = shell.filter((l) => /(^|\s)push(\s|$)/.test(bare(l)));
+        expect(pushes.map((l) => l.trim())).toEqual(
+            ['push --quiet --force-with-lease="refs/heads/dashboard-data:$lease" origin \\']);
+        const at = shell.indexOf(pushes[0]);
+        expect(shell[at + 1].trim()).toBe('"$data:refs/heads/dashboard-data" ||');
+        expect(text).not.toMatch(/--(all|mirror|tags|delete|follow-tags)\b|refs\/heads\/(master|main)\b|:refs\/tags\//);
+        // Every refspec the script names is the data branch.
+        const refs = text.match(/refs\/heads\/[A-Za-z0-9_./-]+/g);
+        expect(new Set(refs)).toEqual(new Set(['refs/heads/dashboard-data']));
+    });
+
+    test('gh is called only to read #418 and to start pages.yml on master in this repository', () => {
+        const calls = shell.filter((l) => /(^|[\s!(])gh\s/.test(bare(l))).map((l) => l.trim());
+        expect(calls).toEqual([
+            'if ! gh issue view 418 -R "$repo" --json body > "$work/issue418.json"; then',
+            'gh workflow run pages.yml -R "$repo" --ref master > /dev/null ||',
+        ]);
+    });
+
+    test('the credential reaches git only through the credential helper and gh only through its environment', () => {
+        expect(text.match(/GH_TOKEN/g).length).toBeGreaterThan(0);
+        // Every mention outside the alerts is the helper, the presence check or an env -u that hides it.
+        shell.filter((l) => l.includes('GH_TOKEN') && !/alert /.test(l)).forEach((l) => {
+            expect(l).toMatch(/password=\$\{GH_TOKEN\}|\[ -n "\$\{GH_TOKEN:-\}" \]|env -u GH_TOKEN/);
+        });
+        // The only line that prints the token is the helper's answer to git, which goes to git, not to a log.
+        const prints = shell.filter((l) => /\b(echo|printf)\b/.test(l) && /GH_TOKEN/.test(l) && !/alert /.test(l));
+        expect(prints.map((l) => l.trim())).toEqual(
+            ["-c 'credential.helper=!f() { echo username=x-access-token; echo \"password=${GH_TOKEN}\"; }; f' \\"]);
+        expect(text).not.toMatch(/set -x|xtrace/);
+    });
+});
+
 describe('the unit templates (#533)', () => {
     const read = (name) => fs.readFileSync(path.join(UNITS, name), 'utf8');
     const values = (text, key) => text.split('\n').filter((l) => l.startsWith(`${key}=`))
