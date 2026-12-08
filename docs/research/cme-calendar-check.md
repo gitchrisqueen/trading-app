@@ -73,10 +73,9 @@ USD 12.50, 5.00 and 10.00.
 
 ## Public sources
 
-The data is CME's own feed redistributed by Databento, so it is the primary evidence for session behaviour. Public
-pages read: The two CME notices were found through a web search on 2026-12-08 and their text was read as search
-excerpts only: a direct fetch of cmegroup.com timed out from the machine that ran this check, so open them before
-relying on them:
+The data is CME's own feed redistributed by Databento, so it is the primary evidence for session behaviour. The two
+CME notices below were found through a web search on 2026-12-08 and read as search excerpts only; a direct fetch of
+cmegroup.com timed out from the machine that ran this check, so open them before relying on them:
 
 - 2018-12-05: CME Special Executive Report SER-8289 (equity products, abbreviated session closing 8:30 a.m. CT,
   reopening 5:00 p.m. CT for trade date 6 December), <https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>.
@@ -204,8 +203,7 @@ Counted per root: full-calendar days, days by number of RTH minutes with no bar 
 and days without the prior-close bar, over RTH 08:30 to 15:00 CT (390 minutes) for ES and NQ and 07:20 to 12:30 CT (310
 minutes, provisional) for GC. The counts start at 2019-05-01, the start of the research window; the 2018-12 warm-up
 months are loaded but not counted. Counts kept privately (Databento licence). The rule above turned them into one value
-per root, `PRODUCTS[root].maxMissingMinutes` in `src/backtest/cmecontracts.js` (code, the public record), and no root
-needed more than the rule's 15-minute ceiling. Abbreviated days that still have RTH are checked for the prior-close bar
+per root, `PRODUCTS[root].maxMissingMinutes` in `src/backtest/cmecontracts.js` (code, the public record). Abbreviated days that still have RTH are checked for the prior-close bar
 against their own last RTH minute; result kept privately. Days with no RTH (a closed day, or a session that ends at
 08:30 CT, CME SER-8289 and S-9499R cited below) are left out.
 
@@ -236,8 +234,9 @@ node scripts/data/check-cme-calendar.js --data data/cme --roll-gaps
   minute of the session the roll was decided in, the gap in ticks (old close minus new close over the tick size) and the
   two reference bars' volumes. No other price, no return, range, zone, setup or strategy statistic was printed or is here.
 - Stale means more than 5 minutes before the last minute of the session the roll was decided in (fixed before the counts
-  were read). The distance from the roll itself is not the test: a weekend before a Monday roll is 2881 to 2941 minutes,
-  and 61 minutes is 15:59 CT to the 17:00 CT open.
+  were read). The distance from the roll itself is not the test. By the session rule alone (not read from
+  the data), Friday 15:59 CT to the Sunday 17:00 CT open is 2941 minutes, 60 fewer or more when a DST change falls in
+  that weekend, and 15:59 CT to a weekday 17:00 CT open is 61 minutes.
 - Counted per root: rolls, rolls with a zero-volume reference bar, rolls with a stale reference minute, and rolls
   whose gap is not a whole number of ticks; also the new contract's reference volume. A stale count of 0 would show
   the reference minute is recent, not that it is liquid: the last minute of a session can be thin.
