@@ -85,7 +85,8 @@ function createTestnetClient({host, clientId, clientSecret, timeoutMs = DEFAULT_
         }
         if (res.status !== 200 || !body || body.error || body.result === undefined) {
             const code = body && body.error ? body.error.code : undefined;
-            const text = `${method}: HTTP ${res.status}${code === undefined ? '' : ` error ${String(code).slice(0, 16)}`}`;
+            const codeText = code === undefined ? '' : ` error ${String(code).slice(0, 16)}`;
+            const text = `${method}: HTTP ${res.status}${codeText}`;
             if (method.startsWith('private/') && (res.status === 401 || AUTH_CODES.includes(code))) {
                 throw Object.assign(new Error(`${text}; API shape: HTTP basic authentication was refused`),
                     {alert: true});
