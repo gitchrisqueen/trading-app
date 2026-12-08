@@ -420,5 +420,5 @@ function assertScoringRules(params, isBacktest) {
 }
 
 module.exports = {DEFAULT_PARAMS, OTA_DEFAULTS, otaParam, CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES,
-    FRESHNESS_TOUCHES, SCORING_RULES, SCORE_MODES, createParams, assertContextRules, assertZoneDetection, assertFreshnessRules,
-    assertScoringRules};
+    FRESHNESS_TOUCHES, SCORING_RULES, SCORE_MODES, createParams, assertContextRules, assertZoneDetection,
+    assertFreshnessRules, assertScoringRules};
