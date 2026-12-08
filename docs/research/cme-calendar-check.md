@@ -74,12 +74,13 @@ USD 12.50, 5.00 and 10.00.
 ## Public sources
 
 The data is CME's own feed redistributed by Databento, so it is the primary evidence for session behaviour. The two
-CME notices below were found through a web search on 2026-12-08 and read as search excerpts only; a direct fetch of
-cmegroup.com timed out from the machine that ran this check, so open them before relying on them:
+CME notices below were found through a web search on 2026-12-08. cmegroup.com answered HTTP 403 to a direct fetch, so
+issue #571 read both in full through their Internet Archive copies the same day (section "Days of mourning and the
+unexplained gold entry"):
 
 - 2018-12-05: CME Special Executive Report SER-8289 (equity products, abbreviated session closing 8:30 a.m. CT,
   reopening 5:00 p.m. CT for trade date 6 December), <https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>.
-- 2025-01-09: CME Special Executive Report S-9499R (same hours),
+- 2025-01-09: CME Special Executive Report SER-9499R (same hours),
   <https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf>.
 - Specification and unit codes: Databento's worked example for its definition schema shows `ESU6 IPNT 50.0 ... 12.500`
   and `GCZ6 TRYOZ 100.0 ... 10.000` (tick value, unit, size),
@@ -163,23 +164,19 @@ secondary-sourced, and that a CME calendar page read later may replace it.
 
 The table carries three entries that are not on a holiday rule: ES and NQ end at 08:30 CT (the time in the CME notices
 below) on 2018-12-05 and 2025-01-09, and one gold entry (`verified: false`) that no CME notice explains. Each was
-checked against the data; result kept privately (Databento licence). The two notices are cited as **secondary**:
-CME's pages did not answer a direct fetch
-from the build host, so what follows was read through web search on 2026-12-08, as excerpts and press and broker
-summaries of the notices:
+checked against the data; result kept privately (Databento licence). cmegroup.com answered HTTP 403 to a direct
+fetch from the build host. Issue #497 first cited the two notices as secondary, from web-search excerpts and press and
+broker summaries; issue #571 superseded that by reading both in full through their Internet Archive copies on
+2026-12-08, so both are primary sources:
 
-- 2018-12-05: CME Special Executive Report SER-8289, dated 2018-12-03 (<https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>).
-  The search excerpt names the 2018-12-05 day of mourning; the 08:30 CT close of equity products and the reopening for
-  trade date 6 December come from CME's press release of 2018-12-02 as quoted in the search result.
-- 2025-01-09: CME S-9499R, dated 2025-01-07, replacing S-9499 of 2024-12-30
-  (<https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf>). The search excerpt says equity
-  products closed after overnight trading at 08:30 CT and reopened at 17:00 CT for the 2025-01-10 trade date, and
-  that metals traded a normal day.
+- 2018-12-05: CME Special Executive Report SER-8289, dated 2018-12-03
+  (<https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>; the PDF linked from it,
+  <https://www.cmegroup.com/notices/ser/2018/12/SER-8289.pdf>). It states the 08:30 a.m. CT close of U.S.-based
+  equity products on 2018-12-05 and the reopening for trade date 6 December.
+- 2025-01-09: CME Special Executive Report SER-9499R, dated 2025-01-07, replacing SER-9499 of 2024-12-30
+  (<https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf>). It states that equity products
+  closed after overnight trading at 08:30 a.m. CT, reopening for the 2025-01-10 trade date.
 - The gold entry: no CME notice found. Issue #571 moved it out of the code into the private calendar overlay.
-
-Issue #571 read both notices in full through their Internet Archive copies on 2026-12-08: S-8289 (the PDF linked from
-the SER page, <https://www.cmegroup.com/notices/ser/2018/12/SER-8289.pdf>, dated 2018-12-03) and S-9499R (dated
-2025-01-07) each state the 08:30 a.m. CT close of U.S.-based equity products, so these two closes are now primary.
 
 No question to the owner is open for the two notices.
 
