@@ -251,7 +251,7 @@ describe('the data a run reads', () => {
     });
 
     test('a GC load that starts in the last days of the leading month starts on the next contract (issue #560)', () => {
-        // GCQ3 leads on volume until 2023-09-06; its first notice day is 2023-07-31, so 2023-07-26 has 3 left
+        // In this synthetic scenario GCQ3 leads on volume until 2023-09-06; its first notice day is 2023-07-31, so 2023-07-26 has 3 left
         const gc = writeCmeScenario(path.join(dir, 'gc-start'), {root: 'GC', start: Date.UTC(2023, 6, 26)});
         const s = futuresRun.loadSeries({dataset: gc.dataset, root: 'GC', from: Date.UTC(2023, 6, 26),
             to: Date.parse(gc.to)});

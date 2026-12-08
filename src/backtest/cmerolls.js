@@ -15,8 +15,10 @@
  *     notice day for gold) is never held. If the volume rule has not rolled by then, the roll is forced.
  *   - The decision uses only volume known at the session close.
  *   - The first held contract (no `initial`) is the volume leader of the first trade date among the contracts with
- *     at least `refuseDays` trade dates left, so a leader inside its last days is skipped. It uses the first date's
- *     volume only: no look-ahead.
+ *     at least `refuseDays` trade dates left (after that date), so a leader inside its last days is skipped. It
+ *     reads the first loaded date's own session volume, known only at that session's close: a one-session look-ahead
+ *     on the choice of the start contract alone, because no earlier session is loaded. Every later roll uses only
+ *     prior-close volume.
  * Refusals reuse `ExpiryError` from datedfutures.js (docs/dated-futures.md).
  */
 'use strict';

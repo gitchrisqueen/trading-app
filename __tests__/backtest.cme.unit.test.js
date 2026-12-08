@@ -598,14 +598,14 @@ describe('front-month roll schedule', () => {
             expect(s.rolls).toEqual([]);
         });
 
-        test('the skip uses only the first date: later volume does not change the start', () => {
+        test('the start reads only the first date's volume: later volume does not change it', () => {
             const volumes = {'2024-03-22': {GCJ4: 400, GCM4: 40}, '2024-03-25': {GCJ4: 1, GCM4: 9999}};
             const s = rolls.frontMonthSchedule({tradeDates: weekdays('2024-03-22', '2024-04-10'), volumes,
                 contracts: gc});
             expect(s.held[0].contract).toBe('GCM4');
         });
 
-        test('a skipped leader is not needed for the next date: the series starts on the next listed contract', () => {
+        test('a skipped leader: the series starts on the next listed contract', () => {
             const g = {GCG0: {lastTradeDate: '2020-02-26', firstNoticeDate: '2020-01-31'},
                 GCJ0: {lastTradeDate: '2020-04-28', firstNoticeDate: '2020-03-31'}};
             const s = start('2020-01-27', {GCG0: 900, GCJ0: 100}, g, '2020-02-14');

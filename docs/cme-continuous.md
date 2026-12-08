@@ -40,7 +40,9 @@ const bar = heldBar(series, 10);   // {time, contract, offset, raw: {...}, adjus
   into a contract that is itself that close refuses with `ExpiryError`.
 - The start (no `initial`): the first held contract is the volume leader of the first loaded trade date among the
   contracts with at least 5 trade dates left, so a leader in its last days is skipped and the series starts on the next
-  listed contract (issue #560). It reads that one date's volume, so there is no look-ahead, and it agrees with the roll
+  listed contract (issue #560). It reads that one date's volume, known only at that session's close: a one-session
+  look-ahead on the choice of the start contract alone (no earlier session is loaded), and every later roll uses
+  prior-close volume only. "Trade dates left" counts the dates after the start date. It agrees with the roll
   rule: the series can then hold the start contract until the first roll. If no contract with volume qualifies, the
   start refuses with `CONTRACT_EXPIRING`. Research-window check: run through the guard (before 2025-12-01, no approval
   id); the result is kept privately (Databento licence).
