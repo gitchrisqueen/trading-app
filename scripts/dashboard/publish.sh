@@ -9,7 +9,7 @@
 #
 # In order:
 #   1. refuses a checkout with any modified or untracked file (git status --porcelain must print nothing), and any
-#      start inside the 07:50-08:15 UTC window in which the carry tests decide (checked again before the push);
+#      start inside the 07:50-08:15 UTC window in which the carry tests decide (checked again before step 4);
 #   2. fetches origin (pruned, so a deleted dashboard-data is seen as deleted) and checks out
 #      DASHBOARD_REVIEWED_COMMIT, which must be on origin/master (never a blind pull);
 #   3. fetches the #418 body with gh, then runs scripts/dashboard/export.js on the read-only state files and the
@@ -18,10 +18,10 @@
 #      public branch never keeps old data; pushes it with --force-with-lease, then starts the Pages workflow;
 #   5. checks the published dashboard.json the same way (detection only: the data is already live).
 # The source check: generated_at is the export's own clock, so its 13-hour limit only catches a clock fault. What
-# shows stale data is the sources: the carry watcher's checked_at must be at most 3 hours old (it runs hourly), and a
-# carry paper test shown as running must have a ledger record at most 26 hours old (it writes one every day, a
-# decision or a missed-day alert). Either failure publishes nothing. A source that is missing (before the tests
-# start) is shown as unread on the page and does not block.
+# shows stale data is the sources. While the carry paper test is shown as running, the carry watcher's checked_at
+# must be present and at most 3 hours old (it runs hourly), and the ledger must hold a record at most 26 hours old (it
+# writes one every day, a decision or a missed-day alert). Any failure publishes nothing. A test that is waiting,
+# ended or stopped leaves its sources idle, so they do not block.
 # Any failure prints one line `ALERT dashboard | <what> | <next action>` to standard error and exits 1 (2 for a usage
 # error). --dry-run does everything except the push and the workflow start: it leaves the commit on the local
 # dashboard-data branch for inspection.
@@ -126,11 +126,18 @@ main() {
             const age = (s) => (now - Date.parse(s)) / 1000;
             const gen = Math.floor(age(d.generated_at));
             const stale = [];
-            const watched = ((d.carry_paper || {}).watcher || {}).checked_at;
-            if (watched && !(age(watched) <= 3 * 3600)) stale.push("the carry watcher status is older than 3 hours");
+            // Only a running paper test needs live sources: waiting, ended and stopped tests leave them idle.
             const paper = (Array.isArray(d.tests) ? d.tests : []).find((t) => t && t.id === "carry-paper") || {};
-            if (paper.status === "running" && !(paper.last_update && age(paper.last_update) <= 26 * 3600)) {
-                stale.push("the carry paper ledger has no record in 26 hours");
+            const watched = ((d.carry_paper || {}).watcher || {}).checked_at;
+            if (paper.status === "running") {
+                if (!watched) {
+                    stale.push("the carry watcher status is unread");
+                } else if (!(age(watched) <= 3 * 3600)) {
+                    stale.push("the carry watcher status is older than 3 hours");
+                }
+                if (!(paper.last_update && age(paper.last_update) <= 26 * 3600)) {
+                    stale.push("the carry paper ledger has no record in 26 hours");
+                }
             }
             console.log(`${Number.isFinite(gen) ? gen : "bad"} ${stale.join("; ") || "ok"}`);' "$now"
     }
@@ -142,6 +149,10 @@ main() {
         "check the clock, $again"; return 1; }
     [ "${checked#* }" = ok ] || { alert "${checked#* }, nothing published" \
         "check that the carry runner and its watcher are running, $again"; return 1; }
+
+    # The start may have been just before the window; the push must not fall inside it.
+    in_window && { alert 'inside the 07:50-08:15 UTC decision window (or no clock), nothing pushed' "$window_next"
+        return 1; }
 
     # 4. One file, no parent: built with plumbing, so the checkout's files and index stay untouched.
     local blob tree data lease who='dashboard-publish' mail='dashboard-publish@users.noreply.github.com'
@@ -158,8 +169,6 @@ main() {
         echo "dashboard: dry run, dashboard-data built locally at $data (one file, no parent); nothing pushed;" \
             "the push would lease dashboard-data at ${lease:-absent}" >&2
     else
-        in_window && { alert 'inside the 07:50-08:15 UTC decision window (or no clock), nothing pushed' \
-            "$window_next"; return 1; }
         # The token reaches git only through this helper's environment, never its command line.
         # shellcheck disable=SC2016
         g -c credential.helper= \

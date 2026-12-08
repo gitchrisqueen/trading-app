@@ -81,6 +81,37 @@ function publish(t, env = {}, args = ['--dry-run']) {
     return {code: r.status, err: r.stderr, alerts: r.stderr.split('\n').filter((l) => l.startsWith('ALERT'))};
 }
 
+/**
+ * The body of an export.js stand-in: the committed sample, changed by `edit`, the source of a function of the
+ * document and the run's clock (`--now`, in ms) that may call `iso`. Written where `--out` says.
+ */
+const fakeExport = (edit) => `const fs = require('fs');
+const arg = (k) => process.argv[process.argv.indexOf(k) + 1];
+const iso = (ms) => new Date(ms).toISOString().slice(0, 19) + 'Z';
+const doc = JSON.parse(fs.readFileSync(${JSON.stringify(SAMPLE)}, 'utf8'));
+(${edit})(doc, Date.parse(arg('--now')));
+fs.writeFileSync(arg('--out'), JSON.stringify(doc));`;
+/** Sources as fresh as a healthy run leaves them, relative to the clock. */
+const FRESH = 'doc.carry_paper.watcher.checked_at = iso(now - 20 * 60e3); ' +
+    'doc.tests[0].last_update = iso(now - 34 * 60e3)';
+
+/**
+ * A node stand-in that answers the script's window check with the minutes of the UTC day in `minutes`, one per call
+ * (0 after the last), and runs the real node for everything else.
+ */
+function clockStub(t, minutes) {
+    const stub = path.join(t.bin, 'node-clock');
+    const count = path.join(t.base, 'clock.count');
+    fs.writeFileSync(stub, [
+        '#!/bin/sh',
+        'case "$*" in *"% 1440"*)',
+        `  n=$(( $(cat '${count}' 2>/dev/null || echo 0) + 1 )); echo $n > '${count}'`,
+        `  set -- ${minutes.join(' ')}; eval "echo \\\${$n:-0}"; exit 0 ;;`,
+        'esac',
+        `exec '${process.execPath}' "$@"`, ''].join('\n'), {mode: 0o755});
+    return stub;
+}
+
 const remoteHeads = (t) => git(t.base, 'ls-remote', '--heads', t.origin);
 const localData = (t) => spawnSync('git', ['-C', t.checkout, 'rev-parse', '--verify', '--quiet',
     'refs/heads/dashboard-data'], {encoding: 'utf8'}).stdout.trim();
@@ -142,8 +173,8 @@ describe('publish.sh --dry-run (#533)', () => {
 
     test('refuses data older than 13 hours, and publishes nothing', () => {
         const generatedAt = JSON.parse(fs.readFileSync(SAMPLE, 'utf8')).generated_at;
-        const t = setUp(`require('fs').copyFileSync(${JSON.stringify(SAMPLE)}, ` +
-            'process.argv[process.argv.indexOf("--out") + 1]);');
+        // The sample's own generated_at, with sources fresh at the clock: only the clock check can refuse it.
+        const t = setUp(fakeExport(`(doc, now) => { ${FRESH}; }`));
         const at = (hours) => new Date(Date.parse(generatedAt) + hours * 3600e3).toISOString();
         expect(publish(t, {DASHBOARD_NOW: at(13)}).code).toBe(0);
         const r = publish(t, {DASHBOARD_NOW: at(13 + 1 / 60)});
@@ -167,6 +198,25 @@ describe('publish.sh --dry-run (#533)', () => {
         expect(publish(t, {DASHBOARD_NOW: new Date(day + (8 * 60 + 16) * 60e3).toISOString()}).alerts).toEqual([]);
     });
 
+    test('checks the window by the clock at the start and again before it builds the data commit', () => {
+        let t = setUp();
+        let r = publish(t, {DASHBOARD_NODE: clockStub(t, [480])});
+        expect(r.alerts).toEqual(['ALERT dashboard | inside the 07:50-08:15 UTC decision window (or no clock), ' +
+            'nothing run | run it after 08:15 UTC; the timer runs at 08:35 and 20:35 UTC']);
+        expect(fs.existsSync(t.ghLog)).toBe(false);
+        // A start at 07:49 whose export ends at 08:00: refused before the data commit exists.
+        t = setUp();
+        r = publish(t, {DASHBOARD_NODE: clockStub(t, [469, 480])});
+        expect(r.code).toBe(1);
+        expect(r.alerts).toEqual(['ALERT dashboard | inside the 07:50-08:15 UTC decision window (or no clock), ' +
+            'nothing pushed | run it after 08:15 UTC; the timer runs at 08:35 and 20:35 UTC']);
+        expect(fs.existsSync(t.ghLog)).toBe(true);
+        expect(localData(t)).toBe('');
+        expect(remoteHeads(t)).not.toMatch(/dashboard-data/);
+        t = setUp();
+        expect(publish(t, {DASHBOARD_NODE: clockStub(t, [469, 496])}).alerts).toEqual([]);
+    });
+
     test('refuses stale sources behind a fresh generated_at, and publishes nothing', () => {
         const t = setUp();
         // Four hours later the watcher, which runs hourly, has not written its status for 4 h 20 min.
@@ -184,6 +234,28 @@ describe('publish.sh --dry-run (#533)', () => {
         expect(r.alerts).toEqual([expect.stringMatching(
             /^ALERT dashboard \| the carry paper ledger has no record in 26 hours, nothing published \|/)]);
         expect(localData(t)).toBe('');
+    });
+
+    test('a running paper test needs a watcher status; a stopped, ended or waiting one does not', () => {
+        const nowIso = '2026-12-20T20:35:00Z';
+        const run = (edit) => {
+            const t = setUp(fakeExport(`(doc, now) => { doc.generated_at = iso(now); ${FRESH}; ${edit}; }`));
+            const r = publish(t, {DASHBOARD_NOW: nowIso});
+            return Object.assign(r, {data: localData(t)});
+        };
+        const unread = run('delete doc.carry_paper.watcher.checked_at');
+        expect(unread.code).toBe(1);
+        expect(unread.alerts).toEqual([expect.stringMatching(
+            /^ALERT dashboard \| the carry watcher status is unread, nothing published \|/)]);
+        expect(unread.data).toBe('');
+        ['stopped', 'ended', 'waiting'].forEach((status) => {
+            // The watcher and the ledger have been idle for days: the final state is still published.
+            const idle = run(`doc.tests[0].status = '${status}'; doc.tests[0].last_update = iso(now - 40 * 3600e3); ` +
+                'doc.carry_paper.watcher.checked_at = iso(now - 10 * 3600e3)');
+            expect(idle.alerts).toEqual([]);
+            expect(idle.code).toBe(0);
+            expect(idle.data).toMatch(/^[0-9a-f]{40}$/);
+        });
     });
 
     test('leases the remote dashboard-data as last fetched, pruned when it is deleted', () => {

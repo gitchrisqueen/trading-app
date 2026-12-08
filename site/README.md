@@ -76,13 +76,13 @@ lists its steps and settings. In short:
 - Any failure prints one line, `ALERT dashboard | <what> | <next action>`, and exits non-zero. This covers a refused
   export, a dirty checkout, a failed push, and stale data. Nothing is pushed when the new export has stale data; the
   same checks run on the branch at the end of the run, as detection only.
-- Stale data means a stale source. The carry watcher's `checked_at` must be at most 3 hours old (it runs hourly), and
-  a carry paper test shown as running must have a ledger record at most 26 hours old (it writes one every day). A
-  source that is missing, as before the tests start, is shown as unread on the page and does not block. The
-  `generated_at` limit of 13 hours is only a clock check: `generated_at` is the export's own time.
+- Stale data means a stale source. While the carry paper test is shown as running, the carry watcher's `checked_at`
+  must be present and at most 3 hours old (it runs hourly), and the ledger must hold a record at most 26 hours old
+  (it writes one every day). A test that is waiting, ended or stopped leaves its sources idle, so they do not block.
+  The `generated_at` limit of 13 hours is only a clock check: `generated_at` is the export's own time.
 - No run happens in the 07:50 to 08:15 UTC window in which the carry tests decide. The timer never starts one there,
-  and the script refuses a start inside it and checks again before the push. `Persistent=false`, so a run missed
-  while the host was down is not made up at boot.
+  and the script refuses a start inside it and checks again before it builds and pushes the data commit.
+  `Persistent=false`, so a run missed while the host was down is not made up at boot.
 - `--dry-run` does everything except the push and the workflow start, and leaves the commit on a local
   `dashboard-data` branch to inspect. Always try a change with `--dry-run` first.
 
