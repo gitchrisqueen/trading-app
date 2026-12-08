@@ -36,19 +36,30 @@ const PRODUCTS = Object.freeze({
         rollAnchor: 'firstNoticeDate', verified: false, source: SPEC_PAGES.GC}),
 });
 
-/**
- * Fee table, USD per contract per side. Deliberately empty: no fee schedule could be read on 2026-12-08, and a
- * number typed from memory is not a fact. `source` is the public page to read the values from; fill `usdPerSide`
- * from it, with the date read, and flip `verified`. `perSideFee` refuses a null so a run cannot start on a guess.
- */
-const FEES = Object.freeze({
-    ES: Object.freeze({usdPerSide: null, verified: false,
-        source: 'https://www.cmegroup.com/trading/fees.html'}),
-    NQ: Object.freeze({usdPerSide: null, verified: false,
-        source: 'https://www.cmegroup.com/trading/fees.html'}),
-    GC: Object.freeze({usdPerSide: null, verified: false,
-        source: 'https://www.cmegroup.com/trading/fees.html'}),
+const FEE_SOURCES = Object.freeze({
+    schedule: 'https://www.discounttrading.com/commission-rates.html',
+    corroboration: 'https://www.interactivebrokers.com/en/pricing/commissions-futures.php',
+    cme: 'https://www.cmegroup.com/trading/fees.html',
 });
+
+/**
+ * Fee table, USD per contract per side (issue #436). Each figure was read on 2026-12-08 from the public page in
+ * `FEE_SOURCES.schedule` (a retail futures broker's commission table, standard-size contracts, no exchange
+ * membership): `exchangeUsd` is the CME exchange fee (non-member), `nfaUsd` the NFA regulatory fee and `brokerUsd`
+ * that broker's commission, which is the stated commission assumption, not a quote from CME. `usdPerSide` is their
+ * sum. CME's own fee pages and schedule PDFs answered HTTP 403 to a plain request on 2026-12-08, so the exchange
+ * fees come from this secondary source: `verified` stays false until someone compares them with CME's schedule.
+ * The one cross-check made: a second broker's page (`FEE_SOURCES.corroboration`, read the same day) shows an ES
+ * exchange fee of 1.38. Its commission was 0.85 per contract up to 1,000 contracts a month, so a run that wants a
+ * dearer broker passes its own table. Fees change; the date read is part of the record.
+ */
+function feeRow(exchangeUsd, nfaUsd, brokerUsd) {
+    return Object.freeze({exchangeUsd, nfaUsd, brokerUsd,
+        usdPerSide: Math.round((exchangeUsd + nfaUsd + brokerUsd) * 1e6) / 1e6, verified: false,
+        readOn: '2026-12-08', source: FEE_SOURCES.schedule});
+}
+const FEES = Object.freeze({ES: feeRow(1.38, 0.01, 0.49), NQ: feeRow(1.38, 0.01, 0.49),
+    GC: feeRow(1.65, 0.01, 0.49)});
 
 class FactsError extends Error {
     constructor(message, code) {
@@ -120,5 +131,5 @@ function perSideFee(root, table = FEES) {
     return fee.usdPerSide;
 }
 
-module.exports = {PRODUCTS, FEES, SPEC_PAGES, FactsError, parseSymbol, readContractFacts, checkFacts, assertFacts,
-    perSideFee};
+module.exports = {PRODUCTS, FEES, FEE_SOURCES, SPEC_PAGES, FactsError, parseSymbol, readContractFacts, checkFacts,
+    assertFacts, perSideFee};
