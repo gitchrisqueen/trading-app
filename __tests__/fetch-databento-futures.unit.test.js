@@ -929,7 +929,8 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
     expect(downloaded).toEqual([FILE_URL]);
     const saved = fs.readdirSync(path.join(`${out}.raw`, 'ES'));
     expect(saved.filter((n) => /symbology|metadata|manifest|condition/.test(n))).toEqual([]);
-    expect(saved).toHaveLength(1);
+    expect(saved.filter((n) => n.startsWith('ohlcv-1m-'))).toHaveLength(1);
+    expect(saved.filter((n) => n.endsWith('.part'))).toEqual([]);
   });
 
   test('two files ending .ohlcv-1m.csv are refused before any download', async () => {
