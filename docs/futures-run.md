@@ -255,14 +255,18 @@ On a generated random-walk ES dataset of 2,427,480 held 1-minute bars (2018-12-0
 shared host: loading the series took 23.9 s without the setups and 39.8 s with them (1,759 records; the setups add about
 400 MB of live heap, peak resident memory 1.67 GB either way). A replay of 345,060 bars (one year) took 127 s and
 660 MB. The six-year replay did not finish in 50 minutes. Real data will differ. When a timer starts an `ota`
-run, give it a wall-clock limit; Node's default heap limit is enough for a 12-month window but not tested for more.
+run, give it a wall-clock limit. An `ota` run is a window of 12 months or less, as the walk-forward folds are, so
+about two minutes on that host; Node's default heap limit is enough for such a window but not tested for more.
 
 ### When the gap handler fails
 
-The run stops with an error whose message starts `The opening-gap handler failed at <minute>`. The run folder holds
-`error.json` with that message, the simulated time and the bars replayed; the gap counts are not kept on a failure. The
-engine logs the underlying error on its error output (always, whatever the debug setting), which the `2>&1 | tee` of the
-commands below writes to the cell's log under `fsd-logs/`. The trial is recorded as failed in the ledger.
+The run stops with an error whose message starts `The opening-gap handler failed at <minute>`. In a walk-forward the run
+folder is `walkforward/<id>/runs/<run id>/`, and its `error.json` holds that message, the simulated time and the bars
+replayed; the gap counts are not kept on a failure. The message's "engine log" is the line starting
+`[TradingLogic.js] ERROR` (the engine prints a handler failure with its stack on its error output, whatever the debug
+setting). The `2>&1 | tee` of the commands in "Run the six cells" above writes it to the cell's log, for example
+`fsd-logs/es-daily-a1.log`: search that file for `[TradingLogic.js] ERROR`. The trial is recorded as failed in the
+ledger.
 
 ## Daily points (issue #465)
 
