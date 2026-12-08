@@ -10,6 +10,7 @@
 // buys at 101 and exits at the 107 target. The test window is the scenario's replay (a test seam of the command).
 
 const {writeDataset} = require('../../src/backtest/futuresdata');
+const {writeSyntheticOverlay} = require('./calendar-overlay');
 const {expectedDayTable} = require('../../src/backtest/cmecalendar');
 const {ctToUtc, isoDate} = require('../../src/backtest/cmesessions');
 const {warmupStart} = require('../../src/backtest/runner');
@@ -66,6 +67,7 @@ function writeHoldoutScenario(outDir, {timeframes = TIMEFRAMES} = {}) {
     const row = (b) => `${b.time},${b.open},${b.high},${b.low},${b.close},${b.volume}`;
     const store = new Map([['ESH6', {rows: bars.map(row), fromMs: bars[0].time, toMs: bars[bars.length - 1].time}]]);
     writeDataset({outDir, defs, bars: store, settlements: [], source: 'synthetic fixture (tests only)'});
+    writeSyntheticOverlay(outDir);
     return {dataset: outDir, window: {from: s.replayFrom, to: s.end}, scenario: s};
 }
 

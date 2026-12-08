@@ -28,18 +28,83 @@ they read no data. The read guard belongs to the data part (#423).
 
 - Trading days come from the data: `observedSessions(bars)` lists the trade dates that have bars, with first bar, last
   bar end and minute count.
-- `expectedDayTable(fromYear, toYear, root)` is the check on that. It lists US exchange holidays and short days (3 July
-  when 4 July is a Tuesday to Friday, the day after Thanksgiving, Christmas Eve, two national days of mourning and one
-  gold halt). Each entry has `roots` (the roots it applies to; 3 July is ES and NQ only) and a holiday has `open`, the
+- `expectedDayTable(fromYear, toYear, root, overlay)` is the check on that. It lists US exchange holidays and short
+  days (3 July when 4 July is a Tuesday to Friday, the day after Thanksgiving, Christmas Eve and two national days of
+  mourning), plus the entries of the private overlay (below). Each entry has `roots` (the roots it applies to; 3 July is
+  ES and NQ only) and a holiday has `open`, the
   roots that trade an **abbreviated** session on it (the rest are closed). The real data says most holidays are
   abbreviated, not closed: only New Year's Day, Christmas Day and Good Friday are closed (Good Friday opened for equity
   index on 2021-04-02 and 2023-04-07). Issue #435 checked every entry against the research-window bars and the
   definitions; results, clock times and the public sources are in
   [research/cme-calendar-check.md](research/cme-calendar-check.md), which also says how to rerun the check
   (`node scripts/data/check-cme-calendar.js --data data/cme`). `verified` is true for an entry the data shows in
-  trade dates 2018-12-03 to 2025-11-28 and false outside it; 2020-06-30 stays false because no CME notice explains it.
-  CME's calendar page (https://www.cmegroup.com/trading-hours.html) still answers HTTP 403 and times out, so no date
-  was read from it. The early-close clock times are in the results document; the table holds none.
+  trade dates 2018-12-03 to 2025-11-28 and false outside it, and false for an overlay entry.
+- **Session closes come from CME documents (issue #571).** Each entry carries `closes`, the session close of each root
+  it applies to as a CT minute, and `closeSources`, where each close comes from. Every close in the code is one a
+  published CME Globex holiday schedule or Special Executive Report states. `CLOSE_RULES` in `cmecalendar.js` holds
+  the rules, and `CME_SCHEDULES` lists each document (URL, the date it prints, and the dates whose closes it states):
+
+  | Day | ES and NQ (CT) | GC (CT) | CME documents |
+  |---|---|---|---|
+  | Holiday halt: Martin Luther King Jr., Presidents, Memorial, Juneteenth, Independence, Labor, Thanksgiving Day | 12:00 | 12:00 to 2021, 13:30 from 2022 | Globex holiday schedules 2018 to 2023 |
+  | Day after Thanksgiving | 12:15 | 12:45 | Thanksgiving schedules 2018, 2020 to 2023 |
+  | Christmas Eve | 12:15 | 12:45 | Christmas schedules 2018 to 2020 |
+  | 3 July (4 July a Tuesday to Friday) | 12:15 | full session (no entry) | Independence Day schedules 2019 and 2023 |
+  | Good Friday on a US jobs-report day (2021-04-02, 2023-04-07) | 08:15 | closed | Good Friday schedules 2021 and 2023 |
+  | National day of mourning (2018-12-05, 2025-01-09) | 08:30 | not in the entry (ES and NQ only) | SER-8289 (2018-12-03), SER-9499R (2025-01-07) |
+
+  `closeSources[root]` is the URL of the document that states the close for that date. In a year whose schedule was
+  not read, the same rule applies and the source is the rule (`RULE_SOURCE`). cmegroup.com answered HTTP 403 to the
+  machine that checked these, so each document was read on 2026-12-08 from its Internet Archive copy; the URLs in the
+  code are cmegroup.com's own. A secondary source (a broker notice) never keeps a close in the code.
+
+## Private calendar overlay (issue #571)
+
+A session close that no CME document states is not in the code. It is an entry of a private overlay file stored
+**with the dataset**, outside the repository: `<dataset>/calendar-overlay.json`. The file is not one of the dataset
+manifest's files, so adding it does not change the manifest or its sha256. Its sha256 is recorded with the other
+private records, in the public records hash file `eval/futures-records.sha256`, as the line
+`<sha256>  calendar-overlay.json`. A hash discloses no value; the overlay's dates, closes and reasons never enter the
+repository, its PRs or its issues.
+
+Schema (`cme-calendar-overlay/1`):
+
+```json
+{"format": "cme-calendar-overlay/1",
+ "entries": [{"root": "GC", "date": "YYYY-MM-DD", "closeMinuteCt": 600, "reason": "why, and the source looked for"}]}
+```
+
+Each entry has exactly `root` (ES, NQ or GC), `date` (a real Monday to Friday trade date), `closeMinuteCt` (a whole CT
+minute from 1 to 959) and `reason` (non-empty). One entry per root and date. An entry on a date with no table entry adds
+an `early` entry for its root (`verified: false`); on a table date it sets that root's close, and adds the root when
+the entry left it out. It may replace a rule close only on a date no listed CME document covers; on a covered date, or
+for a root a holiday closes, it is refused (`OVERLAY_CONFLICT`).
+
+`loadCalendarOverlay(dataset)` reads the file, checks its sha256 against the recorded one before it parses it, then
+checks the schema. Refusals, each with its own `code` (a `CalendarOverlayError`), naming the file and never a value:
+
+| Code | Cause |
+|---|---|
+| `OVERLAY_UNRECORDED` | The records hash file cannot be read, or has no line (or two lines) for `calendar-overlay.json` |
+| `OVERLAY_MISSING` | The dataset has no readable `calendar-overlay.json` |
+| `OVERLAY_HASH` | The file's sha256 differs from the recorded one |
+| `OVERLAY_INVALID` | Not the schema above |
+| `OVERLAY_CONFLICT` | An entry replaces a close a CME document states for that date, or opens a root a holiday closes |
+
+Who loads it: the futures run (`loadSeries` in `futuresrun.js`, before any bar is read), the holdout command (before
+the read opens, so a refusal spends nothing), and `scripts/data/check-cme-calendar.js`. All take the dataset directory
+they already have; the holdout uses the frozen dataset's overlay. The table functions take only a
+`loadCalendarOverlay` result. A direct call of `reconciledCalendar` on real data must pass `{overlay}`; without it a
+short session only the overlay lists is refused as an unlisted short session.
+
+The records hash file is `eval/futures-records.sha256`, or the file the `FUTURES_RECORDS_HASH_FILE` environment
+variable names. Tests set that variable to a test-only hash file (`setupTests.js`), and every synthetic dataset
+carries the synthetic overlay `__tests__/fixtures/calendar-overlay.synthetic.json`, whose dates and closes are
+invented. No test, synthetic set or fixture needs the real overlay.
+
+To change the overlay: edit the file in the dataset directory, then record its new sha256 in the records hash file in
+a public PR (the hash only). A run refuses (`OVERLAY_HASH`) until both match. Roll back by restoring the previous file
+(its hash is the one recorded).
 - `reconcile(sessions, table)` reports weekdays with no bars and no table entry (`missingUnexplained`), table holidays
   that have bars (`holidaysWithBars`), and short sessions the table does (`shortListed`) or does not
   (`shortUnlisted`) list. `assertReconciled` throws on the first and the last kind, so a missing holiday is never read

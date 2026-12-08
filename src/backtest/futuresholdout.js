@@ -61,6 +61,7 @@ const RB = require('./riskbar');
 const wf = require('./walkforward');
 const {warmupStart, hashJson} = require('./runner');
 const {DEFAULT_EVAL_DIR} = require('./holdout');
+const {loadCalendarOverlay, CalendarOverlayError} = require('./cmecalendar');
 
 /** Section 7 item 2: the one approval id, named by the pre-registration and repeated in the freeze block. */
 const APPROVAL_ID = 't28-futures-sd-holdout-2026-12-08';
@@ -516,6 +517,13 @@ function checkData(cell, manifestSha256, deps) {
     }
     if (sha256(text) !== manifestSha256) {
         fail('MANIFEST_NOT_FROZEN', `${cell.key}: the dataset manifest.json is not the one the freeze block names`);
+    }
+    // The dataset's private calendar overlay, checked against its recorded sha256 before the read opens (issue #571)
+    try {
+        loadCalendarOverlay(dataset);
+    } catch (error) {
+        if (error instanceof CalendarOverlayError) fail(error.code, `${cell.key}: ${error.message}`);
+        throw error;
     }
     const range = futuresRun.loadRange(warmupStart(Date.parse(cell.config.from), cell.config.timeframes,
         HistoricalDataConnector.VENUES.cme));

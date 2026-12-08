@@ -12,6 +12,7 @@ const {sessionBounds} = require('../src/backtest/cmesessions');
 const {FUTURES_BOUNDARY_MS} = require('../src/backtest/futuresguard');
 const {backAdjust} = require('../src/backtest/backadjust');
 const script = require('../scripts/data/check-cme-calendar');
+const {writeSyntheticOverlay} = require('./fixtures/calendar-overlay');
 
 const MIN = 60000;
 const SECRET_PRICE = 4321.75;
@@ -125,6 +126,7 @@ function dataset() {
     fs.writeFileSync(path.join(contract, 'manifest.json'), JSON.stringify({resolution: '1',
         files: {'bars.csv': entry}}));
     fs.writeFileSync(path.join(dir, 'manifest.json'), '{"format":"cme-futures-1"}');
+    writeSyntheticOverlay(dir);
     fs.writeFileSync(path.join(dir, 'definitions.csv'), `${check.DEFINITIONS_HEADER}\n` +
         `ESH2024,1,ES,${Date.UTC(2024, 2, 15)},0.25,50,IPNT,USD,ESH4\n`);
     return dir;

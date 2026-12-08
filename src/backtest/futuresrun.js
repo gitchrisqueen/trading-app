@@ -19,7 +19,9 @@
  *   - A roll closes the old contract and opens the new one at the next session's open (each contract's first open at
  *     or after the roll), as two fills, each with the fee and the slippage (`rollFills`).
  *   - The daily bar is the trade date's session (the `cme` venue of historicalconnector.js).
- *   - Before any replay the trade dates of the data reconcile with the CME calendar table (`assertReconciled`).
+ *   - Before any replay the trade dates of the data reconcile with the CME calendar table (`assertReconciled`),
+ *     with the closes no CME notice gives taken from the dataset's private calendar overlay (`loadCalendarOverlay`,
+ *     sha256 checked; refused with its own code when missing or changed).
  */
 'use strict';
 
@@ -33,8 +35,8 @@ const {continuousSeries, definitionToContract, rollFills} = require('./cmecontin
 const {frontMonthSchedule} = require('./cmerolls');
 const {PRODUCTS, parseSymbol} = require('./cmecontracts');
 const {ctFields, isoDate, sessionBounds, tradeDate, buildSessionBars} = require('./cmesessions');
-const {observedSessions, reconcile, assertReconciled, expectedDayTable, expectedDays, reconciledCalendar} =
-    require('./cmecalendar');
+const {observedSessions, reconcile, assertReconciled, expectedDayTable, expectedDays, reconciledCalendar,
+    loadCalendarOverlay} = require('./cmecalendar');
 const {hasGapSetups, buildSetups, dailyAtrBefore} = require('./cmesetups');
 const {validateSpec} = require('./instruments');
 const {ticksToPrice, roundToTick} = require('../engine/exits');
@@ -254,6 +256,8 @@ function missingWeekdays(sessions, table, from, to) {
  */
 function loadSeries({dataset, root, from, to, setups = false}) {
     const {top, contracts} = contractsFor({dataset, root, from, to});
+    // The closes no CME notice gives, from the dataset's private overlay, sha256 checked before any bar is read (#571)
+    const overlay = loadCalendarOverlay(dataset);
     const minuteBars = {};
     const all = [];
     for (const c of contracts) {
@@ -272,7 +276,7 @@ function loadSeries({dataset, root, from, to, setups = false}) {
     }
     const sessions = observedSessions(all);
     if (sessions.length === 0) throw new FuturesRunError(`No ${root} bar in the range`, 'NO_DATA');
-    const table = expectedDayTable(new Date(from).getUTCFullYear(), new Date(to).getUTCFullYear(), root);
+    const table = expectedDayTable(new Date(from).getUTCFullYear(), new Date(to).getUTCFullYear(), root, overlay);
     assertReconciled(reconcile(completeSessions(sessions, from, to), table));
     const missing = missingWeekdays(sessions, table, from, to);
     if (missing.length) {
@@ -303,7 +307,7 @@ function loadSeries({dataset, root, from, to, setups = false}) {
     aligned.schedule = schedule;
     aligned.facts = Object.fromEntries(contracts.map((c) => [c.symbol, c.facts]));
     aligned.gapSetups = setups && hasGapSetups(root) ?
-        gapSetups(aligned, root, reconciledCalendar(sessions, root, {from, to})) : new Map();
+        gapSetups(aligned, root, reconciledCalendar(sessions, root, {from, to, overlay})) : new Map();
     return aligned;
 }
 

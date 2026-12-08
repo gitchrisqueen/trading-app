@@ -10,6 +10,7 @@ const {firstNoticeDate} = require('../src/backtest/futuresrun');
 const {ctToUtc} = require('../src/backtest/cmesessions');
 const {FUTURES_BOUNDARY_MS} = require('../src/backtest/futuresguard');
 const script = require('../scripts/data/check-cme-calendar');
+const {writeSyntheticOverlay} = require('./fixtures/calendar-overlay');
 
 const HOLIDAYS = roll.holidayDates(2018, 2027);
 const ES_HOLIDAYS = roll.closedDates('ES', 2018, 2027);
@@ -164,6 +165,7 @@ describe('the command', () => {
                 `GCJ2024,2,GC,${at(2024, 4, 26, 750)},0.1,100,TRYOZ,USD,GCJ4`];
             fs.writeFileSync(path.join(dir, 'definitions.csv'), `${defs.join('\n')}\n`);
             fs.writeFileSync(path.join(dir, 'manifest.json'), '{"format":"cme-futures-1","files":{}}');
+            writeSyntheticOverlay(dir);
             fs.mkdirSync(path.join(dir, 'ES'));
             fs.mkdirSync(path.join(dir, 'GC'));
             const out = [];

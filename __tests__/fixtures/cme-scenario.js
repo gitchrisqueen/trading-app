@@ -14,6 +14,7 @@
 // are exactly the scenario's and the broker's are 2.5 higher.
 
 const {writeDataset} = require('../../src/backtest/futuresdata');
+const {writeSyntheticOverlay} = require('./calendar-overlay');
 const {expectedDayTable} = require('../../src/backtest/cmecalendar');
 const {ctToUtc, isoDate} = require('../../src/backtest/cmesessions');
 const {warmupStart} = require('../../src/backtest/runner');
@@ -107,6 +108,7 @@ function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], star
         fromMs: list[0].time, toMs: list[list.length - 1].time}]));
     const settled = settlements.map((r) => Object.assign({instrumentId: IDS[r.symbol]}, r));
     writeDataset({outDir, defs, bars: store, settlements: settled, source: 'synthetic fixture (tests only)'});
+    writeSyntheticOverlay(outDir);
     return {dataset: outDir, scenario: s, need, from: new Date(s.replayFrom).toISOString(),
         to: new Date(s.end).toISOString()};
 }
@@ -130,6 +132,7 @@ function writeOtherRoot(outDir, bars, spec, shift, s, need) {
         [spec.names[symbol], {rows: list.map((b) => row(shifted(b, shift))), fromMs: list[0].time,
             toMs: list[list.length - 1].time}]));
     writeDataset({outDir, defs, bars: store, settlements: [], source: 'synthetic fixture (tests only)'});
+    writeSyntheticOverlay(outDir);
     return {dataset: outDir, scenario: s, need, from: new Date(s.replayFrom).toISOString(),
         to: new Date(s.end).toISOString()};
 }

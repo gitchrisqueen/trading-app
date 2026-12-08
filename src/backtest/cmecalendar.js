@@ -11,15 +11,19 @@
  * `scripts/data/check-cme-calendar.js`, results in docs/research/cme-calendar-check.md). `verified` is true for an
  * entry in that window whose behaviour the data shows: no bars (closed), an abbreviated session (`open`), or a
  * short session (an early close). CME's calendar page (https://www.cmegroup.com/trading-hours.html) answered
- * HTTP 403 and timed out on 2026-12-08, so entries outside the window stay `verified: false`, and so does an entry
- * whose cause no CME notice explains. Each entry also carries `closes`, the session close of each root it applies
- * to, as a CT minute of the day (issue #456). The times are read from the same results document, so an entry outside
- * the checked window has the time of the same day in the window, and the same `verified: false`. A trade date with no
- * entry runs to the regular 16:00 CT close. `reconciledCalendar` is what setup detection takes: the table checked
- * against the data's own trade dates.
+ * HTTP 403 and timed out on 2026-12-08, so entries outside the window stay `verified: false`. Each entry also carries
+ * `closes`, the session close of each root it applies to, as a CT minute of the day (issue #456). Every close in this
+ * file is one a published CME holiday schedule or Special Executive Report states (CLOSE_RULES, CME_SCHEDULES; issue
+ * #571). A close no CME document states lives in a private calendar overlay kept with the dataset, outside the repo,
+ * and checked against its recorded sha256 (`loadCalendarOverlay`, docs/cme-sessions.md). A trade date with no entry
+ * runs to the regular 16:00 CT close. `reconciledCalendar` is what setup detection takes: the table checked against
+ * the data's own trade dates.
  */
 'use strict';
 
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const {tradeDate, isoDate, parseTradeDate, sessionBounds, CLOSE_MINUTE_CT} = require('./cmesessions');
 
 const DAY_MS = 86400000;
@@ -32,12 +36,129 @@ const CHECKED_TO = '2025-11-28';
 const SOURCE_NOTE = 'rule-derived from the US exchange holiday pattern; outside the checked window, not read ' +
     'from CME (to verify)';
 const CHECKED_NOTE = 'rule-derived and matches the research-window data (docs/research/cme-calendar-check.md)';
-const UNEXPLAINED_NOTE = 'the data shows a short session; no CME notice found, so the cause is unverified (to verify)';
 // Good Friday is a closed day, except when the US jobs report fell on it and CME equity ran an abbreviated session.
 const GOOD_FRIDAY_JOBS_REPORT = Object.freeze(['2021-04-02', '2023-04-07']);
 // The two CME notices below were found by web search and read as excerpts; cmegroup.com timed out on a direct fetch.
 const NOTICE_SER_8289 = 'https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html';
 const NOTICE_SER_9499R = 'https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf';
+
+// The private calendar overlay (issue #571, docs/cme-sessions.md "Private calendar overlay"): the closes no CME notice
+// gives, kept with the dataset (outside the repo) and checked against the sha256 recorded in the records hash file.
+const OVERLAY_FILE = 'calendar-overlay.json';
+const OVERLAY_FORMAT = 'cme-calendar-overlay/1';
+const RECORDS_HASH_FILE = path.join(__dirname, '..', '..', 'eval', 'futures-records.sha256');
+const RECORDS_HASH_ENV = 'FUTURES_RECORDS_HASH_FILE';
+const OVERLAY_NAME = 'Close from the private overlay (no CME notice)';
+const OVERLAY_SOURCE = 'private calendar overlay (sha256 checked)';
+const OVERLAY_NOTE = 'a close no CME notice gives, from the private overlay stored with the dataset (to verify)';
+// A close on a date no listed CME document covers: the rule (CLOSE_RULES), stated by the listed ones in other years
+const RULE_SOURCE = 'rule (CLOSE_RULES); no CME schedule of this date read';
+const LOADED_OVERLAYS = new WeakSet();
+
+/** A refusal of the calendar overlay, or of a calendar that needs it; `code` says which. */
+class CalendarOverlayError extends Error {
+    constructor(message, code) {
+        super(message);
+        this.name = 'CalendarOverlayError';
+        this.code = code;
+    }
+}
+
+const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+
+/**
+ * The overlay's sha256 as the records hash file records it: a line `<sha256>  calendar-overlay.json`. The file is
+ * `eval/futures-records.sha256`, or the one the FUTURES_RECORDS_HASH_FILE environment variable names (synthetic
+ * datasets in tests). Refuses (OVERLAY_UNRECORDED) when the file or the line is missing.
+ */
+function recordedOverlaySha256(hashFile = process.env[RECORDS_HASH_ENV] || RECORDS_HASH_FILE) {
+    let text;
+    try {
+        text = fs.readFileSync(hashFile, 'utf8');
+    } catch (error) {
+        throw new CalendarOverlayError(`Cannot read the records hash file (${error.code || error.message}): the ` +
+            `calendar overlay's sha256 is not recorded`, 'OVERLAY_UNRECORDED');
+    }
+    const found = text.split('\n').map((l) => /^([0-9a-f]{64}) [ *]?(\S+)\s*$/.exec(l))
+        .filter((m) => m && m[2] === OVERLAY_FILE);
+    if (found.length !== 1) {
+        throw new CalendarOverlayError(`The records hash file has ${found.length} lines for ${OVERLAY_FILE}, not one`,
+            'OVERLAY_UNRECORDED');
+    }
+    return found[0][1];
+}
+
+/** The overlay's entries, checked; a bad entry is named by its index only, never by its content. */
+function parseOverlay(buf) {
+    let doc;
+    try {
+        doc = JSON.parse(buf.toString('utf8'));
+    } catch (error) {
+        throw new CalendarOverlayError(`${OVERLAY_FILE} is not valid JSON`, 'OVERLAY_INVALID');
+    }
+    if (!doc || doc.format !== OVERLAY_FORMAT || !Array.isArray(doc.entries)) {
+        throw new CalendarOverlayError(`${OVERLAY_FILE} is not a ${OVERLAY_FORMAT} file with an entries list`,
+            'OVERLAY_INVALID');
+    }
+    const seen = new Set();
+    return Object.freeze(doc.entries.map((e, i) => {
+        const bad = (what) => new CalendarOverlayError(`${OVERLAY_FILE} entry ${i}: ${what}`, 'OVERLAY_INVALID');
+        if (!e || typeof e !== 'object' || Object.keys(e).sort().join() !== 'closeMinuteCt,date,reason,root') {
+            throw bad('needs exactly root, date, closeMinuteCt and reason');
+        }
+        if (!ALL_ROOTS.includes(e.root)) throw bad('unknown root');
+        const dateMs = typeof e.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date) ?
+            Date.parse(`${e.date}T00:00:00Z`) : NaN;
+        if (!Number.isFinite(dateMs) || isoDate(dateMs) !== e.date) throw bad('date is not a real YYYY-MM-DD');
+        const dow = new Date(dateMs).getUTCDay();
+        if (dow === 0 || dow === 6) throw bad('date is a weekend');
+        if (!Number.isInteger(e.closeMinuteCt) || e.closeMinuteCt <= 0 || e.closeMinuteCt >= CLOSE_MINUTE_CT) {
+            throw bad(`closeMinuteCt must be a whole CT minute from 1 to ${CLOSE_MINUTE_CT - 1}`);
+        }
+        if (typeof e.reason !== 'string' || e.reason.trim() === '') throw bad('reason must be a non-empty string');
+        const key = `${e.root} ${e.date}`;
+        if (seen.has(key)) throw bad('a second entry for the same root and date');
+        seen.add(key);
+        return Object.freeze({root: e.root, date: e.date, closeMinuteCt: e.closeMinuteCt, reason: e.reason});
+    }));
+}
+
+/**
+ * Load the dataset's private calendar overlay (`<dataset>/calendar-overlay.json`) and check it. The sha256 is checked
+ * before the file is parsed. Refusals, each with its code: OVERLAY_UNRECORDED (no recorded sha256), OVERLAY_MISSING
+ * (no file), OVERLAY_HASH (the file's sha256 differs from the recorded one), OVERLAY_INVALID (not the documented
+ * schema). Only a result of this function is taken as an overlay by the table functions.
+ * @param {string} dataset the dataset directory
+ * @param {{expectedSha256?: string}} [options] default: `recordedOverlaySha256()`
+ * @returns {{sha256: string, entries: Array<{root: string, date: string, closeMinuteCt: number, reason: string}>}}
+ */
+function loadCalendarOverlay(dataset, {expectedSha256} = {}) {
+    const expected = expectedSha256 === undefined ? recordedOverlaySha256() : expectedSha256;
+    if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) {
+        throw new CalendarOverlayError('The recorded overlay sha256 is not 64 hex digits', 'OVERLAY_UNRECORDED');
+    }
+    let buf;
+    try {
+        buf = fs.readFileSync(path.join(dataset, OVERLAY_FILE));
+    } catch (error) {
+        throw new CalendarOverlayError(`The dataset has no readable ${OVERLAY_FILE} (${error.code || error.message})`,
+            'OVERLAY_MISSING');
+    }
+    const actual = sha256(buf);
+    if (actual !== expected) {
+        throw new CalendarOverlayError(`sha256 of ${OVERLAY_FILE} differs from the recorded one`, 'OVERLAY_HASH');
+    }
+    const overlay = Object.freeze({sha256: actual, entries: parseOverlay(buf)});
+    LOADED_OVERLAYS.add(overlay);
+    return overlay;
+}
+
+/** Refuse an overlay `loadCalendarOverlay` did not return; null and undefined mean none. */
+function checkedOverlay(overlay) {
+    if (overlay === null || overlay === undefined) return null;
+    if (!LOADED_OVERLAYS.has(overlay)) throw new TypeError('overlay must be a loadCalendarOverlay result');
+    return overlay;
+}
 
 /** Day of month of the n-th weekday `dow` (0 = Sunday) of a month, 0-based month. `n` of -1 is the last one. */
 function nthWeekday(year, month, dow, n) {
@@ -86,25 +207,83 @@ function julyThirdEarly(year) {
     return dow >= 2 && dow <= 5 ? isoDate(Date.UTC(year, 6, 3)) : null;
 }
 
+/** A CT minute of the day from hours and minutes. */
+const ct = (h, m = 0) => h * 60 + m;
+
 /**
- * Session close of a root on an expected day, as a CT minute of the day, from the clock times in
- * docs/research/cme-calendar-check.md (last bar's end in the research-window data): holidays 12:00 for ES and NQ;
- * gold 12:00 until 2021, 13:30 from 2022 (12:00 on 4 July 2025); the day after Thanksgiving, Christmas Eve and 3 July
- * 12:15 for ES and NQ (gold 12:45, and 13:45 from 2024 on the day after Thanksgiving); Good Friday on a jobs-report
- * day 08:15; the two national days of mourning 08:30; the gold halt of 2020-06-30 09:11.
+ * The session closes of the expected days, as CT minutes, per rule. Each close is one a published CME Globex holiday
+ * schedule or Special Executive Report states (CME_SCHEDULES below lists them with the dates each covers). Equity
+ * index is ES and NQ, metals is GC.
+ *   - Holiday halt (Martin Luther King Jr., Presidents, Memorial, Juneteenth, Independence, Labor, Thanksgiving Day):
+ *     equity 12:00 (2018 to 2023 schedules); metals 12:00 to 2021 (2018 to 2021 schedules), 13:30 from 2022 (2022 and
+ *     2023 schedules).
+ *   - Day after Thanksgiving: equity 12:15, metals 12:45 (2018, 2020, 2021, 2022, 2023 schedules).
+ *   - Christmas Eve: equity 12:15, metals 12:45 (2018, 2019, 2020 schedules).
+ *   - 3 July: equity 12:15; metals run the full session, so GC has no entry (2019 and 2023 schedules).
+ *   - Good Friday on a US jobs-report day: equity 08:15 (2021 and 2023 schedules); metals closed.
+ *   - National days of mourning: equity 08:30 (SER-8289 and SER-9499R).
+ * A close in a year whose schedule is not listed applies the same rule (`closeSources` says so, RULE_SOURCE), and
+ * the private overlay may replace it. A close no CME document states is not here (issue #571).
  */
-function closeMinuteFor(name, date, root) {
-    const equity = root !== 'GC';
-    if (name.startsWith('National Day of Mourning')) return 8 * 60 + 30;
-    if (name.startsWith('Gold session halt')) return 9 * 60 + 11;
-    if (name === 'Good Friday') return 8 * 60 + 15;
-    if (name === 'Day after Thanksgiving') return equity ? 12 * 60 + 15 : (date < '2024-01-01' ? 12 * 60 + 45 :
-        13 * 60 + 45);
-    if (name === 'Christmas Eve') return equity ? 12 * 60 + 15 : 12 * 60 + 45;
-    if (name === 'Day before Independence Day') return 12 * 60 + 15;
-    if (name === 'Juneteenth') return equity ? 12 * 60 : 13 * 60 + 30;
-    if (equity || date < '2022-01-01' || date === '2025-07-04') return 12 * 60;
-    return 13 * 60 + 30;
+const CLOSE_RULES = Object.freeze({
+    holiday: {equity: ct(12), metals: (date) => (date < '2022-01-01' ? ct(12) : ct(13, 30))},
+    'Day after Thanksgiving': {equity: ct(12, 15), metals: ct(12, 45)},
+    'Christmas Eve': {equity: ct(12, 15), metals: ct(12, 45)},
+    'Day before Independence Day': {equity: ct(12, 15)},
+    'Good Friday': {equity: ct(8, 15)},
+    'National Day of Mourning': {equity: ct(8, 30)},
+});
+
+// CME Globex holiday schedules (Excel files to 2022, PDFs in 2023) and Special Executive Reports, each with the dates
+// whose closes it states. cmegroup.com answered HTTP 403 from the machine that read them, so each was read on
+// 2026-12-08 from its Internet Archive copy (web.archive.org/web/<time>/<url>). The date is the one the document
+// prints (its "Updated" date, or a notice's date); null when it prints none.
+const HOLIDAY_FILES = 'https://www.cmegroup.com/tools-information/holiday-calendar/files/';
+const TRADING_HOURS_FILES = 'https://www.cmegroup.com/trading-hours/files/';
+const CME_SCHEDULES = Object.freeze([
+    [`${HOLIDAY_FILES}2018-thanksgiving-holiday-schedule.xls`, null, ['2018-11-22', '2018-11-23']],
+    [NOTICE_SER_8289, '2018-12-03', ['2018-12-05']],
+    [`${HOLIDAY_FILES}2018-christmas-holiday-schedule.xls`, null, ['2018-12-24']],
+    [`${HOLIDAY_FILES}2019/2019-4th-of-july-holiday-schedule-compact.xls`, null, ['2019-07-03', '2019-07-04']],
+    [`${HOLIDAY_FILES}2019-christmas-holiday-schedule.xls`, '2019-12-13', ['2019-12-24']],
+    [`${HOLIDAY_FILES}2020-mlk-day-schedule.xls`, '2020-04-06', ['2020-01-20']],
+    [`${HOLIDAY_FILES}2020-independence-day-schedule.xls`, '2020-06-26', ['2020-07-03']],
+    [`${HOLIDAY_FILES}2020-thanksgiving-schedule.xls`, '2020-10-13', ['2020-11-26', '2020-11-27']],
+    [`${HOLIDAY_FILES}2020-christmas-holiday-schedule.xls`, '2020-11-10', ['2020-12-24']],
+    [`${HOLIDAY_FILES}2021-mlk-day-holiday-schedule.xls`, '2020-12-23', ['2021-01-18']],
+    [`${HOLIDAY_FILES}2021-presidents-day-holiday-schedule.xls`, '2021-02-11', ['2021-02-15']],
+    [`${HOLIDAY_FILES}2021-good-friday-holiday-schedule.xls`, '2021-03-31', ['2021-04-02']],
+    [`${HOLIDAY_FILES}2021-thanksgiving-holiday-schedule.xls`, '2021-11-23', ['2021-11-25', '2021-11-26']],
+    [`${HOLIDAY_FILES}2022-mlk-day-holiday-schedule.xls`, '2021-12-14', ['2022-01-17']],
+    [`${HOLIDAY_FILES}2022-presidents-day-holiday-schedule.xls`, '2022-01-24', ['2022-02-21']],
+    [`${HOLIDAY_FILES}2022-juneteenth-holiday-schedule.xls`, '2022-05-18', ['2022-06-20']],
+    [`${HOLIDAY_FILES}2022-thanksgiving-holiday-schedule.xls`, '2022-06-29', ['2022-11-24', '2022-11-25']],
+    ['https://www.cmegroup.com/files/good-friday.pdf', null, ['2023-04-07']],
+    [`${TRADING_HOURS_FILES}memorial-day-2023.pdf`, null, ['2023-05-29']],
+    [`${TRADING_HOURS_FILES}juneteenth-2023.pdf`, null, ['2023-06-19']],
+    [`${TRADING_HOURS_FILES}4th-of-july-2023.pdf`, null, ['2023-07-03', '2023-07-04']],
+    [`${TRADING_HOURS_FILES}labor-day-2023.pdf`, null, ['2023-09-04']],
+    [`${TRADING_HOURS_FILES}thanksgiving-day-2023.pdf`, null, ['2023-11-23', '2023-11-24']],
+    [NOTICE_SER_9499R, '2025-01-07', ['2025-01-09']],
+].map(([url, printed, dates]) => Object.freeze({url, printed, dates: Object.freeze(dates)})));
+const SCHEDULE_OF_DATE = new Map(CME_SCHEDULES.flatMap((s) => s.dates.map((d) => [d, s.url])));
+
+/** The rule of an expected day's name (CLOSE_RULES key). */
+function ruleOf(name) {
+    if (name.startsWith('National Day of Mourning')) return CLOSE_RULES['National Day of Mourning'];
+    return CLOSE_RULES[name] || CLOSE_RULES.holiday;
+}
+
+/**
+ * The close of a root on an expected day: `{minute, source, confirmed}`. `source` is the URL of the listed CME document
+ * that states it for that date (`confirmed` true), or null for a date no listed document covers.
+ */
+function sourcedClose(name, date, root) {
+    const rule = ruleOf(name);
+    const value = rule[root === 'GC' ? 'metals' : 'equity'];
+    const minute = typeof value === 'function' ? value(date) : value;
+    const url = SCHEDULE_OF_DATE.get(date);
+    return url ? {minute, source: url, confirmed: true} : {minute, source: null, confirmed: false};
 }
 
 /** Roots that trade an abbreviated session on a holiday (the data shows which); the others are closed. */
@@ -115,13 +294,13 @@ function openRoots(name, date) {
 }
 
 /**
- * Days not on a rule: two national days of mourning, each with its CME notice, and one gold halt the data shows
- * that no CME notice was found for. Entries are `[name, 'early', date, roots, notice URL or null, unexplained]`.
+ * Days not on a rule: two national days of mourning, each with its CME notice. Entries are
+ * `[name, 'early', date, roots, notice URL]`. A short session no CME notice explains is not here: it is an entry of
+ * the private overlay (issue #571).
  */
 function adHocDays(year) {
     return [
         ['National Day of Mourning (George H. W. Bush)', 'early', '2018-12-05', EQUITY_ROOTS, NOTICE_SER_8289],
-        ['Gold session halt (no CME notice found)', 'early', '2020-06-30', ['GC'], null, true],
         ['National Day of Mourning (Jimmy Carter)', 'early', '2025-01-09', EQUITY_ROOTS, NOTICE_SER_9499R],
     ].filter((e) => e[2].startsWith(`${year}-`));
 }
@@ -129,9 +308,12 @@ function adHocDays(year) {
 /**
  * The expected holidays and early closes of one year, ascending by date. `kind` is 'holiday' (no regular session:
  * closed, or an abbreviated session for the roots in `open`) or 'early' (a short session that ends before 16:00 CT,
- * for the roots in `roots`). `verified` is explained in the file header.
+ * for the roots in `roots`). `verified` is explained in the file header. `closes` holds the close of each root the
+ * entry applies to, as a CT minute, and `closeSources` where it comes from: the URL of the CME document that states it
+ * for that date, the rule (`RULE_SOURCE`) in a year whose schedule is not listed, or the private overlay. `overlay` is
+ * a `loadCalendarOverlay` result, or none.
  */
-function expectedDays(year) {
+function expectedDays(year, overlay = null) {
     const [em, ed] = easter(year);
     const thanksgiving = nthWeekday(year, 10, 4, 4);
     const list = [
@@ -152,27 +334,62 @@ function expectedDays(year) {
         ['Christmas Day', 'holiday', observed(year, 11, 25)],
         ...adHocDays(year),
     ];
-    return list.filter(([, , date]) => {
+    const days = list.filter(([, , date]) => {
         const dow = new Date(parseTradeDate(date)).getUTCDay();
         return dow !== 0 && dow !== 6;
-    }).map(([name, kind, date, roots = ALL_ROOTS, notice = null, unexplained = false]) => {
+    }).map(([name, kind, date, roots = ALL_ROOTS, notice = null]) => {
         const inWindow = date >= CHECKED_FROM && date <= CHECKED_TO;
-        const out = {date, name, kind, roots, verified: inWindow && !unexplained, source: notice || CALENDAR_SOURCE,
-            note: unexplained ? UNEXPLAINED_NOTE : (inWindow ? CHECKED_NOTE : SOURCE_NOTE)};
+        const out = {date, name, kind, roots, verified: inWindow, source: notice || CALENDAR_SOURCE,
+            note: inWindow ? CHECKED_NOTE : SOURCE_NOTE};
         if (kind === 'holiday') out.open = openRoots(name, date);
-        out.closes = Object.freeze(Object.fromEntries((kind === 'holiday' ? out.open : roots)
-            .map((r) => [r, closeMinuteFor(name, date, r)])));
-        return Object.freeze(out);
-    }).sort((a, b) => a.date.localeCompare(b.date));
+        const sourced = (kind === 'holiday' ? out.open : roots).map((r) => [r, sourcedClose(name, date, r)]);
+        out.closes = Object.fromEntries(sourced.map(([r, c]) => [r, c.minute]));
+        out.closeSources = Object.fromEntries(sourced.map(([r, c]) => [r, c.confirmed ? c.source : RULE_SOURCE]));
+        return out;
+    });
+    for (const e of (checkedOverlay(overlay) || {entries: []}).entries) {
+        if (!e.date.startsWith(`${year}-`)) continue;
+        applyOverlayEntry(days, e);
+    }
+    return days.map((d) => Object.freeze(Object.assign(d, {roots: Object.freeze(d.roots.slice()),
+        closes: Object.freeze(d.closes), closeSources: Object.freeze(d.closeSources)})))
+        .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * Put one overlay entry into the year's days: the close of its root on its date. A date with no rule entry gets an
+ * 'early' entry of its own (`verified: false`). A root a rule entry leaves out (3 July for GC) is added to it. It
+ * replaces a rule close only on a date no listed CME document covers. Refused (OVERLAY_CONFLICT): an entry for a root
+ * a holiday closes, or for a close a listed CME document states for that date.
+ */
+function applyOverlayEntry(days, e) {
+    let day = days.find((d) => d.date === e.date);
+    if (!day) {
+        day = {date: e.date, name: OVERLAY_NAME, kind: 'early', roots: [], verified: false, source: OVERLAY_SOURCE,
+            note: OVERLAY_NOTE, closes: {}, closeSources: {}};
+        days.push(day);
+    }
+    const conflict = (what) => new CalendarOverlayError(`The overlay entry for ${e.root} on ${e.date} ${what}`,
+        'OVERLAY_CONFLICT');
+    if (day.kind === 'holiday' && !day.open.includes(e.root)) throw conflict('falls on a day the root is closed');
+    if (day.closeSources[e.root] !== undefined && day.closeSources[e.root] !== RULE_SOURCE) {
+        throw conflict('replaces a close a CME document states for that date');
+    }
+    if (day.kind === 'early' && !day.roots.includes(e.root)) {
+        day.roots = ALL_ROOTS.filter((r) => r === e.root || day.roots.includes(r));
+    }
+    day.closes[e.root] = e.closeMinuteCt;
+    day.closeSources[e.root] = OVERLAY_SOURCE;
 }
 
 /**
  * The expected-days table for the years `fromYear` to `toYear`, inclusive. With a `root` (ES, NQ or GC) it keeps only
  * the entries that apply to that root: 3 July is a short day for ES and NQ, not for gold, so it drops out for GC.
+ * `overlay` is a `loadCalendarOverlay` result (or none): its closes fill the ones no CME notice gives.
  */
-function expectedDayTable(fromYear, toYear, root) {
+function expectedDayTable(fromYear, toYear, root, overlay = null) {
     const out = [];
-    for (let y = fromYear; y <= toYear; y++) out.push(...expectedDays(y));
+    for (let y = fromYear; y <= toYear; y++) out.push(...expectedDays(y, overlay));
     return root === undefined ? out : out.filter((e) => e.roots.includes(root));
 }
 
@@ -257,16 +474,19 @@ const RECONCILED = new WeakSet();
  * run does. The result answers, per trade date: whether the data has it (`hasSession`), its table entry (`entry`),
  * whether the root is closed on it (`isClosed`: a holiday the root does not trade) and the session close as a CT
  * minute (`closeMinuteCt`; 16:00 CT for a date with no entry). Only this function makes one (`isReconciledCalendar`).
+ * `overlay` is the dataset's `loadCalendarOverlay` result: on real data it holds the closes no CME document states
+ * (issue #571), so a run on real data must pass it; the futures run and the check script always do.
  * @param {Array<Object>} sessions result of `observedSessions`
  * @param {string} root ES, NQ or GC
+ * @param {{from?: number, to?: number, overlay?: Object}} [options]
  * @returns {{root: string, report: Object, hasSession: function, entry: function, isClosed: function,
  *   closeMinuteCt: function}}
  */
-function reconciledCalendar(sessions, root, {from, to} = {}) {
+function reconciledCalendar(sessions, root, {from, to, overlay = null} = {}) {
     if (!ALL_ROOTS.includes(root)) throw new RangeError(`unknown root ${root}`);
     if (!Array.isArray(sessions) || sessions.length === 0) throw new Error('no trade date to reconcile');
     const years = sessions.map((s) => Number(s.tradeDate.slice(0, 4)));
-    const table = expectedDayTable(Math.min(...years), Math.max(...years), root);
+    const table = expectedDayTable(Math.min(...years), Math.max(...years), root, overlay);
     const checked = from === undefined || to === undefined ? sessions : sessions.filter((s) => {
         const b = sessionBounds(s.tradeDate);
         return b.openMs >= from && b.closeMs <= to;
@@ -297,5 +517,6 @@ function isReconciledCalendar(calendar) {
     return RECONCILED.has(calendar);
 }
 
-module.exports = {CALENDAR_SOURCE, expectedDays, expectedDayTable, observedSessions, reconcile, assertReconciled,
-    reconciledCalendar, isReconciledCalendar};
+module.exports = {CALENDAR_SOURCE, OVERLAY_FILE, OVERLAY_FORMAT, RECORDS_HASH_ENV, CalendarOverlayError,
+    recordedOverlaySha256, loadCalendarOverlay, expectedDays, expectedDayTable, observedSessions, reconcile,
+    assertReconciled, reconciledCalendar, isReconciledCalendar};
