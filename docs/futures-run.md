@@ -56,7 +56,9 @@ of an `ota` run"), a single year replays in about two minutes, while the six-yea
    `assertReconciled` against the calendar table of `cmecalendar.js`: a weekday with no bars and no table entry, or an
    unlisted short session, stops the run (pre-registration section 2). Weekdays before the first or after the last
    trade date with bars count too, so data that starts late or ends early inside the range is refused (`CALENDAR`).
-   The table is still rule-derived and unverified (#435, #456).
+   The table's dates and early-close times are checked against the research-window data
+   ([research/cme-calendar-check.md](research/cme-calendar-check.md)); an entry outside that window is
+   `verified: false`, and each setup record says so in `calendarVerified`.
 4. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
    `definitions.csv`, each checked by `definitionToContract`. `frontMonthSchedule` rolls on volume at a session's close,
    effective at the next open, never back, and never holds a contract on its last 5 trade dates, counted from the last
@@ -139,7 +141,10 @@ times the daily ATR(14), P13 not against the ITF trend, P14 none for GC, P20 RTH
 at any score of 8 or more. `cmesetups.buildSetups` reads the setups from the series the engine sees (adjusted prices)
 and its trade-date daily bars; the run keys them by `orderTime`, the close of the 08:30 CT bar. They are built only for
 an `ota` replay (`loadSeries` takes `setups`, `prepare` takes `scoreMode`): any other run, and the report's second load
-of the held contract's bars, builds none (issue #481).
+of the held contract's bars, builds none (issue #481). The run passes the reconciled calendar of the root (the table
+checked against the loaded trade dates), so session closes come from the table. A date whose prior RTH is truncated or
+holed has no gap, and a date with a partial first hour has no first-hour range (`gapSkipped`, `firstHourFlag`;
+[cme-sessions.md](cme-sessions.md)).
 
 - After every 1-minute bar the runner asks the engine (`onMinuteClose`). Only the futures connector offers setups
   (`getGapSetup`), so no other run calls it. A setup is offered once, at its `orderTime`: never later in the day.
@@ -155,8 +160,10 @@ of the held contract's bars, builds none (issue #481).
   `first_hour`: true when the entry filled from 08:30 to before 09:30 CT on its trade date. It decides nothing. GC has
   no RTH, so it is empty there. A futures walk-forward writes the column in `trades.csv` even when no out-of-sample
   trade exists, so the six cells' files share one header (issue #482).
-- Early closes are not passed to the setups: on a short day the prior close is the last printed bar, which is what rule
-  5.3 asks for; the calendar check stops a run on an unlisted short session (#456 tracks the rest).
+- The reconciled calendar gives the setups each date's session close (an abbreviated day ends at its table close, not
+  16:00 CT). The record carries the prior-close bar time and the prior RTH minute count; a truncated or holed prior RTH
+  gives no gap (`gapSkipped`), and a partial first hour gives no first-hour range (`firstHourFlag`). See
+  [cme-sessions.md](cme-sessions.md).
 
 - **What the engine did with each setup.** An `ota` run's manifest holds `futures.gap_setups`: `offered` (every
   setup the engine was handed, one per trade date with an RTH open), `no_gap` (offered, no gap direction), `taken` (a

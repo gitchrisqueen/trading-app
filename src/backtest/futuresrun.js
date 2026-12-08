@@ -32,7 +32,8 @@ const {continuousSeries, definitionToContract, rollFills} = require('./cmecontin
 const {frontMonthSchedule} = require('./cmerolls');
 const {PRODUCTS, parseSymbol} = require('./cmecontracts');
 const {ctFields, isoDate, sessionBounds, tradeDate, buildSessionBars} = require('./cmesessions');
-const {observedSessions, reconcile, assertReconciled, expectedDayTable, expectedDays} = require('./cmecalendar');
+const {observedSessions, reconcile, assertReconciled, expectedDayTable, expectedDays, reconciledCalendar} =
+    require('./cmecalendar');
 const {hasGapSetups, buildSetups, dailyAtrBefore} = require('./cmesetups');
 const {validateSpec} = require('./instruments');
 
@@ -276,7 +277,8 @@ function loadSeries({dataset, root, from, to, setups = false}) {
     aligned.rollOpens = rollOpens(aligned, minuteBars);
     aligned.schedule = schedule;
     aligned.facts = Object.fromEntries(contracts.map((c) => [c.symbol, c.facts]));
-    aligned.gapSetups = setups ? gapSetups(aligned, root) : new Map();
+    aligned.gapSetups = setups && hasGapSetups(root) ?
+        gapSetups(aligned, root, reconciledCalendar(sessions, root, {from, to})) : new Map();
     return aligned;
 }
 
@@ -285,10 +287,11 @@ function loadSeries({dataset, root, from, to, setups = false}) {
  * 08:30 CT RTH open bar, when the engine may act on one. They are read from the series the engine sees (the adjusted
  * prices, so a gap never spans two price levels) and from its trade-date daily bars for the ATR(14) known at the prior
  * session's close. A record holds only what is known at its `orderTime` (the first-hour range is gated by
- * `firstHourAt` and not read here). GC has none (P14): an empty map.
+ * `firstHourAt` and not read here). GC has none (P14): an empty map. `calendar` is the root's `reconciledCalendar`
+ * (issue #456): the session closes and the completeness of each RTH come from it, not from the caller.
  * @returns {Map<number, Object>}
  */
-function gapSetups(series, root) {
+function gapSetups(series, root, calendar) {
     if (!hasGapSetups(root)) return new Map();
     const bars = [];
     for (let i = 0; i < series.length; i++) {
@@ -296,7 +299,7 @@ function gapSetups(series, root) {
             close: series.close[i], volume: series.volume[i]});
     }
     const daily = buildSessionBars(bars, {timeframes: [1440]}).bars[1440];
-    const setups = buildSetups(bars, {root, atrBefore: (date) => dailyAtrBefore(daily, date)});
+    const setups = buildSetups(bars, {root, calendar, atrBefore: (date) => dailyAtrBefore(daily, date)});
     return new Map(setups.map((s) => [s.orderTime, s]));
 }
 
