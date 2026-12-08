@@ -36,6 +36,8 @@ module.exports = {
         "**/scripts/forward/*.js",
         "**/src/testnet/*.js",
         "**/scripts/testnet/*.js",
+        "**/src/dashboard/*.js",
+        "**/scripts/dashboard/*.js",
         "!**/node_modules/**",
         "!**/lib/**",
         "!**/.stryker-tmp/**",
@@ -407,6 +409,33 @@ module.exports = {
             "lines": 99
         },
         "**/src/backtest/report.js": {
+            "statements": 99,
+            "branches": 89,
+            "functions": 99,
+            "lines": 99
+        },
+        // Dashboard exporter (issue #531). Floors just under measured 2026-12-08 (statements / branches / functions /
+        // lines): build 100 / 98.79 / 100 / 100, leak 100 / 96.42 / 100 / 100, schema 100 / 97.67 / 100 / 100,
+        // export 100 / 89.18 / 100 / 100 (the uncovered branches are the default `log` and two `||` fallbacks).
+        "**/src/dashboard/build.js": {
+            "statements": 99,
+            "branches": 98,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/dashboard/leak.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/src/dashboard/schema.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
+        "**/scripts/dashboard/export.js": {
             "statements": 99,
             "branches": 89,
             "functions": 99,
