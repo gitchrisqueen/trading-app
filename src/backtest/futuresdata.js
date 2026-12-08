@@ -135,18 +135,89 @@ function contractName(rawSymbol, root, expirationMs, what) {
 const describeDef = (d) => `${d.instrumentId} (${d.rawSymbol}, expires ${new Date(d.expirationMs).toISOString()})`;
 const isoOfNs = (ns) => new Date(Number(ns / NS_PER_MS)).toISOString();
 
+const describeIdentity = (v) => `${v.rawSymbol} (${v.instrumentClass}, ${v.asset})`;
+const byFirst = (x, y) => (x.first < y.first ? -1 : x.first > y.first ? 1 : 0);
+const barDrops = () => ({ unknown_instrument: 0, not_outright: 0, outside_life: 0 });
+const settlementDrops = () => ({ ...barDrops(), other_version: 0 });
+
 /**
- * Outright futures from a definition CSV: Map of instrument_id to
+ * The versions of one instrument id in time order (issue #483). CME reuses an instrument id once its instrument has
+ * expired, so an id names one instrument only for that instrument's life. A version is one identity (raw_symbol,
+ * instrument_class, asset) and starts at the first ts_recv of its records. Records may come in any order, but each
+ * version's ts_recv range must not overlap another version's of the same id. So an identity that comes back after
+ * another, two identities at one ts_recv, or two identities without a ts_recv column are refused: the version active
+ * at a time would not be defined.
+ */
+function versionTimeline(id, versions, what) {
+  const list = [...versions.values()];
+  if (list.length > 1) {
+    if (list[0].first === null) {
+      fail('FORMAT', `${what}: instrument id ${id} has ${list.length} identities and no ts_recv column to order them`);
+    }
+    list.sort(byFirst);
+    for (let i = 1; i < list.length; i++) {
+      if (list[i].first <= list[i - 1].last) {
+        fail('FORMAT', `${what}: instrument id ${id} has identities ${describeIdentity(list[i - 1])} and ` +
+          `${describeIdentity(list[i])} with overlapping ts_recv ranges (an identity that comes back, or two at one ` +
+          'time), so the version active at a time is not defined');
+      }
+    }
+  }
+  return list;
+}
+
+/**
+ * The contract of one outright version. Issue #478's rule holds inside the version: when its records carry several
+ * expirations, the one with the latest ts_recv wins, and each change is pushed to `changes`. Expirations it cannot
+ * order (no ts_recv column, a shared ts_recv, a flip back) are refused.
+ */
+function outrightOf(id, { fixed, expirations }, changes, what) {
+  const list = [...expirations].map(([ms, t]) => ({ ms, ...t }));
+  if (list.length > 1) {
+    if (list.some((e) => e.first === null)) {
+      fail('FORMAT', `${what}: instrument id ${id} has two expirations and no ts_recv column to order them`);
+    }
+    list.sort(byFirst);
+    for (let i = 1; i < list.length; i++) {
+      if (list[i].first <= list[i - 1].last) {
+        fail('FORMAT', `${what}: instrument id ${id} has expirations ` +
+          `${new Date(list[i - 1].ms).toISOString()} and ${new Date(list[i].ms).toISOString()} with overlapping ` +
+          'ts_recv ranges, so the latest is not defined');
+      }
+    }
+  }
+  const latest = list[list.length - 1];
+  const symbol = contractName(fixed.rawSymbol, fixed.root, latest.ms, what);
+  for (let i = 1; i < list.length; i++) {
+    changes.push({
+      instrument_id: id,
+      contract: symbol,
+      old_expiration: new Date(list[i - 1].ms).toISOString(),
+      new_expiration: new Date(list[i].ms).toISOString(),
+      changed_at: isoOfNs(list[i].first),
+    });
+  }
+  return { def: { symbol, ...fixed, expirationMs: latest.ms }, expirationNs: latest.ns };
+}
+
+/**
+ * Outright futures from a definition CSV: a Map of unique contract name to
  * { symbol, rawSymbol, instrumentId, root, expirationMs, tickSize, pointValue, unitOfMeasure, currency }, where
- * `symbol` is the unique contract name (contractName) and `rawSymbol` the exchange's own.
- * Spreads and every class other than F are left out.
- * One id may have several records, in any order (issue #478). When CME moves a contract's expiration, the record with
- * the latest ts_recv wins, and each change is listed in `.expirationChanges` (instrument_id, contract,
- * old_expiration, new_expiration, changed_at: the ts_recv of the first record that carries the new expiration).
- * Without a ts_recv column, or when expirations flip back and forth or share a ts_recv, the id is refused. Every
- * other field (raw symbol, asset, class, tick size, unit of measure quantity, unit, currency) must be the same in all
- * records of an id, or the set is refused. Two ids with one contract name (same raw symbol and year, a real
- * ambiguity) are refused with both ids and expirations in the message.
+ * `symbol` is the unique contract name (contractName) and `rawSymbol` the exchange's own. Spreads and every class
+ * other than F are left out of the Map.
+ *
+ * Instrument ids are reused over time (issue #483), so the Map also carries `.versions`: a Map of instrument_id to its
+ * versions in time order (versionTimeline), each { rawSymbol, instrumentClass, asset, start, def, expirationNs,
+ * activation }. `start` is the version's first ts_recv (BigInt ns; null without a ts_recv column). `def` is the
+ * contract above for an outright of a wanted root, else null. `activation` (BigInt ns or null) comes from an optional
+ * `activation` column: the latest defined value among the version's records, the cautious bound. addBars and
+ * loadSettlements map each row through `.versions` by its time. `.reused` is { count, everOutright }: the number of
+ * ids with two or more versions, and each such id that was an outright (class F) in some version, with its versions.
+ *
+ * Inside one version, issue #478's rule holds (outrightOf), and every other field (tick size, unit of measure
+ * quantity, unit, currency) must be the same in all its records, or the set is refused. Two outright versions with
+ * one contract name (same raw symbol and year, a real ambiguity) are refused with both ids and expirations in the
+ * message. The file is read one row at a time: per id only its versions are kept, never its rows.
  * point_value is unit_of_measure_qty / 1e9 as Databento names it (docs/cme-futures-data.md says how to read it).
  */
 function loadDefinitions(lines, roots) {
@@ -157,25 +228,33 @@ function loadDefinitions(lines, roots) {
     'instrument_class', 'currency', 'asset',
   ], what);
   const col = header.index;
-  const classes = new Map(); // id -> "asset/class", whether or not the record is kept
-  const byId = new Map(); // id -> { fixed, expirations: Map(expirationMs -> { first, last }) }
+  const byId = new Map(); // id -> Map(identity -> { rawSymbol, instrumentClass, asset, first, last, outright })
   for (const f of rowsOf(rest, header, what)) {
     const id = f[col.instrument_id];
     const root = f[col.asset];
-    const kind = `${root}/${f[col.instrument_class]}`;
-    const knownKind = classes.get(id);
-    if (knownKind !== undefined && knownKind !== kind) {
-      fail('FORMAT', `${what}: instrument id ${id} changes asset or class, ${knownKind} and ${kind}`);
-    }
-    classes.set(id, kind);
-    if (f[col.instrument_class] !== 'F' || !roots.includes(root)) continue;
     const symbol = f[col.raw_symbol];
+    const instrumentClass = f[col.instrument_class];
+    const tsRecv = col.ts_recv === undefined ? null : bigIntField(f[col.ts_recv], what, 'ts_recv');
+    let versions = byId.get(id);
+    if (versions === undefined) {
+      versions = new Map();
+      byId.set(id, versions);
+    }
+    const identity = `${symbol}|${instrumentClass}|${root}`;
+    let version = versions.get(identity);
+    if (version === undefined) {
+      version = { rawSymbol: symbol, instrumentClass, asset: root, first: tsRecv, last: tsRecv, outright: null };
+      versions.set(identity, version);
+    } else if (tsRecv !== null) {
+      if (tsRecv < version.first) version.first = tsRecv;
+      if (tsRecv > version.last) version.last = tsRecv;
+    }
+    if (instrumentClass !== 'F' || !roots.includes(root)) continue;
     if (!SYMBOL_PATTERN.test(symbol) || !ROOT_PATTERN.test(root)) fail('FORMAT', `${what}: unsafe symbol or root`);
     const expiration = bigIntField(f[col.expiration], what, 'expiration');
     if (expiration >= UNDEFINED_TS) fail('FORMAT', `${what}: ${symbol} has no expiration`);
     const expirationMs = Number(expiration / NS_PER_MS);
     contractName(symbol, root, expirationMs, what);
-    const tsRecv = col.ts_recv === undefined ? null : bigIntField(f[col.ts_recv], what, 'ts_recv');
     const fixed = {
       rawSymbol: symbol,
       instrumentId: id,
@@ -185,18 +264,21 @@ function loadDefinitions(lines, roots) {
       unitOfMeasure: col.unit_of_measure === undefined ? '' : f[col.unit_of_measure],
       currency: f[col.currency],
     };
-    let entry = byId.get(id);
-    if (entry === undefined) {
-      entry = { fixed, expirations: new Map() };
-      byId.set(id, entry);
-    }
-    for (const key of Object.keys(fixed)) {
+    if (version.outright === null) version.outright = { fixed, expirations: new Map(), activation: null };
+    const entry = version.outright;
+    for (const key of ['tickSize', 'pointValue', 'unitOfMeasure', 'currency']) {
       if (entry.fixed[key] !== fixed[key]) {
         fail('FORMAT', `${what}: instrument id ${id} changes ${key}, ${entry.fixed[key]} and ${fixed[key]}`);
       }
     }
+    if (col.activation !== undefined) {
+      const activation = bigIntField(f[col.activation], what, 'activation');
+      if (activation < UNDEFINED_TS && (entry.activation === null || activation > entry.activation)) {
+        entry.activation = activation;
+      }
+    }
     const seen = entry.expirations.get(expirationMs);
-    if (seen === undefined) entry.expirations.set(expirationMs, { first: tsRecv, last: tsRecv });
+    if (seen === undefined) entry.expirations.set(expirationMs, { ns: expiration, first: tsRecv, last: tsRecv });
     else if (tsRecv !== null) {
       if (tsRecv < seen.first) seen.first = tsRecv;
       if (tsRecv > seen.last) seen.last = tsRecv;
@@ -204,51 +286,61 @@ function loadDefinitions(lines, roots) {
   }
   const out = new Map();
   out.expirationChanges = [];
-  for (const [id, { fixed, expirations }] of byId) {
-    const list = [...expirations].map(([ms, t]) => ({ ms, ...t }));
-    if (list.length > 1) {
-      if (list.some((e) => e.first === null)) {
-        fail('FORMAT', `${what}: instrument id ${id} has two expirations and no ts_recv column to order them`);
+  out.versions = new Map();
+  out.reused = { count: 0, everOutright: [] };
+  for (const [id, versions] of byId) {
+    const timeline = versionTimeline(id, versions, what).map((v) => ({
+      rawSymbol: v.rawSymbol, instrumentClass: v.instrumentClass, asset: v.asset, start: v.first,
+      ...(v.outright === null ? { def: null, expirationNs: null, activation: null } :
+        { ...outrightOf(id, v.outright, out.expirationChanges, what), activation: v.outright.activation }),
+    }));
+    out.versions.set(id, timeline);
+    for (const { def } of timeline) {
+      if (def === null) continue;
+      const other = out.get(def.symbol);
+      if (other !== undefined) {
+        fail('FORMAT', `${what}: contract ${def.symbol} maps to two instrument ids: ${describeDef(other)} and ` +
+          `${describeDef(def)}`);
       }
-      list.sort((x, y) => (x.first < y.first ? -1 : x.first > y.first ? 1 : 0));
-      for (let i = 1; i < list.length; i++) {
-        if (list[i].first <= list[i - 1].last) {
-          fail('FORMAT', `${what}: instrument id ${id} has expirations ` +
-            `${new Date(list[i - 1].ms).toISOString()} and ${new Date(list[i].ms).toISOString()} with overlapping ` +
-            'ts_recv ranges, so the latest is not defined');
-        }
-      }
+      out.set(def.symbol, def);
     }
-    const latest = list[list.length - 1];
-    const symbol = contractName(fixed.rawSymbol, fixed.root, latest.ms, what);
-    for (let i = 1; i < list.length; i++) {
-      out.expirationChanges.push({
+    if (timeline.length < 2) continue;
+    out.reused.count++;
+    if (timeline.some((v) => v.instrumentClass === 'F')) {
+      out.reused.everOutright.push({
         instrument_id: id,
-        contract: symbol,
-        old_expiration: new Date(list[i - 1].ms).toISOString(),
-        new_expiration: new Date(list[i].ms).toISOString(),
-        changed_at: isoOfNs(list[i].first),
+        versions: timeline.map((v) => ({
+          raw_symbol: v.rawSymbol, instrument_class: v.instrumentClass, asset: v.asset, start: isoOfNs(v.start),
+          contract: v.def === null ? null : v.def.symbol,
+        })),
       });
     }
-    out.set(id, { symbol, ...fixed, expirationMs: latest.ms });
-  }
-  const names = new Map();
-  for (const d of out.values()) {
-    const other = names.get(d.symbol);
-    if (other !== undefined) {
-      fail('FORMAT', `${what}: contract ${d.symbol} maps to two instrument ids: ${describeDef(other)} and ` +
-        `${describeDef(d)}`);
-    }
-    names.set(d.symbol, d);
   }
   return out;
 }
 
+/** The version of an id active at `at` (ns): the latest whose start is at or before it, else the first version. */
+function versionAt(timeline, at) {
+  let active = timeline[0];
+  for (const v of timeline) if (v.start !== null && v.start <= at) active = v;
+  return active;
+}
+
 /**
- * Adds the bars of one ohlcv-1m CSV to `acc` (a Map of contract name to { rows, fromMs, toMs }). Each bar goes to the
- * contract of its instrument_id, never of a raw symbol. Call it once per chunk, in time order. A bar whose
- * instrument is not an outright in `defs` is dropped and counted in acc.dropped. ts_event is taken as the bar START,
- * which is the repo's time_ms (verifyBarStart checks that on a sample).
+ * True when the span [from, to] (ns, both inclusive) overlaps an outright version's life: from its activation, when
+ * the definitions give one, to its expiration. A later version is also bounded below by its start, because before it
+ * the id belongs to the version before (versionAt). The first version of an id takes a span before its first record
+ * when no activation says otherwise (docs/cme-futures-data.md, issue #483).
+ */
+const alive = (v, from, to) => (v.activation === null || v.activation <= to) && from <= v.expirationNs;
+
+/**
+ * Adds the bars of one ohlcv-1m CSV to `acc` (a Map of contract name to { rows, fromMs, toMs }). Call it once per
+ * chunk, in time order. Each bar goes to the version of its instrument_id active at its ts_event (issue #483), never
+ * by raw symbol. A bar is dropped, counted in acc.dropped and by reason in acc.droppedBy, when its id has no
+ * definition (unknown_instrument), the version is not an outright of a wanted root (not_outright), or the bar's minute
+ * does not overlap the outright's life (outside_life). ts_event is taken as the bar START, which is the repo's time_ms
+ * (verifyBarStart checks that on a sample).
  */
 function addBars(lines, defs, acc) {
   const what = 'ohlcv-1m';
@@ -256,13 +348,19 @@ function addBars(lines, defs, acc) {
   const header = readHeader(headerLine, ['ts_event', 'instrument_id', 'open', 'high', 'low', 'close', 'volume'], what);
   const col = header.index;
   acc.dropped = acc.dropped || 0;
+  acc.droppedBy = acc.droppedBy || barDrops();
   for (const f of rowsOf(rest, header, what)) {
-    const def = defs.get(f[col.instrument_id]);
-    if (def === undefined) {
+    const timeline = defs.versions.get(f[col.instrument_id]);
+    const ts = bigIntField(f[col.ts_event], what, 'ts_event');
+    const v = timeline === undefined ? undefined : versionAt(timeline, ts);
+    const reason = v === undefined ? 'unknown_instrument' : v.def === null ? 'not_outright' :
+      alive(v, ts, ts + NS_PER_MINUTE - 1n) ? null : 'outside_life';
+    if (reason !== null) {
       acc.dropped++;
+      acc.droppedBy[reason]++;
       continue;
     }
-    const ts = bigIntField(f[col.ts_event], what, 'ts_event');
+    const def = v.def;
     if (ts % NS_PER_MINUTE !== 0n) fail('FORMAT', `${what}: ${def.symbol} has a bar that is not on a minute`);
     const timeMs = Number(ts / NS_PER_MS);
     let entry = acc.get(def.symbol);
@@ -282,8 +380,13 @@ function addBars(lines, defs, acc) {
 
 /**
  * Final settlement prices from a statistics CSV: an array of { symbol, instrumentId, sessionDate, price, flags },
- * sorted by symbol and date. For each instrument and session date the LAST settlement record counts (earlier ones are
+ * sorted by symbol and date. For each contract and session date the LAST settlement record counts (earlier ones are
  * preliminary); it is kept only if its final flag (stat_flags bit 0, value 1) is set. Counts the rest in `.notFinal`.
+ * Each record goes to the version of its instrument_id active at its session (ts_ref, issue #483). When the file has a
+ * ts_event column, the version active when the record was sent must be the same one, or the record is dropped
+ * (other_version): it was sent after the id passed to another instrument. A record is also dropped when its id has no
+ * definition, its version is not an outright, or its session day does not overlap the outright's life. Settlement
+ * records dropped are counted by reason in `.dropped`.
  */
 function loadSettlements(lines, defs) {
   const what = 'statistics';
@@ -291,13 +394,24 @@ function loadSettlements(lines, defs) {
   const header = readHeader(headerLine, ['ts_ref', 'instrument_id', 'stat_type', 'price', 'stat_flags'], what);
   const col = header.index;
   const last = new Map();
+  const dropped = settlementDrops();
   for (const f of rowsOf(rest, header, what)) {
-    const def = defs.get(f[col.instrument_id]);
-    if (f[col.stat_type] !== STAT_SETTLEMENT || def === undefined) continue;
+    if (f[col.stat_type] !== STAT_SETTLEMENT) continue;
     if (col.update_action !== undefined && f[col.update_action] === '2') continue;
     const ref = bigIntField(f[col.ts_ref], what, 'ts_ref');
+    const timeline = defs.versions.get(f[col.instrument_id]);
+    const v = timeline === undefined ? undefined : versionAt(timeline, ref);
+    const sent = v === undefined || col.ts_event === undefined ? v :
+      versionAt(timeline, bigIntField(f[col.ts_event], what, 'ts_event'));
+    const reason = v === undefined ? 'unknown_instrument' : sent !== v ? 'other_version' :
+      v.def === null ? 'not_outright' : alive(v, ref, ref + NS_PER_DAY - 1n) ? null : 'outside_life';
+    if (reason !== null) {
+      dropped[reason]++;
+      continue;
+    }
+    const def = v.def;
     const day = new Date(Number(ref / NS_PER_DAY) * 86400000).toISOString().slice(0, 10);
-    last.set(`${def.instrumentId}|${day}`, {
+    last.set(`${def.symbol}|${day}`, {
       symbol: def.symbol,
       instrumentId: def.instrumentId,
       sessionDate: day,
@@ -309,6 +423,7 @@ function loadSettlements(lines, defs) {
   const kept = all.filter((r) => (r.flags & 1) === 1);
   kept.sort((a, b) => a.symbol.localeCompare(b.symbol) || a.sessionDate.localeCompare(b.sessionDate));
   kept.notFinal = all.length - kept.length;
+  kept.dropped = dropped;
   return kept;
 }
 
@@ -414,8 +529,16 @@ function writeInto(dir, { defs, bars, settlements, source, fetch }) {
       contracts: symbols.length,
       bar_rows: symbols.reduce((n, s) => n + bars.get(s).rows.length, 0),
       dropped_bar_rows: bars.dropped || 0,
+      dropped_bar_rows_by_reason: bars.droppedBy || barDrops(),
       settlements: settlements.length,
       settlements_not_final: settlements.notFinal || 0,
+      settlements_dropped: settlements.dropped || settlementDrops(),
+    },
+    reused_instrument_ids: {
+      count: defs.reused ? defs.reused.count : 0,
+      ever_outright: [...(defs.reused ? defs.reused.everOutright : [])].sort(
+        (a, b) => a.instrument_id.length - b.instrument_id.length || a.instrument_id.localeCompare(b.instrument_id)
+      ),
     },
     expiration_changes: [...(defs.expirationChanges || [])].sort(
       (a, b) => a.changed_at.localeCompare(b.changed_at) || a.instrument_id.localeCompare(b.instrument_id)
