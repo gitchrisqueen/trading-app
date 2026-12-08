@@ -86,21 +86,46 @@ log, says which ids exist, and one id may appear on many lines.
 Check the log from the repo root (issue #459):
 
 ```bash
+git fetch origin                                    # so origin/master is the current base branch
 npm run eval:futures-log                            # whether the log verifies, its line count and head
 npm run eval:futures-log -- --against origin/master # also require the log to extend the copy on that branch
+npm run eval:futures-log -- --expect-lines 1 --expect-head <sha256>   # also require values recorded earlier
 ```
 
-The command exits 1 when the log does not verify, and names the first bad line. `verifies: yes` with `lines: N` means
-all N lines verify (a clean checkout prints `lines: 0`). If the bad lines are uncommitted, git has nothing to restore:
-move the file aside (`trash`), and tell the owner which reads it held, because each line is the only record of a read
-that happened. Commit the new lines in the PR that reports a result, and never delete or edit one.
+The command exits 1 when the log does not verify, and names the first bad line (`lines verified: N` is then the
+number of lines before it). `verifies: yes` with `lines: N` means all N lines verify (a clean checkout prints
+`lines: 0`). If the bad lines are uncommitted, git has nothing to restore: move the file aside (`trash`), and tell the
+owner which reads it held, because each line is the only record of a read that happened. Commit the new lines in the
+PR that reports a result, and never delete or edit one.
 
-A hash chain cannot see lines cut off the end, and a deleted file reads as an empty log. `--against <git ref>` closes
-that gap, like `npm run eval:holdout -- --against` for the BTC log: the log must start with exactly the lines committed
-on that ref, or the command exits 1 with `log has fewer lines than the reference copy` or `line N differs from the
-reference copy`. A ref with no futures log yet counts as an empty copy, which every log extends; a ref that does not
-exist is an error. In code, `checkFuturesLog({ expectedPrefix })` does the same. Run it against the base branch on
-any PR that touches `eval/`, and in the checklist of the PR that makes or reports the futures holdout read.
+A hash chain cannot see lines cut off the end, and a deleted file reads as an empty log. `--against <git ref>` (like
+`npm run eval:holdout -- --against` for the BTC log) sees the loss or change of the lines committed on that ref, and
+only those: the log must start with exactly those lines, or the command exits 1 with `log has fewer lines than the
+reference copy` or `line N differs from the reference copy`. Its limits:
+
+- Against a ref with no futures log (master today) it checks nothing beyond the chain: every log extends an empty
+  copy, an empty or deleted one included.
+- It cannot see an uncommitted line being removed, such as the line of the holdout read before the PR that reports
+  it is merged.
+- It compares with the local ref, so run `git fetch origin` first. A ref that does not exist, or a git error, is an
+  error, never an empty copy. The comparison is byte for byte, so a checkout that rewrites line endings shows as a
+  changed line.
+
+`--expect-lines <n>` and `--expect-head <sha256>` close the uncommitted window by comparing the log with values
+recorded outside the repo. For the one futures holdout read (#441):
+
+1. Before the read: run `npm run eval:futures-log -- --against origin/master` and post its `lines` and `log head` in
+   a comment on the holdout read's issue.
+2. Right after the read: run `npm run eval:futures-log -- --expect-lines <n>` with the count from step 1 plus 1 (the
+   read adds exactly one line; a re-run adds its cause line and its read line), and post the new `lines` and
+   `log head` in a comment on the same issue.
+3. Commit the log with the report. Until it is merged, and in that PR's review, run
+   `npm run eval:futures-log -- --expect-lines <n> --expect-head <sha256>` with the values of step 2, and
+   `--against origin/master` once it is merged.
+
+A line removed in the window then fails step 3, because the count or head no longer matches the comment. In code,
+`checkFuturesLog({ expectedPrefix })` does what `--against` does. Run `--against` against the base branch on any PR
+that touches `eval/`.
 
 ## Test options
 

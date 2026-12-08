@@ -96,17 +96,66 @@ describe('futures-log-status', () => {
         expect(() => runCli(['--bogus'])).toThrow('Unexpected argument: --bogus');
         expect(() => runCli(['--against'])).toThrow('Unexpected argument: --against');
     });
+
+    test('a broken log prints how many lines verified before the bad one, not a line count', () => {
+        const lines = logText(3).trim().split('\n');
+        fs.writeFileSync(path.join(dir, guard.LOG_FILE), `${lines[0]}\n${lines[2]}\n`);
+        expect(runCli([]).out).toContain('lines verified:      1 (before the bad line)');
+    });
+
+    describe('--expect-lines and --expect-head: values recorded outside the repo', () => {
+        const headOf = (text) => sha256(text.trim().split('\n').pop());
+
+        test('the recorded count and head pass', () => {
+            fs.writeFileSync(path.join(dir, guard.LOG_FILE), logText(2));
+            const {code, out} = runCli(['--expect-lines', '2', '--expect-head', headOf(logText(2))]);
+            expect(code).toBe(0);
+            expect(out).toContain('expected values:     yes');
+            expect(runCli(['--expect-lines', '0']).code).toBe(1);
+        });
+
+        test('an uncommitted line cut off the end fails against the recorded count and head', () => {
+            const head = headOf(logText(2));
+            fs.writeFileSync(path.join(dir, guard.LOG_FILE), logText(1));
+            const both = runCli(['--expect-lines', '2', '--expect-head', head]);
+            expect(both.code).toBe(1);
+            expect(both.out).toContain('expected values:     NO (the log holds 1 lines, 2 expected; the log head is ' +
+                'not the expected one)');
+            expect(runCli(['--expect-head', head]).code).toBe(1);
+            fs.unlinkSync(path.join(dir, guard.LOG_FILE));
+            expect(runCli(['--expect-lines', '2']).code).toBe(1);
+        });
+
+        test('with a log that does not verify, the expected values are not checked and the exit is 1', () => {
+            const lines = logText(2).trim().split('\n');
+            fs.writeFileSync(path.join(dir, guard.LOG_FILE), `${lines[1]}\n`);
+            const {code, out} = runCli(['--expect-lines', '1']);
+            expect(code).toBe(1);
+            expect(out).toContain('expected values:     not checked (the log does not verify)');
+        });
+
+        test('a malformed count or head is refused', () => {
+            for (const argv of [['--expect-lines', '-1'], ['--expect-lines', '01'], ['--expect-lines', 'x'],
+                ['--expect-lines'], ['--expect-head', 'abc'], ['--expect-head', 'A'.repeat(64)], ['--expect-head']]) {
+                expect(() => runCli(argv)).toThrow(`Unexpected argument: ${argv[0]}`);
+            }
+        });
+    });
 });
 
 describe('readReference', () => {
-    const fakeGit = (files) => (args) => {
+    const LOG = 'eval/futures-access.jsonl';
+    const fakeGit = (files, {broken = false} = {}) => (args) => {
         if (args[0] === 'rev-parse') {
             if (args[3] !== 'origin/master^{commit}') throw new Error('unknown');
             return 'c'.repeat(40);
         }
-        const spec = args[args.length - 1];
-        if (!(spec in files)) throw new Error('missing');
-        return args[0] === 'show' ? files[spec] : '';
+        if (args[0] === 'ls-tree') {
+            if (broken) throw new Error('fatal: bad tree object');
+            expect(args).toEqual(['ls-tree', '--name-only', 'origin/master^{commit}', '--', LOG]);
+            return `origin/master:${LOG}` in files ? `${LOG}\n` : '';
+        }
+        return files[args[1]];
     };
 
     test('returns the committed log of the ref', () => {
@@ -120,6 +169,10 @@ describe('readReference', () => {
         expect(() => cli.readReference('origin/nope', fakeGit({}))).toThrow('Unknown git ref: origin/nope');
         expect(() => cli.readReference('-x', fakeGit({}))).toThrow('Invalid git ref: -x');
         expect(() => cli.readReference('a b', fakeGit({}))).toThrow('Invalid git ref');
+    });
+
+    test('a git error while listing the tree throws: it is never read as an empty copy', () => {
+        expect(() => cli.readReference('origin/master', fakeGit({}, {broken: true}))).toThrow('bad tree object');
     });
 
     test('with real git: HEAD reads (a string), and a ref that does not exist throws', () => {
