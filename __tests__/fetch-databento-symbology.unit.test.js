@@ -167,8 +167,32 @@ describe('the cross-check in --convert-only', () => {
     const { manifest } = await fetchScript.run(convertOnly(out), { dataRoot, now: NOW, log: (l) => lines.push(l) });
     expect(manifest.symbology_cross_check).toMatchObject({
       status: 'passed', outright_bars_checked: 1, files: { [`ES/${SYMB_NAME}`]: sha(symbology()) },
+      file_status: { [`ES/${SYMB_NAME}`]: { status: 0, partial: 0, not_found: 0 } },
     });
     expect(lines.some((l) => l.includes('cross-checking ohlcv-1m bars against 1 symbology files'))).toBe(true);
+  });
+
+  test('a partially resolved parent file (status 1) is accepted and its counts reach the manifest', async () => {
+    const { dataRoot, out, rawDir } = fetched();
+    const partly = JSON.stringify({
+      ...JSON.parse(symbology()), stype_in: 'parent', status: 1, message: 'Partially resolved', partial: ['ESZ5'],
+    });
+    fs.writeFileSync(path.join(rawDir, 'ES', SYMB_NAME), partly);
+    const { manifest } = await fetchScript.run(convertOnly(out), { dataRoot, now: NOW });
+    expect(manifest.symbology_cross_check).toMatchObject({
+      status: 'passed', outright_bars_checked: 1,
+      file_status: { [`ES/${SYMB_NAME}`]: { status: 1, partial: 1, not_found: 0 } },
+    });
+  });
+
+  test('status 1 with a partial symbol missing from result stops the conversion', async () => {
+    const { dataRoot, out, rawDir } = fetched();
+    const partly = JSON.stringify({
+      ...JSON.parse(symbology()), status: 1, message: 'Partially resolved', partial: ['ESH6'],
+    });
+    fs.writeFileSync(path.join(rawDir, 'ES', SYMB_NAME), partly);
+    await expect(fetchScript.run(convertOnly(out), { dataRoot, now: NOW }))
+      .rejects.toThrow(`ES/${SYMB_NAME}: partial symbol "ESH6" has no entry in result`);
   });
 
   test('a disagreement refuses the conversion, naming the id, the day and both symbols', async () => {

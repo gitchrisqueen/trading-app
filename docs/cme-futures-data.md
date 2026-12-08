@@ -241,12 +241,25 @@ under "Failure and rerun": after an earlier conversion, move or delete `<out>` (
   `outright_bars_checked`, `outside_life_bars_the_symbology_calls_outright` (bars the definitions drop as outside the
   outright's life on a day the symbology calls the id an outright: counted, not refused, so a wrong expiration shows up
   as a number), and `files`, the sha256 of each symbology file by `<root>/<file name>`.
+- **What a parent job returns (the real files, 2026-12-08, top-level fields only).** The 27 real files, from jobs
+  requested with `stype_in` `parent` and `stype_out` `instrument_id`, all hold `status` 1, `message` "Partially
+  resolved" and an empty `not_found`. `partial` lists the symbols that resolve for only part of the job's window (a
+  contract listed during the window, or a calendar spread): from a handful per file for ES and NQ to over a thousand
+  for GC. `result` is keyed by raw symbol (not by the parent symbol), each value a list of `{ d0, d1, s }` with `s` the
+  instrument id, for example (synthetic values) `"ESH0": [{"d0": "2019-01-01", "d1": "2019-02-01", "s": "1111"}]`.
 - **Fails closed on its format.** The parser reads the `symbology.resolve` shape the docs give (the page "Symbology" in
   Databento's standards and conventions, section "Batch support files", and the `symbology.resolve` reference):
-  `result` of `{ d0, d1, s }` entries, with `status` 0 and `message` OK, empty `partial` and `not_found`. It accepts
-  `stype_out` of `instrument_id` (keys are raw symbols) or `raw_symbol` (keys are ids) and refuses anything else, a
-  parent-symbol key such as `ES.FUT`, a bad date, or two raw symbols for one id on one day. `symbology.csv` is never
-  read: its columns are not documented.
+  `result` of `{ d0, d1, s }` entries. It accepts two shapes of file and refuses everything else:
+  - `status` 0 with `message` "OK" and empty `partial` and `not_found`;
+  - `status` 1 with `message` "Partially resolved", an empty `not_found`, and a `partial` list in which every symbol
+    also has an entry in `result`.
+
+  Any other status, a message that does not match its status, a non-empty `not_found`, a `partial` symbol missing
+  from `result` and a non-empty `partial` on a status 0 file are refused. It accepts `stype_out` of `instrument_id`
+  (keys are raw symbols) or `raw_symbol` (keys are ids) and refuses anything else, a parent-symbol key such as
+  `ES.FUT`, a bad date, or two raw symbols for one id on one day. `symbology.csv` is never read: its columns are not
+  documented. The manifest's `symbology_cross_check.file_status` records, per file, the `status`, the `partial` count
+  and the `not_found` count (always 0, since a non-empty list is refused).
 
 **If the cross-check refuses a file, or you must convert without it.** Move every `<out>.raw/<root>/*.symbology.json`
 to a folder outside `<out>.raw` (moving only some of them is refused), delete `<out>` and any `<out>.tmp-*`, and run
@@ -258,11 +271,10 @@ kill is overwritten).
 **Rollback.** The change adds no ledger or `jobs.json` entry and bills nothing. To undo it for a dataset, do the steps
 above (the dataset is rebuilt without the check, with the same bars). To undo it in the code, revert the PR.
 
-**Verify at the first real run** (the docs do not confirm them): that the file's `d1` is exclusive (the docs sample
-chains one entry's `d1` to the next `d0`, and the parser reads `[d0, d1)`); what a job requested with `stype_in=parent`
-puts in `symbology.json` (the docs say only that a parent request resolves to instrument ids; if its keys are the parent
-symbol, the parser refuses the file by name, and the fix is a separate change); and whether `.symbology.json` is in
-every job's listing. Any of these fails with a named error, never a silent pass.
+**Still to verify at the first real run** (the docs do not confirm it): that the file's `d1` is exclusive (the docs
+sample chains one entry's `d1` to the next `d0`, and the parser reads `[d0, d1)`). The real files answered the other
+question on 2026-12-08: a parent job's keys are raw symbols. A wrong guess fails with a named error, never a silent
+pass.
 
 ## 3. Output format
 
