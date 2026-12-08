@@ -37,7 +37,7 @@ section N" means section N of [preregistration.md](preregistration.md).
 | Risk | `riskPct` 0.01 (P17). The engine's other sizing guards and the risk limits of go/no-go section 1 ("Risk limits in force during every backtest") run unchanged in every cell, and its halt rule (item 2 there) applies to every cell's test windows and holdout run | One account per cell, as the engine runs |
 | Costs | Fees per contract per side, slippage 2 ticks (section 5) | Section 5 |
 | Fill rules | `fillRule: trade_through` (a resting limit fills only when price trades through it), `sameBarMode: pessimistic`, `restingGapFill: limit`, a stop-market fills at the worse of the stop and the open, an order placed on bar t can fill from bar t+1 | The go/no-go defaults ([backtest-simbroker.md](../backtest-simbroker.md)). **T28a rule 2.1's touch fill (a limit fills when the low reaches it) is not used in this test**: a touch fill assumes the order was first in the queue, which flatters every limit entry |
-| Engine commit | One frozen commit for every run (section 10) | A result must come from one code base |
+| Engine commit | Every run, the scoring and the holdout read are made at one commit, the freeze PR's merge commit (the run commit of section 10) | A result must come from one code base |
 
 ## 2. Sessions, RTH and rolls
 
@@ -193,7 +193,7 @@ significance test each third of the sample is too small to pass.
 | B1 | N over the ledger | The same N and V; the series is the pooled weekly net R | No change to N |
 | B2 | One G1 matrix | One matrix: a column per parameter set (4); each column the weekly sum of that set's training R over all six cells, on the non-overlapping training windows of folds 1, 5, 9, 13, 17 and 21 (2019-05-01 to 2025-05-01); S = 16 | The pooled cost of choosing among the 4 sets |
 | B3 | Against random entry | Pooled weekly R against the pooled random-entry weekly series (primary model); 10,000 resamples, seed 1, mean block length ceil(n^(1/3)) weeks; the candidate set is that one pooled series | As go/no-go |
-| C1 to C4 | Daily BTC returns, sqrt(365) | Daily USD returns of the **combined account**: the six cells' summed USD P&L over their summed equity at the previous daily point. Daily points are CME trade-date closes on which any cell had a session; sqrt(252). C3 by calendar year of the trade date | Futures settle in USD; about 252 trade dates a year. The sign of C1 does not depend on the scale |
+| C1 to C4 | Daily BTC returns, sqrt(365) | Daily USD returns of the **combined account**: the six cells' summed USD P&L over their summed equity at the previous daily point. Daily points are CME trade-date closes on which any cell had a session; sqrt(252). Returns are taken inside each test window and joined in fold order, a flat fold adding zeros (go/no-go section 4C), so the equity reset at a window edge makes no return. C3 by calendar year of the trade date | Futures settle in USD; about 252 trade dates a year. The sign of C1 does not depend on the scale |
 | D | Trend and long-only strategies | Does not apply | The strategy is long and short; a flat USD account holds no market exposure |
 | A2, A3 floors | 100 trades, 30 weekly blocks | The same, on the pooled trades | No change |
 
@@ -269,6 +269,12 @@ and per-cell figures as information; they cannot change it.
   this document's assumptions. Every figure is a replay.
 - **Rules marked "assumption" in T28a** (rules 1.1, 1.3, 1.6, 5.4) are tested at the readings fixed here.
 - **Multiple testing is corrected only for what the ledger records.** Runs made outside it are invisible to N.
+- **Pooled trades are not independent.** The daily and hourly cells of one instrument can trade the same zones, and
+  ES and NQ move together, so 100 pooled trades are fewer than 100 independent observations. The weekly block
+  bootstrap and the weekly series of B1 and B3 absorb part of this, not all.
+- **Two drawdowns.** A4 is the drawdown of the pooled trades at 1% risk each, taken one after another; C2 and H3 are
+  the drawdown of the combined account, in which each trade risks 1% of one cell's equity, about a sixth of the
+  total. They are different numbers, and A4 is the harsher.
 
 ## 10. Freeze
 
@@ -283,5 +289,9 @@ The freeze PR adds one block at the end of this section, between the two marker 
 - the sha256 of each config under `backtests/futures-sd/`;
 - the host (CPU model, vCPUs, memory, Node version).
 
-Every `fsd-` run is made at the freeze PR's merge commit with a clean tree. The marker text is not written anywhere in
-this document before the freeze, because the guard accepts exactly one pair.
+Two commits are named, as in the go/no-go freeze. The **frozen commit** is the one the block records: the master
+commit the freeze PR branches from. The **run commit** is the freeze PR's merge commit, which cannot be written into
+its own block. Every `fsd-` run, the scoring and the holdout read use the run commit, with a clean tree. The freeze PR
+changes only this document, so the code of the two commits is identical: the results PR shows that
+`git diff <frozen commit> <run commit>` touches only this file, and the report records the run commit. The marker text
+is not written anywhere in this document before the freeze, because the guard accepts exactly one pair.
