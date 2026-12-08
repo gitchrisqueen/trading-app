@@ -303,15 +303,15 @@ function decide(score, p = DEFAULT_PARAMS) {
 
 /**
  * The parameters the exits module (src/engine/exits.js `applySpecPlan`) reads for ONE setup. The entry mode is the
- * global `entryMode` (limit or confirmation, T23) except in `scoreMode: 'seiden'` under the spec scoring, where the
- * score picks it: a limit entry at the limit score or more, a confirmation entry under it. A skipped setup gets the
- * limit entry (it is not traded).
+ * global `entryMode` (limit or confirmation, T23) except in `scoreMode: 'seiden'` or `'ota'` under the spec scoring,
+ * where the score picks it: a limit entry at the limit score or more, a confirmation entry under it. A skipped setup
+ * gets the limit entry (it is not traded).
  * @param {Object} p - parameters
  * @param {number} score - the setup's total score
  * @returns {Object} `p` itself, or a copy with `entryMode` set from the score
  */
 function entryParams(p, score) {
-    if (p.scoringRules === 'legacy' || p.scoreMode !== 'seiden') {
+    if (p.scoringRules === 'legacy' || (p.scoreMode !== 'seiden' && p.scoreMode !== 'ota')) {
         return p;
     }
     return Object.assign({}, p, {entryMode: decide(score, p).entryMode || 'limit'});
