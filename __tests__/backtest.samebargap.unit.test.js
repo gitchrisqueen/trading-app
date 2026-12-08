@@ -55,9 +55,21 @@ async function entryAndStop({make, inst, options, long, entryType, planned, risk
     return {b, fills, stop};
 }
 
+// The rule lives in SimBroker._evaluate, which FuturesBroker inherits (through DatedBroker) and does not override.
+// Each instrument runs through both brokers, so neither a BTC-only nor a futures-only fix passes
+function btcOnFuturesBroker(options = {}) {
+    return new FuturesBroker(Object.assign({depositBTC: 1, feePerSideUsd: 0, root: 'ES'}, options));
+}
+
+function esOnSimBroker(options = {}) {
+    return new SimBroker(Object.assign({instruments: [ES_SPEC], deposits: {USD: 1e7}}, options));
+}
+
 const brokers = [
     ['BTC-PERPETUAL (SimBroker)', btcBroker, BTC, 10000, 100],
+    ['BTC-PERPETUAL (FuturesBroker)', btcOnFuturesBroker, BTC, 10000, 100],
     ['ES (FuturesBroker)', esBroker, ES, 5000, 5],
+    ['ES (SimBroker)', esOnSimBroker, ES, 5000, 5],
 ];
 
 describe.each(brokers)('%s: a stop through the market on its entry bar (issue #197)', (label, make, inst, P, R) => {
