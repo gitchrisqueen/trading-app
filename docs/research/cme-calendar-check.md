@@ -187,7 +187,8 @@ No question to the owner is open for the two notices.
 
 Coordinator ruling (freeze prerequisite): a session close stays in the code only when a published CME holiday or
 trading-hours notice states it, cited next to the constant; every other close moves to a private calendar overlay
-stored with the dataset and checked by its sha256. A broker notice may be cited beside a CME document, never instead
+stored with the dataset, committed to the private records store too, and checked by its salted digest in
+`eval/futures-records.sha256`. A broker notice may be cited beside a CME document, never instead
 of one.
 
 cmegroup.com answered HTTP 403 to a direct fetch on 2026-12-08, so CME's Globex holiday schedules were read from their
@@ -197,7 +198,9 @@ with its cmegroup.com URL, the date it prints and the dates whose closes it stat
 (the table is in [cme-sessions.md](../cme-sessions.md)). Each close in the code is stated by at least one of them; in a
 year whose schedule was not read, the same rule applies and the entry's `closeSources` says so. No CME trading-hours
 schedule for 2024 or 2025 was found in the archive (only settlement-time notices, which give settlement times, not
-halts).
+halts). So every 2024 and 2025 close the code held before #571 was checked against the rule of the 2018 to 2023
+schedules: a close the rule gives stays in the code, labelled rule (`closeSources`); a close only the data explains
+moved to the overlay, which replaces the rule close on that date.
 
 The closes the code no longer holds, the gold entry among them, are entries of the private overlay; their dates and
 values are kept privately. Proof that the move changes nothing: the reconciled calendar of ES, NQ and GC over the
