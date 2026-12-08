@@ -24,6 +24,7 @@ const {Aggregator, MONTH_MINUTES} = require('./aggregator');
 const {loadBars} = require('./barstore');
 const holdout = require('./holdout');
 const {validateSpec} = require('./instruments');
+const {sessionBucket} = require('./cmesessions');
 
 const MINUTE_MS = 60000;
 
@@ -43,18 +44,27 @@ const VENUES = Object.freeze({
             Object.freeze({name: 'BTC-PERPETUAL', tickSize: 0.5, contractSize: 10, leverage: 50}),
         ]),
     }),
+    // CME Globex (issue #458, docs/futures-run.md): the daily bar is one trade date's session, 17:00 CT to 16:00 CT
+    // (`bucketFns`), and the intraday bars are UTC buckets, whose edges are CT hour edges. It lists no instrument: a
+    // futures run gives the continuous series' own spec.
+    cme: Object.freeze({
+        name: 'cme',
+        barOffsetsMinutes: Object.freeze({}),
+        bucketFns: Object.freeze({1440: sessionBucket}),
+        instruments: Object.freeze([]),
+    }),
 });
 
 /**
  * A full instrument spec given in place of the venue list (V01c): validated, named like the replayed instrument,
  * and inverse, because `_unrealized` and the account total use the inverse formula.
  */
-function checkedSpec(spec, instrument) {
+function checkedSpec(spec, instrument, marksLinear = false) {
     const out = validateSpec(spec, 'HistoricalDataConnector instrumentSpec');
     if (out.name !== instrument) {
         throw new Error(`HistoricalDataConnector: instrumentSpec is for ${out.name}, the run replays ${instrument}`);
     }
-    if (!out.inverse) {
+    if (!out.inverse && !marksLinear) {
         throw new Error(`HistoricalDataConnector: ${out.name} is a linear contract; the connector marks inverse ` +
             'contracts only');
     }
@@ -131,7 +141,10 @@ class HistoricalDataConnector extends iDataConnector {
     constructor(options = {}) {
         super();
         const venue = options.venue || VENUES.deribit;
-        const instrumentCfg = options.instrumentSpec ? checkedSpec(options.instrumentSpec, options.instrument) :
+        // A subclass that marks a linear position itself (the CME futures connector, futuresrun.js) says so with a
+        // `marksLinear` getter; this class marks inverse contracts only
+        const instrumentCfg = options.instrumentSpec ? checkedSpec(options.instrumentSpec, options.instrument,
+            this.marksLinear === true) :
             (venue.instruments || []).find(i => i.name === options.instrument);
         if (!instrumentCfg) {
             throw new Error(`HistoricalDataConnector: instrument ${options.instrument} is not listed for ` +
@@ -166,7 +179,12 @@ class HistoricalDataConnector extends iDataConnector {
                 offsets[m] = offset;
             }
         }
-        this._aggregator = new Aggregator({timeframes: minutes, offsets: offsets, calendarMonth: calendarMonth});
+        const bucketFns = {};
+        for (const m of minutes) {
+            if (venue.bucketFns && venue.bucketFns[m]) bucketFns[m] = venue.bucketFns[m];
+        }
+        this._aggregator = new Aggregator({timeframes: minutes, offsets: offsets, calendarMonth: calendarMonth,
+            bucketFns: bucketFns});
 
         let store;
         if (options.data) {

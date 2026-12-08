@@ -70,9 +70,12 @@ class Aggregator {
      * @param {number} [options.baseOffset] where the input bars start, in minutes after a `baseMinutes` boundary of
      *   the epoch (default 0). Deribit's daily bars open at 08:00 UTC: `{baseMinutes: 1440, baseOffset: 480}`.
      *   Every bucket must start on an input bar's start.
+     * @param {Object<number, function(number): {open: number, close: number}>} [options.bucketFns] a timeframe's
+     *   own bucket rule in place of the fixed grid: the open and close (epoch ms) of the bucket that holds a time. The
+     *   CME futures run uses it for the trade-date daily bar (issue #458, docs/futures-run.md). Default none.
      */
     constructor({ timeframes = DEFAULT_TIMEFRAMES, baseMinutes = 1, offsets = {}, calendarMonth = false,
-        baseOffset = 0 } = {}) {
+        baseOffset = 0, bucketFns = {} } = {}) {
         assertMinutes(baseMinutes, 'baseMinutes');
         if (!Array.isArray(timeframes) || timeframes.length === 0) {
             throw new RangeError('timeframes must be a non-empty array');
@@ -97,8 +100,12 @@ class Aggregator {
             if (month && offset >= 28 * 1440) {
                 throw new RangeError(`offset for the calendar month must be under 28 days`);
             }
+            const fn = bucketFns[tf];
+            if (fn !== undefined && typeof fn !== 'function') {
+                throw new RangeError(`bucketFns for ${tf} must be a function`);
+            }
             this._frames.set(tf, {
-                tf, ms: tf * MINUTE_MS, offset, month, cur: null, lastEmitted: -Infinity, out: [],
+                tf, ms: tf * MINUTE_MS, offset, month, fn, cur: null, lastEmitted: -Infinity, out: [],
             });
         }
         this.baseMinutes = baseMinutes;
@@ -241,6 +248,7 @@ class Aggregator {
     }
 
     _bounds(f, t) {
+        if (f.fn) return f.fn(t);
         return bucketBounds(t, { minutes: f.tf, offsetMinutes: f.offset, month: f.month });
     }
 

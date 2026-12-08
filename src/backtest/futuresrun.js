@@ -1,0 +1,419 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/**
+ * Replay of a CME futures root (ES, NQ or GC) through the ordinary backtest loop (issue #458). See
+ * docs/futures-run.md.
+ *
+ * It joins the merged CME pieces: the bars of every contract are read only through the futures read guard
+ * (`loadFuturesBars`, never with an approval id), the roll schedule of cmerolls.js picks the held contract, and
+ * cmecontinuous.js builds the back-adjusted series. The connector is the dated-futures one of datedrun.js (#410):
+ * the engine reads the adjusted series, the broker the held contract's raw bars. What differs from the BTC dated run:
+ *
+ *   - Linear contracts settled in USD. The broker's size unit is one dollar per point, so one contract is
+ *     `pointValue` units (ES 50, NQ 20, GC 100) and the size step is one contract: sizing rounds down to whole
+ *     contracts, and P&L is `units x price change` in USD.
+ *   - Fees are USD per contract per side, from the run config (the pre-registered values), on every fill.
+ *   - A roll closes the old contract and opens the new one at the next session's open (each contract's first open at
+ *     or after the roll), as two fills, each with the fee and the slippage (`rollFills`).
+ *   - The daily bar is the trade date's session (the `cme` venue of historicalconnector.js).
+ *   - Before any replay the trade dates of the data reconcile with the CME calendar table (`assertReconciled`).
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const HistoricalDataConnector = require('./historicalconnector');
+const {DatedBroker, DatedConnector, alignToTicks, rawStore} = require('./datedrun');
+const {loadFuturesBars, FUTURES_BOUNDARY_MS} = require('./futuresguard');
+const {continuousSeries, definitionToContract, rollFills} = require('./cmecontinuous');
+const {frontMonthSchedule} = require('./cmerolls');
+const {PRODUCTS, parseSymbol} = require('./cmecontracts');
+const {ctFields, isoDate, sessionBounds, tradeDate} = require('./cmesessions');
+const {observedSessions, reconcile, assertReconciled, expectedDayTable, expectedDays} = require('./cmecalendar');
+const {validateSpec} = require('./instruments');
+
+const DAY_MS = 86400000;
+const ROOTS = Object.freeze(['ES', 'NQ', 'GC']);
+/** The contract months held (docs/go-no-go/preregistration-futures.md section 2). */
+const CYCLES = Object.freeze({ES: 'HMUZ', NQ: 'HMUZ', GC: 'GJMQZ'});
+/** Fee per contract per side and slippage of the pre-registration, section 5 (not cmecontracts.js FEES). */
+const PREREGISTERED_COSTS = Object.freeze({
+    ES: Object.freeze({feePerSideUsd: 2.30, slippageTicks: 2}),
+    NQ: Object.freeze({feePerSideUsd: 2.30, slippageTicks: 2}),
+    GC: Object.freeze({feePerSideUsd: 2.55, slippageTicks: 2}),
+});
+/** Starting equity per cell, USD (pre-registration section 1). */
+const PREREGISTERED_EQUITY_USD = 1000000;
+/**
+ * Extra warm-up loaded before the engine's own: Globex is shut from Friday 16:00 CT to Sunday 17:00 CT and on
+ * holidays, so the first bar can come up to about three days after the warm-up start. Four days covers that.
+ */
+const WARMUP_MARGIN_MS = 4 * DAY_MS;
+
+class FuturesRunError extends Error {
+    constructor(message, code) {
+        super(message);
+        this.name = 'FuturesRunError';
+        this.code = code;
+    }
+}
+
+const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
+const instrumentOf = (root) => `${root}-DATED`;
+
+/** The spec of the continuous instrument: linear, settled in USD, one unit per dollar per point. */
+function runSpec(root) {
+    const p = PRODUCTS[root];
+    if (!p) throw new FuturesRunError(`root must be one of ${ROOTS.join(', ')}, got ${JSON.stringify(root)}`, 'ROOT');
+    return validateSpec({name: instrumentOf(root), kind: 'future', inverse: false, tickSize: p.tickSize,
+        contractSize: p.pointValue, baseCurrency: root, quoteCurrency: 'USD', settlementCurrency: 'USD',
+        makerFee: 0, takerFee: 0}, 'futures run');
+}
+
+/** The CT calendar date of an instant, 'YYYY-MM-DD'. */
+function ctDate(ms) {
+    const f = ctFields(ms);
+    return isoDate(Date.UTC(f.year, f.month, f.day));
+}
+
+/**
+ * Gold's first notice day: the last business day of the month before the contract month (rule-derived; holidays from
+ * the unverified table of cmecalendar.js, like the calendar itself).
+ */
+function firstNoticeDate(expirationMs) {
+    const f = ctFields(expirationMs);
+    const holidays = new Set(expectedDays(new Date(Date.UTC(f.year, f.month, 0)).getUTCFullYear())
+        .filter((e) => e.kind === 'holiday').map((e) => e.date));
+    let ms = Date.UTC(f.year, f.month, 0);
+    for (;;) {
+        const dow = new Date(ms).getUTCDay();
+        if (dow !== 0 && dow !== 6 && !holidays.has(isoDate(ms))) return isoDate(ms);
+        ms -= DAY_MS;
+    }
+}
+
+function readText(file, what) {
+    try {
+        return fs.readFileSync(file);
+    } catch (error) {
+        throw new FuturesRunError(`Cannot read ${what} (${error.code || error.message}): fetch and convert the CME ` +
+            'data first (docs/cme-futures-data.md)', 'NO_DATA');
+    }
+}
+
+/** The dataset's top-level manifest: its sha256 and the sha256 it lists for each file. */
+function readDataset(dataset) {
+    const text = readText(path.join(dataset, 'manifest.json'), 'the dataset manifest.json');
+    let top;
+    try {
+        top = JSON.parse(text.toString('utf8'));
+    } catch (error) {
+        throw new FuturesRunError(`The dataset manifest.json is not valid JSON (${error.message})`, 'BAD_MANIFEST');
+    }
+    if (!top || typeof top.files !== 'object' || top.files === null || !String(top.format).startsWith('cme-futures')) {
+        throw new FuturesRunError('The dataset manifest.json is not a CME futures dataset manifest', 'BAD_MANIFEST');
+    }
+    return {sha256: sha256(text), files: top.files};
+}
+
+/** A file of the dataset, checked against the sha256 the top-level manifest lists for it. */
+function checkedFile(dataset, top, rel) {
+    const entry = top.files[rel];
+    if (!entry) throw new FuturesRunError(`The dataset manifest does not list ${rel}`, 'BAD_MANIFEST');
+    const text = readText(path.join(dataset, rel), rel);
+    if (sha256(text) !== entry.sha256) {
+        throw new FuturesRunError(`sha256 of ${rel} differs from the dataset manifest`, 'SHA_MISMATCH');
+    }
+    return text;
+}
+
+/** The root's contracts in its held cycle, from definitions.csv, with their facts and roll anchors. */
+function cycleContracts(dataset, top, root) {
+    const lines = checkedFile(dataset, top, 'definitions.csv').toString('utf8').split('\n').filter((l) => l !== '');
+    const head = lines[0].split(',');
+    const col = (name) => head.indexOf(name);
+    const out = [];
+    for (const line of lines.slice(1)) {
+        const f = line.split(',');
+        if (f[col('root')] !== root) continue;
+        const symbol = f[col('symbol')];
+        if (!CYCLES[root].includes(parseSymbol(symbol).monthCode)) continue;
+        const expirationMs = Number(f[col('expiration_ms')]);
+        const facts = definitionToContract({symbol, tickSize: f[col('tick_size')], pointValue: f[col('point_value')],
+            unitOfMeasure: f[col('unit_of_measure')], currency: f[col('currency')]});
+        const anchors = {lastTradeDate: ctDate(expirationMs)};
+        if (PRODUCTS[root].rollAnchor === 'firstNoticeDate') anchors.firstNoticeDate = firstNoticeDate(expirationMs);
+        out.push({symbol, expirationMs, facts, anchors, rel: `${root}/${symbol}/manifest.json`});
+    }
+    return out.sort((a, b) => a.expirationMs - b.expirationMs);
+}
+
+/** The contracts a range [from, to) can read: listed with a bars folder, not expired before `from`. */
+function contractsFor({dataset, root, from, to}) {
+    if (!(to <= FUTURES_BOUNDARY_MS)) {
+        throw new FuturesRunError('The range reaches 2025-12-01T00:00:00Z, the futures holdout: a run reads the ' +
+            'research window only (docs/futures-read-guard.md)', 'HOLDOUT');
+    }
+    const top = readDataset(dataset);
+    const contracts = cycleContracts(dataset, top, root).filter((c) => c.expirationMs > from && top.files[c.rel]);
+    if (contracts.length === 0) {
+        throw new FuturesRunError(`No ${root} contract of the dataset covers the range`, 'NO_DATA');
+    }
+    return {top, contracts};
+}
+
+/**
+ * What a range reads: the dataset manifest's sha256 and the sha256 of definitions.csv and of each contract manifest
+ * (each checked against the dataset manifest). Reads manifests only, no bars.
+ */
+function provenance({dataset, root, from, to}) {
+    const {top, contracts} = contractsFor({dataset, root, from, to});
+    const files = {'definitions.csv': top.files['definitions.csv'].sha256};
+    for (const c of contracts) {
+        checkedFile(dataset, top, c.rel);
+        files[c.rel] = top.files[c.rel].sha256;
+    }
+    return {manifest_sha256: top.sha256, files, contracts: contracts.map((c) => c.symbol)};
+}
+
+/** The trade dates whose whole session lies in [from, to): a session cut by a range edge is not checked. */
+function completeSessions(sessions, from, to) {
+    return sessions.filter((s) => {
+        const b = sessionBounds(s.tradeDate);
+        return b.openMs >= from && b.closeMs <= to;
+    });
+}
+
+/**
+ * Weekdays whose whole session lies in [from, to) with no bars and no calendar-table entry. `reconcile` checks the
+ * days between the first and the last trade date with bars; this also covers the days before and after them, so data
+ * that starts late or ends early inside the range is refused too.
+ */
+function missingWeekdays(sessions, table, from, to) {
+    const seen = new Set(sessions.map((s) => s.tradeDate));
+    const listed = new Set(table.map((e) => e.date));
+    const out = [];
+    for (let ms = Math.floor(from / DAY_MS) * DAY_MS; ms < to; ms += DAY_MS) {
+        const date = isoDate(ms);
+        const dow = new Date(ms).getUTCDay();
+        if (dow === 0 || dow === 6 || seen.has(date) || listed.has(date)) continue;
+        const b = sessionBounds(date);
+        if (b.openMs >= from && b.closeMs <= to) out.push(date);
+    }
+    return out;
+}
+
+/**
+ * Load the range through the guard, check the calendar, schedule the held contract, build the series and cut its
+ * offset to whole ticks. `rollOpens` holds the prices each roll is booked at: the new contract's first open at or
+ * after the roll, and the old contract's open in that minute or before it (its reference close when it has none).
+ */
+function loadSeries({dataset, root, from, to}) {
+    const {top, contracts} = contractsFor({dataset, root, from, to});
+    const minuteBars = {};
+    const all = [];
+    for (const c of contracts) {
+        checkedFile(dataset, top, c.rel);
+        const store = loadFuturesBars({manifestPath: path.join(dataset, c.rel), from, to});
+        const rows = [];
+        for (let i = 0; i < store.length; i++) {
+            rows.push({time: store.time[i], open: store.open[i], high: store.high[i], low: store.low[i],
+                close: store.close[i], volume: store.volume[i], symbol: c.symbol});
+        }
+        if (rows.length) minuteBars[c.symbol] = rows;
+        // One push per row: a spread of a contract's rows would pass more arguments than a call takes
+        for (const r of rows) all.push(r);
+    }
+    const sessions = observedSessions(all);
+    if (sessions.length === 0) throw new FuturesRunError(`No ${root} bar in the range`, 'NO_DATA');
+    const table = expectedDayTable(new Date(from).getUTCFullYear(), new Date(to).getUTCFullYear());
+    assertReconciled(reconcile(completeSessions(sessions, from, to), table));
+    const missing = missingWeekdays(sessions, table, from, to);
+    if (missing.length) {
+        throw new FuturesRunError(`CME calendar does not reconcile with the data: no bars and not in the table ` +
+            `on ${missing.join(', ')} (before the first or after the last trade date with bars)`, 'CALENDAR');
+    }
+    const volumes = {};
+    for (const b of all) {
+        const date = tradeDate(b.time);
+        if (!date) continue;
+        volumes[date] = volumes[date] || {};
+        volumes[date][b.symbol] = (volumes[date][b.symbol] || 0) + b.volume;
+    }
+    const schedule = frontMonthSchedule({tradeDates: sessions.map((s) => s.tradeDate), volumes,
+        contracts: Object.fromEntries(contracts.map((c) => [c.symbol, c.anchors]))});
+    const series = continuousSeries({minuteBars, schedule, fromMs: from, toMs: to});
+    if (series.length === 0) throw new FuturesRunError(`No ${root} bar of the held contracts in the range`, 'NO_DATA');
+    if (series.stoppedBefore) {
+        throw new FuturesRunError(`The data of ${series.stoppedBefore.from} ends before its roll into ` +
+            `${series.stoppedBefore.to}: fetch the missing bars`, 'SHORT_SERIES');
+    }
+    const aligned = alignToTicks(series, PRODUCTS[root].tickSize);
+    aligned.rollOpens = rollOpens(aligned, minuteBars);
+    aligned.schedule = schedule;
+    aligned.facts = Object.fromEntries(contracts.map((c) => [c.symbol, c.facts]));
+    return aligned;
+}
+
+/** First index `k` below `n` with `timeAt(k) >= t` (times ascending), or `n`. */
+function firstAtOrAfter(n, timeAt, t) {
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (timeAt(mid) < t) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/** The prices each applied roll is booked at (see loadSeries). */
+function rollOpens(series, minuteBars) {
+    const out = {};
+    for (const r of series.rolls) {
+        const i = firstAtOrAfter(series.length, (k) => series.time[k], r.atMs);
+        const old = minuteBars[r.from] || [];
+        const k = firstAtOrAfter(old.length, (j) => old[j].time, r.atMs);
+        const own = k < old.length && old[k].time <= series.time[i];
+        out[`${r.from}>${r.to}`] = {time: series.time[i], oldPrice: own ? old[k].open : r.fromPrice,
+            newPrice: series.rawOpen[i], oldSource: own ? 'open' : 'reference_close'};
+    }
+    return out;
+}
+
+/**
+ * The broker of a futures run: the dated-futures broker (rows tagged with the held contract), with fees in USD per
+ * contract per side on every fill, and rolls priced by `rollFills` with the config's fee and slippage.
+ */
+class FuturesBroker extends DatedBroker {
+    constructor(options) {
+        super(options);
+        if (!(typeof options.feePerSideUsd === 'number' && Number.isFinite(options.feePerSideUsd) &&
+            options.feePerSideUsd >= 0)) {
+            throw new FuturesRunError('FuturesBroker needs feePerSideUsd, USD 0 or more', 'BAD_FEE');
+        }
+        this.feePerSideUsd = options.feePerSideUsd;
+        this.root = options.root;
+    }
+
+    _fee(cfg, liquidity, amount) {
+        return this.feePerSideUsd * amount / cfg.contractSize;
+    }
+
+    /** The spec the engine sizes from: the per-contract fee as a share of the notional at the last raw close. */
+    getInstrumentSpec(instrument) {
+        const spec = super.getInstrumentSpec(instrument);
+        const mark = this._marks.get(instrument);
+        return Object.assign(spec, {takerFee: mark > 0 ? this.feePerSideUsd / (spec.contractSize * mark) : 0});
+    }
+
+    bookRoll({time, instrument, oldPrice, newPrice, from, to}) {
+        const cfg = this._instrument(instrument);
+        const size = this._position(instrument).size;
+        if (size === 0) return null;
+        const p = PRODUCTS[this.root];
+        const cost = rollFills({roll: {from, to, fromPrice: oldPrice, toPrice: newPrice},
+            side: size > 0 ? 'long' : 'short', qty: Math.round(Math.abs(size) / cfg.contractSize),
+            facts: {tickSize: p.tickSize, tickValue: p.tickValue}, slippageTicks: this.slippageTicks,
+            feeTable: {[this.root]: {usdPerSide: this.feePerSideUsd}}});
+        const account = this._account(cfg.settlementCurrency);
+        const fills = [];
+        for (const leg of cost.legs) {
+            const label = `roll:${from}>${to}|${leg.action === 'close' ? 'rollclose' : 'rollopen'}`;
+            const amount = leg.qty * cfg.contractSize;
+            this.heldContract = leg.contract;
+            const realized = this._applyToPosition(instrument, leg.side, amount, leg.price);
+            account.realized += realized;
+            this._record({type: 'fill', time, label, order_id: null, direction: leg.side, price: leg.price, amount,
+                liquidity: 'taker', fee: leg.feeUsd, realized_pnl: realized, roll: true}, instrument,
+            cfg.settlementCurrency);
+            account.fees += leg.feeUsd;
+            this._record({type: 'fee', time, label, order_id: null, price: leg.price, amount, liquidity: 'taker',
+                fee: leg.feeUsd}, instrument, cfg.settlementCurrency);
+            fills.push({label, price: leg.price, amount, fee: leg.feeUsd, realized_pnl: realized});
+        }
+        this._marks.set(instrument, newPrice);
+        return {size, fee: cost.feesUsd, slippage: cost.slippageUsd, cost: cost.costUsd, gap: oldPrice - newPrice,
+            fills};
+    }
+}
+
+/** The dated-futures connector on a CME series: linear marks, its own broker, rolls at the next open. */
+class FuturesConnector extends DatedConnector {
+    get marksLinear() {
+        return true;
+    }
+
+    _createBroker(options) {
+        return new FuturesBroker(options);
+    }
+
+    _rollPrices(roll) {
+        return this.series.rollOpens[`${roll.from}>${roll.to}`];
+    }
+
+    _unrealized() {
+        const p = this.broker.getPositionFor(this.instrument);
+        if (p.size === 0 || !this._rawPrice) return 0;
+        return p.size * (this._rawPrice - p.average_price);
+    }
+}
+
+/**
+ * The first epoch ms the run loads (`loadFrom`) and the one the data must reach back to (`need`, the engine's
+ * warm-up start); see WARMUP_MARGIN_MS.
+ */
+function loadRange(need) {
+    return {need, loadFrom: need - WARMUP_MARGIN_MS};
+}
+
+/**
+ * Build the replay. `broker` holds the config's broker settings; the deposit is `equityUsd`.
+ * @returns {{connector: FuturesConnector, series: Object}}
+ */
+function prepare({dataset, root, loadFrom, replayFrom, replayTo, timeframes, broker, feePerSideUsd, equityUsd}) {
+    const series = loadSeries({dataset, root, from: loadFrom, to: replayTo});
+    const connector = new FuturesConnector({instrument: instrumentOf(root), instrumentSpec: runSpec(root),
+        venue: HistoricalDataConnector.VENUES.cme, timeframes, replayFrom, series,
+        broker: Object.assign({}, broker, {depositBTC: undefined, deposits: {USD: equityUsd}, feePerSideUsd,
+            root})});
+    return {connector, series};
+}
+
+/** The held contract's raw bars of [from, to), from a series built over the run's load range (the report's marks). */
+function rawBars({dataset, root, loadFrom, from, to}) {
+    const s = rawStore(loadSeries({dataset, root, from: loadFrom, to}));
+    let a = 0;
+    while (a < s.length && s.time[a] < from) a++;
+    const cut = (col) => col.slice(a);
+    return {length: s.length - a, time: cut(s.time), open: cut(s.open), high: cut(s.high), low: cut(s.low),
+        close: cut(s.close), volume: cut(s.volume)};
+}
+
+/** The manifest's `futures` section: the rolls with their USD costs and the engine's offset (for the report). */
+function summarise(connector) {
+    const s = connector.series;
+    const rolls = connector.rollLog.map((r) => ({
+        effective: new Date(r.effective_ms).toISOString(), effective_ms: r.effective_ms, from: r.from, to: r.to,
+        reference_time: new Date(r.ref_time_ms).toISOString(), gap: r.gap, tick_gap: r.tick_gap,
+        offset_after: r.offset_after, fill_from_price: r.from_price, fill_to_price: r.to_price,
+        fill_from_source: s.rollOpens[`${r.from}>${r.to}`].oldSource, position: r.booked ? r.booked.size : 0,
+        fee_usd: r.booked ? r.booked.fee : 0, slippage_usd: r.booked ? r.booked.slippage : 0,
+        cost_usd: r.booked ? r.booked.cost : 0,
+    }));
+    const sum = (key) => rolls.reduce((a, r) => a + r[key], 0);
+    return {
+        instrument: connector.instrument, root: connector.broker.root, contracts: s.contracts.slice(),
+        offset_at_replay_start: connector.offsetAtStart, rolls_before_replay: s.rolls.length - rolls.length,
+        rolls, rolls_booked: rolls.filter((r) => r.position !== 0).length, roll_fee_usd: sum('fee_usd'),
+        roll_slippage_usd: sum('slippage_usd'), roll_cost_usd: sum('cost_usd'), min_adjusted_low: s.minAdjustedLow,
+        schedule_rolls: s.schedule ? s.schedule.rolls.map((r) => Object.assign({}, r)) : [],
+    };
+}
+
+module.exports = {ROOTS, CYCLES, PREREGISTERED_COSTS, PREREGISTERED_EQUITY_USD, WARMUP_MARGIN_MS, FuturesRunError,
+    FuturesBroker, FuturesConnector, instrumentOf, runSpec, firstNoticeDate, provenance, loadSeries, loadRange,
+    prepare, rawBars, summarise, rollOpens};

@@ -42,6 +42,8 @@ const holdout = require('../../src/backtest/holdout');
 // Deribit dated futures (issue #410, docs/dated-futures.md): a config with `datedFutures` replays their continuous
 // series
 const datedRun = require('../../src/backtest/datedrun');
+// CME futures (issue #458, docs/futures-run.md): a config with `cmeFutures` replays one root's continuous series
+const futuresRun = require('../../src/backtest/futuresrun');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MINUTE_MS = 60000;
@@ -81,7 +83,7 @@ const RUN_CONFIG_KEYS = Object.freeze([
     'instrument', 'venue', 'data', 'from', 'to', 'timeframes', 'broker', 'startingEquityBTC',
     'contextRules', 'zoneDetection', 'freshnessRules', 'scoringRules', 'scoreMode', 'sizingMode', 'marketSetup',
     'zoneTradeMode', 'family', 'purpose', 'strategy', 'tsmom', 'fundingHistory', 'carry', 'instrumentSpec',
-    'startingEquity', 'datedFutures',
+    'startingEquity', 'datedFutures', 'cmeFutures',
 ].concat(EXIT_KEYS, OPTIONAL_EXIT_KEYS, GATE_KEYS, OPTIONAL_SIZING_KEYS, OPTIONAL_OTA_KEYS));
 
 function usage() {
@@ -123,10 +125,14 @@ function parseTime(value, label) {
  *
  * `strategy` picks what is replayed: `zones` (default) or `tsmom`. A `zones` config normalises to exactly what it
  * did before the key existed (no `strategy` field), so its config hash and every output are unchanged.
+ * @param {Object} raw
+ * @param {boolean} [futures]  set only by normaliseFuturesConfig, which passes venue `cme` after its own checks
  * @returns {Object} the normalised config that the run uses and hashes
  */
-function normaliseConfig(raw) {
+function normaliseConfig(raw, futures = false) {
     if (!raw || typeof raw !== 'object') throw new Error('Config must be a JSON object');
+    if (raw.cmeFutures !== undefined) return normaliseFuturesConfig(raw);
+    if (raw.venue === 'cme' && !futures) throw new Error("Config venue 'cme' needs cmeFutures (docs/futures-run.md)");
     if (raw.datedFutures !== undefined) return normaliseDatedConfig(raw);
     if (raw.instrumentSpec !== undefined || raw.startingEquity !== undefined) return normaliseSpecConfig(raw);
     for (const key of Object.keys(raw)) {
@@ -330,6 +336,75 @@ function normaliseDatedConfig(raw) {
 }
 
 /**
+ * A config for one CME futures root (issue #458, docs/futures-run.md): `cmeFutures: {dataset, root, feePerSideUsd}`
+ * names the converted dataset folder, the root (ES, NQ, GC) and the fee in USD per contract per side, and replaces
+ * `data`. `startingEquity` is the deposit in USD and `broker.slippageTicks` must be given: the costs come from the
+ * config, never from a default (the pre-registered values are in futuresrun.js PREREGISTERED_COSTS). The zones
+ * strategy only, with the same refusals as a dated-futures series, plus the broker's rate fees and funding.
+ */
+function normaliseFuturesConfig(raw) {
+    const f = raw.cmeFutures;
+    if (f === null || typeof f !== 'object' || Array.isArray(f)) {
+        throw new Error('Config cmeFutures must be an object: {dataset, root, feePerSideUsd}');
+    }
+    for (const key of Object.keys(f)) {
+        if (!['dataset', 'root', 'feePerSideUsd'].includes(key)) throw new Error(`Unknown cmeFutures setting ${key}`);
+    }
+    if (typeof f.dataset !== 'string' || f.dataset === '') {
+        throw new Error('Config cmeFutures.dataset must be the folder of the converted CME dataset');
+    }
+    if (!futuresRun.ROOTS.includes(f.root)) {
+        throw new Error(`Config cmeFutures.root must be one of ${futuresRun.ROOTS.join(', ')}`);
+    }
+    if (!(typeof f.feePerSideUsd === 'number' && Number.isFinite(f.feePerSideUsd) && f.feePerSideUsd >= 0)) {
+        throw new Error('Config cmeFutures.feePerSideUsd must be the fee in USD per contract per side, 0 or more');
+    }
+    for (const key of Object.keys(raw)) {
+        if (!RUN_CONFIG_KEYS.includes(key)) throw new Error(`Unknown config key ${key}`);
+    }
+    for (const key of ['data', 'datedFutures', 'instrumentSpec', 'startingEquityBTC', 'fundingHistory']) {
+        if (raw[key] !== undefined) throw new Error(`Config cmeFutures takes no ${key} (docs/futures-run.md)`);
+    }
+    const instrument = futuresRun.instrumentOf(f.root);
+    if (raw.instrument !== undefined && raw.instrument !== instrument) {
+        throw new Error(`Config cmeFutures root ${f.root} trades ${instrument}, not ${raw.instrument}`);
+    }
+    if (raw.venue !== undefined && raw.venue !== 'cme') throw new Error('Config cmeFutures trades on venue cme');
+    if (raw.strategy !== undefined && raw.strategy !== 'zones') {
+        throw new Error('Config cmeFutures runs the zones strategy only');
+    }
+    const broker = raw.broker || {};
+    for (const key of ['makerFee', 'takerFee', 'fundingRate8h']) {
+        if (broker[key] !== undefined) {
+            throw new Error(`Config cmeFutures takes no broker.${key}: fees are cmeFutures.feePerSideUsd per ` +
+                'contract per side, and futures pay no funding');
+        }
+    }
+    if (!(Number.isFinite(broker.slippageTicks) && broker.slippageTicks >= 0)) {
+        throw new Error('Config cmeFutures needs broker.slippageTicks, the slippage in ticks (0 or more)');
+    }
+    for (const key of GATE_KEYS.concat(OPTIONAL_SIZING_KEYS)) {
+        if (raw[key] !== undefined) {
+            throw new Error(`Config ${key} is not supported on a futures series (docs/futures-run.md)`);
+        }
+    }
+    if (raw.sizingMode !== undefined && raw.sizingMode !== 'spec') {
+        throw new Error("Config cmeFutures sizes with sizingMode 'spec' only");
+    }
+    const equity = raw.startingEquity;
+    if (!(typeof equity === 'number' && Number.isFinite(equity) && equity > 0)) {
+        throw new Error('Config cmeFutures needs startingEquity, the deposit in USD, above 0');
+    }
+    const {cmeFutures, startingEquity, ...rest} = raw;
+    const config = normaliseConfig(Object.assign(rest, {data: {manifest: instrument}, instrument: instrument,
+        venue: 'cme'}), true);
+    delete config.data;
+    delete config.startingEquityBTC;
+    return Object.assign(config, {cmeFutures: {dataset: f.dataset, root: f.root, feePerSideUsd: f.feePerSideUsd},
+        startingEquity: equity});
+}
+
+/**
  * The meta-label filter (V07, docs/variant-meta-label.md): `{metaLabel: 'on'}` when on, else nothing, so an absent or
  * 'off' setting hashes as before. It filters the reversal trades only.
  */
@@ -517,8 +592,8 @@ function resolveCosts(config) {
     const b = config.broker;
     const pick = (key, fallback) => (b[key] !== undefined ? b[key] : fallback);
     const venue = HistoricalDataConnector.VENUES[config.venue];
-    const spec = config.datedFutures ? datedRun.datedRunSpec() : (config.instrumentSpec ||
-        venue.instruments.find(i => i.name === config.instrument));
+    const spec = config.cmeFutures ? futuresRun.runSpec(config.cmeFutures.root) : config.datedFutures ?
+        datedRun.datedRunSpec() : (config.instrumentSpec || venue.instruments.find(i => i.name === config.instrument));
     return {
         broker: {
             fillRule: pick('fillRule', 'trade_through'), penetrateTicks: pick('penetrateTicks', 2),
@@ -526,8 +601,11 @@ function resolveCosts(config) {
             restingGapFill: pick('restingGapFill', 'limit'),
             // null: the instrument's own commission applies (instrument_spec)
             makerFee: pick('makerFee', null), takerFee: pick('takerFee', null), fundingRate8h: pick('fundingRate8h', 0),
+            // A futures run charges a fee in USD per contract per side, on every fill
+            ...(config.cmeFutures ? {feePerSideUsd: config.cmeFutures.feePerSideUsd} : {}),
         },
         startingEquityBTC: config.startingEquityBTC,
+        ...(config.cmeFutures ? {startingEquity: config.startingEquity, settlementCurrency: 'USD'} : {}),
         ...(config.instrumentSpec ? {startingEquity: config.startingEquity,
             settlementCurrency: config.instrumentSpec.settlementCurrency} : {}),
         instrument_spec: spec ? JSON.parse(JSON.stringify(spec)) : null,
@@ -571,6 +649,11 @@ function commonFolder(files) {
  * hash of this copy; the manifest and funding hashes in the record are what identify the data.
  */
 function portableConfig(config, dataRoot) {
+    if (config.cmeFutures) {
+        const folder = portableDatedConfig({datedFutures: {root: config.cmeFutures.dataset}}, dataRoot);
+        return Object.assign({}, config, {cmeFutures: Object.assign({}, config.cmeFutures,
+            {dataset: folder.datedFutures.root})});
+    }
     if (config.datedFutures) return portableDatedConfig(config, dataRoot);
     const files = [config.data.manifest, config.fundingHistory].filter(p => typeof p === 'string');
     const outside = files.filter(p => path.isAbsolute(p) && !isInside(REPO_ROOT, p));
@@ -603,11 +686,24 @@ function datedLoadFrom(config) {
     return warmupStart(Date.parse(config.from), config.timeframes);
 }
 
+/** A futures run's load range: `loadFrom` and `need`, the engine's warm-up start (futuresrun.js loadRange). */
+function futuresLoadRange(config) {
+    return futuresRun.loadRange(warmupStart(Date.parse(config.from), config.timeframes,
+        HistoricalDataConnector.VENUES.cme));
+}
+
 /** What the `started` trial record carries about a run (docs/eval-trials.md). Reads the data manifest only. */
 function trialInput(config, configHash, runId, meta) {
     let dataHash;
     let files = {};
-    if (config.datedFutures) {
+    if (config.cmeFutures) {
+        // The dataset manifest and the contract manifests the range reads (no bars); a range that reaches the futures
+        // holdout is refused first
+        const read = futuresRun.provenance({dataset: config.cmeFutures.dataset, root: config.cmeFutures.root,
+            from: futuresLoadRange(config).loadFrom, to: Date.parse(config.to)});
+        dataHash = read.manifest_sha256;
+        files = read.files;
+    } else if (config.datedFutures) {
         // The contracts the range reads: checked against the holdout before a manifest is opened
         const from = datedLoadFrom(config);
         datedRun.assertResearchRange(from, Date.parse(config.to));
@@ -745,8 +841,8 @@ function checkRun(config, {out = 'runs', runId, evalDir, trial} = {}) {
     if (!trial) {
         throw new trials.TrialError('A backtest needs a trial for the trial ledger (family, purpose)', 'NO_TRIAL');
     }
-    if (config.datedFutures) {
-        throw new Error('A dated-futures run is not part of a portfolio: run it with npm run backtest');
+    if (config.datedFutures || config.cmeFutures) {
+        throw new Error('A dated-futures or CME futures run is not part of a portfolio: run it with npm run backtest');
     }
     const venue = HistoricalDataConnector.VENUES[config.venue];
     if (!config.instrumentSpec && !venue.instruments.some(i => i.name === config.instrument)) {
@@ -775,6 +871,15 @@ function checkRun(config, {out = 'runs', runId, evalDir, trial} = {}) {
     return {configHash, runId: id};
 }
 
+/** The `data` section of a futures run's manifest: the dataset manifest's sha256 and the files read. */
+function futuresData(config, loadFrom, replayTo, connector) {
+    const read = futuresRun.provenance({dataset: config.cmeFutures.dataset, root: config.cmeFutures.root,
+        from: loadFrom, to: replayTo});
+    return {manifest: config.cmeFutures.dataset, manifest_sha256: read.manifest_sha256, files: read.files,
+        contracts: read.contracts, loaded_from: new Date(loadFrom).toISOString(), bars_loaded: connector.store.length,
+        manifest_gaps: 0};
+}
+
 /** The `data` section of a dated-futures run's manifest: what was read, by contract. */
 function datedData(config, loadFrom, replayTo, connector) {
     const read = datedRun.provenance({root: config.datedFutures.root, from: loadFrom, to: replayTo});
@@ -789,8 +894,12 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     const venue = HistoricalDataConnector.VENUES[config.venue];
     const bench = BENCHMARKS[config.strategy];
     const isBench = bench !== undefined;
-    const loadFrom = isBench ? bench.warmupStart(replayFrom, config[config.strategy], venue) :
+    const cme = config.cmeFutures !== undefined;
+    const range = cme ? futuresLoadRange(config) : null;
+    const loadFrom = cme ? range.loadFrom : isBench ? bench.warmupStart(replayFrom, config[config.strategy], venue) :
         warmupStart(replayFrom, config.timeframes, venue);
+    // How far back the data must reach: the load start, or for futures the engine's warm-up start (futuresrun.js)
+    const need = cme ? range.need : loadFrom;
 
     const started = process.hrtime.bigint();
     const broker = Object.assign({}, config.broker, {depositBTC: config.startingEquityBTC});
@@ -803,7 +912,13 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     let signalRows = null;
     let filterRows = null;
     let connector;
-    if (dated) {
+    if (cme) {
+        // CME futures: bars only through the futures read guard, never with an approval id (futuresrun.js)
+        connector = futuresRun.prepare({dataset: config.cmeFutures.dataset, root: config.cmeFutures.root,
+            loadFrom: loadFrom, replayFrom: replayFrom, replayTo: replayTo,
+            timeframes: [config.timeframes.HTF, config.timeframes.ITF, config.timeframes.LTF], broker: config.broker,
+            feePerSideUsd: config.cmeFutures.feePerSideUsd, equityUsd: config.startingEquity}).connector;
+    } else if (dated) {
         // Dated futures: the engine reads the adjusted series, the broker the held contract's bars. The loader gets
         // the root and the range only: `evalDir` is for tests and is not forwarded (docs/dated-futures.md)
         connector = datedRun.prepare({root: config.datedFutures.root, loadFrom: loadFrom, replayFrom: replayFrom,
@@ -835,13 +950,14 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         });
     }
     state.connector = connector;
-    if (connector.dataStart > loadFrom) {
+    if (connector.dataStart > need) {
         throw new HistoricalDataConnector.WarmupError(`Warm-up data too short: the run needs 1-minute data from ` +
-            `${new Date(loadFrom).toISOString()}, the data starts at ` +
+            `${new Date(need).toISOString()}, the data starts at ` +
             `${Number.isFinite(connector.dataStart) ? new Date(connector.dataStart).toISOString() : 'nowhere'}`);
     }
     // Provenance is read before the replay, so a bad manifest entry fails before any work is done
-    const data = dated ? datedData(config, loadFrom, replayTo, connector) :
+    const data = cme ? futuresData(config, loadFrom, replayTo, connector) :
+        dated ? datedData(config, loadFrom, replayTo, connector) :
         Object.assign(dataHashes(config.data.manifest, connector.store.meta.files), {
             loaded_from: new Date(loadFrom).toISOString(),
             bars_loaded: connector.store.length,
@@ -897,6 +1013,7 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
         data: data,
         git: git,
         ...(dated ? {dated: datedRun.summarise(connector)} : {}),
+        ...(cme ? {futures: futuresRun.summarise(connector)} : {}),
         ledger_sha256: result.ledgerHash,
         requests_sha256: hashJson(result.requests),
         rejections_sha256: hashJson(result.rejections),

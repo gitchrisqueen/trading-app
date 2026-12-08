@@ -23,6 +23,7 @@ const {computeRiskMetrics, usdView, equityPoints, dailyReturns} = require('./ris
 const {hashJsonArray, readJsonArray} = require('./jsonarray');
 const {validateSpec} = require('./instruments');
 const datedRun = require('./datedrun');
+const futuresRun = require('./futuresrun');
 const {BTC_DATED} = require('./datedfutures');
 
 const MINUTE_MS = 60000;
@@ -52,6 +53,10 @@ function checkHash(name, value, expected, caveats) {
 
 /** The instrument's contract type and settlement currency from the venue config. */
 function resolveSpec(config, venues = HistoricalDataConnector.VENUES) {
+    if (config.cmeFutures) {                                   // a CME futures root (futuresrun.js): linear, USD
+        const own = futuresRun.runSpec(config.cmeFutures.root);
+        return {name: own.name, inverse: false, settlementCurrency: 'USD', takerFee: 0};
+    }
     if (config.datedFutures) {                                 // the continuous dated-futures series (datedrun.js)
         return {name: datedRun.INSTRUMENT, inverse: true, settlementCurrency: 'BTC', takerFee: BTC_DATED.takerFee};
     }
@@ -368,19 +373,27 @@ function generateReport(runDir, options = {}) {
     let mark = null;
     try {
         // A dated-futures run reads the held contract's own bars: marks and excursions are in the broker's prices
-        const load = options.loadHistory || (config.datedFutures ?
-            () => datedRun.rawBars({root: config.datedFutures.root, from: window.from_ms, to: window.to_ms}) :
-            HistoricalDataConnector.loadHistory);
-        bars = load({manifestPath: config.datedFutures ? undefined : config.data.manifest, from: window.from_ms,
+        const load = options.loadHistory || (config.cmeFutures ?
+            // The series is rebuilt over the run's own load range, so its roll schedule is the run's
+            () => futuresRun.rawBars({dataset: config.cmeFutures.dataset, root: config.cmeFutures.root,
+                loadFrom: Date.parse(manifest.data.loaded_from), from: window.from_ms, to: window.to_ms}) :
+            config.datedFutures ?
+                () => datedRun.rawBars({root: config.datedFutures.root, from: window.from_ms, to: window.to_ms}) :
+                HistoricalDataConnector.loadHistory);
+        const series = config.datedFutures || config.cmeFutures;
+        bars = load({manifestPath: series ? undefined : config.data.manifest, from: window.from_ms,
             to: window.to_ms, holdout: {purpose: 'research'}});
-        if (!config.datedFutures && fs.existsSync(config.data.manifest) && crypto.createHash('sha256')
+        if (!series && fs.existsSync(config.data.manifest) && crypto.createHash('sha256')
             .update(fs.readFileSync(config.data.manifest)).digest('hex') !== manifest.data.manifest_sha256) {
             caveats.push('The data manifest has changed since the run (its sha256 differs from the run manifest).');
         }
         if (bars.length > 0) {
             const last = bars.length - 1;
+            // A futures fee is USD per contract: as a rate at the mark it charges exactly that per contract
             mark = {time: bars.time[last] + MINUTE_MS, price: bars.close[last],
-                takerFeeRate: takerFeeRate(config, spec)};
+                takerFeeRate: config.cmeFutures ? config.cmeFutures.feePerSideUsd /
+                    (futuresRun.runSpec(config.cmeFutures.root).contractSize * bars.close[last]) :
+                    takerFeeRate(config, spec)};
         } else {
             bars = null;
         }
@@ -394,7 +407,8 @@ function generateReport(runDir, options = {}) {
     }
 
     const log = buildTradeLog({ledger, requests, rejections, decisions, spec, bars, markToMarket: mark,
-        offsetAt: manifest.dated ? datedRun.offsetAtFrom(manifest.dated) : null});
+        offsetAt: manifest.dated ? datedRun.offsetAtFrom(manifest.dated) :
+            manifest.futures ? datedRun.offsetAtFrom(manifest.futures) : null});
     const funding = manifest.summary.account.funding_modelled;
     const metrics = computeMetrics(log.trades, {seed: options.seed, bootstrapReps: options.bootstrapReps, window,
         unfilledBrackets: log.unfilled.length, fundingModelled: funding});
@@ -432,6 +446,15 @@ function generateReport(runDir, options = {}) {
             `roll(s) (${fmt(d.roll_cost_btc, 6)} BTC in fees and slippage). Price-R excursions of a trade that ` +
             'spans a roll mix two contracts\' prices, and a stop moved by the engine after a roll can be named a ' +
             'trail even if it sits at its planned price.');
+    } else if (config.cmeFutures) {
+        const d = manifest.futures || {};
+        caveats.push(`This run trades the continuous series of CME ${config.cmeFutures.root} futures ` +
+            '(docs/futures-run.md). Zones come from the back-adjusted series; orders, fills, fees and the figures ' +
+            'above are on the held contract\'s own prices, in USD. Fees are ' +
+            `${fmt(config.cmeFutures.feePerSideUsd, 2)} USD per contract per side; futures pay no funding. ` +
+            `${d.rolls_booked || 0} roll(s) were booked at the next open (${fmt(d.roll_cost_usd, 2)} USD in fees ` +
+            'and slippage). Price-R excursions of a trade that spans a roll mix two contracts\' prices, and a stop ' +
+            'moved by the engine after a roll can be named a trail even if it sits at its planned price.');
     } else if (funding === false) {
         caveats.push('Funding was not modelled: funding is 0 in every trade. Deribit funding is usually positive, ' +
             'so this flatters long positions (docs/backtest-simbroker.md).');

@@ -53,6 +53,7 @@ const FIXED_KEYS = Object.freeze({
     ...Object.fromEntries(WINDOW_KEYS.map(key => [key, 'the walk-forward sets it per window'])),
     data: 'base sets the market data',
     datedFutures: 'base sets the dated-futures contracts the market data comes from',
+    cmeFutures: 'base sets the CME dataset, the root and the fee per contract',
     instrument: 'base sets the market instrument',
     instrumentSpec: 'base sets the market instrument spec',
     venue: 'base sets the market venue',
