@@ -75,6 +75,13 @@ Besides the figures, `futures-score.json` holds two blocks for the holdout comma
 | `provenance.config_matches_walk_forward` | For each cell, whether that config, normalised as the walk-forward command does, hashes to the cell's walk-forward `config.json` |
 | `provenance.trial_code` | The distinct (commit, dirty) pairs the ledger records for every train, test and doubled-cost trial the six cells read, with how many trials each covers |
 | `provenance.ledger_sha256`, `ledger_n` | The fingerprint of the ledger the score read (each file's name, line count and chain head) and its N; also in `ledger.sha256` |
+| `provenance.cells` | Each cell's `--walkforward`, `--costs2x` and `--log` relative to the repository root (`/` separators), and its `--config` (or null): the inputs the holdout gate scores again (#529) |
+
+The holdout gate does not trust these figures as written: it scores the cells of `provenance.cells` again with the
+same function this command uses (`scoreWithRecord` in `src/backtest/futuresscore.js`) and the ledger at HEAD, and
+refuses on any difference ([futures-holdout.md](futures-holdout.md), gate item 9). So keep the walk-forward folders,
+doubled-cost outputs and logs under the repository (`walkforward/`, `fsd-logs/`), unchanged, until the holdout read;
+a path outside the repository is recorded with `../` and the gate refuses it.
 
 Each cell's `inputs` also gains `walk_forward_config_sha256`, `dataset_manifest_sha256` (the distinct values its
 test runs name) and `trial_code` (its trials' commits). The command prints one more line, `For the holdout gate: ...`, before the last one. Run it at the

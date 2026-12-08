@@ -323,6 +323,143 @@ describe('the out-of-sample gate (issue #525): refused before the guard call, no
     }, 120000);
 });
 
+describe('the recompute (issue #529): the score again from its inputs, refused on any difference', () => {
+    // The seam's recompute returns the committed record; `state.rescore` turns it into what the score command would
+    // compute, so each case is a committed record edited by hand. The real recompute runs in
+    // eval.futuresscore.run.unit.test.js
+    const failing = (r, change) => Object.assign(r, {status: 'fail', passes: false}, change,
+        {verdicts: Object.assign(r.verdicts, {decides: 'fail'}, change.verdicts)});
+    const cases = [
+        ['A8 recomputes as failed for NQ',
+            /differs: status .*; passes .*; failed .*; verdicts .*; a8 \(committed .*"NQ","pass":true.*"NQ","pass":fa/,
+            (r) => failing(r, {failed: ['A8'], a8: r.a8.map((x) => Object.assign(x, {pass: x.instrument !== 'NQ'})),
+                pooled: Object.assign(r.pooled, {failed: ['A8']}), verdicts: {a8: 'fail'}})],
+        ['the pooled verdict recomputes as failed (B1)', new RegExp(String.raw`verdicts \(committed \{"a8":"pass",` +
+            String.raw`"decides":"pass","pooled":"pass"\}, recomputed \{"a8":"pass","decides":"fail",` +
+            String.raw`"pooled":"fail"\}\)`),
+        (r) => failing(r, {failed: ['B1'], pooled: Object.assign(r.pooled, {failed: ['B1']}),
+            verdicts: {pooled: 'fail'}})],
+        ['trial_code recomputes to another commit', new RegExp(String.raw`^The committed score record docs/reports/` +
+            String.raw`fsd-score-a1\.json is not what the score command computes from its inputs and the ledger at ` +
+            String.raw`HEAD; differs: provenance\.trial_code \(committed \[\{"commit":"a{40}","dirty":false,` +
+            String.raw`"trials":48\}\], recomputed \[\{"commit":"b{40}","dirty":false,"trials":48\}\]\)$`),
+        (r) => Object.assign(r.provenance, {trial_code: [{commit: 'b'.repeat(40), dirty: false, trials: 48}]}) && r],
+        ['a pooled figure differs',
+            /differs: pooled\.criteria \(committed \[\{"id":"A1","pass":true\},.*recomputed \[\{"id":"A1","pass":tru/,
+            (r) => Object.assign(r.pooled.criteria[0], {value: 0.25}) && r],
+    ];
+
+    const refusedCleanly = async (s, code) => {
+        const error = await holdout.runFuturesHoldout(s.options).catch((e) => e);
+        expect(error.code).toBe(code);
+        expect(holdout.exitCodeOf(error)).toBe(1);
+        expect(logLines(s.paths.evalDir)).toEqual([]);
+        expect(exists(s, `${A1}.record.json`)).toBe(false);
+        expect(exists(s, '.holdout.lock')).toBe(false);
+        return error;
+    };
+
+    test.each(cases)('%s: refused, nothing logged, no record, no lock', async (name, message, edit) => {
+        const s = setup();
+        s.state.rescore = edit;
+        expect((await refusedCleanly(s, 'SCORE_RECOMPUTE_MISMATCH')).message).toMatch(message);
+        expect(s.rescoreCalls).toHaveLength(1);
+    });
+
+    test('the recorded cells, under the repository, with the ledger at HEAD, before the guard call', async () => {
+        const s = setup();
+        const linesAtRecompute = [];
+        s.state.rescore = (r) => {
+            linesAtRecompute.push(logLines(s.paths.evalDir).length);
+            return r;
+        };
+        const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+            {replayInMemory: killedReplay(s)})});
+        await holdout.runFuturesHoldout(killed).catch(() => {});
+        expect(linesAtRecompute).toEqual([0]);                      // the read line came after the recompute
+        expect(logLines(s.paths.evalDir)).toHaveLength(1);
+        const [{specs, scoreOptions, env}] = s.rescoreCalls;
+        expect(specs[0]).toEqual({cell: 'es-daily', walkForward: path.join(s.dir, 'walkforward', 'fsd-es-daily-a1'),
+            costs2x: path.join(s.dir, 'walkforward', 'fsd-es-daily-a1', 'costs2x', 'c2x'),
+            log: path.join(s.dir, 'fsd-logs', 'es-daily-a1.log'), config12: 'abcdef012345'});
+        expect(specs[1].config12).toBeUndefined();                  // a cell run without --config
+        expect(specs.map((x) => x.cell)).toEqual(['es-daily', 'es-hourly', 'nq-daily', 'nq-hourly', 'gc-daily',
+            'gc-hourly']);
+        expect(scoreOptions).toEqual({trialsDir: s.paths.trialsDir, seeds: 20});
+        expect(env).toMatchObject({repoRoot: s.dir, docText: fs.readFileSync(s.paths.docPath, 'utf8'),
+            git: s.git, parseFreeze: holdout.parseHoldoutFreeze});
+    }, 120000);
+
+    test('a committed field edited out of shape differs from the recomputed one; it does not throw', async () => {
+        const s = setup();
+        s.writeScore({pooled: {failed: [], criteria: null}});
+        s.state.rescore = (r) => Object.assign(r, {pooled: Object.assign(r.pooled, {criteria: [{id: 'A1',
+            pass: true}]})});
+        expect((await refusedCleanly(s, 'SCORE_RECOMPUTE_MISMATCH')).message).toMatch(new RegExp(
+            String.raw`differs: pooled\.criteria \(committed \{"unreadable":"TypeError: .*\}, recomputed ` +
+            String.raw`\[\{"id":"A1","pass":true\}\]\)$`));
+    });
+
+    test('inputs that cannot be scored again are refused cleanly', async () => {
+        const s = setup();
+        s.state.rescore = () => {
+            throw new Error('The log of es-daily (fsd-logs/es-daily-a1.log) cannot be read');
+        };
+        expect((await refusedCleanly(s, 'SCORE_RECOMPUTE_FAILED')).message)
+            .toMatch(/^The recorded inputs cannot be scored again \(Error: The log of es-daily .* unread$/);
+    });
+
+    test.each([
+        ['no cells (a record written before #529)', undefined],
+        ['five cells', (cells) => cells.slice(1)],
+        ['a folder outside the repository', (cells) => [Object.assign(cells[0], {log: '../logs/es.log'})]
+            .concat(cells.slice(1))],
+        ['an absolute path', (cells) => [Object.assign(cells[0], {walk_forward: '/data/wf'})].concat(cells.slice(1))],
+        ['a cell named twice', (cells) => [cells[1]].concat(cells.slice(1))],
+        ['a bad config12', (cells) => [Object.assign(cells[0], {config12: 'xyz'})].concat(cells.slice(1))],
+    ])('a record whose cells cannot be scored again: %s', async (name, change) => {
+        const s = setup();
+        const cells = setupCells(s);
+        s.writeScore({provenance: {cells: change === undefined ? undefined : change(cells)}});
+        expect((await refusedCleanly(s, 'SCORE_INVALID')).message).toMatch(/provenance\.cells, issue #529/);
+        expect(s.rescoreCalls).toEqual([]);
+    });
+
+    test('cells in another order (the score command takes any) are scored again in that order', async () => {
+        const s = setup({sets: {'es-daily': null, 'es-hourly': null, 'nq-daily': null, 'nq-hourly': null,
+            'gc-daily': null, 'gc-hourly': null}});
+        s.writeScore({provenance: {cells: setupCells(s).reverse()}});
+        expect((await holdout.runFuturesHoldout(s.options)).doc.classification.result).toBe('not run');
+        expect(s.rescoreCalls[0].specs.map((x) => x.cell)).toEqual(['gc-hourly', 'gc-daily', 'nq-hourly', 'nq-daily',
+            'es-hourly', 'es-daily']);
+    });
+
+    test('a record changed between the check and the recompute is refused', async () => {
+        const s = setup();
+        const real = fs.readFileSync;
+        let reads = 0;
+        const spy = jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...rest) => {
+            if (file === s.paths.score && ++reads === 2) return real(file, ...rest).replace('fsd-score-a1', 'x');
+            return real(file, ...rest);
+        });
+        try {
+            expect((await refusedCleanly(s, 'SCORE_RECOMPUTE_MISMATCH')).message).toMatch(/changed after it was/);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test('the cheaper refusals come first: a bad sets file never reaches the recompute', async () => {
+        const s = setup();
+        s.writeSets({'es-daily': 'x1'});
+        await refusedCleanly(s, 'BAD_SETS');
+        expect(s.rescoreCalls).toEqual([]);
+    });
+});
+
+/** The cells the fixture's record names. */
+const setupCells = (s) => readJson(s.paths.score).provenance.cells;
+
 describe('nothing to read, and refusals before the read', () => {
     test('no cell has a set: not run, the guard is not called, and the attempt is closed', async () => {
         const s = setup({sets: {'es-daily': null, 'es-hourly': null, 'nq-daily': null, 'nq-hourly': null,

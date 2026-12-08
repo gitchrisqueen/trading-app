@@ -30,7 +30,9 @@
  *
  * The out-of-sample gate (section 7 item 1; the coordinator's ruling of 2026-12-08 on #525): the read is refused
  * unless the committed score record of the `fsd-score` run shows the pooled result and A8 passed, and names the
- * freeze block's frozen commit, dataset manifest sha256 and config sha256s (`checkScore`).
+ * freeze block's frozen commit, dataset manifest sha256 and config sha256s (`checkScore`). The gate then scores the
+ * recorded inputs again with the score command's code and the ledger at HEAD, and refuses on any difference from the
+ * committed record (`recomputeScore`; the coordinator's ruling of 2026-12-08, issue #529).
  *
  * Everything that can be refused is refused before the guard call, so a refusal never spends the read. Backtest
  * only: nothing here places an order or talks to an exchange.
@@ -85,7 +87,7 @@ const MANIFEST_LINE = /^- Dataset manifest\.json sha256 `([0-9a-f]{64})`$/;
 const COMMIT_LINE = /^- Futures frozen commit: `?([0-9a-f]{40})`?$/;
 const CANDIDATE_RE = /^c\d{2}$/;
 const SEAMS = ['repoRoot', 'docPath', 'evalDir', 'recordDir', 'configDir', 'out', 'window', 'git', 'now', 'deps',
-    'seeds', 'trialsDir'];
+    'seeds', 'trialsDir', 'scoreOptions'];
 
 class FuturesHoldoutError extends Error {
     constructor(message, code) {
@@ -321,6 +323,103 @@ function checkScore({file, repoRoot, freeze, head, git, trialsDir}) {
         }
     }
     return {file: rel, sha256: sha256(text), id: typeof r.id === 'string' ? r.id : null};
+}
+
+/**
+ * What the recompute compares with the committed record (issue #529): every figure the gate relies on, the inputs each
+ * cell read (ids and sha256s of its walk-forward, doubled-cost output, log, trials and dataset), and the provenance
+ * that the inputs alone decide. `commit`, `tree_clean` and `dirty_count` describe the score's own run and are checked
+ * against HEAD by `checkScore` instead.
+ */
+const RECOMPUTED = Object.freeze([
+    ['status', (r) => r.status], ['passes', (r) => r.passes], ['failed', (r) => r.failed],
+    ['verdicts', (r) => r.verdicts], ['a8', (r) => r.a8.map((x) => ({instrument: x.instrument, pass: x.pass,
+        value: x.value, detail: x.detail}))],
+    ['pooled.failed', (r) => r.pooled.failed], ['pooled.trades', (r) => r.pooled.trades],
+    ['pooled.total_r', (r) => r.pooled.total_r],
+    ['pooled.criteria', (r) => r.pooled.criteria.map((c) => ({id: c.id, pass: c.pass, value: c.value}))],
+    ['instruments', (r) => r.instruments.map((g) => ({label: g.label, trades: g.trades, total_r: g.total_r,
+        failed: g.failed}))],
+    ['inputs', (r) => r.inputs],
+    ...['trial_code', 'ledger_sha256', 'ledger_n', 'dataset_manifest_sha256', 'config_sha256',
+        'config_matches_walk_forward', 'frozen_commit'].map((k) => [`provenance.${k}`, (r) => r.provenance[k]]),
+]);
+
+/** A field of a record, or why it cannot be read (a record edited out of shape then differs, never throws). */
+function pickField(pick, r) {
+    try {
+        return pick(r);
+    } catch (error) {
+        return {unreadable: messageOf(error)};
+    }
+}
+
+/** JSON with sorted keys, after a JSON round trip (so a parsed record and a computed one compare alike). */
+function canonical(value) {
+    const sort = (x) => (Array.isArray(x) ? x.map(sort) : x !== null && typeof x === 'object' ?
+        Object.fromEntries(Object.keys(x).sort().map((k) => [k, sort(x[k])])) : x);
+    const text = JSON.stringify(value);
+    return text === undefined ? 'undefined' : JSON.stringify(sort(JSON.parse(text)));
+}
+
+const RELATIVE_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0\\]+$/;
+
+/** The cells the committed record names (`provenance.cells`), as scoreFuturesCells takes them, inside the repo. */
+function recordedCells(r, rel, repoRoot) {
+    const cells = r.provenance.cells;
+    const keys = futuresScore.CELLS.map((c) => c.key);
+    // The six cells, each once, in the order the score command was given them (it takes any order)
+    const ok = Array.isArray(cells) && cells.length === keys.length && keys.every((k) => cells.filter((c) => c &&
+        c.cell === k).length === 1) && cells.every((c) => ['walk_forward', 'costs2x', 'log'].every((k) =>
+        typeof c[k] === 'string' && RELATIVE_PATH.test(c[k])) &&
+        (c.config12 === null || /^[0-9a-f]{12}$/.test(String(c.config12))));
+    if (!ok) {
+        fail('SCORE_INVALID', `The score record ${rel} does not name the six cells' inputs inside the repository ` +
+            '(provenance.cells, issue #529): score again with this code, with the walk-forward folders, doubled-cost ' +
+            'outputs and logs under the repository');
+    }
+    return cells.map((c) => Object.assign({cell: c.cell, walkForward: path.join(repoRoot, c.walk_forward),
+        costs2x: path.join(repoRoot, c.costs2x), log: path.join(repoRoot, c.log)},
+    c.config12 === null ? {} : {config12: c.config12}));
+}
+
+/**
+ * Score the recorded cells again, with the score command's own code path (futuresscore.js `scoreWithRecord`) and the
+ * trial ledger at HEAD, and refuse on any difference from the committed record (the coordinator's ruling of
+ * 2026-12-08, issue #529). It runs after `checkScore` and before the guard call. It reads the research-window artifacts
+ * the score read (each cell's walk-forward folder, doubled-cost output and log, the ledger) and the 1-minute bars of
+ * the test windows through the research guard, which refuses any bar at or after the boundary; no holdout bar.
+ *   SCORE_INVALID            the record names no cell inputs, or one outside the repository;
+ *   SCORE_RECOMPUTE_FAILED   the inputs cannot be scored again (a folder, log or trial missing or changed);
+ *   SCORE_RECOMPUTE_MISMATCH a compared field differs; the message names each one.
+ * @param {{file: string, sha256: string}} score  as checkScore returned it
+ * @returns {{fields: number}} how many fields matched
+ */
+function recomputeScore({score, repoRoot, docText, git, trialsDir, rescore, scoreOptions}) {
+    const text = fs.readFileSync(path.join(repoRoot, score.file), 'utf8');
+    if (sha256(text) !== score.sha256) {
+        fail('SCORE_RECOMPUTE_MISMATCH', `The score record ${score.file} changed after it was checked`);
+    }
+    const r = JSON.parse(text);
+    const specs = recordedCells(r, score.file, repoRoot);
+    let again;
+    try {
+        again = rescore(specs, Object.assign({trialsDir}, scoreOptions),
+            {git, repoRoot, docText, parseFreeze: parseHoldoutFreeze});
+    } catch (error) {
+        fail('SCORE_RECOMPUTE_FAILED', `The recorded inputs cannot be scored again (${messageOf(error)}): the ` +
+            'holdout stays unread');
+    }
+    const pairs = RECOMPUTED.map(([name, pick]) => [name, canonical(pickField(pick, r)),
+        canonical(pickField(pick, again))]);
+    const differ = pairs.filter(([, committed, recomputed]) => committed !== recomputed);
+    if (differ.length) {
+        const brief = (t) => (t.length > 160 ? `${t.slice(0, 157)}...` : t);
+        fail('SCORE_RECOMPUTE_MISMATCH', `The committed score record ${score.file} is not what the score command ` +
+            `computes from its inputs and the ledger at HEAD; differs: ` + differ.map(([name, committed, recomputed]) =>
+            `${name} (committed ${brief(committed)}, recomputed ${brief(recomputed)})`).join('; '));
+    }
+    return {fields: RECOMPUTED.length};
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -746,6 +845,9 @@ function prepare(o, deps) {
     const ready = cells.filter((c) => c.candidate !== null);
     const ranges = ready.map((c) => checkData(c, freeze.manifestSha256, deps));
     const configSha256 = Object.fromEntries(cells.map((c) => [c.key, c.sha256]));
+    // Last, as it is the slow one: the score again from its inputs and the ledger at HEAD (issue #529)
+    recomputeScore({score, repoRoot: o.repoRoot, docText, git: deps.git, trialsDir: o.trialsDir,
+        rescore: deps.rescore, scoreOptions: Object.assign({seeds: o.seeds}, o.scoreOptions)});
     return {freeze, head, docSha256, score, sets, cells, ready, ranges, configSha256};
 }
 
@@ -764,6 +866,7 @@ function resolveOptions(options) {
         dataStartMs: futuresRun.dataStartMs, runTrades: require('./score').runTrades,
         loadRunBars: require('./baselines').loadRunBars, costSettings: require('./baselines').costSettings,
         randomEntryPerRun: stitched.randomEntryPerRun, stitchRuns: stitched.stitchRuns,
+        rescore: futuresScore.scoreWithRecord,
         readRun: require('./riskbar-read').readRun, process, exit: (code) => process.exit(code)}, s.deps);
     return {repoRoot, window, deps, sets: options.sets === undefined ? undefined : path.resolve(options.sets),
         score: options.score === undefined ? undefined : path.resolve(options.score),
@@ -771,6 +874,7 @@ function resolveOptions(options) {
         recordDir: s.recordDir || path.join(repoRoot, RECORD_DIR), configDir: s.configDir || path.join(repoRoot,
             CONFIG_DIR), out: s.out || path.join(repoRoot, 'runs'), now: s.now || (() => new Date()),
         seeds: s.seeds, trialsDir: s.trialsDir || path.join(repoRoot, 'eval', 'trials'),
+        scoreOptions: s.scoreOptions,
         print: options.print || ((m) => process.stdout.write(`${m}\n`))};
 }
 
@@ -819,7 +923,7 @@ function logCause(o, cause) {
  * @param {string} options.score  the futures-score.json the results PR committed (see checkScore)
  * @param {function(string): void} [options.print]
  * The other options (`repoRoot`, `docPath`, `evalDir`, `recordDir`, `configDir`, `out`, `window`, `git`, `now`,
- * `deps`, `seeds`) are test seams, honoured only inside a Jest run.
+ * `deps`, `seeds`, `trialsDir`, `scoreOptions`) are test seams, honoured only inside a Jest run.
  * @returns {Promise<{doc: Object, text: string}>}
  */
 async function runFuturesHoldout(options = {}) {
@@ -1008,7 +1112,8 @@ function readLinesNow(evalDir) {
 const exitCodeOf = (error) => (error && error.readSpent ? 2 : 1);
 
 module.exports = {
-    runFuturesHoldout, logRerunCause, parseHoldoutFreeze, assertFrozen, checkScore, readSets, resolveCells,
+    runFuturesHoldout, logRerunCause, parseHoldoutFreeze, assertFrozen, checkScore, recomputeScore, readSets,
+    resolveCells,
     decideAttempt, rerunBlocker, assertSameInputs, logState, attemptFiles, countedTrades, evaluateChecks, classify,
     gatherFigures, perInstrument, renderResult, holdConsole, exitCodeOf, seams, checkData, checkFreeze, readLinesNow,
     FuturesHoldoutError,
