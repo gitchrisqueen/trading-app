@@ -213,8 +213,10 @@ The command enforces the rule from the access log and the records, never from a 
   record all refuse before any read. Restoring the exact bytes reopens the one re-run. The marker, result file and run
   folders need no pin of their own: the cause is logged only while none of them exists, and a marker or folder that
   appears afterwards blocks the re-run. The re-run's record keeps the pin as `rerun_of.first_record_sha256`.
-  Limit: the pin starts when the cause is logged. A record rewritten before that is what the pin captures; the access
-  log's chain covers only the read line and the cause line, not what the files said before.
+  Limit: the pin starts when the cause is logged. It closes the window after the cause only. A record and marker
+  rewritten before the cause is logged (an edited record, a deleted marker, result and run folders) are accepted and
+  then pinned as they stand: the access log's chain covers only the read line and the cause line, so nothing in it
+  shows that emission began. That window is open until issue #541 lands.
 - Any attempt that emitted a result is final, pass or fail.
 
 ### When an attempt is final
