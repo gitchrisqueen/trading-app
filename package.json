@@ -25,6 +25,7 @@
     "metrics:prs": "node scripts/metrics/agent-pr-metrics.js",
     "fetch:deribit:all": "node scripts/data/fetch-deribit-history.js --instruments BTC-PERPETUAL,ETH-PERPETUAL",
     "eval:holdout": "node scripts/eval/holdout-status.js",
+    "eval:futures-log": "node scripts/eval/futures-log-status.js",
     "eval:trials": "node scripts/eval/trials.js",
     "eval:amend": "node scripts/eval/amend.js",
     "eval:score": "node scripts/eval/score.js",

@@ -51,7 +51,7 @@ Every refusal names this page and the pre-registration file in its message.
 | `FREEZE_UNREADY` | `docs/go-no-go/preregistration-futures.md` is missing, its block says `not yet filled`, or the block breaks a rule above | Open that file and fix the block; until the freeze PR adds the block every read past the boundary stays refused |
 | `RANGE` | `from` or `to` is not epoch ms or ISO 8601 with `Z`, or `to` is not after `from` | Pass epoch milliseconds or an ISO string with `Z` |
 | `LOG_BROKEN` | `eval/futures-access.jsonl` does not verify (an edited, reordered or malformed line, or a missing newline) | Restore the log from git (if the bad lines are uncommitted, see "The access log"); never edit a line |
-| `LOG_LOCKED` | `eval/futures-access.jsonl.lock` exists: another read is running, or a crash left it | Confirm no read is active (`pgrep -fl node` shows no run that loads futures bars; on a shared or containerised host, ask whoever else runs reads there) and that the log still verifies (`checkFuturesLog()`), then `trash` the lock file by hand. It is never removed automatically |
+| `LOG_LOCKED` | `eval/futures-access.jsonl.lock` exists: another read is running, or a crash left it | Confirm no read is active (`pgrep -fl node` shows no run that loads futures bars; on a shared or containerised host, ask whoever else runs reads there) and that the log still verifies (`npm run eval:futures-log`), then `trash` the lock file by hand. It is never removed automatically |
 | `LOG_IO` | The log or its lock cannot be written (folder missing, no permission) | Fix the folder; the read did not happen |
 | `NO_COMMIT` | `git rev-parse HEAD` gave no 40-character SHA, so the log line cannot name the code | Run from a git checkout |
 
@@ -81,13 +81,26 @@ Each line is JSON: `seq` (1, 2, ...), `time` (ISO, when the read was allowed), `
 `null` for an open end), `boundary`, `commit` (the 40-character HEAD of the code) and `prev` (the sha256 of the line
 before it, 64 zeros for the first). The chain is the same as the BTC log's (`eval/holdout-access.jsonl`), and the id
 cap is the same 64 characters. Unlike the BTC log, an approval id is not spent by a read: the freeze block, not the
-log, says which ids exist, and one id may appear on many lines. Check the log from the repo root with
-`node -e "console.log(require('./src/backtest/futuresguard').checkFuturesLog())"`. It prints `{ ok, count, head, error }`:
-`ok: true` with `count: N` means all N lines verify (a clean checkout prints `count: 0`); `error` names the first bad
-line. If the bad lines are uncommitted, git has nothing to restore: move the file aside (`trash`), and tell the owner
-which reads it held, because each line is the only record of a read that happened. Commit the new lines in the PR that reports a result,
-and never delete or edit one. As with the BTC log, a chain cannot show lines cut off the end; reviewers compare the
-file with its copy on the base branch.
+log, says which ids exist, and one id may appear on many lines.
+
+Check the log from the repo root (issue #459):
+
+```bash
+npm run eval:futures-log                            # whether the log verifies, its line count and head
+npm run eval:futures-log -- --against origin/master # also require the log to extend the copy on that branch
+```
+
+The command exits 1 when the log does not verify, and names the first bad line. `verifies: yes` with `lines: N` means
+all N lines verify (a clean checkout prints `lines: 0`). If the bad lines are uncommitted, git has nothing to restore:
+move the file aside (`trash`), and tell the owner which reads it held, because each line is the only record of a read
+that happened. Commit the new lines in the PR that reports a result, and never delete or edit one.
+
+A hash chain cannot see lines cut off the end, and a deleted file reads as an empty log. `--against <git ref>` closes
+that gap, like `npm run eval:holdout -- --against` for the BTC log: the log must start with exactly the lines committed
+on that ref, or the command exits 1 with `log has fewer lines than the reference copy` or `line N differs from the
+reference copy`. A ref with no futures log yet counts as an empty copy, which every log extends; a ref that does not
+exist is an error. In code, `checkFuturesLog({ expectedPrefix })` does the same. Run it against the base branch on
+any PR that touches `eval/`, and in the checklist of the PR that makes or reports the futures holdout read.
 
 ## Test options
 
