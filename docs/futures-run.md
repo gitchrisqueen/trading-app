@@ -153,30 +153,77 @@ and its trade-date daily bars; the run keys them by `orderTime`, the close of th
 
 The six walk-forwards are `backtests/futures-sd/fsd-<root>-<preset>.walkforward.json`. They run only after the
 pre-registration is frozen (its section 10), at the run commit, with a clean tree, and only on the dataset the freeze
-block names. Nothing here has been run on real data.
+block names. Nothing here has been run on real data. Run every command from the repository root: `dataset` is the
+relative path `data/cme`. Stop, and do not run, if any check below differs from the freeze block.
 
-Before the first run (from the repository root, because `dataset` is the relative path `data/cme`):
+### Before the first run
 
-1. Fetch the dataset with `scripts/data/fetch-databento-futures.js` ([cme-futures-data.md](cme-futures-data.md); the
-   key comes from the environment variable `DATABENTO_API_KEY`, never from a file in the repo). `data/` is gitignored.
-2. Check that the sha256 of `data/cme/manifest.json` equals the one in the freeze block.
-3. For each config, print the fold table with `--folds-only` (no data is read, no trial is written) and check it shows
-   22 folds.
+1. Fetch the dataset ([cme-futures-data.md](cme-futures-data.md); the key comes from the environment variable
+   `DATABENTO_API_KEY`, never from a file in the repo; `data/` is gitignored). Price it first, then fetch the freeze
+   block's window, 2018-12-01 (the default `--from`) to 2026-12-07 exclusive. The spend limit is the owner's:
+   ```bash
+   node scripts/data/fetch-databento-futures.js --to 2026-12-07 --max-cost-usd <limit> --price-only
+   node scripts/data/fetch-databento-futures.js --to 2026-12-07 --max-cost-usd <limit>
+   ```
+2. Check that the sha256 of `data/cme/manifest.json` (`sha256sum data/cme/manifest.json`) equals the one in the freeze
+   block.
+3. Check that the sha256 of each config (`sha256sum backtests/futures-sd/*.walkforward.json`) equals the freeze block's.
+4. Print each fold table (no data is read, no trial is written) and check that every one shows 22 folds:
+   ```bash
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-es-daily.walkforward.json --folds-only
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-es-hourly.walkforward.json --folds-only
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-daily.walkforward.json --folds-only
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-hourly.walkforward.json --folds-only
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-daily.walkforward.json --folds-only
+   npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-hourly.walkforward.json --folds-only
+   ```
 
-Then, for each cell in the order `es-daily`, `es-hourly`, `nq-daily`, `nq-hourly`, `gc-daily`, `gc-hourly`, with the
-ids, writers and log names of the pre-registration (section 6, "Runs, ids and caps"):
+### Run the six cells
+
+In this order, one at a time, with the ids, writers and log names of the pre-registration (section 6, "Runs, ids and
+caps"; the same names as the score command in [eval-futures-score.md](eval-futures-score.md)). Each runs under a
+24 h `timeout`. Do not pass `--quiet`: the scoring reads the log. `set -o pipefail` makes the pipeline
+fail when the walk-forward fails, not only when `tee` does.
 
 ```bash
+set -o pipefail
 mkdir -p fsd-logs
-timeout --signal=TERM 24h npm run backtest:walkforward -- backtests/futures-sd/fsd-es-daily.walkforward.json \
-  --id fsd-es-daily-a1 --writer fsd-es-daily --out walkforward 2>&1 | tee fsd-logs/es-daily-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-es-daily.walkforward.json --id fsd-es-daily-a1 \
+  --writer fsd-es-daily --out walkforward 2>&1 | tee fsd-logs/es-daily-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-es-hourly.walkforward.json --id fsd-es-hourly-a1 \
+  --writer fsd-es-hourly --out walkforward 2>&1 | tee fsd-logs/es-hourly-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-daily.walkforward.json --id fsd-nq-daily-a1 \
+  --writer fsd-nq-daily --out walkforward 2>&1 | tee fsd-logs/nq-daily-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-hourly.walkforward.json --id fsd-nq-hourly-a1 \
+  --writer fsd-nq-hourly --out walkforward 2>&1 | tee fsd-logs/nq-hourly-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-daily.walkforward.json --id fsd-gc-daily-a1 \
+  --writer fsd-gc-daily --out walkforward 2>&1 | tee fsd-logs/gc-daily-a1.log
+timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-hourly.walkforward.json --id fsd-gc-hourly-a1 \
+  --writer fsd-gc-hourly --out walkforward 2>&1 | tee fsd-logs/gc-hourly-a1.log
 ```
 
-Do not pass `--quiet`: the scoring reads the log (`docs/eval-futures-score.md`). If a cell stops (`DATA_CHANGED`,
-`SHA_MISMATCH`, `CALENDAR`, a kill), its folder says `failed`, every trial it wrote stays in the ledger and counts
-toward N, and the pre-registration allows one `-a2` re-run, only for a cause outside the strategy and the code
-([backtest-walkforward.md](backtest-walkforward.md), "A failure in window N"). Scoring a cell also needs its
-doubled-cost run (#473) and random-entry baselines (#466), which cannot be made for a futures walk-forward yet.
+### If a cell stops partway
+
+- The stopped cell is abandoned, never resumed (there is no resume). Its `walkforward/<id>/progress.json` says `failed`
+  (`DATA_CHANGED`, an engine error) or `running` (a kill, including the `timeout` kill: the last window listed is the
+  last one that finished). A `done` status with a `metrics.json` is a finished cell. The exit code of the pipeline
+  above is non-zero for a failure.
+- Every trial the stopped attempt wrote stays in the ledger and counts toward N (the deflated Sharpe ratio reads it).
+- The pre-registration allows one re-run, only for a cause outside the strategy and the code. It uses a new id and log
+  name, for example `--id fsd-es-daily-a2` and `fsd-logs/es-daily-a2.log`; the `a1` folder stays where it is
+  ([backtest-walkforward.md](backtest-walkforward.md), "If a run stops partway").
+
+### Status
+
+The six walk-forwards can run. The scoring cannot complete until the doubled-cost re-run of a futures walk-forward
+(#473) and the random-entry baselines on a linear contract (#466) exist; [eval-futures-score.md](eval-futures-score.md)
+says the same.
 
 ## Not done here
 
