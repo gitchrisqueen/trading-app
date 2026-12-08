@@ -36,7 +36,7 @@ const path = require('path');
 const crypto = require('crypto');
 const childProcess = require('child_process');
 const { ID_MAX_LENGTH, GENESIS_PREV, LOCK_SUFFIX, DEFAULT_EVAL_DIR } = require('./holdout');
-const { loadBars } = require('./barstore');
+const { loadBarsBehindFuturesGuard } = require('./barstore');
 
 const FUTURES_BOUNDARY_MS = Date.UTC(2025, 11, 1);
 const LOG_FILE = 'futures-access.jsonl';
@@ -316,7 +316,7 @@ function loadFuturesBars({ approvalId, docPath, evalDir, now, commitSha, ...rest
   const bounds = {};
   if (rest.from !== undefined && rest.from !== null) bounds.from = boundMs(rest.from, 'from');
   if (rest.to !== undefined && rest.to !== null) bounds.to = boundMs(rest.to, 'to');
-  return loadBars({ ...rest, ...bounds });
+  return loadBarsBehindFuturesGuard({ ...rest, ...bounds });
 }
 
 module.exports = {
