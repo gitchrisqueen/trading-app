@@ -234,7 +234,8 @@ Testable as: for GC, no gap setup is ever produced.
 trade date with an RTH (an early close uses its own last bar). Open: the open of the first 1-minute bar at or after
 08:30 CT on date D (open parameter P11).
 Testable as: with bars at 14:58 and 14:59 CT, the prior close is the 14:59 bar's close; with no 08:30 bar, the open
-is the 08:31 bar's open.
+is the 08:31 bar's open. A trade date whose first RTH bar starts after 08:35 CT has no gap setup (coordinator ruling
+2026-12-08, open parameter P23; a bar at 08:35 exactly counts).
 
 5.4 **Gap.** `gap = open - priorClose`. A gap up needs `gap >= 0.25 x ATR(14)` of the HTF daily bars at the prior
 session's close; a gap down the mirror (open parameter P12, **assumption**).
@@ -242,7 +243,8 @@ Testable as: ATR 40, gap 10 is a gap up; gap 9.99 is no gap; gap -10 is a gap do
 
 5.5 **Gap into a zone (fade).** A gap up whose open lies inside a valid LTF supply zone (`proximal <= open <= distal`)
 is a sell candidate; a gap down into demand is the mirror. The matrix must allow the side (rule 4.3), and the ITF
-trend must not be against it: a sell needs Down or Sideways, a buy Up or Sideways (open parameter P13).
+trend must not be against it: a sell needs Down or Sideways, a buy Up or Sideways (open parameter P13). Strong Down and Strong Up count as Down
+and Up (coordinator ruling 2026-12-08).
 Testable as: gap up into supply with trend `DOWN` and an allowing matrix cell gives a candidate; with trend `UP` it
 gives none.
 
@@ -252,7 +254,7 @@ open. It is checked once per trade date, never later in the day. If a limit for 
 gap setup does nothing (spec section 12 item 45). The gap order is a market order at any score of 8 or more: it
 overrides the limit or confirmation choice of rules 1.8 and 2.7, because price is already inside the zone at the
 open (open parameter P22).
-Testable as: the fill time is 08:31 CT; a gap candidate at 08:45 CT is never produced; a resting limit on the same
+Testable as: the fill time is 08:31 CT; a trade date whose first bar is at 08:36 CT or later has no gap candidate, and one at 08:35 CT does; a resting limit on the same
 zone pair suppresses the market order; gap candidates scoring 8 and 10 both give a market order, not a confirmation
 or a limit.
 
@@ -306,7 +308,7 @@ equity 1,000 gives 0 and no trade; `riskPct` 0.021 is refused at start-up (`src/
 | P10 | `confirmationMaxSlipR` | 0.25 | Today's default (`src/engine/params.js:189`) |
 | P11 | Gap reference | prior RTH close to RTH open | S1 measures gaps from the prior close; Globex trades overnight, so only RTH prices show a gap |
 | P12 | Minimum gap | 0.25 x daily ATR(14) | No source number; same scale as the trend's equal tolerance |
-| P13 | Gap trend filter | not against the ITF trend | S1 pages 104, 105, 110: against-trend gaps are lower odds |
+| P13 | Gap trend filter | not against the ITF trend; STRONGUP and STRONGDOWN count as Up and Down | S1 pages 104, 105, 110: against-trend gaps are lower odds. Fixed by coordinator ruling 2026-12-08 |
 | P14 | GC RTH open | none (gap setups off for GC) | SM section 1 has no verified GC RTH |
 | P15 | `firstHourMode` | `record` | `bonus` breaks the 10-point map; `filter` cuts trade count |
 | P16 | Professional gap | off | No source definition of "prior move" |
@@ -316,6 +318,7 @@ equity 1,000 gives 0 and no trade; `riskPct` 0.021 is refused at start-up (`src/
 | P20 | ES and NQ RTH | 08:30 to 15:00 CT | SM section 1 (the cash session); to verify on CME's pages. Futures RTH is also quoted to 15:15 CT, which moves the prior close of rule 5.3 |
 | P21 | `ota` exit rules | requires `exitRules: 'spec'`; refuses `exitPlan: 'plan2'` | The source's 3:1 minimum has no Plan #2 exception; a confirmation needs the spec exit rules (`strategyengine.js:414-416`) |
 | P22 | Gap entry type | market at the next open, any score of 8 or more | Price is already in the zone at the open, so a limit at the proximal line or a confirmation would not be the gap trade |
+| P23 | Late open | no gap setup when the first RTH bar starts after 08:35 CT | Rule 5.6 expects the 08:31 fill. Fixed by coordinator ruling 2026-12-08; P13 is fixed the same day |
 
 ## 8. What the engine does differently today
 

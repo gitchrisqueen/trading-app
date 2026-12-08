@@ -12,7 +12,8 @@
  *     that has RTH bars. An early close uses its own last bar. Open: the open of the first 1-minute bar at or after
  *     08:30 CT (P11).
  *   - Gap: open minus prior close. It counts when its size is at least `minGapAtr` (0.25, P12) times the daily
- *     ATR(14) known at the prior session's close.
+ *     ATR(14) known at the prior session's close. It does not count on a trade date whose first RTH bar starts after
+ *     08:35 CT (`lateOpen`; coordinator ruling 2026-12-08): that date has no gap direction and no gap candidate.
  *   - First hour: 08:30 to 09:30 CT. Its range is known only from the bar that starts at 09:30 CT (no look-ahead).
  *
  * The strategy reads the setups through `buildSetups` (one record per trade date), `gapCandidate` (the fade of rule
@@ -28,12 +29,17 @@ const MINUTE_MS = 60000;
 const RTH_OPEN_MINUTE_CT = 8 * 60 + 30;
 const RTH_CLOSE_MINUTE_CT = 15 * 60;
 const FIRST_HOUR_END_MINUTE_CT = 9 * 60 + 30;
+/** Latest minute (CT) at which the first RTH bar may print for a gap setup to exist (coordinator ruling 2026-12-08). */
+const LATE_OPEN_MINUTE_CT = 8 * 60 + 35;
 const DEFAULT_MIN_GAP_ATR = 0.25;
 const DEFAULT_ATR_PERIOD = 14;
 const GAP_ROOTS = Object.freeze(['ES', 'NQ']);
 const GAP = Object.freeze({UP: 'UP', DOWN: 'DOWN'});
 const SIDE = Object.freeze({SELL: 'SELL', BUY: 'BUY'});
-/** Trends that allow a side (rule 5.5). An up trend blocks a sell, a down trend a buy; UNKNOWN blocks both. */
+/**
+ * Trends that allow a side (rule 5.5). An up trend blocks a sell, a down trend a buy; UNKNOWN blocks both. STRONGUP
+ * and STRONGDOWN count as UP and DOWN (coordinator ruling 2026-12-08).
+ */
 const SELL_TRENDS = Object.freeze(['DOWN', 'STRONGDOWN', 'SIDEWAYS']);
 const BUY_TRENDS = Object.freeze(['UP', 'STRONGUP', 'SIDEWAYS']);
 
@@ -110,7 +116,7 @@ function firstHourOf(day) {
  * @param {{root: string, atrBefore: function(string): (number|null), earlyCloses?: Object<string, number>,
  *   minGapAtr?: number}} options `root` is 'ES' or 'NQ'; `earlyCloses` maps a trade date to its close as a CT minute
  * @returns {Array<Object>} `{tradeDate, openTime, open, orderTime, priorTradeDate, priorClose, gap, atr, gapDirection,
- *   firstHour}`; `orderTime` is when a gap market order would fill (the bar after the open bar), `firstHour` is
+ *   lateOpen, firstHour}`; `lateOpen` is true when the first RTH bar starts after 08:35 CT, which leaves `gapDirection` null; `orderTime` is when a gap market order would fill (the bar after the open bar), `firstHour` is
  *   null on a day without a full first hour
  */
 function buildSetups(minuteBars, {root, atrBefore, earlyCloses = {}, minGapAtr = DEFAULT_MIN_GAP_ATR} = {}) {
@@ -124,12 +130,13 @@ function buildSetups(minuteBars, {root, atrBefore, earlyCloses = {}, minGapAtr =
         const first = day.bars[0];
         const last = day.bars[day.bars.length - 1];
         const atr = atrBefore(date);
+        const lateOpen = ctFields(first.time).minute > LATE_OPEN_MINUTE_CT;
         const gap = prior ? first.open - prior.close : null;
         out.push(Object.freeze({
             tradeDate: date, openTime: first.time, open: first.open, orderTime: first.time + MINUTE_MS,
             priorTradeDate: prior ? prior.date : null, priorClose: prior ? prior.close : null, gap,
             atr: Number.isFinite(atr) ? atr : null,
-            gapDirection: gap === null ? null : classifyGap(gap, atr, minGapAtr),
+            gapDirection: gap === null || lateOpen ? null : classifyGap(gap, atr, minGapAtr), lateOpen,
             firstHour: firstHourOf(day)
         }));
         prior = {date, close: last.close};
@@ -170,5 +177,5 @@ function gapCandidate(setup, {zones, trend, allowed}) {
     return zone ? {side, zone, orderTime: setup.orderTime} : null;
 }
 
-module.exports = {RTH_OPEN_MINUTE_CT, RTH_CLOSE_MINUTE_CT, FIRST_HOUR_END_MINUTE_CT, DEFAULT_MIN_GAP_ATR, GAP, SIDE,
+module.exports = {RTH_OPEN_MINUTE_CT, RTH_CLOSE_MINUTE_CT, FIRST_HOUR_END_MINUTE_CT, LATE_OPEN_MINUTE_CT, DEFAULT_MIN_GAP_ATR, GAP, SIDE,
     hasGapSetups, rthWindow, dailyAtrBefore, buildSetups, firstHourAt, isFirstHourFill, gapCandidate};
