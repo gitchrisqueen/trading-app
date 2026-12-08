@@ -71,7 +71,7 @@ candidate lists and grids accept only these overrides:
   `timeStopBars`, `partialTarget`.
 
 The walk-forward sets `from`, `to`, `family` and `purpose` for each run. The shared `base` sets the market and data
-(`data`, `instrument`, `instrumentSpec`, `venue`, `marketSetup`), costs and funding (`broker`, `fundingHistory`), and
+(`data`, `datedFutures`, `instrument`, `instrumentSpec`, `venue`, `marketSetup`), costs and funding (`broker`, `fundingHistory`), and
 account (`startingEquityBTC`, `startingEquity`, `sizingMode`, `riskSizing`). Sizing changes position size, account risk
 and fee drag in R. The `legacy` sizing mode exists for A/B comparisons and has known defects.
 
