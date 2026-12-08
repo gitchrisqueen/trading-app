@@ -35,8 +35,8 @@ npm run fetch:deribit -- --dated --from 2018-12-01 --to 2025-12-01
 - The range goes through the holdout guard as a research read before anything is fetched. A range that touches the holdout (2025-12-01 00:00 UTC and later) is refused.
 - `instrument.json` is written from the rule (`datedSpec`), not from the API: an expired contract is not in `public/get_instruments`. It has no `fetched_at`, and its `source` says so.
 - A contract that returns no candle at all in its window stops the run with `no candles for <contract>: check the name against the quarterly rule`. A contract that Deribit listed only part way into its window has no candles before its first day: its first month file starts late and the manifest counts the missing minutes as gaps. The run does not fail, and `loadDatedSeries` fails if a roll then finds no shared minute (below).
-- Resume and failure. Run the same command again to resume: finished months are skipped (sha256 in the manifest), a half-written month continues from its `.part` file, and a contract that already finished costs no calls. A non-zero exit leaves the earlier months valid. A rough size of the research range 2019-05-01 to 2025-12-01, estimated from the window sizes and not measured: about 27 contracts of about 93 days each, so roughly 700 candle calls of up to 5,000 minutes, a few minutes at the default 250 ms pause, and 150 to 200 MB of CSV.
-- Tests run the whole path on a fake API. The real fetch is a separate step (#411).
+- Resume and failure. Run the same command again to resume: finished months are skipped (sha256 in the manifest), a half-written month continues from its `.part` file, and a contract that already finished costs no calls. A non-zero exit leaves the earlier months valid. Measured size of the range 2018-12-01 to 2025-12-01 on 2026-12-08 (once, not reproduced by CI): 29 contracts, 112 month files and 3,762,720 rows, about 186 MB, at least 795 candle calls of up to 5,000 minutes (the fetcher does not count calls; this is the lower bound from the rows) and about 7 minutes at the default 250 ms pause ([the report](reports/2026-12-08-perp-vs-dated-futures.md)).
+- Tests run the whole path on a fake API. The real fetch was run in #411 (see the measured size above).
 
 ## The continuous series
 
@@ -119,4 +119,4 @@ At the first bar of a new contract (expiry minus 7 days, 08:00 UTC, or the first
 - The sizing of a stop order that was placed before a roll is not redone at the roll.
 - The roll happens at the first bar of the new contract. The data has no sub-minute detail, and an order that the engine places in the same minute is placed on the old contract's prices and moved at that bar.
 - Reference prices of a thin or stale minute move every later price (see "The continuous series"); read `dated.rolls` before trusting a result.
-- Walk-forward and the benchmarks are not built or tested on a dated series, and a portfolio run refuses one. The comparison against the perpetual is #411.
+- Walk-forward and the benchmarks are not built or tested on a dated series, and a portfolio run refuses one. The comparison against the perpetual is in [the #411 report](reports/2026-12-08-perp-vs-dated-futures.md): it finds the four runs not like for like (a drawdown halt on a different date in each, and most entries refused for an off-grid price at the 2.5 USD tick), so it claims no difference.
