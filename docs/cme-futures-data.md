@@ -167,7 +167,7 @@ Per `ohlcv-1m` request the script does this, and each step is safe to run again:
    expect to `--resume` after any stop.
 3. **List files** (`batch.list_files`) and take the one file whose name ends `.<schema>.csv`, here `.ohlcv-1m.csv`.
    Any other count, none or two or more, stops the run before a download. The other files in the list are ignored and
-   not saved (the script keeps no `symbology.csv` or `metadata.json`). What the real list holds is under "What the
+   not saved by a fetch (a later `--symbology-only` saves `symbology.json`, see "Symbology cross-check" below). What the real list holds is under "What the
    first real run showed" below.
 4. **Download** the data file from the URL the list gives, to `<file>.part`, check its size against the list (a
    missing size is an error, and a body longer than the size is cut off) and, when the list gives `sha256:<hex>`, its
@@ -202,6 +202,54 @@ data file (confirmed 2026-12-08, see above); that the download host is `hist.dat
 as the `get_range` CSV (the converter refuses it loudly if not); and that `batch.list_jobs` returns an old saved
 job without a `since` filter or paging (a job missing from the list stops the run). A wrong guess fails closed with a named error, and
 the first real batch run should be one small `ohlcv-1m` year with `--price-only` first and a low `--max-cost-usd`.
+
+## Symbology cross-check (#484)
+
+The id to symbol mapping of the definitions (#483) gets a second source: each `ohlcv-1m` batch job also lists a
+`<prefix>.symbology.json`, Databento's own mapping from instrument id to raw symbol by date. The first fetch did not
+save it. `--symbology-only` downloads it again from the saved jobs, and the converter compares it with the definitions.
+
+```
+node scripts/data/fetch-databento-futures.js --symbology-only --from <date> --to <date> --roots <list> [--out <dir>]
+node scripts/data/fetch-databento-futures.js --convert-only   --from <date> --to <date> --roots <list> [--out <dir>]
+```
+
+Give the same `--from`, `--to`, `--roots` and `--out` as the fetch. `--symbology-only` needs the key (to list and
+download the job's files) but not `--max-cost-usd`, and it cannot be combined with `--price-only`, `--convert-only`,
+`--resume` or `--no-batch`.
+
+- **No new spend.** It never submits a job, never prices anything and never opens the spend ledger. Each file comes from
+  the job id saved in `<out>.raw/jobs.json`; a finished job's files can be downloaded again for 30 days at no charge
+  (<https://databento.com/docs/faqs/usage-pricing-and-data-credits>, the page cited under "Batch jobs"). A re-download
+  adds nothing to the ledger. A missing `jobs.json`, a request with no saved job, a job that is not in the list, not
+  done or expired, and a listing without exactly one `.symbology.json` stop it with a message, before any download.
+  Nothing is submitted or billed in any of those cases (an expired job would need a new, billed job: not done here).
+- **Checked on download.** Size and sha256 come from the listing and are checked before the rename; a listing with no
+  sha256 is refused. A file already saved is kept. The symbology file must share its `<prefix>` with the data file.
+- **The check.** `--convert-only` (and the conversion at the end of a fetch) reads every `<name>.symbology.json` next to
+  its `ohlcv-1m` data file. For every bar kept as an outright, the symbology's raw symbol for that instrument id on the
+  bar's UTC day must equal the definitions' raw symbol. A different symbol, or a day with no mapping, refuses the
+  conversion with `instrument id <id> on <date>: definitions say <symbol>, symbology says <symbol>`. A bar the
+  definitions drop (unknown id, not an outright) is also refused when the symbology says its id is an outright of a
+  wanted root that day, because the bar would be lost. The check is independent of the definitions: it uses only the
+  symbology file. With some symbology files present and others missing, it refuses rather than check half the data. With
+  none, it converts as before and the manifest says `not-run`.
+- **Scope.** `definition` and `statistics` were streamed, not batched, so they have no symbology. The check covers the
+  `ohlcv-1m` bars only. Settlements are not cross-checked.
+- **Manifest.** `symbology_cross_check` in the top-level manifest: `status` (`passed` or `not-run`),
+  `outright_bars_checked`, and `files`, the sha256 of each symbology file by `<root>/<file name>`.
+- **Fails closed on its format.** The parser reads the `symbology.resolve` shape the docs give (the page "Symbology" in
+  Databento's standards and conventions, section "Batch support files", and the `symbology.resolve` reference):
+  `result` of `{ d0, d1, s }` entries, with `status` 0 and `message` OK, empty `partial` and `not_found`. It accepts
+  `stype_out` of `instrument_id` (keys are raw symbols) or `raw_symbol` (keys are ids) and refuses anything else, a
+  parent-symbol key such as `ES.FUT`, a bad date, or two raw symbols for one id on one day. `symbology.csv` is never
+  read: its columns are not documented.
+
+**Verify at the first real run** (the docs do not confirm them): that the file's `d1` is exclusive (the docs sample
+chains one entry's `d1` to the next `d0`, and the parser reads `[d0, d1)`); what a job requested with `stype_in=parent`
+puts in `symbology.json` (the docs say only that a parent request resolves to instrument ids; if its keys are the parent
+symbol, the parser refuses the file by name, and the fix is a separate change); and whether `.symbology.json` is in
+every job's listing. Any of these fails with a named error, never a silent pass.
 
 ## 3. Output format
 

@@ -20,6 +20,7 @@ const path = require('path');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const futures = require('../../src/backtest/futuresdata');
+const { parseSymbology } = require('../../src/backtest/futuressymbology');
 
 const BASE_URL = 'https://hist.databento.com/v0';
 const DATASET = 'GLBX.MDP3';
@@ -42,6 +43,9 @@ const HELP = `Usage: node scripts/data/fetch-databento-futures.js --to <YYYY-MM-
                          ohlcv-1m: billed once at submit, its files can be downloaded again for 30 days)
   --resume               keep raw files that already arrived, delete leftover .part files, and price and download
                          only the missing requests (the spend ledger in <out>.raw/spend.json carries over)
+  --symbology-only       download each saved batch job's .symbology.json beside its raw data file (needs the key and
+                         jobs.json; submits nothing, bills nothing; give the same --from, --to and --roots as the
+                         fetch); then --convert-only cross-checks every outright bar against them
   --convert-only         no key, no pricing, no download: rebuild <out> from a complete <out>.raw (after a failed
                          conversion; give the same --from, --to and --roots as the fetch)
   --help
@@ -75,6 +79,7 @@ function parseArgs(argv) {
     else if (a === '--resume') o.resume = true;
     else if (a === '--no-batch') o.noBatch = true;
     else if (a === '--convert-only') o.convertOnly = true;
+    else if (a === '--symbology-only') o.symbologyOnly = true;
     else if (takes.has(a)) {
       if (i + 1 >= argv.length) throw new Error(`${a} needs a value`);
       o[a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = argv[++i];
@@ -88,8 +93,14 @@ function resolveOptions(o, now = Date.now(), dataRoot = DATA_ROOT) {
   o = { from: DEFAULT_FROM, roots: ROOTS, out: path.join(dataRoot, 'cme'), ...o };
   if (o.convertOnly && o.priceOnly) throw new Error('--convert-only and --price-only cannot be used together');
   if (o.convertOnly && o.resume) throw new Error('--convert-only and --resume cannot be used together');
+  if (o.symbologyOnly) {
+    for (const [flag, on] of [['--price-only', o.priceOnly], ['--convert-only', o.convertOnly],
+      ['--resume', o.resume], ['--no-batch', o.noBatch]]) {
+      if (on) throw new Error(`--symbology-only and ${flag} cannot be used together`);
+    }
+  }
   let maxCost = 0;
-  if (!o.convertOnly) {
+  if (!o.convertOnly && !o.symbologyOnly) {
     if (o.maxCostUsd === undefined) throw new Error('--max-cost-usd is required (at most 199)');
     maxCost = Number(o.maxCostUsd);
     if (!/^\d+(\.\d+)?$/.test(String(o.maxCostUsd)) || !(maxCost > 0)) {
@@ -115,6 +126,7 @@ function resolveOptions(o, now = Date.now(), dataRoot = DATA_ROOT) {
   return {
     from, to, maxCost, roots, out,
     priceOnly: Boolean(o.priceOnly), convertOnly: Boolean(o.convertOnly), resume: Boolean(o.resume),
+    symbologyOnly: Boolean(o.symbologyOnly),
     batch: !o.noBatch,
   };
 }
@@ -354,7 +366,7 @@ function createClient({
      * Streams one batch file to `dest.part`, checks its size and, when the list gives `sha256:<hex>`, its hash, then
      * renames it. Re-downloading a batch file is free for 30 days, so a failure is retried up to MAX_ATTEMPTS times.
      */
-    async downloadFile(file, dest) {
+    async downloadFile(file, dest, { requireHash = false } = {}) {
       const name = redact(String(file && file.filename));
       let url;
       try {
@@ -369,9 +381,12 @@ function createClient({
         throw new Error(`Databento gave a batch file URL that is not under ${BATCH_PATH} on a Databento host ` +
           `(${redact(url.hostname)}); not downloaded`);
       }
+      const wanted = /^sha256:([0-9a-f]{64})$/i.exec(String(file.hash));
+      if (requireHash && !wanted) {
+        throw new Error(`Databento's file list gives no usable sha256 for ${name}; not downloaded`);
+      }
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       const part = `${dest}.part`;
-      const wanted = /^sha256:([0-9a-f]{64})$/i.exec(String(file.hash));
       let last = 'no attempt made';
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         const got = await once(url, { method: 'GET' }, DOWNLOAD_TIMEOUT_MS);
@@ -387,7 +402,7 @@ function createClient({
             }
             if (wanted && got2.sha256 !== wanted[1].toLowerCase()) throw new Error('sha256 differs from the file list');
             fs.renameSync(part, dest);
-            return { bytes: got2.bytes, hashChecked: Boolean(wanted) };
+            return { bytes: got2.bytes, hashChecked: Boolean(wanted), sha256: got2.sha256 };
           } catch (err) {
             fs.rmSync(part, { force: true });
             last = `batch file download failed: ${describeError(err, redact)}`;
@@ -404,6 +419,35 @@ function createClient({
 
 const emptyOrMissing = (dir) => !fs.existsSync(dir) || fs.readdirSync(dir).length === 0;
 
+const keyOfRequest = (r) => `${r.root}/${r.name}`;
+const symbologyNameOf = (r) => r.name.replace(/\.csv$/, '.symbology.json');
+
+/**
+ * The parsed symbology file of every ohlcv-1m request (issue #484), or null when none was downloaded (the conversion
+ * then runs without the cross-check and the manifest says so). Some files but not all is refused: a half-checked
+ * dataset must not look checked. Returns { byKey, hashes } with the sha256 of each file, computed from its bytes.
+ */
+function loadSymbologyFiles(requests, rawDir, log) {
+  const wanted = requests.filter((r) => r.schema === 'ohlcv-1m');
+  const file = (r) => path.join(rawDir, r.root, symbologyNameOf(r));
+  const present = wanted.filter((r) => fs.existsSync(file(r)));
+  if (present.length === 0) return null;
+  const missing = wanted.find((r) => !present.includes(r));
+  if (missing) {
+    throw new Error(`${path.join(missing.root, symbologyNameOf(missing))} is missing from ${path.basename(rawDir)}; ` +
+      'run --symbology-only again, or move every .symbology.json away to convert without the cross-check');
+  }
+  const byKey = new Map();
+  const hashes = {};
+  for (const r of present) {
+    const parsed = parseSymbology(fs.readFileSync(file(r), 'utf8'), `${r.root}/${symbologyNameOf(r)}`);
+    byKey.set(keyOfRequest(r), parsed);
+    hashes[`${r.root}/${symbologyNameOf(r)}`] = parsed.sha256;
+  }
+  log(`cross-checking ohlcv-1m bars against ${present.length} symbology files`);
+  return { byKey, hashes };
+}
+
 /** Converts the raw files in `rawDir` into the dataset in `settings.out`. `fetchInfo` goes into the manifest. */
 function convertRaw(settings, requests, rawDir, fetchInfo, log = () => {}) {
   const raw = (r) => path.join(rawDir, r.root, r.name);
@@ -414,6 +458,11 @@ function convertRaw(settings, requests, rawDir, fetchInfo, log = () => {}) {
   settlements.dropped = {};
   const bars = new Map();
   bars.dropped = 0;
+  const symbology = loadSymbologyFiles(requests, rawDir, log);
+  if (symbology !== null) {
+    bars.symbologyFiles = symbology.hashes;
+    bars.crossChecked = 0;
+  }
   for (const root of settings.roots) {
     const mine = requests.filter((r) => r.root === root);
     const lines = (schema) => mine.filter((x) => x.schema === schema).map((x) => futures.readLines(raw(x)));
@@ -431,7 +480,9 @@ function convertRaw(settings, requests, rawDir, fetchInfo, log = () => {}) {
       log(`${root}: ${defsOfRoot.reused.count} instrument ids reused over time, ` +
         `${defsOfRoot.reused.everOutright.length} of them an outright at some time (listed in the manifest)`);
     }
-    for (const chunk of lines('ohlcv-1m')) futures.addBars(chunk, defsOfRoot, bars);
+    mine.filter((x) => x.schema === 'ohlcv-1m').forEach((x) => {
+      futures.addBars(futures.readLines(raw(x)), defsOfRoot, bars, symbology && symbology.byKey.get(keyOfRequest(x)));
+    });
     const st = futures.loadSettlements(lines('statistics')[0], defsOfRoot);
     settlements.push(...st);
     settlements.notFinal = (settlements.notFinal || 0) + st.notFinal;
@@ -601,6 +652,77 @@ function selectBatchDataFile(list, schema, jobId) {
 }
 
 /**
+ * The symbology file of a finished batch job (issue #484): the one file ending `.symbology.json`. None, or more than
+ * one, stops the run. When the list also holds the data file, both must share the same `<prefix>`, so the symbology
+ * belongs to the data it will check. (`symbology.csv` is never selected: its columns are not documented.)
+ */
+function selectBatchSymbologyFile(list, schema, jobId) {
+  const all = Array.isArray(list) ? list.filter((f) => f && typeof f.filename === 'string') : [];
+  const found = all.filter((f) => f.filename.toLowerCase().endsWith('.symbology.json'));
+  if (found.length !== 1) {
+    throw new Error(`batch job ${jobId} lists ${found.length} files ending .symbology.json, expected 1; ` +
+      'nothing downloaded');
+  }
+  const dataSuffix = `.${schema}.csv`;
+  const data = all.filter((f) => f.filename.toLowerCase().endsWith(dataSuffix));
+  const prefixOf = (name, suffix) => name.slice(0, name.length - suffix.length);
+  if (data.length === 1 &&
+    prefixOf(data[0].filename, dataSuffix) !== prefixOf(found[0].filename, '.symbology.json')) {
+    throw new Error(`batch job ${jobId}: the symbology file ${found[0].filename.slice(0, 100)} does not share a ` +
+      'prefix with the data file; nothing downloaded');
+  }
+  return found[0];
+}
+
+/**
+ * --symbology-only (issue #484): for each saved ohlcv-1m job in jobs.json, downloads its `.symbology.json` next to the
+ * raw data file. It never submits a job and never prices or bills anything (the spend ledger is not opened): a
+ * re-download of a finished job's files is free for 30 days. A job that is missing, expired or not done, or a file
+ * missing from the listing, stops it with a message. Size and sha256 are checked before the rename. A file already
+ * saved is kept. Returns the files as [{ key, bytes, sha256, kept }].
+ */
+async function fetchSymbology({ client, requests, rawDir, log }) {
+  const jobsFile = path.join(rawDir, JOBS_FILE);
+  if (!fs.existsSync(jobsFile)) {
+    throw new Error(`${path.basename(rawDir)}/${JOBS_FILE} not found: there are no saved batch jobs to download ` +
+      'from; nothing submitted, nothing billed');
+  }
+  const jobs = openJobs(rawDir);
+  const wanted = requests.filter((r) => r.schema === 'ohlcv-1m');
+  for (const r of wanted) {
+    if (!jobs.get(keyOfRequest(r))) {
+      throw new Error(`no saved batch job for ${keyOfRequest(r)} in ${JOBS_FILE}; nothing submitted, nothing billed`);
+    }
+  }
+  const out = [];
+  let listed = null;
+  for (const r of wanted) {
+    const key = keyOfRequest(r);
+    const dest = path.join(rawDir, r.root, symbologyNameOf(r));
+    if (fs.existsSync(dest)) {
+      log(`kept ${path.join(r.root, symbologyNameOf(r))} (already downloaded)`);
+      out.push({ key, kept: true, sha256: crypto.createHash('sha256').update(fs.readFileSync(dest)).digest('hex') });
+      continue;
+    }
+    const id = jobs.get(key).id;
+    listed = listed || await client.listJobs();
+    const job = Array.isArray(listed) ? listed.find((j) => j && j.id === id) : undefined;
+    if (!job) throw new Error(`batch job ${id} for ${key} is not in the job list; nothing submitted, nothing billed`);
+    if (job.state === 'expired') {
+      throw new Error(`batch job ${id} for ${key} expired (files are kept 30 days), so its symbology cannot be ` +
+        'downloaded; nothing submitted, nothing billed (a new job would be billed again)');
+    }
+    if (job.state !== 'done') throw new Error(`batch job ${id} for ${key} is ${job.state}, not done; try again later`);
+    const file = selectBatchSymbologyFile(await client.listFiles(id), r.schema, id);
+    const got = await client.downloadFile(file, dest, { requireHash: true });
+    log(`downloaded ${path.join(r.root, symbologyNameOf(r))} from job ${id}: ${got.bytes} bytes, sha256 checked ` +
+      '(no new spend: the ledger is not touched)');
+    out.push({ key, kept: false, bytes: got.bytes, sha256: got.sha256 });
+  }
+  return out;
+}
+
+/**
  * Runs the whole job and returns { total, requests, manifest }. `deps` (tests) can set client, apiKey, now, log.
  * With --convert-only it makes no request and needs no key: it rebuilds <out> from a complete <out>.raw.
  */
@@ -630,6 +752,11 @@ async function run(options, deps = {}) {
   const apiKey = deps.apiKey !== undefined ? deps.apiKey : process.env.DATABENTO_API_KEY;
   if (!apiKey) throw new Error('DATABENTO_API_KEY is not set');
   const client = deps.client || createClient({ apiKey });
+  if (settings.symbologyOnly) {
+    const files = await fetchSymbology({ client, requests, rawDir, log });
+    log(`symbology files: ${files.length} (rebuild with --convert-only to cross-check the bars)`);
+    return { total: 0, requests, manifest: null, symbology: files };
+  }
   const nowMs = () => (deps.now === undefined ? Date.now() : deps.now);
   const ledger = openLedger(rawDir);
   const jobs = openJobs(rawDir);
@@ -749,5 +876,6 @@ if (require.main === module) {
 
 module.exports = {
   parseArgs, resolveOptions, planRequests, requestParams, createClient, run, redactor, httpsFetch, openLedger,
-  openJobs, waitForJob, checkAvailable, selectBatchDataFile, MAX_COST_CEILING_USD,
+  openJobs, waitForJob, checkAvailable, selectBatchDataFile, selectBatchSymbologyFile,
+  loadSymbologyFiles, MAX_COST_CEILING_USD,
 };

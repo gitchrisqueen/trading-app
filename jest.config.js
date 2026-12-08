@@ -331,6 +331,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // CME symbology cross-check (issue #484): measured 100 / 96 / 100 / 100.
+        "**/src/backtest/futuressymbology.js": {
+            "statements": 99,
+            "branches": 94,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/holdout.js": {
             "statements": 98,
             "branches": 94,
