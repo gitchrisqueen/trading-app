@@ -22,6 +22,10 @@ Backtest only: nothing places an order or talks to an exchange.
 }
 ```
 
+This shows the config's keys over the whole research window. The pre-registered runs are the walk-forward's windows,
+each at most 12 months (below): do not run one `ota` replay over the six years. Measured on synthetic data (see "Cost
+of an `ota` run"), a single year replays in about two minutes, while the six-year window did not finish in 50 minutes.
+
 ## The config
 
 - `cmeFutures.dataset` is the folder `scripts/data/fetch-databento-futures.js` wrote (its top-level `manifest.json`,
@@ -245,6 +249,21 @@ timeout --signal=TERM 24h \
 The six walk-forwards can run. The scoring cannot complete until the doubled-cost re-run of a futures walk-forward
 exists (#473); [eval-futures-score.md](eval-futures-score.md) says the same.
 
+### Cost of an `ota` run (synthetic data, measured on 2026-12-08, not reproduced by CI)
+
+On a generated random-walk ES dataset of 2,427,480 held 1-minute bars (2018-12-01 to 2025-12-01), on a loaded
+shared host: loading the series took 23.9 s without the setups and 39.8 s with them (1,759 records; the setups add about
+400 MB of live heap, peak resident memory 1.67 GB either way). A replay of 345,060 bars (one year) took 127 s and
+660 MB. The six-year replay did not finish in 50 minutes. Real data will differ. When a timer starts an `ota` run, give it a
+wall-clock limit; Node's default heap limit is enough for a 12-month window but not tested for more.
+
+### When the gap handler fails
+
+The run stops with an error whose message starts `The opening-gap handler failed at <minute>`. The run folder holds
+`error.json` with that message, the simulated time and the bars replayed; the gap counts are not kept on a failure. The
+engine logs the underlying error on its error output (always, whatever the debug setting), which the `2>&1 | tee` of the
+commands below writes to the cell's log under `fsd-logs/`. The trial is recorded as failed in the ledger.
+
 ## Daily points (issue #465)
 
 The futures scoring wants the daily USD returns at CME trade-date closes, annualised with sqrt(252)
@@ -253,8 +272,8 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
 `src/backtest/futuresdaily.js`.
 
 - A futures run's daily points are its start, then the 16:00 CT close of each trade date that has a 1-minute bar in the
-  run's window. The data says which days had a session, so a closed day has no point, while an abbreviated holiday session and a
-  short session each have one
+  run's window. The data says which days had a session, so a closed day has no point, while an abbreviated holiday
+  session and a short session each have one
   (the account is marked at the last bar that closed at or before the close). The run's report (`metrics.json`, the
   daily returns that feed the weekly series) uses the same points and sqrt(252).
 - A window edge that is not a trade-date close adds no point: the window's last return ends at its last close, named
