@@ -109,7 +109,8 @@ contract. The pre-registered layout (section 4) is:
 
 That gives 22 folds; fold 1 trains 2019-05-01 to 2020-05-01 and tests to 2020-08-01, fold 22 tests 2025-08-01 to
 2025-11-01 (a test checks it). This example shows the layout only; the six configs that will be run, with every key
-of sections 1 to 5, are #440's (F8).
+of sections 1 to 5, are in `backtests/futures-sd/` (`fsd-<root>-<preset>.walkforward.json`, #440, F8). A unit test
+parses the pre-registration and checks every config against it.
 
 - Folds start at 00:00 UTC on the first of a month. An edge can fall inside a Globex session; a trade belongs to the
   window in which it enters.
@@ -150,8 +151,8 @@ and its trade-date daily bars; the run keys them by `orderTime`, the close of th
 
 ## Not done here
 
-- The trade-date daily points the futures scoring joins on (#465), the random-entry baselines on a linear contract
-  (#466) and one equity check across the six cells (#467).
+- The trade-date daily points the futures scoring joins on (#465) and the random-entry baselines on a linear contract
+  (#466). The futures scoring refuses a cell whose starting equity is not USD 1,000,000 (#467).
 - A trade that spans a roll has the limits #469 lists for the dated run: the size of a stop placed before the roll is
   not redone, a stop moved after the roll can be named a trail, and price-R excursions mix two contracts' prices. The
   futures run shares that code; #469 covers both.

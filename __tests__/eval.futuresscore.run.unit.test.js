@@ -17,6 +17,7 @@ const crypto = require('crypto');
 
 const {CSV_HEADER} = require('../src/backtest/barstore');
 const F = require('../src/backtest/futuresscore');
+const R = require('../src/backtest/riskbar-read');
 const trials = require('../src/backtest/trials');
 const wft = require('../src/backtest/walkforward-trials');
 const {configHash, windowPurpose} = require('../src/backtest/walkforward');
@@ -79,7 +80,9 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
             trial: trialFor(purpose('train'))});
         await runFromConfig(config(split, s.end), {out: runs, runId: 'f01-test-c01',
             trial: trialFor(purpose('test'))});
-        const wfConfig = {base: config(split, s.end)};
+        // The BTC-format fixture stands in for a futures cell, so its walk-forward config states the pre-registered
+        // USD equity (#467); the test runs' own configs state none, which the check allows
+        const wfConfig = {base: Object.assign(config(split, s.end), {startingEquity: 1000000})};
         const folds = [{fold: 1, test_from: iso(split), test_to: iso(s.end), flat: false, selected: 'c01',
             test: {run_id: 'f01-test-c01'}}];
         for (const [name, value] of Object.entries({config: wfConfig, folds,
@@ -155,6 +158,39 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
         }
         expect(read(Object.assign({}, row, {run_id: '../x'}))).toBeNull();
     }, 180000);
+
+    test('a cell that does not start with USD 1,000,000 stops the scoring (#467)', () => {
+        // The folder is bound to its config by hash, in the ledger and in the doubled-cost file, so the config read
+        // is changed here, after those checks, to see that readCell refuses it
+        const real = R.readWalkForward;
+        const withEquity = (startingEquity) => jest.spyOn(R, 'readWalkForward').mockImplementation((...args) => {
+            const source = real(...args);
+            const base = Object.assign({}, source.config.base, {startingEquity});
+            if (startingEquity === undefined) delete base.startingEquity;
+            return Object.assign({}, source, {config: Object.assign({}, source.config, {base})});
+        });
+        try {
+            withEquity(500000);
+            expect(() => F.scoreFuturesCells(specs(), options()))
+                .toThrow(/es-daily starts with a walk-forward startingEquity of 500000, not USD 1000000/);
+            R.readWalkForward.mockRestore();
+            withEquity(undefined);
+            expect(() => F.scoreFuturesCells(specs(), options())).toThrow(/startingEquity of null, not USD 1000000/);
+        } finally {
+            R.readWalkForward.mockRestore();
+        }
+        expect(() => F.scoreFuturesCells(specs(), options())).not.toThrow();
+    }, 180000);
+
+    test('a test run that states another starting equity is refused; one that states none is not (#467)', () => {
+        const cell = {key: 'nq-hourly'};
+        const base = {base: {startingEquity: 1000000}};
+        expect(() => F.checkStartingEquity(cell, base, [{fold: 1, starting_equity: 1000000}, {fold: 2}])).not.toThrow();
+        expect(() => F.checkStartingEquity(cell, base, [{fold: 1, starting_equity: 1000000},
+            {fold: 7, starting_equity: 2000000}]))
+            .toThrow(/nq-hourly starts with a test run \(fold 7\) startingEquity of 2000000/);
+        expect(() => F.checkStartingEquity(cell, {}, [])).toThrow(expect.objectContaining({code: 'EQUITY'}));
+    });
 
     test('a cell whose log, doubled-cost output or walk-forward cannot be read stops the scoring', () => {
         const bad = specs();

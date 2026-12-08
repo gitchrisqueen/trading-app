@@ -75,7 +75,8 @@ applicable" case here: the test always has four parameter sets.
 
 ## Limits
 
-- The six configs under `backtests/futures-sd/` are part 2 of #440. The run path that writes the walk-forwards is #458.
+- The six configs are under `backtests/futures-sd/` (`fsd-<root>-<preset>.walkforward.json`); a unit test checks them
+  against the pre-registration. The run path that writes the walk-forwards is #458.
 - The daily points of a cell come from its test runs as `riskbar-read.js` reads them. The pre-registration wants CME
   trade-date closes; until the futures run path writes its daily series that way, the series are whatever the folders hold.
 - A7's random entry reads each test window's bars through `baselines.costSettings`, which supports inverse contracts only
@@ -83,5 +84,7 @@ applicable" case here: the test always has four parameter sets.
   code 2 is the expected result on real futures folders today (#466).
 - A8 is defined per instrument, so it is computed for each instrument and for the pooled result, not for a single cell.
 - B2 adds the cells' columns by parameter-set number (c01 to c04) and checks only that every cell ran the same number of
-  sets and the same training windows. The six configs must list the grid in the same order (part 2 of #440 tests this).
-- Every cell is assumed to start every window with the same equity; the combined return does not depend on the amount.
+  sets and the same training windows. The six configs list the grid in the same order (a unit test checks it).
+- Every cell must start every window with USD 1,000,000 (#467). A cell whose walk-forward config states another
+  `startingEquity`, or none, or whose test run states another, stops the scoring with code `EQUITY`; the six configs
+  carry the value and a unit test checks it against the document.

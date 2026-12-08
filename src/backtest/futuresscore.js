@@ -368,6 +368,31 @@ function trainingOf(wf, config) {
 }
 
 /**
+ * Refuse a cell whose starting equity is not the pre-registered USD 1,000,000 (issue #467). The combined account adds
+ * the cells' USD P&L over their summed equity and weights the cells equally, which is only fair when every cell starts
+ * every window with the same equity. Two reads: the walk-forward's own config (the one the run hashes and the
+ * freeze records) must state it, and each test run's config must state it too (a futures run always does; the
+ * fixtures of the BTC format state none, and only a stated value that differs is refused there).
+ * @param {{key}} cell
+ * @param {Object} wfConfig  the walk-forward's config.json
+ * @param {Array<{fold, starting_equity}>} foldInputs  one per test run
+ */
+function checkStartingEquity(cell, wfConfig, foldInputs) {
+    const refuse = (what, value) => {
+        throw new FuturesScoreError(`${cell.key} starts with ${what} ${JSON.stringify(value)}, not USD ` +
+            `${START_EQUITY_USD}: the combined account needs the same starting equity in every cell ` +
+            `(pre-registration section 1)`, 'EQUITY');
+    };
+    const base = wfConfig && wfConfig.base ? wfConfig.base.startingEquity : undefined;
+    if (base !== START_EQUITY_USD) refuse('a walk-forward startingEquity of', base === undefined ? null : base);
+    for (const f of foldInputs) {
+        if (f.starting_equity !== undefined && f.starting_equity !== START_EQUITY_USD) {
+            refuse(`a test run (fold ${f.fold}) startingEquity of`, f.starting_equity);
+        }
+    }
+}
+
+/**
  * Read one cell: its walk-forward folder, doubled-cost output and log, as `readWalkForwardCell` does for one
  * walk-forward, and what the pooled criteria need besides: the random entry of each test run, the weekly series, the
  * training columns, the joined USD daily series and the same for the doubled-cost runs. Reads only.
@@ -389,6 +414,7 @@ function readCell(cell, spec, options) {
     const doubled = R.readWalkForwardCosts2x(source, spec.costs2x, {loadHistory});
     const seedCount = options.seeds === undefined ? stitched.SEEDS : options.seeds;
     const wf = read.wf;
+    checkStartingEquity(cell, source.config, read.foldInputs);
     return {
         key: cell.key, root: cell.root, preset: cell.preset, id: wf.id, config12: wf.config12,
         folds: wf.folds, candidates: wf.candidates, periods: read.periods, halts: read.halts,
@@ -514,6 +540,7 @@ function renderLines(result) {
 
 module.exports = {
     scoreFuturesCells, scoreCells, scoreGroup, readCell, ledgerContext, combineAccounts, sumWeekly, pooledTrades,
-    criterionA8, criterionB1, criterionB2, criterionB3, criteriaC, renderLines, benchmarkReader, trainingOf,
-    FuturesScoreError, CELLS, ROOTS, PRESETS, DAYS_PER_YEAR, START_EQUITY_USD, FUTURES_SCORE_VERSION, PREREGISTRATION,
+    criterionA8, checkStartingEquity, criterionB1, criterionB2, criterionB3, criteriaC, renderLines, benchmarkReader,
+    trainingOf, FuturesScoreError, CELLS, ROOTS, PRESETS, DAYS_PER_YEAR, START_EQUITY_USD, FUTURES_SCORE_VERSION,
+    PREREGISTRATION,
 };

@@ -1,0 +1,54 @@
+{
+  "family": "fsd-es-daily",
+  "purpose": "Futures S/D test: ES daily cell, 4-set grid (preregistration-futures.md)",
+  "base": {
+    "cmeFutures": {
+      "dataset": "data/cme",
+      "root": "ES",
+      "feePerSideUsd": 2.3
+    },
+    "timeframes": "daily",
+    "marketSetup": "spec",
+    "contextRules": "spec",
+    "zoneDetection": "spec",
+    "freshnessRules": "spec",
+    "scoringRules": "spec",
+    "sizingMode": "spec",
+    "exitRules": "spec",
+    "scoreMode": "ota",
+    "exitPlan": "plan1",
+    "trailMode": "off",
+    "stopBufferTicks": 2,
+    "otaLimitMinScore": 9,
+    "otaConfirmMinScore": 8,
+    "otaProfitFullR": 3,
+    "otaProfitPartR": 2,
+    "otaStackGapFraction": 0.5,
+    "broker": {
+      "fillRule": "trade_through",
+      "sameBarMode": "pessimistic",
+      "restingGapFill": "limit",
+      "slippageTicks": 2
+    },
+    "startingEquity": 1000000
+  },
+  "from": "2019-05-01",
+  "to": "2025-12-01",
+  "mode": "rolling",
+  "trainMonths": 12,
+  "testMonths": 3,
+  "selection": "profit_score",
+  "minTrainTrades": 30,
+  "minTrainExpectancyR": 0,
+  "maxCandidates": 4,
+  "grid": {
+    "otaTimeMaxBars": [
+      6,
+      3
+    ],
+    "stopBufferAtr": [
+      0.1,
+      0.25
+    ]
+  }
+}

@@ -380,7 +380,8 @@ function readWalkForwardCell(wfDir, costs2xDir, options) {
         const bars = (options.loadHistory || HistoricalDataConnector.loadHistory)({manifestPath: config.data.manifest,
             from: win.from_ms, to: win.to_ms, holdout: {purpose: 'research'}});
         foldInputs.push({fold: win.fold, bars, settings: baselines.costSettings(config), trades: scored,
-            trial_id: test.trial_id, run_id: test.run_id, ledger_sha256: test.ledger_sha256});
+            trial_id: test.trial_id, run_id: test.run_id, ledger_sha256: test.ledger_sha256,
+            starting_equity: config.startingEquity});
     }
     return {id, wf, rows, tw, halts, c2, c2Text, periods, trades, trades2, foldInputs, checkLists, configChecks};
 }
