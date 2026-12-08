@@ -26,7 +26,7 @@ The module checks names and times, not sizes or prices: `rollCost` does not test
 ## Fetching the history
 
 ```bash
-npm run fetch:deribit -- --dated --from 2019-05-01 --to 2025-12-01
+npm run fetch:deribit -- --dated --from 2018-12-01 --to 2025-12-01
 ```
 
 `--dated` turns a research range into the contracts it needs (`datedPlan` in `src/backtest/dateddata.js`, from the roll rule above) and fetches each with the ordinary 1-minute path: `public/get_tradingview_chart_data`, one CSV per month and one `manifest.json` per contract under `data/deribit/<contract>/1/` (gitignored). It needs `--from` and `--to`, takes 1-minute candles only and cannot be combined with `--instrument`, `--instruments` or `--out`. It writes no funding file: dated futures have none.
