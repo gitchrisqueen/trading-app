@@ -18,10 +18,11 @@
 
 const {backAdjust} = require('./backadjust');
 const {sessionBounds} = require('./cmesessions');
+const {FUTURES_BOUNDARY_MS} = require('./futuresguard');
 const {PRODUCTS, parseSymbol, assertFacts, perSideFee, FEES} = require('./cmecontracts');
 
-/** First instant of the futures holdout (2025-12-01 00:00 UTC). No bar at or after it is read. */
-const FUTURES_HOLDOUT_MS = Date.UTC(2025, 11, 1);
+/** First instant of the futures holdout (2025-12-01 00:00 UTC), the boundary of futuresguard.js. */
+const FUTURES_HOLDOUT_MS = FUTURES_BOUNDARY_MS;
 /**
  * The reference minute of a roll is the last minute both contracts have a bar before the new session opens. Across a
  * weekend that is about 49 hours back and across a holiday weekend about 73, so backadjust's 60-minute default is far
