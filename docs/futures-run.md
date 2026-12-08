@@ -337,6 +337,7 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
   random entry of the futures scoring read its fee per contract, its slippage in ticks and the held contract's raw
   prices.
   The futures scoring refuses a cell whose starting equity is not USD 1,000,000 (#467).
-- A trade that spans a roll has the limits #469 lists for the dated run: the size of a stop placed before the roll is
-  not redone, a stop moved after the roll can be named a trail, and price-R excursions mix two contracts' prices. The
-  futures run shares that code; #469 covers both.
+- A trade that spans a roll (issue #469, shared with the dated run, [dated-futures.md](dated-futures.md), "Rolls"):
+  the contracts are linear, so a resting entry and an open position keep their risk in USD when the roll shifts their
+  prices, and nothing is resized. A stop edited after the roll is compared with the plan in the entry's contract, and
+  excursions read every price as raw plus the offset of the contract held at its time.

@@ -35,6 +35,7 @@ const dateddata = require('./dateddata');
 const holdout = require('./holdout');
 const {validateSpec} = require('./instruments');
 const {BTC_DATED, rollCost} = require('./datedfutures');
+const {parseUid, splitLabel} = require('./tradelog');
 
 /** The logical instrument the engine trades: the continuous series of the held dated contracts. */
 const INSTRUMENT = 'BTC-DATED';
@@ -179,6 +180,27 @@ class DatedBroker extends SimBroker {
         return {size: size, fee: cost.fee, slippage: cost.slippage, cost: cost.cost, gap: cost.gap, fills: fills};
     }
 
+    /**
+     * Set a new amount on each resting entry order of the instrument that has not filled at all (issue #469): an
+     * order whose label ends in `entry`, not reduce-only. `sizeFor(order)` gives the new amount, or null to leave it.
+     * @returns {Array<{label: string, from: number, to: number}>} the orders changed
+     */
+    resizeRestingEntries(instrument, sizeFor) {
+        const changed = [];
+        for (const o of this._orders.values()) {
+            if (o.instrument_name !== instrument || !this._isActive(o) || o.reduce_only || o.filled_amount > 0 ||
+                splitLabel(o.label).role !== 'entry') {
+                continue;
+            }
+            const amount = sizeFor(o);
+            if (amount !== null && amount !== o.amount) {
+                changed.push({label: o.label, from: o.amount, to: amount});
+                o.amount = amount;
+            }
+        }
+        return changed;
+    }
+
     /** Move the price of every resting order of the instrument by `delta` (a whole number of ticks). */
     shiftResting(instrument, delta) {
         if (delta === 0) {
@@ -316,9 +338,41 @@ class DatedConnector extends HistoricalDataConnector {
             newPrice: at.newPrice, from: from, to: to});
         const newOffset = s.tickOffset[i];
         this.broker.shiftResting(this.instrument, this._offset - newOffset);
+        const resized = this._resizeEntries(this._offset, newOffset);
         this.rollLog.push({effective_ms: s.time[i], at_ms: roll.atMs, from: from, to: to,
             ref_time_ms: roll.refTimeMs, from_price: at.oldPrice, to_price: at.newPrice, gap: roll.gap,
-            tick_gap: roll.tickGap, offset_after: newOffset, booked: booked});
+            tick_gap: roll.tickGap, offset_after: newOffset, booked: booked, entries_resized: resized});
+    }
+
+    /**
+     * Keep the planned risk of each resting entry at a roll (issue #469). The engine sized the entry from its planned
+     * entry and stop (the bracket uid's prices, in its own space) at the old contract's raw prices; on the new
+     * contract both raw prices move by the offset change. On an inverse contract the risk in the settlement currency
+     * is `amount x |1/entry - 1/stop|`, so it changes with the level: the amount is scaled back to the planned risk,
+     * rounded down to the contract size (one contract at least). On a linear contract the risk is
+     * `amount x |entry - stop|`, which a shift does not change: nothing is resized.
+     * @returns {Array<{label: string, from: number, to: number}>}
+     */
+    _resizeEntries(oldOffset, newOffset) {
+        const cfg = this.broker.getInstrumentSpec(this.instrument);
+        if (!cfg.inverse || oldOffset === newOffset) {
+            return [];
+        }
+        return this.broker.resizeRestingEntries(this.instrument, (o) => {
+            const plan = parseUid(splitLabel(o.label).uid);
+            if (plan.entry === null || plan.stop === null || plan.entry === plan.stop) {
+                return null;
+            }
+            const risk = (offset) => Math.abs(1 / (plan.entry - offset) - 1 / (plan.stop - offset));
+            const exact = o.amount * risk(oldOffset) / risk(newOffset);
+            return Math.max(cfg.contractSize, Math.floor(exact / cfg.contractSize + 1e-9) * cfg.contractSize);
+        });
+    }
+
+    /** Each request record also holds the offset the connector converted its prices with (issue #469). */
+    _record(method, args) {
+        super._record(method, args);
+        this.requests[this.requests.length - 1].offset = this._offset;
     }
 
     // ---------------------------------------------------------------- prices between the two spaces
@@ -439,7 +493,7 @@ function summarise(connector) {
         reference_time: new Date(r.ref_time_ms).toISOString(), from_price: r.from_price, to_price: r.to_price,
         gap: r.gap, tick_gap: r.tick_gap, offset_after: r.offset_after, position: r.booked ? r.booked.size : 0,
         fee_btc: r.booked ? r.booked.fee : 0, slippage_btc: r.booked ? r.booked.slippage : 0,
-        cost_btc: r.booked ? r.booked.cost : 0,
+        cost_btc: r.booked ? r.booked.cost : 0, entries_resized: r.entries_resized || [],
     }));
     const sum = (key) => rolls.reduce((a, r) => a + r[key], 0);
     const s = connector.series;
