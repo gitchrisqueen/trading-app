@@ -173,10 +173,10 @@ timeout --signal=TERM 24h npm run backtest:walkforward -- backtests/futures-sd/f
 ```
 
 Do not pass `--quiet`: the scoring reads the log (`docs/eval-futures-score.md`). If a cell stops (`DATA_CHANGED`,
-`SHA_MISMATCH`, `CALENDAR`, a kill), its folder says `failed`, every trial it wrote stays in the ledger and counts toward
-N, and the pre-registration allows one `-a2` re-run, only for a cause outside the strategy and the code
+`SHA_MISMATCH`, `CALENDAR`, a kill), its folder says `failed`, every trial it wrote stays in the ledger and counts
+toward N, and the pre-registration allows one `-a2` re-run, only for a cause outside the strategy and the code
 ([backtest-walkforward.md](backtest-walkforward.md), "A failure in window N"). Scoring a cell also needs its
-doubled-cost run and random-entry baselines, which cannot be made for a futures walk-forward yet (#473, #466 below).
+doubled-cost run (#473) and random-entry baselines (#466), which cannot be made for a futures walk-forward yet.
 
 ## Not done here
 
