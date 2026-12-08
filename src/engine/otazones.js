@@ -11,8 +11,8 @@
 
 const zones = require('./zones');
 
-// Parameter P7 (rule 3.3): a farther zone stacks when its proximal line is within this fraction of the inner zone's
-// height of that zone's distal line. Research default, untested. Not in DEFAULT_PARAMS: a new default there would
+// Parameter P7 (rule 3.3): a farther zone stacks when its proximal line is within this fraction of the stack's current
+// outer zone's height of that zone's distal line. Research default, untested. Not in DEFAULT_PARAMS: a new default there would
 // change every recorded parameter hash. A run overrides it as `otaStackGapFraction`.
 const DEFAULT_STACK_GAP_FRACTION = 0.5;
 
