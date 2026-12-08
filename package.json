@@ -26,6 +26,7 @@
     "fetch:deribit:all": "node scripts/data/fetch-deribit-history.js --instruments BTC-PERPETUAL,ETH-PERPETUAL",
     "eval:holdout": "node scripts/eval/holdout-status.js",
     "eval:futures-log": "node scripts/eval/futures-log-status.js",
+    "eval:futures-records": "node scripts/eval/futures-records.js",
     "eval:futures-holdout": "node scripts/eval/futures-holdout.js",
     "eval:trials": "node scripts/eval/trials.js",
     "eval:amend": "node scripts/eval/amend.js",

@@ -42,6 +42,13 @@
  * recorded inputs again with the score command's code and the ledger at HEAD, and refuses on any difference from the
  * committed record (`recomputeScore`; the coordinator's ruling of 2026-12-08, issue #529).
  *
+ * Where the records live (rulings 292 and 293, issue #572): every record of the read (the access log, the attempt
+ * records, markers, results and run folders), the score record, its inputs and the holdout sets live in the private
+ * records store (recordsstore.js), named by `--records-dir` or FUTURES_RECORDS_DIR, at the paths they had in the
+ * repository. Before the lock, the command checks the store: its shape (mode 0700, a git repository with no remote,
+ * outside the public tree), a clean tree, and every record's sha256 and the store HEAD against the public
+ * `eval/futures-records.sha256` committed at HEAD (`requireRecords`). Nothing it writes goes inside the public tree.
+ *
  * Everything that can be refused is refused before the guard call, so a refusal never spends the read. Backtest
  * only: nothing here places an order or talks to an exchange.
  */
@@ -60,7 +67,7 @@ const HistoricalDataConnector = require('./historicalconnector');
 const RB = require('./riskbar');
 const wf = require('./walkforward');
 const {warmupStart, hashJson} = require('./runner');
-const {DEFAULT_EVAL_DIR} = require('./holdout');
+const records = require('./recordsstore');
 
 /** Section 7 item 2: the one approval id, named by the pre-registration and repeated in the freeze block. */
 const APPROVAL_ID = 't28-futures-sd-holdout-2026-12-08';
@@ -85,8 +92,11 @@ const NO_TRIAL = 'no trial: the read is in the futures access log';
  * ledger, the access log and the holdout records. Code, configs and data are never in this list.
  */
 const ALLOWED_CHANGES = Object.freeze([DOC_PATH, 'docs/go-no-go/', 'docs/reports/', 'eval/trials/',
-    `eval/${guard.LOG_FILE}`, `${RECORD_DIR}/`]);
-/** The command's own outputs, which may be uncommitted when an attempt starts (an earlier attempt wrote them). */
+    `eval/${guard.LOG_FILE}`, `${RECORD_DIR}/`, records.HASH_FILE]);
+/**
+ * The command's own outputs, relative to where the records live: a score record or sets file may not be one of them.
+ * In the test-only layout with no store (`seams`), they may also be uncommitted in the tree when an attempt starts.
+ */
 const OWN_OUTPUTS = Object.freeze([`eval/${guard.LOG_FILE}`, `${RECORD_DIR}/`]);
 /** Record statuses that show nothing was emitted: the only ones a re-run may follow. */
 const RERUNNABLE = Object.freeze(['reading', 'replayed', 'interrupted', 'failed']);
@@ -97,7 +107,7 @@ const MANIFEST_LINE = /^- Dataset manifest\.json sha256 `([0-9a-f]{64})`$/;
 const COMMIT_LINE = /^- Futures frozen commit: `?([0-9a-f]{40})`?$/;
 const CANDIDATE_RE = /^c\d{2}$/;
 const SEAMS = ['repoRoot', 'docPath', 'evalDir', 'recordDir', 'configDir', 'out', 'window', 'git', 'now', 'deps',
-    'seeds', 'trialsDir', 'scoreOptions'];
+    'seeds', 'trialsDir', 'scoreOptions', 'env'];
 
 class FuturesHoldoutError extends Error {
     constructor(message, code) {
@@ -176,10 +186,10 @@ function codeChanges(git, from, to) {
  * the coordinator's note on #441) differ by design. Its sha256 is recorded instead, and a re-run must match it.
  * @returns {{freeze: Object, head: string}}
  */
-function assertFrozen({docText, git}) {
+function assertFrozen({docText, git, ownOutputs = OWN_OUTPUTS}) {
     const freeze = parseHoldoutFreeze(docText);
     const dirty = git(['status', '--porcelain']).split('\n').filter(Boolean).map((l) => l.slice(3))
-        .filter((p) => !isAllowed(OWN_OUTPUTS, p));
+        .filter((p) => !isAllowed(ownOutputs, p));
     if (dirty.length) {
         fail('TREE_DIRTY', `The tree is not clean (${dirty.slice(0, 5).join(', ')}): the holdout is read at the run ` +
             'commit only');
@@ -223,9 +233,9 @@ function sameCodeAsHead(git, commit, head, what) {
  * passed, and names the freeze block's frozen commit, dataset manifest sha256 and config sha256s. Reads no bar and
  * writes nothing; it runs before the guard call. Checks, in order:
  *   SCORE_MISSING        no file named, or it cannot be read;
- *   SCORE_NOT_COMMITTED  outside the repository, a symbolic link, under the command's own outputs, or not tracked
- *                        by git (the score command's default output folder, fsd-scores/, is ignored); the tree
- *                        check makes a tracked file the committed one;
+ *   SCORE_NOT_COMMITTED  outside the records store (`recordsRoot`, issue #572), a symbolic link, under the command's
+ *                        own outputs, or not tracked by the store's git (`recordsGit`); the store's clean and hash
+ *                        checks (requireRecords) make a tracked file the committed one;
  *   SCORE_INVALID        not a futures score, or written before the score command recorded verdicts and provenance;
  *   SCORE_INVALID        also a record that names no Node version (`provenance.node_version`, issue #537);
  *   SCORE_NODE_MISMATCH  the score ran on another Node version than this run (`process.version`); both are named;
@@ -241,12 +251,12 @@ function sameCodeAsHead(git, commit, head, what) {
  *                        could differ).
  * @returns {{file: string, sha256: string, id: ?string}}
  */
-function checkScore({file, repoRoot, freeze, head, git, trialsDir}) {
+function checkScore({file, repoRoot, freeze, head, git, trialsDir, recordsRoot = repoRoot, recordsGit = git}) {
     if (file === undefined) {
         fail('SCORE_MISSING', 'Name the committed futures-score.json of the fsd-score run: --score <file> ' +
             '(section 7 item 1: the holdout is read only if the pooled out-of-sample result passed)');
     }
-    const rel = path.relative(repoRoot, file).split(path.sep).join('/');
+    const rel = path.relative(recordsRoot, file).split(path.sep).join('/');
     let text;
     try {
         text = fs.readFileSync(file, 'utf8');
@@ -255,14 +265,14 @@ function checkScore({file, repoRoot, freeze, head, git, trialsDir}) {
     }
     if (rel === '' || rel.startsWith('../') || path.isAbsolute(rel) || isAllowed(OWN_OUTPUTS, rel) ||
         fs.lstatSync(file).isSymbolicLink()) {
-        fail('SCORE_NOT_COMMITTED', `The score record ${rel} must be a committed file of the repository (not a ` +
-            `symbolic link), outside ${OWN_OUTPUTS.join(' and ')}`);
+        fail('SCORE_NOT_COMMITTED', `The score record ${rel} must be a committed file of the records store (not ` +
+            `a symbolic link), outside ${OWN_OUTPUTS.join(' and ')}`);
     }
     try {
-        git(['ls-files', '--error-unmatch', '--', rel]);
+        recordsGit(['ls-files', '--error-unmatch', '--', rel]);
     } catch (error) {
-        fail('SCORE_NOT_COMMITTED', `The score record ${rel} is not committed (git does not track it); commit it ` +
-            'with the results PR (docs/reports/)');
+        fail('SCORE_NOT_COMMITTED', `The score record ${rel} is not committed (the records store's git does not ` +
+            'track it); commit it in the store and publish the hashes');
     }
     let r;
     try {
@@ -385,8 +395,8 @@ function canonical(value) {
 
 const RELATIVE_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0\\]+$/;
 
-/** The cells the committed record names (`provenance.cells`), as scoreFuturesCells takes them, inside the repo. */
-function recordedCells(r, rel, repoRoot) {
+/** The cells the committed record names (`provenance.cells`), as scoreFuturesCells takes them, inside the store. */
+function recordedCells(r, rel, recordsRoot) {
     const cells = r.provenance.cells;
     const keys = futuresScore.CELLS.map((c) => c.key);
     // The six cells, each once, in the order the score command was given them (it takes any order)
@@ -395,12 +405,12 @@ function recordedCells(r, rel, repoRoot) {
         typeof c[k] === 'string' && RELATIVE_PATH.test(c[k])) &&
         (c.config12 === null || /^[0-9a-f]{12}$/.test(String(c.config12))));
     if (!ok) {
-        fail('SCORE_INVALID', `The score record ${rel} does not name the six cells' inputs inside the repository ` +
-            '(provenance.cells, issue #529): score again with this code, with the walk-forward folders, doubled-cost ' +
-            'outputs and logs under the repository');
+        fail('SCORE_INVALID', `The score record ${rel} does not name the six cells' inputs inside the records ` +
+            'store (provenance.cells, issue #529): score again with this code, with the walk-forward folders, ' +
+            'doubled-cost outputs and logs under the store');
     }
-    return cells.map((c) => Object.assign({cell: c.cell, walkForward: path.join(repoRoot, c.walk_forward),
-        costs2x: path.join(repoRoot, c.costs2x), log: path.join(repoRoot, c.log)},
+    return cells.map((c) => Object.assign({cell: c.cell, walkForward: path.join(recordsRoot, c.walk_forward),
+        costs2x: path.join(recordsRoot, c.costs2x), log: path.join(recordsRoot, c.log)},
     c.config12 === null ? {} : {config12: c.config12}));
 }
 
@@ -416,17 +426,17 @@ function recordedCells(r, rel, repoRoot) {
  * @param {{file: string, sha256: string}} score  as checkScore returned it
  * @returns {{fields: number}} how many fields matched
  */
-function recomputeScore({score, repoRoot, docText, git, trialsDir, rescore, scoreOptions}) {
-    const text = fs.readFileSync(path.join(repoRoot, score.file), 'utf8');
+function recomputeScore({score, repoRoot, docText, git, trialsDir, rescore, scoreOptions, recordsRoot = repoRoot}) {
+    const text = fs.readFileSync(path.join(recordsRoot, score.file), 'utf8');
     if (sha256(text) !== score.sha256) {
         fail('SCORE_RECOMPUTE_MISMATCH', `The score record ${score.file} changed after it was checked`);
     }
     const r = JSON.parse(text);
-    const specs = recordedCells(r, score.file, repoRoot);
+    const specs = recordedCells(r, score.file, recordsRoot);
     let again;
     try {
         again = rescore(specs, Object.assign({trialsDir}, scoreOptions),
-            {git, repoRoot, docText, parseFreeze: parseHoldoutFreeze});
+            {git, repoRoot, docText, parseFreeze: parseHoldoutFreeze, recordsRoot});
     } catch (error) {
         fail('SCORE_RECOMPUTE_FAILED', `The recorded inputs cannot be scored again (${messageOf(error)}): the ` +
             'holdout stays unread');
@@ -852,6 +862,13 @@ function renderResult(doc) {
 // The command
 // ---------------------------------------------------------------------------------------------------------
 
+/**
+ * The options of a guard call: the store (`recordsDir`, so the access log goes to `<records-dir>/eval/`), and the test
+ * seams the guard honours only inside a Jest run.
+ */
+const guardOptions = (o, head) => Object.assign({docPath: o.docPath, evalDir: o.evalDir, now: o.now().toISOString(),
+    commitSha: head}, o.records.store ? {recordsDir: o.records.root} : {});
+
 /** Write a JSON file in one step (write a temporary file, then rename it). */
 function writeJsonAtomic(file, doc) {
     fs.mkdirSync(path.dirname(file), {recursive: true});
@@ -902,9 +919,10 @@ function holdConsole(buffer) {
 function prepare(o, deps) {
     const docText = fs.readFileSync(o.docPath, 'utf8');
     const docSha256 = sha256(docText);
-    const {freeze, head} = assertFrozen({docText, git: deps.git});
+    const {freeze, head} = assertFrozen({docText, git: deps.git, ownOutputs: o.records.store ? [] : OWN_OUTPUTS});
     const score = checkScore({file: o.score, repoRoot: o.repoRoot, freeze, head, git: deps.git,
-        trialsDir: o.trialsDir});
+        trialsDir: o.trialsDir, recordsRoot: o.records.root, recordsGit: o.records.git});
+    if (o.records.store) assertSetsCommitted(o.sets, o.records);
     const sets = readSets(o.sets);
     const cells = resolveCells({freeze, sets: sets.sets, configDir: o.configDir, window: o.window, run: deps.run});
     const ready = cells.filter((c) => c.candidate !== null);
@@ -912,8 +930,83 @@ function prepare(o, deps) {
     const configSha256 = Object.fromEntries(cells.map((c) => [c.key, c.sha256]));
     // Last, as it is the slow one: the score again from its inputs and the ledger at HEAD (issue #529)
     recomputeScore({score, repoRoot: o.repoRoot, docText, git: deps.git, trialsDir: o.trialsDir,
-        rescore: deps.rescore, scoreOptions: Object.assign({seeds: o.seeds}, o.scoreOptions)});
+        rescore: deps.rescore, scoreOptions: Object.assign({seeds: o.seeds}, o.scoreOptions),
+        recordsRoot: o.records.root});
     return {freeze, head, docSha256, score, sets, cells, ready, ranges, configSha256};
+}
+
+/**
+ * The holdout sets file must be a file the records store's git tracks (issue #572: the cells' selected parameter sets
+ * come from the walk-forwards, so they are private), not a symbolic link and not under the command's own outputs.
+ * SETS_NOT_COMMITTED otherwise.
+ */
+function assertSetsCommitted(file, rec) {
+    const rel = path.relative(rec.root, file).split(path.sep).join('/');
+    let tracked = rel !== '' && !rel.startsWith('../') && !path.isAbsolute(rel) && !isAllowed(OWN_OUTPUTS, rel);
+    try {
+        if (tracked) {
+            tracked = !fs.lstatSync(file).isSymbolicLink();
+            rec.git(['ls-files', '--error-unmatch', '--', rel]);
+        }
+    } catch (error) {
+        tracked = false;
+    }
+    if (!tracked) {
+        fail('SETS_NOT_COMMITTED', 'The holdout sets file must be a committed file of the records store (not a ' +
+            `symbolic link), outside ${OWN_OUTPUTS.join(' and ')}`);
+    }
+}
+
+/**
+ * Where the records live. With a store (`--records-dir`, or FUTURES_RECORDS_DIR outside a Jest run): the store's
+ * folders. Without one, inside a Jest run only, the scratch layout of the test seams (`evalDir`, `recordDir`, `out`,
+ * with the repository root as the records root); otherwise `missing` holds the refusal `requireRecords` throws.
+ */
+function resolveRecords(options, s, repoRoot, git) {
+    const inJest = Object.keys(seams({env: {}})).length > 0;
+    const env = s.env || (inJest ? {} : process.env);
+    let dir;
+    try {
+        dir = records.resolveRecordsDir(options.recordsDir, env);
+    } catch (error) {
+        if (s.evalDir !== undefined && s.recordDir !== undefined) {
+            return {store: false, root: repoRoot, git, evalDir: s.evalDir, recordDir: s.recordDir,
+                out: s.out || path.join(repoRoot, 'runs'),
+                trialsDir: s.trialsDir || path.join(repoRoot, 'eval', 'trials')};
+        }
+        return {store: false, missing: error, root: null, git: null, evalDir: null, recordDir: null, out: null,
+            trialsDir: null};
+    }
+    const p = records.storePaths(dir);
+    return {store: true, dir, root: dir, git: records.storeGit(dir), evalDir: p.evalDir, recordDir: p.recordDir,
+        out: p.runs, trialsDir: [s.trialsDir || path.join(repoRoot, 'eval', 'trials'), p.trialsDir]};
+}
+
+/**
+ * The store's checks, before the lock and before anything is read or written (issue #572): the shape, a clean tree,
+ * every record's sha256 and the store HEAD against the public hash file committed at HEAD
+ * (recordsstore.verifyStore), and no record path tracked by the public repository. Each refuses with its own code.
+ */
+function requireRecords(o) {
+    if (o.records.missing) throw o.records.missing;
+    if (!o.records.store) return;
+    const store = records.verifyStore(o.records.dir, {repoRoot: o.repoRoot, git: o.deps.git,
+        storeGit: o.records.git});
+    records.assertNoPublicRecords(o.deps.git);
+    o.records.root = store.root;
+    const p = records.storePaths(store.root);
+    Object.assign(o, {evalDir: p.evalDir, recordDir: p.recordDir, out: p.runs});
+    o.trialsDir = [o.trialsDir[0], p.trialsDir];
+    // The named files as seen from the store's real path (its folder through symbolic links, the file itself not)
+    const real = (f) => {
+        try {
+            return path.join(fs.realpathSync(path.dirname(f)), path.basename(f));
+        } catch (error) {
+            return f;
+        }
+    };
+    if (o.score !== undefined) o.score = real(o.score);
+    if (o.sets !== undefined) o.sets = real(o.sets);
 }
 
 function resolveOptions(options) {
@@ -933,13 +1026,13 @@ function resolveOptions(options) {
         randomEntryPerRun: stitched.randomEntryPerRun, stitchRuns: stitched.stitchRuns,
         rescore: futuresScore.scoreWithRecord,
         readRun: require('./riskbar-read').readRun, process, exit: (code) => process.exit(code)}, s.deps);
-    return {repoRoot, window, deps, sets: options.sets === undefined ? undefined : path.resolve(options.sets),
+    const rec = resolveRecords(options, s, repoRoot, git);
+    return {repoRoot, window, deps, records: rec,
+        sets: options.sets === undefined ? undefined : path.resolve(options.sets),
         score: options.score === undefined ? undefined : path.resolve(options.score),
-        docPath: s.docPath || path.join(repoRoot, DOC_PATH), evalDir: s.evalDir || DEFAULT_EVAL_DIR,
-        recordDir: s.recordDir || path.join(repoRoot, RECORD_DIR), configDir: s.configDir || path.join(repoRoot,
-            CONFIG_DIR), out: s.out || path.join(repoRoot, 'runs'), now: s.now || (() => new Date()),
-        seeds: s.seeds, trialsDir: s.trialsDir || path.join(repoRoot, 'eval', 'trials'),
-        scoreOptions: s.scoreOptions,
+        docPath: s.docPath || path.join(repoRoot, DOC_PATH), evalDir: rec.evalDir, recordDir: rec.recordDir,
+        configDir: s.configDir || path.join(repoRoot, CONFIG_DIR), out: rec.out, now: s.now || (() => new Date()),
+        seeds: s.seeds, trialsDir: rec.trialsDir, scoreOptions: s.scoreOptions,
         print: options.print || ((m) => process.stdout.write(`${m}\n`))};
 }
 
@@ -955,6 +1048,8 @@ function logRerunCause(options = {}) {
     if (typeof cause !== 'string' || cause.trim() === '' || cause.length > CAUSE_MAX_LENGTH || /[\r\n]/.test(cause)) {
         fail('BAD_CAUSE', `The cause must be one line of 1 to ${CAUSE_MAX_LENGTH} characters`);
     }
+    // The store first (issue #572), before the lock: a refusal leaves no lock, no line and no record
+    requireRecords(o);
     // Under the command lock: a cause cannot be logged while an attempt still runs
     const release = takeCommandLock(o.recordDir);
     try {
@@ -979,8 +1074,7 @@ function logCause(o, cause) {
     const blocker = rerunBlocker(files.a1, log.reads[0], log.begins.find((b) => b.attempt === ATTEMPTS[0]));
     if (blocker) fail('READ_SPENT', `No re-run is allowed: ${blocker}`);
     return guard.logRerunCause({approvalId: APPROVAL_ID, attempt: ATTEMPTS[1], cause,
-        recordSha256: files.a1.recordSha256},
-        {docPath: o.docPath, evalDir: o.evalDir, now: o.now().toISOString(), commitSha: head});
+        recordSha256: files.a1.recordSha256}, guardOptions(o, head));
 }
 
 /**
@@ -996,6 +1090,8 @@ function logCause(o, cause) {
 async function runFuturesHoldout(options = {}) {
     const o = resolveOptions(options);
     if (o.sets === undefined) fail('BAD_SETS', 'Name the holdout sets file: --sets <file>');
+    // The store first (issue #572), before the lock: a refusal leaves no lock, no line and no record
+    requireRecords(o);
     const release = takeCommandLock(o.recordDir);
     try {
         return await readOnce(o, release);
@@ -1036,7 +1132,7 @@ async function readOnce(o, release) {
         approval_id: APPROVAL_ID, commit: p.head, frozen_commit: p.freeze.frozenCommit,
         preregistration_sha256: p.docSha256,
         dataset_manifest_sha256: p.freeze.manifestSha256, config_sha256: p.configSha256,
-        sets: {file: path.relative(o.repoRoot, o.sets).split(path.sep).join('/'), sha256: p.sets.sha256,
+        sets: {file: path.relative(o.records.root, o.sets).split(path.sep).join('/'), sha256: p.sets.sha256,
             cells: p.sets.sets},
         sets_sha256: p.sets.sha256, score: p.score, score_sha256: p.score.sha256,
         window: {from: iso(o.window.from), to: iso(o.window.to)},
@@ -1055,8 +1151,7 @@ async function readOnce(o, release) {
         // read (no cell has a set) there is nothing to spend, so no line.
         if (read) {
             const recordSha256 = sha256(fs.readFileSync(paths.record));
-            guard.logEmissionBegin({approvalId: APPROVAL_ID, attempt, recordSha256},
-                {docPath: o.docPath, evalDir: o.evalDir, now: o.now().toISOString(), commitSha: p.head});
+            guard.logEmissionBegin({approvalId: APPROVAL_ID, attempt, recordSha256}, guardOptions(o, p.head));
         }
         // Then the marker, then the record: from here on the attempt is final
         fs.writeFileSync(paths.emitted, `${JSON.stringify({attempt, time: o.now().toISOString()})}\n`, {flag: 'wx'});
@@ -1107,7 +1202,7 @@ async function readOnce(o, release) {
     };
     try {
         return await guard.withFuturesHoldoutRead({from: range.from, to: range.to, approvalId: APPROVAL_ID},
-            {docPath: o.docPath, evalDir: o.evalDir, now: o.now().toISOString(), commitSha: p.head},
+            guardOptions(o, p.head),
             async (logged) => {
                 const after = logState(o.evalDir);
                 const mine = after.reads[after.reads.length - 1];
@@ -1191,7 +1286,8 @@ module.exports = {
     runFuturesHoldout, logRerunCause, parseHoldoutFreeze, assertFrozen, checkScore, recomputeScore, readSets,
     resolveCells,
     EMISSION_BEGIN,
-    decideAttempt, rerunBlocker, assertSameInputs, logState, attemptFiles, countedTrades, evaluateChecks, classify,
+    decideAttempt, rerunBlocker, assertSameInputs, logState, requireRecords, resolveOptions, attemptFiles,
+    countedTrades, evaluateChecks, classify,
     gatherFigures, perInstrument, renderResult, holdConsole, exitCodeOf, seams, checkData, checkFreeze, readLinesNow,
     FuturesHoldoutError,
     APPROVAL_ID,

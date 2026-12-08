@@ -9,8 +9,8 @@ guarded. Use `loadFuturesBars` from `src/backtest/futuresguard.js` instead of `l
   `FREEZE_UNREADY` (the file is missing, the block says "not yet filled", or the block is malformed).
 - That file exists but has no freeze block yet (the freeze PR adds it), so every read past the boundary is refused
   today (`FREEZE_UNREADY`).
-- Every allowed read past the boundary is written to `eval/futures-access.jsonl` before the bars are read (see
-  "The access log" below).
+- Every allowed read past the boundary is written to the futures access log before the bars are read (see "The access
+  log" below). The log lives in the private records store (issue #572): `<records-dir>/eval/futures-access.jsonl`.
 - `from` and `to` must be epoch milliseconds or an ISO 8601 string that ends in `Z` (see "Time bounds").
 - The freeze block format is below. It is written by #420 and read on every call.
 
@@ -68,6 +68,15 @@ milliseconds, so the wrapped path never sees a string.
 
 ## The access log
 
+**Where it lives (issue #572, rulings 292 and 293).** The log is a record derived from the futures data, so it is
+written only in the private records store ([futures-holdout.md](futures-holdout.md), "Where the T28 records live"):
+`<records-dir>/eval/futures-access.jsonl`, the store named by the `recordsDir` option (the holdout command passes its
+`--records-dir`) or, outside a Jest run, by `FUTURES_RECORDS_DIR`. The store must pass the shape check (mode 0700, a
+git repository with no remote, outside this repository; codes `RECORDS_DIR_MISSING`, `RECORDS_DIR_MODE`,
+`RECORDS_DIR_INSIDE_REPO`, `RECORDS_NOT_GIT`, `RECORDS_HAS_REMOTE`). With no store, a call that would log (an allowed
+read past the boundary, a re-run cause, an emission-begin line) is refused with `NO_RECORDS_DIR` and nothing is read or
+written; this repository's `eval/` never gets the file. The paths below are relative to `<records-dir>`.
+
 Every allowed read past the boundary (a listed approval id, a range that reaches 2025-12-01 00:00 UTC or has no `to`)
 appends one line to `eval/futures-access.jsonl`, under the lock `eval/futures-access.jsonl.lock` (created with
 `O_EXCL`, removed when the call ends), before `loadBars` runs, so a read that then fails (a missing CSV, a bad manifest) still leaves its line: the line
@@ -96,26 +105,30 @@ Check the log from the repo root (issue #459):
 
 ```bash
 git fetch origin                                    # so origin/master is the current base branch
+export FUTURES_RECORDS_DIR=<records-dir>            # or pass --records-dir <records-dir> to each command
 npm run eval:futures-log                            # whether the log verifies, its line count and head
-npm run eval:futures-log -- --against origin/master # also require the log to extend the copy on that branch
+npm run eval:futures-log -- --against origin/master # also require the log to extend the copy published on it
 npm run eval:futures-log -- --expect-lines 1 --expect-head <sha256>   # also require values recorded earlier
 ```
 
 The command exits 1 when the log does not verify, and names the first bad line (`lines verified: N` is then the
 number of lines before it). `verifies: yes` with `lines: N` means all N lines verify (a clean checkout prints
-`lines: 0`). If the bad lines are uncommitted, git has nothing to restore: move the file aside (`trash`), and tell the
-owner which reads it held, because each line is the only record of a read that happened. Commit the new lines in the
-PR that reports a result, and never delete or edit one.
+`lines: 0`). If the bad lines are uncommitted in the store, git has nothing to restore: move the file aside (`trash`),
+and tell the owner which reads it held, because each line is the only record of a read that happened. Commit the new
+lines in the store and publish the hashes, and never delete or edit one.
 
 A hash chain cannot see lines cut off the end, and a deleted file reads as an empty log. `--against <git ref>` (like
-`npm run eval:holdout -- --against` for the BTC log) sees the loss or change of the lines committed on that ref, and
-only those: the log must start with exactly those lines, or the command exits 1 with `log has fewer lines than the
-reference copy` or `line N differs from the reference copy`. Its limits:
+`npm run eval:holdout -- --against` for the BTC log) takes a ref of this public repository. The copy it compares with
+is the log at the store commit that ref's `eval/futures-records.sha256` names (`store-head`), and that copy must have
+the sha256 the file lists for `eval/futures-access.jsonl`: the public commit, not the store's own history, fixes the
+copy. It sees the loss or change of the lines published that way, and only those: the log must start with exactly
+those lines, or the command exits 1 with `log has fewer lines than the reference copy` or `line N differs from the
+reference copy`. A store that does not hold the named commit, or a copy with another sha256, is an error. Its limits:
 
-- Against a ref with no futures log (master today) it checks nothing beyond the chain: every log extends an empty
-  copy, an empty or deleted one included.
-- It cannot see an uncommitted line being removed, such as the line of the holdout read before the PR that reports
-  it is merged.
+- Against a ref with no hash file, or one that lists no log (master today), it checks nothing beyond the chain: every
+  log extends an empty copy, an empty or deleted one included.
+- It cannot see an unpublished line being removed, such as the line of the holdout read before the hash PR that
+  publishes it is merged.
 - It compares with the local ref, so run `git fetch origin` first. A ref that does not exist, or a git error, is an
   error, never an empty copy. The comparison is byte for byte, so a checkout that rewrites line endings shows as a
   changed line.
@@ -129,13 +142,13 @@ recorded outside the repo. For the one futures holdout read (#441):
    holdout read adds its read line and its emission-begin line; a re-run adds its cause line, its read line and its
    emission-begin line, so plus 3), and post the new `lines` and
    `log head` in a comment on the same issue.
-3. Commit the log with the report. Until it is merged, and in that PR's review, run
+3. Commit the log in the store and publish the hashes. Until that PR is merged, and in its review, run
    `npm run eval:futures-log -- --expect-lines <n> --expect-head <sha256>` with the values of step 2, and
    `--against origin/master` once it is merged.
 
 A line removed in the window then fails step 3, because the count or head no longer matches the comment. In code,
 `checkFuturesLog({ expectedPrefix })` does what `--against` does. Run `--against` against the base branch on any PR
-that touches `eval/`.
+that touches `eval/futures-records.sha256`.
 
 ## The holdout read: one logged call, then a grant (issue #441)
 
@@ -158,7 +171,8 @@ line, and then runs `work` with a grant:
 ## Test options
 
 `loadFuturesBars` and `assertFuturesRead` take the options `docPath`, `evalDir`, `now` and `commitSha` so tests can use
-a temporary document and log folder. They take effect only inside a Jest run: `NODE_ENV` is `test` and `JEST_WORKER_ID`
+a temporary document and log folder (`evalDir` stands in for the store's `eval/`). `recordsDir` is not a test option:
+it names the store anywhere. They take effect only inside a Jest run: `NODE_ENV` is `test` and `JEST_WORKER_ID`
 is set, which Jest sets for its workers and a plain `node` process does not. Anywhere else they are ignored, so a script
 cannot point the guard at its own document or log. The seam is a check on the environment, not a lock: a script that
 sets both variables itself gets the test behaviour, which is the same trust level as editing the CSV directly (see the

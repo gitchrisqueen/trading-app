@@ -335,6 +335,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // The private records store (issue #572): floors just under the measured values in the PR.
+        "**/src/backtest/recordsstore.js": {
+            "statements": 99,
+            "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
         // Futures holdout command (issue #441): measured 98.63 / 92.35 / 96.22 / 98.82.
         "**/src/backtest/futuresholdout.js": {
             "statements": 98,

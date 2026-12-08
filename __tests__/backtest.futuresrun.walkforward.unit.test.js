@@ -17,6 +17,7 @@ const cmd = require('../scripts/backtest/walkforward');
 const futuresRun = require('../src/backtest/futuresrun');
 const trials = require('../src/backtest/trials');
 const {TIMEFRAMES} = require('./fixtures/backtest-scenario');
+const {makeStore} = require('./fixtures/records-store');
 const {ZONE_LINE_EXITS} = require('./fixtures/harness');
 const {writeCmeScenario} = require('./fixtures/cme-scenario');
 
@@ -25,7 +26,8 @@ let dir;
 let fixture;
 
 beforeAll(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'futures-wf-'));
+    // The scratch folder is a synthetic private records store (issue #572): the fsd- walk-forwards write there
+    dir = makeStore(fs.mkdtempSync(path.join(os.tmpdir(), 'futures-wf-')));
     fixture = writeCmeScenario(path.join(dir, 'cme'), {start: Date.UTC(2023, 6, 20)});
 });
 
@@ -86,7 +88,7 @@ describe('the walk-forward command on a futures dataset', () => {
         fs.writeFileSync(file, JSON.stringify({family: 'fsd-test', purpose: 'futures walk-forward test',
             base: base(), from: '2023-11-01', to: '2024-01-01', mode: 'rolling', trainMonths: 1, testMonths: 1,
             minTrainTrades: 1, grid: {stopBufferTicks: [0, 2]}}));
-        await cmd.main([file, '--out', out, '--id', 'es', '--quiet'], {print: (m) => printed.push(m),
+        await cmd.main([file, '--out', out, '--id', 'es', '--quiet', '--records-dir', dir], {print: (m) => printed.push(m),
             trial: {trialsDir, git: CLEAN_GIT, writer: 'w'}});
     });
 
@@ -136,7 +138,7 @@ describe('the walk-forward command on a futures dataset', () => {
         const file = path.join(dir, 'early.json');
         fs.writeFileSync(file, JSON.stringify({family: 'fsd-early', base: base(), from: '2023-09-01',
             to: '2024-01-01', trainMonths: 1, testMonths: 1, candidates: [{}]}));
-        await expect(cmd.main([file, '--out', out, '--id', 'early', '--quiet'], {print: () => {},
+        await expect(cmd.main([file, '--out', out, '--id', 'early', '--quiet', '--records-dir', dir], {print: () => {},
             trial: {trialsDir, git: CLEAN_GIT, writer: 'w'}}))
             .rejects.toThrow(/The data starts at 2023-07-20T.* warm-up/);
         expect(fs.existsSync(path.join(out, 'early'))).toBe(false);
@@ -150,7 +152,7 @@ describe('the walk-forward command on a futures dataset', () => {
         fs.writeFileSync(file, JSON.stringify({family: 'fsd-late', base: base({cmeFutures: {dataset: late.dataset,
             root: 'ES', feePerSideUsd: 2.30}}), from: '2023-11-01', to: '2024-01-01', trainMonths: 1, testMonths: 1,
             candidates: [{}]}));
-        await expect(cmd.main([file, '--out', out, '--id', 'late', '--quiet'], {print: () => {},
+        await expect(cmd.main([file, '--out', out, '--id', 'late', '--quiet', '--records-dir', dir], {print: () => {},
             trial: {trialsDir: lateTrials, git: CLEAN_GIT, writer: 'w'}}))
             .rejects.toThrow(/The data starts at 2023-07-28T.*needs 1-minute bars from 2023-07-27T00:00:00.000Z/);
         expect(fs.existsSync(path.join(out, 'late'))).toBe(false);
@@ -178,7 +180,7 @@ describe('the walk-forward command on a futures dataset', () => {
             return {trades: [{trade_id: 1, entry_ms: from + 1000, exit_ms: from + 2000, r_multiple: 1,
                 open_at_end: false}], unfilled: []};
         };
-        await expect(cmd.main([file, '--out', out, '--id', 'changed', '--quiet'], {print: () => {},
+        await expect(cmd.main([file, '--out', out, '--id', 'changed', '--quiet', '--records-dir', dir], {print: () => {},
             runFromConfig: fakeRun, generateReport: fakeReport, trial: {trialsDir, git: CLEAN_GIT, writer: 'w'}}))
             .rejects.toMatchObject({code: 'DATA_CHANGED', message: expect.stringMatching(/at fold 1 test c01/)});
         const folder = path.join(out, 'changed');

@@ -77,6 +77,7 @@ git add eval/trials && git commit -m "Trials for <variant>"
 - `--no-report` skips building the report at the end of the run. The trial then carries no metrics (`metrics_error` says so), which weakens the statistics: use it only for smoke runs.
 - Never edit a ledger file by hand, and never delete a line. Add the files in the same PR as the code they ran.
 - Records are committed to a public repo, so they never hold a local absolute path: see "Local paths" below. Put no secret or personal data in `purpose` either.
+- **The futures test's trials are private (issue #572, rulings 292 and 293).** A trial of an `fsd-` family or writer carries metrics from the futures data, so its ledger file lives in the private records store's `eval/trials/` ([futures-holdout.md](futures-holdout.md), "Where the T28 records live"), never in this repository's. A trial of an `fsd-` family or writer whose ledger folder is inside the repository is refused before anything is written (`PRIVATE_LEDGER`). The walk-forward and doubled-cost commands send them to the store given by `--records-dir` or `FUTURES_RECORDS_DIR`. `loadLedgers` takes several folders as one ledger (a file name in two of them is an error), so the futures score counts N and V over this repository's ledger and the store's together. Every other family's trials stay here, unchanged.
 - If a run happened outside the ledger, or a record cannot be committed, never set it aside: see "Amending the ledger".
 
 ## What a record holds

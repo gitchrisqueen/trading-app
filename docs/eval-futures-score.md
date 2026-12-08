@@ -22,8 +22,9 @@ CME data is the job of the futures run path (#458); this command is built and te
 
 It also reads two things that have no option on the command line:
 
-- **The trial ledger**, always the repository's own `eval/trials` folder. It must verify, and it must hold the trials
-  of the six walk-forwards (their train and test windows and the doubled-cost trials). A ledger that does not verify stops
+- **The trial ledger**: this repository's `eval/trials` folder and the records store's (issue #572), read as one. It
+  must verify, and it must hold the trials of the six walk-forwards (their train and test windows and the doubled-cost
+  trials, which are in the store's). A ledger that does not verify stops
   the command with `The trial ledger does not verify: ...`; a walk-forward that is not in it, or is not complete, stops
   it with the walk-forward's id and status. N and V of B1 come from the whole ledger.
 - **The 1-minute bars** of each test window, read through the holdout guard with purpose `research` (the manifest named in
@@ -38,12 +39,23 @@ with a new `--id` for every attempt (an existing output folder is refused, and n
 ## The command
 
 ```bash
-timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/eval/futures-score.js --id fsd-score-a1 \
-  --writer fsd-score --out fsd-scores \
-  --cell es:daily  --walkforward walkforward/fsd-es-daily-a1  --costs2x walkforward/fsd-es-daily-a1/costs2x/<id> \
-  --log fsd-logs/es-daily-a1.log \
+R=<records-dir>
+timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/eval/futures-score.js --records-dir $R \
+  --id fsd-score-a1 --writer fsd-score \
+  --cell es:daily  --walkforward $R/walkforward/fsd-es-daily-a1  --costs2x $R/walkforward/fsd-es-daily-a1/costs2x/<id> \
+  --log $R/fsd-logs/es-daily-a1.log \
   --cell es:hourly ... --cell nq:daily ... --cell nq:hourly ... --cell gc:daily ... --cell gc:hourly ...
 ```
+
+**The score is a private record (rulings 292 and 293, issue #572).** It is written only inside the records store
+([futures-holdout.md](futures-holdout.md), "Where the T28 records live"): `--records-dir <records-dir>` (or
+`FUTURES_RECORDS_DIR`) names it, and `--out` defaults to `<records-dir>/fsd-scores`. The store must pass the shape
+check (mode 0700, a git repository with no remote, outside this repository), and the output folder and every cell's
+`--walkforward`, `--costs2x` and `--log` must be inside it (`OUTSIDE_RECORDS`); a refusal there reads and writes
+nothing. Commit the score in the store, then publish the hashes (`npm run eval:futures-records -- --write`, a PR with
+`eval/futures-records.sha256` only). The printout holds every figure: keep it in the store too (for example
+`... | tee $R/fsd-logs/score-a1.log`), never in a public issue, PR or comment. In public only the verdict word, with no
+number.
 
 `npm run eval:futures-score -- <arguments>` is the same command. Each `--cell` opens one cell; the `--walkforward`,
 `--costs2x`, `--log` and optional `--config <12 hex>` that follow belong to it. Exactly the six cells, each once; any
@@ -76,18 +88,22 @@ Besides the figures, `futures-score.json` holds two blocks for the holdout comma
 | `provenance.config_matches_walk_forward` | For each cell, whether that config, normalised as the walk-forward command does, hashes to the cell's walk-forward `config.json` |
 | `provenance.trial_code` | The distinct (commit, dirty) pairs the ledger records for every train, test and doubled-cost trial the six cells read, with how many trials each covers |
 | `provenance.ledger_sha256`, `ledger_n` | The fingerprint of the ledger the score read (each file's name, line count and chain head) and its N; also in `ledger.sha256` |
-| `provenance.cells` | Each cell's `--walkforward`, `--costs2x` and `--log` relative to the repository root (`/` separators), and its `--config` (or null): the inputs the holdout gate scores again (#529) |
+| `provenance.cells` | Each cell's `--walkforward`, `--costs2x` and `--log` relative to the records store (`/` separators), and its `--config` (or null): the inputs the holdout gate scores again (#529) |
 
 The holdout gate does not trust these figures as written: it scores the cells of `provenance.cells` again with the
 same function this command uses (`scoreWithRecord` in `src/backtest/futuresscore.js`) and the ledger at HEAD, and
-refuses on any difference ([futures-holdout.md](futures-holdout.md), gate item 9). So keep the walk-forward folders,
-doubled-cost outputs and logs under the repository (`walkforward/`, `fsd-logs/`), unchanged, until the holdout read;
-a path outside the repository is recorded with `../` and the gate refuses it.
+refuses on any difference ([futures-holdout.md](futures-holdout.md), gate item 9). The walk-forward folders,
+doubled-cost outputs and logs are records of the store (`walkforward/`, `fsd-logs/`), committed and hashed, so they
+are unchanged at the read.
 
 Each cell's `inputs` also gains `walk_forward_config_sha256`, `dataset_manifest_sha256` (the distinct values its
 test runs name) and `trial_code` (its trials' commits). The command prints one more line, `For the holdout gate: ...`, before the last one. Run it at the
-run commit with a clean tree (pre-registration section 10), then copy `futures-score.json` under `docs/reports/` and
-commit it with the results PR: `fsd-scores/` is ignored, and the gate refuses a file git does not track.
+run commit with a clean tree (pre-registration section 10), then commit `futures-score.json` in the records store and
+publish the hashes: the gate refuses a file the store's git does not track, a store that is not clean, and a store
+whose hashes are not the published ones.
+
+**Results in public.** The public results PR (later) holds the pre-registered verdict sentence with every number
+replaced by "kept privately", plus `eval/futures-records.sha256`. The full report goes into the store.
 
 ## How each criterion is pooled
 

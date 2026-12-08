@@ -7,7 +7,11 @@
  * Run a walk-forward test from a config file and write walkforward/<id>/. See docs/backtest-walkforward.md.
  *
  *   npm run backtest:walkforward -- <config.json> [--out walkforward] [--id name] [--writer name] [--quiet]
- *       [--folds-only] [--allow-dirty]
+ *       [--folds-only] [--allow-dirty] [--records-dir <records-dir>]
+ *
+ * A walk-forward of the futures test (an `fsd-` family or writer) is a data-derived record (rulings 292 and 293,
+ * issue #572): its output folder and its trials go to the private records store (`--records-dir`, or
+ * FUTURES_RECORDS_DIR), `<records-dir>/walkforward/` and `<records-dir>/eval/trials/`, never into the repository.
  *
  * The fold table is printed first. `--folds-only` stops there: nothing is read and no trial is written. Every window
  * (each candidate on each training window, and the selected one on each test window) is one run of the backtest
@@ -24,14 +28,17 @@ const HistoricalDataConnector = require('../../src/backtest/historicalconnector'
 const {warmupStart} = require('../../src/backtest/runner');
 const wf = require('../../src/backtest/walkforward');
 const futuresRun = require('../../src/backtest/futuresrun');
+const records = require('../../src/backtest/recordsstore');
+
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
 function usage() {
     return 'Usage: npm run backtest:walkforward -- <config.json> [--out <dir>] [--id <name>] [--writer <name>] ' +
-        '[--quiet] [--folds-only] [--allow-dirty]';
+        '[--quiet] [--folds-only] [--allow-dirty] [--records-dir <records-dir>]';
 }
 
 function parseArgs(argv) {
-    const args = {out: 'walkforward', quiet: false};
+    const args = {quiet: false};
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--out') args.out = argv[++i];
@@ -40,6 +47,7 @@ function parseArgs(argv) {
         else if (a === '--quiet') args.quiet = true;
         else if (a === '--folds-only') args.foldsOnly = true;
         else if (a === '--allow-dirty') args.allowDirty = true;
+        else if (a === '--records-dir') args.recordsDir = argv[++i];
         else if (a === '--help' || a === '-h') args.help = true;
         else if (a.startsWith('--')) throw new Error(`Unknown argument ${a}. ${usage()}`);
         else if (args.config === undefined) args.config = a;
@@ -146,9 +154,15 @@ async function main(argv, overrides = {}) {
     if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(id)) {
         throw new Error('Walk-forward id may hold only letters, digits, ".", "_" and "-", and may not start with "."');
     }
+    // The store of the futures test's records (issue #572): checked before anything is written
+    const store = records.storeForRun({isPrivate: records.isPrivateName(config.family) ||
+        records.isPrivateName(args.writer), recordsDir: args.recordsDir, env: overrides.env || process.env,
+    repoRoot: overrides.repoRoot || REPO_ROOT});
+    const outDir = args.out !== undefined ? args.out : store ? store.paths.walkforward : 'walkforward';
+    if (store) records.assertInStore(store.root, outDir, 'The output folder (--out)');
     preflight(config, folds);
-    const dir = path.join(args.out, id);
-    fs.mkdirSync(args.out, {recursive: true});
+    const dir = path.join(outDir, id);
+    fs.mkdirSync(outDir, {recursive: true});
     try {
         fs.mkdirSync(dir);
     } catch (error) {
@@ -160,7 +174,8 @@ async function main(argv, overrides = {}) {
     writeJson(path.join(dir, 'config.json'), config);
 
     const log = args.quiet ? () => {} : (m) => out(`[walkforward] ${m}`);
-    const trial = Object.assign({writer: args.writer, allowDirty: args.allowDirty}, overrides.trial);
+    const trial = Object.assign({writer: args.writer, allowDirty: args.allowDirty},
+        store ? {trialsDir: store.paths.trialsDir} : {}, overrides.trial);
     // progress.json lists every window finished so far, so a run that stops partway says what is on disk
     const windows = [];
     const writeProgress = (status) => writeJson(path.join(dir, 'progress.json'), {id, status, windows});
