@@ -236,7 +236,8 @@ describe('README.md', () => {
         const unset = values(unit, 'Service', 'UnsetEnvironment')[0];
         for (const probe of probes) {
             for (const key of ['NoNewPrivileges', 'ProtectSystem', 'ProtectHome', 'PrivateTmp',
-                'RestrictAddressFamilies', 'SystemCallFilter', 'SystemCallArchitectures', 'BindReadOnlyPaths', 'BindPaths', 'ReadWritePaths']) {
+                'RestrictAddressFamilies', 'SystemCallFilter', 'SystemCallArchitectures',
+                'BindReadOnlyPaths', 'BindPaths', 'ReadWritePaths']) {
                 expect(probe).toContain(`${key}=`);
             }
             expect(probe).toContain(`UnsetEnvironment=${unset}`);
