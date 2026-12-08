@@ -27,8 +27,8 @@ enforces the 2025-12-01 futures boundary: they read no data. The read guard belo
 
 - Trading days come from the data: `observedSessions(bars)` lists the trade dates that have bars, with first bar, last
   bar end and minute count.
-- `expectedDayTable(fromYear, toYear)` is the check on that. It lists US exchange holidays and two short days (the day
-  after Thanksgiving, Christmas Eve). **Every entry is rule-derived and marked `verified: false`.** CME's calendar page
+- `expectedDayTable(fromYear, toYear)` is the check on that. It lists US exchange holidays and three short days (3 July
+  when 4 July is a Tuesday to Friday, the day after Thanksgiving, Christmas Eve). **Every entry is rule-derived and marked `verified: false`.** CME's calendar page
   (https://www.cmegroup.com/trading-hours.html) answered HTTP 403 to a plain request and timed out through the fetch
   tool on 2026-12-08, so no date was read from CME. Whether a listed holiday is closed or an abbreviated session, and
   each early-close time, are **to verify**.
