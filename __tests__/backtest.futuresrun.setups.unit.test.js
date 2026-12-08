@@ -1,0 +1,120 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/*
+ * The opening-gap setups of a CME futures run (issue #458, T28a section 5): which setups the run reads from the
+ * series, when the connector hands one to the engine, the runner's minute hook, and the first-hour column of the
+ * trade log. Synthetic series only; no network and no real CME data.
+ */
+
+const {backAdjust} = require('../src/backtest/backadjust');
+const {alignToTicks} = require('../src/backtest/datedrun');
+const {ctToUtc, isoDate} = require('../src/backtest/cmesessions');
+const HistoricalDataConnector = require('../src/backtest/historicalconnector');
+const {runBacktest} = require('../src/backtest/runner');
+const {tradesToCsv} = require('../src/backtest/walkforward');
+const {toCsv, CSV_COLUMNS} = require('../src/backtest/tradelog');
+const futuresRun = require('../src/backtest/futuresrun');
+
+const MIN = 60000;
+const DAY = 86400000;
+
+/** One trade date's RTH bars at the CT minutes given, at a price (each bar 2 points high and low). */
+function day(date, minutes, price) {
+    const d = new Date(Date.parse(`${date}T00:00:00Z`));
+    return minutes.map((m) => ({time: ctToUtc(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), m),
+        open: price, high: price + 2, low: price - 2, close: price, volume: 1}));
+}
+
+/**
+ * Fifteen trade dates from 2024-01-02 (2024-01-15 is a holiday) with bars at 08:30, 08:31 and 14:59 CT at 100,
+ * then 2024-01-24 opening at 110: a gap of 10 over a daily ATR of 4, so a gap up (0.25 x ATR is 1). One contract, no
+ * roll.
+ */
+function series() {
+    const bars = [];
+    let n = 0;
+    for (let ms = Date.UTC(2024, 0, 2); n < 15; ms += DAY) {
+        const dow = new Date(ms).getUTCDay();
+        if (dow === 0 || dow === 6 || isoDate(ms) === '2024-01-15') continue;
+        bars.push(...day(isoDate(ms), [510, 511, 899], 100));
+        n++;
+    }
+    bars.push(...day('2024-01-24', [510, 511, 899], 110));
+    const col = (k) => Float64Array.from(bars.map((b) => b[k]));
+    const store = {length: bars.length, time: col('time'), open: col('open'), high: col('high'), low: col('low'),
+        close: col('close'), volume: col('volume')};
+    return alignToTicks(backAdjust({bars: {ESH4: store}, rolls: [], initial: 'ESH4'}), 0.25);
+}
+
+describe('the setups of a futures run', () => {
+    test('ES: one record per trade date keyed by its order time, the last one a gap up', () => {
+        const setups = futuresRun.gapSetups(series(), 'ES');
+        const last = [...setups.values()].pop();
+        const open = ctToUtc(2024, 0, 24, 510);
+        expect(last).toMatchObject({tradeDate: '2024-01-24', openTime: open, orderTime: open + MIN, open: 110,
+            priorClose: 100, gap: 10, atr: 4, gapDirection: 'UP'});
+        expect(setups.get(open + MIN)).toBe(last);
+        // The first dates have no ATR(14) yet, so no gap direction
+        expect([...setups.values()][0].gapDirection).toBeNull();
+    });
+
+    test('GC has no RTH, so no setup (P14)', () => {
+        expect(futuresRun.gapSetups(series(), 'GC').size).toBe(0);
+    });
+
+    test('the connector hands a setup to the engine only at its order time', () => {
+        const s = series();
+        s.gapSetups = futuresRun.gapSetups(s, 'ES');
+        s.rollOpens = {};
+        const c = new futuresRun.FuturesConnector({instrument: 'ES-DATED', instrumentSpec: futuresRun.runSpec('ES'),
+            timeframes: [15], replayFrom: s.time[0], series: s, venue: HistoricalDataConnector.VENUES.cme,
+            broker: {deposits: {USD: 1000000}, feePerSideUsd: 2.30, root: 'ES'}});
+        const open = ctToUtc(2024, 0, 24, 510);
+        expect(c.getGapSetup(open + MIN)).toMatchObject({tradeDate: '2024-01-24'});
+        expect(c.getGapSetup(open)).toBeNull();
+        expect(c.getGapSetup(open + 2 * MIN)).toBeNull();
+    });
+});
+
+describe('the runner\'s minute hook', () => {
+    function store(n) {
+        const t0 = Date.UTC(2024, 0, 10);
+        const rows = Array.from({length: n}, (_, i) => ({time: t0 + i * MIN, open: 100, high: 101, low: 99,
+            close: 100, volume: 1}));
+        const col = (k) => Float64Array.from(rows.map((r) => r[k]));
+        return {length: n, time: col('time'), open: col('open'), high: col('high'), low: col('low'),
+            close: col('close'), volume: col('volume'), meta: {files: [], manifestGaps: 0}};
+    }
+
+    async function run(withSetups) {
+        const s = store(5);
+        const connector = new HistoricalDataConnector({instrument: 'BTC-PERPETUAL', timeframes: [1],
+            replayFrom: s.time[2], store: s});
+        if (withSetups) connector.getGapSetup = () => null;
+        const calls = [];
+        await runBacktest({connector, engineFactory: () => ({init: async () => {}, drain: async () => {},
+            onMinuteClose: async (t) => calls.push(t)})});
+        return {calls, s};
+    }
+
+    test('calls the engine at the close of every replayed bar when the connector has setups', async () => {
+        const {calls, s} = await run(true);
+        expect(calls).toEqual([s.time[3], s.time[4], s.time[4] + MIN]);
+    });
+
+    test('never calls it on any other connector', async () => {
+        expect((await run(false)).calls).toEqual([]);
+    });
+});
+
+describe('the first-hour column (rule 5.7, P15 record)', () => {
+    test('a futures trade log and walk-forward add first_hour; every other run keeps its columns', () => {
+        const trades = [{trade_id: 1, first_hour: true}];
+        expect(toCsv(trades, CSV_COLUMNS.concat(['first_hour'])).split('\n')[0].endsWith(',first_hour')).toBe(true);
+        expect(toCsv([{trade_id: 1}]).split('\n')[0]).toBe(CSV_COLUMNS.join(','));
+        expect(tradesToCsv(trades).split('\n')[0]).toMatch(/,first_hour,fold,candidate_id,run_trade_id$/);
+        expect(tradesToCsv([{trade_id: 1}]).split('\n')[0]).not.toMatch(/first_hour/);
+    });
+});

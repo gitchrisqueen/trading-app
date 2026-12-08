@@ -246,6 +246,14 @@ async function runBacktest({connector, timeframes, replayTo = Infinity, engineFa
         await settle(connector, engine);
         await connector.deliverOrderUpdates();         // (e)
         await settle(connector, engine);
+        if (typeof connector.getGapSetup === 'function' && typeof engine.onMinuteClose === 'function') {
+            // A CME futures run (futuresrun.js): an opening-gap setup is checked when its 08:30 CT bar closes, so
+            // its market order fills at the next bar's open (T28a rule 5.6). No other connector offers setups
+            await engine.onMinuteClose(bar.time + MINUTE_MS);  // (f)
+            await settle(connector, engine);
+            await connector.deliverOrderUpdates();
+            await settle(connector, engine);
+        }
 
         barsReplayed++;
         if (onBar) {

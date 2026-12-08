@@ -577,11 +577,14 @@ const CSV_COLUMNS = Object.freeze([
     'zf_base_volume_ratio', 'zf_nested',
 ]);
 
-/** The trade rows as CSV text: a header, then one line per trade. Empty cells are null. */
-function toCsv(trades) {
-    const lines = [CSV_COLUMNS.join(',')];
+/**
+ * The trade rows as CSV text: a header, then one line per trade. Empty cells are null. `columns` defaults to
+ * CSV_COLUMNS; a CME futures run adds `first_hour` (docs/futures-run.md).
+ */
+function toCsv(trades, columns = CSV_COLUMNS) {
+    const lines = [columns.join(',')];
     for (const t of trades) {
-        lines.push(CSV_COLUMNS.map(c => csvCell(t[c])).join(','));
+        lines.push(columns.map(c => csvCell(t[c])).join(','));
     }
     return lines.join('\n') + '\n';
 }
