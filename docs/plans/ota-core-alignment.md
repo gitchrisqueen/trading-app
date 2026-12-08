@@ -5,7 +5,8 @@ numbered rules a unit test can check, and maps each rule to what the engine does
 mode), #422 (confirmation entry and stacked zones) and #424 (futures sessions and setups) build against it. Issue #420
 (pre-registration) fixes the open parameters in section 7.
 
-Nothing here is a claim of edge. Every statement that a rule raises the odds is the source's claim, untested.
+Nothing here is a claim of edge. Every statement that a rule raises the odds is the source's claim, untested. This is
+research for backtests only, not trading advice.
 
 ## 0. Sources and how they are cited
 
@@ -13,8 +14,8 @@ Every source is paraphrased; nothing is copied. URLs were checked on 2026-12-08 
 
 | Tag | Document | Public copy | Status |
 |---|---|---|---|
-| S1 | "5 years of Sam Seiden supply and demand teaching", a compilation of the OTA instructor's articles and class notes (the scoring sheet is on its pages 2 to 5) | https://faratrade.ir/wp-content/uploads/2020/08/5-years-of-sam-seiden-supply-and-demand-teaching-1.pdf | Third-party compilation, not published by OTA. Page numbers are PDF pages |
-| S2 | OTA "Supply and Demand Levels User Guide" (the Grid) | https://myotaenlightstorage.blob.core.windows.net/pub/SupplyDemandLevelsUserGuide.pdf | Published by OTA (2016) |
+| S1 | "5 years of Sam Seiden supply and demand teaching", a compilation of the OTA instructor's articles and class notes (the scoring sheet is on its pages 2 to 5) | https://faratrade.ir/wp-content/uploads/2020/08/5-years-of-sam-seiden-supply-and-demand-teaching-1.pdf | Hosted by a third party (faratrade.ir), not on an OTA site. The title is the file's name; the file does not say who compiled it. Page numbers are PDF pages |
+| S2 | OTA "Supply and Demand Levels User Guide" (the Grid) | https://myotaenlightstorage.blob.core.windows.net/pub/SupplyDemandLevelsUserGuide.pdf | Hosted on an OTA storage URL; its last page (page 6) carries a 2016 OTA copyright line |
 | S3 | OTA "Core Strategy Course" curriculum, day by day | https://www.sharekhan.com/MediaGalary/docs/CoreStrategyCourse-201805051400238399966.pdf | OTA (2018), hosted on sharekhan.com. Topics only, no rules |
 | W | `wiki/TradingStrategyDoc.md` (cited by heading) and its spec `wiki/TradingStrategyDoc_text_only.md` (cited as "spec section N") | this repo | The repo's own strategy document |
 | SM | `docs/research/futures-session-model.md` (PR 413), cited by section | this repo | Design only |
@@ -60,7 +61,7 @@ Testable as: buy with curve `LOW` and trend `UP` gives 2; buy with `LOW` and `SI
 1.4 **Retracements (freshness), 0 to 2.** It measures how many times price came back to the zone before the visit
 being traded (S1 page 3). No earlier visit scores 2, one earlier visit 1, two or more 0. A visit is the engine's
 (spec section 5, `src/engine/freshness.js:309-314`). **The visit being traded is not counted**: for a limit entry it is
-the visit that fills it; for a confirmation entry it is the visit that contains the confirming bar (rule 2.6).
+the visit that fills it; for a confirmation entry it is the visit that contains the confirming bar (rule 2.4).
 Testable as: a zone with 0 completed visits before the traded one scores 2, with 1 scores 1, with 2 or 3 scores 0;
 a confirmation entry on the first return to a fresh zone scores 2, not 1.
 
@@ -86,9 +87,13 @@ P2).
 Testable as: `otaDecide(10).entryMode === 'limit'`, `otaDecide(9).entryMode === 'limit'`,
 `otaDecide(8).entryMode === 'confirmation'`, `otaDecide(7).accepted === false`, `otaDecide(0).accepted === false`.
 
-1.9 **The 3:1 rule is separate.** A setup must also pass rule 6.2. With rule 6.2 on, every traded setup scores 2 on
-rule 1.2, so the other five enhancers decide the action.
-Testable as: a setup scoring 10 with a reward-to-risk of 2.9 is not traded, with reason `RR was too low`.
+1.9 **The 3:1 rule is separate.** A setup must also pass rule 6.2. The `ota` mode requires `exitRules: 'spec'` and
+refuses `exitPlan: 'plan2'` at start-up (rule 6.2, open parameter P21). The engine exempts Plan #2 from the 3:1
+minimum (`src/engine/exits.js:380-381`), and the legacy exit rules use a different check
+(`src/engine/strategyengine.js:409`). With P21, every traded `ota` setup scores 2 on rule 1.2, so the other five
+enhancers decide the action.
+Testable as: a setup scoring 9 (1 point on rule 1.2 at 2.9R, full points on the other five) with a reward-to-risk of
+2.9 is a limit entry by rule 1.8 and is not traded, with reason `RR was too low`.
 
 1.10 **Not scored.** Time of day (S1 pages 4 and 5) is a futures rule (section 5). "Levels on top of levels" (S1 page
 367) drives zone choice (section 3), not points. W's other three enhancer types have no definition (W, "Odds
@@ -143,9 +148,11 @@ the 15-minute close.
 Testable as: bars `[close 97.9, close 101]` with distal 98 give no confirmation.
 
 2.7 **Which entry is used.** Under `ota`, rule 1.8 picks limit or confirmation per setup, as `entryParams` does for
-`seiden` today (`src/engine/oddsenhancers.js:313-318`).
-Testable as: under `scoreMode: 'ota'`, a score of 8 gives `entryMode: 'confirmation'` on the intent whatever the
-global `entryMode` says.
+`seiden` today (`src/engine/oddsenhancers.js:313-318`). A confirmation entry needs `exitRules: 'spec'`: the engine
+refuses it otherwise with reason `Confirmation entry needs exitRules spec` (`src/engine/strategyengine.js:414-416`).
+P21 makes `ota` require it.
+Testable as: with `scoreMode: 'ota'` and `exitRules: 'spec'`, a score of 8 gives `entryMode: 'confirmation'` on the
+intent whatever the global `entryMode` says; `scoreMode: 'ota'` with `exitRules: 'legacy'` is refused at start-up.
 
 ## 3. Zone choice when zones stack or overlap
 
@@ -163,12 +170,14 @@ select the newer.
 
 3.3 **Stack.** A farther same-type zone joins the stack when it overlaps the stack's outer zone or its proximal line is
 within `stackGap` of that zone's distal line (open parameter P7). Repeat outward until no zone joins.
-Testable as: demand A (proximal 97, distal 96) and B (proximal 96.2, distal 95) with `stackGap` 0.5 x A's height
-(0.5) stack; B at proximal 95.4 does not.
+Testable as (demand A: proximal 97, distal 96; `stackGap` = 0.5 x A's height = 0.5; each case turns on one clause):
+gap clause, B (proximal 95.8, distal 94.8) is 0.2 below A's distal line, so it stacks; gap too wide, B (proximal
+95.4, distal 94.4) is 0.6 below, so it does not; overlap clause, B (proximal 96.2, distal 95) overlaps A, so it
+stacks.
 
 3.4 **Entry and stop on a stack.** The limit or the confirmation uses the outermost zone of the stack: its proximal
 line is the entry, its distal line sets the stop (open parameter P8). The stop never sits between two stacked zones.
-Testable as: for the stack in 3.3, the buy limit is at 96.2 and the stop is below 95.
+Testable as: for A with the gap-clause B of 3.3, the buy limit is at 95.8 and the stop is below 94.8.
 
 3.5 **Scoring a stack.** The enhancers score the outermost zone (the one the order rests at), and the profit margin is
 measured from its entry.
@@ -238,9 +247,12 @@ gives none.
 5.6 **Gap order.** A candidate that also scores at least 8 under `ota` (rule 1.8) places a market order after the
 08:30 CT 1-minute bar closes; it fills at the 08:31 bar's open. Stop per rule 6.1, 3:1 check per rule 6.2 from that
 open. It is checked once per trade date, never later in the day. If a limit for the same zone pair already rests, the
-gap setup does nothing (spec section 12 item 45).
+gap setup does nothing (spec section 12 item 45). The gap order is a market order at any score of 8 or more: it
+overrides the limit or confirmation choice of rules 1.8 and 2.7, because price is already inside the zone at the
+open (open parameter P22).
 Testable as: the fill time is 08:31 CT; a gap candidate at 08:45 CT is never produced; a resting limit on the same
-zone pair suppresses the market order.
+zone pair suppresses the market order; gap candidates scoring 8 and 10 both give a market order, not a confirmation
+or a limit.
 
 5.7 **First hour.** A trade whose entry fills at or after 08:30 and before 09:30 CT on its trade date is a first-hour
 trade. Every trade records `firstHour` (true or false). By default it changes nothing else (open parameter P15).
@@ -259,8 +271,11 @@ stop is `distal - max(2 ticks, 0.1 x ATR(14))`, rounded down to the tick; a sell
 Testable as: distal 100, tick 0.25, ATR 4 gives a buy stop of 99.50; ATR 20 gives 98.00.
 
 6.2 **3:1 minimum.** The room from entry to the nearest opposing fresh zone's proximal line must be at least 3R, else no
-trade (S1 pages 9 and 25; S2 page 4, step 5; W, "The Exit"; `src/engine/exits.js:373-383`).
-Testable as: entry 100, stop 99, opposing supply at 103 passes; at 102.99 it fails.
+trade (S1 pages 9 and 25; S2 page 4, step 5; W, "The Exit"; `src/engine/exits.js:373-383`). The engine exempts Plan #2
+(2R target) and asks only room for its own target (`src/engine/exits.js:366-368`, `380-381`). The `ota` mode removes
+that exemption by refusing `exitPlan: 'plan2'` at start-up (P21), so every `ota` trade needs 3R of room.
+Testable as: entry 100, stop 99, opposing supply at 103 passes; at 102.99 it fails; `scoreMode: 'ota'` with
+`exitPlan: 'plan2'` is refused at start-up, and with `plan1` or `zone_target` it starts.
 
 6.3 **Target before the opposing zone.** The target sits at or before the opposing zone; when the chart offers more
 than 3R, the target is still 3R (S2 pages 4 and 5). Plan #1 (3R) does this (`src/engine/params.js:175`).
@@ -296,7 +311,9 @@ equity 1,000 gives 0 and no trade; `riskPct` 0.021 is refused at start-up (`src/
 | P17 | `riskPct` | 0.01 | S1 page 148; today's default (`src/engine/params.js:145`) |
 | P18 | Stop buffer | max(2 ticks, 0.1 x ATR) | Today's default (`src/engine/params.js:193-194`); no source number |
 | P19 | `minRewardRiskRatio` | 3 | S1 page 9; S2 page 4 |
-| P20 | ES and NQ RTH | 08:30 to 15:00 CT | SM section 1; to verify on CME's pages |
+| P20 | ES and NQ RTH | 08:30 to 15:00 CT | SM section 1 (the cash session); to verify on CME's pages. Futures RTH is also quoted to 15:15 CT, which moves the prior close of rule 5.3 |
+| P21 | `ota` exit rules | requires `exitRules: 'spec'`; refuses `exitPlan: 'plan2'` | The source's 3:1 minimum has no Plan #2 exception; a confirmation needs the spec exit rules (`strategyengine.js:414-416`) |
+| P22 | Gap entry type | market at the next open, any score of 8 or more | Price is already in the zone at the open, so a limit at the proximal line or a confirmation would not be the gap trade |
 
 ## 8. What the engine does differently today
 
@@ -305,7 +322,8 @@ equity 1,000 gives 0 and no trade; `riskPct` 0.021 is refused at start-up (`src/
 | 1.1 to 1.7 six enhancers | Four enhancers, freshness 3/1.5/0, time 0 to 2, profit zone 3/1.5/0 (`oddsenhancers.js:247-255`) | New `ota` mode scoring the six | #421 |
 | 1.4 traded visit not counted | Visit in progress counts, so a confirmation scores freshness 1.5 at best (spec section 9) | Count completed visits only under `ota` | #421 |
 | 1.8 map 9 / 8 / 7 | `seiden` applies 9 / 8 to the four-enhancer total (`oddsenhancers.js:281-282`) | `ota` map on the six-enhancer total | #421 |
-| 2.4 to 2.7 confirmation | Exists (`exits.js:592-622`); under `seiden` its tier is almost unreachable | Reachable from `ota`; fill-timing tests | #422 |
+| 2.4 to 2.7 confirmation | Exists (`exits.js:592-622`), only under `exitRules: 'spec'` (`strategyengine.js:414-416`); under `seiden` its tier is almost unreachable | Reachable from `ota`, which requires the spec exit rules (P21); fill-timing tests | #422 |
+| 6.2 3:1 for every plan | Plan #2 is exempt (`exits.js:380-381`) | `ota` refuses Plan #2 (P21) | #421 |
 | 3.1 to 3.5 zone choice | Newest zone per cell (`strategyengine.js:395`, `zones.js:648-660`) | Nearest, then stack outward, under `ota` only | #422 |
 | 4.4 trade-date daily bar | UTC buckets with a fixed offset (SM section 3) | Trade-date `1D` bucket | #424 |
 | 5.1 to 5.7 gaps, first hour | None | Session calendar, reference prices, gap and first-hour flags | #424 |
